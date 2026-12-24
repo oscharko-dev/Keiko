@@ -50,6 +50,7 @@ export interface RepositoryToolbarProps {
   // a generic disabled "blocked" action indistinguishable from a structural block a retry could
   // never fix).
   readonly summaryError: string | null;
+  readonly summaryBusy: boolean;
   readonly onSelectRepository: (path: string) => void;
   readonly onSwitchBranch: (branchName: string, trigger: HTMLButtonElement) => void;
   readonly onCreateBranch: (trigger: HTMLButtonElement) => void;
@@ -146,6 +147,8 @@ function ToolbarCell({
         ...TOOLBAR_CELL_STYLE,
         // The comfortable width, but never wider than the toolbar itself (U-35).
         minWidth: `min(${String(minWidth)}px, 100%)`,
+        // Cells share a row from that width on; a long name shortens before it takes a row.
+        flex: `1 1 ${String(minWidth)}px`,
         // A narrow window wraps the cell onto its own row and ellipsizes its text instead of
         // painting over the neighbour. It must not clip: the branch menu opens inside the cell.
         maxWidth: "100%",
@@ -298,6 +301,7 @@ interface ConnectedToolbarCellsProps {
   readonly syncOutcome: SyncOutcomeView | null;
   readonly syncError: string | null;
   readonly summaryError: string | null;
+  readonly summaryBusy: boolean;
   readonly onSelectRepository: (path: string) => void;
   readonly addRepository: AddRepositoryEntry | undefined;
   readonly onSwitchBranch: (branchName: string, trigger: HTMLButtonElement) => void;
@@ -442,7 +446,7 @@ function BranchCell({
       ? undefined
       : t(`gitClientWindow.ui.operation.${status.operationInProgress}`);
   return (
-    <ToolbarCell label={t("gitClientWindow.ui.currentBranch")} minWidth={190}>
+    <ToolbarCell label={t("gitClientWindow.ui.currentBranch")} minWidth={320}>
       <BranchSelector
         branches={branches}
         currentBranch={branchValue}
@@ -468,6 +472,7 @@ function SyncCell({
   syncOutcome,
   syncError,
   summaryError,
+  summaryBusy,
   onRunSync,
   onRetrySummary,
 }: {
@@ -477,6 +482,7 @@ function SyncCell({
   readonly syncOutcome: SyncOutcomeView | null;
   readonly syncError: string | null;
   readonly summaryError: string | null;
+  readonly summaryBusy: boolean;
   readonly onRunSync: () => void;
   readonly onRetrySummary: () => void;
 }): ReactNode {
@@ -488,6 +494,7 @@ function SyncCell({
         outcome={syncOutcome}
         error={syncError}
         summaryError={summaryError}
+        summaryBusy={summaryBusy}
         onRun={onRunSync}
         onRetrySummary={onRetrySummary}
       />
@@ -523,6 +530,7 @@ function ConnectedToolbarCells(props: ConnectedToolbarCellsProps): ReactNode {
         syncOutcome={props.syncOutcome}
         syncError={props.syncError}
         summaryError={props.summaryError}
+        summaryBusy={props.summaryBusy}
         onRunSync={props.onRunSync}
         onRetrySummary={props.onRetrySummary}
       />
@@ -547,27 +555,10 @@ function connectedToolbarCellsProps(
   derived: ConnectedToolbarDerivedProps,
 ): ConnectedToolbarCellsProps {
   return {
-    repositories: props.repositories,
-    selectedPath: props.selectedPath,
+    ...props,
     repositorySelectionLocked: derived.repositorySelectionLocked,
-    branches: props.branches,
-    branchesLoading: props.branchesLoading,
-    branchesError: props.branchesError,
-    status: props.status,
-    branchBusy: props.branchBusy,
     branchValue: derived.branchValue,
-    syncView: props.syncView,
-    syncBusy: props.syncBusy,
-    syncOutcome: props.syncOutcome,
-    syncError: props.syncError,
-    summaryError: props.summaryError,
-    onSelectRepository: props.onSelectRepository,
     addRepository: derived.addRepository,
-    onSwitchBranch: props.onSwitchBranch,
-    onCreateBranch: props.onCreateBranch,
-    onRetryBranches: props.onRetryBranches,
-    onRunSync: props.onRunSync,
-    onRetrySummary: props.onRetrySummary,
     t: derived.t,
   };
 }

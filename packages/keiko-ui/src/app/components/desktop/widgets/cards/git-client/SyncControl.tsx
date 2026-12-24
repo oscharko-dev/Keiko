@@ -9,7 +9,8 @@ import {
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type { GitRepositorySummary, GitRepositorySummaryRemote } from "@/lib/types";
 import { Icons } from "../../../Icons";
-import { PRIMARY_BTN, SECONDARY_BTN, SUBTLE_TEXT_STYLE, disabledStyle } from "./git-client-styles";
+import { GitReadRetry } from "./git-client-ui";
+import { PRIMARY_BTN, SUBTLE_TEXT_STYLE, disabledStyle } from "./git-client-styles";
 import type { SyncOutcomeView } from "./sync-outcome";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
@@ -198,6 +199,7 @@ export function SyncControl({
   // remote, detached HEAD, …) that a retry could never fix. Passing the raw read failure alongside
   // `view` lets this control offer Retry only for the actually-retryable case.
   summaryError,
+  summaryBusy,
   onRun,
   onRetrySummary,
 }: {
@@ -206,6 +208,7 @@ export function SyncControl({
   readonly outcome: SyncOutcomeView | null;
   readonly error: string | null;
   readonly summaryError: string | null;
+  readonly summaryBusy: boolean;
   readonly onRun: () => void;
   readonly onRetrySummary: () => void;
 }): ReactNode {
@@ -263,10 +266,9 @@ export function SyncControl({
         style={{
           display: "block",
           minWidth: 0,
+          // The reason a sync is not offered is read whole, on as many lines as it needs.
           maxWidth: "min(172px, 100%)",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
+          overflowWrap: "anywhere",
           font: "500 11.5px var(--font-ui)",
           color: failed ? "var(--danger)" : "var(--fg-muted)",
         }}
@@ -276,9 +278,7 @@ export function SyncControl({
       </span>
       {summaryError !== null && summaryError !== message ? <output>{summaryError}</output> : null}
       {summaryError !== null ? (
-        <button type="button" style={SECONDARY_BTN} onClick={onRetrySummary}>
-          {t("gitDelivery.action.retry")}
-        </button>
+        <GitReadRetry read="gitSummary" busy={summaryBusy} onRetry={onRetrySummary} />
       ) : null}
       {view.diverged === true ? (
         <span style={{ ...SUBTLE_TEXT_STYLE, maxWidth: 320 }}>

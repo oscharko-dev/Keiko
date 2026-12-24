@@ -13,6 +13,7 @@ import {
   type ConnectedFolderToolContext,
 } from "../connectedFolderTool.js";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
+import { defaultGitProcessRunner, type GitProcessResult } from "@oscharko-dev/keiko-git";
 import { chatGitReadAvailable, createChatGitReadTool } from "./chatGitRead.js";
 import {
   expectActivityLogProof,
@@ -23,6 +24,24 @@ const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of cleanup.splice(0)) await dispose();
 });
+
+function connectedContext(root: string, paths: readonly string[] = []): ConnectedFolderToolContext {
+  return {
+    invocationId: "chat-git-read-fixture",
+    correlationId: "chat-git-read-proof",
+    signal: new AbortController().signal,
+    beforeEffect: () => true,
+    connectedFolder: {
+      scope: {
+        workspace: contentFreeWorkspaceFor(root),
+        scopeId: "fixture",
+        relativePaths: paths,
+      },
+      budget: createConnectedFolderToolBudget(CONNECTED_FOLDER_TOOL_TURN_LIMITS),
+      recordWindow: () => undefined,
+    },
+  };
+}
 
 function fixture(paths: readonly string[] = []): {
   readonly root: string;
@@ -59,21 +78,7 @@ function fixture(paths: readonly string[] = []): {
       },
     },
   });
-  const context: ConnectedFolderToolContext = {
-    invocationId: "chat-git-read-fixture",
-    correlationId: "chat-git-read-proof",
-    signal: new AbortController().signal,
-    beforeEffect: () => true,
-    connectedFolder: {
-      scope: {
-        workspace: contentFreeWorkspaceFor(root),
-        scopeId: "fixture",
-        relativePaths: paths,
-      },
-      budget: createConnectedFolderToolBudget(CONNECTED_FOLDER_TOOL_TURN_LIMITS),
-      recordWindow: () => undefined,
-    },
-  };
+  const context = connectedContext(root, paths);
   return {
     root,
     deps,
@@ -384,6 +389,33 @@ describe("repository-bound Chat Git reads", () => {
         data: { outcome: "refused" },
         isError: true,
       });
+    },
+  );
+
+  // FU-1222-02.1: Git can close with exit code 0 after the runner already gave up on it. What it
+  // had written by then is a part of the answer, never the answer.
+  it.each(["status", "summary", "remotes", "history"] as const)(
+    "never reports a %s read that ran out of time as observed",
+    async (view) => {
+      const { deps, root } = fixture();
+      git(root, "add", "fixture.txt");
+      git(root, "commit", "--quiet", "-m", "fixture");
+      const subcommand = { status: "status", summary: "status", remotes: "remote", history: "log" };
+      const tool = createChatGitReadTool({
+        ...deps,
+        gitRouteOptions: {
+          runner: async (args, options): Promise<GitProcessResult> => {
+            const result = await defaultGitProcessRunner(args, options);
+            return args.includes(subcommand[view])
+              ? { ...result, timedOut: true, truncated: true }
+              : result;
+          },
+        },
+      });
+
+      const answer = await tool.execute({ view }, connectedContext(root));
+
+      expect(answer).toMatchObject({ data: { outcome: "timed-out" }, isError: true });
     },
   );
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { isGitReadTimeout } from "@/lib/http";
-import { GitReadTimeout } from "./git-client-ui";
+import { beginGitReadRetry, type GitReadRetryReport } from "./git-client-operation-diagnostics";
+import { GitReadNotice } from "./git-client-ui";
 import { formatMediumDateTime } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
@@ -86,6 +87,22 @@ interface DiffPaneProps {
   readonly revision: number;
 }
 
+function failedDiff(error: unknown): DiffState {
+  return isGitReadTimeout(error)
+    ? { ...EMPTY_DIFF, timedOut: true }
+    : { ...EMPTY_DIFF, error: formatGitError(error) };
+}
+
+// A manual retry's id goes with its request, so the server's lines join its attempt.
+function readStructuredDiff(
+  client: GitClientSeam,
+  input: Parameters<GitClientSeam["getStructuredDiff"]>[0],
+  retried: GitReadRetryReport | null,
+): ReturnType<GitClientSeam["getStructuredDiff"]> {
+  if (retried === null) return client.getStructuredDiff(input);
+  return client.getStructuredDiff(input, undefined, retried.correlationId);
+}
+
 export function DiffPane({
   client,
   repositoryRoot,
@@ -101,6 +118,8 @@ export function DiffPane({
   const [state, setState] = useState<DiffState>(EMPTY_DIFF);
   const [retry, setRetry] = useState(0);
   const handledRevealRef = useRef(0);
+  const failedTargetRef = useRef<string | null>(null);
+  const retryReportRef = useRef<GitReadRetryReport | null>(null);
   // A re-pair without a page load reads the diff again (F65).
   const redemptions = useCodingAppSessionRedemptions();
 
@@ -114,36 +133,42 @@ export function DiffPane({
       return;
     }
     let cancelled = false;
-    setState({ loading: true, response: null, error: null });
-    void client
-      .getStructuredDiff({
-        root: repositoryRoot,
-        path: selectedChangePath,
-        scope: structuredScope(scope),
-      })
-      .then(
-        (res) => {
-          if (cancelled) return;
-          setState({ loading: false, response: res, error: null });
-          const file = res.files.find((entry) => entry.path === selectedChangePath) ?? res.files[0];
-          if (
-            file !== undefined &&
-            onRevealFile !== undefined &&
-            revealRequestId > handledRevealRef.current
-          ) {
-            handledRevealRef.current = revealRequestId;
-            onRevealFile(file.path, firstChangedLine(file));
-          }
-        },
-        (err: unknown) => {
-          if (cancelled) return;
-          setState(
-            isGitReadTimeout(err)
-              ? { ...EMPTY_DIFF, timedOut: true }
-              : { ...EMPTY_DIFF, error: formatGitError(err) },
-          );
-        },
-      );
+    const retried = retryReportRef.current;
+    retryReportRef.current = null;
+    const target = `${repositoryRoot}\u0000${selectedChangePath}\u0000${scope}`;
+    // A failed diff of this file keeps saying so while it is read again.
+    const rereading = failedTargetRef.current === target;
+    setState((current) =>
+      rereading ? { ...current, loading: true } : { loading: true, response: null, error: null },
+    );
+    const input = {
+      root: repositoryRoot,
+      path: selectedChangePath,
+      scope: structuredScope(scope),
+    };
+    void readStructuredDiff(client, input, retried).then(
+      (res) => {
+        if (cancelled) return retried?.superseded();
+        retried?.recovered();
+        failedTargetRef.current = null;
+        setState({ loading: false, response: res, error: null });
+        const file = res.files.find((entry) => entry.path === selectedChangePath) ?? res.files[0];
+        if (
+          file !== undefined &&
+          onRevealFile !== undefined &&
+          revealRequestId > handledRevealRef.current
+        ) {
+          handledRevealRef.current = revealRequestId;
+          onRevealFile(file.path, firstChangedLine(file));
+        }
+      },
+      (err: unknown) => {
+        retried?.failed(err);
+        if (cancelled) return;
+        failedTargetRef.current = target;
+        setState(failedDiff(err));
+      },
+    );
     return () => {
       cancelled = true;
     };
@@ -199,7 +224,10 @@ export function DiffPane({
           selectedChangePath={selectedChangePath}
           selectedCommit={selectedCommit}
           state={state}
-          onRetry={() => setRetry((value) => value + 1)}
+          onRetry={() => {
+            retryReportRef.current = beginGitReadRetry("diff-read");
+            setRetry((value) => value + 1);
+          }}
         />
       </section>
     </div>
@@ -221,7 +249,16 @@ function CommitDetailHeader({ entry }: { readonly entry: GitHistoryEntry }): Rea
   const locale = useLocale();
   return (
     <div style={COMMIT_DETAIL_HEADER_STYLE}>
-      <h2 tabIndex={-1} style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "var(--fg)" }}>
+      <h2
+        tabIndex={-1}
+        style={{
+          margin: 0,
+          fontSize: 14,
+          fontWeight: 600,
+          color: "var(--fg)",
+          overflowWrap: "anywhere",
+        }}
+      >
         {entry.subject}
       </h2>
       <div
@@ -251,6 +288,26 @@ function CommitDetailHeader({ entry }: { readonly entry: GitHistoryEntry }): Rea
   );
 }
 
+function DiffReadFailure({
+  state,
+  onRetry,
+}: {
+  readonly state: DiffState;
+  readonly onRetry: () => void;
+}): ReactNode {
+  return (
+    <div style={{ padding: 14 }}>
+      <GitReadNotice
+        read="gitDiff"
+        message={state.error ?? undefined}
+        timedOut={state.timedOut === true}
+        busy={state.loading}
+        onRetry={onRetry}
+      />
+    </div>
+  );
+}
+
 function DiffBody({
   selectedChangePath,
   selectedCommit,
@@ -272,13 +329,8 @@ function DiffBody({
       </div>
     );
   }
-  if (state.timedOut === true) return <GitReadTimeout onRetry={onRetry} />;
-  if (state.error !== null) {
-    return (
-      <p className="rv-empty" role="alert" style={{ padding: 14 }}>
-        {state.error}
-      </p>
-    );
+  if (state.timedOut === true || state.error !== null) {
+    return <DiffReadFailure state={state} onRetry={onRetry} />;
   }
   if (state.loading) {
     return (
