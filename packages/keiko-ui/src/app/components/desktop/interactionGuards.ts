@@ -57,15 +57,36 @@ const TEXT_INPUT_SELECTORS: readonly string[] = [
   "select",
   "[contenteditable='true']",
   "[contenteditable='']",
+  "[contenteditable='plaintext-only']",
+  // Everything inside a code editor: its input element is no field a selector names.
+  ".monaco-editor",
 ];
+
+// A surface can take text through an EditContext alone, as the code editor does in Chromium.
+function hasEditContext(element: Element): boolean {
+  for (let node: Element | null = element; node !== null; node = node.parentElement) {
+    if ((node as { readonly editContext?: unknown }).editContext != null) return true;
+  }
+  return false;
+}
+
+/** Whether the element takes typed text, so that no workspace key may act on it. */
+export function takesTextInput(element: Element): boolean {
+  return element.closest(TEXT_INPUT_SELECTORS.join(",")) !== null || hasEditContext(element);
+}
+
+/** The element a key went to, also from inside a shadow tree. */
+export function keyEventTarget(event: Event): EventTarget | null {
+  return event.composedPath()[0] ?? event.target;
+}
 
 export function isInteractiveSurfaceTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
+  if (takesTextInput(target)) return true;
   return (
     target.closest(
       [
         "button",
-        ...TEXT_INPUT_SELECTORS,
         "a[href]",
         "summary",
         "[role='button']",
@@ -90,11 +111,11 @@ export function isInteractiveSurfaceTarget(target: EventTarget | null): boolean 
 
 export function isInteractiveControlTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
+  if (takesTextInput(target)) return true;
   return (
     target.closest(
       [
         "button",
-        ...TEXT_INPUT_SELECTORS,
         "a[href]",
         "summary",
         "[role='button']",
@@ -113,9 +134,8 @@ export function isInteractiveControlTarget(target: EventTarget | null): boolean 
 
 export function isTextEntryTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  return (
-    target.closest([...TEXT_INPUT_SELECTORS, "[data-text-selectable='true']"].join(",")) !== null
-  );
+  if (takesTextInput(target)) return true;
+  return target.closest("[data-text-selectable='true']") !== null;
 }
 
 // Issue #2710 — a control that CONSUMES typed input (and where Escape has its
@@ -125,8 +145,7 @@ export function isTextEntryTarget(target: EventTarget | null): boolean {
 // Escape there must still reach the workspace and clear the window selection
 // (ADR-0123 D6 requires selection commands to be keyboard reachable).
 export function isTextInputTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  return target.closest(TEXT_INPUT_SELECTORS.join(",")) !== null;
+  return target instanceof Element && takesTextInput(target);
 }
 
 // ADR-0123 D6 / issue #2710 — surfaces whose clipboard behavior the workspace
@@ -137,14 +156,10 @@ export function isTextInputTarget(target: EventTarget | null): boolean {
 // tree roles are the one class the narrower isTextEntryTarget guard missed.
 export function isEmbeddedClipboardSurfaceTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
+  if (takesTextInput(target)) return true;
   return (
     target.closest(
-      [
-        ...TEXT_INPUT_SELECTORS,
-        "[data-text-selectable='true']",
-        "[role='tree']",
-        "[role='treeitem']",
-      ].join(","),
+      ["[data-text-selectable='true']", "[role='tree']", "[role='treeitem']"].join(","),
     ) !== null
   );
 }
@@ -161,17 +176,13 @@ export function hasActiveTextSelection(): boolean {
 
 export function isHandToolKeyIgnoredTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
+  if (takesTextInput(target)) return true;
   return (
     target.closest(
       [
-        "input",
-        "textarea",
-        "select",
         "button",
         "a[href]",
         "summary",
-        "[contenteditable='true']",
-        "[contenteditable='']",
         "[role='button']",
         "[role='checkbox']",
         "[role='dialog']",

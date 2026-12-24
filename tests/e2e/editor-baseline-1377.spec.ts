@@ -37,7 +37,7 @@ import {
   splitActivePane,
   tabLabels,
 } from "./support/editorWorkspace.js";
-import { editorModifier, replaceEditorBuffer } from "./support/editor-chord.js";
+import { editorModifier, focusMonacoInput, replaceEditorBuffer } from "./support/editor-chord.js";
 
 const APP_FILE = "src/App.tsx";
 const HELPER_FILE = "src/helper.ts";
@@ -855,7 +855,37 @@ test.afterAll(() => {
   cleanupEditorWorkspaces();
 });
 
+// The workspace's own keys (Space pans the canvas, chords move windows) must leave the editor alone:
+// what is typed with spaces is what lands on disk, also after undo and replace.
+async function scenarioTypedSpaces(page: Page): Promise<void> {
+  const { root, workspace } = await openSeededEditor(page, { active: APP_FILE });
+  await focusMonacoInput(workspace);
+  const modifier = await editorModifier(page);
+  const type = (text: string): Promise<void> => page.keyboard.type(text, { delay: 20 });
+  const save = async (expected: string): Promise<void> => {
+    await page.keyboard.press(`${modifier}+s`);
+    await expect.poll(() => readWorkspaceFile(root, APP_FILE)).toContain(expected);
+  };
+  await page.keyboard.press(`${modifier}+End`);
+  await page.keyboard.press("Enter");
+  await type("// one two three");
+  await save("// one two three");
+  await type(" four five");
+  await page.keyboard.press(`${modifier}+z`);
+  await type(" six seven");
+  await save(" six seven");
+  await page.keyboard.press(`${modifier}+h`);
+  await type("one two");
+  await page.keyboard.press("Tab");
+  await type("eight nine");
+  await page.keyboard.press(`${modifier}+Alt+Enter`);
+  await page.keyboard.press("Escape");
+  await save("// eight nine three");
+}
+
 test.describe("@editor-baseline editor browser regression and accessibility gate (#1377)", () => {
+  test("keeps every typed space on disk, also after undo and replace @smoke", ({ page }) =>
+    scenarioTypedSpaces(page));
   test("a. opens a file from the project tree into an active editor", ({ page }, testInfo) =>
     scenarioTreeOpen(page, testInfo));
   test("b. switches between tabs and closes one deterministically", ({ page }) =>
