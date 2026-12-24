@@ -53,6 +53,13 @@ export interface KeikoSelectProps {
    * (`aria-disabled`, `aria-busy`) but cannot open, unlike `disabled`, which drops focus.
    */
   readonly busy?: boolean;
+  /**
+   * An open menu stays open while `busy`: its rows are held until the wait is over. For a wait the
+   * person did not start, which must not take the list away from under them.
+   */
+  readonly stayOpenWhileBusy?: boolean;
+  /** A polite line in the open menu that says what is being awaited. */
+  readonly menuStatus?: string | undefined;
   readonly placeholder?: string | undefined;
   readonly ariaLabel?: string | undefined;
   readonly ariaDescribedBy?: string | undefined;
@@ -266,6 +273,7 @@ function optionAccessibleName(option: KeikoSelectOption): string {
 
 function OverflowOptionButton({
   active,
+  held,
   index,
   onCommit,
   onOptionKeyDown,
@@ -274,6 +282,7 @@ function OverflowOptionButton({
   setOptionRef,
 }: {
   readonly active: boolean;
+  readonly held: boolean;
   readonly index: number;
   readonly onCommit: (option: FlatOption) => void;
   readonly onOptionKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => void;
@@ -333,7 +342,8 @@ function OverflowOptionButton({
       aria-label={optionAccessibleName(option)}
       aria-selected={selected}
       className={`ksel-option${active ? " ksel-option-active" : ""}`}
-      data-disabled={option.disabled === true ? "true" : undefined}
+      aria-disabled={held ? true : undefined}
+      data-disabled={held || option.disabled === true ? "true" : undefined}
       disabled={option.disabled}
       onBlur={clearTooltip}
       onClick={() => onCommit(option)}
@@ -378,6 +388,7 @@ function OverflowOptionButton({
 function KeikoSelectMenuSection({
   activeIndex,
   flatOptions,
+  held,
   menuId,
   onCommit,
   onOptionKeyDown,
@@ -388,6 +399,7 @@ function KeikoSelectMenuSection({
 }: {
   readonly activeIndex: number;
   readonly flatOptions: readonly FlatOption[];
+  readonly held: boolean;
   readonly menuId: string;
   readonly onCommit: (option: FlatOption) => void;
   readonly onOptionKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => void;
@@ -423,6 +435,7 @@ function KeikoSelectMenuSection({
         return (
           <OverflowOptionButton
             active={active}
+            held={held}
             index={index}
             key={`${section.label ?? "section"}-${option.value}`}
             onCommit={onCommit}
@@ -488,6 +501,8 @@ function KeikoSelectMenu({
   activeIndex,
   ariaLabel,
   flatOptions,
+  held,
+  status,
   menuClassName,
   menuCountLabel,
   menuId,
@@ -509,6 +524,8 @@ function KeikoSelectMenu({
   readonly activeIndex: number;
   readonly ariaLabel: string | undefined;
   readonly flatOptions: readonly FlatOption[];
+  readonly held: boolean;
+  readonly status: string | undefined;
   readonly menuClassName: string | undefined;
   readonly menuCountLabel: string | undefined;
   readonly menuId: string;
@@ -566,6 +583,7 @@ function KeikoSelectMenu({
         </div>
       ) : null}
       <KeikoSelectSearchField search={search} />
+      {status === undefined ? null : <output className={styles.cmpMenuEmpty}>{status}</output>}
       <div
         className={`ksel-menu-scroll ${styles.cmpViewportMenuScroll}`}
         role="listbox"
@@ -577,6 +595,7 @@ function KeikoSelectMenu({
           <KeikoSelectMenuSection
             activeIndex={activeIndex}
             flatOptions={flatOptions}
+            held={held}
             key={`${section.label ?? "section"}-${sectionIndex.toString()}`}
             menuId={menuId}
             onCommit={onCommit}
@@ -601,6 +620,8 @@ export default function KeikoSelect({
   onOpen,
   disabled = false,
   busy = false,
+  stayOpenWhileBusy = false,
+  menuStatus,
   placeholder,
   ariaLabel,
   ariaDescribedBy,
@@ -670,14 +691,16 @@ export default function KeikoSelect({
     setSearchQuery("");
   }, []);
 
-  // A change the control waits for locks it: an open menu would still commit a choice.
+  // A change the control waits for locks it: an open menu would still commit a choice, unless the
+  // menu holds its rows instead.
+  const held = busy && stayOpenWhileBusy;
   useEffect(() => {
-    if (!busy) return;
+    if (!busy || stayOpenWhileBusy) return;
     const focusInMenu = menuRef.current?.contains(document.activeElement) === true;
     closeMenu();
     // The menu unmounts with the focus inside it: the trigger keeps it, as on every close.
     if (focusInMenu) triggerRef.current?.focus();
-  }, [busy, closeMenu]);
+  }, [busy, closeMenu, stayOpenWhileBusy]);
 
   const openMenu = (preferredIndex?: number): void => {
     if (disabled || busy || flatOptions.length === 0) return;
@@ -797,7 +820,7 @@ export default function KeikoSelect({
     const nextTop = Math.max(viewportPadding, triggerRect.top - menuRect.height - menuGap);
     if (Math.abs(nextTop - position.top) < 0.5) return;
     setPosition((current) => (current === null ? current : { ...current, top: nextTop }));
-  }, [open, position, flatOptions.length]);
+  }, [open, position, flatOptions.length, menuStatus]);
 
   const menuReady = open && position !== null;
   useEffect(() => {
@@ -814,7 +837,7 @@ export default function KeikoSelect({
   }, [menuReady, activeIndex, searchPlaceholder]);
 
   function commit(next: FlatOption): void {
-    if (next.disabled) return;
+    if (next.disabled || held) return;
     onValueChange(next.value);
     closeMenu();
     triggerRef.current?.focus();
@@ -952,6 +975,8 @@ export default function KeikoSelect({
         activeIndex={activeIndex}
         ariaLabel={ariaLabel}
         flatOptions={flatOptions}
+        held={held}
+        status={menuStatus}
         menuClassName={menuClassName}
         menuCountLabel={menuCountLabel}
         menuId={menuId}

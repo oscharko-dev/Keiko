@@ -51,6 +51,8 @@ import styles from "./CodingWorkbenchWindow.module.css";
 interface CatalogState {
   readonly repositories: readonly ProjectWithAvailability[];
   readonly loading: boolean;
+  /** A read has succeeded: only then does a missing folder mean that it is not listed. */
+  readonly read: boolean;
   readonly error: boolean;
   readonly reload: () => void;
 }
@@ -73,6 +75,7 @@ function useGitRepositoryCatalog(refreshKey: string | undefined): CatalogState {
   const [repositories, setRepositories] = useState<readonly ProjectWithAvailability[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [read, setRead] = useState(false);
   const request = useRef(0);
   // A list refused without a connected browser is read again once the window has a session.
   const sessions = useCodingAppSessionRedemptions();
@@ -83,6 +86,7 @@ function useGitRepositoryCatalog(refreshKey: string | undefined): CatalogState {
       (projects) => {
         if (request.current !== sequence) return;
         setRepositories(projects);
+        setRead(true);
         setError(false);
         setLoading(false);
       },
@@ -100,7 +104,7 @@ function useGitRepositoryCatalog(refreshKey: string | undefined): CatalogState {
       request.current += 1;
     };
   }, [reload, refreshKey, sessions]);
-  return { repositories, loading, error, reload };
+  return { repositories, loading, read, error, reload };
 }
 
 // The folder name of a POSIX or a Windows path, ignoring trailing separators (#3630): the last
@@ -167,16 +171,20 @@ function repositoryOptions(
 ): readonly RepositoryOption[] {
   const registered = catalog.repositories.map((project) => registeredOption(project, t));
   if (root === null || registered.some((project) => project.value === root)) return registered;
-  return [
-    {
-      value: root,
-      label: repositoryName(root),
-      description: root,
-      disabled: true,
-      badge: t("codingWorkbench.repository.unavailable"),
-    },
-    ...registered,
-  ];
+  const own = { value: root, label: repositoryName(root), description: root };
+  if (!catalog.read) return [own, ...registered];
+  const unavailable = { disabled: true, badge: t("codingWorkbench.repository.unavailable") };
+  return [{ ...own, ...unavailable }, ...registered];
+}
+
+// What the open list is waiting for: its own first read, or the workspace being bound.
+function repositoryMenuStatus(
+  catalog: CatalogState,
+  busy: boolean,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  if (catalog.loading && !catalog.read) return t("codingWorkbench.repository.loading");
+  return busy ? t("codingWorkbench.repository.preparing") : undefined;
 }
 
 // The trigger of a chip: the setup form's field, or the composer's compact chip that hugs its
@@ -234,6 +242,8 @@ function RepositoryMenu({
       onValueChange={onSelect}
       onOpen={catalog.reload}
       busy={busy}
+      stayOpenWhileBusy
+      menuStatus={repositoryMenuStatus(catalog, busy, t)}
       disabled={locked}
       placeholder={label}
       ariaLabel={t("codingWorkbench.repository.choose")}

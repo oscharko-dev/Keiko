@@ -940,3 +940,48 @@ describe("CodingWorkbenchRepositorySelector reconnect of a changed folder (U-16)
     ).toHaveNoViolations();
   });
 });
+
+// Board #86: opening the list while Keiko is still reading called the person's own project
+// unavailable, and the workspace binding then closed the list under the pointer.
+describe("the repository list while Keiko is still reading", () => {
+  const ROOT = "/repos/plain-folder";
+
+  it("says it is loading instead of calling the chosen project unavailable", async () => {
+    const user = userEvent.setup();
+    const catalog = deferred<ProjectWithAvailability[]>();
+    selectableRepositories.mockReturnValue(catalog.promise);
+    listBranches.mockResolvedValue(branchList(["main"]));
+    renderSelector({ placement: "composer" });
+    await user.click(screen.getByRole("combobox", { name: "Choose coding repository" }));
+
+    const own = screen.getByRole("option", { name: /plain-folder/u });
+    expect(own).toBeEnabled();
+    expect(own).not.toHaveTextContent("unavailable");
+    expect(screen.getByText("Loading repositories…")).toBeVisible();
+
+    await act(async () => catalog.resolve([project(ROOT)]));
+    expect(screen.getByRole("listbox")).toBeVisible();
+    expect(screen.queryByText("Loading repositories…")).toBeNull();
+  });
+
+  it("keeps the open list while the workspace is bound, and holds its rows", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    selectableRepositories.mockResolvedValue([project(ROOT), project("/repos/other")]);
+    listBranches.mockResolvedValue(branchList(["main"]));
+    const view = renderSelector({ placement: "composer", onSelect });
+    await user.click(screen.getByRole("combobox", { name: "Choose coding repository" }));
+
+    view.rerender(selector({ placement: "composer", onSelect, busy: true }));
+    const other = await screen.findByRole("option", { name: /other/u });
+    expect(screen.getByText("Preparing the workspace…")).toBeVisible();
+    expect(other).toHaveAttribute("aria-disabled", "true");
+    await user.click(other);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByRole("listbox")).toBeVisible();
+
+    view.rerender(selector({ placement: "composer", onSelect }));
+    await user.click(screen.getByRole("option", { name: /other/u }));
+    expect(onSelect).toHaveBeenCalledWith("/repos/other");
+  });
+});

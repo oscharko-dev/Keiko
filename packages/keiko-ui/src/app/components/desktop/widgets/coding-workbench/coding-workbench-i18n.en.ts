@@ -872,6 +872,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.noMatches": "No matching repositories.",
   "codingWorkbench.repository.noBranchMatches": "No matching branches.",
   "codingWorkbench.repository.noBranch": "No branch",
+  "codingWorkbench.repository.preparing": "Preparing the workspace…",
   "codingWorkbench.repository.loading": "Loading repositories…",
   "codingWorkbench.repository.none": "Select a repository",
   "codingWorkbench.repository.noProject": "No project chosen yet: choose a folder.",

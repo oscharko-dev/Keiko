@@ -923,6 +923,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.noMatches": "Keine passenden Repositories.",
   "codingWorkbench.repository.noBranchMatches": "Keine passenden Branches.",
   "codingWorkbench.repository.noBranch": "Kein Branch",
+  "codingWorkbench.repository.preparing": "Arbeitsbereich wird vorbereitet…",
   "codingWorkbench.repository.loading": "Repositories werden geladen…",
   "codingWorkbench.repository.none": "Repository auswählen",
   "codingWorkbench.repository.noProject": "Noch kein Projekt gewählt: Wähle einen Ordner.",
