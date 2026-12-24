@@ -1291,9 +1291,23 @@ it("names on the model list the model a new chat starts with", async () => {
   expect((await conversationElections(deps)).server).toBe(CHAT_B);
 });
 
-it("names no new-chat model while no chat model is configured", () => {
+it("names no new-chat model while no chat model is activated", () => {
+  gatewayDouble();
   const deps = composition();
+  deps.gatewayConfig?.set(selectedChatConfig([CHAT_A, CHAT_B]), true, "none-activated");
   const body = handleModels({ url: new URL("http://127.0.0.1/api/models") } as RouteContext, deps)
     .body as { readonly newChatModelId?: string };
   expect(body.newChatModelId).toBeUndefined();
+});
+
+it("reads the saved choice at most once however often the model list is read", async () => {
+  const sink = loggedSink();
+  gatewayDouble();
+  const deps = composition();
+  deps.gatewayConfig?.set(selectedChatConfig(), true, "polled-list");
+  await activate(deps, CHAT_A);
+  for (let read = 0; read < 3; read += 1) {
+    handleModels({ url: new URL("http://127.0.0.1/api/models") } as RouteContext, deps);
+  }
+  expect(linesOf(sink, "gateway.model-choice.persistence")).toHaveLength(1);
 });

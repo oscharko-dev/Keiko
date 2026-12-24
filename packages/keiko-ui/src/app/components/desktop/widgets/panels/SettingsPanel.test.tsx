@@ -2041,7 +2041,7 @@ describe("SettingsPanel model roles and calm states", () => {
       expect(screen.getByRole("heading", { level: 4, name })).toBeInTheDocument();
     }
     // The control's name carries the model it shows (WCAG 2.5.3).
-    expect(screen.getByRole("button", { name: "Reranker: test-rerank-1" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Reranker: test-rerank-1" })).toBeEnabled();
   });
 
   async function changeSearchModel(): Promise<HTMLElement> {

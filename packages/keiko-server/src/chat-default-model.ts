@@ -23,6 +23,7 @@ const DEFAULT_CHAT_MODEL = "example-chat-model";
 export function defaultChatModelId(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
+  readChoice: typeof savedChatModelChoice = savedChatModelChoice,
 ): string {
   const config = currentGatewayConfig(deps);
   if (config === undefined) {
@@ -44,7 +45,7 @@ export function defaultChatModelId(
   const elected =
     chatModels.find((model) => model.id === DEFAULT_CHAT_MODEL && conversationReady(model)) ??
     electConversationDefault(preferActivatedModels(deps, chatModels), readinessObservation);
-  const saved = savedChatModelChoice(deps, correlationId ?? UNKNOWN_CORRELATION_ID);
+  const saved = readChoice(deps, correlationId ?? UNKNOWN_CORRELATION_ID);
   const modelId =
     (rememberedChatModel(chatModels, saved, elected, conversationReady) ?? elected)?.id ??
     DEFAULT_CHAT_MODEL;
@@ -70,4 +71,3 @@ function rememberedChatModel(
   }
   return chosen;
 }
-

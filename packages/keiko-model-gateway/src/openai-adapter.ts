@@ -667,6 +667,15 @@ function chatDispatchFields(
     toolCount: request.tools?.length ?? 0,
     ...(bounds === undefined ? {} : { readBudgetMs: bounds.budgetMs }),
     ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+    ...reasoningDispatchFields(shape, reasoningEffort),
+  };
+}
+
+function reasoningDispatchFields(
+  shape: LateSendShape,
+  reasoningEffort: DispatchedReasoningEffort | undefined,
+): Pick<ChatDispatchFields, "reasoningEffort" | "reasoningPreference"> {
+  return {
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     ...omittedSamplingField(shape.omittedSampling),
     ...(shape.reasoningPreference === undefined
@@ -1801,6 +1810,13 @@ interface WireRequest {
   readonly reasoningPreference: ReasoningPreferenceOutcome | undefined;
 }
 
+interface PreparedCall {
+  readonly secrets: readonly string[];
+  readonly start: number;
+  readonly catalog: GatewayToolCatalogBridge;
+  readonly toolRequest: GatewayCallRequest & Pick<ProviderGatewayRequest, "tools">;
+}
+
 interface LateSendShape {
   readonly omittedSampling: number;
   readonly config: ModelProviderConfig;
@@ -2208,10 +2224,9 @@ export class OpenAiAdapter implements ProviderAdapter {
     );
   }
 
-  call = async (
-    request: GatewayCallRequest,
-    config: ModelProviderConfig,
-  ): Promise<NormalizedResponse> => {
+  // What both chat paths settle before anything is sent. The sends and the read share one tool
+  // request: what a retry drops is remembered per request object.
+  private preparedCall(request: GatewayCallRequest, config: ModelProviderConfig): PreparedCall {
     const secrets = [
       config.apiKey,
       config.baseUrl,
@@ -2227,10 +2242,15 @@ export class OpenAiAdapter implements ProviderAdapter {
     }
     const start = this.now();
     const catalog = this.toolCatalog(request);
-    const toolRequest = {
-      ...request,
-      tools: catalog.tools.length === 0 ? undefined : catalog.tools,
-    };
+    const tools = catalog.tools.length === 0 ? undefined : catalog.tools;
+    return { secrets, start, catalog, toolRequest: { ...request, tools } };
+  }
+
+  call = async (
+    request: GatewayCallRequest,
+    config: ModelProviderConfig,
+  ): Promise<NormalizedResponse> => {
+    const { secrets, start, catalog, toolRequest } = this.preparedCall(request, config);
     const dispatched = await this.dispatchWithReasoningFallback(toolRequest, config, () =>
       this.dispatchWithOutputTokenFallback(toolRequest, config, (field) =>
         this.dispatch(toolRequest, withOutputTokenField(config, field), secrets),
@@ -2271,27 +2291,8 @@ export class OpenAiAdapter implements ProviderAdapter {
     config: ModelProviderConfig,
     bounds?: StreamReadBounds,
   ): AsyncGenerator<GatewayStreamChunk> {
-    const secrets = [
-      config.apiKey,
-      config.baseUrl,
-      ...(requiresReasoningState(request, config) ? (request.reasoningStateSecrets ?? []) : []),
-    ];
-    if (request.cancellationSignal?.aborted === true) {
-      throw requestAbortError(
-        request.cancellationSignal,
-        config.modelId,
-        secrets,
-        "before dispatch",
-      );
-    }
-    const start = this.now();
-    const catalog = this.toolCatalog(request);
-    const dispatched = await this.dispatchCompatibleStream(
-      { ...request, tools: catalog.tools.length === 0 ? undefined : catalog.tools },
-      config,
-      secrets,
-      bounds,
-    );
+    const { secrets, start, catalog, toolRequest } = this.preparedCall(request, config);
+    const dispatched = await this.dispatchCompatibleStream(toolRequest, config, secrets, bounds);
     try {
       const { response } = dispatched;
       if (!response.ok) {
@@ -2299,7 +2300,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         mapHttpError(response, config.modelId, secrets, errorPayload);
       }
       const read: StreamRead = {
-        request,
+        request: toolRequest,
         config,
         secrets,
         signal: dispatched.signal,
@@ -2739,14 +2740,11 @@ export class OpenAiAdapter implements ProviderAdapter {
   ): Promise<DispatchedResponse> {
     const url = chatCompletionsUrl(config);
     const readBounds = dispatchedReadBounds(stream, bounds);
+    const shape = { config, url, stream, includeUsage, readBounds };
     const { omittedSampling, reasoningPreference } = wire;
     const late = this.lateSend(wire.request, {
+      ...shape,
       omittedSampling,
-      config,
-      url,
-      stream,
-      includeUsage,
-      readBounds,
       reasoningPreference,
     });
     const deadline = requestDeadline(config.timeoutMs, readBounds, wire.request.cancellationSignal);

@@ -110,7 +110,8 @@ test("Settings > Models: every control reaches the server and shows its result @
 
   // The chat default stays visible and retrieval has its own independent controls.
   await expect(settings.getByRole("heading", { name: "Model roles" })).toBeVisible();
-  await expect(settings.getByText("Last used chat model")).toBeVisible();
+  // No chat model is active yet, so the role names none.
+  await expect(settings.getByTestId("model-role-chat")).toHaveText("Last used chat model");
   await expect(settings.getByRole("button", { name: /^Reranker: / })).toBeVisible();
 
   // Activate: the row's one action runs the check on the server.
@@ -124,6 +125,8 @@ test("Settings > Models: every control reaches the server and shows its result @
   ).toBeVisible();
   await expect(row.getByTestId(`model-status-${E2E_CHAT_MODEL_ID}`)).toHaveText(/Active/u);
   await expect.poll(() => serverSaysActive(request)).toBe(true);
+  // The model list the page reloads after the check names the model a new chat starts with.
+  await expect(settings.getByTestId("model-role-chat")).toHaveText(E2E_CHAT_MODEL_ID);
 
   // Check again: a second check on the same row.
   await row.getByRole("button", { name: "Check again" }).click();

@@ -465,7 +465,8 @@ describe("OpenAiAdapter reasoningPreference low", () => {
   }
 
   async function drain(h: Harness, request: GatewayRequest = PLAIN): Promise<void> {
-    for await (const chunk of h.adapter.callStream(request, CONFIG)) void chunk;
+    const chunks: unknown[] = [];
+    for await (const chunk of h.adapter.callStream(request, CONFIG)) chunks.push(chunk);
   }
 
   it.each([
@@ -568,11 +569,49 @@ describe("OpenAiAdapter reasoningPreference low", () => {
     expect(outcomes(h)).toEqual(["held-back", "sent", "omitted", "omitted", "overridden"]);
   });
 
+  type Step = "plain" | "off" | "low";
+  interface MemoCase {
+    readonly steps: readonly Step[];
+    readonly rejects: readonly string[];
+  }
+
+  const requestOf: Readonly<Record<Step, GatewayRequest>> = {
+    plain: PLAIN,
+    off: REQUEST,
+    low: LOW,
+  };
+
+  function wireOf(step: Step, seen: boolean): string | undefined {
+    if (step === "off") return "none";
+    return step === "low" && seen ? "low" : undefined;
+  }
+
+  async function holdsOverCallOrder({ steps, rejects }: MemoCase): Promise<void> {
+    resetChatCompatibilityMemoForTests();
+    const h = harness((body) =>
+      rejects.includes(String(body.reasoning_effort))
+        ? rejection("Unknown parameter", "reasoning_effort")
+        : reasoned("tokens"),
+    );
+    let seen = false;
+    const omitted = new Set<string>();
+    for (const step of steps) {
+      const wire = wireOf(step, seen);
+      const sent = wire === undefined || omitted.has(wire) ? undefined : wire;
+      const rejected = sent !== undefined && rejects.includes(sent);
+      const before = h.bodies.length;
+      await ask(h, requestOf[step]);
+      expect(sentEfforts(h).slice(before)).toEqual(rejected ? [sent, undefined] : [sent]);
+      if (rejected) omitted.add(sent);
+      // Only an answer to a request without a reasoning level shows the model's default.
+      seen ||= sent === undefined || rejected;
+    }
+  }
+
   // Whatever order the calls come in: "low" goes out only to a deployment seen reasoning that has
   // not rejected it, "none" until it rejected "none", and each value is rejected at most once.
   it("keeps what it saw and what it omits consistent over any call order", async () => {
-    type Step = "plain" | "off" | "low";
-    await checkProperty<{ steps: readonly Step[]; rejects: readonly string[] }>({
+    await checkProperty<MemoCase>({
       name: "observed and omitted reasoning memo",
       runs: 100,
       generate: (random) => ({
@@ -581,27 +620,21 @@ describe("OpenAiAdapter reasoningPreference low", () => {
         ),
         rejects: ["none", "low"].filter(() => random.chance(0.4)),
       }),
-      property: async ({ steps, rejects }) => {
-        resetChatCompatibilityMemoForTests();
-        const h = harness((body) =>
-          rejects.includes(String(body.reasoning_effort))
-            ? rejection("Unknown parameter", "reasoning_effort")
-            : reasoned("tokens"),
-        );
-        let seen = false;
-        const omitted = new Set<string>();
-        for (const step of steps) {
-          const wire = step === "off" ? "none" : step === "low" && seen ? "low" : undefined;
-          const sent = wire === undefined || omitted.has(wire) ? undefined : wire;
-          const rejected = sent !== undefined && rejects.includes(sent);
-          const before = h.bodies.length;
-          await ask(h, step === "plain" ? PLAIN : step === "off" ? REQUEST : LOW);
-          expect(sentEfforts(h).slice(before)).toEqual(rejected ? [sent, undefined] : [sent]);
-          if (rejected) omitted.add(sent);
-          // Only an answer to a request without a reasoning level shows the model's default.
-          if (sent === undefined || rejected) seen = true;
-        }
-      },
+      property: holdsOverCallOrder,
     });
+  });
+
+  // A retry chain the omission memo never records: the read must still see what the sends dropped.
+  it("learns from a stream whose dropped preference was retried once more", async () => {
+    const h = harness((body) => {
+      if ("reasoning_effort" in body) return rejection("Unknown parameter", "reasoning_effort");
+      if ("stream_options" in body)
+        return rejection("Unknown parameter: 'stream_options'", "stream_options");
+      return body.stream === true ? streamedWithReasoningTokens() : answer();
+    });
+    await drain(h, REQUEST);
+    await ask(h, LOW);
+    expect(h.bodies.at(-1)?.reasoning_effort).toBeUndefined();
+    expect(outcomes(h).at(-1)).not.toBe("held-back");
   });
 });

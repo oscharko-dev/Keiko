@@ -69,7 +69,7 @@ export async function deactivateAndRestart(session, artifact) {
         item.url().endsWith("/api/gateway/readiness/deactivation") &&
         item.request().method() === "POST",
     ),
-    page.getByRole("menuitem", { name: "Deactivate", exact: true }).click(),
+    page.getByRole("menuitem", { name: /^Deactivate/u }).click(),
   ]);
   check(reply.ok(), "deactivate-refused");
   await expect(row.getByRole("button", { name: "Activate", exact: true })).toBeVisible();

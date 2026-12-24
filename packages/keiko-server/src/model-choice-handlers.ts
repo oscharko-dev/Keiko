@@ -94,14 +94,26 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
     if (read?.unread === true)
       unreadChatDefaults.set(deps.uiDbPath, unreadChatDefaults.get(deps.uiDbPath) ?? new Set());
     else unreadChatDefaults.delete(deps.uiDbPath);
-    if (saved === undefined) savedChatChoices.delete(deps.uiDbPath);
-    else savedChatChoices.set(deps.uiDbPath, saved);
+    savedChatChoices.set(deps.uiDbPath, saved);
   }
   return saved;
 }
 
+/**
+ * The saved choice for a passive listing: what this process last read or wrote, so that a polled
+ * route adds no file read and no Activity Log line; only the first call reads the file.
+ */
+export function peekSavedChatModelChoice(
+  deps: ChoiceDeps,
+  correlationId: string,
+): string | undefined {
+  if (deps.uiDbPath !== undefined && savedChatChoices.has(deps.uiDbPath))
+    return savedChatChoices.get(deps.uiDbPath);
+  return savedChatModelChoice(deps, correlationId);
+}
+
 // The chat model this process last saved per file: a turn with the same model writes nothing.
-const savedChatChoices = new Map<string, string>();
+const savedChatChoices = new Map<string, string | undefined>();
 // Files whose last read failed because another program held them, with every default a Chat then
 // started with: a turn with such a default must not replace the choice nobody could read.
 const unreadChatDefaults = new Map<string, Set<string>>();
