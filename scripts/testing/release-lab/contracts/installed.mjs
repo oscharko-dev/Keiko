@@ -354,6 +354,42 @@ function callsOf(body) {
   return calls;
 }
 
+function branchCalls({ expression, thenStatement, elseStatement }) {
+  const then = certainCalls(thenStatement);
+  const other = elseStatement ? certainCalls(elseStatement) : new Set();
+  const kept = [...then, ...other].filter(
+    (name) => !ASSERTION.test(name) || (then.has(name) && other.has(name)),
+  );
+  return [...callsOf(expression), ...kept];
+}
+
+// Calls that run whatever an unknown `if` decides. A guard helper stays; a direct assertion
+// counts only when both sides make it.
+function certainCalls(body) {
+  const calls = new Set();
+  function visit(node) {
+    if (ts.isIfStatement(node) && literalTruth(node.expression) === undefined) {
+      for (const name of branchCalls(node)) calls.add(name);
+      return;
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !vacuousCheck(node))
+      calls.add(node.expression.text);
+    visitReachable(node, visit);
+  }
+  visit(body);
+  return calls;
+}
+
+function certainMatcher(node) {
+  if (ts.isCallExpression(node) && matcher(node.expression)) return true;
+  if (ts.isIfStatement(node) && literalTruth(node.expression) === undefined) {
+    const { expression, thenStatement, elseStatement } = node;
+    if (certainMatcher(expression)) return true;
+    return elseStatement && certainMatcher(thenStatement) && certainMatcher(elseStatement);
+  }
+  return visitReachable(node, certainMatcher);
+}
+
 const declarationCache = new WeakMap();
 
 function declarations(tree) {
@@ -368,7 +404,8 @@ function declarations(tree) {
       exported,
       body: statement.body,
       calls: callsOf(statement.body),
-      matcher: hasAssertion(statement.body),
+      certain: certainCalls(statement.body),
+      matcher: certainMatcher(statement.body),
       throws: throwsFailure(statement.body),
     });
   }
@@ -376,10 +413,10 @@ function declarations(tree) {
   return functions;
 }
 
-function reachable(functions, entry, blocked) {
+function reachable(functions, entry, blocked, edges = "calls") {
   const calls = new Set([entry]);
   for (const name of calls) {
-    for (const called of functions.get(name)?.calls ?? [])
+    for (const called of functions.get(name)?.[edges] ?? [])
       if (called !== blocked) calls.add(called);
   }
   return calls;
@@ -421,7 +458,7 @@ function importedAssertions(tree) {
 export function exportedAssertion(tree, name, context) {
   const functions = declarations(tree);
   if (!functions.get(name)?.exported) return false;
-  const calls = [...reachable(functions, name)];
+  const calls = [...reachable(functions, name, undefined, "certain")];
   const failsLocally = calls.some((called) => {
     const body = functions.get(called);
     return body?.throws || (context.matchers && body?.matcher);
@@ -446,7 +483,7 @@ export function installedBinding(reference, tree, runner, companion, context) {
     throw new Error(`missing installed lab entry or exported function in ${path}`);
   if (!invoked(functions, entry, title, runner))
     throw new Error(`unreachable lab function ${entry} → ${title}`);
-  const assertions = [...reachable(functions, title, companion)];
+  const assertions = [...reachable(functions, title, companion, "certain")];
   const observed = context.matchers && assertions.some((name) => functions.get(name)?.matcher);
   const imported = verifyImportedAssertions(assertions, functions, tree, path, context.verify);
   if (runner) {

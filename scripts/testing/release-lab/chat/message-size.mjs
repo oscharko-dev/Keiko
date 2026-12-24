@@ -44,6 +44,10 @@ function observe(chat) {
   const stopAnswers = onChatTurnAnswer(page, {
     answered,
     refused: (request) => requests.delete(request),
+    failed: (request, error) => {
+      const observed = requests.get(request);
+      if (observed) observed.failure = error.message;
+    },
   });
   return {
     requests,
@@ -59,13 +63,14 @@ function acceptedReceipt(row, requests) {
     encoding: row.encoding,
     expectedBytes: row.bytes,
     requests: [...requests.values()].map(
-      ({ route, content, sameChat, status, eventStream, malformed }) => ({
+      ({ route, content, sameChat, status, eventStream, malformed, failure }) => ({
         route,
         sameChat,
         ...boundaryInputWitness(row.input, content),
         status: status ?? null,
         eventStream: eventStream ?? null,
         malformed: malformed === true,
+        failure: failure ?? null,
       }),
     ),
   };

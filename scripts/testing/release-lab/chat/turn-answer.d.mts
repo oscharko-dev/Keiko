@@ -56,6 +56,7 @@ export function onChatTurnAnswer(
   listeners: {
     answered(answer: ChatTurnAnswer): void;
     refused?(request: ChatTurnRequest): void;
+    failed?(request: ChatTurnRequest, error: Error): void;
   },
 ): () => void;
 export function chatTurnLeft(request: ChatTurnRequest): boolean;

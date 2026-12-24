@@ -8,6 +8,7 @@ import {
   isActivityLogCorrelationId,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { expect } from "@playwright/test";
+import semver from "semver";
 import { workspaceStorageArgs } from "../../../lib/workspace-storage-fixture.mjs";
 import { activateWindow } from "../../../../tests/e2e/support/window-chrome.ts";
 import { startInstalledDesktop } from "../desktop/installed-desktop.mjs";
@@ -170,9 +171,14 @@ export async function openSettingsWhenReady(page, modelId) {
   return settings;
 }
 
+// The model list changed with 1.6.0; its release candidates already have the new one.
+export function usesLegacyModelList(version) {
+  return version !== undefined && semver.lt(version, "1.6.0-0");
+}
+
 export async function activate(page, modelId, version) {
   const settings = await openSettingsWhenReady(page, modelId);
-  if (version === "1.5.18") {
+  if (usesLegacyModelList(version)) {
     const row = settings
       .locator(".ml-row")
       .filter({ has: page.getByText(modelId, { exact: true }) });

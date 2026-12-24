@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +12,7 @@ import {
   critical,
   distinguish,
   judgment,
+  runGate,
 } from "../../../../scripts/testing/release-lab/qualification/rehearsal.mjs";
 
 const register = JSON.parse(readFileSync("docs/qa/instruments/register.json", "utf8")) as {
@@ -93,4 +95,16 @@ it("withholds the verdict if any release-critical instrument disappears", () => 
         instruments: register.instruments.filter((item) => item !== dropped),
       }),
     ).toThrow();
+});
+
+it("names the failed check when the rehearsal is unavailable", () => {
+  const cli = "scripts/testing/release-lab/qualification/rehearsal.mjs";
+  const run = spawnSync(process.execPath, [cli], { encoding: "utf8" });
+  expect(run.status).toBe(2);
+  expect(run.stderr).toBe("FAIL measurement rehearsal unavailable rehearsal-output\n");
+});
+
+it("ends a measurement gate that hangs and does not pass it", () => {
+  expect(runGate(["-e", "setInterval(() => {}, 1000)"], 200)).toBe(false);
+  expect(runGate(["-e", ""])).toBe(true);
 });

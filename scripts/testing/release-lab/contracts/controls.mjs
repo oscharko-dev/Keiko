@@ -175,6 +175,14 @@ function proofSliceControls() {
     ],
     ["new module setup", stale("const LIMIT", 'vi.mock("./probe.js");\nconst LIMIT')],
     [
+      "new write in a default",
+      stale("const LIMIT", "const ready = (probe.state = 1);\nconst LIMIT"),
+    ],
+    [
+      "new increment in a declaration",
+      stale("const LIMIT", "const calls = probe.count++;\nconst LIMIT"),
+    ],
+    [
       "whole-file pin on a test",
       refusals(review([wholeFile], DOCUMENT, SLICED), "installed evidence requires a named entry"),
     ],
@@ -323,6 +331,7 @@ function instrumentControls() {
     ...assertionBoundaryControls(),
     ...unreachedControls(),
     ...vacuousControls(),
+    ...conditionalAssertionControls(),
   ];
 }
 
@@ -649,6 +658,33 @@ function vacuousControls() {
     ["conditional constant", changeTest(stub("true ? true : expect(result).toBe(9);"))],
     ["post-exit suite", changeTest('describe("dead", () => { return; ' + NEGATIVE + "});")],
     ["control only calls positive", installed("export function rejects() { reads(); }")],
+  ];
+}
+
+function conditionalAssertionControls() {
+  return [
+    [
+      "assertion under an unknown condition",
+      installed("export function rejects() { if (probe.optional) check(probe() !== 9); }"),
+    ],
+    [
+      "assertion missing on one path of an else-if",
+      installed(
+        "export function rejects() { if (probe.a) check(probe() !== 9); else if (probe.b) check(probe() < 9); }",
+      ),
+    ],
+    [
+      "assertion on both sides of a condition",
+      installed(
+        "export function rejects() { if (probe.optional) check(probe() !== 9); else check(probe() < 9); }",
+      ),
+    ],
+    [
+      "guard helper under a condition",
+      installed(
+        "function guard() { check(probe() !== 9); }\nexport function rejects() { if (probe.optional) guard(); }",
+      ),
+    ],
   ];
 }
 

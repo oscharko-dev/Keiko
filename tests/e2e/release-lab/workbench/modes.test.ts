@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import {
   admittedWithoutWorkbenchMemoryWait,
   assertComparableWorkbenchPressure,
@@ -22,6 +22,7 @@ import {
   assertWorkbenchMemorySample,
   correctWorkbenchMemoryLanes,
   guardMemoryObservation,
+  installedWorkbenchMemoryAdmission,
   installedAdmissionReadings,
   memoryViewPreload,
   parseWorkbenchMacFreePages,
@@ -430,4 +431,65 @@ it("LAB-0412 requires a completed Workbench and authenticated remote response af
     expect(() => {
       assertWorkbenchMemoryOutcome({ ...completed, remote: { ...remote, ...control } });
     }).toThrow("workbench-memory-remote-turn-unproven");
+});
+
+it("LAB-0412 refuses edited files under the official release's package-lock label", async () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-memory-payload-"));
+  try {
+    for (const dir of ["dist/cli", "vendor", "node_modules/@oscharko-dev"])
+      mkdirSync(join(root, dir), { recursive: true });
+    writeFileSync(join(root, "package.json"), "{}");
+    const bin = join(root, "dist/cli/index.js");
+    writeFileSync(bin, "// edited after installation\n");
+    await expect(
+      installedWorkbenchMemoryAdmission({
+        theme: "light",
+        previousArtifact: { from: "npm", productVersion: "1.7.0", bin },
+        previousArtifactIntegrity:
+          "sha512-LDZkT6agAK+tbj5VeJpYq6WgWmxzlrqSH/JCxXNzsMchEWYQgn8Ec9tn/KxKmmckTWHSSAG/Kpqubg6ZpKnZnA==",
+        artifact: { from: "npm", productVersion: "1.7.1", bin: bin + ".candidate" },
+        remoteProfile: () => Promise.reject(new Error("not reached")),
+        awaitHostPhase: () => Promise.resolve(),
+      } as unknown as Parameters<typeof installedWorkbenchMemoryAdmission>[0]),
+    ).rejects.toThrow("workbench-memory-skip-1-7-0-artifact-required");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("LAB-0412 refuses edited files under the corrected release's package-lock label", async () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-memory-candidate-"));
+  const previous = join(root, "previous/dist/cli/index.js");
+  const candidate = join(root, "candidate/dist/cli/index.js");
+  // Only the reference installation is reported as published; the candidate's files are not.
+  vi.doMock(
+    "../../../../scripts/testing/release-lab/qualification/installed.mjs",
+    async (load) => ({
+      ...(await load<object>()),
+      packagePayloadDigest: (folder: string): string =>
+        folder.endsWith("previous")
+          ? "51aca8b347d615f0c0660f97d62cd51a5757f4f15f2e9be1cf9fa36e8b71f304"
+          : "edited",
+    }),
+  );
+  vi.resetModules();
+  try {
+    const lab = await import("../../../../scripts/testing/release-lab/workbench/modes.mjs");
+    await expect(
+      lab.installedWorkbenchMemoryAdmission({
+        theme: "light",
+        previousArtifact: { from: "npm", productVersion: "1.7.0", bin: previous },
+        previousArtifactIntegrity:
+          "sha512-LDZkT6agAK+tbj5VeJpYq6WgWmxzlrqSH/JCxXNzsMchEWYQgn8Ec9tn/KxKmmckTWHSSAG/Kpqubg6ZpKnZnA==",
+        artifact: { from: "npm", productVersion: "1.7.1", bin: candidate },
+        artifactIntegrity:
+          "sha512-lq4CkY1yUsXItzpRmDYkaWX5NIJZob+3/VUSXy2CEQdwxb2vzAikfBJBDVxpxcmBwrd+4WwUkmCzNkOExFP9lw==",
+        remoteProfile: () => Promise.reject(new Error("not reached")),
+        awaitHostPhase: () => Promise.resolve(),
+      } as unknown as Parameters<typeof lab.installedWorkbenchMemoryAdmission>[0]),
+    ).rejects.toThrow("workbench-memory-skip-1-7-1-artifact-required");
+  } finally {
+    vi.doUnmock("../../../../scripts/testing/release-lab/qualification/installed.mjs");
+    rmSync(root, { recursive: true, force: true });
+  }
 });

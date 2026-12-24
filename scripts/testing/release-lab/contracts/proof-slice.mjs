@@ -84,11 +84,22 @@ function fileWideDoubles(node, found = []) {
   return found;
 }
 
-// A declaration can install a spy or run a static block without any test naming it.
+function writes(node) {
+  if (ts.isBinaryExpression(node)) {
+    const { kind } = node.operatorToken;
+    return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+  }
+  if (!ts.isPrefixUnaryExpression(node) && !ts.isPostfixUnaryExpression(node)) return false;
+  const { PlusPlusToken, MinusMinusToken } = ts.SyntaxKind;
+  return node.operator === PlusPlusToken || node.operator === MinusMinusToken;
+}
+
+// A declaration can write state, install a spy or run a static block without any test naming it.
 function actsWhenDeclared(node) {
   if (ts.isClassStaticBlockDeclaration(node)) return true;
   if (ts.isFunctionLike(node)) return false;
   if (ts.isIdentifier(node) && node.text === "vi") return true;
+  if (writes(node)) return true;
   return ts.forEachChild(node, actsWhenDeclared) ?? false;
 }
 

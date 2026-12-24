@@ -372,9 +372,13 @@ export async function answerToChatTurn(request, { timeout = answerDeadlineMs } =
 
 /**
  * Reports each turn's answer once its status is known. `refused` names a request whose turn did not
- * start. An answer that never arrives is not reported, so its observer keeps it as unanswered.
+ * start. An answer that never arrives is not reported, so its observer keeps it as unanswered;
+ * `failed` gets the reason.
  */
-export function onChatTurnAnswer(page, { answered, refused = () => undefined }) {
+export function onChatTurnAnswer(
+  page,
+  { answered, refused = () => undefined, failed = () => undefined },
+) {
   let observing = true;
   const received = (response) => {
     if (carriageRefused(response)) return refused(response.request());
@@ -383,7 +387,9 @@ export function onChatTurnAnswer(page, { answered, refused = () => undefined }) 
       (answer) => {
         if (observing) answered(answer);
       },
-      () => undefined,
+      (error) => {
+        if (observing) failed(response.request(), error);
+      },
     );
   };
   page.on("response", received);

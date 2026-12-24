@@ -467,6 +467,24 @@ describe("red and unstable runs", () => {
   describe("when GitHub had no runner (ADR-0161)", () => {
     const events = (result, id) => result.chart(id).points.flatMap((point) => point.events);
 
+    it("keeps a real red whose new attempt measured nothing", async () => {
+      const world = calm(2);
+      const again = run({ conclusion: "failure", run_attempt: 2 });
+      world.pullRuns = [again];
+      const failed = [{ status: "completed", conclusion: "failure" }];
+      attempt(world, again, 1, "failure");
+      attempt(world, again, 2, "failure", [
+        {
+          id: 9,
+          name: "verdict",
+          conclusion: "failure",
+          steps: [{ ...failed[0], name: "Stop without a verdict" }],
+        },
+      ]);
+      const result = await measure(world, []);
+      expect(events(result, "red-pull-request-runs")).toEqual([`red run ${String(again.id)}`]);
+    });
+
     it("does not call a run unstable that was started again for want of a runner", async () => {
       const world = calm(2);
       const restarted = run({ head_branch: "branch-1", run_attempt: 2 });

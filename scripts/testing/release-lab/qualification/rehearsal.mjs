@@ -24,7 +24,7 @@ import {
   releaseBlockers,
   REGISTER_PATH,
 } from "../../../check-instrument-register.mjs";
-import { check, mustReject } from "../desktop/proof.mjs";
+import { check, failureCode, mustReject } from "../desktop/proof.mjs";
 import { coordinates, exactJob, executed, listed } from "../publication/capture.mjs";
 import { digest, directory, json } from "../workbench/evidence.mjs";
 import {
@@ -275,15 +275,22 @@ const gates = new Map([
   ],
 ]);
 
-function gateState(id, scripts) {
-  const [script, ...args] = gates.get(id);
-  check(scripts[script] === "node " + args.join(" "), "measurement-command-drift");
+// A bound for a hung gate only.
+export function runGate(args, timeout = 30 * 60_000) {
   const run = spawnSync(process.execPath, args, {
     cwd: repo,
     stdio: "ignore",
     env: { ...process.env, KEIKO_OS_KEYCHAIN: "off" },
+    timeout,
+    killSignal: "SIGKILL",
   });
   return run.status === 0 && !run.error && !run.signal;
+}
+
+function gateState(id, scripts) {
+  const [script, ...args] = gates.get(id);
+  check(scripts[script] === "node " + args.join(" "), "measurement-command-drift");
+  return runGate(args);
 }
 
 export function critical(register) {
@@ -363,8 +370,8 @@ if (isLabEntryPoint(import.meta.url)) {
     process.stdout.write(
       result.passed ? "PASS critical measurements\n" : "FAIL unqualified critical measurements\n",
     );
-  } catch {
-    process.stderr.write("FAIL measurement rehearsal unavailable\n");
+  } catch (error) {
+    process.stderr.write("FAIL measurement rehearsal unavailable " + failureCode(error) + "\n");
     process.exitCode = 2;
   }
 }

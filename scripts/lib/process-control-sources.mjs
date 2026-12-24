@@ -421,9 +421,17 @@ async function measuredRed(reader, run) {
 
 /** The run with its verdict when it finished, judged and did the watched work, else null. */
 async function finishedRun(reader, run, job) {
-  const judged = await withVerdict(reader, run, () => true);
+  return countedRun(reader, run, await withVerdict(reader, run, () => true), job);
+}
+
+/** `judged` as it counts; a red attempt that measured nothing leaves the verdict before it. */
+async function countedRun(reader, run, judged, job) {
   if (!isDecided(judged) || !(await didItsWork(reader, judged, job))) return null;
-  return isRed(judged) ? measuredRed(reader, judged) : judged;
+  if (!isRed(judged)) return judged;
+  const red = await measuredRed(reader, judged);
+  if (red !== null) return red;
+  const earlier = await lastVerdict(reader, run, (judged.judgedBy ?? run.run_attempt) - 1);
+  return earlier && countedRun(reader, run, { ...run, status: "completed", ...earlier }, job);
 }
 
 /** The first `count` runs of a list that count; older ones are not asked about. */

@@ -90,7 +90,7 @@ function service(pkg, counts, visible, attempts, onProbe) {
   };
 }
 
-async function child(cwd, input) {
+export async function publisherResult(cwd, input) {
   const worker = fork(new URL("publisher.mjs", import.meta.url), [], {
     cwd,
     execArgv: [],
@@ -102,7 +102,7 @@ async function child(cwd, input) {
   const finished = once(worker, "exit");
   worker.send(input);
   const [code] = await finished;
-  requireProof(code === 0, "npm process");
+  requireProof(code === 0, "npm process: " + (messages[0]?.failure ?? "no diagnostic"));
   return single(messages, "publisher response");
 }
 
@@ -124,13 +124,16 @@ async function campaign(policy, visible, missing, onProbe) {
     await once(server, "listening");
     const registry = "http://127.0.0.1:" + String(server.address().port) + "/";
     const input = { registry, pkg, policy, commit: randomBytes(20).toString("hex") };
-    const observed = await child(scratch, input);
+    const observed = await publisherResult(scratch, input);
     requireProof(observed.verified === (missing === undefined), "visibility verdict");
     if (missing !== undefined) {
       requireProof(observed[missing] === "missing", "delayed endpoint");
       const peer = missing === "tag" ? "version" : "tag";
       requireProof(observed[peer] === "available", "independent visibility");
-      requireProof((await child(scratch, { ...input, retry: true })).blocked === true, "restart");
+      requireProof(
+        (await publisherResult(scratch, { ...input, retry: true })).blocked === true,
+        "restart",
+      );
     }
     requireProof(!failed, "loopback service");
     requireObservation(counts, policy.attempts);

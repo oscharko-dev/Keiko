@@ -5,12 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // Load the drivers with the suite. A first import inside a case would count against its time limit.
-import "../../../../scripts/testing/release-lab/publication/registry.mjs";
+import { publisherResult } from "../../../../scripts/testing/release-lab/publication/registry.mjs";
 import {
   selectArtifacts,
   verifiedRelease,
 } from "../../../../scripts/testing/release-lab/publication/archives.mjs";
 import {
+  assertDesktopPlatformEvidence,
+  desktopPlatformEvidence,
+  rejectDesktopPlatformMutations,
   requireActionCounts,
   requireActionTiming,
   requireAdvanceConcurrency,
@@ -249,4 +252,23 @@ it("LAB-0129 selects the published artifacts from the tag build and its release 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it("carries the publisher's own reason to its parent", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "keiko-publisher-reason-"));
+  try {
+    const input = { pkg: { name: "not-a-lab-package", version: "1.0.0" }, retry: false };
+    await expect(publisherResult(cwd, input)).rejects.toThrow("npm process: local package");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+it("declares the desktop platform evidence exports", () => {
+  for (const exported of [
+    assertDesktopPlatformEvidence,
+    desktopPlatformEvidence,
+    rejectDesktopPlatformMutations,
+  ])
+    expect(exported).toBeTypeOf("function");
 });

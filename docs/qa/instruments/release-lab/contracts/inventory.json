@@ -309,14 +309,14 @@
           "path": "scripts/testing/release-lab/qualification/rehearsal.mjs",
           "entry": "checkoutGates",
           "title": "runProvisionedCheckoutTools",
-          "sha256": "24d67f3673666e157c2b1d7118e80ec6fca03c1d910d1013399b182772ca4267",
+          "sha256": "3ef6f81aa118f02be7cdf4114a7ef99587afc52d7c3d1cf563e049b4b9f03d29",
           "labId": "LAB-0421"
         },
         "negative": {
           "path": "scripts/testing/release-lab/qualification/rehearsal.mjs",
           "entry": "checkoutGates",
           "title": "rejectUncheckedCheckout",
-          "sha256": "24d67f3673666e157c2b1d7118e80ec6fca03c1d910d1013399b182772ca4267",
+          "sha256": "3ef6f81aa118f02be7cdf4114a7ef99587afc52d7c3d1cf563e049b4b9f03d29",
           "labId": "LAB-0421"
         },
         "breaks": "Remove an authentic native provision step from its hosted job and run the real native dependency validators in a disposable root without the approved files.",
@@ -2087,14 +2087,14 @@
           "path": "scripts/testing/release-lab/models/lifetime.mjs",
           "entry": "modelLifetime",
           "title": "restoreActivation",
-          "sha256": "c15d8b26868cb6d6464fae54d507152996a94f9e8c075d1a5a2b176b7c708f2b",
+          "sha256": "91d3b94ab0b7d749106825a94cdc6932a27401e5bc7f219507c7e4138cc2fa96",
           "labId": "LAB-0009"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/lifetime.mjs",
           "entry": "modelLifetime",
           "title": "deactivateAndRestart",
-          "sha256": "c15d8b26868cb6d6464fae54d507152996a94f9e8c075d1a5a2b176b7c708f2b",
+          "sha256": "91d3b94ab0b7d749106825a94cdc6932a27401e5bc7f219507c7e4138cc2fa96",
           "labId": "LAB-0009"
         },
         "breaks": "After the same real provider survives a restart and an upgrade, explicit deactivation must survive a second restart and fail the active-state check.",
@@ -7288,14 +7288,14 @@
           "path": "scripts/testing/release-lab/editor/manual.mjs",
           "entry": "repositoryDialogLifecycle",
           "title": "assertRepositoryDialogSettlement",
-          "sha256": "ea58fd3c2f33653a6464a7008c0996690bd7ea31e58405b4eedddc39ea74bdfc",
+          "sha256": "4c9a04b9dc6ebca21f167216e324f1d1e86f841d31a753f467553e774aba1c88",
           "labId": "LAB-0414"
         },
         "negative": {
           "path": "scripts/testing/release-lab/editor/manual.mjs",
           "entry": "repositoryDialogLifecycle",
           "title": "verifyRepositoryDialogPhysicalWire",
-          "sha256": "ea58fd3c2f33653a6464a7008c0996690bd7ea31e58405b4eedddc39ea74bdfc",
+          "sha256": "4c9a04b9dc6ebca21f167216e324f1d1e86f841d31a753f467553e774aba1c88",
           "labId": "LAB-0414"
         },
         "breaks": "Delay real server replies across cancellation and replacement, and reject evidence that treats a discarded reply as live or uses nested emitter records instead of physical Activity Log rows.",
@@ -7700,14 +7700,14 @@
           "path": "scripts/testing/release-lab/workbench/modes.mjs",
           "entry": "operatingModes",
           "title": "assertSelection",
-          "sha256": "9a166f9cfa0ba95b16053dd24475dbab6c4b900e2fdd76fabf7de7fa24ed1a38",
+          "sha256": "00ed57f0fbffd2ebf746fe11911ae15e3c42ec2ab6ff0ee7d8f776f44a221d01",
           "labId": "LAB-0178"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/modes.mjs",
           "entry": "operatingModes",
           "title": "rejectWidening",
-          "sha256": "9a166f9cfa0ba95b16053dd24475dbab6c4b900e2fdd76fabf7de7fa24ed1a38",
+          "sha256": "00ed57f0fbffd2ebf746fe11911ae15e3c42ec2ab6ff0ee7d8f776f44a221d01",
           "labId": "LAB-0178"
         },
         "breaks": "Exercise all three modes from the default, then restart under both narrower server ceilings. A forged Full access result and a falsely unrestricted deployment must each invalidate the proof.",
@@ -8614,7 +8614,7 @@
         "positive": {
           "path": "scripts/testing/release-lab/editor/manual.mjs",
           "title": "manualEditor",
-          "sha256": "ea58fd3c2f33653a6464a7008c0996690bd7ea31e58405b4eedddc39ea74bdfc",
+          "sha256": "4c9a04b9dc6ebca21f167216e324f1d1e86f841d31a753f467553e774aba1c88",
           "entryPath": "scripts/testing/release-lab/editor/recovery.mjs",
           "entry": "recover",
           "entrySha256": "88b06c47b3a7a268a9351c28b52f67416baa0fd599a9c0bd78101c5abe24100f",
@@ -8623,7 +8623,7 @@
         "negative": {
           "path": "scripts/testing/release-lab/editor/manual.mjs",
           "title": "safetyBoundary",
-          "sha256": "ea58fd3c2f33653a6464a7008c0996690bd7ea31e58405b4eedddc39ea74bdfc",
+          "sha256": "4c9a04b9dc6ebca21f167216e324f1d1e86f841d31a753f467553e774aba1c88",
           "entryPath": "scripts/testing/release-lab/editor/recovery.mjs",
           "entry": "recover",
           "entrySha256": "88b06c47b3a7a268a9351c28b52f67416baa0fd599a9c0bd78101c5abe24100f",
@@ -8636,7 +8636,7 @@
       {
         "positive": {
           "path": "scripts/testing/release-lab/editor/manual.mjs",
-          "sha256": "ea58fd3c2f33653a6464a7008c0996690bd7ea31e58405b4eedddc39ea74bdfc",
+          "sha256": "4c9a04b9dc6ebca21f167216e324f1d1e86f841d31a753f467553e774aba1c88",
           "entryPath": "scripts/testing/release-lab/editor/recovery.mjs",
           "entry": "recover",
           "entrySha256": "88b06c47b3a7a268a9351c28b52f67416baa0fd599a9c0bd78101c5abe24100f",
@@ -8645,7 +8645,7 @@
         },
         "negative": {
           "path": "scripts/testing/release-lab/editor/manual.mjs",
-          "sha256": "ea58fd3c2f33653a6464a7008c0996690bd7ea31e58405b4eedddc39ea74bdfc",
+          "sha256": "4c9a04b9dc6ebca21f167216e324f1d1e86f841d31a753f467553e774aba1c88",
           "entryPath": "scripts/testing/release-lab/editor/recovery.mjs",
           "entry": "recover",
           "entrySha256": "88b06c47b3a7a268a9351c28b52f67416baa0fd599a9c0bd78101c5abe24100f",
@@ -8681,14 +8681,14 @@
         "positive": {
           "path": "scripts/testing/release-lab/editor/manual.mjs",
           "title": "selectChatRepositoryFile",
-          "sha256": "ea58fd3c2f33653a6464a7008c0996690bd7ea31e58405b4eedddc39ea74bdfc",
+          "sha256": "4c9a04b9dc6ebca21f167216e324f1d1e86f841d31a753f467553e774aba1c88",
           "entry": "chatRepositorySearch",
           "labId": "LAB-0409"
         },
         "negative": {
           "path": "scripts/testing/release-lab/editor/manual.mjs",
           "title": "assertRepositorySearchRoot",
-          "sha256": "ea58fd3c2f33653a6464a7008c0996690bd7ea31e58405b4eedddc39ea74bdfc",
+          "sha256": "4c9a04b9dc6ebca21f167216e324f1d1e86f841d31a753f467553e774aba1c88",
           "entry": "chatRepositorySearch",
           "labId": "LAB-0409"
         },
@@ -8701,7 +8701,7 @@
       {
         "path": "scripts/testing/release-lab/editor/manual.mjs",
         "title": "safetyBoundary",
-        "sha256": "ea58fd3c2f33653a6464a7008c0996690bd7ea31e58405b4eedddc39ea74bdfc",
+        "sha256": "4c9a04b9dc6ebca21f167216e324f1d1e86f841d31a753f467553e774aba1c88",
         "entryPath": "scripts/testing/release-lab/editor/recovery.mjs",
         "entry": "recover",
         "entrySha256": "88b06c47b3a7a268a9351c28b52f67416baa0fd599a9c0bd78101c5abe24100f",

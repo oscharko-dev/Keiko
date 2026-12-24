@@ -67,7 +67,7 @@ const HARMLESS = new RegExp(
 );
 const DOUBT = new RegExp(
   [
-    "\\b(?:fail\\w*|error\\w*|broke\\w*|crash\\w*|threw|timed out|red|not|cannot|never|unable|\\w+n't)\\b",
+    "\\b(?:fail\\w*|error\\w*|broke\\w*|crash\\w*|threw|timed out|red|not|cannot|never|unable|\\w+n't|problems|regressions|issues)\\b",
     "\\b(?:might|would|should|could|if|unless|except\\w*|earlier|previously)\\b|(?<!-)\\bonly\\b|\\?",
     `\\b${NONE}(?: \\w+)? (?:tests?|suites?|pass\\w*)\\b|[:=]\\s*no\\b`,
     `\\bpass\\w*\\s*[:=]?\\s*(?:0|none|zero)\\b|\\bexit (?:code|status)\\s*[:=]?\\s*[1-9]`,

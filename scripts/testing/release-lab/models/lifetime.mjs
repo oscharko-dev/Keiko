@@ -12,6 +12,7 @@ import {
   completedReply,
   openChat,
   openSettingsWhenReady,
+  usesLegacyModelList,
 } from "../chat/session.mjs";
 import { logRows } from "../chat/draft-evidence.mjs";
 import { waitForChatTurn } from "../chat/turn-answer.mjs";
@@ -33,7 +34,7 @@ async function settingsRow(session, expected, version) {
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   const settings = await openSettingsWhenReady(page, modelId);
-  if (version === "1.5.18") {
+  if (usesLegacyModelList(version)) {
     const row = settings
       .locator(".ml-row")
       .filter({ has: page.getByText(modelId, { exact: true }) });

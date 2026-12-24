@@ -589,7 +589,7 @@ async function openInitialRepository({ page, baseURL }, root) {
   return window;
 }
 
-function holdRepositoryRegistration({ page, baseURL }, attempts) {
+export function holdRepositoryRegistration({ page, baseURL }, attempts) {
   const address = baseURL + projectRegistrationPath;
   let unexpected = false;
   let closing = false;
@@ -611,7 +611,9 @@ function holdRepositoryRegistration({ page, baseURL }, attempts) {
       else await route.fulfill({ response });
     } catch (error) {
       attempt.error = error;
-      await route.abort().catch(() => undefined);
+      await withCaseCleanup(Promise.reject(error), () => route.abort()).catch((failure) => {
+        attempt.error = failure;
+      });
     } finally {
       attempt.finished = true;
     }

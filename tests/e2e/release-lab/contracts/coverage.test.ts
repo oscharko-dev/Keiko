@@ -48,6 +48,8 @@ const ACCEPTED = [
   "installed helper can reject",
   "installed helper rejects wrong failure",
   "module switch on",
+  "assertion on both sides of a condition",
+  "guard helper under a condition",
   "hook that prepares",
   "reviewed HIGH entry",
   "static suite table",
@@ -174,6 +176,8 @@ const REFUSED: Readonly<Record<string, readonly string[]>> = {
     "module mock inside another test",
     "changed test environment",
     "new module setup",
+    "new write in a default",
+    "new increment in a declaration",
     "changed assertion",
   ],
   "installed evidence requires a named entry": [
@@ -235,6 +239,8 @@ const REFUSED: Readonly<Record<string, readonly string[]>> = {
     "missing installed assertion",
     "unbound installed assertion",
     "control only calls positive",
+    "assertion under an unknown condition",
+    "assertion missing on one path of an else-if",
   ],
   "missing installed lab entry or exported function": [
     "unexported function",

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { jiraOperationForTool } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { dispatchQualification } from "./api-qualification-runtime.mjs";
 import { jsonRequest, prepareModelFreeChat, withModelFreeJira } from "./chat-read.mjs";
@@ -56,9 +57,10 @@ async function report(context, chat, args) {
 
 const hoursToDays = (hours, perDay) => Math.round((hours / perDay) * 100) / 100;
 
-function checker(checks) {
+export function checker(checks) {
   return (name, expected, actual) => {
-    const passed = JSON.stringify(expected) === JSON.stringify(actual);
+    // Not a JSON comparison: it reads NaN and Infinity as a missing (null) figure.
+    const passed = isDeepStrictEqual(expected, actual);
     checks.push({ name, passed, expected, actual });
   };
 }

@@ -4,6 +4,7 @@ import {
   assertLimit,
   assertPaths,
 } from "../../../../scripts/testing/release-lab/editor/proof.mjs";
+import { holdRepositoryRegistration } from "../../../../scripts/testing/release-lab/editor/manual.mjs";
 
 describe("installed Editor review evidence", () => {
   const clean = { "closed.txt": "saved", "open.txt": "unchanged" };
@@ -66,4 +67,31 @@ describe("installed Editor review evidence", () => {
       assertLimit({ status: 400, code: "INVALID_REQUEST" }, 200, names);
     }).toThrow("editor-boundary-status");
   });
+});
+
+it("keeps the abort failure beside the failure that caused the abort", async () => {
+  type Handler = (route: object) => Promise<void>;
+  let handler: Handler | undefined;
+  const page = {
+    route: (_address: string, installed: Handler): Promise<void> => {
+      handler = installed;
+      return Promise.resolve();
+    },
+  };
+  const attempt: { release: { promise: Promise<void> }; error?: Error } = {
+    release: { promise: Promise.resolve() },
+  };
+  const attempts = new Map([["repository", attempt]]);
+  await holdRepositoryRegistration({ page, baseURL: "http://lab.invalid" }, attempts).install();
+  const [fetchFailure, abortFailure] = [new Error("fetch-failed"), new Error("abort-failed")];
+  const request = {
+    method: (): string => "POST",
+    postDataJSON: (): { path: string } => ({ path: "repository" }),
+  };
+  await handler?.({
+    request: (): typeof request => request,
+    fetch: () => Promise.reject(fetchFailure),
+    abort: () => Promise.reject(abortFailure),
+  });
+  expect(attempt.error).toMatchObject({ cause: fetchFailure, errors: [abortFailure] });
 });

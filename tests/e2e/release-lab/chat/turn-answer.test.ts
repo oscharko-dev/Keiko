@@ -507,6 +507,22 @@ describe("a turn carried on the page's stream", () => {
     expect(refused).toEqual(["uncarried-turn"]);
   });
 
+  it("tells an observer why an answer was never reported", async () => {
+    const { page, stream } = await openedPage();
+    const failures: string[] = [];
+    onChatTurnAnswer(page, {
+      answered: () => undefined,
+      failed: (request, error) => {
+        failures.push(`${request.headers()[CORRELATION] ?? ""} ${error.message}`);
+      },
+    });
+    await sendTurn(page, "unreported-turn", "hold").request.response();
+    stream.client.destroy();
+    await vi.waitFor(() => {
+      expect(failures).toEqual(["unreported-turn chat-turn-answer-lost"]);
+    });
+  });
+
   it("fails when nobody observes its page", async () => {
     const page = new TestPage();
     const stream = page.send("GET", CHAT_TURN_PAGE_PATH, { [CHAT_TURN_PAGE_HEADER]: PAGE_KEY });
