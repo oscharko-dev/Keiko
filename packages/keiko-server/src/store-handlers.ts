@@ -1,7 +1,6 @@
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { memoryLearningRuntime } from "./memory-learning.js";
 import { browserChatMessages, type ChatLifecycleRefresh } from "./chat-message-projection.js";
-import { cutAnswerIds } from "./chat-cut-answers.js";
 import type { ChatMessagePage } from "./store/types.js";
 import {
   revokeChangedJiraChatAuthority,
@@ -29,6 +28,7 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
+  chatCutAnswerReason,
   chatConnectedScopeIdentity,
   type ChatContextStatusWire,
   type MessagesResponse,
@@ -2211,23 +2211,39 @@ function readChatHandoffMessage(
   };
 }
 
-// The question of a cut answer holds its record (#4885). A page that would start on such an answer
-// brings the question along, so that the answer is never shown as finished.
+// How far before a page the question of one of its cut answers is looked for. A run summary or an
+// overlapping turn can stand between the two.
+const CUT_QUESTION_LOOKBACK = 16;
+
+// The question of a cut answer holds its record (#4885). A page that would leave that question out
+// reaches back to it, so that no answer and no earlier version of one is ever shown as finished.
 function withCutQuestion(
   deps: UiHandlerDeps,
   chatId: string,
   page: ChatMessagePage,
 ): ChatMessagePage {
   const [first] = page.messages;
-  if (first?.role !== "assistant" || page.earlierCursor === undefined) return page;
-  const earlier = deps.store.listMessagePage(chatId, 1, first.id);
-  const question = earlier?.messages[0];
-  if (question === undefined) return page;
-  const cut = cutAnswerIds([question, first], (user) => user.toolTranscript?.cutAnswers);
-  if (!cut.has(first.id)) return page;
-  const messages = [question, ...page.messages];
-  const earlierCursor = earlier?.earlierCursor;
+  if (first === undefined || page.earlierCursor === undefined) return page;
+  const earlier = deps.store.listMessagePage(chatId, CUT_QUESTION_LOOKBACK, first.id);
+  if (earlier === undefined) return page;
+  const start = earlier.messages.findIndex((row) => recordsAnswerOf(row, page.messages));
+  if (start < 0) return page;
+  const messages = [...earlier.messages.slice(start), ...page.messages];
+  const earlierCursor = start === 0 ? earlier.earlierCursor : earlier.messages[start]?.id;
   return earlierCursor === undefined ? { messages } : { messages, earlierCursor };
+}
+
+/** Whether `row` is a question that records one of these answers, or a version of one, as cut. */
+function recordsAnswerOf(row: ChatMessage, answers: readonly ChatMessage[]): boolean {
+  const records = row.role === "user" ? row.toolTranscript?.cutAnswers : undefined;
+  if (records === undefined) return false;
+  return answers.some(
+    (answer) =>
+      answer.role === "assistant" &&
+      [answer, ...(answer.responseVersions ?? [])].some(
+        (version) => chatCutAnswerReason(records, version.content) !== undefined,
+      ),
+  );
 }
 
 export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {

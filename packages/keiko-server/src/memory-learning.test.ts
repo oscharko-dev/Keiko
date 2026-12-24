@@ -615,6 +615,34 @@ describe("memory learning passes", () => {
     expect(sent.join("")).toContain("Noted.\n\nMore.");
   });
 
+  it("uses up the record of an earlier version with the answer that holds it (#4885)", async () => {
+    const learner = fakeLearner();
+    const sent: string[] = [];
+    const deps = makeDeps({
+      modelPortFactory: () => ({
+        call: (request, signal): Promise<NormalizedResponse> => {
+          sent.push(request.messages.map((message) => message.content).join("\n"));
+          return learner.port.call(request, signal);
+        },
+      }),
+    });
+    const chat = makeChat(deps);
+    const { userId, assistantId } = writeTurn(deps, chat, "I write Atlas in Rust.");
+    const row = { ...NO_RUN, chatId: chat.chatId, role: "assistant" as const, content: "Half" };
+    deps.store.createMessage({ ...row, timestamp: clock + 2 });
+    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint("Half") };
+    deps.store.updateChatToolTranscript(userId, { kind: "answer-cut", cut }, "cut");
+    const found = deps.store.findMessageById.bind(deps.store);
+    vi.spyOn(deps.store, "findMessageById").mockImplementation((id) => {
+      const message = found(id);
+      return message === undefined || id !== assistantId
+        ? message
+        : { ...message, responseVersions: [{ content: "Half" } as never] };
+    });
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(sent.join("")).toContain("Noted.\n\nHalf");
+  });
+
   it("learns nothing while the person has never decided", async () => {
     const learner = fakeLearner();
     const deps = makeDeps({ modelPortFactory: () => learner.port });

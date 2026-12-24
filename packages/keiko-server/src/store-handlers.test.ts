@@ -1,3 +1,4 @@
+import type { MessagesResponse } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   resetServerLogger,
@@ -5137,6 +5138,97 @@ describe("GET /api/chats/messages", () => {
       messages: [{ id: question?.id }, { id: answer?.id }],
       earlierCursor: question?.id,
     });
+  });
+
+  type Row = readonly ["user" | "assistant" | "system", string];
+
+  // A chat with `rows`, its `question`th row recording `cut` as cut, read with a page of `limit`.
+  async function cutPage(
+    rows: readonly Row[],
+    question: number,
+    cut: string,
+    limit: number,
+  ): Promise<{ ids: readonly string[]; body: MessagesResponse }> {
+    store.createProject(projDir);
+    const chat = store.createChat(projDir, "Paged", "m");
+    const ids = rows.map(([role, content], index) => {
+      const row = { chatId: chat.id, role, content, timestamp: index + 1 };
+      return store.createMessage({
+        ...row,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      }).id;
+    });
+    const record = { reason: "length", answer: chatTurnEndAnswerFingerprint(cut) } as const;
+    store.updateChatToolTranscript(ids[question] ?? "", { kind: "answer-cut", cut: record }, "cut");
+    const query = new URLSearchParams({
+      chatId: chat.id,
+      projectPath: projDir,
+      limit: String(limit),
+    });
+    const response = await browser.fetch(url(`/api/chats/messages?${query.toString()}`));
+    return { ids, body: (await response.json()) as MessagesResponse };
+  }
+
+  it.each<[string, readonly Row[], number, number]>([
+    [
+      "a run summary stands between them",
+      [
+        ["user", "Before"],
+        ["user", "Count."],
+        ["system", "Run done."],
+        ["assistant", "one, two"],
+      ],
+      1,
+      1,
+    ],
+    [
+      "another turn overlaps",
+      [
+        ["user", "Before"],
+        ["user", "Count."],
+        ["user", "Also."],
+        ["assistant", "one, two"],
+      ],
+      1,
+      1,
+    ],
+  ])("reaches back to the question of a cut answer when %s", async (_case, rows, asked, limit) => {
+    const { ids, body } = await cutPage(rows, asked, "one, two", limit);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(asked));
+    expect(body.earlierCursor).toBe(ids[asked]);
+  });
+
+  it("offers no earlier page when the question it brings is the chat's first row", async () => {
+    const rows: readonly Row[] = [
+      ["user", "Count."],
+      ["assistant", "one, two"],
+    ];
+    const { ids, body } = await cutPage(rows, 0, "one, two", 1);
+    expect(body.messages.map((message) => message.id)).toEqual(ids);
+    expect(body).not.toHaveProperty("earlierCursor");
+  });
+
+  it("brings the question along when an earlier version of the answer was cut", async () => {
+    const list = store.listMessagePage.bind(store);
+    vi.spyOn(store, "listMessagePage").mockImplementation((chatId, limit, before) => {
+      const page = list(chatId, limit, before);
+      if (page === undefined || before !== undefined) return page;
+      const messages = page.messages.map((message) => ({
+        ...message,
+        responseVersions: [{ content: "one, two" } as never],
+      }));
+      return { ...page, messages };
+    });
+    const rows: readonly Row[] = [
+      ["user", "Count."],
+      ["assistant", "one to ten"],
+    ];
+    const { ids, body } = await cutPage(rows, 0, "one, two", 1);
+    expect(body.messages.map((message) => message.id)).toEqual(ids);
   });
 
   it("lists messages for a chat", async () => {

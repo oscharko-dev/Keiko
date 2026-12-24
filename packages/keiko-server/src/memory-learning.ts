@@ -738,12 +738,17 @@ export class MemoryLearningRuntime {
   private finishedAnswersOnly(
     rows: readonly PendingLearningMessage[],
   ): readonly PendingLearningMessage[] {
-    // A grounded answer says it was cut in its own stored marker, which a pending row does not carry.
-    const stated = rows.map((row) =>
-      row.role === "assistant"
-        ? { ...row, groundedAnswer: this.deps.store.findMessageById(row.id)?.groundedAnswer }
-        : row,
-    );
+    // A pending row carries neither the marker of a grounded answer nor the earlier versions, whose
+    // records belong to it alone.
+    const stated = rows.map((row) => {
+      if (row.role !== "assistant") return row;
+      const stored = this.deps.store.findMessageById(row.id);
+      return {
+        ...row,
+        groundedAnswer: stored?.groundedAnswer,
+        responseVersions: stored?.responseVersions,
+      };
+    });
     const cut = cutAnswerIds(
       stated,
       (user) => this.deps.store.findMessageById(user.id)?.toolTranscript?.cutAnswers,
