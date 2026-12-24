@@ -59,7 +59,8 @@ export function listCatalogModels(provider: CatalogProviderId): readonly Catalog
  * The highest text list price the catalogue states for a model, for a spend limit that should not
  * count too little. Prompt tokens take the higher of the input and the cache write price (a spend
  * limit prices cache writes as prompt tokens), output tokens the higher of the output and the
- * reasoning price; both come from the highest context tier and are raised by the peak-hour factor.
+ * reasoning price; each is the highest across the base price and every context tier, raised by the
+ * peak-hour factor.
  * Prices the source does not list, such as audio tokens or longer-lived cache writes, are not
  * covered. `undefined` when the source states no price, so a spend limit can fail closed instead of
  * treating the model as free.

@@ -293,6 +293,29 @@ describe("buildCatalog", () => {
     ).toThrow(CatalogUpdateError);
   });
 
+  it("accepts context_over_200k only as a repeat of a context tier", () => {
+    const tier = { input: 2, output: 4, tier: { type: "context", size: 272_000 } };
+    const repeated = build(({ api }) => {
+      api.google.models["google-a"].cost = {
+        input: 1,
+        output: 2,
+        tiers: [tier],
+        context_over_200k: { input: 2, output: 4 },
+      };
+    });
+    expect(model(repeated, "google", "google-a").pricing.contextTiers).toHaveLength(1);
+    for (const cost of [
+      { input: 1, output: 2, context_over_200k: { input: 2, output: 4 } },
+      { input: 1, output: 2, tiers: [tier], context_over_200k: { input: 3, output: 4 } },
+    ]) {
+      expect(() =>
+        build(({ api }) => {
+          api.google.models["google-a"].cost = cost;
+        }),
+      ).toThrow(/states prices no context tier carries/u);
+    }
+  });
+
   it("fails on truncated JSON", () => {
     const documents = fixture();
     const text = JSON.stringify(documents.api);
@@ -418,6 +441,20 @@ describe("time-of-day price factors", () => {
     }
   });
 
+  it("fails on a multiplier without any condition, and on an object factor side", () => {
+    for (const when of [{}, { all: [] }]) {
+      expect(() => timeOfDayFactor([{ when, factor: 2 }], "t")).toThrow(
+        /names no price condition/u,
+      );
+    }
+    expect(() =>
+      timeOfDayFactor(
+        [{ when: PEAK_HOURS, factor: { text: { input: { price: 1.8 }, output: 1.8 } } }],
+        "t",
+      ),
+    ).toThrow(/unsupported factor side shape/u);
+  });
+
   it("fails on an unknown condition under not, and on nesting without end", () => {
     expect(() =>
       timeOfDayFactor([{ when: { not: { moon_phase: { equals: "full" } } }, factor: 2 }], "t"),
@@ -519,6 +556,25 @@ describe("main", () => {
     await run(args);
     const rendered = readFileSync(out, "utf8");
     writeFileSync(out, rendered.replace("// GENERATED", "// OLD HEADER, GENERATED"));
+    const again = await run(args);
+    expect(again.lines.at(-1)).toMatch(/PASS — wrote snapshot/u);
+    expect(readFileSync(out, "utf8")).toBe(rendered);
+  });
+
+  it("rewrites a hand-edited snapshot that kept its recorded digest", async () => {
+    const out = join(temporaryFolder(), "snapshot.generated.ts");
+    const args = [
+      "--from-dir",
+      writeSources(fixture()),
+      "--source-date",
+      SOURCE_DATE,
+      "--out",
+      out,
+    ];
+    await run(args);
+    const rendered = readFileSync(out, "utf8");
+    writeFileSync(out, rendered.replace('name: "Model openai-a"', 'name: "Model openai-z"'));
+    expect(readFileSync(out, "utf8")).not.toBe(rendered);
     const again = await run(args);
     expect(again.lines.at(-1)).toMatch(/PASS — wrote snapshot/u);
     expect(readFileSync(out, "utf8")).toBe(rendered);
@@ -630,6 +686,17 @@ describe("writeAtomically", () => {
     expect(readdirSync(folder)).toEqual(["snapshot.generated.ts"]);
   });
 
+  it("never follows, overwrites or removes a file already at the temporary path", () => {
+    const folder = temporaryFolder();
+    const target = join(folder, "snapshot.generated.ts");
+    const planted = `${target}.fixed.tmp`;
+    writeFileSync(target, "old");
+    writeFileSync(planted, "planted");
+    expect(() => writeAtomically(target, "new", () => "fixed")).toThrow(/EEXIST/u);
+    expect(readFileSync(planted, "utf8")).toBe("planted");
+    expect(readFileSync(target, "utf8")).toBe("old");
+  });
+
   it("leaves the target intact and no temporary file when the rename fails", () => {
     const folder = temporaryFolder();
     const target = join(folder, "snapshot.generated.ts");
@@ -702,6 +769,25 @@ describe("fetchSources", () => {
       return answer;
     });
     await expect(fetchSources(undated.fetchImpl)).rejects.toThrow(/Date header/u);
+  });
+
+  it("starts all five downloads before any of them has answered", async () => {
+    const documents = fixture();
+    const { fetchImpl: answer } = stubFetch(documents);
+    const started = [];
+    let release;
+    const allStarted = new Promise((resolve) => {
+      release = resolve;
+    });
+    const fetchImpl = async (url, init) => {
+      started.push(url);
+      if (started.length === 5) release();
+      await allStarted;
+      return answer(url, init);
+    };
+    const sources = await fetchSources(fetchImpl);
+    expect(started).toHaveLength(5);
+    expect(buildCatalog(sources).models).toHaveLength(8);
   });
 
   it("dates the source by Last-Modified when the server sends it", async () => {

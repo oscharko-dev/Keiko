@@ -8,7 +8,8 @@
 // https://models.dev/api.json (the v1 API) for the facts and, from each provider's v2 document, only
 // the peak-hour price factors that v1 leaves out. `--from-dir` reads `api.json` and
 // `v2-<provider>.json` from a folder instead. Every kept value is checked; malformed or truncated
-// input, an unknown price condition or an unknown factor shape fails before anything is written.
+// input, an unknown price condition, a multiplier without a condition or an unknown factor shape on
+// a peak-hour multiplier fails before anything is written.
 // The snapshot is canonical (sorted, fixed field order, formatted with the repository's Prettier)
 // and is left untouched when its data and its rendering did not change, so two runs on the same
 // input change nothing. `--allow-shrink` permits a provider to lose more than half of its models
@@ -318,14 +319,23 @@ function contextTiers(value, where) {
   return tiers.toSorted((left, right) => left.fromContextTokens - right.fromContextTokens);
 }
 
+// `context_over_200k` is an older spelling of a context tier's prices. It must repeat a tier, so
+// a higher price it alone states can never be lost.
+function requireRepeatedTier(value, tiers, where) {
+  if (value === undefined) return;
+  const prices = withoutUndefined(tokenPrices(requireRecord(value, where), where));
+  const repeats = (tiers ?? []).some((tier) =>
+    Object.entries(prices).every(([key, price]) => tier[key] === price),
+  );
+  if (!repeats) fail(`${where} states prices no context tier carries`);
+}
+
 function pricingField(value, timeOfDayFactor, where) {
   if (value === undefined) return undefined;
   const cost = requireRecord(value, where);
-  return withoutUndefined({
-    ...tokenPrices(cost, where),
-    contextTiers: contextTiers(cost.tiers, `${where}.tiers`),
-    timeOfDayFactor,
-  });
+  const tiers = contextTiers(cost.tiers, `${where}.tiers`);
+  requireRepeatedTier(cost.context_over_200k, tiers, `${where}.context_over_200k`);
+  return withoutUndefined({ ...tokenPrices(cost, where), contextTiers: tiers, timeOfDayFactor });
 }
 
 function collectCombinator(key, condition, where, keys, depth) {
@@ -353,9 +363,20 @@ function collectConditionKeys(value, where, keys, depth = 0) {
   return keys;
 }
 
+// A multiplier without any condition would apply always; the script cannot place it and fails.
 function isTimeOfDayCondition(when, where) {
   const keys = collectConditionKeys(when, where, new Set());
-  return keys.size > 0 && [...keys].every((key) => TIME_OF_DAY_KEYS.has(key));
+  if (keys.size === 0) fail(`${where} names no price condition`);
+  return [...keys].every((key) => TIME_OF_DAY_KEYS.has(key));
+}
+
+function factorSide(text, name, where) {
+  const value = text[name];
+  if (value === undefined) return 1;
+  if (typeof value === "object" && value !== null) {
+    fail(`${where}.text.${name} uses an unsupported factor side shape`);
+  }
+  return requireNumber(value, MAX_FACTOR, `${where}.text.${name}`);
 }
 
 // A plain factor scales every price; an object scales only the cost parts it names, so a factor
@@ -372,9 +393,7 @@ function textFactors(value, where) {
   if (typeof factor.text === "number") return textFactors(factor.text, `${where}.text`);
   const text = requireRecord(factor.text, `${where}.text`);
   requireKnownKeys(text, TEXT_FACTOR_KEYS, `${where}.text`);
-  const side = (name) =>
-    text[name] === undefined ? 1 : requireNumber(text[name], MAX_FACTOR, `${where}.text.${name}`);
-  return { input: side("input"), output: side("output") };
+  return { input: factorSide(text, "input", where), output: factorSide(text, "output", where) };
 }
 
 /**
@@ -638,21 +657,26 @@ export function diffModels(before, after) {
   };
 }
 
-/** Writes through a fresh temporary file in the same folder, then renames it over the target. */
-export function writeAtomically(target, text) {
-  const temporary = `${target}.${randomUUID()}.tmp`;
+/**
+ * Writes through a fresh temporary file in the same folder, then renames it over the target. A file
+ * already at the temporary path is never followed, overwritten or removed.
+ */
+export function writeAtomically(target, text, suffix = randomUUID) {
+  const temporary = `${target}.${suffix()}.tmp`;
+  writeFileSync(temporary, text, { encoding: "utf8", flag: "wx" });
   try {
-    writeFileSync(temporary, text, { encoding: "utf8", flag: "wx" });
     renameSync(temporary, target);
   } finally {
     rmSync(temporary, { force: true });
   }
 }
 
-// Current when the data is the same and the file is exactly what this script renders for it, so a
-// change to the rendering itself still reaches the file.
+// Current when the file's own models match its recorded digest and the new data, and the file is
+// exactly what this script renders for it, so a hand edit or a change to the rendering still gets
+// rewritten. A run on another day over the same data keeps the recorded source date and digests.
 async function isCurrent(current, next) {
   if (current?.provenance.snapshotSha256 !== next.provenance.snapshotSha256) return false;
+  if (sha256(JSON.stringify(current.models)) !== current.provenance.snapshotSha256) return false;
   return current.text === (await renderSnapshot(current));
 }
 
