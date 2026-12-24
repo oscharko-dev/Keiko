@@ -715,6 +715,8 @@ describe("customer environment release workflow", () => {
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'workbench-day' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-stop-timing":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'stop-timing' && inputs.customer_candidate == ''",
+      "measure-start-timing-mac":
+        "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'stop-timing' && inputs.customer_candidate == ''",
       "measure-process-numbers":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'process-numbers' && inputs.customer_candidate == ''",
       "measure-little-memory":
