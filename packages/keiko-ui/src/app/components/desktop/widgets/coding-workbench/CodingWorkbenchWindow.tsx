@@ -2274,7 +2274,7 @@ function useCodingModelOffers(
 interface CodingModelSelection {
   readonly human: boolean;
   /** Nothing is selected in its place: the person picks another model (`chosen-model-removed`). */
-  readonly removedChoice: string | undefined;
+  readonly lostChoice: string | undefined;
   readonly asksForModel: boolean;
   readonly onChange: (modelId: string | null) => void;
 }
@@ -2320,7 +2320,7 @@ function useCodingModelSelection(
   useCodingReasoningEffortSelection(state, actions, selected, catalogUnavailable);
   return {
     human: state.selectedModelId !== null && humanSelectedId === state.selectedModelId,
-    removedChoice: choice.removed,
+    lostChoice: choice.lost,
     asksForModel: choice.asks,
     onChange: (modelId): void => {
       setHumanSelectedId(modelId);
@@ -2456,12 +2456,13 @@ function reportWorkbenchCatalogDecision(
 function useWorkbenchCatalogEvidence(
   state: CodingWorkbenchRuntimeState,
   catalog: ChatSessionCatalog | null,
-  selection: Pick<CodingModelSelection, "human" | "removedChoice">,
+  selection: Pick<CodingModelSelection, "human" | "lostChoice">,
   heldId: string | undefined,
 ): void {
-  // A removed choice stays the person's selection in the evidence: refused, never a fallback.
-  const human = selection.human || selection.removedChoice !== undefined;
-  const selectedId = state.selectedModelId ?? selection.removedChoice ?? null;
+  // A lost choice stays the person's selection in the evidence, also while it comes back: refused,
+  // never a fallback.
+  const human = selection.human || selection.lostChoice !== undefined;
+  const selectedId = state.selectedModelId ?? selection.lostChoice ?? null;
   const previous = useRef<WorkbenchCatalogEvidenceState | undefined>(undefined);
   const deadline = nextToolProofDeadline(configuredCatalogModels(catalog));
   useEvidenceClock(deadline);

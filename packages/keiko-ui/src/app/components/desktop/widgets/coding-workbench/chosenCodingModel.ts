@@ -10,6 +10,8 @@ import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 export interface ChosenCodingModel {
   /** The chosen model that is gone; nothing is elected while there is one. */
   readonly removed: string | undefined;
+  /** The choice that was gone, until it is selected again: the evidence names it all that time. */
+  readonly lost: string | undefined;
   /** Whether the hint asks for another model: there is one to choose, or the list is being read. */
   readonly asks: boolean;
   /** The person's choice, taken as soon as the picker offers it. */
@@ -68,5 +70,12 @@ export function useChosenCodingModel(input: ChosenCodingModelInput): ChosenCodin
   }, []);
   const removed = lost === null || lists(input.offered, lost) ? undefined : lost;
   const asks = removed !== undefined && (input.loading || input.offered.length > 0);
-  return { removed, asks, remembered: lost ?? input.savedId, adopted, picked };
+  return {
+    removed,
+    lost: lost ?? undefined,
+    asks,
+    remembered: lost ?? input.savedId,
+    adopted,
+    picked,
+  };
 }

@@ -11050,12 +11050,16 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         expect(screen.queryByText(HINT)).not.toBeInTheDocument();
       });
 
-      it("records the removed choice as refused, never as a fallback", async () => {
+      it("records the removed choice as refused, never as a fallback, also when it returns", async () => {
         const writer = vi.fn();
         setClientDiagnosticWriter(writer);
-        await serverChoice("retired-model");
+        await serverChoice("model-b");
         publishCatalog([MODEL_A]);
-        renderWorkbench(liveState());
+        selectingActions(null);
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        publishCatalog([MODEL_A, MODEL_B]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
         const outcomes = writer.mock.calls
           .map(([, meta]) => meta?.stageReport?.modelCatalog)
           .filter((catalog) => catalog?.selectionProvenance !== undefined);
@@ -11064,9 +11068,20 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
           expect.objectContaining({
             outcome: "refused",
             selectionProvenance: "human",
-            selectionDigest: sha256Hex("retired-model"),
+            selectionDigest: sha256Hex("model-b"),
           }),
         ]);
+      });
+
+      it("does not ask while the list with the chosen model is read again", async () => {
+        await serverChoice("model-b");
+        chatCatalogMock.models = [];
+        chatCatalogMock.modelCatalogStatus = "loading";
+        catalogRefreshMock.settled = true;
+        const liveActions = selectingActions(null);
+        render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+        expect(adoptedModels(liveActions)).toEqual([]);
       });
     });
 
