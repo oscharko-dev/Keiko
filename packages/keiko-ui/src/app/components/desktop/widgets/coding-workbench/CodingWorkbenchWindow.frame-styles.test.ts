@@ -35,6 +35,18 @@ describe("Coding Workbench window frame styles", () => {
     }
   });
 
+  // design-system/coding-workbench-frame.html: a command that ended with an error is no failed
+  // check. Its "exit 1" stays neutral; a timeout or a tool error stays red.
+  it("keeps a command's non-zero exit neutral", () => {
+    expect(css).not.toMatch(
+      /\.cmpCmdCard\[data-(?:failure-origin="command-failed"|tool-state="exited")\][^{]*\{[^}]*--feedback-danger/u,
+    );
+    expect(cssBlock('.cmpCmdExit[data-exit="non-zero"]')).not.toContain("--feedback-danger");
+    expect(css).toMatch(
+      /\.cmpCmdCard\[data-failure-origin="timed-out"\],[^{]*\{[^}]*--feedback-danger/u,
+    );
+  });
+
   it("warns on a refused step the person can free by moving a leftover file", () => {
     for (const selector of [
       '.toolCard[data-failure-origin="keiko-refused"][data-held-up] .toolIcon',

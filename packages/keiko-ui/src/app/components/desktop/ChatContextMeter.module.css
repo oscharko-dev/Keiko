@@ -310,3 +310,13 @@
 .cmpConnectorRow > :nth-child(2):last-child {
   grid-column: 2 / -1;
 }
+
+/* Forced colours replace backgrounds with the canvas, which would blank the bar and every legend
+   key. The data colours stay, framed in the system's text colour. */
+@media (forced-colors: active) {
+  .cmpBar,
+  .cmpSwatch {
+    forced-color-adjust: none;
+    outline: 1px solid CanvasText;
+  }
+}

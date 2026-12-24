@@ -1916,7 +1916,7 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 
 /* #4586: a shell call reads as its command line, verbatim, with the exit status, duration and line
    count beside it, and opens to its output as one inset console panel. The card carries the state:
-   a failed command's border and exit code are marked, never colour alone. */
+   a command that could not finish is marked by its border and its label, never colour alone. */
 .cmpCmdCard {
   width: 100%;
   min-width: 0;
@@ -1926,9 +1926,9 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   background: var(--ai-tool-surface, var(--surface-secondary));
 }
 
-.cmpCmdCard[data-tool-state="exited"],
+/* A command that ran and ended with an error code is no failure of the run: its card stays neutral
+   and the code says it (design-system/coding-workbench-frame.html). */
 .cmpCmdCard[data-tool-state="failed"],
-.cmpCmdCard[data-failure-origin="command-failed"],
 .cmpCmdCard[data-failure-origin="timed-out"],
 .cmpCmdCard[data-failure-origin="tool-error"] {
   border-color: var(--feedback-danger);
@@ -2045,7 +2045,7 @@ details[open] > .cmpCmdSummary {
 }
 
 .cmpCmdExit[data-exit="non-zero"] {
-  color: var(--feedback-danger);
+  color: var(--text-primary);
   font-weight: var(--weight-medium);
 }
 
