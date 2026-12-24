@@ -98,7 +98,7 @@ import {
   CONVERSATION_IMAGE_DELIVERY_INTENT,
   classifyAttachmentMime,
   normalizeAttachmentMime,
-  chatTurnEndAnswerFingerprint,
+  chatCutAnswerFingerprint,
   type ChatCutAnswerReason,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
@@ -3222,7 +3222,7 @@ export function keptChatAnswer(
 
 /**
  * Stored BEFORE the answer: a cut answer that could not be marked is never committed, and a record
- * whose answer never follows matches no text.
+ * whose answer never follows only matters if a later turn writes that very text.
  */
 export function markCutAnswer(
   deps: UiHandlerDeps,
@@ -3230,7 +3230,7 @@ export function markCutAnswer(
   answer: KeptChatAnswer,
   correlationId: string,
 ): void {
-  const fingerprint = chatTurnEndAnswerFingerprint(answer.content);
+  const fingerprint = chatCutAnswerFingerprint(answer.content);
   if (answer.cut === undefined) {
     withdrawCutRecord(deps, userMessageId, fingerprint, correlationId);
     return;

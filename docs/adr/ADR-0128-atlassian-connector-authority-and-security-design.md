@@ -2087,7 +2087,7 @@ read. After such a downgrade the text is there without the mark. The Chat words 
 that exact text and offers Continue answer on the latest one, a copy, voice and a coding handoff
 carry the note, the history sent to the model, recalled excerpts and the Git change description name
 the answer as cut off, neither the deterministic nor the model-written summary takes anything from
-it, and memory learning reads the person's words but not the unfinished text. A later run that
+it, and memory learning reads the person's words but not the unfinished text. A later run of the same turn that
 finishes the very same text withdraws the record (`answer-whole`). A cut answer gets no correction
 round: a claimed effect in it is only marked. After settled tool calls the turn still answers from
 their receipts (#4355), now with the true reason `output-exhausted`, and a cut correction round

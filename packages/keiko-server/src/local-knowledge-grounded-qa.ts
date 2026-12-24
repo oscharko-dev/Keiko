@@ -55,6 +55,7 @@ import {
   resolveHtmlManualCitationTarget,
   resolveScopeModelUsePolicy,
   runGroundedAnswer,
+  isFollowUpSearchShaped,
   type GroundedCitationRepair,
   type AnswerGenerator,
   type RetrievalDependencies,
@@ -986,8 +987,10 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
   private measuredPromptTokens = 0;
   private readonly synthesis = createGroundedSynthesisCallBudget();
   private lastComplete = true;
-  // Per answer call: whether the text that call returned was cut at the length limit (#4885).
-  private readonly returnedCuts: boolean[] = [];
+  // Whether the last answer, and the last citation repair, returned a text cut at the length limit
+  // (#4885). A follow-up search request is neither.
+  private answerCut = false;
+  private repairCut = false;
   private lastInput: AnswerGeneratorInput | undefined;
   /** The original of this generator's mixed answer, never another turn or persisted history. */
   private lastAnswer: string | undefined;
@@ -1012,16 +1015,15 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     if (input.citationRepair !== true) this.lastAnswer = content;
     const original = this.mixedRepairOriginal(input);
     const returned = original === undefined ? content : this.validatedRepair(original, content);
-    const keptOriginal = original !== undefined && returned === original;
-    this.returnedCuts.push(
-      keptOriginal ? this.returnedCuts[0] === true : response.finishReason === "length",
-    );
+    const cut = response.finishReason === "length" && !isFollowUpSearchShaped(content);
+    if (input.citationRepair !== true) this.answerCut = cut;
+    else this.repairCut = returned === original ? this.answerCut : cut;
     return returned;
   }
 
-  /** Whether the text the turn publishes was cut: the repair's if it was applied, else the first. */
+  /** Whether the text the turn publishes was cut: the repair's if it was applied, else the answer's. */
   public publishedAnswerCut(repair: GroundedCitationRepair | undefined): boolean {
-    return (repair === "applied" ? this.returnedCuts.at(-1) : this.returnedCuts[0]) === true;
+    return repair === "applied" ? this.repairCut : this.answerCut;
   }
 
   private mixedRepairOriginal(input: AnswerGeneratorInput): string | undefined {

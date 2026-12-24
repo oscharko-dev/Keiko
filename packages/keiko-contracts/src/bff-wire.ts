@@ -872,10 +872,12 @@ export function isChatCutAnswer(value: unknown): value is ChatCutAnswer {
   );
 }
 
-export function isChatCutAnswerList(value: unknown): value is readonly ChatCutAnswer[] {
-  return (
-    Array.isArray(value) && value.length <= CHAT_CUT_ANSWERS_MAX && value.every(isChatCutAnswer)
-  );
+/**
+ * The fingerprint of an answer as the store keeps it: a lone surrogate, as a cut can leave one, is
+ * stored as U+FFFD, so both sides of the comparison read it that way.
+ */
+export function chatCutAnswerFingerprint(text: string): string {
+  return chatTurnEndAnswerFingerprint(text.replace(/\p{Cs}/gu, "\uFFFD"));
 }
 
 /** The reason `text` was cut, when the turn's records say this exact text was. */
@@ -884,7 +886,7 @@ export function chatCutAnswerReason(
   text: string,
 ): ChatCutAnswerReason | undefined {
   if (cutAnswers === undefined) return undefined;
-  const fingerprint = chatTurnEndAnswerFingerprint(text);
+  const fingerprint = chatCutAnswerFingerprint(text);
   return cutAnswers.find((entry) => entry.answer === fingerprint)?.reason;
 }
 

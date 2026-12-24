@@ -7727,6 +7727,16 @@ describe("The note under an answer cut at the length limit", () => {
     });
   });
 
+  it("offers no continuation once the conversation went on", async () => {
+    await renderCut([
+      ...turn(),
+      makeMessage({ id: "u-next", content: "Thanks", timestamp: 3 }),
+      makeMessage({ id: "a-next", role: "assistant", content: "Gladly.", timestamp: 4 }),
+    ]);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+  });
+
   it("stays under the answer when a run summary follows it", async () => {
     const summary = makeMessage({
       id: "s-cut",

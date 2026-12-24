@@ -513,6 +513,44 @@ describe("ordinary Chat structured tool transcript", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_answer_cuts").get()?.n).toBe(0);
   });
 
+  it("skips a cut row it cannot read and says so once", () => {
+    const { store, db, id, logs } = fixture();
+    const cut = { reason: "length", answer: "3:0000000a" } as const;
+    store.updateChatToolTranscript(id, { kind: "answer-cut", cut }, "cut");
+    db.prepare("INSERT INTO chat_answer_cuts (message_id, answer, reason) VALUES (?, ?, ?)").run(
+      id,
+      "4:0000000b",
+      "a-newer-reason",
+    );
+    expect(store.findMessageById(id)?.toolTranscript?.cutAnswers).toEqual([cut]);
+    expect(store.findMessageById(id)?.toolTranscript?.cutAnswers).toEqual([cut]);
+    const warned = logs.events.filter(
+      (entry) => entry.op === "chat.tool-transcript.marker-omitted",
+    );
+    expect(warned).toHaveLength(1);
+  });
+
+  it("leaves the Chat's history revision alone, which the answer itself moves", () => {
+    const { store, db, id } = fixture();
+    const revision = (): unknown => db.prepare("SELECT history_revision AS n FROM chats").get()?.n;
+    const before = revision();
+    store.updateChatToolTranscript(
+      id,
+      { kind: "answer-cut", cut: { reason: "length", answer: "3:0000000a" } },
+      "cut",
+    );
+    expect(revision()).toBe(before);
+  });
+
+  it("creates the cut table in a store that is already on the current version", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    db.exec("DROP TABLE chat_answer_cuts");
+    runMigrations(db);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM chat_answer_cuts").get()?.n).toBe(0);
+    db.close();
+  });
+
   it("never evicts a cut record and withdraws one only for its own text", () => {
     const { store, db, id } = fixture();
     const cuts = Array.from({ length: CHAT_CUT_ANSWERS_MAX }, (_, index) => ({

@@ -963,11 +963,14 @@ type CutUpdate = Extract<ChatToolTranscriptUpdate, { kind: "answer-cut" | "answe
 function isCutUpdate(update: ChatToolTranscriptUpdate): update is CutUpdate {
   return update.kind === "answer-cut" || update.kind === "answer-whole";
 }
-/** A cut record lives beside the transcript; the Chat's history still changed. */
-function storeCutUpdate(db: DatabaseSync, chatId: string, id: string, update: CutUpdate): void {
+/**
+ * A cut record lives beside the transcript. It does not count as a change of the Chat's history:
+ * the answer it describes is written after it and counts, and counting both would throw away the
+ * continuity checkpoint of an unchanged past.
+ */
+function storeCutUpdate(db: DatabaseSync, id: string, update: CutUpdate): void {
   if (update.kind === "answer-cut") insertChatCutAnswer(db, id, update.cut);
   else deleteChatCutAnswer(db, id, update.answer);
-  db.prepare("UPDATE chats SET history_revision = history_revision + 1 WHERE id = ?").run(chatId);
 }
 function applyUpdate(
   current: StoredTranscript,
@@ -1440,13 +1443,22 @@ function markerLogFields(update: ChatToolTranscriptUpdate): {
     return { elidedResultCount: update.elision.elidedResultCount };
   return {};
 }
+const warnedCutRows = new Set<string>();
+/** Once per stored content, not on every read of the Chat. */
+function recordUnreadableCutRows(json: string): void {
+  const key = sha256Hex(json);
+  if (warnedCutRows.has(key)) return;
+  if (warnedCutRows.size >= 1_000) warnedCutRows.clear();
+  warnedCutRows.add(key);
+  recordOmittedMarker("answer-cut");
+}
 /** The transcript as the Chat reads it: what is stored, with the cut records of the turn. */
 export function withChatCutAnswers(
   json: string,
   transcript: ChatToolTranscript | undefined,
 ): ChatToolTranscript | undefined {
   const { records, dropped } = parseChatCutAnswers(json);
-  if (dropped > 0) recordOmittedMarker("answer-cut");
+  if (dropped > 0) recordUnreadableCutRows(json);
   if (records.length === 0) return transcript;
   return { ...(transcript ?? { schemaVersion: 1, exchanges: [] }), cutAnswers: records };
 }
@@ -1475,7 +1487,7 @@ export function updateChatToolTranscript(
     };
     const redacted = redactUpdate(update, redact);
     if (isCutUpdate(redacted)) {
-      storeCutUpdate(db, row.chat_id, id, redacted);
+      storeCutUpdate(db, id, redacted);
       return current.exchanges.length;
     }
     const next = applyUpdate(current, redacted, row.chat_id, id);

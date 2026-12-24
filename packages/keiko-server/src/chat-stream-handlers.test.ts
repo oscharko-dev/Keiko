@@ -5159,7 +5159,12 @@ describe("desktop chat SSE streaming handler", () => {
         regenerated: handleRegenerateDesktopChat,
       }[mode];
 
-      function turnInput(chatId: string): IncomingMessage {
+      function turnInput(
+        chatId: string,
+        clientTurn: { readonly clientTurnId?: string } = {
+          clientTurnId: "plain-completion-check",
+        },
+      ): IncomingMessage {
         seedMessage(chatId, "user", "original question");
         seedMessage(chatId, "assistant", "original answer");
         return makeReq({
@@ -5168,7 +5173,7 @@ describe("desktop chat SSE streaming handler", () => {
           content: "compute the total",
           assistantMessageId: store.listMessages(chatId).at(-1)?.id,
           modelId: CHAT_MODEL,
-          clientTurnId: "plain-completion-check",
+          ...clientTurn,
         });
       }
 
@@ -5194,8 +5199,9 @@ describe("desktop chat SSE streaming handler", () => {
         expect(records).toEqual([
           { reason: "length", answer: chatTurnEndAnswerFingerprint(response.content) },
         ]);
-        // A regeneration answers with the user turn too: the Chat reads the record from it.
-        if (mode === "regenerated") {
+        // The reply carries the user turn with its record: the Chat reads it from there.
+        if (mode === "streamed") expect(captured.writes.join("")).toContain('"cutAnswers"');
+        else {
           const { body } = outcome as { body: { messages: readonly ChatMessage[] } };
           expect(body.messages.flatMap((m) => m.toolTranscript?.cutAnswers ?? [])).toEqual(records);
         }
@@ -5213,7 +5219,8 @@ describe("desktop chat SSE streaming handler", () => {
             yield await Promise.resolve({ type: "done", response });
           },
         };
-        const input = turnInput(chatId);
+        // Without a client turn id the answer row is written on its own: the record must be first.
+        const input = turnInput(chatId, mode === "regenerated" ? undefined : {});
         vi.spyOn(store, "updateChatToolTranscript").mockImplementation(() => {
           throw new Error("disk full");
         });

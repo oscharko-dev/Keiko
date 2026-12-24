@@ -277,6 +277,11 @@ in `src/ui/store/schema.ts` applies migrations idempotently, checking the curren
 bumping `user_version` to the new count. Migrations run inside a transaction; a failure rolls
 back and surfaces a typed `UiStoreMigrationError`.
 
+**One table outside the runner (#4885).** `chat_answer_cuts` (which stored answers the model cut
+at its length limit) is created with `IF NOT EXISTS` after the migrations, without a version
+number, so an older build that knows no such table still opens the store. It holds a closed reason
+and a fingerprint, cascades with its message and may gain no column; see ADR-0128.
+
 **v1 schema (initial):**
 
 ```sql

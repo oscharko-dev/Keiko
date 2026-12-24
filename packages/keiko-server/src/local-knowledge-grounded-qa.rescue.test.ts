@@ -1035,6 +1035,40 @@ function lexicalSupports(answer: GroundedAnswer): readonly ("weak" | undefined)[
   return answer.citations.map((citation) => citation.lexicalSupport);
 }
 
+function repairToolTurn(
+  loops: Parameters<ModelPort["call"]>[0][],
+  atDeadlineRead: () => void = (): void => undefined,
+  ended: () => boolean = (): boolean => false,
+): NonNullable<UiHandlerDeps["chatToolTurn"]> {
+  return {
+    onTranscript: (): void => undefined,
+    hasUsableObservation: (): boolean => true,
+    reportEvidence: [],
+    reportsToolAction: false,
+    readOnlySynthesisRequest: (request): Parameters<ModelPort["call"]>[0] => request,
+    meter: (model): ModelPort => model,
+    stream: (): never => {
+      throw new TypeError("Streaming was not requested");
+    },
+    call: (model, request, signal): ReturnType<ModelPort["call"]> => {
+      loops.push(request);
+      return model.call(request, signal);
+    },
+    signal: new AbortController().signal,
+    get deadlineAtMs(): number {
+      atDeadlineRead();
+      return Date.now() + 60_000;
+    },
+    answersAtDeadline: false,
+    answersAfterScopeChange: false,
+    get endedEarly(): boolean {
+      return ended();
+    },
+    settleRetryFailure: (): undefined => undefined,
+    bindEvidenceSources: (): void => undefined,
+  };
+}
+
 describe("weakly supported citations", () => {
   // `judgeVerdict` configures a structured-output chat model, so the numeric entailment stage runs
   // and its judge answers every claim with that verdict.
@@ -1347,34 +1381,14 @@ describe("weakly supported citations", () => {
       const prompts: string[] = [];
       const loops: Parameters<ModelPort["call"]>[0][] = [];
       let ended = false;
-      const turn: NonNullable<UiHandlerDeps["chatToolTurn"]> = {
-        onTranscript: (): void => undefined,
-        hasUsableObservation: (): boolean => true,
-        reportEvidence: [],
-        reportsToolAction: false,
-        readOnlySynthesisRequest: (request): Parameters<ModelPort["call"]>[0] => request,
-        meter: (model): ModelPort => model,
-        stream: (): never => {
-          throw new TypeError("Streaming was not requested");
-        },
-        call: (model, request, signal): ReturnType<ModelPort["call"]> => {
-          loops.push(request);
-          return model.call(request, signal);
-        },
-        signal: new AbortController().signal,
-        get deadlineAtMs(): number {
+      const turn = repairToolTurn(
+        loops,
+        () => {
           // Simulate the turn ending after repair planning, while the final grant is captured.
           if (endAtRepair && prompts.length > 0) ended = true;
-          return Date.now() + 60_000;
         },
-        answersAtDeadline: false,
-        answersAfterScopeChange: false,
-        get endedEarly(): boolean {
-          return ended;
-        },
-        settleRetryFailure: (): undefined => undefined,
-        bindEvidenceSources: (): void => undefined,
-      };
+        () => ended,
+      );
       const complete =
         "The release checklist covers signing, notarization and upload, each step in order.";
       const answer = await askWith(
@@ -1493,6 +1507,37 @@ describe("weakly supported citations", () => {
       { repair: { content: "The release checklist [1", finishReason: "length" } },
     );
     expect(answer.uncertainty.map((marker) => marker.kind)).not.toContain("incomplete-answer");
+  });
+
+  it("adds no cut mark when a finished citation repair replaces a cut answer", async () => {
+    const answer = await askWith(
+      "The release checklist covers signing, notarization and",
+      "cut-then-repaired",
+      undefined,
+      undefined,
+      {
+        finishReason: "length",
+        repair: {
+          content: "The release checklist covers signing, notarization and upload [1].",
+          finishReason: "stop",
+        },
+      },
+    );
+    expect(answer.content).toContain("upload");
+    expect(answer.uncertainty.map((marker) => marker.kind)).not.toContain("incomplete-answer");
+  });
+
+  // A tool turn keeps its first answer when the finished repair changed more than the citations.
+  it("keeps the cut mark when a mixed repair is refused and the cut answer stands", async () => {
+    const first = "The release checklist covers signing, notarization and";
+    const answer = await askWith(first, "cut-kept", undefined, undefined, {
+      finishReason: "length",
+      chatToolTurn: repairToolTurn([]),
+      repair: { content: "Nothing of this was in the first answer [1].", finishReason: "stop" },
+    });
+    expect(answer.content).toContain("notarization and");
+    expect(answer.content).not.toContain("Nothing of this");
+    expect(answer.uncertainty.map((marker) => marker.kind)).toContain("incomplete-answer");
   });
 
   it("adds no caveat when the claim shares its wording with the cited excerpt", async () => {
@@ -4805,7 +4850,11 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
         return Promise.resolve({
           modelId: "chat-model",
           content,
-          finishReason: "stop" as const,
+          // The answer after the search is the one cut at the length limit.
+          finishReason:
+            !isQueryTransform && answerPrompts.length === 2
+              ? ("length" as const)
+              : ("stop" as const),
           toolCalls: [],
           structuredOutput: null,
           usage: {
@@ -4869,6 +4918,7 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
         GroundedAnswer,
         { readonly groundingKind: "local-knowledge" }
       >;
+      expect(answer.uncertainty.map((marker) => marker.kind)).toContain("incomplete-answer");
       expect(answer.content).toBe("The notice period is three months [1].");
       // The single chunk was already shown, so the search found nothing new and the model
       // was asked to answer from what it had.
