@@ -176,6 +176,12 @@ export interface RerankerConfig {
   readonly egress?: OutboundHttpEgressConfig | undefined;
 }
 
+export interface HostCertificate {
+  /** `host:port` of the HTTPS address, port always written; see `tlsAuthority`. */
+  readonly authority: string;
+  readonly caPath: string;
+}
+
 export interface OutboundHttpEgressConfig {
   /** Internal narrowing constraints; never parsed from environment or generic egress config. */
   readonly requiredTargetClass?: "public" | "private" | "loopback";
@@ -184,6 +190,11 @@ export interface OutboundHttpEgressConfig {
   readonly httpsProxy?: string | undefined;
   readonly noProxy?: readonly string[] | undefined;
   readonly caBundlePath?: string | undefined;
+  /**
+   * Company certificates a person added for one gateway address. Each is trusted in addition to the
+   * usual authorities, only for TLS to exactly that host and port, never for a proxy hop.
+   */
+  readonly hostCertificates?: readonly HostCertificate[] | undefined;
   readonly allowPrivateNetwork?: boolean | undefined;
   // Narrow, non-config-file, non-env-mapped opt-in set ONLY by the model-gateway setup route
   // after its own dedicated KEIKO_ALLOW_LINK_LOCAL_GATEWAY-gated check has already approved the

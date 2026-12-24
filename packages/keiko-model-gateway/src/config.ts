@@ -40,6 +40,7 @@ import type {
   FigmaConnectorConfig,
   GatewayBrandingConfig,
   GatewayConfig,
+  HostCertificate,
   GatewayFeatureSwitch,
   GroundedAnswersConfig,
   InfillingAlignment,
@@ -334,6 +335,24 @@ function optionalCaBundlePath(value: unknown, path: string): string | undefined 
   return optionalTrimmedString(value, path);
 }
 
+function parseHostCertificate(value: unknown, path: string): HostCertificate {
+  const authority = isRecord(value) ? optionalTrimmedString(value.authority, path) : undefined;
+  const caPath = isRecord(value) ? optionalTrimmedString(value.caPath, path) : undefined;
+  if (authority === undefined || caPath === undefined || !/^[^\s/@]+:\d{1,5}$/u.test(authority)) {
+    throw new ConfigInvalidError(`${path} must name an authority (host:port) and a caPath`);
+  }
+  return { authority: authority.toLowerCase(), caPath };
+}
+
+function optionalHostCertificates(
+  value: unknown,
+  path: string,
+): readonly HostCertificate[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new ConfigInvalidError(`${path} must be an array`);
+  return value.map((item, index) => parseHostCertificate(item, `${path}[${String(index)}]`));
+}
+
 function normalizeNoProxyItems(values: readonly string[]): readonly string[] {
   return Array.from(
     new Set(
@@ -397,6 +416,11 @@ const EGRESS_FIELDS: readonly EgressField<keyof OutboundHttpEgressConfig>[] = [
     key: "caBundlePath",
     envNames: ["KEIKO_CA_BUNDLE_PATH"],
     parser: optionalCaBundlePath,
+  },
+  {
+    key: "hostCertificates",
+    envNames: [],
+    parser: optionalHostCertificates,
   },
   {
     key: "allowPrivateNetwork",
