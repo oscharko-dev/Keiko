@@ -1058,7 +1058,7 @@ describe("KeikoSelect option descriptions", () => {
   });
 });
 
-// #86: only a menu that outlasts waits is closed by `disabled`. The chat's grounding picker turns
+// Only a menu that outlasts waits is closed by `disabled`. The chat's grounding picker turns
 // disabled from its own opening, while it refreshes, and must not close itself.
 it("keeps an ordinary menu open when the control turns disabled", async () => {
   const user = userEvent.setup();

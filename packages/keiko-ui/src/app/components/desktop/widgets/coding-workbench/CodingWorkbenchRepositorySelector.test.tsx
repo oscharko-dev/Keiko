@@ -941,7 +941,7 @@ describe("CodingWorkbenchRepositorySelector reconnect of a changed folder (U-16)
   });
 });
 
-// Board #86: opening the list while Keiko is still reading called the person's own project
+// Opening the list while Keiko is still reading called the person's own project
 // unavailable, and the workspace binding then closed the list under the pointer.
 describe("the repository list while Keiko is still reading", () => {
   const ROOT = "/repos/plain-folder";
