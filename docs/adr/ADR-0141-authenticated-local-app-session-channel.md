@@ -535,8 +535,9 @@ request until the next attempt is due: after 5 to 60 seconds, when the person cl
 writes still reach the server and are never replayed.
 
 A window that was answered with a refusal also asks for its session when the person returns to it,
-because a sign-in in another tab gives it nothing to read. Once the server names the session live, or
-the window receives one, its readers are told, once. A read that merely succeeds tells nobody.
+because a sign-in in another tab gives it nothing to read. A window that receives a session tells its
+readers. So does the end of a loss that the server confirmed as a live session, unless they were told
+since that loss. A read that merely succeeds tells nobody.
 Readers that do not already follow that signal (the Chat's first load, the Files tree, the starting
 folder and the file preview) note a refused read and ask it again then.
 

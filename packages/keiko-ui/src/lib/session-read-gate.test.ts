@@ -601,6 +601,35 @@ describe("session-bound reads of a window whose session is gone", () => {
     expect(result.current).toBe(told);
   });
 
+  it("does not tell the window again when a sign-in arrives during a retry", async () => {
+    const { read, client } = await transports();
+    const { act, renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    await Promise.allSettled([read(0)]);
+    const told = result.current;
+
+    // The retry the person asks for is confirmed, and the launcher link lands while it runs.
+    paired = true;
+    const network = fetch;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const response = await network(path, init);
+      if (path === LOCAL_SESSION) {
+        vi.advanceTimersByTime(1);
+        act(() => {
+          client.notifyCodingAppSessionEstablished();
+        });
+      }
+      return response;
+    });
+    window.dispatchEvent(new Event("click"));
+    await act(async () => {
+      await read(2);
+    });
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(result.current).toBe(told + 1);
+  });
+
   it("does not tell the window of a session only one read has shown", async () => {
     confirming = false;
     const { read } = await transports();

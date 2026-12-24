@@ -93,9 +93,12 @@ async function resumeOnReturn(): Promise<void> {
   if (!repair.repaired || repair.confirmed !== true) return;
   const session = ended;
   ended = undefined;
-  if (session !== undefined)
-    report(session.refusal.correlationId, "reads-resumed", repair.correlationId);
-  tellReaders();
+  if (session === undefined) {
+    tellReaders();
+    return;
+  }
+  report(session.refusal.correlationId, "reads-resumed", repair.correlationId);
+  tellReadersUnlessTold(session.refusedAt);
 }
 
 function tellReaders(): void {
@@ -189,11 +192,11 @@ function recovered(
   // that route, and telling them would restart the reads that are still refused.
   named: boolean,
 ): Settlement {
-  const resumed = ended !== undefined;
+  const lost = ended;
   ended = undefined;
-  if (resumed) {
+  if (lost !== undefined) {
     report(refusal.correlationId, "reads-resumed", repairCorrelationId);
-    if (named) tellReaders();
+    if (named) tellReadersUnlessTold(lost.refusedAt);
   } else reportReplay(refusal, repairCorrelationId, answer);
   return { live: true, answer };
 }
