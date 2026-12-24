@@ -166,6 +166,7 @@ const REQUIRED_EXTENDED_SUITES = [
   "test:e2e:git-changes-1575",
   "test:e2e:local-knowledge",
   "test:e2e:code-task:opencode-tracer",
+  "test:e2e:coding-send-after-undo",
   "test:e2e:code-task:authority",
   "test:e2e:code-task-research-2387",
 ];

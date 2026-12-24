@@ -764,6 +764,10 @@ async function assertRetainedRetrySuccessor(
     cause: "runtime-slot-held",
     undoWindowOpen: true,
   });
+  // The offered Undo writes nothing, so it does not keep anyone from opening that workspace.
+  expect(
+    state.restarted.workbenchWorkspaceHold?.(heldWorkspace, undefined, { ignoreUndoWindow: true }),
+  ).toBeUndefined();
   const result = await state.prior.retry(RETIRED_LOCAL_RUN, {
     requestId: "retry-retained-from-undo",
     taskIntent: "Continue interrupted task",
@@ -1184,6 +1188,10 @@ describe("parallel Coding Workbench slots", () => {
       launch.resolve(undefined);
       expect(await held).toMatchObject({ ok: true, snapshot: { state: "running" } });
       expect(deps.workbenchWorkspaceHold?.(workspaceId)).toMatchObject({ cause: "run-executing" });
+      // Only a settled run's Undo window lets a selection pass; a running run never does.
+      expect(
+        deps.workbenchWorkspaceHold?.(workspaceId, undefined, { ignoreUndoWindow: true }),
+      ).toMatchObject({ cause: "run-executing" });
     } finally {
       launch.resolve(undefined);
       await held;

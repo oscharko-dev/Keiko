@@ -231,7 +231,10 @@ export type WorkspaceWrite =
   // The pointer moves onto a Local checkout, which is switched to `branch` in place.
   | ({ readonly kind: "local-checkout" } & LocalWorkspaceSelection)
   // A workspace changes state under whoever uses it (pause, handoff, repair).
-  | { readonly kind: "workspace-transition"; readonly workspaceId: string };
+  | { readonly kind: "workspace-transition"; readonly workspaceId: string }
+  // Binds or re-verifies a workspace: it writes Keiko's own records and never a file, so a settled
+  // run's Undo window does not hold it (#3904). Reading a task is never blocked by an offered Undo.
+  | { readonly kind: "workspace-binding"; readonly workspaceId: string };
 
 /**
  * The server's one guard of a workspace write (`workspace-write-guard.ts`); it throws to refuse the

@@ -15,12 +15,14 @@ import type {
   WorkspaceLifecycleService,
   WorkspaceReconciliationService,
   WorkspaceRepairService,
+  WorkspaceProvisioningService,
   WorkspaceWrite,
   WorkspaceWriteAdmission,
 } from "./task-workspace/types.js";
 import { holdWorkbenchCheckout, sameCheckout } from "./workbench-checkout.js";
 import {
   checkWorkspaceWrite,
+  guardedWorkspaceProvisioning,
   installWorkspaceWriteGuards,
   isWorkspaceWriteGuarded,
 } from "./workspace-write-guard.js";
@@ -357,6 +359,48 @@ describe("the workspace write guard on every Workbench", () => {
       code: "RUN_ACTIVE",
     });
     expect(deps.writes).toEqual([]);
+  });
+
+  // An Undo that is only offered writes nothing: opening and re-verifying go through, every write
+  // of the workspace stays refused (#3904).
+  it("binds a workspace another Workbench only offers an Undo for, and refuses its writes", () => {
+    const { deps } = compose({});
+    Object.assign(deps, {
+      workbenchWorkspaceHold: (
+        _workspaceId: string,
+        _path?: string,
+        options?: { readonly ignoreUndoWindow?: boolean },
+      ) =>
+        options?.ignoreUndoWindow === true
+          ? undefined
+          : { cause: "runtime-slot-held", undoWindowOpen: true, runId: "run-1" },
+    });
+    const workspaceId = "ws-1";
+    expect(() => {
+      checkWorkspaceWrite(deps, { kind: "workspace-binding", workspaceId }, "corr-bind");
+    }).not.toThrow();
+    expect(() => {
+      checkWorkspaceWrite(deps, { kind: "workspace-transition", workspaceId }, "corr-write");
+    }).toThrow(expect.objectContaining({ code: "RUN_ACTIVE", reason: "retained-undo" }) as Error);
+  });
+
+  it("asks to activate a provisioned workspace as a binding", async () => {
+    const asked: WorkspaceWrite["kind"][] = [];
+    const provisioning = guardedWorkspaceProvisioning(
+      {
+        activate: (request: { readonly admit?: () => void }): Promise<void> => {
+          request.admit?.();
+          return Promise.resolve();
+        },
+      } as unknown as WorkspaceProvisioningService,
+      () => ({
+        workbenchWorkspaceHold: (_id, _path, options): undefined => {
+          asked.push(options?.ignoreUndoWindow === true ? "workspace-binding" : "pointer");
+        },
+      }),
+    );
+    await provisioning.activate({ workspaceId: "ws-1", requestedBy: "u" } as never);
+    expect(asked).toEqual(["workspace-binding"]);
   });
 
   it.each([

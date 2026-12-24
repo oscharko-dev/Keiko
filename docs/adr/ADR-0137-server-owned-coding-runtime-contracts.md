@@ -306,7 +306,12 @@ only when the retained entry identifies the same run as its producer.
 An interrupted run stays addressable by run id and holds no workspace lifecycle guard.
 A Retry re-proves that run's workspace before launching its replacement.
 An explicit Retry can close an available Workbench lane's Undo window as part of admission.
-A scheduled continuation waits for the Undo window to end. Selection transactions publish binding
+A scheduled continuation waits for the Undo window to end.
+An Undo window holds no workspace against being read: selecting and re-verifying a task worktree
+write only Keiko's own records and are admitted, so the task opens and the next message starts while Undo is
+still offered. Every write of the worktree stays refused. Another Workbench can open such a task
+but not continue it until the window ends; a new task it starts in that worktree leaves the Undo,
+which refuses files changed since the turn. Selection transactions publish binding
 changes after the workspace record and pointer are durable. A Local branch change invalidates
 other selections of the same workspace in that transaction.
 A retained Workbench PR description keeps its originating run's workspace proof and proposal
