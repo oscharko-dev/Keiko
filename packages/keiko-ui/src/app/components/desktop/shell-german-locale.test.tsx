@@ -18,7 +18,7 @@ import { OPTIONAL_WIDGET_DE_MESSAGES } from "@/lib/i18n-messages.optional.de";
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type { I18nTranslate } from "@/lib/i18n";
 import type { WorkspaceUndoStackApi } from "@oscharko-dev/keiko-contracts";
-import { buildAppShellCommands } from "./AppShell";
+import { buildAppShellCommands } from "./AppShellCommandPalette";
 import { LeftRail } from "./LeftRail";
 import { NewWindowDialog } from "./modals/NewWindowDialog";
 import { Workspace } from "./Workspace";

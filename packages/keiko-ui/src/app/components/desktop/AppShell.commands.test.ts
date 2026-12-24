@@ -12,9 +12,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceUndoStackApi } from "@oscharko-dev/keiko-contracts";
+import { buildAppShellCommands, withoutMemoria } from "./AppShellCommandPalette";
 import {
-  buildAppShellCommands,
-  withoutMemoria,
   chatWindowIdOf,
   chromeWindowsSignatureOf,
   deepLinkToolFor,
