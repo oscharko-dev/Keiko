@@ -1,10 +1,11 @@
 // The offline re-grade of a saved large-project run (#4369): the saved turn is found in the retained
 // messages and read back, and no model or Keiko turn is needed.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { chatStateDatabase } from "../testing/jira-chat-lab/chat-state-database.mjs";
 import {
   savedLargeTurn,
   savedMessages,
@@ -38,10 +39,14 @@ describe("the saved large-project turn", () => {
     expect(() => savedLargeTurn([message("user", PROMPT)])).toThrow("no answer");
   });
 
-  it("is read from the retained state's ui.db in order, with the transcript parsed", () => {
+  it.each([
+    ["its own folder", (root) => chatStateDatabase(root)],
+    ["the place earlier runs used", (root) => join(root, "ui.db")],
+  ])("is read from the retained database in %s, in order and parsed", (_place, databaseIn) => {
     const directory = mkdtempSync(join(tmpdir(), "regrade-"));
     directories.push(directory);
-    const database = new DatabaseSync(join(directory, "ui.db"));
+    mkdirSync(dirname(databaseIn(directory)), { recursive: true });
+    const database = new DatabaseSync(databaseIn(directory));
     database.exec(
       "create table chat_messages (role text, content text, tool_transcript_json text, timestamp integer)",
     );

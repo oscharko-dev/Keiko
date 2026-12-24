@@ -42,6 +42,7 @@ import { sessionVerificationPort } from "./product-port.mjs";
 import { establishedReadGrant } from "./read-grant.mjs";
 import { prepareLabRun } from "./run-preflight.mjs";
 import { seedProductBaseline } from "./requirements/baseline-templates.mjs";
+import { chatStateDatabase } from "./chat-state-database.mjs";
 import { drainLiveChatTurns } from "./chat-lifecycle.mjs";
 import { createOwnedLiveChatProcess, runOwnedLiveChatLifecycle } from "./owned-live-chat.mjs";
 
@@ -544,7 +545,7 @@ function createLiveDeps(root, session, secret, retainState, restoring = false, m
   return buildUiHandlerDeps({
     configPath: join(root, "keiko.config.json"),
     evidenceDir: join(root, "evidence"),
-    uiDbPath: join(root, "ui-db", "ui.db"),
+    uiDbPath: chatStateDatabase(root),
     env: {
       ...modelEnv,
       KEIKO_OS_KEYCHAIN: "off",
