@@ -55,6 +55,10 @@
     "en": "Could not load gateway settings - the local Keiko backend did not respond.",
     "de": "Gateway-Einstellungen konnten nicht geladen werden - das lokale Keiko-Backend hat nicht geantwortet."
   },
+  "settings.models.loadErrorAnswered": {
+    "en": "Could not load gateway settings - the local Keiko backend answered with an error.",
+    "de": "Gateway-Einstellungen konnten nicht geladen werden - das lokale Keiko-Backend hat mit einem Fehler geantwortet."
+  },
   "settings.models.retry": {
     "en": "Retry",
     "de": "Erneut versuchen"

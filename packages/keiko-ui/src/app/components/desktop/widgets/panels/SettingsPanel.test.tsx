@@ -1510,6 +1510,8 @@ describe("SettingsPanel load-error handling (uiux-fix C287/C285)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Could not load gateway settings");
     expect(alert.textContent).not.toContain("HTTP 500");
+    expect(alert.textContent).toContain("answered with an error");
+    expect(alert.textContent).not.toContain("did not respond");
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => {

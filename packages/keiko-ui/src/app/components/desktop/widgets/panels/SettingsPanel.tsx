@@ -632,7 +632,9 @@ function describeSettingsLoadError(error: unknown, t: I18nTranslate): string {
   const fallback = t("settings.models.loadError");
   if (!(error instanceof Error)) return fallback;
   const message = error.message.trim();
-  if (message.length === 0 || /^HTTP \d+$/u.test(message)) return fallback;
+  if (message.length === 0) return fallback;
+  // The backend answered, only without an explanation of its own: saying it did not is untrue.
+  if (/^HTTP \d+$/u.test(message)) return t("settings.models.loadErrorAnswered");
   // Browser-native fetch failure strings (Chrome / Safari / Firefox).
   if (isNetworkFailureMessage(message)) return fallback;
   return message;
