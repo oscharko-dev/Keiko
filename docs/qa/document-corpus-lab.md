@@ -229,7 +229,8 @@ expected to index is damaged on purpose at run time: the PDF is cut after its fi
 Office file loses the signature of its ZIP end-of-central-directory record. Each must be reported
 as `failed` with `DISCOVERY_FAILED:MALFORMED_INPUT` at exactly that entry: a failure event names
 the damaged document itself, and its job shows no other problem. Otherwise the run ends with exit
-code 2 and its result does not count.
+code 2 and its result does not count; `result.md` says so at the top and marks every table
+"(not counted)".
 
 ## Exit codes
 
