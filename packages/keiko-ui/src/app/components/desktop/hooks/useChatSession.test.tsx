@@ -4327,6 +4327,49 @@ describe("useChatSession bootstrap", () => {
     act(() => result.current.cancelSend());
   });
 
+  it("keeps what the person typed when the composer's own send waited", async () => {
+    const before = chat({
+      id: "chat-boot",
+      selectedModel: "chat-live",
+      connectedScopes: [
+        { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+      ],
+    });
+    const after = { ...before, updatedAt: 2, groundingScopeIdentity: `gsi-v1:${"b".repeat(64)}` };
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [before] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let reply = (): void => undefined;
+    const write = replaceGroundingScopeList(
+      before,
+      [],
+      () =>
+        new Promise((resolve) => {
+          reply = (): void => resolve({ chat: after });
+        }),
+      result.current.replaceChat,
+    );
+    act(() => result.current.setDraft("Which servers can you use?"));
+    act(() => {
+      void result.current.sendMessage({
+        text: "Which servers can you use?",
+        clearDraftOnAdmission: true,
+      });
+    });
+    act(() => result.current.setDraft("Which servers can you use? And why?"));
+    await act(async () => {
+      reply();
+      await write;
+    });
+    expect(askGrounded).not.toHaveBeenCalled();
+    expect(result.current.draft).toBe("Which servers can you use? And why?");
+    expect(result.current.sendStatus).toBe("idle");
+  });
+
   it("says when a grounded turn waits for the human's decision", async () => {
     const groundedChat = chat({
       id: "chat-boot",

@@ -6216,7 +6216,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const cancelSend = useCallback(() => {
     if (!isInFlight(sendStatusRef.current)) return;
     sourceWaitRef.current.newest += 1;
-    sourceWaitRef.current.shownAsQueued = false;
+    // A send that only waits has no request yet: nothing to abort or to tell the server.
+    if (sourceWaitRef.current.shownAsQueued && sendControllerRef.current === null) {
+      sourceWaitRef.current.shownAsQueued = false;
+      updateSendStatus("cancelled");
+      return;
+    }
     const controller = sendControllerRef.current;
     const correlationId = sendControllerOwnerRef.current?.correlationId;
     const target = pendingStopTarget({
@@ -6242,7 +6247,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     releaseCancelledSendController();
     if (leased !== null)
       launchChatWork(noticeServerOfStop(leased.chatId, leased.clientTurnId, correlationId));
-  }, [releaseCancelledSendController, stopPendingToolTurn]);
+  }, [releaseCancelledSendController, stopPendingToolTurn, updateSendStatus]);
 
   // ADR-0154 D4 barge-in. Unlike cancelSend (the visible stop control, which cancels whatever the
   // user can see in flight) this is scoped by send owner exactly like openChat's abort: a typed
@@ -6447,11 +6452,17 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ],
     [],
   );
+  const releaseSourceWait = useCallback((): void => {
+    const wait = sourceWaitRef.current;
+    const stillShown = sendControllerRef.current === null && sendStatusRef.current === "queued";
+    if (wait.shownAsQueued && stillShown) updateSendStatus("idle");
+    wait.shownAsQueued = false;
+  }, [updateSendStatus]);
   const confirmedSendChat = useCallback(
     async (chat: Chat, options: SendMessageOptions | undefined): Promise<Chat | undefined> => {
       const wait = sourceWaitRef.current;
       const mine = (wait.newest += 1);
-      const usesComposer = options?.text === undefined;
+      const usesComposer = clearsComposerDraft(options);
       const correlationId = options?.correlationId ?? newClientCorrelationId();
       const before = composerStamp(usesComposer);
       // The wait is visible and can be stopped like any queued send.
@@ -6461,15 +6472,15 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       const confirmed = await afterSourceChange(chat, correlationId);
       if (wait.newest !== mine) return undefined;
-      if (wait.shownAsQueued && sendStatusRef.current === "queued") updateSendStatus("idle");
-      wait.shownAsQueued = false;
+      // An accepted send stays "queued" until it is admitted, so nothing takes its place between.
       if (composerStamp(usesComposer).every((value, index) => value === before[index]))
         return confirmed;
+      releaseSourceWait();
       // i18n-exempt: body-free Activity Log evidence, never rendered.
       reportSourceWait("Send ended because its input changed while it waited.", correlationId);
       return undefined;
     },
-    [composerStamp, updateSendStatus],
+    [composerStamp, releaseSourceWait, updateSendStatus],
   );
   const sendMessage = useCallback(
     async (options?: SendMessageOptions): Promise<SendMessageOutcome> => {
@@ -6484,6 +6495,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       ) {
         activeChat = await confirmedSendChat(activeChat, options);
         if (activeChat === undefined) return { status: "not-sent" };
+        // In the same synchronous stretch as the admission below.
+        releaseSourceWait();
       }
       const admission = admitCurrentSource(
         resolveSendMessageAdmission({
@@ -6647,6 +6660,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       selectedSessionModelId,
       pendingAttachments,
       confirmedSendChat,
+      releaseSourceWait,
       clearAdmittedDraft,
       executeSendAttempt,
       presentCompletedSend,
