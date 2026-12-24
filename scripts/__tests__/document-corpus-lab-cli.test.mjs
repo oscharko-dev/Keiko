@@ -138,6 +138,8 @@ describe("document corpus lab: command line", () => {
     expect(parseArgs(["fly"]).error).toContain("command must be");
     expect(parseArgs(["run", "--fast"]).error).toBe("unknown option --fast");
     expect(parseArgs(["run", "--lab-dir"]).error).toBe("--lab-dir needs a folder");
+    for (const word of ["--keep-stores", "--other", ""])
+      expect(parseArgs(["run", "--lab-dir", word]).error).toBe("--lab-dir needs a folder");
     expect(parseArgs(["compare", "a.json"]).error).toBe("compare needs two result files");
     expect(parseArgs(["download", "extra"]).error).toBe("unexpected argument extra");
   });

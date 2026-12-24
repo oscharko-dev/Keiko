@@ -70,8 +70,11 @@ function readOptions(rest) {
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (arg === "--lab-dir") {
-      if (rest[index + 1] === undefined) return { error: "--lab-dir needs a folder" };
-      options.labDir = resolve(rest[index + 1]);
+      // An option or an empty word is no folder: taking it would drop that option and run elsewhere.
+      const folder = rest[index + 1];
+      if (folder === undefined || folder === "" || folder.startsWith("--"))
+        return { error: "--lab-dir needs a folder" };
+      options.labDir = resolve(folder);
       index += 1;
     } else if (arg === "--keep-stores") options.keepStores = true;
     else if (arg.startsWith("--")) return { error: `unknown option ${arg}` };
