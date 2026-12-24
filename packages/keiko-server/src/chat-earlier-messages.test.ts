@@ -206,4 +206,26 @@ describe("reading a long conversation back to its first message", () => {
       loss: "none",
     });
   });
+
+  it("says what lies before an earlier page that also reached back (#4885)", async () => {
+    const chatId = conversation(8);
+    const rows = world.store.listMessages(chatId);
+    const record = {
+      reason: "length",
+      answer: chatTurnEndAnswerFingerprint(rows[5]?.content ?? ""),
+    } as const;
+    world.store.updateChatToolTranscript(
+      rows[2]?.id ?? "",
+      { kind: "answer-cut", cut: record },
+      "cut",
+    );
+    const read = await page(chatId, { limit: "2", before: rows[6]?.id ?? "" });
+    expect(contents(read)).toEqual(rowNames(2, 6));
+    expect(world.log.events.filter((line) => line.op === OPERATION).at(-1)?.extra).toMatchObject({
+      earlierRemaining: true,
+      reachedBackRows: 2,
+    });
+    const first = await page(chatId, { limit: "2", before: rows[2]?.id ?? "" });
+    expect(first.earlierCursor).toBeUndefined();
+  });
 });
