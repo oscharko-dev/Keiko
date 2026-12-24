@@ -1129,7 +1129,10 @@ function sourceBoundary(source: readonly ChatMessage[]): string {
 }
 
 // The messages rebuilt from a record's source spans carry the cut record of their question.
-it("sends the cut note for a turn rebuilt from durable coverage (#4885)", async () => {
+it.each([
+  ["with its question", 0],
+  ["without its question", 1],
+])("sends the cut note for a turn rebuilt from durable coverage %s (#4885)", async (_c, from) => {
   const history = createInMemoryUiStore();
   const path = mkdtempSync(join(tmpdir(), "keiko-summary-cut-"));
   history.createProject(path, "Summary fixture");
@@ -1168,7 +1171,9 @@ it("sends the cut note for a turn rebuilt from durable coverage (#4885)", async 
         compaction: {
           ...compactionRecord(),
           itemsBefore: 2,
-          sourceSpans: source.map(({ id }) => ({ kind: "message" as const, stableId: id })),
+          sourceSpans: source
+            .slice(from)
+            .map(({ id }) => ({ kind: "message" as const, stableId: id })),
           conversationCoverage: {
             version: 1,
             throughMessageId: sourceBoundary(source),

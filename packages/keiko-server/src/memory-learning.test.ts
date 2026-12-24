@@ -643,6 +643,34 @@ describe("memory learning passes", () => {
     expect(sent.join("")).toContain("Noted.\n\nHalf");
   });
 
+  it("finds the record of a question that lies before the pending rows (#4885)", async () => {
+    const learner = fakeLearner();
+    const sent: string[] = [];
+    const deps = makeDeps({
+      modelPortFactory: () => ({
+        call: (request, signal): Promise<NormalizedResponse> => {
+          sent.push(request.messages.map((message) => message.content).join("\n"));
+          return learner.port.call(request, signal);
+        },
+      }),
+    });
+    const chat = makeChat(deps);
+    const first = writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "I live in Hamburg.");
+    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint("Noted.") };
+    deps.store.updateChatToolTranscript(first.userId, { kind: "answer-cut", cut }, "cut");
+    const learning = deps.store.memoryLearning;
+    if (learning === undefined) throw new Error("memory learning store missing");
+    const pending = learning.listPending.bind(learning);
+    // An earlier pass stopped right after the first question: its answer comes with the next page.
+    vi.spyOn(learning, "listPending").mockImplementation((id, limit) => {
+      const rows = pending(id, limit);
+      return rows[0]?.id === first.userId ? rows.slice(1) : rows;
+    });
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(sent.join("").split("Noted.")).toHaveLength(2);
+  });
+
   it("learns nothing while the person has never decided", async () => {
     const learner = fakeLearner();
     const deps = makeDeps({ modelPortFactory: () => learner.port });

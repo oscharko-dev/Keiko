@@ -5318,6 +5318,50 @@ describe("desktop chat SSE streaming handler", () => {
         },
       );
 
+      // The version limit refuses the write: the text already stored was cut and stays marked.
+      it.runIf(mode === "regenerated")(
+        "keeps the record when the finished version cannot be written",
+        async () => {
+          const chatId = seedChat();
+          const row = { chatId, runId: undefined, workflowId: undefined, taskType: undefined };
+          const rest = { ...row, workflowStatus: undefined, shortResult: undefined };
+          const user = store.createMessage({ ...rest, role: "user", content: "q", timestamp: 1 });
+          const earlier = store.createMessage({
+            ...rest,
+            role: "assistant",
+            content: "The total is 12",
+            timestamp: 2,
+          });
+          const cut = {
+            reason: "length",
+            answer: chatTurnEndAnswerFingerprint("The total is 12"),
+          } as const;
+          store.updateChatToolTranscript(user.id, { kind: "answer-cut", cut }, "earlier");
+          vi.spyOn(store, "createAssistantResponseVersion").mockImplementation(() => {
+            throw new Error("too many versions");
+          });
+          const input = makeReq({
+            chatId,
+            projectPath: projectDir,
+            content: "q",
+            assistantMessageId: earlier.id,
+            modelId: CHAT_MODEL,
+            clientTurnId: "refused-version",
+          });
+          const response = normalizedResponse("The total is 12");
+          const model: ModelPort = {
+            call: () => Promise.resolve(response),
+            async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+              yield await Promise.resolve({ type: "done", response });
+            },
+          };
+          await expect(handler(routeContext(input, captureRes().res), deps(model))).rejects.toThrow(
+            "too many versions",
+          );
+          expect(store.findMessageById(user.id)?.toolTranscript?.cutAnswers).toEqual([cut]);
+        },
+      );
+
       // Only blank text arrived before the limit: nothing to keep, and the true reason is named.
       it("names the output limit when the model cut before any text", async () => {
         const chatId = seedChat();

@@ -5156,8 +5156,19 @@ function createKeptResponseVersion(
   assistantId: string,
   kept: { readonly answer: KeptChatAnswer; readonly correlationId: string },
 ): ChatMessage {
-  markCutAnswer(deps, prepared.turn.user.id, kept.answer, kept.correlationId);
-  return deps.store.createAssistantResponseVersion(assistantId, kept.answer.content, Date.now());
+  const mark = (): void => {
+    markCutAnswer(deps, prepared.turn.user.id, kept.answer, kept.correlationId);
+  };
+  // A cut answer is marked before it is written. A finished one withdraws an old record only once
+  // it is written: a version that is refused must leave the stored answer marked.
+  if (kept.answer.cut !== undefined) mark();
+  const version = deps.store.createAssistantResponseVersion(
+    assistantId,
+    kept.answer.content,
+    Date.now(),
+  );
+  if (kept.answer.cut === undefined) mark();
+  return version;
 }
 
 function commitRegeneratedChatTurn(

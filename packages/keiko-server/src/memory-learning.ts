@@ -6,6 +6,7 @@
 // off carries no mark and is never learned.
 
 import { cutAnswerIds } from "./chat-cut-answers.js";
+import { withCutQuestions } from "./chat-cut-page.js";
 import {
   contextWithMessageSurface,
   requestMemorySurface,
@@ -738,20 +739,15 @@ export class MemoryLearningRuntime {
   private finishedAnswersOnly(
     rows: readonly PendingLearningMessage[],
   ): readonly PendingLearningMessage[] {
-    // A pending row carries neither the marker of a grounded answer nor the earlier versions, whose
-    // records belong to it alone.
-    const stated = rows.map((row) => {
-      if (row.role !== "assistant") return row;
-      const stored = this.deps.store.findMessageById(row.id);
-      return {
-        ...row,
-        groundedAnswer: stored?.groundedAnswer,
-        responseVersions: stored?.responseVersions,
-      };
-    });
+    // A pending row carries neither the marker of a grounded answer nor the earlier versions, and
+    // a page can start after the question that records its answer as cut.
+    const stored = rows.flatMap((row) => this.deps.store.findMessageById(row.id) ?? []);
+    const [first] = stored;
+    if (first === undefined) return rows;
+    const page = { messages: stored, earlierCursor: first.id };
     const cut = cutAnswerIds(
-      stated,
-      (user) => this.deps.store.findMessageById(user.id)?.toolTranscript?.cutAnswers,
+      withCutQuestions(this.deps.store, first.chatId, page).messages,
+      (user) => user.toolTranscript?.cutAnswers,
     );
     return rows.map((row) => (cut.has(row.id) ? { ...row, content: "" } : row));
   }

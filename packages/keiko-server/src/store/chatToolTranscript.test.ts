@@ -560,6 +560,8 @@ describe("ordinary Chat structured tool transcript", () => {
       taskType: undefined,
     });
     expect(store.listCutQuestions(chatId, later.id)).toEqual([{ id, cutAnswers: [] }]);
+    const other = store.createChat(process.cwd(), "Other", "synthetic");
+    expect(store.listCutQuestions(other.id, later.id)).toEqual([]);
     expect(
       logs.events.filter((entry) => entry.op === "chat.tool-transcript.marker-omitted"),
     ).toHaveLength(1);

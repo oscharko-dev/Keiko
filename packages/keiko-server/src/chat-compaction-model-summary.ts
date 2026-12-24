@@ -43,7 +43,7 @@ import {
   type UiHandlerDeps,
   type Redactor,
 } from "./deps.js";
-import { CUT_ANSWER_NOTE } from "./chat-cut-answers.js";
+import { CUT_ANSWER_NOTE, cutAnswerIds } from "./chat-cut-answers.js";
 import { usableGatewayTurns } from "./conversation-gateway.js";
 import type { ChatMessage } from "./store/index.js";
 import {
@@ -993,7 +993,20 @@ function compactionSourceMessages(
     const message = deps.store.findMessageById(source.stableId);
     return message?.chatId === input.chatId ? [message] : [];
   });
-  return sampled;
+  return markedUnfinished(deps, input.chatId, sampled);
+}
+
+// A sample can leave out the question that records an answer as cut, so the whole chat is read.
+function markedUnfinished(
+  deps: UiHandlerDeps,
+  chatId: string,
+  sampled: readonly ChatMessage[],
+): readonly ChatMessage[] {
+  const all = deps.store.listMessages(chatId);
+  const cut = cutAnswerIds(all, (user) => user.toolTranscript?.cutAnswers);
+  return sampled.map((message) =>
+    cut.has(message.id) ? { ...message, content: CUT_ANSWER_NOTE } : message,
+  );
 }
 
 function persistSummaryEnrichment(
