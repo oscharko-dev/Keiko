@@ -3777,6 +3777,7 @@
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useRepositoryReconnect",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useSecondClock",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useSelectionMismatchRecovery",
+    "keiko-ui/app/components/desktop/widgets/coding-workbench/useTypedInComposer",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useWorkbenchExecutionLocation",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useWorkbenchModelNotice",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useWorkbenchStopShortcut",
