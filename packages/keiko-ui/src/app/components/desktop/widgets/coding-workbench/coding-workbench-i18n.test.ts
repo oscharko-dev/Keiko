@@ -481,6 +481,16 @@ describe("Coding Workbench translations", () => {
     expect(de).not.toMatch(/\b(?:Sie|Ihre?[mnrs]?)\b/u);
   });
 
+  // FU-1220-01.1: a run that only asked for more after its budget was used up names the limit.
+  it("explains a used-up budget as a limit with a next step", () => {
+    const key = "codingWorkbench.event.failure.authority-budget-exceeded";
+    const en = translateCodingWorkbench("en", key);
+    const de = translateCodingWorkbench("de", key);
+    expect(en).toMatch(/budget .* was used up.*limit, not an error.*start the task again/iu);
+    expect(de).toMatch(/Budget .* verbraucht.*Limit, kein Fehler.*Starte die Aufgabe/u);
+    expect(de).not.toMatch(/\b(?:Sie|Ihre?[mnrs]?)\b/u);
+  });
+
   it("explains who can edit, why editing stopped and what to do when a check cannot run", () => {
     const edits = "codingWorkbench.event.failure.edits-blocked";
     expect(translateCodingWorkbench("en", edits)).toMatch(

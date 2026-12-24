@@ -548,6 +548,7 @@ describe("the facts of the newest request", () => {
       ["output-exhausted-repeated", "output-exhausted"],
       ["edits-blocked", "edits-refused"],
       ["edit-retries-exhausted", "edits-refused"],
+      ["authority-budget-exceeded", "budget-used"],
     ] as const)("takes the run's own cause for %s", (code, cause) => {
       expect(failed(code, "provider-failed")).toEqual({ runId, code, cause });
     });

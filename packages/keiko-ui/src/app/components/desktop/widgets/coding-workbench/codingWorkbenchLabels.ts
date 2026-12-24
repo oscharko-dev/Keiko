@@ -657,6 +657,7 @@ const NAMED_RUN_FAILURES = [
   "verification-not-evidenced",
   "edits-blocked",
   "edit-retries-exhausted",
+  "authority-budget-exceeded",
   "invalid-intent",
   "workspace-unqualified",
   "runtime-supervisor-grants-acl",

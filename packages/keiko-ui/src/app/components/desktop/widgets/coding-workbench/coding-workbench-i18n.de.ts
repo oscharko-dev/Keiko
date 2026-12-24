@@ -232,6 +232,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das Modell hat einen Schritt geschickt, den Keiko nicht ausführen kann.",
   "codingWorkbench.turnSummary.failureWhy.provider-unavailable": "Das Modell war nicht erreichbar.",
   "codingWorkbench.turnSummary.failureWhy.time-limit": "Der Lauf hat sein Zeitlimit erreicht.",
+  "codingWorkbench.turnSummary.failureWhy.budget-used":
+    "Das Budget des Laufs für Werkzeugaufrufe oder Änderungen war verbraucht.",
   "codingWorkbench.turnSummary.failureWhy.edits-refused":
     "Die Änderungen des Modells passten nicht zu den Dateien.",
   "codingWorkbench.verification.incomplete": "Fertig, nicht vollständig geprüft",
@@ -1960,6 +1962,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.edits-blocked": EDITS_BLOCKED,
   "codingWorkbench.event.failure.edit-retries-exhausted":
     "Keiko hat den Lauf beendet, weil die Änderungen des Modells mehrmals hintereinander abgelehnt wurden, etwa weil sie nicht mehr zur Datei passten. Starte die Aufgabe erneut, formuliere sie um oder teile sie auf, oder wähle ein anderes Modell; deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
+  "codingWorkbench.event.failure.authority-budget-exceeded":
+    "Keiko hat den Lauf beendet, weil sein Budget für Werkzeugaufrufe oder geänderte Bytes verbraucht war und das Modell weiter danach fragte. Das ist ein Limit, kein Fehler. Deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich: Starte die Aufgabe als neuen Lauf mit frischem Budget erneut oder teile sie in kleinere Aufgaben auf.",
   "codingWorkbench.event.failure.runtime":
     "Der Lauf wurde nach den angezeigten Aktionen unerwartet beendet. Deine bisherigen Änderungen sind noch da. Schicke deine nächste Nachricht, um weiterzumachen. Passiert es wieder, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.invalid-intent":

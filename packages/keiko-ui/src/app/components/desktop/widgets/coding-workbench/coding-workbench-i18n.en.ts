@@ -214,6 +214,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The model sent a step Keiko cannot carry out.",
   "codingWorkbench.turnSummary.failureWhy.provider-unavailable": "The model could not be reached.",
   "codingWorkbench.turnSummary.failureWhy.time-limit": "The run reached its time limit.",
+  "codingWorkbench.turnSummary.failureWhy.budget-used":
+    "The run used up its budget of tool calls or changes.",
   "codingWorkbench.turnSummary.failureWhy.edits-refused":
     "The model's changes did not fit the files.",
   "codingWorkbench.verification.incomplete": "Done, not fully checked",
@@ -1880,6 +1882,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.edits-blocked": EDITS_BLOCKED,
   "codingWorkbench.event.failure.edit-retries-exhausted":
     "Keiko stopped the run because the model's edits were refused several times in a row, for example because they no longer matched the file. Start the task again, rephrase or split it, or choose another model; your changes so far stay in the task workspace.",
+  "codingWorkbench.event.failure.authority-budget-exceeded":
+    "Keiko ended the run because its budget of tool calls or changed bytes was used up and the model kept asking for more. This is a limit, not an error. Your changes so far stay in the task workspace: start the task again as a new run, which gets a fresh budget, or split it into smaller tasks.",
   "codingWorkbench.event.failure.runtime":
     "The run ended unexpectedly after the actions shown above. Your changes so far are still there. Send your next message to continue. If it happens again, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.invalid-intent":

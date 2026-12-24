@@ -500,6 +500,7 @@ describe("eventDetail auxiliary outcome", () => {
   it.each([
     ["edits-blocked", "codingWorkbench.event.failure.edits-blocked"],
     ["edit-retries-exhausted", "codingWorkbench.event.failure.edit-retries-exhausted"],
+    ["authority-budget-exceeded", "codingWorkbench.event.failure.authority-budget-exceeded"],
   ] as const)("renders a run that failed with %s as %s", (failureCode, key) => {
     const settled = runtimeEvent({ kind: "status", state: "failed", failureCode });
     expect(eventTitle(settled, t)).toBe("codingWorkbench.event.runFailed");
