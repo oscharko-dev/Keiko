@@ -2378,7 +2378,10 @@ function composedSupervisor(
               workspaceRoot,
               input.processEnv ?? process.env,
             ),
-            windowsFilesystemGrants: windowsFilesystemGrants(input.portable, input, run),
+            windowsFilesystemGrants: [
+              ...windowsFilesystemGrants(input.portable, input, run),
+              ...firstRunRewrite(input.portable),
+            ],
           }
         : {}),
       runtimeRoots: [join(input.portable.installRoot, input.portable.sidecar.payloadRootPath)],
@@ -2588,6 +2591,22 @@ function nativeFilesystemFields(
       ? {}
       : { deniedLoopbackPorts: input.humanLoopbackPorts }),
   };
+}
+
+const rewrittenRuntimeGrants = new WeakSet<ResolvedPortableOpenCodeRuntime>();
+
+/**
+ * A kept entry is only looked for on the directory itself, so a first edit that was cut short would
+ * leave files without it for good. Each runtime's first run in a Keiko process therefore also
+ * writes a tree entry, which Windows carries to every file again. After its revoke no run edits it.
+ */
+export function firstRunRewrite(
+  portable: ResolvedPortableOpenCodeRuntime,
+): readonly WindowsFilesystemGrant[] {
+  if (rewrittenRuntimeGrants.has(portable)) return [];
+  rewrittenRuntimeGrants.add(portable);
+  const path = join(portable.installRoot, portable.sidecar.payloadRootPath);
+  return [{ path, access: "read", principal: "tree" }];
 }
 
 /**

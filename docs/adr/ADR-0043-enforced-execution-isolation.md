@@ -1227,7 +1227,10 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   change touches the ACL of a worktree or of the runtime. Until 2026-12-24 the runtime root and the
   ripgrep directory were granted to each tree and revoked again; every such edit moves the change
   time of each file below, and a start that attested the runtime at that moment refused it as
-  changed. Only the first grant after an installation or update still writes; starts that happen
+  changed. The first run of a runtime in a Keiko process also grants it to the tree once, so that a
+  first capability edit that was cut short is carried to every file again. An attestation that then
+  sees nothing but moved change times reads the tree again, at most twice, and accepts it only if it
+  hashes the same. Only the first grant after an installation or update still writes the capability; starts that happen
   together at that point can each write it. The stale sweep covers tree grants only, so it no
   longer touches the runtime root; entries older versions left there grant nothing. It
   admits only AppContainer tokens that carry the capability, and the ordinary access check still

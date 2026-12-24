@@ -51,6 +51,7 @@ const TREE_DIFFERENCES = [
   "mtime",
   "ctime",
   "birthtime",
+  "content",
 ] as const;
 type TreeDifference = (typeof TREE_DIFFERENCES)[number];
 
@@ -81,7 +82,7 @@ const SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION = defineActivityLogOpe
       required: false,
       values: [...TREE_DIFFERENCES],
       maxLength: 16,
-      maxItems: 10,
+      maxItems: 11,
     },
     entryKind: {
       type: "string",
@@ -98,6 +99,40 @@ const SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION = defineActivityLogOpe
   releaseImpact: "patch",
 });
 
+// A permission edit moves only the change time. A sidecar tree that differed in nothing else is read
+// again from the start, this often, and must hash to what it hashed before.
+const MAX_REPEATS = 2;
+
+const SECURITY_PORTABLE_TREE_ATTESTATION_REPEATED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "security.portable-tree-attestation.repeated",
+  category: "security",
+  owner: "keiko-security",
+  emitter: "portable-tree-attestation.logAttestationRepeat",
+  fields: {
+    driver: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["async", "sync"],
+    },
+    attempt: { type: "integer", dataClass: "count", required: true },
+    entryKind: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["directory", "file"],
+    },
+  },
+  causal: "none",
+  lifecycle: "state",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["portable-tree-attestation"],
+  proofIds: ["security.portable-tree-attestation.repeated.driver"],
+  releaseImpact: "patch",
+});
+
 export interface PortableTreeKht1Operation {
   readonly signal?: AbortSignal | undefined;
   readonly deadline: number;
@@ -111,6 +146,8 @@ export class PortableTreeAttestationError extends Error {
     message: string,
     public readonly kind: "cancelled" | "integrity" | "timeout" = "integrity",
     public readonly change?: TreeChange,
+    // What the tree hashed to before the look that found the change.
+    public readonly treeSha256?: string,
   ) {
     super(message);
     this.name = "PortableTreeAttestationError";
@@ -121,11 +158,12 @@ function fail(message: string, kind: "cancelled" | "integrity" | "timeout" = "in
   throw new PortableTreeAttestationError(message, kind);
 }
 
-function failChanged(change: TreeChange): never {
+function failChanged(change: TreeChange, treeSha256?: string): never {
   throw new PortableTreeAttestationError(
     "portable handoff tree changed during attestation",
     "integrity",
     change,
+    treeSha256,
   );
 }
 
@@ -430,8 +468,10 @@ function* portableTreeSnapshot(
   };
 }
 
+type EntryDifference = Exclude<TreeDifference, "entry-count" | "content">;
+
 function entryDifferences(left: TreeEntrySnapshot, right: TreeEntrySnapshot): TreeDifference[] {
-  const same: Readonly<Record<Exclude<TreeDifference, "entry-count">, boolean>> = {
+  const same: Readonly<Record<EntryDifference, boolean>> = {
     name: left.name === right.name,
     dev: left.stat.dev === right.stat.dev,
     ino: left.stat.ino === right.stat.ino,
@@ -442,7 +482,9 @@ function entryDifferences(left: TreeEntrySnapshot, right: TreeEntrySnapshot): Tr
     ctime: left.stat.ctimeNs === right.stat.ctimeNs,
     birthtime: left.stat.birthtimeNs === right.stat.birthtimeNs,
   };
-  return TREE_DIFFERENCES.filter((field) => field !== "entry-count" && !same[field]);
+  return TREE_DIFFERENCES.filter(
+    (field) => field !== "entry-count" && field !== "content" && !same[field],
+  );
 }
 
 function assertSameEntry(
@@ -455,20 +497,26 @@ function assertSameEntry(
   if (differs.length > 0) failChanged({ differs, entryKind });
 }
 
-function assertSameEntries(
-  before: readonly TreeEntrySnapshot[],
-  after: readonly TreeEntrySnapshot[],
-  entryKind: "directory" | "file",
-): void {
-  before.forEach((entry, index) => {
-    assertSameEntry(entry, after[index], entryKind);
-  });
-  if (before.length !== after.length) failChanged({ differs: ["entry-count"], entryKind });
-}
-
-function assertSameTreeSnapshot(before: TreeSnapshot, after: TreeSnapshot): void {
-  assertSameEntries(before.directories, after.directories, "directory");
-  assertSameEntries(before.files, after.files, "file");
+// Every entry is compared before the refusal, so it names all that differed, not only the first.
+function assertSameTreeSnapshot(before: TreeSnapshot, after: TreeSnapshot, digest: string): void {
+  const differs = new Set<TreeDifference>();
+  let entryKind: "directory" | "file" | undefined;
+  const compare = (
+    kind: "directory" | "file",
+    left: TreeEntrySnapshot[],
+    right: TreeEntrySnapshot[],
+  ): void => {
+    const found = left.flatMap((entry, index) => {
+      const other = right[index];
+      return other === undefined ? (["entry-count"] as const) : entryDifferences(entry, other);
+    });
+    if (left.length !== right.length) found.push("entry-count");
+    if (found.length > 0) entryKind ??= kind;
+    for (const difference of found) differs.add(difference);
+  };
+  compare("directory", [...before.directories], [...after.directories]);
+  compare("file", [...before.files], [...after.files]);
+  if (entryKind !== undefined) failChanged({ differs: [...differs], entryKind }, digest);
 }
 
 function uint32(value: number): Buffer {
@@ -592,9 +640,8 @@ function* portableTreeMachine(
     }
     if (file.name === selectedRelativePath) selectedFileSha256 = digest.toString("hex");
   }
-  assertSameTreeSnapshot(snapshot, yield* portableTreeSnapshot(root, handles));
   const selectedFileSha256ByPath = selectedArtifactDigests(entries, selectedPaths);
-  return {
+  const attestation = {
     treeSha256:
       projection === "sidecar"
         ? computePortableSidecarPayloadTreeDigest(entries)
@@ -602,6 +649,12 @@ function* portableTreeMachine(
     ...(selectedFileSha256 === undefined ? {} : { selectedFileSha256 }),
     ...(selectedFileSha256ByPath === undefined ? {} : { selectedFileSha256ByPath }),
   };
+  assertSameTreeSnapshot(
+    snapshot,
+    yield* portableTreeSnapshot(root, handles),
+    attestation.treeSha256,
+  );
+  return attestation;
 }
 
 interface SyncFileResource {
@@ -839,6 +892,34 @@ function changeFields(error: unknown): Partial<TreeChange> {
   return error instanceof PortableTreeAttestationError ? (error.change ?? {}) : {};
 }
 
+// Only where every entry differed in its change time alone, or not at all.
+function isRepeatable(error: unknown): error is PortableTreeAttestationError {
+  if (!(error instanceof PortableTreeAttestationError)) return false;
+  const differs = error.change?.differs;
+  return differs?.length === 1 && differs[0] === "ctime";
+}
+
+function assertSameContent(earlier: string | undefined, digest: string): void {
+  if (earlier !== undefined && earlier !== digest) failChanged({ differs: ["content"] });
+}
+
+function logAttestationRepeat(
+  sink: SecurityLogSink | undefined,
+  driver: "async" | "sync",
+  attempt: number,
+  error: unknown,
+): void {
+  const entryKind = changeFields(error).entryKind;
+  emitSecurityLogEvent(
+    sink,
+    activityLogEvent(
+      SECURITY_PORTABLE_TREE_ATTESTATION_REPEATED_OPERATION,
+      { level: "warn" },
+      { driver, attempt, ...(entryKind === undefined ? {} : { entryKind }) },
+    ),
+  );
+}
+
 function logAttestationFailure(
   sink: SecurityLogSink | undefined,
   driver: "async" | "sync",
@@ -880,11 +961,25 @@ export async function attestPortableSidecarTree(
   operation: PortableTreeKht1Operation,
   selectedRelativePaths?: readonly string[],
 ): Promise<PortableSidecarTreeAttestation> {
+  let earlier: string | undefined;
   try {
-    return await runTreeMachineAsync(
-      portableTreeMachine(root, "sidecar", selectedRelativePath, selectedRelativePaths),
-      operation,
-    );
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const attestation = await runTreeMachineAsync(
+          portableTreeMachine(root, "sidecar", selectedRelativePath, selectedRelativePaths),
+          operation,
+        );
+        assertSameContent(earlier, attestation.treeSha256);
+        return attestation;
+      } catch (error) {
+        if (!isRepeatable(error) || attempt > MAX_REPEATS) throw error;
+        if (error.treeSha256 !== undefined) {
+          assertSameContent(earlier, error.treeSha256);
+          earlier = error.treeSha256;
+        }
+        logAttestationRepeat(operation.securityLogSink, "async", attempt, error);
+      }
+    }
   } catch (error) {
     logAttestationFailure(operation.securityLogSink, "async", error);
     throw error;
@@ -899,11 +994,25 @@ export function attestPortableSidecarTreeSync(
   securityLogSink?: SecurityLogSink,
   selectedRelativePaths?: readonly string[],
 ): PortableSidecarTreeAttestation {
+  let earlier: string | undefined;
   try {
-    return runTreeMachineSync(
-      portableTreeMachine(root, "sidecar", selectedRelativePath, selectedRelativePaths),
-      deadline,
-    );
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const attestation = runTreeMachineSync(
+          portableTreeMachine(root, "sidecar", selectedRelativePath, selectedRelativePaths),
+          deadline,
+        );
+        assertSameContent(earlier, attestation.treeSha256);
+        return attestation;
+      } catch (error) {
+        if (!isRepeatable(error) || attempt > MAX_REPEATS) throw error;
+        if (error.treeSha256 !== undefined) {
+          assertSameContent(earlier, error.treeSha256);
+          earlier = error.treeSha256;
+        }
+        logAttestationRepeat(securityLogSink, "sync", attempt, error);
+      }
+    }
   } catch (error) {
     logAttestationFailure(securityLogSink, "sync", error);
     throw error;

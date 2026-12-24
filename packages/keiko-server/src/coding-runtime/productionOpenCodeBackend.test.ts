@@ -81,6 +81,7 @@ import {
   liveQuestionSignal,
   onAnotherWindowsVolume,
   recordContextTelemetry,
+  firstRunRewrite,
   windowsFilesystemGrants,
   windowsWorkspaceCapability,
 } from "./productionOpenCodeBackend.js";
@@ -776,6 +777,12 @@ describe("production OpenCode backend composition", () => {
                 ),
               },
               expect.objectContaining({ access: "modify", principal: "tree" }),
+              // The first run of a process writes once more, so a cut-short first grant heals.
+              {
+                path: join(portable.installRoot, portable.sidecar.payloadRootPath),
+                access: "read",
+                principal: "tree",
+              },
             ],
           }),
         );
@@ -787,6 +794,19 @@ describe("production OpenCode backend composition", () => {
   );
 
   // #4068 (proposal B1): a Keiko-managed worktree is readable through its own capability only.
+  it("rewrites the runtime's entry once per runtime, so a cut-short first grant heals", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-windows-rewrite-grants-"));
+    try {
+      const portable = windowsDevLaneRuntime(root);
+      const path = join(portable.installRoot, portable.sidecar.payloadRootPath);
+
+      expect(firstRunRewrite(portable)).toEqual([{ path, access: "read", principal: "tree" }]);
+      expect(firstRunRewrite(portable)).toEqual([]);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   it("grants a managed worktree read access through that worktree's capability", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-windows-managed-grants-"));
     try {

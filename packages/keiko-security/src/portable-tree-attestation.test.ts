@@ -285,6 +285,87 @@ describe("portable KHT1 tree attestation", () => {
     expect(JSON.stringify(events)).not.toContain(root);
   });
 
+  describe("a change time that moves between the two looks", () => {
+    const epoch = new Date(0);
+    function changeTimeTree(): { readonly root: string; readonly first: string } {
+      const root = fixtureRoot();
+      const first = join(root, "a.txt");
+      writeFileSync(first, "old");
+      utimesSync(first, epoch, epoch);
+      writeFileSync(join(root, "z.bin"), Buffer.alloc(4 * 1024 * 1024 + 1));
+      return { root, first };
+    }
+
+    async function attest(
+      root: string,
+      onYield: (count: number) => void,
+    ): Promise<{ readonly events: SecurityLogEvent[]; readonly result: Promise<unknown> }> {
+      const events: SecurityLogEvent[] = [];
+      let count = 0;
+      const result = attestPortableSidecarTree(
+        root,
+        "a.txt",
+        operation({
+          securityLogSink: { write: (event): void => void events.push(event) },
+          yieldControl: () => {
+            onYield((count += 1));
+            return Promise.resolve();
+          },
+        }),
+      );
+      await result.catch(() => undefined);
+      return { events, result };
+    }
+
+    it("is read again and accepted when the content hashes the same", async () => {
+      const { root, first } = changeTimeTree();
+      const { events, result } = await attest(root, (count) => {
+        if (count === 1) utimesSync(first, epoch, epoch);
+      });
+
+      await expect(result).resolves.toMatchObject({ selectedFileSha256: createHash("sha256").update("old").digest("hex") });
+      expect(events.map((event) => event.op)).toEqual([
+        "security.portable-tree-attestation.repeated",
+      ]);
+      const line = expectActivityLogProof(
+        "security.portable-tree-attestation.repeated.driver",
+        formatActivityLogProofLine(events[0] ?? {}),
+      );
+      expect(line).toMatchObject({ driver: "async", attempt: 1, entryKind: "file" });
+    });
+
+    it("refuses changed content whose size and write time were put back", async () => {
+      const { root, first } = changeTimeTree();
+      const big = join(root, "z.bin");
+      utimesSync(big, epoch, epoch);
+      // z.bin is hashed before a.txt is opened, so the first look has its old content.
+      observedIo.selectedPath = first;
+      observedIo.beforeSelectedOpen = (): void => {
+        if (observedIo.selectedOpens !== 0) return;
+        writeFileSync(big, Buffer.alloc(4 * 1024 * 1024 + 1, 1));
+        utimesSync(big, epoch, epoch);
+      };
+      const { events, result } = await attest(root, () => undefined);
+
+      await expect(result).rejects.toThrow(/changed during attestation/u);
+      expect(events.at(-1)).toMatchObject({ extra: { differs: ["content"] } });
+    });
+
+    it("refuses after a bounded number of looks when the time never rests", async () => {
+      const { root, first } = changeTimeTree();
+      const { events, result } = await attest(root, () => {
+        utimesSync(first, epoch, epoch);
+      });
+
+      await expect(result).rejects.toThrow(/changed during attestation/u);
+      expect(events.map((event) => event.op)).toEqual([
+        "security.portable-tree-attestation.repeated",
+        "security.portable-tree-attestation.repeated",
+        "security.portable-tree-attestation.failed",
+      ]);
+    });
+  });
+
   it("rejects parent-directory rebinding through the async driver", async () => {
     const root = fixtureRoot();
     const parent = join(root, "a");
