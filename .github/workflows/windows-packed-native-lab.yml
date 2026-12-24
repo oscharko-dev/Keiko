@@ -3,9 +3,6 @@ name: Windows packed native tools lab
 # A trial on this branch only, not for a merge (#3897): the packed product with the native tool
 # profile switched on for Windows, driven by the release lab's own cases.
 on:
-  push:
-    branches:
-      - claude/project-thread-1en94t
   workflow_dispatch: {}
 
 permissions: {}
