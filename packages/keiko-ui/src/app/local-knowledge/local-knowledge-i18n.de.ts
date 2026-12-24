@@ -869,6 +869,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.jobs.status.running": "Läuft",
   "localKnowledge.detail.jobs.status.succeeded": "Erfolgreich",
   "localKnowledge.detail.jobs.status.completedWithErrors": "Mit Dateifehlern abgeschlossen",
+  "localKnowledge.detail.jobs.status.completedNotProcessed":
+    "Abgeschlossen, einige Dokumente nicht eingelesen",
   "localKnowledge.detail.jobs.status.modelChanged": "Gestoppt: Suchmodell geändert",
   "localKnowledge.detail.jobs.status.modelChanging": "Gestoppt: Suchmodell wurde gewechselt",
   "localKnowledge.detail.jobs.status.failed": "Fehlgeschlagen",

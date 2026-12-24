@@ -487,7 +487,8 @@ function indexIssueTone(
       job !== undefined && stoppedByChangedModel(job) && podPageState(data).kind !== "ready";
     return waits ? "warn" : "ok";
   }
-  if (job?.lastError !== undefined && !stoppedByChangedModel(job)) return "danger";
+  if (job?.lastError !== undefined && failureCause(job.lastError.code) === "document")
+    return "danger";
   return "warn";
 }
 
@@ -509,7 +510,7 @@ function failedSkippedLabel(data: CapsuleDetailData, t: I18nTranslate): string {
 }
 
 function indexedDocumentsTone(data: CapsuleDetailData): StatusTone {
-  if (data.health.failedDocuments > 0 && failedDocumentsCause(data) === "search-model-changed") {
+  if (data.health.failedDocuments > 0 && failedDocumentsCause(data) !== "document") {
     return "warn";
   }
   if (data.health.failedDocuments > 0) return "danger";
@@ -524,9 +525,10 @@ function missingVectorsMetaLabel(missingVectors: number, t: I18nTranslate): stri
   return t("localKnowledge.detail.index.allChunksEmbedded");
 }
 
-function missingVectorsTone(missingVectors: number): "ok" | "danger" {
-  if (missingVectors > 0) return "danger";
-  return "ok";
+function missingVectorsTone(data: CapsuleDetailData): "ok" | "warn" | "danger" {
+  if (data.health.chunkCount <= data.health.vectorCount) return "ok";
+  // Passages the search model did not take, or has to read again, are no failure of the pod.
+  return failureCause(latestJob(data)?.lastError?.code) === "document" ? "danger" : "warn";
 }
 
 function latestJobValueLabel(job: IndexingJobRecord | undefined, t: I18nTranslate): string {
@@ -586,7 +588,7 @@ function IndexingStatusSection({ data }: { readonly data: CapsuleDetailData }): 
   const { chunkCount, vectorCount } = data.health;
   const hasChunks = chunkCount > 0;
   const missingVectors = Math.max(0, chunkCount - vectorCount);
-  const vectorTone = missingVectorsTone(missingVectors);
+  const vectorTone = missingVectorsTone(data);
   const indexMessage = partialIndexMessage(data, job, t);
 
   return (
@@ -1547,10 +1549,16 @@ function stoppedByChangedModel(job: IndexingJobRecord): boolean {
   return job.status === "failed" && failureCause(job.lastError?.code) === "search-model-changed";
 }
 
+/** Documents the search model did not take are not processed: the files themselves are fine. */
+function completedWithFailuresLabel(job: IndexingJobRecord, t: I18nTranslate): string {
+  return failureCause(job.lastError?.code) === "document"
+    ? t("localKnowledge.detail.jobs.status.completedWithErrors")
+    : t("localKnowledge.detail.jobs.status.completedNotProcessed");
+}
+
 function jobStatusLabel(job: IndexingJobRecord, t: I18nTranslate): string {
   const { status } = job;
-  if (completedWithFileErrors(job))
-    return t("localKnowledge.detail.jobs.status.completedWithErrors");
+  if (completedWithFileErrors(job)) return completedWithFailuresLabel(job, t);
   if (stoppedByChangedModel(job)) {
     return searchModelBeingChanged(job.lastError?.code)
       ? t("localKnowledge.detail.jobs.status.modelChanging")
@@ -1584,15 +1592,17 @@ function FailedCount({
   readonly t: I18nTranslate;
 }): ReactNode {
   const values = { count: job.failedDocuments };
-  if (job.failedDocuments > 0 && failureCause(job.lastError?.code) !== "document") {
+  const causedByModel = failureCause(job.lastError?.code) !== "document";
+  if (job.failedDocuments > 0 && causedByModel) {
     return (
       <span className="lkd-count lkd-count-skip">
         {t("localKnowledge.detail.counts.notProcessed", values)}
       </span>
     );
   }
+  // Red only for a failure: a count of none, or a stop on a changed search model, is not one.
   return (
-    <span className="lkd-count lkd-count-fail">
+    <span className={`lkd-count ${job.failedDocuments > 0 ? "lkd-count-fail" : "lkd-count-skip"}`}>
       {t("localKnowledge.detail.counts.failed", values)}
     </span>
   );
@@ -2356,7 +2366,7 @@ function TechSummaryCards({ data }: { readonly data: CapsuleDetailData }): React
         help={t("localKnowledge.detail.help.vectors")}
         value={`${data.health.vectorCount.toLocaleString(locale)} / ${data.health.chunkCount.toLocaleString(locale)}`}
         meta={vectorsMeta(data, t)}
-        tone={calmTone(data.health.chunkCount > 0 ? missingVectorsTone(missing) : "neutral")}
+        tone={calmTone(data.health.chunkCount > 0 ? missingVectorsTone(data) : "neutral")}
       />
       <MetricCard
         label={t("localKnowledge.detail.tech.last.label")}

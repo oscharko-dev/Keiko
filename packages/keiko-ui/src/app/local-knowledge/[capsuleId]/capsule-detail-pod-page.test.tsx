@@ -618,6 +618,28 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(hint).toHaveTextContent(/The pod answers with the current model/u);
   });
 
+  it("shows no red in Technical details when the search model, not a file, failed", async () => {
+    const user = userEvent.setup();
+    const data: CapsuleDetailData = {
+      ...PARTLY_READ,
+      // The passages the model did not take have no vectors.
+      health: { ...PARTLY_READ.health, chunkCount: 6, vectorCount: 4 } as CapsuleHealth,
+      indexingJobs: [
+        { ...PARTLY_READ_SEARCH_MODEL.indexingJobs[0], status: "succeeded", finishedAt: 2 },
+        {
+          ...MODEL_CHANGED_UNDER_RUN.indexingJobs[0],
+          id: "job-stopped",
+          failedDocuments: 0,
+        },
+      ] as unknown as CapsuleDetailData["indexingJobs"],
+    };
+    const { container } = render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    await user.click(await screen.findByText("Technical details"));
+    expect(screen.getAllByText("Completed, some documents not processed")[0]).toBeVisible();
+    expect(screen.getByText("0 failed")).not.toHaveClass("lkd-count-fail");
+    expect(container.querySelector('[data-tone="danger"]')).toBeNull();
+  });
+
   it("counts restored documents as not processed in Technical details too", async () => {
     const user = userEvent.setup();
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(MODEL_CHANGED_UNDER_RUN)} />);

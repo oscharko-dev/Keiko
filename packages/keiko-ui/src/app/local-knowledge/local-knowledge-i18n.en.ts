@@ -854,6 +854,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.jobs.status.running": "Running",
   "localKnowledge.detail.jobs.status.succeeded": "Succeeded",
   "localKnowledge.detail.jobs.status.completedWithErrors": "Completed with file errors",
+  "localKnowledge.detail.jobs.status.completedNotProcessed":
+    "Completed, some documents not processed",
   "localKnowledge.detail.jobs.status.modelChanged": "Stopped: search model changed",
   "localKnowledge.detail.jobs.status.modelChanging": "Stopped: search model was being changed",
   "localKnowledge.detail.jobs.status.failed": "Failed",
