@@ -265,6 +265,8 @@ export interface UiStore {
     limit: number,
     beforeId?: string,
   ) => ChatMessagePage | undefined;
+  /** The questions before a row that record an answer of theirs as cut, oldest first. */
+  readonly listCutQuestions: (chatId: string, beforeId: string) => readonly ChatMessage[];
   readonly listMessagesPrefix: (chatId: string, limit: number) => readonly ChatMessage[];
   readonly listGatewayMessages: (
     chatId: string,

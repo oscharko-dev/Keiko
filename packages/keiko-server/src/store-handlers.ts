@@ -2211,12 +2211,9 @@ function readChatHandoffMessage(
   };
 }
 
-// How far before a page the question of one of its cut answers is looked for. A run summary or an
-// overlapping turn can stand between the two.
-const CUT_QUESTION_LOOKBACK = 16;
-
-// The question of a cut answer holds its record (#4885). A page that would leave that question out
-// reaches back to it, so that no answer and no earlier version of one is ever shown as finished.
+// The question of a cut answer holds its record (#4885). A page that would leave such a question out
+// reaches back to it, row by row, so that no answer and no earlier version of one is shown as
+// finished. The rows it takes in are looked at in turn, because turns of one chat can overlap.
 function withCutQuestion(
   deps: UiHandlerDeps,
   chatId: string,
@@ -2224,13 +2221,25 @@ function withCutQuestion(
 ): ChatMessagePage {
   const [first] = page.messages;
   if (first === undefined || page.earlierCursor === undefined) return page;
-  const earlier = deps.store.listMessagePage(chatId, CUT_QUESTION_LOOKBACK, first.id);
-  if (earlier === undefined) return page;
-  const start = earlier.messages.findIndex((row) => recordsAnswerOf(row, page.messages));
-  if (start < 0) return page;
-  const messages = [...earlier.messages.slice(start), ...page.messages];
-  const earlierCursor = start === 0 ? earlier.earlierCursor : earlier.messages[start]?.id;
+  const questions = deps.store.listCutQuestions(chatId, first.id);
+  let messages = page.messages;
+  let earlierCursor: string | undefined = page.earlierCursor;
+  while (earlierCursor !== undefined && questionIsMissing(questions, messages)) {
+    const earlier = deps.store.listMessagePage(chatId, 1, earlierCursor);
+    if (earlier === undefined) break;
+    messages = [...earlier.messages, ...messages];
+    earlierCursor = earlier.earlierCursor;
+  }
   return earlierCursor === undefined ? { messages } : { messages, earlierCursor };
+}
+
+/** Whether one of `questions` names a shown answer and is not shown itself. */
+function questionIsMissing(
+  questions: readonly ChatMessage[],
+  shown: readonly ChatMessage[],
+): boolean {
+  const ids = new Set(shown.map((row) => row.id));
+  return questions.some((question) => !ids.has(question.id) && recordsAnswerOf(question, shown));
 }
 
 /** Whether `row` is a question that records one of these answers, or a version of one, as cut. */

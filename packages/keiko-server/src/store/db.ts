@@ -125,6 +125,7 @@ import {
   visitGatewayMessageUnits as sqlVisitGatewayMessageUnits,
   chatHistoryRevision as sqlChatHistoryRevision,
   listMessagePage as sqlListMessagePage,
+  listCutQuestions as sqlListCutQuestions,
   listMessagesLimited as sqlListMessagesLimited,
   listMessagesPrefixLimited as sqlListMessagesPrefixLimited,
   linkAssistantToClientTurn as sqlLinkAssistantToClientTurn,
@@ -968,6 +969,8 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       limit: number,
       beforeId?: string,
     ): ChatMessagePage | undefined => sqlListMessagePage(db, chatId, limit, beforeId),
+    listCutQuestions: (chatId: string, beforeId: string): readonly ChatMessage[] =>
+      sqlListCutQuestions(db, chatId, beforeId),
     listMessagesPrefix: (chatId: string, limit: number): readonly ChatMessage[] =>
       sqlListMessagesPrefixLimited(db, chatId, limit),
     listGatewayMessages: (

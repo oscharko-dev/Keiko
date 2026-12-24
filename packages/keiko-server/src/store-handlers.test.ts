@@ -5148,6 +5148,7 @@ describe("GET /api/chats/messages", () => {
     question: number,
     cut: string,
     limit: number,
+    other?: readonly [number, string],
   ): Promise<{ ids: readonly string[]; body: MessagesResponse }> {
     store.createProject(projDir);
     const chat = store.createChat(projDir, "Paged", "m");
@@ -5162,8 +5163,11 @@ describe("GET /api/chats/messages", () => {
         taskType: undefined,
       }).id;
     });
-    const record = { reason: "length", answer: chatTurnEndAnswerFingerprint(cut) } as const;
-    store.updateChatToolTranscript(ids[question] ?? "", { kind: "answer-cut", cut: record }, "cut");
+    const records: readonly (readonly [number, string])[] = [[question, cut]];
+    for (const [asked, answer] of other === undefined ? records : [...records, other]) {
+      const record = { reason: "length", answer: chatTurnEndAnswerFingerprint(answer) } as const;
+      store.updateChatToolTranscript(ids[asked] ?? "", { kind: "answer-cut", cut: record }, "cut");
+    }
     const query = new URLSearchParams({
       chatId: chat.id,
       projectPath: projDir,
@@ -5200,6 +5204,30 @@ describe("GET /api/chats/messages", () => {
     const { ids, body } = await cutPage(rows, asked, "one, two", limit);
     expect(body.messages.map((message) => message.id)).toEqual(ids.slice(asked));
     expect(body.earlierCursor).toBe(ids[asked]);
+  });
+
+  it("brings the question of an answer that the page only takes in on the way back", async () => {
+    const rows: readonly Row[] = [
+      ["user", "Before"],
+      ["user", "Count."],
+      ["user", "Name them."],
+      ["assistant", "one, two"],
+      ["assistant", "a, b"],
+    ];
+    const { ids, body } = await cutPage(rows, 2, "a, b", 1, [1, "one, two"]);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(1));
+    expect(body.earlierCursor).toBe(ids[1]);
+  });
+
+  it("reaches back past many rows to the question of a cut answer", async () => {
+    const rows: readonly Row[] = [
+      ["user", "Before"],
+      ["user", "Count."],
+      ...Array.from({ length: 40 }, (): Row => ["system", "Run done."]),
+      ["assistant", "one, two"],
+    ];
+    const { ids, body } = await cutPage(rows, 1, "one, two", 1);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(1));
   });
 
   it("offers no earlier page when the question it brings is the chat's first row", async () => {

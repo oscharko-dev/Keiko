@@ -266,6 +266,13 @@ WHERE chat_id = ?
   AND (timestamp < ? OR (timestamp = ? AND rowid < ?))
 ORDER BY timestamp DESC, rowid DESC
 LIMIT ?`;
+const SQL_LIST_CUT_QUESTIONS = `
+SELECT ${COLUMNS}
+FROM chat_messages
+WHERE chat_id = ? AND role = 'user'
+  AND EXISTS (SELECT 1 FROM chat_answer_cuts WHERE message_id = chat_messages.id)
+  AND (timestamp, rowid) < (SELECT timestamp, rowid FROM chat_messages WHERE id = ? AND chat_id = ?)
+ORDER BY timestamp ASC, rowid ASC`;
 const SQL_LIST_PREFIX_LIMITED = `${SQL_LIST} LIMIT ?`;
 const SQL_COUNT = "SELECT COUNT(*) AS count FROM chat_messages WHERE chat_id = ?";
 const SQL_LATEST_MESSAGE_ID = `
@@ -485,6 +492,16 @@ export function listRecentMessageRows(
     ) as unknown as MessageRow[];
   rows.reverse();
   return rows.map((row) => rowToMessage(db, row));
+}
+
+/** The questions before a row that record an answer of theirs as cut, oldest first. */
+export function listCutQuestions(
+  db: DatabaseSync,
+  chatId: string,
+  beforeId: string,
+): readonly ChatMessage[] {
+  const rows = db.prepare(SQL_LIST_CUT_QUESTIONS).all(chatId, beforeId, chatId);
+  return (rows as unknown as MessageRow[]).map((row) => rowToMessage(db, row));
 }
 
 /**
