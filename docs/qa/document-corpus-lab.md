@@ -87,10 +87,13 @@ missing one is a lab failure, never a job run without it. The differences, state
   choice of which interrupted job to resume and without superseding it.
 - **The source** is one folder source with `recursive: false` over copies of the documents named
   `<id>.<extension>`, never the original file names. The corpus is flat, so neither changes an
-  outcome. Before each run the server resolves a source root to its real path and refuses one in a
-  denied location (`canonicalizeCapsuleSourceRoots`, `isDenied`); the lab does neither. A lab folder
-  inside a location the product denies (a checkout under `.claude`, for example) would be refused
-  by the server, so pass `--lab-dir` with a folder outside it, as the recorded runs do.
+  outcome. Before each run the server resolves a source root to its real path, refuses one in a
+  denied location and stores the resolved root (`canonicalizeCapsuleSourceRoots`, `isDenied`). The
+  product's own discovery resolves and admits the root again inside every job. The lab applies the
+  server's `isDenied` to each job folder's real path before the job: a hit is a lab failure (exit
+  code 2) that says to pass `--lab-dir` outside it, never a job that would only measure where the
+  lab put its files. It does not rewrite the stored root. A checkout under `.claude` is such a
+  location, so the default `.keiko-lab` inside one is refused; the recorded runs pass `--lab-dir`.
 - **The pod** is created with the lab's fixed embedding identity, which carries an
   embedding-space fingerprint, a fixed id and storage reference, and no audit sink. The server
   creates a pod with a provisional identity without a fingerprint and a random id, and its first
