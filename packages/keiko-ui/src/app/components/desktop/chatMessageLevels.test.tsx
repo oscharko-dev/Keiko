@@ -1,13 +1,16 @@
 // Which level a chat message takes is decided by design-system/messages.html, "from state to level".
-// These checks keep two mistakes from coming back: a file left out of a send shown as a red failure,
-// and a normal action dressed as the red stop button.
+// These checks keep three mistakes from coming back: a file left out of a send shown as a red
+// failure, a limit the person can act on shown the same way, and a normal action dressed as the red
+// stop button.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { describe, expect, it } from "vitest";
 
 import { I18nProvider } from "@/lib/i18n";
 import { SendAttachmentWarning } from "./AttachmentStrip";
+import { SourceConnectionNotice } from "./SourceConnectionNotice";
 
 const DESKTOP = join(process.cwd(), "src", "app", "components", "desktop");
 
@@ -49,6 +52,39 @@ describe("files left out of a send", () => {
     expect(screen.getByRole("status")).toHaveAttribute("data-tone", "warning");
     expect(screen.getByRole("status")).toHaveTextContent(text);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("a limit the person can act on", () => {
+  it("is never sent through the failure path", () => {
+    const shell = readFileSync(join(DESKTOP, "AppShell.tsx"), "utf8");
+    const limits = [...shell.matchAll(/tone: "(\w+)",\s*title: t\("[^"]*Limit[^"]*"\)/gu)];
+    const failures = [...shell.matchAll(/rejectForConnectionFailure\(\s*t\("([^"]+)"\)/gu)]
+      .map(([, key]) => key ?? "")
+      .filter((key) => /limit/iu.test(key));
+
+    expect(limits.map(([, tone]) => tone)).toEqual(["warn", "warn"]);
+    expect(failures).toEqual([]);
+  });
+
+  it("waits on the person at the workspace notice, and only a failure is an alert", () => {
+    const notice = (tone: "danger" | "warn"): ReactElement => (
+      <I18nProvider>
+        <SourceConnectionNotice
+          notice={{ tone, title: "Source limit reached" }}
+          onDismiss={() => undefined}
+          onForget={undefined}
+        />
+      </I18nProvider>
+    );
+    const view = render(notice("warn"));
+
+    expect(document.querySelector("[data-connection-notice]")).toHaveAttribute("data-tone", "warn");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    view.rerender(notice("danger"));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Source limit reached");
   });
 });
 

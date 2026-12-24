@@ -32,6 +32,7 @@ import type { ReactNode, SyntheticEvent } from "react";
 import "@/lib/install-client-diagnostics";
 import { useBackendHealth, type BackendHealth } from "./hooks/useBackendHealth";
 import { useWindowTypeLimitNotice, type WindowTypeLimitNoticeState } from "./WindowTypeLimitNotice";
+import type { ConnectionNotice } from "./SourceConnectionNotice";
 import {
   ModelSpeedThresholdsContext,
   modelSpeedThresholdsOf,
@@ -360,6 +361,12 @@ const LeftRail = dynamic(() => import("./LeftRail").then((mod) => mod.LeftRail),
 const NewWindowDialog = dynamic(
   () => import("./modals/NewWindowDialog").then((mod) => mod.NewWindowDialog),
   { ssr: false, loading: () => null },
+);
+
+const waiting = (title: string): ConnectionNotice => ({ tone: "warn", title });
+const SourceConnectionNotice = dynamic(
+  () => import("./SourceConnectionNotice").then((mod) => mod.SourceConnectionNotice),
+  { ssr: false },
 );
 
 // The readiness notice and the global failure's report action speak only once something failed, so
@@ -1895,9 +1902,11 @@ function AppShellInner(): ReactNode {
   useEffect(() => {
     refreshActiveWorkspace();
   }, [activeProjectPath]);
-  // Release 0.2.0 — user-visible feedback when a connect gesture is rejected because the
-  // per-chat source limit is reached. Cleared on the next accepted bind and auto-dismissed.
-  const [sourceConnectionNotice, setSourceConnectionNotice] = useState<string | null>(null);
+  // Release 0.2.0 — user-visible feedback when a connect gesture is rejected. Cleared on the next
+  // accepted bind and auto-dismissed; the level follows the state (messages.html#mapping).
+  const [sourceConnectionNotice, setSourceConnectionNotice] = useState<ConnectionNotice | null>(
+    null,
+  );
   const [unownedFilesConnectionId, setUnownedFilesConnectionId] = useState<string | null>(null);
   useEffect(() => {
     if (sourceConnectionNotice === null || unownedFilesConnectionId !== null) return undefined;
@@ -1907,20 +1916,49 @@ function AppShellInner(): ReactNode {
   const rejectForLimit = useCallback(
     (connectedCount: number, cap: number): false => {
       setUnownedFilesConnectionId(null);
-      setSourceConnectionNotice(t("chat.grounding.sourceLimit", { connectedCount, cap }));
+      setSourceConnectionNotice({
+        tone: "warn",
+        title: t("chat.grounding.sourceLimitTitle"),
+        body: t("chat.grounding.sourceLimit", { connectedCount, cap }),
+      });
       return false;
     },
     [t],
   );
-  const rejectForConnectionFailure = useCallback((message: string): false => {
-    setUnownedFilesConnectionId(null);
-    setSourceConnectionNotice(message);
-    return false;
-  }, []);
+  const rejectForConnectionFailure = useCallback(
+    (message: string, tone: ConnectionNotice["tone"] = "danger"): false => {
+      setUnownedFilesConnectionId(null);
+      setSourceConnectionNotice({ tone, title: message });
+      return false;
+    },
+    [],
+  );
+  // A chat blocked after a timeout waits on the person's reload; every other refusal here failed.
+  const rejectForMutation = useCallback(
+    (key: ReturnType<typeof groundingMutationFailureKey>): false =>
+      rejectForConnectionFailure(
+        t(key),
+        key === "chat.grounding.timeoutBlocked" ? "warn" : "danger",
+      ),
+    [rejectForConnectionFailure, t],
+  );
+  // Only a snapshot that failed is a failure; the rest cannot work as things stand.
+  const rejectForBlockedGit = useCallback(
+    (reason: string): false =>
+      rejectForConnectionFailure(
+        t("chat.grounding.connectGitChangeFailed"),
+        reason === "snapshot-failed" ? "danger" : "hint",
+      ),
+    [rejectForConnectionFailure, t],
+  );
   const reportWindowLimit = useCallback(
     (limit: number): void => {
       setUnownedFilesConnectionId(null);
-      setSourceConnectionNotice(t("workspace.windowLimitReached", { limit }));
+      setSourceConnectionNotice({
+        tone: "warn",
+        title: t("workspace.windowLimitReachedTitle"),
+        body: t("workspace.windowLimitReached", { limit }),
+      });
     },
     [t],
   );
@@ -2067,7 +2105,7 @@ function AppShellInner(): ReactNode {
         new Error("Scope ownership is not proven"),
         evidence.attempt.correlationId,
       );
-      rejectForConnectionFailure(t("chat.grounding.scopeOwnershipMissing"));
+      rejectForConnectionFailure(t("chat.grounding.scopeOwnershipMissing"), "warn");
       setUnownedFilesConnectionId(connection?.id ?? null);
       return false;
     },
@@ -2090,7 +2128,7 @@ function AppShellInner(): ReactNode {
       )?.boundScopeFingerprint;
       const chat = await resolveChatForWindow(chatWindowId, target, true, attempt.correlationId);
       if (chat === undefined) {
-        return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"));
+        return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"), "hint");
       }
       if ((target?.conversationId ?? chat.id) !== chat.id) return false;
       const canonicalScopes = effectiveScopes(chat);
@@ -2149,7 +2187,7 @@ function AppShellInner(): ReactNode {
       const scope = { ...nextScope, connectedAtMs: Date.now() };
       const next = appendConnectedScope(current, scope, groundingLimits.maxConnectedSources);
       if (next === null) {
-        return rejectForConnectionFailure(t("chat.grounding.localFolderRequired"));
+        return rejectForConnectionFailure(t("chat.grounding.localFolderRequired"), "hint");
       }
       if (next === current) {
         return rejectForLimit(current.length + lkScopes.length, cap);
@@ -2327,12 +2365,12 @@ function AppShellInner(): ReactNode {
       } catch (error: unknown) {
         const key = groundingMutationFailureKey(error, "chat.grounding.connectSourceFailed");
         if (key === "chat.grounding.recoveryRequired") transition.requireRecovery();
-        return rejectForConnectionFailure(t(key));
+        return rejectForMutation(key);
       } finally {
         transition.settle(accepted);
       }
     },
-    [beginFilesIntent, groundingMutationKey, rejectForConnectionFailure, applyFilesScopeRequest, t],
+    [rejectForMutation, beginFilesIntent, groundingMutationKey, applyFilesScopeRequest],
   );
   const handleScopeBind = useCallback(
     async (
@@ -2383,7 +2421,7 @@ function AppShellInner(): ReactNode {
       if (ownedScope === null) {
         const released = reportMissingTeardownOwnership(attempt, connection, current);
         if (released) return true;
-        rejectForConnectionFailure(t("chat.grounding.scopeOwnershipMissing"));
+        rejectForConnectionFailure(t("chat.grounding.scopeOwnershipMissing"), "warn");
         setUnownedFilesConnectionId(connection?.id ?? null);
         return false;
       }
@@ -2459,14 +2497,12 @@ function AppShellInner(): ReactNode {
         return accepted;
       } catch (error: unknown) {
         if (connectionId !== undefined) releasedFilesConnectionsRef.current.delete(connectionId);
-        return rejectForConnectionFailure(
-          t(groundingMutationFailureKey(error, "scope.disconnect.error")),
-        );
+        return rejectForMutation(groundingMutationFailureKey(error, "scope.disconnect.error"));
       } finally {
         transition?.settle(accepted);
       }
     },
-    [groundingMutationKey, rejectForConnectionFailure, unbindFilesScopeNow, t],
+    [rejectForMutation, groundingMutationKey, unbindFilesScopeNow],
   );
   // Epic #189 Slice 3 M3 — a Connector↔Chat relationship edge binds/unbinds the connector scope
   // on the active chat's localKnowledgeScopes, so the gesture grounds the chat via vector search.
@@ -2481,7 +2517,7 @@ function AppShellInner(): ReactNode {
     ): Promise<boolean> => {
       const chat = await resolveChatForWindow(chatWindowId, target);
       if (chat === undefined) {
-        return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"));
+        return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"), "hint");
       }
       if ((target?.conversationId ?? chat.id) !== chat.id) return false;
       const current = effectiveLocalKnowledgeScopes(chat);
@@ -2556,8 +2592,8 @@ function AppShellInner(): ReactNode {
         const chat = await resolveChatForWindow(chatWindowId, target);
         if (chat === undefined || (target !== undefined && !target.isCurrent())) return false;
         return bindLivePodChat(chat, scope.kind, scope.podId, target).catch((error: unknown) =>
-          rejectForConnectionFailure(
-            t(groundingMutationFailureKey(error, "chat.grounding.connectKnowledgeFailed")),
+          rejectForMutation(
+            groundingMutationFailureKey(error, "chat.grounding.connectKnowledgeFailed"),
           ),
         );
       }
@@ -2573,18 +2609,17 @@ function AppShellInner(): ReactNode {
           "local-knowledge",
         );
       } catch (error: unknown) {
-        return rejectForConnectionFailure(
-          t(groundingMutationFailureKey(error, "chat.grounding.connectKnowledgeFailed")),
+        return rejectForMutation(
+          groundingMutationFailureKey(error, "chat.grounding.connectKnowledgeFailed"),
         );
       }
     },
     [
+      rejectForMutation,
       bindLivePodChat,
       groundingMutationKey,
       handleConnectorBindNow,
-      rejectForConnectionFailure,
       resolveChatForWindow,
-      t,
     ],
   );
   const unbindLivePodChat = useCallback(
@@ -2677,12 +2712,11 @@ function AppShellInner(): ReactNode {
           "local-knowledge",
         );
       } catch (error: unknown) {
-        return rejectForConnectionFailure(
-          t(groundingMutationFailureKey(error, "scope.disconnect.error")),
-        );
+        return rejectForMutation(groundingMutationFailureKey(error, "scope.disconnect.error"));
       }
     },
     [
+      rejectForMutation,
       groundingMutationKey,
       unbindLivePodChat,
       removeChatScopes,
@@ -2715,7 +2749,7 @@ function AppShellInner(): ReactNode {
           async (attempt): Promise<ChatGitChangeScope | false> => {
             const chat = await resolveChatForWindow(chatWindowId, target);
             if (chat === undefined) {
-              return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"));
+              return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"), "hint");
             }
             if ((target?.conversationId ?? chat.id) !== chat.id) return false;
             const result = await connectGitChangeToChat(
@@ -2727,9 +2761,7 @@ function AppShellInner(): ReactNode {
               undefined,
               attempt.correlationId,
             );
-            if (result.status === "blocked") {
-              return rejectForConnectionFailure(t("chat.grounding.connectGitChangeFailed"));
-            }
+            if (result.status === "blocked") return rejectForBlockedGit(result.reason);
             return settleCommittedGitBinding({
               original: chat,
               result,
@@ -2740,20 +2772,22 @@ function AppShellInner(): ReactNode {
               publish: (updated) => currentChatSessionRef.current.replaceChat(updated),
               warn: (confirmed) =>
                 setSourceConnectionNotice(
-                  confirmed ? null : t("chat.grounding.gitChangeSavedRefreshUnavailable"),
+                  confirmed ? null : waiting(t("chat.grounding.gitChangeSavedRefreshUnavailable")),
                 ),
             });
           },
           "git-change",
         );
       } catch (error: unknown) {
-        return rejectForConnectionFailure(
-          t(groundingMutationFailureKey(error, "chat.grounding.connectGitChangeFailed")),
+        return rejectForMutation(
+          groundingMutationFailureKey(error, "chat.grounding.connectGitChangeFailed"),
         );
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- GEN-PERF-RENDER-001 stable-member narrowing
     [
+      rejectForBlockedGit,
+      rejectForMutation,
       groundingMutationKey,
       latestGitChat,
       rememberGroundingChat,
@@ -2790,12 +2824,10 @@ function AppShellInner(): ReactNode {
           "git-change",
         );
       } catch (error: unknown) {
-        return rejectForConnectionFailure(
-          t(groundingMutationFailureKey(error, "scope.disconnect.error")),
-        );
+        return rejectForMutation(groundingMutationFailureKey(error, "scope.disconnect.error"));
       }
     },
-    [groundingMutationKey, removeChatScopes, rejectForConnectionFailure, resolveChatForWindow, t],
+    [rejectForMutation, groundingMutationKey, removeChatScopes, resolveChatForWindow],
   );
   const [cameraSmoothness, setCameraSmoothness] = useState<number>(readWorkspaceCameraSmoothness);
 
@@ -3406,22 +3438,15 @@ function AppShellInner(): ReactNode {
                             )}
                             <ShellFailureNotices health={backendHealth} />
                             {sourceConnectionNotice !== null && (
-                              <div className="source-limit-alert" role="alert">
-                                <span>{sourceConnectionNotice}</span>
-                                {unownedFilesConnectionId !== null && (
-                                  <button type="button" onClick={forgetUnownedFilesConnection}>
-                                    {t("chat.grounding.forgetConnection")}
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  className="source-limit-alert-dismiss"
-                                  aria-label={t("workspace.notice.dismiss")}
-                                  onClick={() => setSourceConnectionNotice(null)}
-                                >
-                                  ×
-                                </button>
-                              </div>
+                              <SourceConnectionNotice
+                                notice={sourceConnectionNotice}
+                                onForget={
+                                  unownedFilesConnectionId === null
+                                    ? undefined
+                                    : forgetUnownedFilesConnection
+                                }
+                                onDismiss={() => setSourceConnectionNotice(null)}
+                              />
                             )}
                           </div>
                           <Workspace
