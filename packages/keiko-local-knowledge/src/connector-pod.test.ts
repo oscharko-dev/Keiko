@@ -22,6 +22,7 @@ import {
   recordUnappliedConnectorSyncRun,
   type ConnectorPodIndexingDeps,
   type ConnectorSyncContentItem,
+  type ConnectorSyncRunInput,
 } from "./connector-pod.js";
 import { readConnectorItemFingerprints } from "./connector-item-fingerprints.js";
 import {
@@ -162,6 +163,131 @@ describe("applyConnectorSyncRun — first-sync-empty (KEIKO-0197)", () => {
     );
     // Acceptance from the finding: either the capsule is NOT 'ready', OR a source is attached.
     expect(capsule?.lifecycleState !== "ready" || attached).toBe(true);
+  });
+});
+
+describe("applyConnectorSyncRun — two syncs at once", () => {
+  function sync(runId: string, title?: string): ConnectorSyncRunInput {
+    const items = title === undefined ? [] : [pageItem(1, "Article text", { title })];
+    return {
+      runId,
+      items,
+      enumeratedItemKeys: keysOf(items),
+      deniedItemKeys: [],
+      failedItemKeys: [],
+      providerWatermark: runId,
+    };
+  }
+
+  it("publishes a later removal after the earlier sync, not under it", async () => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    await applyConnectorSyncRun(deps, sync("initial", "Original guide"));
+    let removal: ReturnType<typeof applyConnectorSyncRun> | undefined;
+
+    await applyConnectorSyncRun(
+      {
+        ...deps,
+        onIndexEvent: (event): void => {
+          if (event.kind === "job-completed") {
+            removal ??= applyConnectorSyncRun(deps, sync("removal"));
+          }
+        },
+      },
+      sync("earlier", "Updated guide"),
+    );
+    await removal;
+
+    expect(readConnectorSourceMetadata(store, CAPSULE_ID, SOURCE_ID)).toMatchObject({
+      lastSyncRunId: "removal",
+      providerWatermark: "removal",
+    });
+    expect(readConnectorItemFingerprints(store, CAPSULE_ID, SOURCE_ID).size).toBe(0);
+    expect(buildConnectorSummaryDocumentCount()).toBe(0);
+  });
+
+  function buildConnectorSummaryDocumentCount(): number | undefined {
+    const capsule = getCapsule(store, CAPSULE_ID);
+    return capsule === undefined
+      ? undefined
+      : buildKnowledgePodSummary(store, capsule).counts.documentCount;
+  }
+});
+
+describe("applyConnectorSyncRun — citation titles of an update that was not kept", () => {
+  const titles = (): readonly unknown[] =>
+    store._internal.db
+      .prepare(
+        "SELECT safe_display_name FROM documents WHERE capsule_id = :c ORDER BY document_path",
+      )
+      .all({ c: CAPSULE_ID })
+      .map((row) => row.safe_display_name);
+
+  function run(items: readonly ConnectorSyncContentItem[]): ConnectorSyncRunInput {
+    return {
+      items,
+      enumeratedItemKeys: keysOf(items),
+      deniedItemKeys: [],
+      failedItemKeys: [],
+    };
+  }
+
+  it.each(["failed", "cancelled"] as const)(
+    "keeps the title of the stored text when the update is %s",
+    async (result) => {
+      createShell();
+      const deps = indexingDeps(countingAdapter());
+      await applyConnectorSyncRun(deps, run([pageItem(1, "First text", { title: "Original" })]));
+      const controller = new AbortController();
+
+      const attempt = await applyConnectorSyncRun(
+        {
+          ...deps,
+          signal: controller.signal,
+          onIndexEvent: (event): void => {
+            if (result === "cancelled" && event.kind === "document-chunked") controller.abort();
+          },
+          embeddingAdapter: {
+            ...deps.embeddingAdapter,
+            request: async (request): Promise<OpenAIEmbeddingOutcome> =>
+              result === "failed" && request.input.includes("Second text")
+                ? { ok: false, kind: "invalid-response" }
+                : deps.embeddingAdapter.request(request),
+          },
+        },
+        run([pageItem(1, "Second text", { title: "Replacement" })]),
+      );
+
+      expect(attempt.changeSummary.outcome).toBe(result);
+      expect(titles()).toStrictEqual(["Original"]);
+    },
+  );
+
+  it("retitles only the pages whose new text was stored", async () => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    await applyConnectorSyncRun(deps, run([pageItem(1, "First text", { title: "Original" })]));
+    const items = [
+      pageItem(1, "Unavailable text", { title: "Discarded" }),
+      pageItem(2, "Available text", { title: "Published" }),
+    ];
+
+    const result = await applyConnectorSyncRun(
+      {
+        ...deps,
+        embeddingAdapter: {
+          ...deps.embeddingAdapter,
+          request: async (request): Promise<OpenAIEmbeddingOutcome> =>
+            request.input.includes("Unavailable text")
+              ? { ok: false, kind: "invalid-response" }
+              : deps.embeddingAdapter.request(request),
+        },
+      },
+      run(items),
+    );
+
+    expect(result.changeSummary.outcome).toBe("partial");
+    expect(titles()).toStrictEqual(["Original", "Published"]);
   });
 });
 

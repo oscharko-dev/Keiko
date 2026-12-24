@@ -27,7 +27,7 @@
 // `recordUnappliedConnectorSyncRun` instead, which commits no content and reports zero
 // added/changed/removed so it can never be misread as "nothing changed upstream".
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import type {
   AtlassianSyncChangeCounts,
@@ -66,6 +66,7 @@ import { documentIdFor } from "./discovery/index.js";
 import { deleteDocumentRow } from "./discovery/persist.js";
 import { diffFingerprintSets } from "./fingerprint-diff.js";
 import { KnowledgeStoreError } from "./errors.js";
+import { inPodRefreshTurn } from "./indexing/pod-refresh-turn.js";
 import type { SearchModelReader } from "./indexing/active-runs.js";
 import {
   runIndexingJob,
@@ -327,13 +328,16 @@ function runConnectorIndexing(
 // Citations surface `documents.safe_display_name`; discovery derives it from the mount-path
 // basename (`98311.html`), so after indexing every synced document is renamed to its provider
 // page title (evidence-safe titles only — an unsafe title keeps the neutral basename). Document
-// ids are minted from the SCOPE-RELATIVE path, exactly as discovery does (`documentIdFor`).
+// ids are minted from the SCOPE-RELATIVE path, exactly as discovery does (`documentIdFor`). A run
+// that did not keep a page's new text left the stored document on its earlier version, so a title
+// is written only where the stored content is the content it came with.
 function applyDocumentTitles(
   deps: ConnectorPodDeps,
   items: readonly ConnectorSyncContentItem[],
 ): void {
   const update = deps.store._internal.db.prepare(
-    "UPDATE documents SET safe_display_name = :title WHERE capsule_id = :capsuleId AND id = :documentId",
+    "UPDATE documents SET safe_display_name = :title " +
+      "WHERE capsule_id = :capsuleId AND id = :documentId AND content_hash = :contentHash",
   );
   for (const item of items) {
     if (!isKnowledgePodEvidenceSafeText(item.title)) continue;
@@ -342,7 +346,8 @@ function applyDocumentTitles(
       sourceId: deps.sourceId,
       relativePath: item.relativePath,
     });
-    update.run({ title: item.title, capsuleId: deps.capsuleId, documentId });
+    const contentHash = createHash("sha256").update(item.bytes).digest("hex");
+    update.run({ title: item.title, capsuleId: deps.capsuleId, documentId, contentHash });
   }
 }
 
@@ -638,6 +643,13 @@ function buildAppliedChanges(
 }
 
 export async function applyConnectorSyncRun(
+  deps: ConnectorPodIndexingDeps,
+  input: ConnectorSyncRunInput,
+): Promise<ConnectorSyncApplyResult> {
+  return inPodRefreshTurn(deps, () => applyConnectorSyncRunInTurn(deps, input));
+}
+
+async function applyConnectorSyncRunInTurn(
   deps: ConnectorPodIndexingDeps,
   input: ConnectorSyncRunInput,
 ): Promise<ConnectorSyncApplyResult> {

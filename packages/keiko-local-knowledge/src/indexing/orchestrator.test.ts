@@ -2749,6 +2749,39 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
   const changedFs = (): WorkspaceFs =>
     memoryFs(ROOT, [{ relativePath: "alpha.md", content: UPDATE }]);
 
+  it.each(["job-started", "document-discovered", "document-chunked"])(
+    "closes the job when the consumer stops reading at %s",
+    async (stop) => {
+      const { fixture } = await indexedFixture();
+      try {
+        const lines: KnowledgeLogEvent[] = [];
+        for await (const event of runIndexingJob(
+          buildOptions(fixture, {
+            workspaceFs: changedFs(),
+            idSource: () => "job-left-early",
+            logSink: {
+              write: (line): void => {
+                lines.push(line);
+              },
+            },
+          }),
+        )) {
+          if (event.kind === stop) break;
+        }
+
+        expect(selectJobById(fixture.store._internal.db, "job-left-early")?.status).toBe(
+          "cancelled",
+        );
+        expect(getCapsule(fixture.store, fixture.capsuleId)?.lifecycleState).toBe("ready");
+        expect(lines.filter((line) => line.op === "indexing.job.finished")).toMatchObject([
+          { correlationId: "job-left-early", extra: { jobStatus: "cancelled" } },
+        ]);
+      } finally {
+        fixture.cleanup();
+      }
+    },
+  );
+
   it("restores no reference to a document blob that is gone", async () => {
     const { fixture, documentId } = await indexedFixture();
     try {

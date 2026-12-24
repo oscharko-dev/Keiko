@@ -36,6 +36,7 @@ import {
 } from "./discovery/types.js";
 import { KnowledgeStoreError } from "./errors.js";
 import { diffFingerprintSets, type FingerprintSetDelta } from "./fingerprint-diff.js";
+import { inPodRefreshTurn } from "./indexing/pod-refresh-turn.js";
 import {
   readRepositoryFileFingerprints,
   replaceRepositoryFileFingerprints,
@@ -508,6 +509,14 @@ function indexingResultCanApply(
 export async function refreshRepositoryPod(
   deps: RepositoryPodIndexingDeps,
   input: RefreshRepositoryPodInput = {},
+): Promise<RepositoryPodRefreshResult> {
+  // The fingerprint scan runs before the index job exists, so the turn covers the scan as well.
+  return inPodRefreshTurn(deps, () => refreshRepositoryPodInTurn(deps, input));
+}
+
+async function refreshRepositoryPodInTurn(
+  deps: RepositoryPodIndexingDeps,
+  input: RefreshRepositoryPodInput,
 ): Promise<RepositoryPodRefreshResult> {
   const scope = requireRepositoryScope(deps);
   const discovery = resolvedDiscoveryOptions(deps);

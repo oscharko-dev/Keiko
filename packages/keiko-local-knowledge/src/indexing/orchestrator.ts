@@ -25,7 +25,7 @@
 // Recovery mode (partial vector coverage, non-force): re-embeds using existing chunks
 // only — the chunker runs with force=false so it reuses the already-correct chunk rows.
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import type {
@@ -137,6 +137,7 @@ import {
 import {
   knowledgeErrorKind,
   knowledgeLogCorrelationId,
+  logDigest,
   startKnowledgeLogTimer,
 } from "../knowledge-log.js";
 import { rootErrorKind } from "../root-error-kind.js";
@@ -399,14 +400,6 @@ function emitProgress(options: IndexingOptions, event: IndexingEvent): void {
 // Every line carries the run's `IndexingLogContext`: the once-normalized job correlation in
 // `correlationId`, and the capsule (always) and document (where known) as DIGESTS — see the type's
 // own note for why the raw ids are not writable.
-const LOG_DIGEST_LENGTH = 16;
-
-// A truncated sha-256. 16 hex characters is 64 bits: collision-free across every capsule and
-// document a single log file can hold, short enough to read at the start of a line, and — being
-// a one-way digest of the whole value — carries nothing back about the name it stands for.
-function logDigest(value: string): string {
-  return createHash("sha256").update(value).digest("hex").slice(0, LOG_DIGEST_LENGTH);
-}
 
 function endpointDigestExtra(state: RunState): { readonly endpointDigest?: string } {
   const host = embeddingEndpointHost(state.options.embeddingAdapter.endpoint);
@@ -3962,14 +3955,23 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
     () => running !== undefined && podIndexIsComplete(running),
     options.searchModel,
   );
+  let threw = false;
   try {
     const prepared = await prepareRun(options, jobId, logContext);
     running = prepared.state;
     persistStartedJob(prepared.state, prepared.sources);
     yield emitJobStarted(prepared.state, prepared.sources);
     yield* runToTerminal(prepared);
+  } catch (error) {
+    threw = true;
+    throw error;
   } finally {
-    release();
+    try {
+      // A throw has its own closing path in `runToTerminal`; only an abandoned run is left open.
+      if (!threw && running !== undefined) closeAbandonedJob(running);
+    } finally {
+      release();
+    }
   }
 }
 
@@ -4019,7 +4021,7 @@ async function* runToTerminal(run: PreparedRun): AsyncGenerator<IndexingEvent> {
     }
     const failure = cancellationRequested(state) ? undefined : unexpectedJobFailure(error);
     if (failure !== undefined) state.lastError = failure;
-    yield* finalize(state, failure);
+    yield* finishRun(state, failure);
   }
 }
 
@@ -4157,28 +4159,28 @@ async function* runStartedJob(
   policyFailure: IndexingJobError | undefined,
 ): AsyncGenerator<IndexingEvent> {
   if (cancellationRequested(state)) {
-    yield* finalize(state, undefined);
+    yield* finishRun(state, undefined);
     return;
   }
   if (policyFailure !== undefined) {
     state.lastError = policyFailure;
-    yield* finalize(state, policyFailure);
+    yield* finishRun(state, policyFailure);
     return;
   }
   const preflightFailure =
     (await moveOntoReplacementModel(state)) ?? (await verifyEmbeddingPreflight(state));
   if (cancellationRequested(state)) {
-    yield* finalize(state, undefined);
+    yield* finishRun(state, undefined);
     return;
   }
   if (preflightFailure !== undefined) {
     state.lastError = preflightFailure;
-    yield* finalize(state, preflightFailure);
+    yield* finishRun(state, preflightFailure);
     return;
   }
 
   const identityFailure = yield* runSourcesWithProgress(state, sourcesToRead(state, sources));
-  yield* finalize(state, identityFailure);
+  yield* finishRun(state, identityFailure);
 }
 
 // Gateway-outage circuit breaker (2026-08 field review): with a dead or saturated embedding
@@ -4338,13 +4340,9 @@ function logJobFinished(state: RunState, result: IndexingResult): void {
   });
 }
 
-function* finalize(
-  state: RunState,
-  fatalFailure: IndexingJobError | undefined,
-): Generator<IndexingEvent> {
+// The durable end of a run: the job row, the pod's state and the closing line of the log.
+function finalize(state: RunState, status: IndexingResult["status"]): IndexingResult {
   const finishedAt = state.now();
-  const status = resolveJobStatus(state, fatalFailure);
-
   finalizeJobRow(state.options.store._internal.db, {
     id: state.jobId,
     status,
@@ -4361,6 +4359,23 @@ function* finalize(
 
   const result = buildResult(state, status, finishedAt);
   logJobFinished(state, result);
+  return result;
+}
+
+// A consumer that stops reading before the terminal event skips every remaining yield, `finishRun`
+// included. The row would stay `running` and every later start of the pod would be refused until a
+// restart, so the run ends here as cancelled, without offering another event.
+function closeAbandonedJob(state: RunState): void {
+  if (selectJobById(state.options.store._internal.db, state.jobId)?.status !== "running") return;
+  finalize(state, "cancelled");
+}
+
+function* finishRun(
+  state: RunState,
+  fatalFailure: IndexingJobError | undefined,
+): Generator<IndexingEvent> {
+  const result = finalize(state, resolveJobStatus(state, fatalFailure));
+  const { status, finishedAt } = result;
   if (status === "cancelled") {
     yield emit(state, { kind: "job-cancelled", jobId: state.jobId, result });
     return;

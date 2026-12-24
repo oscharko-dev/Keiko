@@ -42,6 +42,7 @@ import {
   type ManualCrawlResult,
 } from "./crawl/index.js";
 import { KnowledgeStoreError } from "./errors.js";
+import { inPodRefreshTurn } from "./indexing/pod-refresh-turn.js";
 import type { SearchModelReader } from "./indexing/active-runs.js";
 import { runIndexingJob, type IndexingEvent, type IndexingResult } from "./indexing/index.js";
 import { givenRunPorts } from "./indexing/run-ports.js";
@@ -305,6 +306,13 @@ function shouldApply(crawl: ManualCrawlResult): boolean {
 }
 
 export async function refreshHtmlManualPod(
+  deps: RefreshHtmlManualPodDeps,
+): Promise<RefreshHtmlManualPodResult> {
+  // The crawl runs before the index job exists, so the turn covers the crawl as well.
+  return inPodRefreshTurn(deps, () => refreshHtmlManualPodInTurn(deps));
+}
+
+async function refreshHtmlManualPodInTurn(
   deps: RefreshHtmlManualPodDeps,
 ): Promise<RefreshHtmlManualPodResult> {
   const { store, capsuleId, sourceId } = deps;

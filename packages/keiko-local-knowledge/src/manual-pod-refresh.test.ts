@@ -116,6 +116,56 @@ async function createBasePod(
 }
 
 describe("refreshHtmlManualPod", () => {
+  it("keeps the newer crawl when an older refresh was still crawling", async () => {
+    await createBasePod();
+    const stale = baseManual();
+    stale.set(GUIDE, manualPage("Stale guide", ["/"]));
+    const current = baseManual();
+    current.set(GUIDE, manualPage("Current guide", ["/"]));
+    let report = (): void => undefined;
+    const waiting = new Promise<void>((resolve) => {
+      report = resolve;
+    });
+    const staleFetcher = createInMemoryManualFetcher(stale);
+    let newer: ReturnType<typeof refreshHtmlManualPod> | undefined;
+
+    await refreshHtmlManualPod(
+      refreshDeps(stale, {
+        idSource: () => "older-crawl",
+        fetcher: {
+          ...staleFetcher,
+          fetchManualPage: async (...args): ReturnType<typeof staleFetcher.fetchManualPage> => {
+            if (newer === undefined) {
+              newer = refreshHtmlManualPod(
+                refreshDeps(current, {
+                  idSource: () => "newer-crawl",
+                  logSink: {
+                    write: (event): void => {
+                      if (event.op === "indexing.source.refresh-turn") report();
+                    },
+                  },
+                }),
+              );
+              await Promise.race([newer, waiting]);
+            }
+            return staleFetcher.fetchManualPage(...args);
+          },
+        },
+      }),
+    );
+    await newer;
+
+    expect(readHtmlManualSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.lastCrawlRunId).toBe(
+      "newer-crawl",
+    );
+    const texts = store._internal.db
+      .prepare("SELECT safe_display_name FROM documents WHERE capsule_id = :c")
+      .all({ c: CAPSULE_ID });
+    expect(texts.length).toBeGreaterThan(0);
+    const again = await refreshHtmlManualPod(refreshDeps(current));
+    expect(again.changeSummary.outcome).toBe("unchanged");
+  });
+
   it("reports an unchanged manual as unchanged and preserves the ready pod", async () => {
     await createBasePod();
     const result = await refreshHtmlManualPod(refreshDeps(baseManual()));

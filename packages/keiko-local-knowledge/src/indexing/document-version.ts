@@ -113,6 +113,8 @@ const WRITE_DOCUMENT_ROW_SQL = [
   "UPDATE documents SET",
   "  size_bytes = :size_bytes, media_type = :media_type, content_hash = :content_hash,",
   "  parser_id = :parser_id, parser_version = :parser_version,",
+  // A connector names a document after its page title, so the name belongs to the text it names.
+  "  safe_display_name = :safe_display_name,",
   "  last_extracted_at = :last_extracted_at, status = :status,",
   // A blob may have been collected as unreferenced meanwhile; a reference to a blob that
   // is gone would promise a preview that cannot open, so only a blob that still exists comes back.
@@ -138,6 +140,7 @@ function writeDocumentRow(
     content_hash: cell("content_hash"),
     parser_id: cell("parser_id"),
     parser_version: cell("parser_version"),
+    safe_display_name: cell("safe_display_name"),
     last_extracted_at: cell("last_extracted_at"),
     status: status ?? cell("status"),
     blob_ref: row.blob_ref ?? null,
