@@ -19,6 +19,7 @@ import type {
 import { ApiError } from "@/lib/api-shared-primitives";
 import { controlCodingSchedule, fetchCodingSchedules } from "@/lib/coding-schedules-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 import {
   useCodingWorkbenchTranslate,
@@ -227,6 +228,7 @@ function useTaskSchedules(
   const reread = useCallback((): void => {
     setRevision((current) => current + 1);
   }, []);
+  const redemptions = useCodingAppSessionRedemptions();
   const { followRun, runReads } = useFollowRun(onWakeMayHaveRun);
   const listed = useWakeFollow(followRun);
   const showSchedules = useCallback(
@@ -238,7 +240,8 @@ function useTaskSchedules(
   );
   useScheduleList(
     taskId,
-    `${String(runActive)}:${String(revision)}`,
+    // A pairing opens the channel a held read could not use.
+    `${String(runActive)}:${String(revision)}:${String(redemptions)}`,
     showSchedules,
     setListFailed,
     markSettled,

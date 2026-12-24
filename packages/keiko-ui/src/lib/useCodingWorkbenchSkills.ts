@@ -37,6 +37,8 @@ const LOADING: CodingWorkbenchSkillsState = { status: "loading", skills: null };
 const UNAVAILABLE: CodingWorkbenchSkillsState = { status: "unavailable", skills: null };
 
 interface ScopedSkillsState extends UseCodingWorkbenchSkillsInput {
+  /** The pairing the value was read under. */
+  readonly redemptions: number;
   readonly value: CodingWorkbenchSkillsState;
 }
 
@@ -65,18 +67,21 @@ export function useCodingWorkbenchSkills(
 
   useEffect(() => {
     if (runId === undefined) {
-      setScoped(scopeSkillsState(runId, revision, IDLE));
+      setScoped(scopeSkillsState(runId, revision, IDLE, redemptions));
       return;
     }
     // A re-read of a run whose last read failed keeps saying so until it has an answer, so the
-    // notice and its Retry stay where they are.
-    setScoped((current) =>
-      scopeSkillsState(runId, revision, failedFor(current, runId) ? UNAVAILABLE : LOADING),
-    );
-    return startSkillsRead({ runId, revision }, setScoped);
+    // notice and its Retry stay where they are. A new pairing starts over.
+    setScoped((current) => {
+      const kept = current.redemptions === redemptions && failedFor(current, runId);
+      return scopeSkillsState(runId, revision, kept ? UNAVAILABLE : LOADING, redemptions);
+    });
+    return startSkillsRead({ runId, revision }, (state) => setScoped({ ...state, redemptions }));
   }, [runId, revision, epoch, redemptions]);
 
-  const held = sameSkillsInput(scoped, input) || failedFor(scoped, runId);
+  const held =
+    sameSkillsInput(scoped, input) ||
+    (scoped.redemptions === redemptions && failedFor(scoped, runId));
   const value = held ? scoped.value : inputState(input);
   return { ...value, retry };
 }
@@ -132,8 +137,9 @@ function scopeSkillsState(
   runId: string | undefined,
   revision: number | undefined,
   value: CodingWorkbenchSkillsState,
+  redemptions = 0,
 ): ScopedSkillsState {
-  return { runId, revision, value };
+  return { runId, revision, value, redemptions };
 }
 
 function sameSkillsInput(

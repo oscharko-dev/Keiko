@@ -309,6 +309,42 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("hands the focus of a Retry that worked to the composer", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValueOnce(new Error("offline"));
+    listed([]);
+    render(
+      <>
+        <textarea id="coding-workbench-task-intent" aria-label="composer" />
+        <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />
+      </>,
+    );
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: "composer" })).toHaveFocus();
+    });
+  });
+
+  it("leaves the focus alone once the person went elsewhere after the Retry", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValueOnce(new Error("offline"));
+    listed([]);
+    render(
+      <>
+        <textarea id="coding-workbench-task-intent" aria-label="composer" />
+        <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />
+      </>,
+    );
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+    expect(document.body).toHaveFocus();
+  });
+
   it("shows a failed read with its retry", async () => {
     vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />);

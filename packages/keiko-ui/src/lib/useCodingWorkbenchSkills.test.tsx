@@ -204,3 +204,18 @@ describe("useCodingWorkbenchSkills after a failed read", () => {
     resetClientDiagnosticWriter();
   });
 });
+
+describe("useCodingWorkbenchSkills after a re-pair that followed a failed read", () => {
+  it("does not keep the unpaired failure while the paired read is under way", async () => {
+    getSkillsMock.mockResolvedValue({ session: "unpaired" });
+    const { result } = renderHook(() => useCodingWorkbenchSkills(RUN));
+    await waitFor(() => expect(result.current.status).toBe("unavailable"));
+
+    getSkillsMock.mockReturnValue(new Promise(() => undefined));
+    await act(async () => {
+      await redeemCodingAppSessionPairingNavigation(REPAIR_SEAMS);
+    });
+
+    expect(result.current.status).toBe("loading");
+  });
+});
