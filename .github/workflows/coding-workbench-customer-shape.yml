@@ -912,6 +912,11 @@ jobs:
       - name: Restore stock Windows sandbox prerequisites
         shell: pwsh
         run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: What a person finds after the session's idle limit
+        shell: pwsh
+        env:
+          KEIKO_CUSTOMER_PICTURES: ${{ runner.temp }}/pictures
+        run: node scripts/testing/release-lab/customer-idle.mjs npm 1.8.0
       - name: Dry run of the two halves of the restart day
         shell: pwsh
         env:

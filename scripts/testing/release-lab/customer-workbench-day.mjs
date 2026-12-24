@@ -21,6 +21,7 @@ import { isMainModule } from "../../lib/is-main-module.mjs";
 import { OWN_CONNECTION, TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
 import { runTests, toolCall, withoutPaths } from "./customer-coding-task.mjs";
+import { DRAFT, probeAfterIdle } from "./customer-idle.mjs";
 import { installFrom } from "./customer-package.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import { runWay } from "./customer-replaced-programs.mjs";
@@ -224,15 +225,19 @@ const proposalOf = (result) => gitRecord(result ?? {})?.proposalId;
 /** Keiko's answer to a step in closed words: its state and, where it gives one, its reason. */
 function summarise(result) {
   if (result === undefined) return "unreadable";
-  const record = gitRecord(result);
-  // Keiko's envelope says "completed" also when the step inside was refused, so both are kept.
-  const states = [result.status, record?.status ?? record?.phase].filter(
-    (state) => typeof state === "string",
+  const record = gitRecord(result) ?? {};
+  const reason = result.reason ?? record.reason;
+  return `${states(result.status, record)}${typeof reason === "string" ? `:${reason}` : ""}`.slice(
+    0,
+    80,
   );
-  const reason = result.reason ?? record?.reason;
-  const proposed = record?.proposalId === undefined ? "" : "+proposal";
-  const said = states.length > 0 ? `${states.join("/")}${proposed}` : "answered";
-  return `${said}${typeof reason === "string" ? `:${reason}` : ""}`.slice(0, 80);
+}
+
+// Keiko's envelope says "completed" also when the step inside was refused, so both are kept.
+function states(envelope, record) {
+  const said = [envelope, record.status ?? record.phase].filter((one) => typeof one === "string");
+  const proposed = record.proposalId === undefined ? "" : "+proposal";
+  return said.length > 0 ? `${said.join("/")}${proposed}` : "answered";
 }
 
 /** Which modules of the worktree carry the task's change, read from the disk. */
@@ -603,15 +608,20 @@ export async function morning(day) {
 /** Red tests and their repair, then a long break and the work after it. */
 export async function afternoon(day) {
   for (const entry of [TESTS_FAIL, COMMIT_WHILE_RED, REPAIR]) await planned(day, entry);
-  await step(day, "long-break", () => longBreak());
+  // Longer than the app session's idle limit; its own red when the window cannot send afterwards.
+  await step(day, "long-break", () => longBreak(day));
   await planned(day, AFTER_BREAK);
 }
 
 /** The person leaves the window open and comes back much later. */
-async function longBreak() {
+async function longBreak(day) {
   const minutes = Number(process.env.KEIKO_DAY_BREAK_MINUTES ?? BREAK_MINUTES);
+  await day.window.locator("textarea").last().fill(DRAFT);
   await sleep(minutes * 60_000);
-  return { minutes };
+  const page = day.window.page();
+  const { window, ...found } = await probeAfterIdle(day.context, page, day.workbench);
+  day.window = window ?? day.window;
+  return { minutes, ...found };
 }
 
 /** The first task in a new window, then `work` in the same window with the day as it stands. */
@@ -663,8 +673,9 @@ function incomplete({ state, changed: done, committed: commit }) {
 
 export function notAsPlanned(records) {
   return records.filter((record) => {
-    const { broke, sent, state, kept, confirmed, measured } = record;
+    const { broke, sent, state, kept, confirmed, measured, usable } = record;
     return (
+      usable === false ||
       broke !== undefined ||
       sent === false ||
       (sent && state !== "succeeded") ||
