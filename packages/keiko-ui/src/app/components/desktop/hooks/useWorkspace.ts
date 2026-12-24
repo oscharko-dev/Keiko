@@ -34,6 +34,7 @@ import type {
 } from "./useWorkspace.types";
 import {
   NO_HIDDEN_WINDOWS,
+  keepHiddenWindows,
   sanitizePersistedWorkspace,
   splitHiddenWindows,
   withHiddenWindows,
@@ -1757,7 +1758,8 @@ function applyPersistedWorkspaceSnapshot(
 ): WorkspaceSnapshot {
   const { arranger } = target;
   const { shown, hidden } = splitHiddenWindows(snapshot);
-  target.hiddenRef.current = hidden;
+  const kept = keepHiddenWindows(target.hiddenRef.current, hidden);
+  target.hiddenRef.current = kept;
   reportKeptWindows(hidden);
   const fitted = fitSnapshotMaximized({ ...shown, wins: arranger.adopt(shown.wins) }, vp);
   zc.current = fitted.wins.reduce((maxZ, win) => Math.max(maxZ, win.z), 1);
@@ -1766,10 +1768,7 @@ function applyPersistedWorkspaceSnapshot(
   target.setConns(open.conns);
   target.setParked(parked);
   arranger.arrange();
-  return withHiddenWindows(
-    mergeParkedWorkspace(target.readStoredWins(), open.conns, parked),
-    hidden,
-  );
+  return withHiddenWindows(mergeParkedWorkspace(target.readStoredWins(), open.conns, parked), kept);
 }
 
 interface UseParallelLimitParkingArgs {
@@ -1839,6 +1838,8 @@ function useHydrate({
     if (el === null) return;
     // M1 (#532) — no seeded windows on first launch; the empty-state "New window" button
     // in Workspace.tsx and the FAB (+) are always reachable even when `wins` is [].
+    // Another storage scope is another workspace: nothing kept goes over.
+    layout.hiddenRef.current = NO_HIDDEN_WINDOWS;
     const snapshot = readPersistedWorkspaceSnapshot(storageScope);
     reportWorkspaceRestoration(snapshot, storageScope);
     // GEN-PERF-PERSISTENCE-001 — seed the applied-serialization baseline from the
@@ -2011,12 +2012,11 @@ function preserveRestoredWorkspace(
   serverSnapshot: ServerWorkspaceSnapshot,
   revisionRef: CurrentRef<number>,
   winsRef: CurrentRef<AppWindow[] | null>,
-  hiddenRef: CurrentRef<WorkspaceLayout>,
 ): boolean {
   return (
     revisionRef.current === 0 &&
     serverSnapshot.windows.length === 0 &&
-    (winsRef.current?.length ?? 0) + hiddenRef.current.wins.length > 0
+    (winsRef.current?.length ?? 0) > 0
   );
 }
 
@@ -2147,7 +2147,7 @@ function useWorkspaceServerSync({
       if (stopped || serverSnapshot === null) return false;
       if (serverSnapshot === "unchanged") return true;
       if (serverSnapshot.revision <= revisionRef.current) return true;
-      if (preserveRestoredWorkspace(serverSnapshot, revisionRef, winsRef, layout.hiddenRef)) {
+      if (preserveRestoredWorkspace(serverSnapshot, revisionRef, winsRef)) {
         return false;
       }
       if (localDirtyRef.current) {
@@ -2173,7 +2173,7 @@ function useWorkspaceServerSync({
       poller.stop();
       document.removeEventListener("visibilitychange", poller.sync);
     };
-  }, [applyServerSnapshot, serverSyncEnabled, storageScope, layout]);
+  }, [applyServerSnapshot, serverSyncEnabled, storageScope]);
 
   // Debounced server PUT (issue #1580): an uncoalesced drag previously fired one
   // full-snapshot PUT per pointer frame. The echo-suppression flag is consumed
@@ -2188,11 +2188,7 @@ function useWorkspaceServerSync({
     }
     const kept = withHiddenWindows({ wins, conns: [...conns] }, layout.hiddenRef.current);
     const snapshot = buildServerWorkspaceSnapshot(kept.wins, kept.conns);
-    if (
-      lastAcknowledgedSnapshotRef.current === null &&
-      snapshot.wins.length === 0 &&
-      snapshot.conns.length === 0
-    ) {
+    if (lastAcknowledgedSnapshotRef.current === null && wins.length === 0 && conns.length === 0) {
       lastAcknowledgedSnapshotRef.current = snapshot.serialized;
       localDirtyRef.current = false;
       return;
@@ -2853,8 +2849,11 @@ export function useWorkspace(
   );
   const readParallelSessionLimit = useCallback((): number => parallelSessionLimitRef.current, []);
   // The persisted layout carries the parked Chats too, so they count toward its window cap.
+  const hiddenRef = useRef(NO_HIDDEN_WINDOWS);
+  // Parked and kept windows are stored too, so both take their place under the cap.
   const readWindowCapacity = useCallback(
-    (): number => workspaceWindowCapacity(parkedRef.current),
+    (): number =>
+      Math.max(0, workspaceWindowCapacity(parkedRef.current) - hiddenRef.current.wins.length),
     [],
   );
 
@@ -2966,7 +2965,6 @@ export function useWorkspace(
     windows: windowState,
     fitMaximized: fitMaximizedWindows,
   });
-  const hiddenRef = useRef(NO_HIDDEN_WINDOWS);
   const layoutTarget = useMemo<WorkspaceLayoutTarget>(
     () => ({ setStoredWins, readStoredWins, setConns, setParked, arranger, hiddenRef }),
     [arranger, readStoredWins, setStoredWins],

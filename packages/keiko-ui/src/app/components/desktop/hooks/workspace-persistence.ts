@@ -1411,6 +1411,22 @@ export function splitHiddenWindows(layout: WorkspaceLayout): {
   };
 }
 
+/**
+ * What is kept after a layout is applied. Nothing in the interface can close a window it does not
+ * show, so one that a newer layout leaves out (a browser or server that never had it) is kept.
+ */
+export function keepHiddenWindows(
+  held: WorkspaceLayout,
+  incoming: WorkspaceLayout,
+): WorkspaceLayout {
+  const winIds = new Set(incoming.wins.map((win) => win.id));
+  const connIds = new Set(incoming.conns.map((conn) => conn.id));
+  return {
+    wins: [...incoming.wins, ...held.wins.filter((win) => !winIds.has(win.id))],
+    conns: [...incoming.conns, ...held.conns.filter((conn) => !connIds.has(conn.id))],
+  };
+}
+
 /** The layout a save writes: the shown one, then what is only kept. */
 export function withHiddenWindows(
   shown: WorkspaceLayout,

@@ -39,9 +39,9 @@ const LINK: Connection = { id: "conn-1", a: "agents-1", b: "quality-1" };
 
 let latest: UseWorkspaceResult | null = null;
 
-function Harness(): ReactElement {
+function Harness({ scope }: { readonly scope?: string }): ReactElement {
   const wsRef = useRef<HTMLDivElement>(null);
-  latest = useWorkspace(wsRef);
+  latest = useWorkspace(wsRef, scope === undefined ? {} : { storageScope: scope });
   return <main ref={wsRef} className="workspace" />;
 }
 
@@ -73,6 +73,26 @@ function fromSiblingTab(wins: readonly AppWindow[]): void {
   act(() => {
     window.dispatchEvent(event);
   });
+}
+
+// A workspace server holding one layout; returns the windows of every save it receives.
+function serve(held: {
+  readonly revision: number;
+  readonly windows: readonly AppWindow[];
+}): string[][] {
+  const puts: string[][] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method !== "PUT") {
+        return Promise.resolve(Response.json({ workspace: { ...held, connections: [] } }));
+      }
+      const body = JSON.parse(String(init.body)) as { readonly windows: readonly AppWindow[] };
+      puts.push(body.windows.map((w) => w.id));
+      return Promise.resolve(Response.json({ workspace: { revision: held.revision + 1 } }));
+    }),
+  );
+  return puts;
 }
 
 async function settle(): Promise<void> {
@@ -187,27 +207,55 @@ describe("a restored layout with a window the interface does not offer", () => {
     expect(stored<AppWindow>(WS_LS).map((w) => w.id)).toEqual(["agents-1", "quality-1"]);
   });
 
-  it("does not give way to a server that has stored nothing yet", async () => {
+  it("does not give way to a server that answers with an empty layout", async () => {
     setWebdriver(false);
     seed([HIDDEN]);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((_url: string, init?: RequestInit) =>
-        Promise.resolve(
-          Response.json({
-            workspace: {
-              revision: init?.method === "PUT" ? 1 : 0,
-              windows: [],
-              connections: [],
-            },
-          }),
-        ),
-      ),
-    );
+    serve({ revision: 3, windows: [] });
     render(<Harness />);
 
     await settle();
 
     expect(stored<AppWindow>(WS_LS).map((w) => w.id)).toEqual(["quality-1"]);
+  });
+
+  it("does not push a browser that holds only such a window over the server layout", async () => {
+    setWebdriver(false);
+    seed([HIDDEN]);
+    const puts = serve({ revision: 5, windows: [win({ id: "agents-9" })] });
+    render(<Harness />);
+
+    await settle();
+
+    await settle();
+    expect(puts).toEqual([]);
+    expect(shownIds()).toEqual(["agents-9"]);
+    expect(stored<AppWindow>(WS_LS).map((w) => w.id)).toEqual(["agents-9", "quality-1"]);
+  });
+
+  it("leaves no room to a new window where it would push a kept one out of the cap", async () => {
+    const many = Array.from({ length: 127 }, (_, index) => win({ id: `agents-${String(index)}` }));
+    seed([...many, HIDDEN]);
+    render(<Harness />);
+
+    act(() => {
+      workspace().api.add("files");
+    });
+    await settle();
+
+    expect(stored<AppWindow>(WS_LS)).toContainEqual(expect.objectContaining(HIDDEN));
+    expect(stored<AppWindow>(WS_LS)).toHaveLength(128);
+  });
+
+  it("does not carry it into another storage scope", async () => {
+    const scoped = (key: string, scope: string): string => `${key}.${scope}`;
+    window.localStorage.setItem(scoped(WS_LS, "one"), JSON.stringify([SHOWN, HIDDEN]));
+    window.localStorage.setItem(scoped(WS_LS, "two"), JSON.stringify([SHOWN]));
+    const { rerender } = render(<Harness scope="one" />);
+    await settle();
+
+    rerender(<Harness scope="two" />);
+    await closeWindow("agents-1");
+
+    expect(window.localStorage.getItem(scoped(WS_LS, "two"))).not.toContain("quality-1");
   });
 });
