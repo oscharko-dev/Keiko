@@ -10,7 +10,7 @@ import { URL } from "node:url";
 import { isMainModule } from "../../lib/is-main-module.mjs";
 import { ensureLabRepositories, labRepositories } from "../gateway-lab/nexus.mjs";
 
-export const HOSTED_NPM = "keiko-lab-npm-hosted";
+const HOSTED_NPM = "keiko-lab-npm-hosted";
 const STARTUP_MS = 300_000;
 const READER_ROLE = "keiko-lab-reader";
 const NOBODY_ROLE = "keiko-lab-without-packages";
@@ -94,7 +94,7 @@ async function addRoles(call) {
  * Sets a fresh gateway up and returns its accounts. The licence agreement is accepted for this
  * disposable instance only, which delivers no package before.
  */
-export async function setUpGateway({ url, adminPasswordFile }) {
+async function setUpGateway({ url, adminPasswordFile }) {
   await gatewayReady(url);
   const admin = { user: "admin", password: readFileSync(adminPasswordFile, "utf8").trim() };
   const call = administration(url, admin);

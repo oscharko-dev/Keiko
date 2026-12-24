@@ -753,7 +753,7 @@ describe("customer environment release workflow", () => {
     expect(calibration.permissions).toEqual({ actions: "read", contents: "read" });
   });
 
-  it("packs an unreleased commit exactly as the tag build does", () => {
+  it("packs a candidate commit as the tag build does, or takes its published bytes", () => {
     const { jobs } = parse(
       readFileSync(".github/workflows/coding-workbench-customer-shape.yml", "utf8"),
     );
@@ -779,6 +779,17 @@ describe("customer environment release workflow", () => {
     // Published bytes are taken only for the commit that release was tagged on.
     expect(candidateRun).toContain('test "$(git rev-list -n 1 "v$release")" = "$CANDIDATE"');
     expect(candidateRun).toContain('if [ "$PUBLISHED" = true ]; then');
+    // The summary says where the judged bytes came from.
+    const gate = parse(
+      readFileSync(".github/workflows/customer-environment-release-gate.yml", "utf8"),
+    );
+    expect(gate.jobs.required.steps.at(-2).env).toMatchObject({
+      CUSTOMER_CANDIDATE_PUBLISHED: "${{ inputs.candidate_published }}",
+    });
+    const summary = readFileSync("scripts/testing/release-lab/customer-summary.mjs", "utf8");
+    expect(summary).toMatch(
+      /CUSTOMER_CANDIDATE_PUBLISHED === "true"\s+\? "Bytes published by npm for release commit"\s+: "Packed by this run from commit"/u,
+    );
     expect(candidateRun).toContain('npm pack "@oscharko-dev/keiko@$release"');
     for (const name of ["Install dependencies", "Build and verify the governed package"]) {
       expect(jobs["stage-customer-candidate"].steps.find((step) => step.name === name).if).toBe(
@@ -792,6 +803,7 @@ describe("customer environment release workflow", () => {
       with: {
         qualify_stage: true,
         candidate_commit: "${{ needs.stage-customer-candidate.outputs.commit }}",
+        candidate_published: "${{ inputs.customer_published_candidate }}",
         staged_root_artifact_id: "${{ needs.stage-customer-candidate.outputs.artifact-id }}",
         staged_root_sha256: "${{ needs.stage-customer-candidate.outputs.sha256 }}",
         candidate_version: "${{ needs.stage-customer-candidate.outputs.version }}",

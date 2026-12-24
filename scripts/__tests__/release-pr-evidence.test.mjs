@@ -66,7 +66,8 @@ function needsDispatch(term) {
   if (term.startsWith("(") && term.endsWith(")")) return neverOnPullRequest(term.slice(1, -1));
   if (term === "github.event_name == 'workflow_dispatch'") return true;
   if (term === "github.event_name != 'pull_request'") return true;
-  return /^inputs\.[\w-]+(?: == '[^']+'| != '')?$/u.test(term);
+  // Only a word: GitHub reads '0' or a blank as equal to a missing input.
+  return /^inputs\.[\w-]+(?: == '[^']*[A-Za-z][^']*'| != '')?$/u.test(term);
 }
 
 /** A job that no pull request can start proves nothing about one. */
@@ -159,6 +160,7 @@ describe("release-only checks are judged on the release-cut pull request", () =>
     "${{ inputs.x || !cancelled() }}",
     "${{ !(inputs.x && inputs.y) }}",
     "inputs.x == ''",
+    "inputs.x == '0'",
     "startsWith(github.head_ref, 'release/')",
   ])("still counts a job that a pull request can start: %s", (condition) => {
     expect(neverOnPullRequest(condition)).toBe(false);
