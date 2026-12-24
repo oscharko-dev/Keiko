@@ -254,6 +254,21 @@ function runRecord(watch, { escaped, malformed, notRunning }) {
 }
 
 /**
+ * Reads one step of the product's iterator into plain data the lab owns. The product's events are
+ * plain records; a step or event the lab cannot read that way (a getter that throws, a revoked proxy,
+ * a value that is not plain data) is the job's `malformed-event:unreadable` finding, so the lab's own
+ * checks and tracking run only on its copy and a fault there stays a lab failure.
+ */
+export function readStep(step) {
+  try {
+    if (step.done === true) return { done: true };
+    return { done: false, event: globalThis.structuredClone(step.value) };
+  } catch {
+    return { done: false };
+  }
+}
+
+/**
  * Runs one `runIndexingJob` to its end. A throw that escapes the product's iterator is recorded by
  * its error name only, as a finding; it never stops the lab. `names` seeds the document names a
  * previous run on the same store learned, because the product names a skipped document only by id.
@@ -284,11 +299,16 @@ export async function runOnce(product, store, options) {
       escaped = errorName(error);
       break;
     }
-    if (step.done === true) break;
+    const read = readStep(step);
+    if (read.done) break;
+    if (read.event === undefined) {
+      malformed.add("malformed-event:unreadable");
+      continue;
+    }
     heartbeat();
     // Nothing may follow the job's end: an event after it is the job's finding too.
-    const flaw = watch.terminal === undefined ? eventFlaw(step.value) : "malformed-event:after-end";
-    if (flaw === null) observeEvent(watch, step.value);
+    const flaw = watch.terminal === undefined ? eventFlaw(read.event) : "malformed-event:after-end";
+    if (flaw === null) observeEvent(watch, read.event);
     else malformed.add(flaw);
   }
   const notRunning = afterJob(

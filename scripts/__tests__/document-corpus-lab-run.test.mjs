@@ -25,6 +25,7 @@ import {
   labStoreOptions,
   refuseNetwork,
   podCounts,
+  readStep,
   runOnce,
   throttledHeartbeat,
 } from "../testing/document-corpus-lab/job-child.mjs";
@@ -980,6 +981,30 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
       "cancel-resume-not-comparable",
     ]);
     expect(toMarkdown(result)).toContain("same state as uninterrupted: not comparable");
+    // An all-documents job without an end, or a resumed run without one, is not comparable either.
+    for (const [all, resumedStatus] of [
+      [indexedSingle(fixture.entries, { job: { status: "no-terminal-event" } }), "succeeded"],
+      [indexedSingle(fixture.entries), "no-terminal-event"],
+    ]) {
+      const noEnd = await runCorpus(
+        { documents: fixture.entries },
+        {
+          cacheDir: fixture.cacheDir,
+          runDir: join(fixture.cacheDir, `run-no-end-${resumedStatus}`),
+          log: () => undefined,
+          spawn: stubSpawn({
+            single: indexedSingle(fixture.entries),
+            all,
+            "cancel-resume": cancelResumeStub(sameState(fixture, { settled: 1, resumedStatus })),
+          }),
+        },
+      );
+      expect(noEnd.cancelResume).toMatchObject({
+        statusEqual: null,
+        countsEqual: null,
+        differsFromUninterrupted: null,
+      });
+    }
   });
 
   it("names a cancel ignored to the end and a cancel never sent as the product's findings", async () => {
@@ -1454,6 +1479,51 @@ describe("document corpus lab: who a throw belongs to", () => {
     expect(run.documents).toEqual({});
     // Neither an unknown kind nor an unreadable end is taken as the job's end.
     expect(run.job.status).toBe("no-terminal-event");
+  });
+
+  it("records a product event that throws or is no plain data as unreadable, never a lab fault", async () => {
+    const throwing = {
+      get kind() {
+        throw new TypeError("product");
+      },
+    };
+    const { proxy, revoke } = Proxy.revocable({ kind: "document-discovered" }, {});
+    revoke();
+    const run = await runOnce(
+      fakeProduct([
+        throwing,
+        { kind: "document-discovered", relativePath: "a.pdf", extra: () => undefined },
+        {
+          kind: "job-completed",
+          result: {
+            status: "succeeded",
+            totalDocuments: 0,
+            processedDocuments: 0,
+            failedDocuments: 0,
+            skippedDocuments: 0,
+          },
+        },
+      ]),
+      {},
+      options,
+    );
+    expect(run.malformedEvents).toEqual(["malformed-event:unreadable"]);
+    // A readable event after them is still followed.
+    expect(run.job.status).toBe("succeeded");
+    // A step whose own fields throw is unreadable too; a plain step is copied, not shared.
+    const step = {
+      get done() {
+        throw new TypeError("product");
+      },
+    };
+    expect(readStep(step)).toEqual({ done: false });
+    expect(readStep({ done: true })).toEqual({ done: true });
+    // A revoked proxy cannot even pass an async generator's yield; read directly it is unreadable.
+    expect(readStep({ done: false, value: proxy })).toEqual({ done: false });
+    const value = { kind: "job-started" };
+    const read = readStep({ done: false, value });
+    expect(read.event).toEqual(value);
+    expect(read.event).not.toBe(value);
   });
 
   it("lets a fault in the lab's own tracking end the child instead of blaming the product", async () => {

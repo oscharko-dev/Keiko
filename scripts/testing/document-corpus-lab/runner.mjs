@@ -383,6 +383,8 @@ function cancelPoint(cancelled, corpus) {
   };
 }
 
+const NO_END = "no-terminal-event";
+
 // A resumed state nobody could measure: the cancel job left no result, or the resumed run never came.
 const NOT_COMPARABLE = Object.freeze({
   statusEqual: null,
@@ -425,12 +427,16 @@ async function runCancelResume(ctx, available, uninterrupted) {
 
 // The resumed state against the uninterrupted all-documents job: status, pod counts, and every
 // document's outcome and cause. A side without a result (an all-documents job that crashed, hung or
-// hit the memory limit) or without pod counts (a failed pod summary, that job's named finding) leaves
-// the field null, not comparable, never a difference nobody measured; such a state is never the same.
+// hit the memory limit), without an end (job-without-end) or without pod counts (a failed pod
+// summary), each that job's named finding, leaves the field null, not comparable, never a difference
+// nobody measured; such a state is never the same.
 function resumedState(result, available, uninterrupted) {
   const { resumed, counts } = result;
-  const ran = uninterrupted.projection !== undefined;
-  const bothCounts = counts !== null && uninterrupted.counts != null;
+  const ran =
+    uninterrupted.projection !== undefined &&
+    uninterrupted.status !== NO_END &&
+    resumed.job.status !== NO_END;
+  const bothCounts = ran && counts !== null && uninterrupted.counts != null;
   const fields = {
     statusEqual: ran ? resumed.job.status === uninterrupted.status : null,
     countsEqual: bothCounts ? sameCounts(counts, uninterrupted.counts) : null,
