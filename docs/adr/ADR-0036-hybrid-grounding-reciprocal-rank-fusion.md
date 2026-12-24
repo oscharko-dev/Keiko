@@ -269,6 +269,55 @@ dense answer in the top ranks when the question's exact term is held by more pas
 keyword lane carries", "keeps a dense leader that shares no keyword with the question above its
 fused floor"), `keep-dense-leaders.test.ts` (with a seeded property test of the floor) and the seeded property test `lexical-normalization.property.test.ts`.
 
+## Amendment (2026-12-22): exact terms are read best first and counted over the whole scope
+
+**One read, best first (#4842).** Identifiers and quoted phrases are found by one keyword-index read
+over all pods of the scope, ordered by relevance to the whole question before it is cut off at
+`MAX_SCAN_ROWS` passages (`exact-lexical-scan.ts`). The read used to run per pod and to stop in the
+order of the passage ids, so in a pod with many holders of a term the passage that answered the
+question could stay unread because of its document's name. Every passage read is still verified on
+word boundaries.
+
+**One scale.** How rare a term is, and how much a word of the question weighs, is counted once per
+search over every admitted pod together (`lexical-scope.ts`). A term is rare when at most three
+passages of the scope hold it; a read that ends at its bound proves nothing and never makes a term
+rare. A passage verified to hold an exact term covers that term's groups even where its text splits
+into other index tokens, and the short words of a quoted phrase count as well.
+
+**A rare exact term counts in full.** A passage verified to hold a rare exact term of the question
+enters fusion at the full weight of its keyword rank, not at its coverage. "Where is E410 mentioned?"
+shares only the identifier with the passage it asks for; scaled by coverage, that passage fell behind
+passages that merely resemble the question, which cost 2.3 points of Hits@1 against release 1.5.18 on
+the local track that asks where an identifier is mentioned (300 questions, one pod). Coverage still
+orders the keyword lane and scales every other passage.
+
+**Independence stays.** Coverage adds the weights of the words a passage holds as if they occurred
+independently. Counting how many passages hold the words together was measured as a replacement on
+the same track: Hits@1 fell by 4.7 points (95 % interval 2.4) and Hits@4 by 5.7 (2.6). It was not
+adopted.
+
+**Copies of one passage.** Several parts of a question can find the same passage. The copy whose match
+weighs more keeps the credit, where a recovered match adds nothing to a passage the dense lane found
+too. A passage with a rare exact term counts in full either way, so its best-ranked copy is kept.
+
+**Follow-up searches (#4799).** The passages a model's own search words bring in are reranked against
+those words, as the question's passages are against the question. The merged prompt uses the whole
+window the answer may carry; new passages take at most half of it, and a full window drops the
+weakest earlier passages, not the last ones shown. Scores of two searches measure different things,
+so strength is a passage's place in the search that found it. Where the model may answer without
+evidence, from its own assessment or governed context, the search is also offered when the question
+itself found nothing, unless the scope holds nothing a search may read.
+
+**What leaves for the embedding provider.** A model's search words may carry text from the turn, so
+they pass the Chat's content redactor before they are embedded, and a pod whose model-use policy
+denies `externalEmbeddings` is not asked by vector for them either. There is deliberately no third,
+separate policy for embedding input: one policy per content and one per pod decide it.
+
+Each search reports what these rules did in the `search.knowledge-pod.ranked` Activity Log line.
+Regression tests: `exact-lexical-scan.test.ts`, `ranking-activity-log.test.ts`,
+`follow-up-search.test.ts` and the follow-up searches in
+`local-knowledge-grounded-qa.rescue.test.ts`.
+
 ## Amendment (2026-12-17): one central embedding model, no cross-space pod fusion
 
 The owner decided that every Knowledge Pod question is answered with ONE central embedding model
@@ -301,6 +350,19 @@ pods' most common model, or the configured one while it holds no pods). A change
 names only the target: the pods are re-embedded into a shadow table while the old index answers,
 and one transaction cuts every chosen pod over and makes the target active, so no question ever
 combines the two spaces (`embedding-migration.ts`, `local-knowledge-embedding-migration.ts`).
+
+Every indexing run holds its pod from start to end (`indexing/active-runs.ts`), and a cutover never
+touches a held pod. Every change of the central model has its own identity, which a stop must name. The
+recorded model of a pod that has an index moves to another vector space only in the transaction that puts its complete replacement index in
+service, or drops an index whose stored text cannot be read (`indexing.pod.model-replaced`), so its
+identity names the model its vectors were made with. A document whose text the new model rejects as
+input is left out of the replacement and recorded as failed; a rejected key, a missing model, an
+unreadable answer or a model that refuses most documents leaves the old index in service. A pod that
+is processed again stays answerable while it is on the active model and the run that holds it, in this
+process, vouches for a complete index of every document: a new version
+of a document is published only together with all its vectors (`indexing/document-version.ts`). One
+predicate (`capsule-answerability.ts`) serves Chat, hybrid grounding, the project search and
+the pod summary.
 
 ## Related
 

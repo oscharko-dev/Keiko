@@ -238,6 +238,32 @@ describe("SourceRebindControl", () => {
     });
   });
 
+  it("goes back to the path field when the broad folder is declined", async () => {
+    const user = userEvent.setup();
+    const rebindImpl = vi.fn().mockResolvedValue({
+      confirmationRequired: { reason: "location", fileCount: 40, capped: false },
+    });
+    render(
+      <SourceRebindControl
+        capsuleId={CAPSULE_ID}
+        source={folderSource()}
+        onRebound={vi.fn()}
+        rebindImpl={rebindImpl}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Choose folder again" }));
+    const input = screen.getByLabelText(/replacement folder root/i);
+    await user.clear(input);
+    await user.type(input, "/Users/olli/Desktop");
+    await user.click(screen.getByRole("button", { name: /save root/i }));
+    const question = await screen.findByRole("region", {
+      name: "“Desktop” is a whole user or drive folder",
+    });
+    await user.click(within(question).getByRole("button", { name: "Cancel" }));
+
+    expect(input).toHaveFocus();
+  });
+
   it("says the count is unknown when the folder was too large to count before its first file", async () => {
     const user = userEvent.setup();
     const rebindImpl = vi.fn().mockResolvedValue({

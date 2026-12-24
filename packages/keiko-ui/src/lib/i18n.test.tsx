@@ -14,6 +14,7 @@ import {
   useSetLocale,
   useTranslate,
 } from "./i18n";
+import { serverApiError } from "./api-shared-primitives";
 import { ATTACHMENT_CLEANUP_DEFERRED_ERROR } from "./chat-session-error";
 import {
   presentChatSessionError,
@@ -206,6 +207,27 @@ describe("I18nProvider", () => {
       expect(document.documentElement.lang).toBe("de");
     });
     expect(window.localStorage.getItem(I18N_STORAGE_KEY)).toBe("de");
+  });
+
+  it("translates server errors for as long as the interface is German", async () => {
+    const message = (): string => serverApiError("NOT_FOUND", "Capsule not found: x", 404).message;
+    await loadLocaleMessages("de");
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const german = render(
+      <I18nProvider>
+        <Probe />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(message()).toBe("Dieser Knowledge Pod existiert nicht mehr."));
+    german.unmount();
+
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    render(
+      <I18nProvider>
+        <Probe />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(message()).toBe("Capsule not found: x"));
   });
 
   it("keeps an explicit English preference authoritative in a German browser", () => {

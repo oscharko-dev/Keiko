@@ -3,10 +3,27 @@
 // into the three steps a person reads, and it shows only what the data proves.
 
 import type {
+  CapsuleHealth,
   ExtractionPhase,
   LargeDocumentJobProgress,
   LocalKnowledgeRunLargeDocument,
 } from "@oscharko-dev/keiko-contracts";
+
+/**
+ * Whether the pod's questions are answered while a run is under way: the server says so once the run
+ * replaces the index, and until the run has begun (it checks the model first, or waits for another
+ * run on the pod) the pod is still ready.
+ */
+export function podKeepsAnswering(
+  lifecycleState: CapsuleHealth["lifecycleState"],
+  health: {
+    readonly answersWhileIndexing?: boolean | undefined;
+    readonly vectorCompatible?: boolean | undefined;
+  },
+): boolean {
+  const answers = lifecycleState === "ready" || health.answersWhileIndexing === true;
+  return answers && (health.vectorCompatible ?? true);
+}
 
 type RunStepKey = "read" | "split" | "search";
 type RunStepStatus = "done" | "now" | "later";

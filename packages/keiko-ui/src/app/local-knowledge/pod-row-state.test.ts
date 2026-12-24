@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import type { CapsuleListEntry } from "./connector-graph-types";
 import type { LocalKnowledgeCapsuleRunSummary } from "@oscharko-dev/keiko-contracts";
-import { capsuleRowState, capsuleSetRowLevel } from "./pod-row-state";
+import { capsuleNeedsNewSearchModel, capsuleRowState, capsuleSetRowLevel } from "./pod-row-state";
 
 function run(
   overrides: Partial<LocalKnowledgeCapsuleRunSummary> = {},
@@ -44,6 +44,26 @@ describe("capsuleRowState", () => {
     expect(state).toMatchObject({ kind, tone, next });
   });
 
+  it("asks for processing again, in amber, when the search model changed under the run", () => {
+    const stopped = capsule({
+      lifecycleState: "error",
+      latestRun: run({ status: "failed", lastErrorCode: "INCOMPATIBLE_EMBEDDING_IDENTITY" }),
+    });
+    expect(capsuleRowState(stopped)).toMatchObject({
+      kind: "needs-processing",
+      tone: "warn",
+      next: "process-now",
+    });
+    expect(capsuleNeedsNewSearchModel(stopped)).toBe(true);
+    // Any other stop without a usable index stays a failure.
+    const failed = capsule({
+      lifecycleState: "error",
+      latestRun: run({ status: "failed", lastErrorCode: "EMBEDDING_GATEWAY_UNAVAILABLE" }),
+    });
+    expect(capsuleRowState(failed).kind).toBe("failed");
+    expect(capsuleNeedsNewSearchModel(failed)).toBe(false);
+  });
+
   it.each(["embedding-mismatch", "reindex-recommended"] as const)(
     "asks a ready pod to be processed again after %s",
     (code) => {
@@ -60,6 +80,19 @@ describe("capsuleRowState", () => {
       expect(state).toMatchObject({ kind: "needs-processing", tone: "warn", next: "process-now" });
     },
   );
+
+  // The list names the model's state for every pod, a guidance only where it has one.
+  it("asks a ready pod on an earlier search model to be processed again without a guidance", () => {
+    const left = capsule({
+      knowledgePod: {
+        readiness: "ready",
+        reindexRecommended: false,
+        queryEmbeddingAllowed: true,
+        embeddingCompatibilityStatus: "incompatible",
+      },
+    });
+    expect(capsuleRowState(left)).toMatchObject({ kind: "needs-processing", tone: "warn" });
+  });
 
   it("keeps red for a real failure only", () => {
     const tones = (["draft", "indexing", "ready", "stale", "deleting", "error"] as const).map(

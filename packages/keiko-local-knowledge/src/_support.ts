@@ -32,6 +32,12 @@ export function freshStore(): { readonly store: KnowledgeStore; readonly cleanup
   };
 }
 
+/** Another connection to the same store, as a second pod's run or a sync opens one. */
+export function secondConnection(store: KnowledgeStore): KnowledgeStore {
+  const row = store._internal.db.prepare("PRAGMA database_list").get() as { readonly file: string };
+  return openKnowledgeStore({ dbPath: row.file });
+}
+
 export const DEFAULT_EMBEDDING: EmbeddingModelIdentity = {
   provider: "openai",
   modelId: "text-embedding-3-small",

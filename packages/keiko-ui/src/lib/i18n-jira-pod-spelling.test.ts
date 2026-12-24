@@ -45,7 +45,7 @@ describe("Jira Pod terminology (#4353)", () => {
     const texts = Object.entries(ERROR_TEXT_DE_MESSAGES)
       .filter(([key]) => key.startsWith("chat.error.jiraAuthentication."))
       .map(([, text]) => text);
-    expect(texts).toHaveLength(3);
+    expect(texts).toHaveLength(4);
     for (const text of texts) expect(text).not.toMatch(/\b(?:Sie|Ihnen|Ihr\w*)\b/u);
     expect(texts.join(" ")).toContain(
       `Öffne das Fenster ${DE_MESSAGES["window.type.localKnowledge.title"]}`,

@@ -676,8 +676,7 @@
         ".lkd-connect-path-group .lk-btn",
         ".lkd-connect-row",
         ".lkd-metric-card",
-        ".lkd-status-bar-row",
-        ".lkd-status-callout"
+        ".lkd-status-bar-row"
       ],
       "unprefixedLocalClasses": [
         "advancedDisclosure",

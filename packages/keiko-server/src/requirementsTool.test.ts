@@ -1,11 +1,12 @@
 // #4179: the `knowledge.requirements` read tool pages the detected requirement units under byte and
 // item bounds, states what it could not read, and never claims completeness.
 import { sealedLocalPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
+import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { estimateTokens } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { createJiraReportStore, type JiraReportStore } from "@oscharko-dev/keiko-connectors";
-import { updateCapsuleDetails } from "@oscharko-dev/keiko-local-knowledge";
+import { holdPodForIndexing, updateCapsuleDetails } from "@oscharko-dev/keiko-local-knowledge";
 import {
   REQUIREMENT_REVISION_LABEL_PREFIX,
   documentLabel,
@@ -420,6 +421,20 @@ describe("what the tool says it could not read (#4179 review, defect 12)", () =>
     const page = await call(f, {});
 
     expect(page).toMatchObject({ outcome: "failed", reason });
+  });
+
+  it("reads a Pod that is processed again and still answers", async () => {
+    const f = await fixture([{ capsuleId: "cap-a", text: specification(5).text }]);
+    f.withStore((store) => {
+      store._internal.db.prepare("UPDATE capsules SET lifecycle_state = 'indexing'").run();
+    });
+    const release = holdPodForIndexing("cap-a" as KnowledgeCapsuleId, () => true);
+    try {
+      expect(await call(f, {})).toMatchObject({ totals: { detectedCount: 5 } });
+    } finally {
+      release();
+    }
+    expect(await call(f, {}, "turn-2")).toMatchObject({ outcome: "failed", reason: "indexing" });
   });
 
   describe("the sealed-local floor (#4179, #4180)", () => {

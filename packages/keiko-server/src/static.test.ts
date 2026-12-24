@@ -99,6 +99,16 @@ describe("serveFile (FIX 5 — symlink-safe static serving)", () => {
     expect(await serveFile(fakeRes().res, link)).toBe(false);
   });
 
+  it.each(["worker.min.mjs", "chunk.js"])("compresses the script %s", async (name) => {
+    const target = join(dir, name);
+    writeFileSync(target, "export const value = 1;\n".repeat(200));
+    const { res, headers } = fakeRes();
+    const done = drained(res);
+    expect(await serveFile(res, target, "gzip")).toBe(true);
+    await done;
+    expect(headers.get("content-encoding")).toBe("gzip");
+  });
+
   it("returns false for a missing path", async () => {
     expect(await serveFile(fakeRes().res, join(dir, "nope.js"))).toBe(false);
   });

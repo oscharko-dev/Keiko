@@ -244,8 +244,11 @@ text reader to 4,000,000 characters per document; exclusions remain explicit.
 ### Follow-up search inside a turn
 
 A pod answer is not one-shot. `knowledge.documents` view `retrieve` takes the model's own question
-(`query`, up to 200 characters) and returns up to 8 passages ranked by Keiko's hybrid retrieval over
-the attached Pods: each with a stable `passageId`, the document name, its `documentScope` for a
+(`query`, up to 200 characters) and ranks passages of the attached Pods as the first answer does:
+Keiko's hybrid retrieval, then the configured reranker unless a Pod refuses it. One result holds as many of the best passages as a grounded
+answer is written from (at most 20), at least 8 where the reading model's window is small, and only
+as many as fit its byte limit. The same words again return the next best passages. Each passage
+comes with a stable `passageId`, the document name, its `documentScope` for a
 following `read`, a page or section location, up to 1,200 characters of untrusted text, and `isNew`
 when the turn has not seen it (#4799). A passage whose excerpt cannot be shown safely carries
 `sourceUnavailable: true` instead of `text` and has no `cite` number, because no excerpt of it
@@ -261,7 +264,9 @@ embedding model is configured. `knowledge.documents.operation` records `operatio
 `newPassageCount` and `remainingSearchCount`, never the query or passage text.
 
 A model without a knowledge tool turn (no verified tool calling) gets the same second chance in
-plain text. Its answer prompt offers up to 2 further searches: a reply that is exactly one line
+plain text, as long as the chat asks Knowledge Pods only: with a folder connected beside them, an MCP
+server switched on, or a Jira Pod or GitHub Pod bound, the turn needs tools, and such a model is
+refused with the reason. Its answer prompt offers up to 2 further searches: a reply that is exactly one line
 `SEARCH: <words>` makes Keiko run the same scoped hybrid retrieval with those words, without the
 broad-query rewrite, put up to half a window of new passages in front of the earlier ones and ask
 again, saying how many searches are left. A search that repeats an earlier one (case, spacing and
@@ -342,17 +347,18 @@ reaches existing pods without touching the files.
 
 A file that cannot be indexed is named by a closed reason and never contributes partial text:
 
-| Condition                                               | Diagnostic code      |
-| ------------------------------------------------------- | -------------------- |
-| Password-protected Word, Excel or PowerPoint file       | `ENCRYPTED_DOCUMENT` |
-| Password-protected PDF                                  | `ENCRYPTED_PDF`      |
-| Corrupt, truncated or empty file; unsupported structure | `MALFORMED_INPUT`    |
-| File larger than the parser byte limit                  | `OVERSIZED_FILE`     |
-| PDF without a text layer (scan)                         | `UNSUPPORTED_FORMAT` |
+| Condition                                                                              | Diagnostic code      |
+| -------------------------------------------------------------------------------------- | -------------------- |
+| Protected Word, Excel or PowerPoint file, or an old Office format under a current name | `ENCRYPTED_DOCUMENT` |
+| PDF protected by a password, a certificate or an unknown method                        | `ENCRYPTED_PDF`      |
+| Corrupt, truncated or empty file; unsupported structure                                | `MALFORMED_INPUT`    |
+| File larger than the parser byte limit                                                 | `OVERSIZED_FILE`     |
+| PDF without a text layer (scan)                                                        | `UNSUPPORTED_FORMAT` |
 
 A password-protected Office file is not a ZIP package: Office wraps it in an OLE2 compound file
 (signature `D0 CF 11 E0 A1 B1 1A E1`), which the shared OOXML reader recognizes before it opens
-the archive. Remove the password and reindex the file. The diagnostic message is fixed text; it
+the archive. Files of the old Office formats have the same signature. Save an unprotected copy in a
+current format and reindex it. The diagnostic message is fixed text; it
 never carries the file name, path or content.
 
 ## Model-use policy
@@ -409,6 +415,12 @@ excerpts, provider payloads, endpoints, credentials, paths, or free-form error t
 If a reranker is not configured, denied by policy, unavailable, times out, throws, or
 returns an invalid mapping, Keiko preserves the fused retrieval order and records the
 redacted no-op/degraded diagnostics instead of failing the grounded answer.
+A reranker that leaves a call unanswered until its deadline is not asked again for five minutes, so
+it holds one answer and not every one after it; those answers keep the fused order. After the pause
+one call asks it again. The readiness check asks it at any time, and an answer ends the pause.
+
+When the search model does not answer a question, the Pod is searched by keywords only. The answer
+says so with a calm notice that leads to Settings → Models.
 
 Three clarifications on the current behavior:
 
@@ -493,14 +505,59 @@ during its re-embed is re-embedded again (up to three rounds, then it fails with
 `changed-during-migration`); a pod deleted meanwhile leaves the change without ending it; a pod
 created meanwhile joins it. Stopping the change drops the shadow work; a failed or interrupted
 run keeps it until the next start. Retry starts again from the same choices and re-indexes the chosen
-pods from the beginning. Either way the old model and every old index stay in service. A second start while one runs is refused.
+pods from the beginning. Either way the old model and every old index stay in service. A second start
+while one runs is refused. Every run has its own id, and Stop names it, so a stop that arrives late
+never ends the run that followed.
 
-The start is bound to the model the dialog showed: when the configured model changed since the
-person chose, the start is refused and the dialog asks again. Stored text goes only to the endpoint
+The start is bound to the model the dialog showed: the status names the target with a revision over
+the model and its connection, and a start whose revision no longer matches is refused, so the dialog
+asks again. Stored text goes only to the endpoint
 the start verified; if the configuration moves the model to another endpoint, the run stops and the
 pods wait for a new start. A pod whose settings do not allow sending its content to an embedding
 model is never re-indexed by the change; it fails with that reason, exactly as ordinary indexing
 refuses it.
+
+**Processing one pod.** Process now, a refresh of changed files, a full re-embed and a full rebuild
+move a pod that is still on another model onto the active one. The replacement index is built beside
+the old one, and the pod changes its model only together with the new index, in one transaction
+(`indexing.pod.model-replaced`). A run that is stopped or fails before that transaction leaves the pod
+on its old model and its old index; after it, the run goes on with the documents and the pod stays on
+the new model. A run leaves it on the old one as well when its model was chosen before another change
+of the central model completed (`SEARCH_MODEL_CHANGED`). A text the new model rejects as input (HTTP 400, 413 or 422) does not hold the pod back:
+its document is left out, and the run records that document as failed. A rejected key, a missing model,
+an unreadable answer, more than five refused documents in a row or a refusal of most documents ends the run, and
+the pod keeps the index it has. The
+one exception is a pod whose stored text cannot be read any more: its old index is dropped and the run
+extracts the documents again. A change of the central model never cuts over a pod that a processing run
+is writing: it waits for that run, and the status names the waiting pod. A sync of a connected source
+and the refresh of a manual keep the model the pod is on; the change in the hub moves those pods.
+
+**One run per pod.** Every run holds its pod from start to end. A second run on the same pod waits
+until the first has ended; `indexing.job.received` is written before the wait.
+
+**Answers while a pod is processed.** A pod that is processed again keeps answering, in Chat, in the
+project search and in the tools. A document that is read again keeps its previous version in service
+until every passage of the new version has its vector; then one transaction puts the new version in
+its place. The run itself reports whether every document has a complete index, and the pod's summary
+and its page carry `answersWhileIndexing` while that holds. The pod waits, as on its first run, when
+
+- a large document that is processed in page windows changed: it is rebuilt in place, because holding
+  a second version of it is not bounded,
+- the old index had to be dropped, or
+- the run was interrupted: nothing vouches for the index until the run that continues it has ended.
+
+A pod on another model stays refused by the index guard until its replacement index is in service.
+
+**A document that cannot be read** fails alone. The run records it, continues with the next document
+and settles; only a failure of the whole source ends the run. The same internal error in five documents
+in a row is not about the documents, and ends the run as well. A changed file that can no longer be
+read as a document (half-saved, damaged, too large) is marked failed and keeps its previous version,
+except a large document that is read in page windows, which has no previous version to return to;
+a file that is protected now or in an old Office format, that the workspace policy withholds, that leads out of the
+source, or whose format is not accepted, loses it. A file the system does not let Keiko open keeps its
+text, because a lock or a missing network drive looks the same. A file that was deleted leaves the pod
+with the next run that sees the whole source, whether or not other documents fail in it. The Activity
+Log names the store's own result for an internal error (`SQLITE_<result>`).
 
 Changing only the reranker needs no re-index and applies to every pod at once.
 

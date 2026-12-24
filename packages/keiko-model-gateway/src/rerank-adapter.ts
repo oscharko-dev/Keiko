@@ -280,15 +280,28 @@ function parseRerankResults(
   return parsed;
 }
 
+// A proxy that gave up waiting (408, 504) did not get an answer out of the reranker.
+function classifyRefusal(status: number): RerankErrorKind {
+  if (status === 408 || status === 504) return "timeout";
+  return classifyStatus(status) ?? "transport";
+}
+
+// A body that stops arriving ends at the same deadline as a call that never answers.
+function classifyBodyError(error: unknown, built: BuiltRequest): RerankErrorKind {
+  const kind = classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
+  return kind === "transport" ? "invalid-response" : kind;
+}
+
 async function decodeSuccess(
   response: Response,
+  built: BuiltRequest,
   request: LiteLLMRerankRequest,
 ): Promise<RerankOutcome> {
   let payload: unknown;
   try {
     payload = await readJsonCapped(response);
-  } catch {
-    return { ok: false, kind: "invalid-response" };
+  } catch (error) {
+    return { ok: false, kind: classifyBodyError(error, built) };
   }
   const results = parseRerankResults(payload, request.documents, request.api);
   if (results === null) return { ok: false, kind: "invalid-response" };
@@ -360,9 +373,9 @@ async function requestSingleRerank(request: LiteLLMRerankRequest): Promise<Reran
     return { ok: false, kind: dispatched };
   }
   if (!dispatched.ok) {
-    const kind = classifyStatus(dispatched.status) ?? "transport";
+    const kind = classifyRefusal(dispatched.status);
     await discardBody(dispatched);
     return { ok: false, kind };
   }
-  return decodeSuccess(dispatched, request);
+  return decodeSuccess(dispatched, built, request);
 }

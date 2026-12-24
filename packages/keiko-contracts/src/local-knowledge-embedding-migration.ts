@@ -15,6 +15,19 @@ export interface EmbeddingMigrationModel {
   readonly modelId: string;
 }
 
+export interface EmbeddingMigrationTargetModel extends EmbeddingMigrationModel {
+  // Opaque: names the model together with its configured endpoint, so a start never applies to the
+  // same model name behind another endpoint than the one the person confirmed.
+  readonly revision: string;
+}
+
+// One start of a change. A stop names the run the person saw, so a window that is out of date never
+// stops a newer change.
+export interface EmbeddingMigrationRun {
+  readonly id: string;
+  readonly target: EmbeddingMigrationModel;
+}
+
 export const GATEWAY_RETRIEVAL_SETTINGS_PATH = "/api/gateway/retrieval-settings";
 
 export interface GatewayRetrievalSettings {
@@ -71,6 +84,10 @@ export interface EmbeddingMigrationPodStatus {
   // True when the pod holds an index built with a model other than the active one (it was left as
   // it is in an earlier change): it refuses questions until it is re-indexed or deleted.
   readonly reindexRequired?: boolean;
+  // True when the pod already uses the model the change moves to: left as it is, it keeps answering.
+  readonly onTargetModel?: boolean;
+  // True while the change waits for documents of this pod that are being processed right now.
+  readonly waitingForProcessing?: boolean;
 }
 
 export interface EmbeddingMigrationStatusResponse {
@@ -79,7 +96,10 @@ export interface EmbeddingMigrationStatusResponse {
   // False when the active model is no longer configured: no pod question can be embedded with it,
   // so every pod indexed with it is refused until the migration moves it.
   readonly activeConfigured: boolean;
-  readonly target?: EmbeddingMigrationModel;
+  readonly target?: EmbeddingMigrationTargetModel;
+  // The change that is running, or the last one whose result is still open. Its target can differ
+  // from the configured one when the configuration moved on meanwhile.
+  readonly run?: EmbeddingMigrationRun;
   // The configured target differs from the active model: the person must choose for every pod.
   readonly needed: boolean;
   readonly running: boolean;
@@ -95,7 +115,12 @@ export interface EmbeddingMigrationStartRequest {
   // The model the person saw and confirmed in the dialog. The server starts only when it is still
   // the model the change would move to, so choices (deletions included) never apply to another one.
   readonly targetModelId: string;
+  readonly targetRevision: string;
   readonly pods: readonly EmbeddingMigrationPodRequest[];
+}
+
+export interface EmbeddingMigrationCancelRequest {
+  readonly runId: string;
 }
 
 export type EmbeddingMigrationStartValidation =
@@ -104,6 +129,11 @@ export type EmbeddingMigrationStartValidation =
 
 const MAX_POD_CHOICES = 10_000;
 const MAX_TARGET_MODEL_ID_LENGTH = 512;
+const MAX_OPAQUE_ID_LENGTH = 128;
+
+function isBoundedText(value: unknown, maxLength: number): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= maxLength;
+}
 
 function isChoice(value: unknown): value is EmbeddingMigrationRequestChoice {
   return (
@@ -131,15 +161,17 @@ export function validateEmbeddingMigrationStartRequest(
   if (typeof value !== "object" || value === null) {
     return { ok: false, errors: ["request must be an object"] };
   }
-  const { pods, targetModelId } = value as Record<string, unknown>;
-  if (
-    typeof targetModelId !== "string" ||
-    targetModelId.length === 0 ||
-    targetModelId.length > MAX_TARGET_MODEL_ID_LENGTH
-  ) {
+  const { pods, targetModelId, targetRevision } = value as Record<string, unknown>;
+  if (!isBoundedText(targetModelId, MAX_TARGET_MODEL_ID_LENGTH)) {
     return {
       ok: false,
       errors: ["targetModelId must be a non-empty string of at most 512 characters"],
+    };
+  }
+  if (!isBoundedText(targetRevision, MAX_OPAQUE_ID_LENGTH)) {
+    return {
+      ok: false,
+      errors: ["targetRevision must be a non-empty string of at most 128 characters"],
     };
   }
   if (!Array.isArray(pods) || pods.length > MAX_POD_CHOICES) {
@@ -161,5 +193,21 @@ export function validateEmbeddingMigrationStartRequest(
   });
   return errors.length > 0
     ? { ok: false, errors }
-    : { ok: true, value: { targetModelId, pods: parsed } };
+    : { ok: true, value: { targetModelId, targetRevision, pods: parsed } };
+}
+
+export type EmbeddingMigrationCancelValidation =
+  | { readonly ok: true; readonly value: EmbeddingMigrationCancelRequest }
+  | { readonly ok: false; readonly errors: readonly string[] };
+
+export function validateEmbeddingMigrationCancelRequest(
+  value: unknown,
+): EmbeddingMigrationCancelValidation {
+  if (typeof value !== "object" || value === null) {
+    return { ok: false, errors: ["request must be an object"] };
+  }
+  const { runId } = value as Record<string, unknown>;
+  return isBoundedText(runId, MAX_OPAQUE_ID_LENGTH)
+    ? { ok: true, value: { runId } }
+    : { ok: false, errors: ["runId must be a non-empty string of at most 128 characters"] };
 }

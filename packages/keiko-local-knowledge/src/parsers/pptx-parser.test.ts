@@ -338,7 +338,8 @@ describe("pptxParser", () => {
       expect(result.diagnostics).toEqual([
         {
           code: "ENCRYPTED_DOCUMENT",
-          message: "pptx is password-protected; remove the password and reindex",
+          message:
+            "pptx is protected or in an old Office format; save an unprotected current copy and reindex",
           documentId: result.documentId,
           severity: "error",
         },

@@ -29,14 +29,15 @@ import type {
   OpenAIEmbeddingRequest,
 } from "@oscharko-dev/keiko-model-gateway";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { DEFAULT_EMBEDDING, freshStore } from "./_support.js";
-import { updateCapsuleEmbeddingModelIdentity } from "./capsule-lifecycle.js";
+import { capsuleCanAnswer } from "./capsule-answerability.js";
+import { getCapsule, updateCapsuleEmbeddingModelIdentity } from "./capsule-lifecycle.js";
 import { documentIdFor } from "./discovery/types.js";
 import {
   listRepositoryChunkLineRanges,
@@ -52,7 +53,7 @@ import {
   refreshRepositoryPod,
   type RepositoryPodIndexingDeps,
 } from "./repository-pod.js";
-import { runLocalKnowledgeRetrieval } from "./retrieval/index.js";
+import { runLocalKnowledgeRetrieval } from "./retrieval/_support.js";
 import type { KnowledgeStore } from "./store.js";
 import { scriptedAdapter } from "./testing.js";
 
@@ -236,6 +237,25 @@ describe("repository_pod_runs ledger table", () => {
 });
 
 describe("repository pod prune", () => {
+  it("asks which model questions are asked with while it re-indexes", async () => {
+    createShell();
+    const adapter = countingAdapter();
+    await refreshRepositoryPod(indexingDeps(adapter), { runId: "model-initial" });
+    const searchModel = vi.fn(() => ({ modelId: "another", provider: "p" }));
+    await refreshRepositoryPod(
+      indexingDeps(adapter, {
+        force: true,
+        searchModel,
+        onIndexEvent: () => {
+          const pod = getCapsule(store, CAPSULE_ID);
+          if (pod?.lifecycleState === "indexing") expect(capsuleCanAnswer(store, pod)).toBe(false);
+        },
+      }),
+      { runId: "model-again" },
+    );
+    expect(searchModel).toHaveBeenCalled();
+  });
+
   it("deletes documents for a file that was genuinely removed from disk", async () => {
     createShell();
     const adapter = countingAdapter();
@@ -299,22 +319,24 @@ describe("repository pod prune", () => {
     expect(documentRows().map((row) => row.document_path)).toContain("src/worker.go");
   });
 
-  it("preserves the prior baseline and refuses prune after a malformed document", async () => {
+  // The walk is complete although one file cannot be read as a document. Refusing the prune here kept
+  // the text of every deleted file searchable for as long as the repository held one damaged file.
+  it("removes a deleted file although a damaged document fails, and withholds that one", async () => {
     createShell();
     const adapter = countingAdapter();
-    await refreshRepositoryPod(indexingDeps(adapter), { runId: "malformed-initial" });
-    const prior = [...readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).entries()];
+    writeFileSync(join(repositoryRoot, "broken.json"), "{}", "utf8");
+    const trackedPaths = new Set([...TRACKED_PATHS, "broken.json"]);
+    await refreshRepositoryPod(indexingDeps(adapter, { trackedPaths }), {
+      runId: "malformed-initial",
+    });
     writeFileSync(join(repositoryRoot, "broken.json"), "{", "utf8");
     writeFileSync(join(repositoryRoot, "src", "app.ts"), "export const changed = true;\n", "utf8");
     unlinkSync(join(repositoryRoot, "src", "worker.go"));
     const events: import("./indexing/index.js").IndexingEvent[] = [];
 
-    const incomplete = await refreshRepositoryPod(
-      indexingDeps(adapter, {
-        trackedPaths: new Set([...TRACKED_PATHS, "broken.json"]),
-        onIndexEvent: (event) => events.push(event),
-      }),
-      { runId: "malformed-incomplete" },
+    const refreshed = await refreshRepositoryPod(
+      indexingDeps(adapter, { trackedPaths, onIndexEvent: (event) => events.push(event) }),
+      { runId: "malformed-refresh" },
     );
 
     expect(
@@ -324,12 +346,17 @@ describe("repository pod prune", () => {
           event.error.code === "DISCOVERY_FAILED:MALFORMED_INPUT",
       ),
     ).toBe(true);
-    expect(incomplete.run.applied).toBe(false);
-    expect(incomplete.run.counts.removedFiles).toBe(0);
-    expect([...readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).entries()]).toEqual(
-      prior,
-    );
-    expect(documentRows().map((row) => row.document_path)).toContain("src/worker.go");
+    expect(refreshed.run).toMatchObject({
+      applied: true,
+      outcome: "partial",
+      counts: { removedFiles: 1, changedFiles: 1 },
+    });
+    const baseline = [...readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).keys()];
+    expect(baseline).not.toContain("broken.json");
+    expect(baseline).not.toContain("src/worker.go");
+    const documents = documentRows().map((row) => row.document_path);
+    expect(documents).toContain("broken.json");
+    expect(documents).not.toContain("src/worker.go");
   });
 });
 

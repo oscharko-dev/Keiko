@@ -55,6 +55,7 @@ function rerankingDeps(
 ): UiHandlerDeps {
   return {
     ...deps(),
+    env: {},
     gatewayConfig: {
       storagePath: "/runtime/config.json",
       current,

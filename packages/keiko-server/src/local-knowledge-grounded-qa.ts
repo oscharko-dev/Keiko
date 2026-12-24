@@ -27,7 +27,11 @@ import {
   callPluralGroundedSynthesis,
   type GroundedSynthesisPurpose,
 } from "./grounded-plural-synthesis.js";
-import { currentContentRedactor, withChatContentPolicy } from "./content-redactor.js";
+import {
+  currentContentRedactor,
+  excerptRedactor,
+  withChatContentPolicy,
+} from "./content-redactor.js";
 import { withChatOutageWindow } from "./chat-model-wait.js";
 import { DEFAULT_CONTEXT_PROFILE } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { withMarkdownSkillAdmission } from "./markdown-skill-admission.js";
@@ -39,13 +43,15 @@ import { logGroundedPromptSelection } from "./chat-activity.js";
 import { createHash } from "node:crypto";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import {
+  capsuleAnswersWhileIndexing,
+  capsuleCanAnswer,
   getCapsule,
   getCapsuleSet,
   listCapsuleSources,
   readHtmlManualSourceMetadata,
   readActiveCentralEmbedding,
   readActiveCentralEmbeddingEpoch,
-  readCitationExcerpt,
+  readRedactedCitationExcerpt,
   resolveHtmlManualCitationTarget,
   resolveScopeModelUsePolicy,
   runGroundedAnswer,
@@ -134,6 +140,8 @@ import {
   withKnowledgeContextDispatchObservation,
 } from "./grounded-knowledge-audit.js";
 import { fitKnowledgePrompt } from "./knowledge-prompt-window.js";
+import { INDEXING_SEARCH_MODEL_CHANGED_ERROR_CODES } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-records";
+import { capsuleRunSummary } from "./local-knowledge-run-summary.js";
 import { sentPromptContext, type SentGroundedPrompt } from "./grounded-prompt-context.js";
 import {
   emitServerDiagnostic,
@@ -182,6 +190,7 @@ import {
 import { requirementCoverage } from "./requirement-coverage-note.js";
 import { contentRedact } from "./requirement-inventory.js";
 import { citableReferencesFor, followUpCitations } from "./knowledge-retrieval-turn.js";
+import { withRefusedSources } from "./local-knowledge-source-access.js";
 
 export const DEFAULT_REFERENCE_BUDGET = DEFAULT_GROUNDING_LIMITS.referenceBudget;
 export const MAX_EXCERPT_CHARS = DEFAULT_GROUNDING_LIMITS.maxExcerptChars;
@@ -352,10 +361,11 @@ export function centralEmbeddingModelOption(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
 ): KnowledgeEmbeddingEpoch["searchOptions"] {
-  const model =
-    activeCentralEmbeddingModel(currentGatewayConfig(deps), store) ??
-    readActiveCentralEmbedding(store);
-  return model === undefined ? {} : { centralEmbeddingModel: model };
+  return {
+    centralEmbeddingModel:
+      activeCentralEmbeddingModel(currentGatewayConfig(deps), store) ??
+      readActiveCentralEmbedding(store),
+  };
 }
 
 export function captureScopedKnowledgeEmbeddingEpoch(
@@ -483,33 +493,71 @@ function selectedCapsules(
   return selectedCapsulesForScope(scope, store);
 }
 
+interface ScopeStateFailure {
+  readonly reason: string;
+  readonly message: string;
+}
+
+type CapsuleStateFailureReason =
+  "indexing-in-progress" | "stale-capsule" | "retrieval-failure" | "scope-not-ready";
+
+// In the order a scope names them: the first reason any of its pods gives.
+const CAPSULE_STATE_FAILURES: readonly {
+  readonly reason: CapsuleStateFailureReason;
+  readonly message: string;
+}[] = [
+  {
+    reason: "indexing-in-progress",
+    message: "Indexed knowledge is still being prepared for the selected scope.",
+  },
+  {
+    reason: "stale-capsule",
+    message: "The selected knowledge scope is stale and should be refreshed before asking.",
+  },
+  {
+    reason: "retrieval-failure",
+    message: "The selected knowledge scope has indexing errors and cannot answer reliably yet.",
+  },
+  {
+    reason: "scope-not-ready",
+    message: "The selected knowledge scope is not ready for grounded answers yet.",
+  },
+];
+
+const SEARCH_MODEL_CHANGED_CODES: ReadonlySet<string> = new Set(
+  INDEXING_SEARCH_MODEL_CHANGED_ERROR_CODES,
+);
+
+// A pod whose last run ended on a changed search model is recorded as an error, but nothing in it is
+// broken: it needs processing again, as its own page and the pod list say.
+function stoppedByChangedModel(store: KnowledgeStore, capsule: KnowledgeCapsule): boolean {
+  const code = capsuleRunSummary(store, capsule.id)?.lastErrorCode;
+  return code !== undefined && SEARCH_MODEL_CHANGED_CODES.has(code);
+}
+
+// Why a pod cannot be asked, or undefined while it can: ready, or processed again while the index
+// of its last run still answers.
+function capsuleStateFailure(
+  store: KnowledgeStore,
+  selected: KnowledgeCapsule,
+): CapsuleStateFailureReason | undefined {
+  const capsule = withRefusedSources(store, selected);
+  if (capsuleCanAnswer(store, capsule)) return undefined;
+  if (capsule.lifecycleState === "indexing") return "indexing-in-progress";
+  if (capsule.lifecycleState === "stale") return "stale-capsule";
+  if (capsule.lifecycleState === "error") {
+    return stoppedByChangedModel(store, capsule) ? "stale-capsule" : "retrieval-failure";
+  }
+  return "scope-not-ready";
+}
+
 export function scopeStateFailure(
+  store: KnowledgeStore,
   selected: SelectedLocalKnowledgeScope,
-): { readonly reason: string; readonly message: string } | undefined {
-  if (selected.capsules.some((capsule) => capsule.lifecycleState === "indexing")) {
-    return {
-      reason: "indexing-in-progress",
-      message: "Indexed knowledge is still being prepared for the selected scope.",
-    };
-  }
-  if (selected.capsules.some((capsule) => capsule.lifecycleState === "stale")) {
-    return {
-      reason: "stale-capsule",
-      message: "The selected knowledge scope is stale and should be refreshed before asking.",
-    };
-  }
-  if (selected.capsules.some((capsule) => capsule.lifecycleState === "error")) {
-    return {
-      reason: "retrieval-failure",
-      message: "The selected knowledge scope has indexing errors and cannot answer reliably yet.",
-    };
-  }
-  if (selected.capsules.some((capsule) => capsule.lifecycleState !== "ready")) {
-    return {
-      reason: "scope-not-ready",
-      message: "The selected knowledge scope is not ready for grounded answers yet.",
-    };
-  }
+): ScopeStateFailure | undefined {
+  const reasons = new Set(selected.capsules.map((capsule) => capsuleStateFailure(store, capsule)));
+  const failure = CAPSULE_STATE_FAILURES.find(({ reason }) => reasons.has(reason));
+  if (failure !== undefined) return failure;
   const policy = resolveScopeModelUsePolicy(selected.capsules);
   if (
     policy.operations.answerSynthesis === "deny" ||
@@ -831,8 +879,12 @@ function renderConnectorEvidence(
   // hidden instructions in indexed document text never reach the model or the rendered wire.
   const safeRedact = (value: string): string => redactExcerpt(stripUnsafeFormatChars(value));
   const label = renderCitationLabel(reference.citation, safeRedact);
-  const excerpt = safeRedact(
-    readCitationExcerpt(store, reference.capsuleId, reference.citation, limits.maxExcerptChars),
+  const excerpt = readRedactedCitationExcerpt(
+    store,
+    reference.capsuleId,
+    reference.citation,
+    redactExcerpt,
+    limits.maxExcerptChars,
   );
   return {
     label,
@@ -1865,15 +1917,24 @@ function rerankerDocumentText(
   return stripUnsafeFormatChars(
     redactText(
       deps,
-      readCitationExcerpt(store, reference.capsuleId, reference.citation, limits.maxExcerptChars),
+      readRedactedCitationExcerpt(
+        store,
+        reference.capsuleId,
+        reference.citation,
+        excerptRedactor(deps, (text) => redactText(deps, text)),
+        limits.maxExcerptChars,
+      ),
     ),
   );
 }
 
-function referenceRerankerForScope(
+// Also the limits and the ranking of a model's follow-up search (knowledge-retrieve-view.ts): one
+// path for both.
+export { currentGatewayConfig, currentGroundingLimits };
+export function referenceRerankerForScope(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
-  selected: SelectedLocalKnowledgeScope,
+  selected: Pick<SelectedLocalKnowledgeScope, "capsules">,
   limits: ReturnType<typeof currentGroundingLimits>,
   admission: Pick<ScopedGroundedPorts, "assertCurrent"> &
     Pick<ScopedGroundedAnswerContext, "correlationId">,
@@ -2210,6 +2271,18 @@ function reasonCodeForLaneStatus(
   return undefined;
 }
 
+// A lane keeps this status only when the query got no vector and nothing was found by meaning.
+function queryNotEmbedded(
+  result: KnowledgePodRetrievalActivityResultInput,
+  capsuleId: KnowledgeCapsuleId,
+): boolean {
+  return (result.retrievalDiagnostics?.embeddingLanes ?? []).some(
+    (lane) =>
+      lane.status === "embedding-failed" &&
+      lane.capsuleIds.some((id) => String(id) === String(capsuleId)),
+  );
+}
+
 function countReferencesByCapsule(
   references: readonly RetrievalReference[],
 ): ReadonlyMap<string, number> {
@@ -2316,7 +2389,7 @@ function cachedActivitySummary(
 
 type PodActivityOutcome = Pick<
   KnowledgePodRetrievalActivityPod,
-  "state" | "modes" | "reasonCodes"
+  "state" | "modes" | "reasonCodes" | "keywordOnly"
 > & {
   readonly referenceCount: number;
   readonly citationCount: number;
@@ -2341,6 +2414,7 @@ function activityPod(
     state: outcome.state,
     modes: outcome.modes,
     reasonCodes: outcome.reasonCodes,
+    ...(outcome.keywordOnly === true ? { keywordOnly: true } : {}),
     sourceIds: activitySourceIds(summary.sourceIds),
     counts: {
       sourceCount: summary.sourceCount,
@@ -2382,7 +2456,15 @@ function podsForSource(
       {
         state: stateForPod(source.result, referenceCount, capsule.id),
         modes: activityModes(source.result),
-        reasonCodes: reasonCodesForPod(source.result, referenceCount, capsule.id),
+        // The state says how the search went; a pod that answered while it is processed again says
+        // so beside it.
+        reasonCodes: [
+          ...reasonCodesForPod(source.result, referenceCount, capsule.id),
+          ...(capsuleAnswersWhileIndexing(store, capsule)
+            ? (["indexing-in-progress"] as const)
+            : []),
+        ],
+        ...(queryNotEmbedded(source.result, capsule.id) ? { keywordOnly: true } : {}),
         referenceCount,
         citationCount,
       },
@@ -2398,7 +2480,7 @@ function podsForSkipped(
   redactLabel: LabelRedactor | undefined,
 ): readonly KnowledgePodRetrievalActivityPod[] {
   return source.selected.capsules.map((capsule) => {
-    const reason = skippedReasonForCapsule(source.selected, capsule, source.reason);
+    const reason = skippedReasonForCapsule(store, source.selected, capsule, source.reason);
     const modes: readonly KnowledgePodRetrievalActivityMode[] =
       reason === "policy-denied" ? ["local-only", "sealed"] : ["local-only"];
     return activityPod(
@@ -2418,39 +2500,33 @@ function podsForSkipped(
 }
 
 function skippedReasonForCapsule(
+  store: KnowledgeStore,
   selected: SelectedLocalKnowledgeScope,
   capsule: KnowledgeCapsule,
   reason: string,
 ): KnowledgePodRetrievalActivityReasonCode {
   const normalised = normaliseActivityReason(reason);
   if (selected.scopeKind !== "capsule-set") return normalised;
-  const memberReason = memberSkippedReason(capsule);
+  const memberReason = memberSkippedReason(store, capsule);
   if (memberReason !== undefined) return memberReason;
-  const rule = SET_SKIPPED_REASON_RULES.find((entry) => entry.reason === normalised);
-  if (rule === undefined) return normalised;
-  return rule.matches(capsule) ? normalised : "source-skipped";
+  // The member itself could have been asked: the reason that skipped the set is another member's.
+  return SET_MEMBER_REASONS.has(normalised) ? "source-skipped" : normalised;
 }
 
 function memberSkippedReason(
+  store: KnowledgeStore,
   capsule: KnowledgeCapsule,
 ): KnowledgePodRetrievalActivityReasonCode | undefined {
-  if (capsule.lifecycleState === "indexing") return "indexing-in-progress";
-  if (capsule.lifecycleState === "stale") return "stale-capsule";
-  if (capsule.lifecycleState === "error") return "retrieval-failure";
-  if (capsule.lifecycleState !== "ready") return "scope-not-ready";
-  return capsuleBlocksAnswerSynthesis(capsule) ? "policy-denied" : undefined;
+  return (
+    capsuleStateFailure(store, capsule) ??
+    (capsuleBlocksAnswerSynthesis(capsule) ? "policy-denied" : undefined)
+  );
 }
 
-const SET_SKIPPED_REASON_RULES: readonly {
-  readonly reason: KnowledgePodRetrievalActivityReasonCode;
-  readonly matches: (capsule: KnowledgeCapsule) => boolean;
-}[] = [
-  { reason: "indexing-in-progress", matches: (capsule) => capsule.lifecycleState === "indexing" },
-  { reason: "stale-capsule", matches: (capsule) => capsule.lifecycleState === "stale" },
-  { reason: "retrieval-failure", matches: (capsule) => capsule.lifecycleState === "error" },
-  { reason: "scope-not-ready", matches: (capsule) => capsule.lifecycleState !== "ready" },
-  { reason: "policy-denied", matches: capsuleBlocksAnswerSynthesis },
-];
+const SET_MEMBER_REASONS: ReadonlySet<KnowledgePodRetrievalActivityReasonCode> = new Set([
+  ...CAPSULE_STATE_FAILURES.map(({ reason }) => reason),
+  "policy-denied",
+]);
 
 function capsuleBlocksAnswerSynthesis(capsule: KnowledgeCapsule): boolean {
   const policy = resolveScopeModelUsePolicy([capsule]);
@@ -2496,6 +2572,7 @@ function collapsedActivityPod(
     reasonCodes: ["max-sources-exceeded"],
     sourceIds: [],
     counts: sumCollapsedPodCounts(overflowPods),
+    ...(overflowPods.some((pod) => pod.keywordOnly === true) ? { keywordOnly: true } : {}),
   };
 }
 
@@ -2545,6 +2622,7 @@ function mergeActivityPods(
     reasonCodes: [...new Set([...a.reasonCodes, ...b.reasonCodes])],
     sourceIds: [...new Set([...a.sourceIds, ...b.sourceIds])],
     counts: mergePodCounts(a.counts, b.counts),
+    ...(a.keywordOnly === true || b.keywordOnly === true ? { keywordOnly: true } : {}),
   };
 }
 
@@ -3104,7 +3182,7 @@ function createScopedAnswerGenerator(
     ),
     modelId,
     env.store,
-    (value: string): string => redactText(deps, value),
+    excerptRedactor(deps, (value) => redactText(deps, value)),
     limits,
     context,
   );
@@ -3124,6 +3202,7 @@ interface ScopedEvidenceAnswerContext extends ScopedGroundedAnswerContext {
 }
 
 function scopedCitationFaithfulness(
+  deps: UiHandlerDeps,
   store: KnowledgeStore,
   limits: ReturnType<typeof currentGroundingLimits>,
 ): { readonly excerptForReference: (reference: RetrievalReference) => string } {
@@ -3132,10 +3211,11 @@ function scopedCitationFaithfulness(
     // repository path while the excerpt is raw source, so judging the excerpt alone drops faithful
     // citations such as "implemented in code-parser.ts".
     excerptForReference: (reference): string =>
-      `${renderCitationLabel(reference.citation)}\n${readCitationExcerpt(
+      `${renderCitationLabel(reference.citation)}\n${readRedactedCitationExcerpt(
         store,
         reference.capsuleId,
         reference.citation,
+        excerptRedactor(deps, (text) => redactText(deps, text)),
         limits.maxExcerptChars,
       )}`,
   };
@@ -3172,7 +3252,7 @@ function scopedQuestionSources(
   return {
     retrieval,
     referenceReranker: referenceRerankerForScope(deps, env.store, selected, limits, ports),
-    citationFaithfulness: scopedCitationFaithfulness(env.store, limits),
+    citationFaithfulness: scopedCitationFaithfulness(deps, env.store, limits),
   };
 }
 
@@ -3180,9 +3260,13 @@ function scopedQuestionSources(
 // every other model may ask for further searches in plain text instead of answering once (#4799).
 export const PROMPT_ONLY_FOLLOW_UP_SEARCHES_MAX = 2;
 
-function promptOnlyFollowUpSearch(deps: UiHandlerDeps): {
+function promptOnlyFollowUpSearch(
+  deps: UiHandlerDeps,
+  limits: ReturnType<typeof currentGroundingLimits>,
+): {
   readonly followUpSearch?: {
     readonly maxSearches: number;
+    readonly windowSize: number;
     readonly redactQuery: (text: string) => string;
   };
 } {
@@ -3191,6 +3275,7 @@ function promptOnlyFollowUpSearch(deps: UiHandlerDeps): {
     ? {
         followUpSearch: {
           maxSearches: PROMPT_ONLY_FOLLOW_UP_SEARCHES_MAX,
+          windowSize: limits.maxPromptReferences,
           redactQuery: contentRedact(deps),
         },
       }
@@ -3251,7 +3336,7 @@ async function runScopedGroundedAnswer(
       observeRetrieval: (retrieval): void => {
         recordKnowledgeRetrieval(env.store, selected.capsules, retrieval);
       },
-      ...promptOnlyFollowUpSearch(deps),
+      ...promptOnlyFollowUpSearch(deps, limits),
       signal,
     },
     localKnowledgeQuery(chat, input, deps),
@@ -3370,7 +3455,7 @@ export async function handleLocalKnowledgeGroundedAsk(
   try {
     const selected = selectedCapsules(chat, env.store);
     if ("status" in selected) return selected;
-    const stateFailure = scopeStateFailure(selected);
+    const stateFailure = scopeStateFailure(env.store, selected);
     if (stateFailure !== undefined) {
       if (signal.aborted) throw new CancelledError("grounded request cancelled");
       return stateFailureRoute(chat, input, deps, env, selected, stateFailure, correlationId);

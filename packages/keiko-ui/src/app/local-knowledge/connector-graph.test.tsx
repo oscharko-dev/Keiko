@@ -82,6 +82,14 @@ function stubPlatform(platform: string): void {
 
 beforeEach(() => {
   pushMock.mockReset();
+  // No search model change is under way; an unanswered read would show its own notice.
+  vi.spyOn(knowledgeApi, "fetchEmbeddingMigration").mockResolvedValue({
+    active: { modelId: "current" },
+    activeConfigured: true,
+    running: false,
+    needed: false,
+    pods: [],
+  });
 });
 
 afterEach(() => {
@@ -437,7 +445,7 @@ describe("ConnectorGraph — with capsules", () => {
       .mockResolvedValue({
         ...current,
         needed: true,
-        target: { modelId: "next" },
+        target: { modelId: "next", revision: "rev-next" },
         pods: [{ capsuleId: "cap-1", displayName: "My Capsule", documentCount: 1, chunkCount: 2 }],
       });
     try {
@@ -531,7 +539,7 @@ describe("ConnectorGraph — with capsules", () => {
 
   it.each([
     ["reindex-recommended", "warning"],
-    ["embedding-mismatch", "danger"],
+    ["embedding-mismatch", "warning"],
     ["policy-denied", "danger"],
   ] as const)("keeps the pod name clear when guidance is %s", async (code, tone) => {
     const capsule = makeCapsule({
@@ -1575,6 +1583,30 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     expect(startIndexingImpl).not.toHaveBeenCalled();
   });
 
+  it("says on the row that a pod keeps answering while it is processed again", async () => {
+    const capsule = makeCapsule({
+      displayName: "Again",
+      lifecycleState: "indexing",
+      latestRun: {
+        status: "running",
+        startedAt: 1_000,
+        totalDocuments: 3,
+        processedDocuments: 1,
+        failedDocuments: 0,
+        skippedDocuments: 0,
+        resumableDocuments: 0,
+      },
+      knowledgePod: {
+        readiness: "indexing",
+        reindexRecommended: false,
+        queryEmbeddingAllowed: true,
+        answersWhileIndexing: true,
+      },
+    });
+    render(<ConnectorGraph fetchCapsulesImpl={fetchWith([capsule])} />);
+    expect(await screen.findByText(/keeps answering/u)).toBeVisible();
+  });
+
   it("shows no error when the person pauses a continued run (red only for real errors)", async () => {
     const id = makeCapsuleId("pause-after-continue");
     const capsule = makeCapsule({
@@ -2092,7 +2124,7 @@ describe("ConnectorGraph — a11y", () => {
           embeddingCompatibilityReason: "fingerprint-mismatch",
           reindexRecommended: true,
           queryEmbeddingAllowed: false,
-          guidance: { code: "embedding-mismatch", scope: "pod", tone: "danger" },
+          guidance: { code: "embedding-mismatch", scope: "pod", tone: "warning" },
         },
       }),
       makeCapsule({

@@ -8,10 +8,13 @@
 // makes it active. A pod left as it is keeps its old vectors and is refused by the guard afterwards;
 // it is never queried with a model it was not indexed with.
 
+import { randomUUID } from "node:crypto";
+
 import type {
   ChunkId,
   DocumentId,
   EmbeddingModelIdentity,
+  IndexingJobError,
   KnowledgeCapsuleId,
   KnowledgeSourceId,
 } from "@oscharko-dev/keiko-contracts";
@@ -33,8 +36,14 @@ import {
   type EmbeddingMigrationTarget,
 } from "./embedding-migration-record.js";
 import { KnowledgeStoreError } from "./errors.js";
+import { isPodBeingIndexed } from "./indexing/active-runs.js";
 import { embedChunkBatch } from "./indexing/embedding-batcher.js";
-import type { ChunkToEmbed, IndexingLogContext } from "./indexing/types.js";
+import type {
+  ChunkToEmbed,
+  EmbedRetryOptions,
+  IndexingLogContext,
+  PodModelReplacement,
+} from "./indexing/types.js";
 import type { KnowledgeLogSink } from "./knowledge-log.js";
 import { resolveCapsuleModelUsePolicy } from "./model-use-policy.js";
 import type { KnowledgeStore } from "./store.js";
@@ -53,6 +62,7 @@ export type EmbeddingMigrationPodErrorCode =
   | "cancelled"
   | "interrupted"
   | "policy-denied"
+  | "source-refused"
   | (string & {});
 
 export interface EmbeddingMigrationPod {
@@ -215,10 +225,14 @@ function inTransaction<T>(db: Db, work: () => T): T {
 
 // Starts a migration to `target`, or records further choices for the one already running. A
 // different target discards the earlier shadow work first, so shadow rows never mix two models.
+//
+// `runId` names this start: a person who stops a change names the run they saw, so a stale window
+// never stops a newer one.
 export function startEmbeddingMigration(
   store: KnowledgeStore,
   target: EmbeddingModelIdentity,
   choices: readonly EmbeddingMigrationPodChoice[],
+  runId: string = randomUUID(),
 ): void {
   const db = store._internal.db;
   const now = store._internal.now();
@@ -227,8 +241,8 @@ export function startEmbeddingMigration(
     if (running === undefined || !sameTarget(running.identity, target)) {
       db.exec("DELETE FROM vectors_shadow");
       db.exec("DELETE FROM embedding_migration_pods");
-      writeMeta(db, TARGET_KEY, { identity: target, startedAt: now });
     }
+    writeMeta(db, TARGET_KEY, { identity: target, startedAt: now, runId });
     for (const { capsuleId, choice } of choices) {
       db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
       const chunkCount = countRows(db, COUNT_CHUNKS_SQL, capsuleId);
@@ -270,7 +284,8 @@ const SELECT_POD_CHUNKS_SQL = [
   "JOIN parsed_units AS pu ON pu.capsule_id = c.capsule_id AND pu.id = c.parsed_unit_id",
   "WHERE c.capsule_id = :c",
 ].join(" ");
-const SELECT_CHUNKS_SQL = `${SELECT_POD_CHUNKS_SQL} ORDER BY c.document_id ASC, c.order_index ASC`;
+const SELECT_CHUNK_IDS_SQL =
+  "SELECT id FROM chunks WHERE capsule_id = :c ORDER BY document_id ASC, order_index ASC";
 const SELECT_CHUNK_SQL = `${SELECT_POD_CHUNKS_SQL} AND c.id = :id`;
 
 // The text a chunk was indexed with: its stored indexed text when there is one, otherwise its span
@@ -302,13 +317,20 @@ function holdsText(store: KnowledgeStore, chunk: ChunkToEmbed): boolean {
   return row !== undefined && storedChunkText(store, chunk.capsuleId, row) === chunk.text;
 }
 
+// The caller embeds between two chunks. A statement left open meanwhile would pin this connection to
+// an old read snapshot, and its next write fails for good once another connection has written. So the
+// ids are read at once and every text on its own.
 function* storedChunks(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
 ): Generator<ChunkToEmbed | undefined> {
-  const rows = store._internal.db.prepare(SELECT_CHUNKS_SQL).iterate({ c: String(capsuleId) });
-  for (const raw of rows) {
-    const row = raw as unknown as StoredChunkRow;
+  const { db } = store._internal;
+  const ids = db.prepare(SELECT_CHUNK_IDS_SQL).all({ c: String(capsuleId) });
+  const select = db.prepare(SELECT_CHUNK_SQL);
+  for (const { id } of ids as unknown as readonly { readonly id: string }[]) {
+    const row = select.get({ c: String(capsuleId), id }) as StoredChunkRow | undefined;
+    // Rewritten meanwhile: the pod then has a chunk without a new vector, and is embedded again.
+    if (row === undefined) continue;
     const text = storedChunkText(store, capsuleId, row);
     yield text === undefined || text.length === 0
       ? undefined
@@ -326,11 +348,18 @@ export interface ReembedPodIntoShadowOptions {
   readonly adapter: OpenAIEmbeddingAdapter;
   readonly batchSize: number;
   readonly concurrency: number;
+  readonly maxItemsPerRequest?: number;
   readonly now: () => number;
   readonly idSource: () => string;
+  readonly retry?: EmbedRetryOptions;
   readonly signal?: AbortSignal;
   readonly logSink?: KnowledgeLogSink;
   readonly logContext?: IndexingLogContext;
+  // Whether this caller still owns the pod's shadow rows; a vector that arrives afterwards is
+  // dropped. Absent for the migration itself, which owns the shadow table while it runs.
+  readonly ownsShadow?: () => boolean;
+  // The caller no longer reads one of the pod's sources: its stored text is not sent either.
+  readonly sourceRefused?: boolean;
 }
 
 function findPod(
@@ -359,7 +388,18 @@ function settlePod(
   return settled;
 }
 
-type EmbedRound = { readonly ok: true } | { readonly ok: false; readonly code: string };
+type EmbedRound =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly code: string;
+      /** The model answered and refused some of the texts; the rest of the pod can still be embedded. */
+      readonly refused?: { readonly embedded: ReadonlySet<ChunkId> };
+    };
+
+function isRefusal(error: IndexingJobError): boolean {
+  return error.inputRefused === true || error.code === "CHUNKING_FAILED";
+}
 
 async function embedRound(
   store: KnowledgeStore,
@@ -375,13 +415,20 @@ async function embedRound(
     now: options.now,
     idSource: options.idSource,
     vectorTable: "vectors_shadow",
-    isCurrent: (chunk) => holdsText(store, chunk),
+    isCurrent: (chunk) => options.ownsShadow?.() !== false && holdsText(store, chunk),
+    ...(options.maxItemsPerRequest === undefined
+      ? {}
+      : { maxItemsPerRequest: options.maxItemsPerRequest }),
+    ...(options.retry === undefined ? {} : { retry: options.retry }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.logSink === undefined ? {} : { logSink: options.logSink }),
     ...(options.logContext === undefined ? {} : { logContext: options.logContext }),
   });
   const [first] = result.errors;
-  return first === undefined ? { ok: true } : { ok: false, code: first.code };
+  if (first === undefined) return { ok: true };
+  if (!result.errors.every(isRefusal)) return { ok: false, code: first.code };
+  const embedded = new Set(result.vectors.map((vector) => vector.chunkId));
+  return { ok: false, code: first.code, refused: { embedded } };
 }
 
 async function embedAllStoredChunks(
@@ -389,17 +436,66 @@ async function embedAllStoredChunks(
   target: EmbeddingModelIdentity,
   capsuleId: KnowledgeCapsuleId,
   options: ReembedPodIntoShadowOptions,
+  embed: typeof embedRound = embedRound,
 ): Promise<EmbedRound> {
   let pending: ChunkToEmbed[] = [];
   for (const chunk of storedChunks(store, capsuleId)) {
     if (chunk === undefined) return { ok: false, code: "chunk-text-unavailable" };
     pending.push(chunk);
     if (pending.length < options.batchSize) continue;
-    const round = await embedRound(store, target, pending, options);
+    const round = await embed(store, target, pending, options);
     if (!round.ok) return round;
     pending = [];
   }
-  return pending.length === 0 ? { ok: true } : embedRound(store, target, pending, options);
+  return pending.length === 0 ? { ok: true } : embed(store, target, pending, options);
+}
+
+// Documents in a row the model may refuse. More are not about single texts: the model refuses
+// everything by now, and the pod keeps the index it has.
+const REFUSALS_IN_A_ROW_LIMIT = 5;
+
+interface RefusedTexts {
+  readonly documents: Set<DocumentId>;
+  /** The model's first refusal, the reason to name when it refused too much. */
+  code?: string;
+  inARow: number;
+}
+
+type EmbedRoundInput = Parameters<typeof embedRound>;
+
+// Asks for one text after the other, so the first unanswered call stops them.
+async function embedOneByOne(
+  refused: RefusedTexts,
+  embedded: ReadonlySet<ChunkId>,
+  ...[store, target, chunks, options]: EmbedRoundInput
+): Promise<EmbedRound> {
+  for (const chunk of chunks) {
+    if (embedded.has(chunk.id)) refused.inARow = 0;
+    if (embedded.has(chunk.id) || refused.documents.has(chunk.documentId)) continue;
+    const alone = await embedRound(store, target, [chunk], options); // NOSONAR typescript:S9382 -- sequential on purpose, see above
+    if (alone.ok) {
+      refused.inARow = 0;
+      continue;
+    }
+    if (alone.refused === undefined) return alone;
+    refused.documents.add(chunk.documentId);
+    refused.code ??= alone.code;
+    refused.inARow += 1;
+    if (refused.inARow > REFUSALS_IN_A_ROW_LIMIT) return alone;
+  }
+  return { ok: true };
+}
+
+// One text the new model refuses (longer than its input limit, for example) must not keep the whole
+// pod from moving. A refused round is asked again text by text, and only the documents whose own text
+// is refused are left out; processing them afterwards fails them one by one, with their own reason.
+function embedRoundLeavingRefused(refused: RefusedTexts): typeof embedRound {
+  return async (...input): Promise<EmbedRound> => {
+    const round = await embedRound(...input);
+    if (round.ok) refused.inARow = 0;
+    if (round.ok || round.refused === undefined) return round;
+    return embedOneByOne(refused, round.refused.embedded, ...input);
+  };
 }
 
 // Embeds one pod's stored chunks with the target model into `vectors_shadow`. A pod is ready only
@@ -423,6 +519,7 @@ export async function reembedPodIntoShadow(
   if (resolveCapsuleModelUsePolicy(capsule).operations.externalEmbeddings === "deny") {
     return settlePod(store, pod, "failed", "policy-denied");
   }
+  if (options.sourceRefused === true) return settlePod(store, pod, "failed", "source-refused");
   const db = store._internal.db;
   db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
   settlePod(store, pod, "reindexing");
@@ -462,7 +559,7 @@ export type EmbeddingMigrationCutover =
     }
   | {
       readonly ok: false;
-      readonly reason: "no-migration" | "undecided-pods" | "pods-not-ready";
+      readonly reason: "no-migration" | "undecided-pods" | "pods-being-indexed" | "pods-not-ready";
     };
 
 const VECTOR_COLUMNS = [
@@ -553,7 +650,12 @@ function precheckCutover(
   if (target === undefined) return { ok: false, reason: "no-migration" };
   const db = store._internal.db;
   if (hasUndecidedPods(db)) return { ok: false, reason: "undecided-pods" };
-  const ready = listEmbeddingMigrationPods(store).every((pod) => podIsReady(db, pod));
+  const pods = listEmbeddingMigrationPods(store);
+  // A pod's rows have one writer at a time: while an indexing run writes them, the cutover waits.
+  if (pods.some((pod) => pod.choice === "reindex" && isPodBeingIndexed(pod.capsuleId))) {
+    return { ok: false, reason: "pods-being-indexed" };
+  }
+  const ready = pods.every((pod) => podIsReady(db, pod));
   return ready ? { ok: true, target } : { ok: false, reason: "pods-not-ready" };
 }
 
@@ -583,5 +685,151 @@ export function cutOverEmbeddingMigration(store: KnowledgeStore): EmbeddingMigra
       movedPodCount: moved.length,
       leftPodCount: pods.length - moved.length,
     };
+  });
+}
+
+export type PodIndexReplacement =
+  | { readonly ok: true; readonly movedVectorCount: number }
+  | { readonly ok: false; readonly code: string };
+
+/** The search model of all pods is being changed: the pod moves with that change, not on its own. */
+export const SEARCH_MODEL_CHANGE_RUNNING_CODE = "SEARCH_MODEL_CHANGE_RUNNING";
+/** Another search model became the active one after this run chose the model for the pod. */
+export const SEARCH_MODEL_CHANGED_CODE = "SEARCH_MODEL_CHANGED";
+export const POD_INDEX_TEXT_UNAVAILABLE_CODE = "POD_INDEX_TEXT_UNAVAILABLE";
+export const POD_INDEX_INCOMPLETE_CODE = "POD_INDEX_INCOMPLETE";
+
+function replacementFailureCode(
+  round: EmbedRound,
+  refused: RefusedTexts,
+  signal: AbortSignal | undefined,
+): string {
+  if (signal?.aborted === true) return "CANCELLED";
+  if (round.ok) return refused.code ?? POD_INDEX_INCOMPLETE_CODE;
+  return round.code === "chunk-text-unavailable" ? POD_INDEX_TEXT_UNAVAILABLE_CODE : round.code;
+}
+
+// Why the pod may not be moved to the chosen model now. A change of all pods owns the shadow table and
+// moves the pod itself; one that finished meanwhile made another model the active one, and moving the
+// pod onto the earlier choice would only take it out of service again.
+function replacementBlocked(store: KnowledgeStore, modelEpoch: number): string | undefined {
+  if (readEmbeddingMigrationTarget(store) !== undefined) return SEARCH_MODEL_CHANGE_RUNNING_CODE;
+  return readActiveCentralEmbeddingEpoch(store) === modelEpoch
+    ? undefined
+    : SEARCH_MODEL_CHANGED_CODE;
+}
+
+const COUNT_CHUNKED_DOCUMENTS_SQL =
+  "SELECT COUNT(DISTINCT document_id) AS n FROM chunks WHERE capsule_id = :c";
+
+const COUNT_CHUNKS_WITHOUT_SHADOW_SQL = [
+  "SELECT COUNT(*) AS n FROM chunks WHERE capsule_id = :c",
+  "  AND document_id NOT IN (SELECT value FROM json_each(:refused))",
+  "  AND id NOT IN (SELECT chunk_id FROM vectors_shadow WHERE capsule_id = :c)",
+].join(" ");
+
+// Complete: every chunk has its vector, except those of the documents the model refused, which are
+// left out as a whole. A model that refused most of the pod offers no replacement for its index.
+function shadowIsComplete(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  refusedDocuments: ReadonlySet<DocumentId>,
+): boolean {
+  const db = store._internal.db;
+  const documents = countRows(db, COUNT_CHUNKED_DOCUMENTS_SQL, capsuleId);
+  if (refusedDocuments.size * 2 > documents) return false;
+  const refused = JSON.stringify([...refusedDocuments].map(String));
+  db.prepare(
+    "DELETE FROM vectors_shadow WHERE capsule_id = :c AND document_id IN (SELECT value FROM json_each(:refused))",
+  ).run({ c: String(capsuleId), refused });
+  const missing = db
+    .prepare(COUNT_CHUNKS_WITHOUT_SHADOW_SQL)
+    .get({ c: String(capsuleId), refused }) as { readonly n: number };
+  return missing.n === 0 && countRows(db, COUNT_SHADOW_SQL, capsuleId) > 0;
+}
+
+const MARK_DOCUMENTS_FAILED_SQL = [
+  "UPDATE documents SET status = 'failed' WHERE capsule_id = :c",
+  "  AND id IN (SELECT value FROM json_each(:refused))",
+].join(" ");
+
+function publishReplacement(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  replacement: PodModelReplacement,
+  refusedDocuments: ReadonlySet<DocumentId>,
+): PodIndexReplacement {
+  const db = store._internal.db;
+  return inTransaction(db, (): PodIndexReplacement => {
+    const code = replacementBlocked(store, replacement.modelEpoch);
+    if (code !== undefined) return { ok: false, code };
+    const movedVectorCount = countRows(db, COUNT_SHADOW_SQL, capsuleId);
+    movePodOntoTarget(db, capsuleId, replacement.identity, store._internal.now());
+    // Without vectors now, so they are on record as failed even if this run does not read them.
+    db.prepare(MARK_DOCUMENTS_FAILED_SQL).run({
+      c: String(capsuleId),
+      refused: JSON.stringify([...refusedDocuments].map(String)),
+    });
+    return { ok: true, movedVectorCount };
+  });
+}
+
+// Moves ONE pod onto another search model outside a migration (a full re-index of a pod an earlier
+// change left behind). The replacement is built in the shadow table first and published with the new
+// identity in one transaction, so an interrupted run leaves the pod exactly as it was: old identity,
+// old index. The caller holds the pod for indexing meanwhile.
+export async function replacePodIndexModel(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  replacement: PodModelReplacement,
+  options: Omit<ReembedPodIntoShadowOptions, "ownsShadow">,
+): Promise<PodIndexReplacement> {
+  const ownsShadow = (): boolean => readEmbeddingMigrationTarget(store) === undefined;
+  const dropShadow = (): void => {
+    if (!ownsShadow()) return;
+    store._internal.db
+      .prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c")
+      .run({ c: String(capsuleId) });
+  };
+  const blocked = replacementBlocked(store, replacement.modelEpoch);
+  if (blocked !== undefined) return { ok: false, code: blocked };
+  dropShadow();
+  try {
+    const refused: RefusedTexts = { documents: new Set(), inARow: 0 };
+    const round = await embedAllStoredChunks(
+      store,
+      replacement.identity,
+      capsuleId,
+      { ...options, ownsShadow },
+      embedRoundLeavingRefused(refused),
+    );
+    const overtaken = replacementBlocked(store, replacement.modelEpoch);
+    if (overtaken !== undefined) return { ok: false, code: overtaken };
+    const complete = round.ok && shadowIsComplete(store, capsuleId, refused.documents);
+    if (!complete || options.signal?.aborted === true) {
+      return { ok: false, code: replacementFailureCode(round, refused, options.signal) };
+    }
+    return publishReplacement(store, capsuleId, replacement, refused.documents);
+  } finally {
+    dropShadow();
+  }
+}
+
+// The one case without a replacement to publish: the pod's stored text cannot be read, so only a new
+// extraction can build one. The old index goes with the old identity in one transaction; the pod
+// never carries vectors of a model it does not name. Its documents are marked for a new extraction:
+// an unchanged file would otherwise be taken for one that is already read.
+export function dropPodIndexForModel(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  identity: EmbeddingModelIdentity,
+): void {
+  const db = store._internal.db;
+  inTransaction(db, () => {
+    db.prepare("DELETE FROM vectors WHERE capsule_id = :c").run({ c: String(capsuleId) });
+    db.prepare(
+      "UPDATE documents SET status = 'pending' WHERE capsule_id = :c AND status = 'extracted'",
+    ).run({ c: String(capsuleId) });
+    writeCapsuleEmbeddingIdentity(db, capsuleId, identity, store._internal.now());
   });
 }

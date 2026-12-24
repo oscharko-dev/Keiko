@@ -226,6 +226,7 @@ async function rerankCodingContext(
       localReranking: "allow",
     },
     fallbackMode: "identity",
+    correlationId: context.correlationId,
   });
   const ordered = completeRerankOrder(pack.excerpts, selection.selected);
   return { ...pack, excerpts: withContextRanks(ordered) };

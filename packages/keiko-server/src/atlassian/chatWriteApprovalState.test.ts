@@ -23,6 +23,7 @@ import {
   ATLASSIAN_ACTION_APPROVAL_MAX_PENDING,
   ATLASSIAN_ACTION_APPROVAL_TTL_MS,
 } from "./actionApprovals.js";
+import { ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED } from "./actionApprovalLimits.js";
 import { projectChatWriteApproval, type ChatWriteApprovalEntry } from "./chatWriteApprovalState.js";
 import { hasJiraApprovalClaimContext, hasPendingJiraApproval } from "../chat-tool-approvals.js";
 import type { ChatMessage, ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -604,4 +605,23 @@ describe("the projects a Jira write approval names are display data only (F09)",
       expect(entry.approval.actionDigest).toBe(base.approval.actionDigest);
     },
   );
+});
+
+describe("the memory bound of retained approvals", () => {
+  it("keeps a running write while it drops older decided entries (#4885)", () => {
+    const registry = new AtlassianActionApprovalRegistry(() => NOW);
+    const running = pending("running");
+    expect(registry.createChatWriteApproval(running).ok).toBe(true);
+    accept(registry, running);
+    expect(claim(registry, running).ok).toBe(true);
+
+    for (let index = 0; index < ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED; index += 1) {
+      const done = pending(`done-${String(index)}`);
+      expect(registry.createChatWriteApproval(done).ok).toBe(true);
+      expect(registry.revokeChatWriteApproval(done.approval.approvalId)).toBe(true);
+    }
+
+    expect(registry.getChatWriteApproval("done-0")).toBeUndefined();
+    expect(retainedEntry(registry, "running").approval.state).toBe("claimed");
+  });
 });

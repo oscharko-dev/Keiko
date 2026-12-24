@@ -17,6 +17,7 @@
 import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import {
   useId,
+  useRef,
   useState,
   type ChangeEvent,
   type Dispatch,
@@ -64,6 +65,7 @@ import detailStyles from "../capsule-detail.module.css";
 import { Explainable } from "../detail-help";
 import podRowStyles from "../pod-row.module.css";
 import { BroadFolderConfirm, folderNameOf } from "./broad-folder-confirm";
+import { PodErrorNotice } from "../pod-error-notice";
 
 // PascalCase names for the shared glyphs used as JSX components here.
 const { chevron: ChevronIcon, files: FilesIcon, plus: PlusIcon } = Icons;
@@ -780,8 +782,10 @@ export function AddDocuments(props: AddDocumentsProps): ReactNode {
   const open = useOpenDialog(state, connect, t);
   const capability = useNativeFileDialogModes();
   const manual = !capability.supported;
+  const sectionRef = useRef<HTMLElement>(null);
   return (
     <section
+      ref={sectionRef}
       className={props.empty ? podRowStyles.cmpEmptyCard : podRowStyles.cmpAddRow}
       aria-label={t("localKnowledge.detail.connect.region")}
     >
@@ -808,8 +812,22 @@ export function AddDocuments(props: AddDocumentsProps): ReactNode {
           <AddOptions state={state} manual={manual} t={t} />
         </div>
       ) : null}
-      <AddFeedback state={state} runner={runner} t={t} />
+      <AddFeedback
+        state={state}
+        runner={runner}
+        returnFocus={() => addEntryPoint(sectionRef.current)}
+        t={t}
+      />
     </section>
+  );
+}
+
+/** Where adding starts: the open path entry, otherwise the Add documents button. */
+function addEntryPoint(section: HTMLElement | null): HTMLElement | null {
+  return (
+    section?.querySelector<HTMLElement>("#lkd-connect-path-input:not(:disabled)") ??
+    section?.querySelector<HTMLElement>("button:not(:disabled)") ??
+    null
   );
 }
 
@@ -817,10 +835,12 @@ export function AddDocuments(props: AddDocumentsProps): ReactNode {
 function AddFeedback({
   state,
   runner,
+  returnFocus,
   t,
 }: {
   readonly state: AddDocumentsState;
   readonly runner: ConnectRunner;
+  readonly returnFocus: () => HTMLElement | null;
   readonly t: I18nTranslate;
 }): ReactNode {
   return (
@@ -831,13 +851,10 @@ function AddFeedback({
         busy={state.busy}
         onConfirm={runner.confirmBroad}
         onCancel={runner.cancelBroad}
+        returnFocus={returnFocus}
         t={t}
       />
-      {state.error === null ? null : (
-        <div role="alert" aria-live="assertive" className="lk-alert">
-          {state.error}
-        </div>
-      )}
+      {state.error === null ? null : <PodErrorNotice failed="add" message={state.error} />}
     </>
   );
 }

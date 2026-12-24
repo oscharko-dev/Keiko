@@ -156,6 +156,11 @@
   font-size: var(--text-caption);
 }
 
+/* A message under a model row lines up with the row's text and brings its own card. */
+.cmpModelNotice {
+  margin: 0 var(--space-4) var(--space-3) calc(var(--space-4) + var(--space-7) + var(--space-3));
+}
+
 .cmpModelChecks {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));

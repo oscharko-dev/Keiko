@@ -1,3 +1,4 @@
+import { announceKeikoDataFolders } from "./keiko-data-folders.js";
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
@@ -22,6 +23,7 @@ import {
   resolveKnowledgeStorePath,
   updateCapsuleState,
   writePdfDocumentBlob,
+  listCapsuleSources,
 } from "@oscharko-dev/keiko-local-knowledge";
 import { seedCapsuleWithVectors } from "@oscharko-dev/keiko-local-knowledge/testing";
 
@@ -665,6 +667,30 @@ describe("local-knowledge preview handlers", () => {
     });
     expect(result.body).not.toHaveProperty("authority");
     expect(auditKinds(fixture.capsuleId)).toEqual(["citation-preview-authorized"]);
+  });
+
+  it("opens nothing of a source Keiko no longer reads, retained copy included", async () => {
+    const fixture = await seedPreviewFixture();
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const [source] = listCapsuleSources(knowledgeStore, fixture.capsuleId);
+    knowledgeStore.close();
+    if (source === undefined || source.scope.kind === "repository") throw new Error("no source");
+    announceKeikoDataFolders([source.scope.rootPath]);
+
+    const result = await handleAuthorizePdfCitationPreview(
+      ctx("/api/local-knowledge/citation-preview/authorize", {
+        chatId: fixture.chatId,
+        assistantMessageId: fixture.assistantMessageId,
+        marker: "[1]",
+        stableId: fixture.previewCitation.stableId,
+      }),
+      deps(),
+    );
+    announceKeikoDataFolders([]);
+
+    expect(result.body).toMatchObject({ outcome: "rejected", reason: "source-needs-rebind" });
   });
 
   it("allows extracted-image PDFs to remain preview-authorizable", async () => {

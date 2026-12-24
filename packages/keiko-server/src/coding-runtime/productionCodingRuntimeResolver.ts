@@ -13,7 +13,7 @@ import {
   CodingRuntimeRetryBindingChangedError,
 } from "./launchFailure.js";
 import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
-import type { CodingKnowledgePods } from "./codingKnowledgePodMcp.js";
+import { type CodingKnowledgePods, withKnowledgeSearchTurns } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
@@ -571,7 +571,7 @@ function composeRuntime(
       },
       verifiedHeadNotifier,
     ),
-    ...runtimeInteractionPorts(runs, input.diagnostics),
+    ...runtimeInteractionPorts(runs, input),
     // The approved `research` action mints its grant here — the one seam that sees both the
     // manager's approval issuance (approval digest + expiry) and the retained approved URL.
     approvalAuthority: researchIssuingApprovalAuthority(manager, research, () => runtimeNow(input)),
@@ -604,7 +604,7 @@ function releaseResolvedRuntime(
 
 function runtimeInteractionPorts(
   runs: Map<string, ResolverRunRecord>,
-  diagnostics: ServerDiagnosticSink | undefined,
+  { diagnostics, knowledgePods }: ProductionCodingRuntimeResolverInput,
 ): Pick<
   QualifiedProductionCodingRuntime,
   "toolFacadeBridge" | "taskDispatcher" | "questionPort" | "permissionPort" | "cancellationRegistry"
@@ -614,7 +614,10 @@ function runtimeInteractionPorts(
       resolve: (runId): OpenCodeToolBridge | undefined =>
         runId === undefined ? undefined : runs.get(runId)?.toolBridge,
     },
-    taskDispatcher: createProductionRuntimeTaskDispatcher(runs, diagnostics),
+    taskDispatcher: withKnowledgeSearchTurns(
+      createProductionRuntimeTaskDispatcher(runs, diagnostics),
+      knowledgePods,
+    ),
     questionPort: createProductionRuntimeQuestionPort(runs),
     permissionPort: createProductionRuntimePermissionPort(runs),
     cancellationRegistry: { signalFor: (runId) => runs.get(runId)?.controller.signal },
