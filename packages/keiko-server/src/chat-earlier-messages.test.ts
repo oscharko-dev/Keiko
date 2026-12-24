@@ -225,7 +225,8 @@ describe("reading a long conversation back to its first message", () => {
       earlierRemaining: true,
       reachedBackRows: 2,
     });
-    const first = await page(chatId, { limit: "2", before: rows[2]?.id ?? "" });
+    expect(read.earlierCursor).toBe(rows[2]?.id);
+    const first = await page(chatId, { limit: "2", before: read.earlierCursor ?? "" });
     expect(first.earlierCursor).toBeUndefined();
   });
 });

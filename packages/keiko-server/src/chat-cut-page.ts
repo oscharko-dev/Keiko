@@ -70,7 +70,7 @@ function recordsOf(row: ChatMessage): readonly ChatCutAnswer[] {
 /**
  * `page`, led by the rows back to every question that its answers need. Each row is read once, on
  * the way back from the page. Beyond the rows taken in, a page costs one read of the chat's earlier
- * recorded questions.
+ * recorded questions and at most one batch of rows.
  */
 export function withCutQuestions(
   store: PageStore,
