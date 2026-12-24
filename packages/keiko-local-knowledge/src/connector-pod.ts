@@ -66,6 +66,7 @@ import { documentIdFor } from "./discovery/index.js";
 import { deleteDocumentRow } from "./discovery/persist.js";
 import { diffFingerprintSets } from "./fingerprint-diff.js";
 import { KnowledgeStoreError } from "./errors.js";
+import { drainIndexingRun, type DrainedIndexing } from "./indexing/drain-indexing.js";
 import { inPodRefreshTurn } from "./indexing/pod-refresh-turn.js";
 import type { SearchModelReader } from "./indexing/active-runs.js";
 import {
@@ -270,42 +271,13 @@ function ensureConnectorSourceAttached(
   );
 }
 
-interface DrainedConnectorIndexing {
-  readonly result: IndexingResult | undefined;
-  // Relative paths of documents that hit a `document-failed` event this run — withheld from the
-  // fingerprint baseline so the next sync retries them (mirrors manual-pod-refresh).
-  readonly failedRelativePaths: ReadonlySet<string>;
-}
-
-async function drainConnectorIndexing(
-  events: AsyncIterable<IndexingEvent>,
-  onEvent?: (event: IndexingEvent) => void,
-): Promise<DrainedConnectorIndexing> {
-  let result: IndexingResult | undefined;
-  const failedRelativePaths = new Set<string>();
-  for await (const event of events) {
-    onEvent?.(event);
-    if (event.kind === "document-failed" && event.relativePath !== undefined) {
-      failedRelativePaths.add(event.relativePath);
-    }
-    if (
-      event.kind === "job-completed" ||
-      event.kind === "job-failed" ||
-      event.kind === "job-cancelled"
-    ) {
-      result = event.result;
-    }
-  }
-  return { result, failedRelativePaths };
-}
-
 function runConnectorIndexing(
   deps: ConnectorPodIndexingDeps,
   rootPath: string,
   items: readonly ConnectorSyncContentItem[],
   retainUndiscoveredDocuments: boolean,
   readsNoSource: boolean,
-): Promise<DrainedConnectorIndexing> {
+): Promise<DrainedIndexing> {
   const workspaceFs = createManualPageWorkspaceFs(rootPath, itemsToPages(items));
   const events = runIndexingJob({
     capsuleId: deps.capsuleId,
@@ -322,7 +294,7 @@ function runConnectorIndexing(
     ...(retainUndiscoveredDocuments ? { retainUndiscoveredDocuments: true } : {}),
     ...givenRunPorts(deps),
   });
-  return drainConnectorIndexing(events, deps.onIndexEvent);
+  return drainIndexingRun(events, deps.onIndexEvent);
 }
 
 // Citations surface `documents.safe_display_name`; discovery derives it from the mount-path

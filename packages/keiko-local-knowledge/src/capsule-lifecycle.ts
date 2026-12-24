@@ -519,27 +519,37 @@ export function updateCapsuleEmbeddingModelIdentity(
 }
 
 const SELECT_OLDEST_OTHER_SPACE_SQL = [
-  "SELECT embedding_space_fingerprint AS fingerprint FROM vectors",
-  "WHERE capsule_id = :c AND embedding_space_fingerprint <> :pin",
+  "SELECT embedding_space_fingerprint AS fingerprint, embedding_model_revision AS revision",
+  "FROM vectors WHERE capsule_id = :c AND embedding_space_fingerprint IS NOT NULL",
+  "  AND (embedding_space_fingerprint <> :pin OR embedding_model_revision IS NOT :revision)",
   "ORDER BY created_at LIMIT 1",
 ].join(" ");
 
-// A pod's embedding-space fingerprint moves only when every vector carries the new one. While any
-// vector is still of an earlier space the pod stays pinned to it, so a failed, cancelled or partial
-// refresh never passes for a renewed pod. Returns the pod when the pin was taken back.
+interface EmbeddingSpaceRow {
+  readonly fingerprint: string;
+  readonly revision: string | null;
+}
+
+// A pod's embedding space (fingerprint and model revision) moves only when every vector carries the
+// new one. While any vector is still of an earlier space the pod stays pinned to it, so a failed,
+// cancelled or partial refresh never passes for a renewed pod. Returns the pod when the pin was
+// taken back.
 export function holdEmbeddingSpacePin(
   store: KnowledgeStore,
   id: KnowledgeCapsuleId,
 ): KnowledgeCapsule | undefined {
   const identity = getCapsule(store, id)?.embeddingModelIdentity;
   if (identity?.embeddingSpaceFingerprint === undefined) return undefined;
-  const earlier = store._internal.db
-    .prepare(SELECT_OLDEST_OTHER_SPACE_SQL)
-    .get({ c: String(id), pin: identity.embeddingSpaceFingerprint }) as
-    { readonly fingerprint: string } | undefined;
+  const earlier = store._internal.db.prepare(SELECT_OLDEST_OTHER_SPACE_SQL).get({
+    c: String(id),
+    pin: identity.embeddingSpaceFingerprint,
+    revision: identity.modelRevision ?? null,
+  }) as EmbeddingSpaceRow | undefined;
   if (earlier === undefined) return undefined;
+  const { modelRevision: _newer, ...unchanged } = identity;
   return updateCapsuleEmbeddingModelIdentity(store, id, {
-    ...identity,
+    ...unchanged,
+    ...(earlier.revision === null ? {} : { modelRevision: earlier.revision }),
     embeddingSpaceFingerprint: earlier.fingerprint,
   });
 }

@@ -1859,6 +1859,31 @@ describe("runIndexingJob — embedding capability preflight", () => {
     },
   );
 
+  it("keeps the pod's model revision while an earlier vector remains", async () => {
+    const revision = (modelRevision: string): IndexingOptions["embeddingAdapter"] =>
+      scriptedAdapter({
+        responder: (req) => ({
+          ok: true,
+          value: {
+            vector: deterministicVector(req.input, DEFAULT_EMBEDDING.vectorDimensions),
+            modelId: DEFAULT_EMBEDDING.modelId,
+            modelRevision,
+          },
+        }),
+      });
+    fixture.cleanup();
+    fixture = buildFixture(
+      { "alpha.txt": "Lorem ipsum dolor sit amet. ".repeat(8) },
+      provisionalDefaultEmbedding(),
+    );
+    const pin = (): EmbeddingModelIdentity | undefined =>
+      getCapsule(fixture.store, fixture.capsuleId)?.embeddingModelIdentity;
+    await drain(runIndexingJob(buildOptions(fixture, { embeddingAdapter: revision("first") })));
+    const before = pin();
+    await drain(runIndexingJob(buildOptions(fixture, { embeddingAdapter: revision("second") })));
+    expect(pin()).toStrictEqual(before);
+  });
+
   it("reuses a recent preflight until the injected clock expires its cache entry", async () => {
     let requestCount = 0;
     let now = 1_000;
