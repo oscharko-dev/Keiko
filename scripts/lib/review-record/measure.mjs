@@ -43,6 +43,12 @@ function escapedBefore(file) {
   return Array.isArray(escaped) ? escaped : [];
 }
 
+/** The versions the rounds were planned with; `null` for a round that names none. */
+function versionsRead(records) {
+  const rounds = records.flatMap(({ record }) => record.rounds);
+  return [...new Set(rounds.map((round) => round.definition?.version ?? null))];
+}
+
 /** Where the runs are kept: beside the records of all branches, unless the environment says else. */
 function runFolder(git, env) {
   if (env.KEIKO_REVIEW_RUNS) return env.KEIKO_REVIEW_RUNS;
@@ -54,12 +60,23 @@ function runFolder(git, env) {
  * Writes the run for this head. `escaped` is for what reviewers outside found later (CodeRabbit, CI,
  * a test day, a customer); a new run for the same head keeps it.
  */
-export function writeRun({ cwd, git, env, base, pushed, records, problems }) {
+export function writeRun(run) {
+  try {
+    store(run);
+    return undefined;
+  } catch (error) {
+    // The run is a measurement: that it cannot be kept changes no verdict, and nothing is lost.
+    return `The run of this check was not written, and no file was changed: ${String(error.message)}`;
+  }
+}
+
+function store({ cwd, git, env, base, pushed, records, problems }) {
   const folder = runFolder(git, env);
   const head = git.text("rev-parse", "HEAD");
   const file = join(folder, `${head.slice(0, 12)}.json`);
   const run = {
     definition: definitionOf(cwd),
+    readWith: versionsRead(records),
     head,
     base,
     at: new Date().toISOString(),

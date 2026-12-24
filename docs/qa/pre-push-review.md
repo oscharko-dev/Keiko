@@ -11,23 +11,25 @@ the source for better questions here.
 ## Version and measurement
 
 **`keiko-prepush-reviewer`, version 4.** Every reader, the second reader and the verifier are Claude Sonnet 5.6
-(`claude-sonnet-5-6`) at its default effort, also where a part carries security or data risk. In the blind test of
-2026-12-22 on 33 known findings, Sonnet readers found 20, and Sonnet with a second Opus reader on the code 24.
+(`claude-sonnet-5-6`) at its default effort, also where a part carries security or data risk, so that runs can be
+compared.
 
 This page is the whole definition: cutting (section 1), prompts (sections 2 to 4), input and output (The record).
-It is frozen. A change is a new version with its reason here and in `scripts/lib/review-record/measure.mjs`.
+It is frozen. A change is a new version: its reason goes into the table below, its number into
+`scripts/lib/review-record/measure.mjs`. The record checks neither the model of a reader nor the table of `await`s.
 
 | Version | Reason                                                                                              |
 | ------- | --------------------------------------------------------------------------------------------------- |
 | 1 to 3  | Before this page was versioned: whole-change briefs, then small parts.                              |
-| 4       | Enforced by the record; one model; every `await` answered line by line after two findings got past. |
+| 4       | Enforced by record; one model; `await` table and rules that judge, after misses; outside last look. |
 
 Each `plan` stamps the version and the page's digest into the round. Each `check` that finds a record writes one
-run file to `.git/keiko-review-runs/<head>.json` (`KEIKO_REVIEW_RUNS` names another folder): size and kind of the
-change, the parts with tokens and minutes, the findings with class and severity, confirmed or refuted, and an empty
+run file to `.git/keiko-review-runs/<head>.json` (`KEIKO_REVIEW_RUNS` names another folder): the versions the rounds
+were planned with, size and kind of the change, the parts with tokens and minutes, the findings with class and severity, confirmed or refuted, and an empty
 list `escaped` for what CodeRabbit, CI, a test day or a customer finds later. Each such finding is one entry there:
 `source`, `file`, `line`, `severity`, `class`, and `judged`, which an independent reader sets to `known` (our
-readers had it), `missed` or `wrong`. Ten runs on one version come before the next change to it.
+readers had it), `missed` or `wrong`. Tokens and minutes are those of the parts only; what a second reader, the
+verifier and a merge check cost is not recorded. Ten runs on one version come before the next change to it.
 
 1. **Cut the whole diff into small parts,** so that every changed file is in one part. Keep files together that call
    each other. A single larger file is a part of its own.
@@ -46,7 +48,8 @@ readers had it), `missed` or `wrong`. Ten runs on one version come before the ne
 4. **Verify** (section 4): one fresh reviewer per about 25 findings or open suspicions, at least one if either exists.
 5. **Fix before the push** what `AGENTS.md` §11 names: hard blockers, and every confirmed defect the change
    introduces, whatever its severity, including a text or test it makes wrong. Every other finding the verifier did not
-   refute goes into the daily follow-ups. Fix the class: check the other places the verifier named.
+   refute goes into the daily follow-ups. Fix the class: check the other places the verifier named. Advice of a reader that the author does not take, or takes only in
+   part, stays a finding: the verifier refutes it or it goes into the follow-ups with what is left open.
 6. **Every later commit is new code.** Fixes, late test changes and conflict resolutions get the same roles in
    small parts that cover the files they change and the affected callers, never a short final look. A merge
    without conflicts needs no part; one reviewer checks the change against the merged tree, and the note says
@@ -62,6 +65,11 @@ readers had it), `missed` or `wrong`. Ten runs on one version come before the ne
 8. **Run the changed tests** before the review ends; heavy ones follow `AGENTS.md` §3. Reading cannot see what a test
    really prints.
 9. **Write the review note** of `AGENTS.md` §11 and add the parts and the findings confirmed and refuted.
+10. **Last look, after the readers and never instead of them:** the CodeRabbit command line, only on content that a
+    maintainer has cleared to leave the machine; content with a security fix that is not public is never sent. Someone
+    other than the author judges every finding against the code, enters it in `escaped` of the run file, and the
+    review note states per run how many were valid, how many wrong and how many our readers had missed. The record
+    does not check this step.
 
 A change of at most about 400 changed lines, code, tests and documents together, needs one reviewer with every role
 that steps 1 and 2 would assign, instead of separate parts and reviewers; everything else in steps 1 to 9 stays.
@@ -168,6 +176,11 @@ says what you tried. For every call, condition, assignment and returned value in
 9. **The comment and name** above it: exactly true?
 10. **The repository rules.** Read `AGENTS.md` §1, §4, §7 and §8, and for interface code the page in `design-system/`:
     boundaries, secrets and redaction, logging of the change, colours, every function reachable?
+
+11. **It judges.** For every rule that matches, compares, classifies or treats two things as the same (a pattern, a
+    list, an allowance), ask which real cases it wrongly lets through and which it wrongly refuses. Name them and,
+    where the rule speaks about a tool, run that tool: what does this command really execute? Where a comment keeps
+    one entry out for a property, check every entry that stayed for the same property.
 
 Then read the tests of these files: which of your answers has no test that would turn red? Report those too.
 

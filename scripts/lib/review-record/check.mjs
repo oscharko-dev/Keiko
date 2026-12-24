@@ -114,7 +114,7 @@ export function unreadPaths(git, records, pushed) {
 }
 
 /** Every problem that keeps the record from covering `base`..HEAD; empty when nothing does. */
-export function reviewProblems({ cwd, base, env = process.env }) {
+export function reviewProblems({ cwd, base, env = process.env, warn = console.log }) {
   const git = gitOf(cwd);
   const pushed = changesBetween(git, base, "HEAD");
   if (pushed.size === 0) return [];
@@ -137,7 +137,8 @@ export function reviewProblems({ cwd, base, env = process.env }) {
     ...unreadPaths(git, records, pushed).map(([p]) => `${p}: what is pushed was not read`),
     ...mergeProblems(folder, records, base),
   );
-  writeRun({ cwd, git, env, base, pushed, records, problems });
+  const unwritten = writeRun({ cwd, git, env, base, pushed, records, problems });
+  if (unwritten !== undefined) warn(unwritten);
   return problems;
 }
 

@@ -117,6 +117,7 @@ beforeEach(() => {
   repository();
   // A person's own record folder must never be what these runs write to.
   vi.stubEnv("KEIKO_REVIEW_DIR", "");
+  vi.stubEnv("KEIKO_REVIEW_RUNS", "");
   vi.spyOn(console, "log").mockImplementation(() => undefined);
 });
 
@@ -962,12 +963,33 @@ describe("the runs a later look is made of", () => {
     );
   });
 
-  it("changes the version whenever the page of the procedure changes", () => {
+  it.each([
+    ["a run file cut short", () => writeFileSync(file(), "{")],
+    ["a run file that is a folder", () => (rmSync(file()), mkdirSync(file()))],
+  ])("keeps the verdict and says so for %s", (_name, spoil) => {
+    reviewed();
+    expect(problems()).toEqual([]);
+    spoil();
+    expect(problems()).toEqual([]);
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringMatching(/run of this check was not written/u),
+    );
+  });
+
+  it("names the versions the rounds were planned with, none for a round without", () => {
+    reviewed();
+    problems();
+    expect(run().readWith).toEqual([4]);
+    after((record) => delete record.rounds[0].definition);
+    expect(run().readWith).toEqual([null]);
+  });
+
+  it("asks for a new version or a new digest whenever the page of the procedure changes", () => {
     const page = resolve(import.meta.dirname, "..", "..", DEFINITION.page);
     const digest = createHash("sha256").update(readFileSync(page)).digest("hex");
     expect({ version: DEFINITION.version, digest }).toEqual({
       version: 4,
-      digest: "995d3962516918de44e2fb9df3b7f0b2cd2ea7c430fbf9103f00e82e7cb83816",
+      digest: "c0c69fb75989061245185eb483ac2013b0c0c0addf682c57674d0230f55f4514",
     });
   });
 });

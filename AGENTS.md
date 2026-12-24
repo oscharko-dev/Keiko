@@ -371,7 +371,9 @@ contribute; this section binds everyone who does, every maintainer included, per
   it does not fall across cycles, fix the process at its root.
 - **Every push gets a review note** on the PR: reviewers by role, scope, blockers and fix commits,
   link to the follow-up entries.
-- No reviewer model or tool is prescribed. The review adds to the gates (§3), CI and CodeRabbit and
+- The review before a push follows its versioned procedure
+  ([`docs/qa/pre-push-review.md`](docs/qa/pre-push-review.md)): it names one model, so that runs can be compared
+  (owner decision), and an outside command line as a last look. The review adds to the gates (§3), CI and CodeRabbit and
   never replaces them.
 - **Every maintainer reviews an open pull request with the one reviewer-auditor brief,**
   [`docs/qa/reviewer-auditor.md`](docs/qa/reviewer-auditor.md). It is a living document: improve it
