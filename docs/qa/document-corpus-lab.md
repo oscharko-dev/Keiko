@@ -30,7 +30,8 @@ debugging; by default they are deleted after the job.
 1. Validates the corpus list (below). An invalid list stops the run with exit code 2.
 2. Checks every cached document against its pinned SHA-256. A changed cached file is
    `checksum-mismatch`. A file the download refused keeps the reason from `download-report.json`
-   (`checksum-mismatch` when the source's bytes changed, `not-available`, `size-mismatch`, …); a
+   (`checksum-mismatch` when the source's bytes changed at the pinned size, `size-exceeded` or
+   `size-mismatch` when its size changed too, `not-available`, …); a
    file that is simply absent is `not-available`. All are findings, and the run continues with the
    others.
 3. Indexes every document in its own job, then all documents in one job, then the same
@@ -110,8 +111,9 @@ its terms are not clear. A declared property that an entry does cover is refused
 in the list as soon as a source is found.
 
 Sources are addresses that do not change: files in public repositories at a full commit SHA,
-year-pinned public-domain government documents and archive items. A changed checksum is a clear
-error for that entry, never a new baseline. An address that is gone is reported as `not-available`.
+year-pinned public-domain government documents and archive items. A changed source is a clear
+error for that entry (`checksum-mismatch`, or `size-exceeded`/`size-mismatch` when the size changed
+too), never a new baseline. An address that is gone is reported as `not-available`.
 
 ### Expected outcomes
 
