@@ -747,6 +747,58 @@ it("warns, and reports no failure, when a file is left out of the send", async (
     text: "entry.txt holds no readable text.",
   });
   expect(result.current.error).toBeUndefined();
+
+  // The next send takes the warning away.
+  vi.mocked(sendDesktopChat).mockResolvedValueOnce({
+    chat,
+    messages: [row("question"), row("answer", "assistant")],
+  });
+  await act(async () => {
+    result.current.setDraft("again");
+  });
+  await act(async () => {
+    await result.current.sendMessage({ forceBuffered: true });
+  });
+  expect(result.current.attachmentWarning).toBeUndefined();
+});
+
+it("warns nobody about a file read that ends after another chat was opened", async () => {
+  const { result } = await prepareDocument();
+  const reader = await vi.importActual<typeof import("./documentContext")>("./documentContext");
+  let finishReading: () => void = () => undefined;
+  const reading = new Promise<void>((resolve) => {
+    finishReading = resolve;
+  });
+  const extract = vi.fn(async () => {
+    await reading;
+    return { entries: [], failures: ["entry.txt holds no readable text."] };
+  });
+  vi.doMock("./documentContext", () => ({ ...reader, extractDocumentContext: extract }));
+
+  let sending: Promise<unknown> = Promise.resolve();
+  act(() => {
+    sending = result.current.sendMessage({ forceBuffered: true });
+  });
+  await waitFor(() => expect(extract).toHaveBeenCalledOnce());
+  // A new chat stops no running send, so only the chat check keeps the warning away from it.
+  const another = { ...chat, id: "another-chat" };
+  vi.mocked(createDesktopChat).mockResolvedValueOnce({
+    chat: another,
+    project,
+    projects: [project],
+    chats: [another, chat],
+    messages: [],
+  });
+  await act(async () => {
+    await result.current.openNewChat();
+  });
+  expect(result.current.activeChat?.id).toBe("another-chat");
+  await act(async () => {
+    finishReading();
+    await sending;
+  });
+
+  expect(result.current.attachmentWarning).toBeUndefined();
 });
 
 it("finishes document extraction even if the UI chunk deadline passes", async () => {

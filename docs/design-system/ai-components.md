@@ -50,17 +50,18 @@ editor-agent evidence harness captures Dark, Light, and High Contrast screenshot
 
 ## Components, states, and accessibility
 
-| Component                | Class                       | States                  | Non-colour encoding                                                    | Reduced motion             |
-| ------------------------ | --------------------------- | ----------------------- | ---------------------------------------------------------------------- | -------------------------- |
-| Response surface         | `.ai-response`              | default / empty / error | text content carries meaning                                           | static                     |
-| Thinking                 | `.ai-thinking`              | running                 | the word "Thinking" + pulsing dots                                     | dots freeze at 0.7 opacity |
-| Streaming cursor         | `.ai-stream-cursor`         | streaming               | caret position/shape at the live edge                                  | caret stops blinking       |
-| Tool-call card           | `.ai-tool`                  | idle / running / done   | uppercase RUNNING / DONE word + ring-vs-filled-dot glyph               | spinner ring freezes       |
-| Source citation          | `.ai-cite` / `.ai-source`   | default                 | numbered superscript marker + source row                               | static                     |
-| Confidence               | `.ai-conf[data-level]`      | high / medium / low     | filled-segment count + uppercase word (e.g. "Low — verify")            | static                     |
-| Stop / regenerate        | `.ai-stop` / `.ai-controls` | default                 | danger outline + square glyph + word                                   | static                     |
-| Permission request       | `.ai-permit`                | default                 | titled card + ✓/✗ scope rows + weighted action pair                    | static                     |
-| Sensitive-action confirm | `.ai-danger`                | default                 | danger card + plain-language consequence + weighted danger/cancel pair | static                     |
+| Component                | Class                     | States                  | Non-colour encoding                                                    | Reduced motion             |
+| ------------------------ | ------------------------- | ----------------------- | ---------------------------------------------------------------------- | -------------------------- |
+| Response surface         | `.ai-response`            | default / empty / error | text content carries meaning                                           | static                     |
+| Thinking                 | `.ai-thinking`            | running                 | the word "Thinking" + pulsing dots                                     | dots freeze at 0.7 opacity |
+| Streaming cursor         | `.ai-stream-cursor`       | streaming               | caret position/shape at the live edge                                  | caret stops blinking       |
+| Tool-call card           | `.ai-tool`                | idle / running / done   | uppercase RUNNING / DONE word + ring-vs-filled-dot glyph               | spinner ring freezes       |
+| Source citation          | `.ai-cite` / `.ai-source` | default                 | numbered superscript marker + source row                               | static                     |
+| Confidence               | `.ai-conf[data-level]`    | high / medium / low     | filled-segment count + uppercase word (e.g. "Low — verify")            | static                     |
+| Stop                     | `.ai-stop`                | default                 | danger outline + square glyph + word                                   | static                     |
+| Regenerate               | `.ai-controls`            | default / running       | the message row's neutral action + word; never the Stop style          | static                     |
+| Permission request       | `.ai-permit`              | default                 | titled card + ✓/✗ scope rows + weighted action pair                    | static                     |
+| Sensitive-action confirm | `.ai-danger`              | default                 | danger card + plain-language consequence + weighted danger/cancel pair | static                     |
 
 Accessibility expectations for any surface using these primitives:
 

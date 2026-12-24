@@ -145,6 +145,20 @@ describe("conversation retention and audit-leak regression (#154)", () => {
     expect(screen.getByRole("alert").textContent).toContain("Gateway returned 502.");
   });
 
+  it("shows a file warning at the composer, never as an alert", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        messages: [makeUserMessage("hello")],
+        attachmentWarning: { kind: "text", text: "scan.pdf holds no readable text." },
+      }),
+    );
+
+    const notice = screen.getByText("scan.pdf holds no readable text.").closest("output");
+    expect(notice).toHaveAttribute("data-tone", "warning");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("renders clarification responses as an actionable structured alert", () => {
     const session = makeSession({
       activeChat: makeChat(),

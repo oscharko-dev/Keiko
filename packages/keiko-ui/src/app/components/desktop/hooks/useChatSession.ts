@@ -367,8 +367,8 @@ const CANONICAL_VOICE_SCOPE_IDENTITY_ERROR =
 const CANONICAL_VOICE_HASHING_ERROR =
   "The spoken transcript could not be added to chat. Restart Voice and try again.";
 // KEIKO-0608: the typed-specific equivalent of CANONICAL_VOICE_INPUT_ERROR, used when
-// desktopChatInputSizeCheck rejects typed content in resolveSendMessageAdmission. Exported (like
-// GROUNDED_ATTACHMENT_NOTICE) so the test can pin the exact string without duplicating it.
+// desktopChatInputSizeCheck rejects typed content in resolveSendMessageAdmission. Exported so the
+// test can pin the exact string without duplicating it.
 export const DESKTOP_CHAT_INPUT_TOO_LARGE_ERROR =
   "The message is outside the supported size limit. Shorten it and try again.";
 
@@ -1214,7 +1214,7 @@ export type ChatSessionApi = UseChatSessionResult;
 // chat context must make the same retrieval decisions. The staged attachments are captured into
 // `canonicalVoiceTarget.attachments` at handoff rather than read live at drain time (see that field),
 // and a grounded chat carries scope instead of attachments for spoken and typed turns alike — with
-// GROUNDED_ATTACHMENT_NOTICE surfaced either way, never a silent drop (#2843).
+// a warning at the composer either way, never a silent drop (#2843).
 // It cannot rely on `setDraft(text)` + `sendMessage()` in the same tick: `sendMessage`
 // reads `draft` from React state captured in its closure, so the just-set draft is invisible until the
 // next render and the send would early-return on an empty draft. Passing the committed text directly
@@ -3859,6 +3859,17 @@ function isRecoverableFailedSend(input: TypedDraftRecovery): boolean {
 }
 
 /** Card actions carry only their typed choice and leave the composer's files staged. */
+// A refusal holds only while a file is staged on a grounded chat; then it goes by itself
+// (design-system/messages.html).
+function currentAttachmentWarning(
+  warning: AttachmentWarning | undefined,
+  stagedCount: number,
+  chat: Chat | undefined,
+): AttachmentWarning | undefined {
+  if (warning?.kind !== "grounded-refused") return warning;
+  return stagedCount > 0 && chat !== undefined && hasGroundingScope(chat) ? warning : undefined;
+}
+
 function attachmentsForSend(
   options: SendMessageOptions | undefined,
   pending: readonly PendingAttachment[],
@@ -4475,6 +4486,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       staged: readonly PendingAttachment[],
       signal: AbortSignal,
       correlationId?: string,
+      chatId: string | undefined = activeChatIdRef.current,
     ): Promise<readonly ConversationDocumentContextWire[] | undefined> => {
       const documents = staged.filter(
         (attachment): attachment is PendingAttachment & PendingDocument =>
@@ -4493,7 +4505,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const extracted = await reader.extractDocumentContext(documents, t, signal);
       const notices = extracted.failures;
       // A cancelled send reads no further file and reports no notice for the one it stopped.
-      if (notices.length > 0 && !signal.aborted) {
+      if (notices.length > 0 && !signal.aborted && activeChatIdRef.current === chatId) {
         setAttachmentWarning({ kind: "text", text: notices.join(" ") });
       }
       return extracted.entries;
@@ -5826,7 +5838,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         !grounded && canonicalTarget !== undefined && exceedsAttachmentLimit(staged.length);
       const sent = deliverableAttachments(chat, canonicalTarget !== undefined, staged);
       const documentContext =
-        sent.length === 0 ? [] : await buildDocumentContext(sent, signal, request.correlationId);
+        sent.length === 0
+          ? []
+          : await buildDocumentContext(sent, signal, request.correlationId, chat.id);
       if (signal.aborted || documentContext === undefined)
         return localAttempt(failedPreparation(signal, request.correlationId));
       const attachments: readonly ConversationAttachmentDescriptorWire[] =
@@ -5836,11 +5850,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // A typed send in this state is rejected before admission (resolveSendMessageAdmission), so
       // only a spoken turn can reach here with files staged. A settled final transcript must never
       // be discarded (ADR-0154 D1), so the turn proceeds and a DISTINCT notice
-      // (GROUNDED_ATTACHMENT_DROPPED_NOTICE, not the typed path's full-reject
-      // GROUNDED_ATTACHMENT_NOTICE — see KEIKO-0793) states that the staged attachments were not
+      // (the "grounded-dropped" warning, not the typed path's full-reject
+      // "grounded-refused" one — see KEIKO-0793) states that the staged attachments were not
       // part of it. Unconditional on purpose: whichever caller arrives here with staged files,
       // the user is told rather than silently ignored.
-      if (grounded && staged.length > 0) setAttachmentWarning({ kind: "grounded-dropped" });
+      if (grounded && staged.length > 0 && isStillActiveChat(chat.id))
+        setAttachmentWarning({ kind: "grounded-dropped" });
       const delivery = sendDelivery(request, memory);
       if (hasGroundedRouteScope(chat)) {
         const terminal = await sendGrounded({ ...delivery, correlationId: request.correlationId });
@@ -6404,7 +6419,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         admission.error ??
         (modelRefreshRefusedAt === undefined ? undefined : browserSessionWaitText());
       if (refusal !== undefined) setReportedError(refusal);
-      setAttachmentWarning(admission.attachmentWarning);
+      if (admission.attachmentWarning !== undefined)
+        setAttachmentWarning(admission.attachmentWarning);
     },
     [selectionUnavailable, refuseHeldSelection],
   );
@@ -7141,6 +7157,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const noEligibleModels = noEligibleSessionModels(state, loading);
   const draftRevision = draftRevisionRef.current;
 
+  const composerWarning = currentAttachmentWarning(
+    attachmentWarning,
+    composerAttachments.length,
+    state.activeChat,
+  );
+
   return useMemo<UseChatSessionResult>(
     () => ({
       projects: state.projects,
@@ -7169,7 +7191,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       regeneratingMessageId,
       error,
       notice,
-      attachmentWarning,
+      attachmentWarning: composerWarning,
       clearError,
       sayBrowserWait,
       clearNotice,
@@ -7234,7 +7256,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       regeneratingMessageId,
       error,
       notice,
-      attachmentWarning,
+      composerWarning,
       clearError,
       sayBrowserWait,
       clearNotice,

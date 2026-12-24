@@ -5440,7 +5440,7 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
     return rendered;
   }
 
-  it("sets GROUNDED_ATTACHMENT_NOTICE and does not call askGrounded when an attachment is present", async () => {
+  it("warns and does not call askGrounded when an attachment is present", async () => {
     const { result } = await setupGroundedSession();
 
     // Stage a document attachment (text/plain → "document" kind, no FileReader needed).
@@ -5466,6 +5466,16 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
     expect(askGrounded).not.toHaveBeenCalled();
     // The optimistic user message must NOT have been appended.
     expect(result.current.messages).toHaveLength(0);
+
+    // Another refused send (an empty Enter) leaves the warning; removing the file takes it away.
+    await act(async () => {
+      await result.current.sendMessage({ text: "" });
+    });
+    expect(result.current.attachmentWarning).toEqual({ kind: "grounded-refused" });
+    act(() => {
+      result.current.removePendingAttachment(result.current.pendingAttachments[0]?.id ?? "");
+    });
+    expect(result.current.attachmentWarning).toBeUndefined();
   });
 
   it("forgets a deleted chat's failed private draft without blocking another chat", async () => {
@@ -5943,7 +5953,7 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
   // for typed AND spoken turns. A typed send is rejected before admission; a settled final transcript
   // must never be discarded (ADR-0154 D1), so the spoken turn proceeds and a DISTINCT notice states
   // that the staged attachments were not part of it (KEIKO-0793: this used to reuse the typed path's
-  // full-reject GROUNDED_ATTACHMENT_NOTICE verbatim, describing two materially different outcomes —
+  // full-reject wording verbatim, describing two materially different outcomes —
   // "nothing was sent" vs. "the turn was sent, attachments dropped" — identically). Before the #2843
   // pin, the spoken turn was silent: the user saw an answer with no indication their attachment had
   // been ignored.
