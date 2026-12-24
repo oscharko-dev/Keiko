@@ -398,7 +398,7 @@ test.describe("Atlassian connectors cross-cutting @smoke", () => {
     const addVerify = page.getByTestId("acx-add-verify");
     await addVerify.getByRole("button", { name: "Verify connection" }).click();
     await expect(page.getByTestId("acx-verify-status")).toHaveAttribute("data-status", "ok");
-    await addVerify.getByRole("button", { name: "Cancel" }).click();
+    await addVerify.getByRole("button", { name: "Close" }).click();
 
     // Scope + sync: the run reaches the succeeded terminal state with a change summary (polling).
     await docsCard.getByRole("button", { name: "Manage" }).click();

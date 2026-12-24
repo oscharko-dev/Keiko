@@ -134,8 +134,22 @@ it.each([
   if (declaration === undefined) throw new TypeError("Missing resource-view declaration");
   expect(describeCatalogSchemaMismatch(declaration.descriptor.inputSchema, args)).toBeDefined();
 });
+// Data Center names no project on its paged component list (10.3.26), so a row without one is a
+// complete row. Without this the whole list was refused on a real Jira.
+it("admits component rows that name no project, as Data Center sends them", () => {
+  const declaration = jiraResourceViewDeclarationForTool("jira.component-page");
+  if (declaration === undefined) throw new TypeError("Missing resource-view declaration");
+  expect(
+    describeCatalogSchemaMismatch(declaration.descriptor.resultSchema, {
+      outcome: "succeeded",
+      items: [{ id: "10000", name: "Synthetic component", description: "Synthetic seed" }],
+      startAt: 0,
+      total: 1,
+    }),
+  ).toBeUndefined();
+});
 it.each([
-  ["jira.component-page", { items: [{ id: "1", name: "Missing project" }], startAt: 0 }],
+  ["jira.component-page", { items: [{ id: "1", project: "SYN" }], startAt: 0 }],
   [
     "jira.global-version-page",
     { items: [{ versionId: "1", name: "Release", projectId: 10000 }], startAt: 0 },

@@ -11,6 +11,8 @@ import {
   type JiraTemplateRuleId,
   JIRA_ATTACHMENTS_UNAVAILABLE_MESSAGE,
   JIRA_EXISTING_LINKS_MISSING_MESSAGE,
+  JIRA_REJECTED_GUIDANCE,
+  JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE,
   JIRA_EXISTING_LINKS_UNCONFIRMED_MESSAGE,
   JIRA_ATTACHMENT_OPERATIONS,
   isJiraReleaseScopeRefusal,
@@ -54,6 +56,7 @@ import {
   jiraToolOnlyReads,
 } from "./jira-tool-presentation";
 import { connectedFolderToolOutcomeView } from "./connected-folder-tool-presentation";
+import { jiraDraftData, jiraDraftNotCreated } from "./jira-draft-shortfall";
 import { connectedGitToolOutcomeView } from "./connected-git-tool-presentation";
 import { JIRA_DIRECTORY_TOOLS, jiraDirectoryDetails } from "./jira-directory-presentation";
 import { JIRA_ACCESS_TOOLS, jiraAccessDetails } from "./jira-access-presentation";
@@ -995,11 +998,6 @@ function validationFieldOf(data: UnknownRecord): { readonly validationField: str
   const name = keikoRefused(data) ? text(data.fieldName) : undefined;
   return name === undefined ? undefined : { validationField: name };
 }
-/** A result that reports draft rows by state, or lists its keys as ranges, is a draft write. */
-function reportsDraftRows(data: UnknownRecord): boolean {
-  const rows: readonly unknown[] = Array.isArray(data.items) ? data.items : [];
-  return data.compact === true || rows.some((row) => typeof record(row)?.state === "string");
-}
 /** Decided by the result's shape, not by a tool name: it names created or found issues. */
 function writesIssueKeys(data: UnknownRecord): boolean {
   const rows: readonly unknown[] = Array.isArray(data.items) ? data.items : [];
@@ -1007,28 +1005,6 @@ function writesIssueKeys(data: UnknownRecord): boolean {
     data.compact === true ||
     rows.some((row) => ["created", "existing"].includes(String(record(row)?.state)))
   );
-}
-const NOT_CREATED_COUNTS = [
-  "failedCount",
-  "skippedCount",
-  "pendingCount",
-  "excludedCount",
-] as const;
-const NOT_CREATED_STATES: ReadonlySet<unknown> = new Set([
-  "failed",
-  "skipped",
-  "pending",
-  "excluded",
-]);
-/** What a partial draft left uncreated: its own counts, else its rows; none for another tool. */
-function notCreatedOf(data: UnknownRecord): number | undefined {
-  if (!reportsDraftRows(data)) return undefined;
-  const counts = NOT_CREATED_COUNTS.map((name) => count(data[name]));
-  const rows: readonly unknown[] = Array.isArray(data.items) ? data.items : [];
-  const total = counts.some((value) => value !== undefined)
-    ? counts.reduce<number>((sum, value) => sum + (value ?? 0), 0)
-    : rows.filter((row) => NOT_CREATED_STATES.has(record(row)?.state)).length;
-  return total > 0 ? total : undefined;
 }
 function draftRefusalOf(data: UnknownRecord | undefined): WidgetMessageKey | undefined {
   // The submit path names a refusal in `draftRefusal`; the stage tool carries the same closed word in
@@ -1174,6 +1150,34 @@ function releaseScopeRefusal(exchange: ChatToolExchange, data: UnknownRecord | u
   const operation = attachmentOperationOf(exchange.call.name);
   return operation !== undefined && isJiraReleaseScopeRefusal(operation, data?.messages);
 }
+/** The producer writes these only when every explained refusal is Jira's own. */
+const JIRA_REFUSAL_GUIDANCES: ReadonlySet<unknown> = new Set([
+  JIRA_REJECTED_GUIDANCE,
+  JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE,
+]);
+/**
+ * Jira itself said why, named no field, and the card shows its words. It answers a missing right
+ * with 400 too, so only those words tell the person what to do. A draft carries them on its rows.
+ * A refusal Keiko made carries other guidance: nothing reached Jira then.
+ */
+function refusedInJirasWords(exchange: ChatToolExchange, data: UnknownRecord): boolean {
+  if (!JIRA_REFUSAL_GUIDANCES.has(data.guidance) || privateAccount(exchange.call.name))
+    return false;
+  const rows: readonly unknown[] = Array.isArray(data.items) ? data.items : [];
+  const problems = [data, ...rows.map(record)].flatMap((row) => problemsOf(row));
+  return problems.length > 0 && problems.every((problem) => problem.field === undefined);
+}
+function reasonMessage(
+  exchange: ChatToolExchange,
+  data: UnknownRecord | undefined,
+  reason: string | undefined,
+): WidgetMessageKey | undefined {
+  if (reason === "field-validation" && refusedInJirasWords(exchange, data ?? {}))
+    return "chat.jira.outcome.failure.refused";
+  return reason !== undefined && Object.hasOwn(FAILURE_MESSAGES, reason)
+    ? FAILURE_MESSAGES[reason]
+    : undefined;
+}
 function failureMessage(
   exchange: ChatToolExchange,
   data: UnknownRecord | undefined,
@@ -1182,9 +1186,8 @@ function failureMessage(
   const localRead = jiraLocalReadFailureNotice(exchange);
   if (localRead !== undefined) return localRead;
   if (releaseScopeRefusal(exchange, data)) return "chat.jira.outcome.failure.releaseScope";
-  const reason = failureReason(data, exchange);
-  if (reason !== undefined && Object.hasOwn(FAILURE_MESSAGES, reason))
-    return FAILURE_MESSAGES[reason];
+  const known = reasonMessage(exchange, data, failureReason(data, exchange));
+  if (known !== undefined) return known;
   if (
     data?.outcome === "failed" ||
     (exchange.result !== undefined && exchange.result.status !== "completed")
@@ -1668,7 +1671,7 @@ function draftViews(
   data: UnknownRecord,
 ): Pick<JiraToolOutcomeView, "draftProblem" | "draftRefusal" | "notCreatedCount" | "failure"> {
   const draftProblem = draftProblemOf(data);
-  const notCreatedCount = notCreatedOf(data);
+  const notCreatedCount = jiraDraftNotCreated(jiraDraftData(data, record(exchange.draftProgress)));
   const draftRefusal = draftProblem === undefined ? draftRefusalOf(data) : undefined;
   return {
     ...(draftProblem === undefined ? {} : { draftProblem }),

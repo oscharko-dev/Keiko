@@ -24,6 +24,7 @@ export type ChatProcessingState =
   | "failed"
   | "cancelled"
   | "attention"
+  | "partial"
   | "blocked"
   | "not-published";
 
@@ -49,6 +50,7 @@ export const CHAT_PROCESSING_STATE_LABELS: Readonly<Record<ChatProcessingState, 
     input: "chat.processing.input",
     failed: "chat.processing.failed",
     cancelled: "chat.processing.cancelled",
+    partial: "chat.processing.partial",
     attention: "chat.processing.attention",
     blocked: "chat.processing.blocked",
     "not-published": "githubReview.notPublished",
@@ -74,6 +76,7 @@ function approvalState(
 const MUTATION_STATES: Partial<Readonly<Record<WidgetMessageKey, ChatProcessingState>>> = {
   "chat.jira.write.succeeded": "done",
   "chat.mcp.write.succeeded": "done",
+  "chat.jira.write.partial": "partial",
   "chat.jira.write.unconfirmed": "attention",
   "chat.mcp.write.unconfirmed": "attention",
   "chat.jira.write.unknown": "attention",

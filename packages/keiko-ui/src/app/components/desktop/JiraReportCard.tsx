@@ -15,7 +15,7 @@ import { saveTextDownload } from "@/lib/browser-download";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 import { exportJiraReport } from "@/lib/jira-report-api";
-import type { JiraReportView } from "./jira-report-view";
+import type { JiraReportEffort, JiraReportView } from "./jira-report-view";
 import styles from "./JiraChatTools.module.css";
 
 const REASON_KEYS: Readonly<Record<JiraReportIncompleteReason, WidgetMessageKey>> = {
@@ -221,6 +221,66 @@ function Figures({
   );
 }
 
+const EFFORT_AMOUNT_KEYS: Readonly<Record<JiraReportEffort["unit"], WidgetMessageKey | null>> = {
+  "person-days": "chat.jira.report.effort.personDays",
+  hours: "chat.jira.report.effort.hours",
+  field: null,
+};
+
+/** The open work in the tool's own numbers (design-system/ai-components.html, result figures). */
+function Effort({ effort }: { readonly effort: JiraReportEffort }): ReactNode {
+  const t = useTranslate();
+  const locale = useLocale();
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+  const key = EFFORT_AMOUNT_KEYS[effort.unit];
+  const amount = (value: number): string =>
+    key === null ? number.format(value) : t(key, { value: number.format(value) });
+  const figures: readonly (readonly [WidgetMessageKey, string | undefined])[] = [
+    ["chat.jira.report.effort.open", amount(effort.open)],
+    [
+      "chat.jira.report.effort.remaining",
+      effort.remaining === undefined ? undefined : amount(effort.remaining),
+    ],
+    ["chat.jira.report.effort.unestimated", number.format(effort.unestimated)],
+    [
+      "chat.jira.report.effort.perSprint",
+      effort.perSprint === undefined ? undefined : amount(effort.perSprint),
+    ],
+  ];
+  return (
+    <>
+      <dl className={styles.cmpFigures}>
+        {figures.map(([label, value]) =>
+          value === undefined ? null : (
+            <div key={label}>
+              <dt>{t(label)}</dt>
+              <dd>{value}</dd>
+            </div>
+          ),
+        )}
+      </dl>
+      <EffortUnit effort={effort} number={number} />
+    </>
+  );
+}
+
+/** Where the unit comes from; hours are never passed off as person days. */
+function EffortUnit({
+  effort,
+  number,
+}: {
+  readonly effort: JiraReportEffort;
+  readonly number: Intl.NumberFormat;
+}): ReactNode {
+  const t = useTranslate();
+  if (effort.unit === "field") return null;
+  if (effort.unit === "hours") return <p>{t("chat.jira.report.effort.hoursOnly")}</p>;
+  if (effort.hoursPerDay === undefined) return null;
+  return (
+    <p>{t("chat.jira.report.effort.dayLength", { hours: number.format(effort.hoursPerDay) })}</p>
+  );
+}
+
 function ExportActions({
   reportId,
   chatId,
@@ -229,13 +289,14 @@ function ExportActions({
   readonly chatId: string;
 }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const run = async (format: JiraReportExportFormat): Promise<void> => {
     setBusy(true);
     setFailed(false);
     try {
-      saveTextDownload(await exportJiraReport(reportId, chatId, format));
+      saveTextDownload(await exportJiraReport(reportId, chatId, format, undefined, locale));
     } catch (cause) {
       reportClientDiagnostic(`[keiko] jira report export failed: ${clientErrorSummary(cause)}`, {
         correlationId: correlationIdOf(cause),
@@ -282,6 +343,7 @@ export function JiraReportCard({
       <ReportStatus view={view} />
       {localFailure === undefined || view.status !== "incomplete" ? null : <p>{t(localFailure)}</p>}
       {view.figures === undefined ? null : <Figures figures={view.figures} />}
+      {view.effort === undefined ? null : <Effort effort={view.effort} />}
       {view.estimate === undefined ? null : <EstimateField estimate={view.estimate} />}
       {view.figures === undefined ? null : <p>{t("chat.jira.report.figures")}</p>}
       {view.status === "reading" || chatId === undefined ? null : (

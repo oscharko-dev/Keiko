@@ -432,6 +432,37 @@ describe("observed Chat processing steps", () => {
     expect(screen.getAllByRole("listitem")[1]).toHaveAttribute("data-state", "failed");
   });
 
+  // A half-created draft is a known result, not an unconfirmed one.
+  it("says that a partly created draft was only partly done", () => {
+    const exchange: ChatToolExchange = {
+      ...completed(call("jira_draft")),
+      mutationOutcome: "succeeded",
+    };
+    const data = {
+      outcome: "partial",
+      items: [
+        { ref: "a", state: "created", issueKey: "SYN-1" },
+        { ref: "b", state: "failed" },
+      ],
+    };
+    render(
+      <ChatProcessingPipeline
+        steps={chatProcessingSteps(
+          transcript({
+            ...exchange,
+            result: { ...exchange.result!, data } as NonNullable<ChatToolExchange["result"]>,
+          }),
+          "completed",
+          false,
+        )}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Completed with issues");
+    const step = screen.getAllByRole("listitem")[1];
+    expect(step).toHaveTextContent("Partly done");
+    expect(step).toHaveAttribute("data-state", "partial");
+  });
+
   it("keeps a rejected action visible when the final response completed", () => {
     const exchange = {
       ...call("jira_create"),

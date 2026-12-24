@@ -1,7 +1,8 @@
 import { Buffer } from "node:buffer";
 import { TOOL_CATALOG_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { jiraReportDataText } from "./jira-report-data-text.js";
-import type { JiraReport, JiraReportContainer } from "./jira-report-types.js";
+import type { JiraReport, JiraReportAssignee, JiraReportContainer } from "./jira-report-types.js";
+import type { JiraReportSprintFigures, JiraReportSprintSeries } from "./jira-report-sprints.js";
 import type { JiraReportEstimateUnavailableReason } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 
 const ESTIMATE_REASONS: Readonly<Record<JiraReportEstimateUnavailableReason, string>> = {
@@ -55,7 +56,9 @@ export function jiraReportEstimateSummary(
 }
 /** A total in the unit of its field: hours beside seconds, the field's own unit otherwise. */
 function inUnit(total: number, unit: string): string {
-  return unit === "seconds" ? `${String(hours(total))} hours` : `${String(total)} (field units)`;
+  return unit === "seconds"
+    ? `${String(jiraReportHours(total))} hours`
+    : `${String(total)} (field units)`;
 }
 /**
  * What the estimate figures leave unsaid without these sentences: a configured field no issue of
@@ -118,39 +121,160 @@ function cut(lines: readonly string[], byteBudget: number): readonly string[] {
   }
   return lines.slice(0, shown);
 }
-function more(total: number, shown: number, section: string): readonly string[] {
-  return total > shown
-    ? [`(${String(total - shown)} more not shown; page section ${section})`]
-    : [];
+function more(total: number, shown: number, rest: string): readonly string[] {
+  return total > shown ? [`(${String(total - shown)} more not shown; ${rest})`] : [];
 }
 /** Two decimals at most, without trailing zeros: 3600 s is 1 h, 5400 s is 1.5 h. */
-function hours(seconds: number): number {
+export function jiraReportHours(seconds: number): number {
   return Math.round((seconds / SECONDS_PER_HOUR) * 100) / 100;
 }
-function containerLines(containers: readonly JiraReportContainer[]): readonly string[] {
-  return containers.map((item) =>
-    line([item.key, item.typeName, item.members.total, item.members.done]),
+export function jiraReportPersonDays(seconds: number, hoursPerDay: number): number {
+  return Math.round((seconds / SECONDS_PER_HOUR / hoursPerDay) * 100) / 100;
+}
+/** The open work in person days, or why it is stated in hours only. */
+export function jiraReportDayLines(report: JiraReport): readonly string[] {
+  const { estimate, time } = report.progress.project;
+  const original = report.scope.estimateUnit === "seconds" ? estimate : null;
+  if (original === null && time === null) return [];
+  const perDay = report.scope.workingHoursPerDay;
+  if (perDay === undefined)
+    return [
+      report.scope.workingHoursUnread === true
+        ? "Jira's working hours per day could not be read, so these figures are in hours, not person days."
+        : "Jira did not state its working hours per day, so these figures are in hours, not person days.",
+    ];
+  const days = (seconds: number): number => jiraReportPersonDays(seconds, perDay);
+  return [
+    `Person days (1 person day = ${String(perDay)} hours, from Jira's time tracking settings):`,
+    ...(original === null
+      ? []
+      : [
+          `original estimate (total;done;open): ${line([days(original.total), days(original.done), days(original.remaining)])}`,
+        ]),
+    ...(time === null
+      ? []
+      : [
+          `remaining estimate of open issues: ${time.remaining === undefined ? NOT_STATED : String(days(time.remaining))}`,
+        ]),
+  ];
+}
+const NOT_STATED = "not stated in Jira";
+export function jiraReportTimeLines(report: JiraReport): readonly string[] {
+  const { time } = report.progress.project;
+  if (time === null) return [];
+  return [
+    `Remaining estimate of open issues, hours: ${time.remaining === undefined ? NOT_STATED : String(jiraReportHours(time.remaining))}; open issues without a remaining estimate: ${String(time.withoutRemaining)}; time logged on all issues, hours: ${String(jiraReportHours(time.spent))}`,
+  ];
+}
+function estimateHead(report: JiraReport): string {
+  if (report.progress.project.estimate === null) return "";
+  if (report.scope.estimateUnit !== "seconds") return ";estimate in the estimate field's unit";
+  return report.scope.workingHoursPerDay === undefined
+    ? ";estimate hours"
+    : ";estimate hours;estimate person days";
+}
+function assigneeHead(report: JiraReport): string {
+  const remaining =
+    report.progress.project.time === null
+      ? ""
+      : ";remaining hours;open issues without a remaining estimate";
+  const unestimated =
+    report.progress.project.estimate === null ? "" : ";open issues without an estimate";
+  return `Open work per assignee (assignee;open issues${estimateHead(report)}${remaining}${unestimated}):`;
+}
+/** A name from Jira is data a user chose: neutralised before a model reads it. */
+export function jiraReportPersonName(name: string): string {
+  return name === "" ? "" : jiraReportDataText(name) || "(name not shown)";
+}
+function estimateCells(report: JiraReport, item: JiraReportAssignee): readonly (string | number)[] {
+  if (report.progress.project.estimate === null) return [];
+  const perDay = report.scope.workingHoursPerDay;
+  if (report.scope.estimateUnit !== "seconds") return [item.estimate];
+  const hours = jiraReportHours(item.estimate);
+  return perDay === undefined ? [hours] : [hours, jiraReportPersonDays(item.estimate, perDay)];
+}
+function remainingCells(
+  report: JiraReport,
+  item: JiraReportAssignee,
+): readonly (string | number)[] {
+  if (report.progress.project.time === null) return [];
+  const remaining = item.remaining === undefined ? "not stated" : jiraReportHours(item.remaining);
+  return [remaining, item.withoutRemaining];
+}
+function assigneeLines(report: JiraReport): readonly string[] {
+  return report.progress.byAssignee.map((item) =>
+    line([
+      jiraReportPersonName(item.name) || "(unassigned)",
+      item.open,
+      ...estimateCells(report, item),
+      ...remainingCells(report, item),
+      ...(report.progress.project.estimate === null ? [] : [item.unestimated]),
+    ]),
   );
+}
+/** The unit a container's estimate is stated in, and how a total is turned into it. */
+export function jiraReportUnit(report: JiraReport): {
+  name: string;
+  of: (total: number) => number;
+} {
+  if (report.scope.estimateUnit !== "seconds")
+    return { name: "in the estimate field's unit", of: (total) => total };
+  const perDay = report.scope.workingHoursPerDay;
+  return perDay === undefined
+    ? { name: "in hours", of: jiraReportHours }
+    : { name: "in person days", of: (total) => jiraReportPersonDays(total, perDay) };
+}
+/** The columns of a container list: its issues, then what they are estimated at, if anything is. */
+function containerColumns(report: JiraReport): string {
+  const counts = "key;type;issues in it;of which done";
+  return report.progress.project.estimate === null
+    ? counts
+    : `${counts};estimate;open estimate;issues without an estimate; estimates ${jiraReportUnit(report).name}`;
+}
+function containerLines(
+  report: JiraReport,
+  containers: readonly JiraReportContainer[],
+): readonly string[] {
+  const unit = jiraReportUnit(report);
+  return containers.map((item) => {
+    const { estimate } = item.members;
+    return line([
+      item.key,
+      jiraReportDataText(item.typeName),
+      item.members.total,
+      item.members.done,
+      ...(estimate === null
+        ? []
+        : [unit.of(estimate.total), unit.of(estimate.remaining), estimate.unestimated]),
+    ]);
+  });
 }
 function estimateLines(report: JiraReport): readonly string[] {
   const { estimate } = report.progress.project;
-  if (estimate === null) return [jiraReportEstimateSummary(report)];
+  if (estimate === null)
+    return [
+      jiraReportEstimateSummary(report),
+      ...jiraReportTimeLines(report),
+      ...jiraReportDayLines(report),
+    ];
   const { total, done, remaining, unestimated } = estimate;
   const unit = report.scope.estimateUnit;
   return [
     `Estimate field: ${fieldLabel(report.scope.estimateFieldName ?? report.scope.estimateFieldId ?? "timeoriginalestimate")}`,
     unit === "seconds"
-      ? "Estimate in seconds of original estimate (total;done;remaining):"
-      : `Estimate in the unit of field ${report.scope.estimateFieldId ?? ""} (total;done;remaining):`,
+      ? "Estimate in seconds of original estimate (total;done;open):"
+      : `Estimate in the unit of field ${report.scope.estimateFieldId ?? ""} (total;done;open):`,
     line([total, done, remaining]),
     ...(unit === "seconds"
       ? [
-          "Estimate in hours (total;done;remaining):",
-          line([hours(total), hours(done), hours(remaining)]),
+          "Estimate in hours (total;done;open):",
+          line([jiraReportHours(total), jiraReportHours(done), jiraReportHours(remaining)]),
         ]
       : []),
     `Issues without an estimate: ${String(unestimated)}`,
     ...estimateNotes(report, fieldLabel).map((note) => `${note}.`),
+    ...jiraReportTimeLines(report),
+    ...jiraReportDayLines(report),
   ];
 }
 
@@ -158,25 +282,30 @@ interface Listing {
   readonly lines: readonly string[];
   readonly more: readonly string[];
 }
+/** `rest` says where the entries that are left out can be read. */
+type ListInput = readonly [lines: readonly string[], rest: string];
 /**
- * One list after another shares what is left of the byte bound: each takes at most an equal share
- * of the rest among the lists still to come, so a list that needs less leaves the remainder to the
- * others.
+ * The lists share what is left of the byte bound, the shortest first: each takes at most an equal
+ * share of the rest, so a list that needs less leaves the remainder to the longer ones.
  */
-function fitter(
-  budget: number,
-  listCount: number,
-): (lines: readonly string[], section: string) => Listing {
+function fitted(budget: number, lists: readonly ListInput[]): readonly Listing[] {
   let remaining = budget;
-  let waiting = listCount;
-  return (lines, section) => {
+  let waiting = lists.filter(([lines]) => lines.length > 0).length;
+  const result: Listing[] = lists.map(() => ({ lines: [], more: [] }));
+  const shortestFirst = lists
+    .map(([lines, rest], index) => ({ lines, rest, index, size: fixedBytes(lines) }))
+    .filter((list) => list.lines.length > 0)
+    .sort((left, right) => left.size - right.size || left.index - right.index);
+  for (const { lines, rest, index } of shortestFirst) {
     const share = Math.floor(remaining / Math.max(1, waiting));
-    const kept = cut(lines, Math.max(0, share - MORE_LINE_BYTES));
-    const note = more(lines.length, kept.length, section);
+    // A list that fits whole needs no room for the line naming what was left out.
+    const kept = cut(lines, fixedBytes(lines) <= share ? share : share - MORE_LINE_BYTES);
+    const note = more(lines.length, kept.length, rest);
+    result[index] = { lines: kept, more: note };
     remaining -= fixedBytes(kept) + (note.length > 0 ? MORE_LINE_BYTES : 0);
     waiting -= 1;
-    return { lines: kept, more: note };
-  };
+  }
+  return result;
 }
 function fixedBytes(lines: readonly string[]): number {
   return lines.reduce((sum, text) => sum + bytesOf(text), 0);
@@ -227,9 +356,110 @@ function requirementLines(report: JiraReport): {
     derivedUncovered: (derived?.uncovered ?? []).map((id) => nameLine(id, derived?.names[id])),
   };
 }
-const EPICS_HEAD = "Issues per epic or container (key;type;issues in it;of which done):";
-const OUTSIDE_HEAD =
-  "Containers outside the scope that hold issues of it (key;type;issues in it;of which done):";
+function epicsHead(report: JiraReport): string {
+  return `Issues per epic or container (${containerColumns(report)}):`;
+}
+function outsideHead(report: JiraReport): string {
+  return `Containers outside the scope that hold issues of it (${containerColumns(report)}):`;
+}
+/** Which open issues a template judged: a section nobody checked is never read as present. */
+function checkedLine(report: JiraReport): string {
+  const unchecked = "so required sections such as acceptance criteria were not checked.";
+  const { checker } = report.compliance;
+  if (checker === "none") return `No issue template applies, ${unchecked}`;
+  if (checker === "unavailable") return `The issue templates could not be applied, ${unchecked}`;
+  const open = report.rows.filter((row) => row.issue.category !== "done");
+  const judged = open.filter((row) => row.issue.templateJudged).length;
+  const base = `Open issues judged against an issue template: ${String(judged)} of ${String(open.length)}`;
+  return judged === open.length
+    ? `${base}.`
+    : `${base}; required sections such as acceptance criteria were not checked on the other ${String(open.length - judged)}.`;
+}
+const DEVIATIONS_HEAD =
+  "Deviations from templates and required fields (rule;section or field;open issues;all issues):";
+function deviationLines(report: JiraReport): readonly string[] {
+  return report.compliance.byDetail.map((item) =>
+    line([item.ruleId, jiraReportDataText(item.subject), item.open, item.total]),
+  );
+}
+const NO_SPRINT = "The board has no closed or running sprint with dates.";
+const RUNNING_SPRINT =
+  "A running sprint's counts are as of today; its end date is the planned one.";
+const SPRINT_REMOVED_GAP =
+  "A ticket that was taken out of a sprint before it ended is not in these figures: Jira keeps no list of them.";
+function sprintColumns(report: JiraReport): string {
+  const counts =
+    "name;state;start;end;in it at the start;added later;done at the end;not done at the end;reopened since and still open";
+  return report.progress.project.estimate === null
+    ? `(${counts})`
+    : `(${counts};estimate at the start;estimate done;tickets without an estimate), estimates ${jiraReportUnit(report).name}`;
+}
+function sprintAverages(report: JiraReport, series: JiraReportSprintSeries): readonly string[] {
+  const { averageCompletedEstimate: all, latestAverage, earlierAverage } = series;
+  if (report.progress.project.estimate === null || all === undefined) return [];
+  const unit = jiraReportUnit(report);
+  const trend =
+    latestAverage === undefined || earlierAverage === undefined
+      ? ""
+      : `; latest three sprints: ${String(unit.of(latestAverage))}; the ones before them: ${String(unit.of(earlierAverage))}`;
+  return [
+    `Completed estimate per closed sprint, on average: ${String(unit.of(all))}${trend} (${unit.name})`,
+  ];
+}
+function sprintLine(report: JiraReport, item: JiraReportSprintFigures): string {
+  const unit = jiraReportUnit(report);
+  return line([
+    jiraReportDataText(item.name),
+    item.state,
+    item.start,
+    item.end,
+    item.committed,
+    item.added,
+    item.completed,
+    item.notCompleted,
+    item.reopened,
+    ...(report.progress.project.estimate === null
+      ? []
+      : [unit.of(item.committedEstimate), unit.of(item.completedEstimate), item.unestimated]),
+  ]);
+}
+/** What the history could not show, so no sprint figure reads as more exact than it is. */
+function sprintGaps(series: JiraReportSprintSeries): readonly string[] {
+  return [
+    SPRINT_REMOVED_GAP,
+    ...(series.undated === 0
+      ? []
+      : [`Sprints left out because Jira states no dates for them: ${String(series.undated)}`]),
+    ...(series.partialHistories === 0
+      ? []
+      : [
+          `Tickets whose history Jira returned only in part, so their sprint figures may be wrong: ${String(series.partialHistories)}`,
+        ]),
+  ];
+}
+/** What a reader of the sprint figures has to know beside them: averages and what is missing. */
+export function jiraReportSprintNotes(report: JiraReport): readonly string[] {
+  const series = report.sprints;
+  if (series === undefined) return [];
+  return [
+    ...(series.sprints.length === 0 ? [NO_SPRINT] : []),
+    ...(series.sprints.some((sprint) => sprint.state === "active") ? [RUNNING_SPRINT] : []),
+    ...sprintAverages(report, series),
+    ...sprintGaps(series),
+  ];
+}
+export function jiraReportSprintLines(report: JiraReport): readonly string[] {
+  const series = report.sprints;
+  if (series === undefined) return [];
+  const head = `Sprint history of board ${series.boardId}`;
+  if (series.sprints.length === 0) return [`${head}:`, ...jiraReportSprintNotes(report)];
+  const columns = sprintColumns(report);
+  return [
+    `${head} ${columns}:`,
+    ...series.sprints.map((item) => sprintLine(report, item)),
+    ...jiraReportSprintNotes(report),
+  ];
+}
 function figuresHead(report: JiraReport): readonly string[] {
   const { project } = report.progress;
   return [
@@ -238,48 +468,62 @@ function figuresHead(report: JiraReport): readonly string[] {
     "Issues per type and status (type;status;issues):",
   ];
 }
+function statusLines(report: JiraReport): readonly string[] {
+  return report.progress.byStatus.map((item) =>
+    line([jiraReportDataText(item.typeName), jiraReportDataText(item.statusName), item.total]),
+  );
+}
+/** A list's lines and, when some were left out, the line that says how many. */
+function whole(list: Listing | undefined): readonly string[] {
+  return list === undefined ? [] : [...list.lines, ...list.more];
+}
 /** A list under its header; nothing at all when the list is empty. */
-function listUnder(head: string, list: Listing): readonly string[] {
-  return list.lines.length === 0 ? [] : [head, ...list.lines, ...list.more];
+function listUnder(head: string, list: Listing | undefined): readonly string[] {
+  return list === undefined || list.lines.length === 0 ? [] : [head, ...whole(list)];
 }
 export function jiraReportFigures(report: JiraReport): string {
   const inScope = report.epics.filter((item) => !item.external);
   const outside = report.epics.filter((item) => item.external);
   const requirements = requirementLines(report);
   const head = figuresHead(report);
-  const estimate = estimateLines(report);
+  // The latest closed sprints and every running one: the history is always stated whole.
+  const sprints = jiraReportSprintLines(report);
+  const estimate = [...estimateLines(report), ...sprints];
   const fixed = [
     ...head,
-    EPICS_HEAD,
-    OUTSIDE_HEAD,
+    assigneeHead(report),
+    checkedLine(report),
+    DEVIATIONS_HEAD,
+    epicsHead(report),
+    outsideHead(report),
     REQUIREMENTS_HEAD,
     DERIVED_HEAD,
     ...estimate,
     ...requirements.summary,
     ...requirements.derived,
   ];
-  const fit = fitter(
-    FIGURES_BYTES_MAX - fixedBytes(fixed),
-    (outside.length === 0 ? 2 : 3) +
-      (requirements.uncovered.length === 0 ? 0 : 1) +
-      (requirements.derivedUncovered.length === 0 ? 0 : 1),
+  const [statuses, assignees, deviations, epics, external, uncovered, derivedUncovered] = fitted(
+    Math.max(0, FIGURES_BYTES_MAX - fixedBytes(fixed)),
+    [
+      [statusLines(report), "page section statuses"],
+      [assigneeLines(report), "page section assignees"],
+      // These counts per rule and field are paged by no section.
+      [deviationLines(report), "the Markdown export lists them all"],
+      [containerLines(report, inScope), "page section epics"],
+      [containerLines(report, outside), "page section epics"],
+      [requirements.uncovered, "page section requirements"],
+      [requirements.derivedUncovered, "page section requirements"],
+    ],
   );
-  const statuses = fit(
-    report.progress.byStatus.map((item) => line([item.typeName, item.statusName, item.total])),
-    "statuses",
-  );
-  const epics = fit(containerLines(inScope), "epics");
-  const external = fit(containerLines(outside), "epics");
-  const uncovered = fit(requirements.uncovered, "requirements");
-  const derivedUncovered = fit(requirements.derivedUncovered, "requirements");
   return [
     ...head,
-    ...statuses.lines,
-    ...statuses.more,
-    EPICS_HEAD,
-    ...epics.lines,
-    ...epics.more,
-    ...(outside.length === 0 ? [] : [OUTSIDE_HEAD, ...external.lines, ...external.more]),
+    ...whole(statuses),
+    ...listUnder(assigneeHead(report), assignees),
+    checkedLine(report),
+    ...listUnder(DEVIATIONS_HEAD, deviations),
+    epicsHead(report),
+    ...whole(epics),
+    ...listUnder(outsideHead(report), external),
     ...estimate,
     ...requirements.summary,
     ...listUnder(REQUIREMENTS_HEAD, uncovered),

@@ -31,6 +31,8 @@ import {
 } from "@/lib/optional-widget-i18n";
 import { formatBytes, formatCount } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
+import { Icons } from "./Icons";
+import { InlineMessage } from "./widgets/shared/InlineMessage";
 import { followAfterRowInLiveRegion, revealRowInLiveRegion } from "@/lib/useFollowNewest";
 import { jiraApprovalDispatch, type JiraApprovalDispatch } from "./jira-approval-dispatch";
 import { jiraCallLabel } from "./jira-tool-presentation";
@@ -808,15 +810,17 @@ function ApprovalStatus({
   busy,
   status,
   hint,
-  github,
+  approval,
 }: {
   readonly busy: boolean;
-  readonly github: boolean;
+  readonly approval: ChatToolWriteApprovalView;
   readonly status: WidgetMessageKey;
   readonly hint: WidgetMessageKey | undefined;
 }): ReactNode {
   const t = useTranslate();
-  const working = github ? "githubReview.approvalWorking" : "chat.jira.writeApproval.working";
+  const working = gitHubApproval(approval)
+    ? "githubReview.approvalWorking"
+    : "chat.jira.writeApproval.working";
   return (
     <output aria-live="polite">
       {t(busy ? working : status)}
@@ -854,6 +858,30 @@ function useWriteApprovalDecision(
   });
 }
 
+/**
+ * An earlier write of this kind went out unconfirmed, so this one may repeat it (#4905).
+ * design-system/messages.html: "Waiting on you, or blocked until you act" is a Warning.
+ */
+function SentBeforeNotice({
+  approval,
+}: {
+  readonly approval: ChatToolWriteApprovalView;
+}): ReactNode {
+  const t = useTranslate();
+  if (approval.kind !== "jira-chat-write" || approval.sentBefore !== true) return null;
+  const Alert = Icons.alert;
+  return (
+    <InlineMessage
+      role="status"
+      tone="warn"
+      compact
+      icon={<Alert size={16} />}
+      title={t("chat.jira.writeApproval.sentBefore.title")}
+      body={t("chat.jira.writeApproval.sentBefore.body")}
+    />
+  );
+}
+
 export function JiraWriteApproval({
   approval,
   call,
@@ -883,6 +911,7 @@ export function JiraWriteApproval({
         aria-label={t(approvalTitleKey(approval))}
       >
         <ApprovalHeader approval={approval} call={call} />
+        {decidable && <SentBeforeNotice approval={approval} />}
         <ApprovalContent
           approval={approval}
           staged={staged}
@@ -893,12 +922,7 @@ export function JiraWriteApproval({
           focusCard={() => card.current?.focus({ preventScroll: true })}
         />
         <JiraAttachmentReview approval={approval} />
-        <ApprovalStatus
-          busy={state.busy}
-          status={status}
-          hint={hint}
-          github={gitHubApproval(approval)}
-        />
+        <ApprovalStatus busy={state.busy} status={status} hint={hint} approval={approval} />
         <WriteApprovalActions state={state} turnState={turnState} empty={blocked} />
       </section>
     </JiraNamesContext.Provider>

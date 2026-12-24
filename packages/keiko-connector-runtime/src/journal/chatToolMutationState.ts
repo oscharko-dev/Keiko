@@ -198,8 +198,15 @@ const AMBIGUOUS_CLIENT_STATUSES: ReadonlySet<number> = new Set([408, 409, 429]);
 export function definitiveRejectionStatus(status: number | null): boolean {
   return status !== null && status >= 400 && status < 500 && !AMBIGUOUS_CLIENT_STATUSES.has(status);
 }
+/**
+ * A configured-MCP record holds no HTTP status. One without a protocol answer can still be a
+ * rejection when the composing caller claims it: only Keiko's own Jira Pod provider does, holding
+ * Jira's definitive status and error document (#4905).
+ */
 function jiraRejectionPossible(record: ChatToolMutationRecord): boolean {
-  return record.sourceKind !== "configured-mcp" && definitiveRejectionStatus(record.httpStatus);
+  return record.sourceKind === "configured-mcp"
+    ? record.protocolOutcome === null
+    : definitiveRejectionStatus(record.httpStatus);
 }
 function allowedOutcomes(
   record: ChatToolMutationRecord,
