@@ -122,7 +122,7 @@ first ready model; a check that ended without a verdict (timeout, busy or unreac
 nothing on, because it says nothing against the model. A pick of a chat model in the Chat or Coding
 Workbench picker starts no basic-chat check: the Chat picker offers only activated models, an
 automatic default prefers activated models over a better-ranked inactive one, and the Workbench
-proves tool calling only for an activated model. The server's selection route keeps its single-model
+proves tool calling only for an activated model (a definitively refused proof is followed by one basic-chat check, so a refused credential or a removed deployment is not recorded as a missing capability). The server's selection route keeps its single-model
 rules but is no longer called by the Chat picker. Startup probes only the embedding model in use, and Gateway Setup verifies only
 the model that becomes the default and the embedding model in use; the other listed models are
 configured as listed and inactive. The typed `gateway.readiness.scope` operation records, with

@@ -208,7 +208,9 @@ Chat picker and is refused until it is activated anew, and a deactivation while 
 still runs is refused (`gateway.readiness.deactivation` records the closed outcome). Only activated models are offered by the Chat picker and elected as an automatic
 default (Chat create and the Workbench prefer activated models over a better-ranked inactive one);
 a pick or a Send in Chat and a pick or Start in the Coding Workbench never start a basic-chat check.
-The Workbench proves tool calling and context only for an activated model. Startup still probes the
+The Workbench proves tool calling and context only for an activated model, and sends only those
+probes. Only when one of them is definitively refused does one basic-chat check follow, so that a
+refused credential or a removed deployment is not recorded as a missing capability. Startup still probes the
 embedding model in use, and Gateway Setup verifies the model that becomes the default (which
 activates it) and the embedding model in use: the other listed models are configured as listed and
 inactive. Gateway Setup keeps the full verification round for explicitly named deployments;

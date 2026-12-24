@@ -20,6 +20,7 @@ import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { handleCodingSidecarGatewayProfile } from "./coding-sidecar-gateway.js";
 import {
   codingWorkbenchProbesSettledForTests,
+  isCodingWorkbenchProbeUnanswered,
   WORKBENCH_INCONCLUSIVE_REPROBE_COOLDOWN_MS,
   ensureCodingWorkbenchContextWindows,
   resetCodingWorkbenchContextWindowProbesForTests,
@@ -266,6 +267,39 @@ describe("a never-proven chat model behind a plain gateway", () => {
     expect(codingWorkbenchModelEligibility(storedChat(deps))).toBe("ineligible");
   });
 
+  // FU-1221-02.1 (#4931): another model's unanswered probe says nothing about the asked one.
+  it("keeps a refuted model's verdict while another model's probe went unanswered", async () => {
+    const other = "other-chat";
+    const gateway = stubGateway("refuses");
+    const { deps } = await observedDeps(
+      plainConfig([neverProvenChat(), { ...neverProvenChat(), id: other }]),
+    );
+    await handleCodingSidecarGatewayProfile(profileContext(PROFILE_CORRELATION, true), deps);
+    await codingWorkbenchProbesSettledForTests();
+    await runGatewayReadiness(
+      { modelId: other, options: { probes: ["chat"] } },
+      deps,
+      "corr-other-activation",
+      "settings",
+    );
+    gateway.busy = true;
+    await ensureCodingWorkbenchContextWindows(deps, other, "corr-other-probe", true);
+    await codingWorkbenchProbesSettledForTests();
+    const config = deps.gatewayConfig?.current();
+    if (config === undefined) throw new TypeError("Expected a configured gateway.");
+    expect(isCodingWorkbenchProbeUnanswered(config, other)).toBe(true);
+
+    const asked = await handleCodingSidecarGatewayProfile(
+      {
+        correlationId: "profile-asked-model",
+        url: new URL(`http://127.0.0.1/api/coding-sidecar/gateway/profile?modelId=${CHAT}`),
+      } as RouteContext,
+      deps,
+    );
+
+    expect(asked.body).toEqual({ status: "unavailable", reason: "no-tool-calling" });
+  });
+
   it("is probed once however many profile reads arrive while the probe runs", async () => {
     let release: () => void = (): void => undefined;
     const gate = new Promise<void>((resolve) => {
@@ -406,7 +440,7 @@ describe("a never-proven chat model behind a plain gateway", () => {
       correlationId: PROFILE_CORRELATION,
       extra: {
         modelIdDigest: modelIdEvidence(CHAT).modelIdDigest,
-        probeCount: 2,
+        probeCount: 1,
         probeBasis: "never-proven",
         probeTrigger: "profile-read",
       },
@@ -425,7 +459,7 @@ describe("a never-proven chat model behind a plain gateway", () => {
         event.op === "gateway.readiness.automatic.completed" &&
         event.correlationId === PROFILE_CORRELATION,
     );
-    expect(completed?.extra).toMatchObject({ overallStatus: "ready", probeCount: 2 });
+    expect(completed?.extra).toMatchObject({ overallStatus: "ready", probeCount: 1 });
     expect(JSON.stringify([started, completed])).not.toContain(CHAT);
   });
 });
