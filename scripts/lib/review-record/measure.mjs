@@ -37,6 +37,17 @@ function sizeOf(git, pushed) {
   return size;
 }
 
+/** Written beside and renamed over, so that a write that fails leaves the earlier file whole. */
+export function writeWhole(file, text) {
+  const next = `${file}.${String(process.pid)}.tmp`;
+  try {
+    writeFileSync(next, text);
+    renameSync(next, file);
+  } finally {
+    rmSync(next, { force: true });
+  }
+}
+
 function escapedBefore(file) {
   if (!existsSync(file)) return [];
   const { escaped } = JSON.parse(readFileSync(file, "utf8"));
@@ -89,12 +100,5 @@ function store({ cwd, git, env, base, pushed, records, problems }) {
     escaped: escapedBefore(file),
   };
   mkdirSync(folder, { recursive: true });
-  // Written beside and renamed over, so that a write that fails leaves the earlier run whole.
-  const next = `${file}.${String(process.pid)}.tmp`;
-  try {
-    writeFileSync(next, `${JSON.stringify(run, undefined, 2)}\n`);
-    renameSync(next, file);
-  } finally {
-    rmSync(next, { force: true });
-  }
+  writeWhole(file, `${JSON.stringify(run, undefined, 2)}\n`);
 }

@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -14,12 +16,13 @@ import { dirname, join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { checkProperty } from "../../tests/support/property-testing.ts";
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { judgeReview, recordFolder, reviewProblems } from "../lib/review-record/check.mjs";
-import { gitOf } from "../lib/review-record/git.mjs";
+import { gitOf, linesBetween, stateIn } from "../lib/review-record/git.mjs";
 import { DEFINITION } from "../lib/review-record/measure.mjs";
 import { exportRecords, importRecords, plan } from "../lib/review-record/prepare.mjs";
-import { kindOf, LIMITS, SMALL_CHANGE } from "../lib/review-record/rules.mjs";
+import { kindOf, LIMITS, reportProblems, SMALL_CHANGE } from "../lib/review-record/rules.mjs";
 import { main } from "../review-record.mjs";
 
 const lines = (count, word = "line") =>
@@ -267,6 +270,7 @@ describe("parts and their size", () => {
     commit(big("src/b.mjs", SMALL_CHANGE));
     review();
     expect(read().rounds[0].parts).toHaveLength(1);
+    expect(problems()).toEqual([]);
     rmSync(folder(), { recursive: true });
     commit(big("src/c.mjs", 1));
     review();
@@ -300,6 +304,60 @@ describe("parts and their size", () => {
     expect(after((_record, part) => part.roles.push("tests"))).toMatch(/only a small change/u);
   });
 
+  it("takes one reader for all at exactly the limit, whichever role is named first", () => {
+    commit({ ...big("src/b.mjs", SMALL_CHANGE - 1), "src/c.mjs": "c\n" });
+    review();
+    expect(after((_record, part) => (part.roles = ["documents", "code", "tests"]))).toBe("");
+  });
+
+  it.each([
+    ["one part for two files that together reach the limit", "c\n", [["src/b.mjs", "src/c.mjs"]]],
+    ["two parts one line above it", "c\nd\n", [["src/b.mjs"], ["src/c.mjs"]]],
+  ])("cuts %s", (_name, second, expected) => {
+    commit({ ...big("src/b.mjs", LIMITS.code - 1), "src/c.mjs": second, "docs/d.md": "d\n" });
+    review();
+    const code = read().rounds[0].parts.filter((part) => part.roles.includes("code"));
+    expect(code.map((part) => Object.keys(part.files))).toEqual(expected);
+    expect(problems()).toEqual([]);
+  });
+
+  it("adds a documents reader to a large change without code", () => {
+    commit(big("src/x.test.mjs", SMALL_CHANGE + 1));
+    review();
+    expect(read().rounds[0].parts.map((part) => part.roles.join())).toEqual(["tests", "documents"]);
+    expect(problems()).toEqual([]);
+  });
+
+  it("gives hand-made data to a tests part and refuses it in a code part", () => {
+    commit({ "eslint-suppressions.json": lines(10), ...big("src/b.mjs", SMALL_CHANGE + 1) });
+    review();
+    const holder = () =>
+      read().rounds[0].parts.find((part) => part.files["eslint-suppressions.json"]);
+    expect(holder().roles).toEqual(["tests"]);
+    expect(problems()).toEqual([]);
+    const found = after((record) => {
+      const code = record.rounds[0].parts.find((part) => part.files["src/b.mjs"]);
+      const tests = record.rounds[0].parts.find((part) => part.files["eslint-suppressions.json"]);
+      Object.assign(code.files, tests.files);
+      code.lines += tests.lines;
+      Object.assign(tests, { files: {}, lines: 0 });
+    });
+    expect(found).toMatch(/holds the tests file eslint-suppressions\.json without the tests role/u);
+  });
+
+  it("counts a binary file and a submodule as no lines", () => {
+    commit({ "src/blob.bin": "\u0000\u0001\u0002", "src/a.mjs": lines(21) });
+    git("update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},vendor/sub`);
+    git("commit", "--quiet", "-m", "submodule");
+    review();
+    expect(read().rounds[0].parts[0].lines).toBe(1);
+    expect(problems()).toEqual([]);
+  });
+
+  it("has no count for a blob this clone lacks", () => {
+    expect(linesBetween(gitOf(root), `100644:${"1".repeat(40)}`, "0")).toBeUndefined();
+  });
+
   it.each([
     ["src/a.ts", "code"],
     ["scripts/__tests__/a.mjs", "tests"],
@@ -308,6 +366,10 @@ describe("parts and their size", () => {
     [".github/workflows/ci.yml", "code"],
     ["docs/qa/a.md", "documents"],
     ["design-system/messages.html", "documents"],
+    ["design-system/file-types.js", "code"],
+    ["design-system/lift-icons.jsx", "code"],
+    ["design-system/audit-palette.mjs", "code"],
+    ["design-system/engines.test.js", "tests"],
     ["docs/qa/a.json", "code"],
     ["package-lock.json", "generated"],
     ["src/x.generated.ts", "generated"],
@@ -358,6 +420,34 @@ describe("findings", () => {
     expect(add(refuted)).toBe("");
   });
 
+  it("is green for one that was there before and names its follow-up", () => {
+    expect(add(finding({ preExisting: true, followUp: "#1" }))).toBe("");
+  });
+
+  it("is not fixed by what dev brought into the file", () => {
+    add(fixed);
+    devMoves({ "src/a.mjs": lines(20).replace("line 1\n", "theirs\n") });
+    git("merge", "--quiet", "--no-edit", "dev");
+    review();
+    expect(problems()).toEqual([expect.stringMatching(/apart from what dev brought/u)]);
+    commit({ "src/a.mjs": `${readFileSync(join(root, "src/a.mjs"), "utf8")}fix\n` });
+    review();
+    expect(problems()).toEqual([]);
+  });
+
+  it("takes a change of a file its round did not read, once a later round read it", () => {
+    expect(add({ ...fixed, fix: "src/b.mjs" })).toMatch(/no file that changed after it/u);
+    commit({ "src/b.mjs": "b\n" });
+    review();
+    expect(problems()).toEqual([]);
+    const unchanged = after((record) => {
+      const files = record.rounds[1].parts[0].files;
+      const [, to, under] = files["src/b.mjs"];
+      files["src/b.mjs"] = [to, to, under];
+    });
+    expect(unchanged).toMatch(/names no file that changed after it/u);
+  });
+
   it("is green once the fix was read, and red when the fix is taken back", () => {
     add(fixed);
     commit({ "src/a.mjs": lines(22) });
@@ -366,6 +456,51 @@ describe("findings", () => {
     commit({ "src/a.mjs": lines(21) });
     review();
     expect(problems().join()).toMatch(/not fixed, or taken back/u);
+  });
+});
+
+describe("a part with security or data risk", () => {
+  const risky = (extra) =>
+    after((record, part) => {
+      const second = { secondReader: "second", secondReport: "reports/second.md" };
+      Object.assign(part, { risk: true, ...second }, extra(record, part));
+    });
+
+  beforeEach(() => {
+    reviewed();
+    write("reports/second.md", "ledger\nsrc/a.mjs\n", folder());
+  });
+
+  it("is green with a second reader and that reader's report", () => {
+    expect(risky(() => ({}))).toBe("");
+  });
+
+  it.each([
+    ["without that report", () => ({ secondReport: "reports/none.md" }), /at reports\/none\.md/u],
+    ["naming no second report", () => ({ secondReport: "" }), /has no report/u],
+    ["read twice by the author", () => ({ secondReader: "author-thread" }), /author is named/u],
+    [
+      "read twice by one reader",
+      (_record, part) => ({ secondReader: part.reader }),
+      /took more than one part/u,
+    ],
+    [
+      "with one report under two spellings",
+      (_record, part) => ({ secondReport: `./${part.report}` }),
+      /is the report of two readers/u,
+    ],
+  ])("is red %s", (_name, extra, expected) => {
+    expect(risky(extra)).toMatch(expected);
+  });
+
+  it("is red when the second reader verified the findings", () => {
+    const finding = { part: "r1p1", severity: "low", class: "other", summary: "s" };
+    const found = risky((record) => {
+      record.rounds[0].findings = [{ ...finding, status: "refuted", reason: "r" }];
+      record.rounds[0].verifier = "second";
+      return {};
+    });
+    expect(found).toMatch(/no verifier/u);
   });
 });
 
@@ -383,6 +518,38 @@ describe("dev moved", () => {
     expect(read().rounds).toHaveLength(1);
     expect(problems()).toEqual([]);
     expect(after((record) => (record.mergeChecks[0].reader = ""))).toMatch(/has no reader/u);
+  });
+
+  it("asks for one merge check only, while it is not filled in", () => {
+    devMoves({ "src/new.mjs": "dev\n" });
+    git("merge", "--quiet", "--no-edit", "dev");
+    expect(plan({ cwd: root, env: {} })).toMatchObject({ merge: true });
+    expect(plan({ cwd: root, env: {} })).toMatchObject({ merge: false });
+    expect(read().mergeChecks).toHaveLength(1);
+  });
+
+  function makeExecutable() {
+    git("update-index", "--chmod=+x", "src/a.mjs");
+    git("commit", "--quiet", "-m", "mode");
+    git("checkout", "--", "src/a.mjs");
+  }
+
+  it("takes the file mode dev changed under a changed file", () => {
+    git("switch", "--quiet", "dev");
+    makeExecutable();
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    git("switch", "--quiet", "work");
+    git("merge", "--quiet", "--no-edit", "dev");
+    // Asked before `plan`, which would read the file again: only the merge check is missing.
+    expect(problems()).toEqual([expect.stringMatching(/no merge check/u)]);
+  });
+
+  it("keeps the file mode the branch changed, where dev changed the content", () => {
+    makeExecutable();
+    review();
+    devMoves({ "src/a.mjs": lines(20).replace("line 18\n", "theirs\n") });
+    git("merge", "--quiet", "--no-edit", "dev");
+    expect(problems()).toEqual([expect.stringMatching(/no merge check/u)]);
   });
 
   it("accepts a file both sides changed only as Git merges it, and reads a fix on top", () => {
@@ -602,6 +769,7 @@ describe("what the first review found", () => {
     commit({ "src/a.mjs/b.mjs": "b\n" });
     review();
     expect(problems()).toEqual([]);
+    expect(stateIn(gitOf(root), "HEAD", "src/a.mjs")).toBe("0");
   });
 
   it("accepts a fix that was extended, taken back and read at every step", () => {
@@ -1005,6 +1173,189 @@ describe("the runs a later look is made of", () => {
     expect({ version: DEFINITION.version, digest }).toEqual({
       version: 4,
       digest: "11213e0ea04737057de7e80362be449d9b5cb54f4b65c12cea44526276a39bae",
+    });
+  });
+});
+
+describe("what the review of the whole change found in the record tool", () => {
+  const exported = (name = "export.json") => {
+    const file = join(root, ".git", name);
+    exportRecords({ cwd: root, target: file, env: {} });
+    return file;
+  };
+  const imported = (source, replace = false) =>
+    importRecords({ cwd: root, source, replace, env: {} });
+  const bundle = (records) => {
+    const file = join(root, ".git", "bundle.json");
+    writeFileSync(file, JSON.stringify({ records, reports: {} }));
+    return file;
+  };
+
+  it("never writes into the record it replaces", () => {
+    reviewed();
+    const kept = join(root, ".git", "kept.json");
+    linkSync(recordFile(), kept);
+    const before = readFileSync(kept, "utf8");
+    commit({ "src/a.mjs": lines(22) });
+    plan({ cwd: root, env: {} });
+    expect(read().rounds).toHaveLength(2);
+    expect(readFileSync(kept, "utf8")).toBe(before);
+    expect(readdirSync(folder()).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("never writes into a record or report an import replaces", () => {
+    reviewed();
+    const file = exported();
+    git("switch", "--quiet", "-c", "other");
+    imported(file);
+    const [name] = readdirSync(folder()).filter((entry) => entry.startsWith("imported-"));
+    const report = JSON.parse(readFileSync(file, "utf8")).records[0].rounds[0].parts[0].report;
+    const links = [name, report].map((path, index) => {
+      const link = join(root, ".git", `kept-${String(index)}`);
+      writeFileSync(join(folder(), path), "earlier\n");
+      linkSync(join(folder(), path), link);
+      return link;
+    });
+    writeFileSync(join(folder(), name), JSON.stringify({ id: "3".repeat(16), rounds: [] }));
+    const source = JSON.parse(readFileSync(file, "utf8"));
+    source.records[0].id = "3".repeat(16);
+    writeFileSync(file, JSON.stringify(source));
+    imported(file, true);
+    expect(links.map((link) => readFileSync(link, "utf8"))).toEqual([
+      JSON.stringify({ id: "3".repeat(16), rounds: [] }),
+      "earlier\n",
+    ]);
+  });
+
+  it.each([
+    ["plan", () => plan({ cwd: root, env: {} })],
+    ["export", () => exported("again.json")],
+    ["import", () => imported(join(root, ".git", "export.json"))],
+  ])("lets %s leave a damaged record as it is", (_name, command) => {
+    reviewed();
+    exported();
+    writeFileSync(recordFile(), "{");
+    expect(command).toThrow(/record\.json is not a readable review record/u);
+    expect(readFileSync(recordFile(), "utf8")).toBe("{");
+  });
+
+  it("reads a file from dev when the earlier state of it was never read", () => {
+    commit({ "src/a.mjs": lines(21), "src/b.mjs": "b\n" });
+    review();
+    after((_record, part) => {
+      delete part.files["src/a.mjs"];
+      part.lines -= 1;
+    });
+    commit({ "src/a.mjs": lines(22) });
+    review();
+    expect(problems()).toEqual([]);
+    expect(read().rounds[1].parts[0].lines).toBe(2);
+  });
+
+  it("carries every report, and a merge check that counts for its own record", () => {
+    reviewed();
+    write("reports/second.md", "ledger\nsrc/a.mjs\n", folder());
+    after((_record, part) => {
+      Object.assign(part, { risk: true, secondReader: "second" });
+      part.secondReport = "reports/second.md";
+    });
+    devMoves({ "src/new.mjs": "dev\n" });
+    git("merge", "--quiet", "--no-edit", "dev");
+    review();
+    expect(problems()).toEqual([]);
+    const file = exported();
+    git("switch", "--quiet", "-c", "other");
+    imported(file);
+    expect(problems()).toEqual([]);
+  });
+
+  it("writes no report of a record it does not take", () => {
+    reviewed();
+    const file = exported();
+    const [part] = read().rounds[0].parts;
+    write(part.report, "newer\nsrc/a.mjs\n", folder());
+    expect(imported(file)).toEqual({ taken: 0, kept: 1 });
+    expect(readFileSync(join(folder(), part.report), "utf8")).toBe("newer\nsrc/a.mjs\n");
+  });
+
+  it.each([
+    ["an id that leads out of the folder", { id: "a/../../../../escaped" }],
+    ["a record of another shape", { id: "4".repeat(16), rounds: [{}] }],
+  ])("imports nothing from a bundle with %s", (_name, spoilt) => {
+    const good = { id: "5".repeat(16), author: "a", rounds: [] };
+    const file = bundle([good, { ...good, ...spoilt }]);
+    expect(() => imported(file)).toThrow(/not an export/u);
+    expect(existsSync(folder())).toBe(false);
+    expect(existsSync(join(root, "escaped.json"))).toBe(false);
+  });
+
+  it("writes nothing from a bundle whose second record is refused", () => {
+    const held = { id: "6".repeat(16), author: "a", rounds: [] };
+    imported(bundle([held]));
+    const fresh = { ...held, id: "7".repeat(16) };
+    const file = bundle([fresh, { ...held, author: "b" }]);
+    expect(() => imported(file)).toThrow(/import --replace/u);
+    expect(readdirSync(folder())).toEqual([`imported-${held.id}.json`]);
+  });
+
+  it("names the digest of the page this checkout holds, in the folder the environment says", () => {
+    write(DEFINITION.page, "page\n");
+    reviewed();
+    const runs = realpathSync(mkdtempSync(join(tmpdir(), "review-record-runs-")));
+    temporary.push(runs);
+    const env = { KEIKO_REVIEW_RUNS: runs };
+    expect(reviewProblems({ cwd: root, base: base(), env })).toEqual([]);
+    const name = `${git("rev-parse", "HEAD").slice(0, 12)}.json`;
+    const run = JSON.parse(readFileSync(join(runs, name), "utf8"));
+    const digest = createHash("sha256").update("page\n").digest("hex");
+    expect(run.definition.digest).toBe(digest);
+    expect(run.records[0].rounds[0].definition.digest).toBe(digest);
+  });
+
+  it("keeps the records of a detached head in a folder of their own", () => {
+    git("checkout", "--quiet", "--detach");
+    expect(folder()).toBe(join(root, ".git", "keiko-review", "detached"));
+  });
+
+  it("lists twenty problems and counts the others", () => {
+    reviewed();
+    const names = Array.from({ length: 25 }, (_, index) => [`src/n${String(index)}.mjs`, "n\n"]);
+    commit(Object.fromEntries(names));
+    const { output } = judgeReview({ cwd: root, base: base(), env: {}, contributors: [] });
+    expect(output.match(/what is pushed was not read/gu)).toHaveLength(20);
+    expect(output).toContain("\n  and 5 more\n");
+  });
+});
+
+describe("a ledger line that names a file", () => {
+  const SEGMENT = ["a", "b", "x", ".", "-", "_", "[", "]", "(", ")", "{", "}", "+", "*", "?", "^"];
+  const segment = (random) =>
+    `s${Array.from({ length: random.integer(0, 5) }, () => random.pick([...SEGMENT, "$", "|"])).join("")}s`;
+  const path = (random) =>
+    Array.from({ length: random.integer(1, 3) }, () => segment(random)).join("/");
+  const unnamed = (ledger, file) => {
+    write("reports/ledger.md", ledger);
+    return reportProblems(root, "reports/ledger.md", [file]).length;
+  };
+
+  it("takes a path with brackets as it is written", () => {
+    const file = "src/[capsuleId]/route.ts";
+    expect(unnamed(`- ${file}: read\n`, file)).toBe(0);
+    expect(unnamed("- src/c/route.ts: read\n", file)).toBe(1);
+  });
+
+  it("names exactly the path it spells, whatever characters that path has", async () => {
+    await checkProperty({
+      name: "review record ledger line",
+      generate: path,
+      property: (file) => {
+        expect(unnamed(`read ${file}.\n`, file)).toBe(0);
+        for (const other of [`p/${file}`, `${file}x`, `${file}/x`, `${file}.md`]) {
+          expect(unnamed(`read ${other}\n`, file)).toBe(1);
+        }
+        const near = file.replace(/[^\w/]/u, "q");
+        if (near !== file) expect(unnamed(`read ${near}\n`, file)).toBe(1);
+      },
     });
   });
 });

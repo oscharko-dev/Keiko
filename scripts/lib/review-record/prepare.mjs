@@ -13,8 +13,17 @@ import {
   unreadPaths,
 } from "./check.mjs";
 import { changesBetween, gitOf, linesBetween, stateIn } from "./git.mjs";
-import { definitionOf } from "./measure.mjs";
-import { isObject, isRecord, kindOf, LIMITS, reportPath, ROLES, SMALL_CHANGE } from "./rules.mjs";
+import { definitionOf, writeWhole } from "./measure.mjs";
+import {
+  isObject,
+  isRecord,
+  kindOf,
+  LIMITS,
+  reportPath,
+  roleOf,
+  ROLES,
+  SMALL_CHANGE,
+} from "./rules.mjs";
 
 /** Cuts the files of one role into parts no larger than its limit. */
 function cut(role, files) {
@@ -40,7 +49,7 @@ function partsFor(files) {
   const parts = ROLES.flatMap((role) =>
     cut(
       role,
-      files.filter((file) => kindOf(file.path) === role),
+      files.filter((file) => roleOf(file.path) === role),
     ),
   );
   const needed = files.some((f) => kindOf(f.path) === "code")
@@ -136,7 +145,7 @@ export function plan({ cwd, env = process.env }) {
   const file = join(folder, OWN);
   mkdirSync(join(folder, "reports"), { recursive: true });
   // Nothing to add: a record that holds nothing would only ask for its author.
-  if (files.length > 0 || merge) writeFileSync(file, `${JSON.stringify(record, undefined, 2)}\n`);
+  if (files.length > 0 || merge) writeWhole(file, `${JSON.stringify(record, undefined, 2)}\n`);
   const read = files.filter(({ path }) => kindOf(path) !== "generated");
   return { file, files: read.length, round: files.length > 0, merge };
 }
@@ -203,7 +212,7 @@ export function importRecords({ cwd, source, replace = false, env = process.env 
   }
   for (const [file, text] of files) {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, text);
+    writeWhole(file, text);
   }
   return { taken: taken.length, kept: records.length - taken.length };
 }

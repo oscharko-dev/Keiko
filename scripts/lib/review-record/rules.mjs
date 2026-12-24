@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, normalize, sep } from "node:path";
 
-import { linesBetween } from "./git.mjs";
+import { linesBetween, mergedState } from "./git.mjs";
 
 export const ROLES = Object.freeze(["code", "documents", "tests"]);
 const SEVERITIES = Object.freeze(["high", "medium", "low"]);
@@ -29,7 +29,12 @@ export const SMALL_CHANGE = 400;
 
 const GENERATED = [/(?:^|\/)(?:package-lock|npm-shrinkwrap)\.json$/u, /\.generated\.[a-z]+$/u];
 const TEST = [/\.(?:test|spec)\.[cm]?[jt]sx?$/u, /(?:^|\/)(?:tests|__tests__|__fixtures__)\//u];
-const DOCUMENT = [/\.mdx?$/u, /^design-system\//u, /^docs\/.*\.(?:html|svg|png|jpg)$/u];
+// The programs under design-system/ are code: generators read them into shipped sources.
+const DOCUMENT = [
+  /\.mdx?$/u,
+  /^design-system\/(?!.*\.[cm]?[jt]sx?$)/u,
+  /^docs\/.*\.(?:html|svg|png|jpg)$/u,
+];
 // Data files only: a program with such a word in its name is code.
 const HAND_MADE = /(?:baseline|suppressions|allowlist|register)[^/]*\.(?:json|txt|ya?ml|tsv|csv)$/u;
 const COMMIT = /^[0-9a-f]{40,64}$/u;
@@ -41,6 +46,9 @@ export function kindOf(path) {
   if (TEST.some((pattern) => pattern.test(path))) return "tests";
   return DOCUMENT.some((pattern) => pattern.test(path)) ? "documents" : "code";
 }
+
+/** The role a file is read under: data made by hand belongs to a tests part, like a test. */
+export const roleOf = (path) => (HAND_MADE.test(path) ? "tests" : kindOf(path));
 
 const filled = (value) => typeof value === "string" && value.trim() !== "";
 export const isObject = (value) =>
@@ -78,11 +86,12 @@ function readersOf(part) {
 
 function fileRoleProblems(part) {
   return Object.keys(part.files).flatMap((path) => {
-    const kind = kindOf(path);
-    const roles = listOf(part.roles);
-    if (kind === "generated") return [`lists the generated file ${path}; put it under "generated"`];
-    if (roles.includes(kind) || (roles.includes("tests") && HAND_MADE.test(path))) return [];
-    return [`holds the ${kind} file ${path} without the ${kind} role`];
+    if (kindOf(path) === "generated") {
+      return [`lists the generated file ${path}; put it under "generated"`];
+    }
+    const role = roleOf(path);
+    if (listOf(part.roles).includes(role)) return [];
+    return [`holds the ${role} file ${path} without the ${role} role`];
   });
 }
 
@@ -143,7 +152,7 @@ function readerProblems(record) {
   const names = readers.map(([reader]) => reader).filter(filled);
   const twice = (list) => [...new Set(list.filter((item, index) => list.indexOf(item) !== index))];
   const problems = twice(names).map((name) => `reader ${name} took more than one part`);
-  const reports = readers.map(([, report]) => report).filter(filled);
+  const reports = readers.map(([, report]) => reportPath(report)).filter(Boolean);
   problems.push(...twice(reports).map((path) => `${path} is the report of two readers`));
   const read = record.rounds.length + (record.mergeChecks ?? []).length;
   if (read > 0 && !filled(record.author)) problems.push('the record does not name its "author"');
@@ -173,17 +182,18 @@ const readsOf = (rounds, path) =>
   rounds.flatMap(filesOf).flatMap((files) => (files[path] === undefined ? [] : [files[path]]));
 
 /**
- * Where the finding's round read the fix file, what is pushed has to differ from what it read; that
- * it was read is the coverage rule's part. Else a later round of the same record has to have read a
+ * Where the finding's round read the fix file, what is pushed has to differ from what it read by more
+ * than what `dev` brought since; that it was read is the coverage rule's part. Else a later round of the same record has to have read a
  * change of the file. Only recorded states are compared, never a commit, so that the answer is the
  * same in every clone.
  */
-function fixProblem({ own, head, onDev }, round, finding) {
+function fixProblem({ git, own, head, onDev }, round, finding) {
   const { fix } = finding;
   const [seen] = filled(fix) ? readsOf([round], fix) : [];
   if (seen !== undefined) {
-    if (head(fix) !== seen[1]) return undefined;
-    return `has ${fix} as it was when the finding was raised: not fixed, or taken back`;
+    const [, read, under] = seen;
+    if (head(fix) !== mergedState(git, under, read, onDev(fix))) return undefined;
+    return `has ${fix} as it was when the finding was raised, apart from what dev brought: not fixed, or taken back`;
   }
   const later = filled(fix) ? readsOf(own.slice(own.indexOf(round) + 1), fix) : [];
   if (later.some(([before, after]) => before !== after)) return undefined;
