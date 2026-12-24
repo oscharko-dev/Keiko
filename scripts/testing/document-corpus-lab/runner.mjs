@@ -341,7 +341,12 @@ function bothRunsProblems(result, available) {
   const resumedProblems =
     resumed === null
       ? []
-      : [...runProblems(resumed), ...jobStatusProblems(resumed.job, expectedJobStatus(available))];
+      : [
+          ...runProblems(resumed),
+          ...jobStatusProblems(resumed.job, expectedJobStatus(available)),
+          // The lab never cancels the resumed run, whatever its documents leave open.
+          ...uncancelledJobProblems(resumed.job),
+        ];
   const problems = [
     ...runProblems(cancelled),
     ...resumedProblems,
@@ -357,18 +362,13 @@ function sameCounts(left, right) {
   return ["documentCount", "chunkCount", "vectorCount"].every((key) => left[key] === right[key]);
 }
 
-// A broken cancel contract is the product's finding (see cancelBreach); null when there is none.
+// A broken cancel contract is the product's finding (see cancelBreach): its problems with every
+// problem of both runs, or null when there is none.
 function cancelFinding(job, available, cancelAfter) {
-  const { cancelled } = job.result;
-  const named = cancelBreach(cancelled, available.length, cancelAfter);
+  const named = cancelBreach(job.result.cancelled, available.length, cancelAfter);
   if (named.length === 0) return null;
-  return {
-    status: "not-judged",
-    // The named breach may also be one of the run problems (a counter contradiction): name it once.
-    problems: [...new Set([...named, ...bothRunsProblems(job.result, available)])],
-    cancelledAt: cancelPoint(cancelled, available.length),
-    job,
-  };
+  // The named breach may also be one of the run problems (a counter contradiction): name it once.
+  return [...new Set([...named, ...bothRunsProblems(job.result, available)])];
 }
 
 // Where the cancelled run stopped, and the work it started after the cancel (0 when healthy).
@@ -390,31 +390,28 @@ async function runCancelResume(ctx, available, uninterrupted) {
   if (job.status !== "completed") return { status: job.status, problems: [job.status], job };
   const { cancelled, resumed, counts } = job.result;
   const cancelledAt = cancelPoint(cancelled, available.length);
+  // Every path with a resumed run compares its state with the uninterrupted job, whatever else broke.
+  const state =
+    resumed === null
+      ? { fields: {}, same: true }
+      : resumedState(job.result, available, uninterrupted);
+  const judged = { cancelledAt, ...state.fields, counts };
   const early = cancelResumeFindings(job.result, available, cancelAfter);
-  if (early.length > 0) return { status: "not-judged", problems: early, cancelledAt, job };
-  const productFinding = cancelFinding(job, available, cancelAfter);
-  if (productFinding !== null) return productFinding;
+  if (early.length > 0) return { status: "not-judged", problems: early, ...judged, job };
+  const breach = cancelFinding(job, available, cancelAfter);
+  if (breach !== null) return { status: "not-judged", problems: breach, ...judged, job };
   const problems = bothRunsProblems(job.result, available);
-  const state = resumedState(job.result, available, uninterrupted);
   if (!cancelledMidway(cancelled, available.length)) {
     // The lab could not test the cancel itself, but any other problem of both runs, and a resumed
     // state that differs from the uninterrupted job, is still the product's finding; only a step with
-    // neither ends the run as a lab failure, and stays visible.
+    // neither ends the run as a lab failure, and stays visible with where the cancel landed.
     if (problems.length > 0 || !state.same) {
-      return { status: "not-judged", problems, cancelledAt, ...state.fields, counts, job };
+      return { status: "not-judged", problems, ...judged, job };
     }
-    ctx.cancelResume = { status: "not-judged", problems: [] };
+    ctx.cancelResume = { status: "not-judged", problems: [], ...judged };
     throw new BenchFailure("the cancelled job did not stop in the middle of the corpus");
   }
-  return {
-    status: resumed.job.status,
-    midway: true,
-    cancelledAt,
-    problems,
-    ...state.fields,
-    counts,
-    job,
-  };
+  return { status: resumed.job.status, midway: true, problems, ...judged, job };
 }
 
 // The resumed state against the uninterrupted all-documents job: status, pod counts, and every

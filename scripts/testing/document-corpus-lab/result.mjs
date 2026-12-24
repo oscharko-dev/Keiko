@@ -108,10 +108,11 @@ export function buildResult({ corpus, run, setup, benchFailure = null, runId }) 
 }
 
 // A whole-corpus job that ended before the failure: its status and problems, which may hold the
-// product's own finding.
+// product's own finding, and for the cancel step where the cancel landed.
 function partialJob(job) {
   if (job === undefined) return null;
-  return { status: job.status, problems: job.problems };
+  const { status, problems, cancelledAt } = job;
+  return cancelledAt === undefined ? { status, problems } : { status, problems, cancelledAt };
 }
 
 function partialRows(partial) {
@@ -199,7 +200,9 @@ function wholeCorpusLines({ allDocuments, cancelResume }) {
 function partialJobLine(label, job) {
   if (job === null || job === undefined) return [];
   const problems = job.problems.join(", ") || "none";
-  return [`${label} (not counted): ${job.status}; problems: ${problems}`, ""];
+  const at =
+    job.cancelledAt === undefined ? "" : `; cancelled at ${cancelPointText(job.cancelledAt)}`;
+  return [`${label} (not counted): ${job.status}; problems: ${problems}${at}`, ""];
 }
 
 function failedMarkdown(result) {

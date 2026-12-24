@@ -1,6 +1,7 @@
 // Document corpus lab (#4836): the run, on documents generated inside the test. Real measured child
 // processes index them through the product; small child scripts written here stand for a crash, a
-// hang, a runaway and a job that cannot set itself up. Needs `npm run build:packages`.
+// runaway and a job that cannot set itself up, and fake children for a hang. Needs
+// `npm run build:packages`.
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -168,7 +169,7 @@ describe("document corpus lab: run on generated documents", () => {
 describe("document corpus lab: measured job process", () => {
   const dir = freshDir("children");
 
-  it("classifies a crash, a hang, a runaway and a job that cannot set itself up", async () => {
+  it("classifies a crash, a runaway and a job that cannot set itself up", async () => {
     const crash = childScript(dir, "crash", `${STARTED}process.exit(7);\n`);
     const early = childScript(dir, "early", "process.exit(7);\n");
     const labIo = childScript(
@@ -955,6 +956,8 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
       problems: ["cancel-not-honoured"],
       cancelledAt: { settled: 2, corpus: 2 },
     });
+    // A broken cancel does not hide a resumed state that lost documents.
+    expect(pastEnd.cancelResume.differsFromUninterrupted).toEqual(["pdf-a", "doc-a"]);
     const unasked = await runStubbed(fixture, cancelResumeStub({ settled: 1, abortSent: false }));
     expect(unasked.cancelResume.problems).toEqual(["cancelled-without-cancel"]);
     // Every document settled, but only through work already under way: the lab could not test.
@@ -982,6 +985,13 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
       "cancelled-run-without-end",
     ]);
     expect(noEnd.cancelResume.cancelledAt).toMatchObject({ settled: null, startedAfterCancel: 1 });
+    expect(noEnd.cancelResume.differsFromUninterrupted).toEqual(["pdf-a", "doc-a"]);
+    // The lab never cancels the resumed run.
+    const resumedCancelled = await runStubbed(
+      fixture,
+      cancelResumeStub(sameState(fixture, { settled: 1, resumedStatus: "cancelled" })),
+    );
+    expect(resumedCancelled.cancelResume.problems).toContain("cancelled-without-cancel");
   });
 
   it("records a cancelled run without an end and a failed reopen as findings, not lab failures", async () => {
@@ -1096,8 +1106,9 @@ describe("document corpus lab: after-job failures, attribution and partial resul
     expect(result.partialAllDocuments).toMatchObject({ problems: [] });
     expect(toMarkdown(result)).toContain("All documents in one job (not counted)");
     expect(toMarkdown(result)).toContain(
-      "Cancelled in the middle and resumed (not counted): not-judged; problems: none",
+      "Cancelled in the middle and resumed (not counted): not-judged; problems: none; cancelled at 2 of 2 documents",
     );
+    expect(result.partialCancelResume.cancelledAt).toMatchObject({ settled: 2, corpus: 2 });
     const withCancel = failedResult({
       setup: {},
       reason: "r",
