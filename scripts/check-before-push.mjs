@@ -12,8 +12,8 @@
 // The commands are read from the `run` steps of the Linux jobs in the pull_request workflows. A check
 // added there runs here as well when its command has one of the forms in CHECKS. LEFT_OUT names the
 // ones that are too long or need something a checkout does not have. This is not
-// the pull request's CI: lint, browsers and the tests under tests/ run only in `npm run ci:local` and
-// on GitHub, and the result names them as not run.
+// the pull request's CI: lint, browsers and the tests under tests/ outside its guard folders run only
+// in `npm run ci:local` and on GitHub, and the result names them as not run.
 
 import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
@@ -503,7 +503,8 @@ export async function main(argv, cwd, { machine = machineProblems } = {}) {
   const interrupt = () => process.exit(130);
   process.once("SIGINT", interrupt);
   try {
-    return await judge(planned, { base, affected, elsewhere, evidence, git, cwd });
+    const head = git("rev-parse", "HEAD");
+    return await judge(planned, { base, head, affected, elsewhere, evidence, git, cwd });
   } finally {
     process.off("exit", remove);
     process.off("SIGINT", interrupt);
@@ -523,7 +524,7 @@ function summarizeFirstStage(failed, second, started) {
 }
 
 /** Builds, runs every planned command and returns the exit code. */
-async function judge(planned, { base, affected, elsewhere, evidence, git, cwd }) {
+async function judge(planned, { base, head, affected, elsewhere, evidence, git, cwd }) {
   const started = Date.now();
   const environment = { QUALITY_BASE_SHA: base, KEIKO_EVIDENCE_DIR: evidence };
   const context = { cwd, environment };
@@ -558,6 +559,9 @@ async function judge(planned, { base, affected, elsewhere, evidence, git, cwd })
     );
   }
   if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
+  // The review record and the secret scan judged the commits of the start only.
+  if (git("rev-parse", "HEAD") !== head)
+    failed.push("the branch moved while this ran: run it again");
   const unchecked = readingTestsUnchecked(tests.reading.length + tests.marked.length);
   return conclude(failed, { leftOut: planned.leftOut, unchecked, affected, untested });
 }

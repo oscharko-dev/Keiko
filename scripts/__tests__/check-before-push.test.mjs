@@ -425,6 +425,13 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain("RED:\n  npm run build");
   }, 30_000);
 
+  it("is red when a commit arrives while it runs, which no earlier step judged", async () => {
+    const late = "git commit --quiet --allow-empty -m late";
+    checkout({ "verify:generated": late });
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("the branch moved while this ran");
+  }, 40_000);
+
   it("is red while a regenerated file is not committed, also when it runs again", async () => {
     const write = "require('node:fs').writeFileSync('generated.txt', 'new')";
     checkout({ "verify:generated": `node -e "${write}"` });
