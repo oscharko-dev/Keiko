@@ -639,7 +639,7 @@ function resumeInterruptedPods(store: KnowledgeStore): void {
 
 // A pod that changed after its shadow re-embed (new or removed chunks) is no longer ready. It is
 // reopened as pending so the run embeds it again; on the run's last round it is failed instead, with
-// a reason the person can read. Returns how many pods it touched.
+// a reason the person can read. Returns how many pods it reopened or failed.
 export function reopenChangedPods(
   store: KnowledgeStore,
   options: { readonly finalRound: boolean },
