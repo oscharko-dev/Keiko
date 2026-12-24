@@ -59,7 +59,7 @@ const CLI_VERIFY_NOT_VERIFIED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["step-refused", "scope-failed"],
+      values: ["step-refused", "scope-failed", "interrupted"],
     },
     deniedCount: { type: "integer", dataClass: "count", required: true },
     frames: {
@@ -184,6 +184,9 @@ function parseArgs(args: readonly string[]): VerifyArgs | null {
 // Node.js: no step ran, which is neither a pass nor a failed check.
 class StepScopeError extends Error {}
 
+// Ctrl+C before the first step: nothing ran, and nothing about the scope failed.
+class InterruptedError extends Error {}
+
 const CONTAINER_STOPPED_NOTE =
   "Note: a container engine is installed but does not answer on this computer or does not run " +
   "Linux containers, so the checks do not use it.\n";
@@ -220,6 +223,9 @@ async function runInHostScope(
     // The handler also covers the wait for the workspace and the removal of the private copies.
     return await withInterrupt(async (signal) => {
       const scope = await host.stepScope(correlationId, signal);
+      const interrupted = (error: unknown): never => {
+        throw signal.aborted ? new InterruptedError("interrupted", { cause: error }) : error;
+      };
       return scope(deps.workspace, async (stepScope) => {
         if (stepScope?.containerEngineStopped === true) io.err(CONTAINER_STOPPED_NOTE);
         const report = await runVerification(plan, {
@@ -232,12 +238,13 @@ async function runInHostScope(
           io.err(PRIVATE_COPY_NOTE);
         }
         return report;
-      });
+      }).catch(interrupted);
     });
   } catch (error) {
     // The CLI's own typed errors and a programming error keep their ordinary reporting.
     const { WorkspaceError } = await loadWorkspaceModule();
     if (error instanceof VerificationError || error instanceof WorkspaceError) throw error;
+    if (error instanceof InterruptedError) throw error;
     if (error instanceof TypeError || error instanceof ReferenceError) throw error;
     throw new StepScopeError(error instanceof Error ? error.message : "unknown error", {
       cause: error,
@@ -296,7 +303,7 @@ async function renderText(report: VerificationReport, io: CliIo): Promise<void> 
 async function logNotVerified(
   host: VerifyHost,
   correlationId: string,
-  stage: "step-refused" | "scope-failed",
+  stage: "step-refused" | "scope-failed" | "interrupted",
   deniedCount: number,
   failure?: unknown,
 ): Promise<void> {
@@ -356,6 +363,39 @@ function exitCodeFor(status: VerificationReport["overallStatus"]): number {
   return status === "passed" || status === "skipped" ? 0 : 1;
 }
 
+// A run that did not check anything says so with its own exit code; a typed workspace or
+// verification error keeps exit 1; anything else is a defect and is thrown on.
+async function reportFailure(
+  error: unknown,
+  io: CliIo,
+  host: VerifyHost,
+  correlationId: string,
+): Promise<number> {
+  const [{ WorkspaceError }, { VerificationError }] = await Promise.all([
+    loadWorkspaceModule(),
+    loadVerification(),
+  ]);
+  if (error instanceof InterruptedError) {
+    await logNotVerified(host, correlationId, "interrupted", 0);
+    io.err("Not checked: interrupted.\n");
+    return EXIT_NOT_VERIFIED;
+  }
+  if (error instanceof StepScopeError) {
+    await logNotVerified(host, correlationId, "scope-failed", 0, error.cause);
+    io.err(`Not checked: ${error.message}\n`);
+    return EXIT_NOT_VERIFIED;
+  }
+  if (error instanceof WorkspaceError) {
+    io.err(`Error [${error.code}]: ${error.message}\n`);
+    return 1;
+  }
+  if (error instanceof VerificationError) {
+    io.err(`Error [${error.code}]: ${error.message}\n`);
+    return 1;
+  }
+  throw error;
+}
+
 export async function runVerifyCli(
   args: readonly string[],
   io: CliIo,
@@ -372,10 +412,7 @@ export async function runVerifyCli(
     io.err(USAGE);
     return 2;
   }
-  const [{ WorkspaceError }, { buildVerificationSummary, VerificationError }] = await Promise.all([
-    loadWorkspaceModule(),
-    loadVerification(),
-  ]);
+  const { buildVerificationSummary } = await loadVerification();
   const correlationId = randomUUID();
   try {
     const report = await runPlan(parsed, io, host, correlationId);
@@ -387,19 +424,6 @@ export async function runVerifyCli(
     await reportRefusal(report, io, host, correlationId);
     return exitCodeFor(report.overallStatus);
   } catch (error) {
-    if (error instanceof StepScopeError) {
-      await logNotVerified(host, correlationId, "scope-failed", 0, error.cause);
-      io.err(`Not checked: ${error.message}\n`);
-      return EXIT_NOT_VERIFIED;
-    }
-    if (error instanceof WorkspaceError) {
-      io.err(`Error [${error.code}]: ${error.message}\n`);
-      return 1;
-    }
-    if (error instanceof VerificationError) {
-      io.err(`Error [${error.code}]: ${error.message}\n`);
-      return 1;
-    }
-    throw error;
+    return reportFailure(error, io, host, correlationId);
   }
 }

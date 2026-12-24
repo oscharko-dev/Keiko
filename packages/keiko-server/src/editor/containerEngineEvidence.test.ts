@@ -43,6 +43,27 @@ describe("servedBackendsRecorded (#4947)", () => {
     ]);
   });
 
+  it("passes over an engine for another platform and says so", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const served = await servedBackendsRecorded(
+      { bubblewrap: false, unshare: false, seatbelt: false, docker: true, podman: true },
+      { cwd: "/private/project", processEnv: {}, platform: "win32" },
+      "engine-asked-000003",
+      {
+        docker: () => Promise.resolve("foreign-platform"),
+        podman: () => Promise.resolve("answered"),
+      },
+    );
+    expect(served.availability).toMatchObject({ docker: false, podman: true });
+    expect(
+      sink.events.filter((event) => event.op === "editor.verification.container-engine"),
+    ).toMatchObject([
+      { extra: { engine: "docker", engineState: "foreign-platform" } },
+      { extra: { engine: "podman", engineState: "answered" } },
+    ]);
+  });
+
   it("records how a client that did not answer was ended, with the same correlation", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "debug" }));

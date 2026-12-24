@@ -461,13 +461,35 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     const raw = readPersistedActivityLog(stateDir);
     expect(raw).not.toContain("secret folder name");
     const [line] = persistedActivityLogLines(raw, "cli.verify.not-verified");
-    expect(JSON.parse(line ?? "{}")).toMatchObject({ notVerifiedStage: "scope-failed" });
+    const logged = JSON.parse(line ?? "{}") as { frames?: unknown; causeChain?: unknown };
+    expect(logged).toMatchObject({ notVerifiedStage: "scope-failed" });
+    expect(logged.frames).toEqual(expect.arrayContaining([expect.stringContaining("verify")]));
   });
 
   it("leaves a programming error as it is", async () => {
     writePackage({ test: 'node -e "process.exit(0)"' });
     const broken = scopeThat(() => Promise.reject(new TypeError("broken")));
     await expect(runVerifyCli(["--dir", dir], makeIo().io, broken)).rejects.toThrow("broken");
+  });
+
+  it("records Ctrl+C during the wait as an interrupt, not as a failed scope", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const sink = createActivityLogSink(join(dir, "control"));
+    const code = await runVerifyCli(["--dir", dir], c.io, {
+      ...scopeThat(() => {
+        process.emit("SIGINT");
+        return Promise.reject(new Error("This operation was aborted"));
+      }),
+      activityLog: () => Promise.resolve(sink),
+    });
+    expect(code).toBe(3);
+    expect(c.err()).toContain("Not checked: interrupted.");
+    const [line] = persistedActivityLogLines(
+      readPersistedActivityLog(join(dir, "control")),
+      "cli.verify.not-verified",
+    );
+    expect(JSON.parse(line ?? "{}")).toMatchObject({ notVerifiedStage: "interrupted" });
   });
 
   it("reads an interrupted run as not checked", async () => {

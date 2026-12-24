@@ -1790,7 +1790,8 @@ do.
 
 `keiko verify` runs its Windows plan in the workflow stage's step scope, so these lines also
 appear for it under its own correlation id. When it cannot verify it records
-`cli.verify.not-verified` (`notVerifiedStage`: `step-refused` or `scope-failed`, `deniedCount`) and exits 3.
+`cli.verify.not-verified` (`notVerifiedStage`: `step-refused`, `scope-failed` or `interrupted`,
+`deniedCount`; a failed scope adds `frames` and `causeChain`) and exits 3.
 
 `editor.verification.windows-step-refused` records a warning with the closed refusal code
 and launch phase. Code zero with `before-launch` records refusal to start the supervisor
@@ -1919,7 +1920,8 @@ the question. Closed values only: never a command, an output or a path.
 `editor.verification.container-engine` records, for each installed container engine a governed check
 would have used, how it answered (`engine`: `docker` or `podman`): `engineState` is `answered` (the
 check may use it), `refused` (stopped, or an endpoint that is not local), `unanswered` (no answer in
-time) or `rejected` (it answered with an error, such as one that is still starting). Every state but
+time), `rejected` (it answered with an error, such as one that is still starting) or
+`foreign-platform` (it runs Windows containers, which cannot run the Linux steps). Every state but
 `answered` counts as not installed, and the next backend is chosen.
 
 The `editor.verification.execute` completion line splits the Windows part of `probeDurationMs`

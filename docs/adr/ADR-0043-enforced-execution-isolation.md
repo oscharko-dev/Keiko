@@ -419,7 +419,8 @@ so a verification run also asks it for `/_ping` once (two seconds) before it cou
 only an engine that answers `200` is available. A refused connection, no answer or another status
 is unavailable, the server never runs the Docker client for it, and the verification's completion
 line records the closed answer as `isolationEngine` (`answered`, `refused`, `unanswered`,
-`rejected`; #4519, 2026-11-22). The CLI receives the local endpoint
+`rejected`, `foreign-platform`; #4519, 2026-11-22). A Windows named pipe is asked too, only for its
+container platform: an engine that answers `Ostype: windows` is `foreign-platform` (#4947). The CLI receives the local endpoint
 explicitly while HOME stays empty; Docker configuration and credentials are never forwarded.
 Container commands use the allowlisted executable name from the image's PATH, not a host symlink
 target such as `npm-cli.js`. Native wrappers continue to use the validated absolute host executable.
