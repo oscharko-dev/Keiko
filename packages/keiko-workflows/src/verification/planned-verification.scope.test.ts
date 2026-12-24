@@ -88,4 +88,16 @@ describe("the verify stage's step scope (#4878)", () => {
     expect(recorded.deps).toHaveLength(1);
     expect(recorded.deps[0]?.stepWorkspace).toBeUndefined();
   });
+
+  it("takes the scope's network availability over the host's own answer", async () => {
+    recorded.deps = [];
+    const scoped = host((_scoped, run) => run({ enforcedNetworkAvailable: true }));
+    await runPlannedVerification(
+      { ...scoped, deps: { ...scoped.deps, verificationEnforcedNetworkAvailable: false } },
+      workspace,
+      memFs(ROOT, {}),
+      { plan: { workspaceRoot: ROOT, steps: [] }, approvedScriptsDigest: undefined },
+    );
+    expect(recorded.deps[0]?.enforcedNetworkAvailable).toBe(true);
+  });
 });

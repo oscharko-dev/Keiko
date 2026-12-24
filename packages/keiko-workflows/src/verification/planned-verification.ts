@@ -79,6 +79,7 @@ export type VerificationStepScopeDeps = Pick<
   | "stepWorkspace"
   | "prepareStepWorkspace"
   | "stepsShareHostTree"
+  | "enforcedNetworkAvailable"
 >;
 
 export type VerificationStepScope = <T>(
@@ -123,7 +124,6 @@ function runPlanned(
 ): ReturnType<typeof runVerification> {
   const { deps } = host;
   return runVerification(planned.plan, {
-    ...stepScope,
     workspace,
     signal: host.signal,
     spawn: deps.spawn ?? nodeSpawnFn,
@@ -145,6 +145,8 @@ function runPlanned(
     ...(deps.verificationEnforcedNetworkAvailable === undefined
       ? {}
       : { enforcedNetworkAvailable: deps.verificationEnforcedNetworkAvailable }),
+    // Last: what the scope states about the backends it chose wins over the host's own answer.
+    ...stepScope,
   });
 }
 

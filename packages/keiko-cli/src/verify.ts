@@ -1,13 +1,26 @@
 // `keiko verify` — the real verification gate (NOT a dry-run). It detects the workspace, builds a
 // plan from the detected npm scripts, runs the allowlisted commands through the #6 safe tool layer
 // under per-command resource limits, and prints a redacted human table (or --json of the report).
-// Exit 0 when overall status is `passed` or `skipped`; 1 when a step did not pass, a step was denied
-// (the report then reads "not verified") or a workspace/runtime error occurred; 2 on a usage error.
+// Exit 0 when overall status is `passed` or `skipped`; 1 when a step did not pass or a
+// workspace/runtime error occurred; 2 on a usage error; 3 when a step was refused before it could run
+// (the report then reads "not verified"), so a refusal is never taken for a pass or a failed check.
 // Mirrors runContextCli's structure (flag parsing, --json, typed error catch at the boundary).
 
-import type { VerificationKind, VerificationReport } from "@oscharko-dev/keiko-verification";
+import { randomUUID } from "node:crypto";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import type {
+  VerificationDeps,
+  VerificationKind,
+  VerificationPlan,
+  VerificationReport,
+} from "@oscharko-dev/keiko-verification";
+import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
+import { cliActivityLogSink } from "./cli-activity-log.js";
 // GEN-PERF-CLI-001 — workspace/verification graphs load on dispatch, not CLI parse.
-import { loadVerification, loadWorkspaceModule } from "./lazy-modules.js";
+import { loadServer, loadVerification, loadWorkspaceModule } from "./lazy-modules.js";
 import type { CliIo } from "./runner.js";
 
 const VALID_KINDS: ReadonlySet<string> = new Set<VerificationKind>([
@@ -24,7 +37,49 @@ const USAGE = `Usage:
 Runs the project's own gates (typecheck, lint, test, build) through the safe tool
 layer under per-command resource limits and prints a redacted evidence summary.
 KIND is one of: test, targeted-test, typecheck, lint, build.
+
+Exit codes: 0 passed or nothing to run, 1 a check failed, 2 usage error,
+3 a check could not run and nothing about it was verified.
 `;
+
+const EXIT_NOT_VERIFIED = 3;
+
+const CLI_VERIFY_NOT_VERIFIED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "cli.verify.not-verified",
+  category: "diagnostic",
+  owner: "keiko-cli",
+  emitter: "verify.reportRefusal",
+  fields: {
+    deniedCount: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["cli-verify-not-verified"],
+  proofIds: ["cli.verify.not-verified.emitted-line"],
+  releaseImpact: "patch",
+});
+
+// The server's one Windows step scope (ADR-0043 D20/D21), the same a workflow's verify stage uses.
+type StepScope = ReturnType<
+  typeof import("@oscharko-dev/keiko-server").workflowVerificationStepScope
+>;
+
+/** What the command asks of the host; injectable so a test needs no Windows machine. */
+export interface VerifyHost {
+  readonly platform: NodeJS.Platform;
+  readonly stepScope: (correlationId: string) => Promise<StepScope>;
+  readonly activityLog: () => Promise<Awaited<ReturnType<typeof cliActivityLogSink>>>;
+}
+
+const NODE_VERIFY_HOST: VerifyHost = {
+  platform: process.platform,
+  stepScope: async (correlationId) =>
+    (await loadServer()).workflowVerificationStepScope(correlationId),
+  activityLog: cliActivityLogSink,
+};
 
 interface VerifyArgs {
   readonly dir: string;
@@ -100,12 +155,33 @@ function parseArgs(args: readonly string[]): VerifyArgs | null {
   return { dir: raw.dir ?? ".", only, changed, json: raw.json };
 }
 
-async function runPlan(parsed: VerifyArgs, io: CliIo): Promise<VerificationReport> {
+// On Windows the plan runs inside the shared step scope, so its steps get the step supervisor and a
+// private copy of the workspace where no container runtime serves. Elsewhere nothing is added.
+async function runInHostScope(
+  plan: VerificationPlan,
+  deps: VerificationDeps,
+  host: VerifyHost,
+  correlationId: string,
+): Promise<VerificationReport> {
+  const { runVerification } = await loadVerification();
+  if (host.platform !== "win32") return runVerification(plan, deps);
+  const scope = await host.stepScope(correlationId);
+  return scope(deps.workspace, (stepScope) =>
+    runVerification(plan, { ...deps, ...stepScope, platform: host.platform }),
+  );
+}
+
+async function runPlan(
+  parsed: VerifyArgs,
+  io: CliIo,
+  host: VerifyHost,
+  correlationId: string,
+): Promise<VerificationReport> {
   const [{ detectWorkspace }, verification] = await Promise.all([
     loadWorkspaceModule(),
     loadVerification(),
   ]);
-  const workspace = detectWorkspace(parsed.dir);
+  const workspace: WorkspaceInfo = detectWorkspace(parsed.dir);
   const catalog = verification.detectScripts(workspace);
   const plan = verification.buildVerificationPlan(workspace, catalog, {
     only: parsed.only,
@@ -116,7 +192,7 @@ async function runPlan(parsed: VerifyArgs, io: CliIo): Promise<VerificationRepor
       "verification plan contains no runnable or skipped steps",
     );
   }
-  return verification.runVerification(plan, {
+  const deps: VerificationDeps = {
     workspace,
     networkEnforcement: "enforce-or-degrade",
     onContainerEnginePassedOver: (engine) => {
@@ -125,7 +201,8 @@ async function runPlan(parsed: VerifyArgs, io: CliIo): Promise<VerificationRepor
         `Note: ${name} is installed but does not answer on this computer, so the checks do not use it.\n`,
       );
     },
-  });
+  };
+  return runInHostScope(plan, deps, host, correlationId);
 }
 
 async function renderText(report: VerificationReport, io: CliIo): Promise<void> {
@@ -141,7 +218,45 @@ async function renderText(report: VerificationReport, io: CliIo): Promise<void> 
   }
 }
 
-export async function runVerifyCli(args: readonly string[], io: CliIo): Promise<number> {
+// A refused run is logged, and on Windows says in one line why and which ways work.
+async function reportRefusal(
+  report: VerificationReport,
+  io: CliIo,
+  host: VerifyHost,
+  correlationId: string,
+): Promise<void> {
+  if (report.overallStatus !== "denied") return;
+  (await host.activityLog()).write(
+    activityLogEvent(
+      CLI_VERIFY_NOT_VERIFIED_OPERATION,
+      { level: "warn", errorKind: "unavailable", correlationId },
+      { deniedCount: report.counts.denied },
+    ),
+  );
+  if (host.platform !== "win32") return;
+  io.err(
+    "Not checked: Windows could not run the check in isolation here. Ask your IT to allow Keiko's " +
+      "helper keiko-runtime-supervisor.exe, or run the check in the Coding Workbench, which asks " +
+      "for your approval.\n",
+  );
+}
+
+// "skipped" (every step skipped, nothing executed) is reported as such since #3390 instead of
+// masquerading as "passed"; for the operator's CLI it is still not a failure -- exit 0, with the
+// summary naming what did not run.
+function exitCodeFor(status: VerificationReport["overallStatus"]): number {
+  if (status === "denied") return EXIT_NOT_VERIFIED;
+  // "skipped" (at least one planned step did not run) is printed as "not fully checked", never as
+  // "passed" (#3390); for the operator's CLI it is still not a failure -- exit 0, with the summary
+  // naming what did not run.
+  return status === "passed" || status === "skipped" ? 0 : 1;
+}
+
+export async function runVerifyCli(
+  args: readonly string[],
+  io: CliIo,
+  host: VerifyHost = NODE_VERIFY_HOST,
+): Promise<number> {
   // Issue #640: handle --help / -h before workflow-arg validation so help discovery exits 0
   // with usage on stdout, not 2 with a validation error on stderr.
   if (args.includes("--help") || args.includes("-h")) {
@@ -158,16 +273,15 @@ export async function runVerifyCli(args: readonly string[], io: CliIo): Promise<
     loadVerification(),
   ]);
   try {
-    const report = await runPlan(parsed, io);
+    const correlationId = randomUUID();
+    const report = await runPlan(parsed, io, host, correlationId);
     if (parsed.json) {
       io.out(`${JSON.stringify(buildVerificationSummary(report), null, 2)}\n`);
     } else {
       await renderText(report, io);
     }
-    // "skipped" (at least one planned step did not run) is printed as "not fully checked", never as
-    // "passed" (#3390); for the operator's CLI it is still not a failure -- exit 0, with the summary
-    // naming what did not run.
-    return report.overallStatus === "passed" || report.overallStatus === "skipped" ? 0 : 1;
+    await reportRefusal(report, io, host, correlationId);
+    return exitCodeFor(report.overallStatus);
   } catch (error) {
     if (error instanceof WorkspaceError) {
       io.err(`Error [${error.code}]: ${error.message}\n`);

@@ -1608,6 +1608,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "cli-verify-not-verified",
+    requiredProductSurfaces: ["keiko-cli"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["cli.verify.not-verified"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["cli.verify.not-verified"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["cli.verify.not-verified"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["cli.verify.not-verified"],
+    requiredEvidenceClasses: ["completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "provisioned-config-adoption",
     requiredProductSurfaces: ["keiko-cli"],
     requiredLifecycleOperations: {

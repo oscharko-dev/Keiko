@@ -362,7 +362,10 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     );
     expect(seen.step).toBeUndefined();
     // Always named, so the planner does not scan and ask a second time.
-    expect(seen.host).toEqual({ sandboxAvailability: DOCKER_INSTALLED });
+    expect(seen.host).toEqual({
+      sandboxAvailability: DOCKER_INSTALLED,
+      enforcedNetworkAvailable: true,
+    });
     expect(resolution.calls).toEqual([]);
   });
 
@@ -390,6 +393,7 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     expect(seen.host).toEqual({
       sandboxAvailability: { ...isolation.installed, docker: false },
       stepsShareHostTree: true,
+      enforcedNetworkAvailable: true,
     });
   });
 
@@ -410,5 +414,28 @@ describe("the Windows step scope of a governed command (#4878)", () => {
       appContainer: true,
     });
     expect(resolution.calls).toEqual(["wf-1"]);
+  });
+
+  // FU-1218-04.3: a verify stage took its network availability from a second, synchronous probe,
+  // which can disagree with the served one that chose the backend.
+  it("states the network availability of the backend it chose", async () => {
+    const scope = workflowVerificationStepScope("wf-2");
+    const step = await scope(workspace(), (deps) =>
+      Promise.resolve(deps?.enforcedNetworkAvailable),
+    );
+    expect(step).toBe(true);
+
+    const refused = await withGovernedWindowsStep(
+      {
+        workspace: workspace(),
+        isolation: {
+          probe: { available: false, backend: "container-docker" },
+          durationMs: 1,
+          installed: DOCKER_INSTALLED,
+        },
+      },
+      (_step, host) => Promise.resolve(host?.enforcedNetworkAvailable),
+    );
+    expect(refused).toBe(false);
   });
 });

@@ -747,7 +747,7 @@ async function runInWindowsStep<T>(
  */
 export type HostStepBackends = Pick<
   VerificationDeps,
-  "sandboxAvailability" | "stepsShareHostTree"
+  "sandboxAvailability" | "stepsShareHostTree" | "enforcedNetworkAvailable"
 > & {
   /** The host's only isolation is a container engine that is installed and does not answer. */
   readonly containerEngineStopped?: true;
@@ -762,9 +762,12 @@ function onlyEngineStopped({ installed, probe }: TimedNetworkIsolationProbe): bo
 
 function hostStepBackends(timed: TimedNetworkIsolationProbe): HostStepBackends {
   const stopped = onlyEngineStopped(timed) ? { containerEngineStopped: true as const } : {};
+  // From the probe that chose the backends, so a plan never asks a second one that may disagree.
+  const network = { enforcedNetworkAvailable: timed.probe.available };
   if (!timed.probe.available)
     return {
       ...stopped,
+      ...network,
       sandboxAvailability: {
         ...(timed.installed ?? probeBackends()),
         docker: false,
@@ -779,6 +782,7 @@ function hostStepBackends(timed: TimedNetworkIsolationProbe): HostStepBackends {
   );
   return {
     ...stopped,
+    ...network,
     ...(sandboxAvailability === undefined ? {} : { sandboxAvailability }),
     ...(stepsShareHostTree === undefined ? {} : { stepsShareHostTree }),
   };
@@ -791,6 +795,7 @@ export interface WorkflowVerificationStepScopeDeps {
   readonly stepWorkspace?: (() => WorkspaceInfo) | undefined;
   readonly prepareStepWorkspace?: PrivateStepWorkspace["prepare"] | undefined;
   readonly stepsShareHostTree?: boolean | undefined;
+  readonly enforcedNetworkAvailable?: boolean | undefined;
 }
 
 /**
@@ -810,6 +815,7 @@ export function workflowVerificationStepScope(
           ? host
           : {
               ...step.runDeps,
+              enforcedNetworkAvailable: true,
               stepWorkspace: step.workspace,
               prepareStepWorkspace: step.prepare,
             },

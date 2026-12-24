@@ -2,7 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { runVerifyCli } from "./verify.js";
+import { createActivityLogSink } from "@oscharko-dev/keiko-server";
+import {
+  expectActivityLogProof,
+  persistedActivityLogLines,
+  readPersistedActivityLog,
+} from "../../../tests/support/activity-log-proof.js";
+import { runVerifyCli, type VerifyHost } from "./verify.js";
 import type { CliIo } from "./runner.js";
 
 interface Captured {
@@ -311,4 +317,72 @@ describe("runVerifyCli", () => {
       rmSync(orphan, { recursive: true, force: true });
     }
   }, 15_000);
+});
+
+// FU-1218-04.4: on Windows without a container runtime `keiko verify` never got the step scope every
+// other governed check has, so it refused each step even where the helper is allowed.
+describe("runVerifyCli — Windows step scope (#4842)", () => {
+  const NO_BACKEND = {
+    bubblewrap: false,
+    unshare: false,
+    seatbelt: false,
+    docker: false,
+    podman: false,
+    windowsAppContainer: false,
+  };
+
+  function windowsHost(entered: string[]): VerifyHost {
+    return {
+      platform: "win32",
+      activityLog: () => Promise.resolve(createActivityLogSink(join(dir, "control"))),
+      stepScope: (correlationId) =>
+        Promise.resolve(async (workspace, run) => {
+          entered.push(`${correlationId.length > 0 ? "correlated" : "bare"}:${workspace.root}`);
+          return run({ sandboxAvailability: NO_BACKEND, enforcedNetworkAvailable: false });
+        }),
+    };
+  }
+
+  it("runs the plan inside the shared step scope", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const entered: string[] = [];
+    await runVerifyCli(["--dir", dir], makeIo().io, windowsHost(entered));
+    expect(entered).toHaveLength(1);
+    expect(entered[0]).toMatch(/^correlated:/u);
+  });
+
+  it("reads as not checked, with its own exit code and the ways that work", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const code = await runVerifyCli(["--dir", dir], c.io, windowsHost([]));
+    expect(code).toBe(3);
+    expect(c.out()).toContain("Verification: not verified (denied)");
+    expect(c.err()).toContain("keiko-runtime-supervisor.exe");
+    expect(c.err()).toContain("Coding Workbench");
+  });
+
+  it("logs one body-free line for a refused run through the real sink", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const stateDir = join(dir, "control");
+    const sink = createActivityLogSink(stateDir);
+    await runVerifyCli(["--dir", dir], makeIo().io, {
+      ...windowsHost([]),
+      activityLog: () => Promise.resolve(sink),
+    });
+    const raw = readPersistedActivityLog(stateDir);
+    expect(raw).not.toContain(dir);
+    const [line] = persistedActivityLogLines(raw, "cli.verify.not-verified");
+    expect(
+      expectActivityLogProof("cli.verify.not-verified.emitted-line", line ?? ""),
+    ).toMatchObject({ errorKind: "unavailable", deniedCount: 1 });
+  });
+
+  it("keeps the exit code of the refusal for --json", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const code = await runVerifyCli(["--dir", dir, "--json"], c.io, windowsHost([]));
+    expect(code).toBe(3);
+    expect(JSON.parse(c.out())).toMatchObject({ overallStatus: "denied" });
+    expect(c.err()).toContain("Coding Workbench");
+  });
 });
