@@ -1791,7 +1791,7 @@ do.
 `keiko verify` runs its Windows plan in the workflow stage's step scope, so these lines also
 appear for it under its own correlation id. When it cannot verify it records
 `cli.verify.not-verified` (`notVerifiedStage`: `step-refused`, `scope-failed` or `interrupted`,
-`deniedCount`; a failed scope adds `frames` and `causeChain`) and exits 3.
+`deniedCount`; a failed scope, or an interrupt that surfaced as an error, adds `frames` and `causeChain`) and exits 3.
 
 `editor.verification.windows-step-refused` records a warning with the closed refusal code
 and launch phase. Code zero with `before-launch` records refusal to start the supervisor
