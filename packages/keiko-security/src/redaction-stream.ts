@@ -1,5 +1,6 @@
 import { yamlPublicationNeedsContext } from "./redaction-yaml.js";
 import { privateKeyBodyStart } from "./redaction-private-key.js";
+import { completedProseLine } from "./redaction-prose-line.js";
 import {
   completeCodePrefix,
   mayEndCodeFence,
@@ -137,6 +138,7 @@ class BlockRedactor implements StreamingRedactor {
       (line) =>
         (completedMarkdownLabel(line) || !yamlPublicationNeedsContext(line)) &&
         this.redactText(line) === line,
+      (line) => completedProseLine(line) && this.redactText(line) === line,
     );
     this.waitingForTerminal ||= context.retainUntilTerminal || start < code.end;
     return start;
