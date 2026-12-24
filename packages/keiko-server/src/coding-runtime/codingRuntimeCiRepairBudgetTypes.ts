@@ -45,7 +45,6 @@ export interface CiRepairBudgetContext {
   readonly correlationId: string;
   readonly limits: CiRepairLimits;
   readonly stillAuthorized: () => boolean;
-  readonly pausedMs?: (() => number) | undefined;
 }
 export type CiRepairBudgetBlockReason =
   | "authority-denied"

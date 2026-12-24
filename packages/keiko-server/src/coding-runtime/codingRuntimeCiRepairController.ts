@@ -338,7 +338,7 @@ export class CodingRuntimeCiRepairController implements CiRepairExecutionBudget 
     if (
       admittedCredit(result) &&
       result.record !== undefined &&
-      this.receiptWithinBudget(context, result.record, attempt.attemptId, charge)
+      this.receiptWithinBudget(result.record, attempt.attemptId, charge)
     )
       return { record: result.record };
     return { reason: result.status === "blocked" ? result.reason : "invalid-binding" };
@@ -353,16 +353,15 @@ export class CodingRuntimeCiRepairController implements CiRepairExecutionBudget 
     return (
       admittedCredit(result) &&
       result.record !== undefined &&
-      this.receiptWithinBudget(context, result.record, attemptId, charge)
+      this.receiptWithinBudget(result.record, attemptId, charge)
     );
   }
   private receiptWithinBudget(
-    context: CiRepairBudgetContext,
     record: CiRepairBudgetRecord,
     attemptId: string,
     charge: CiRepairCharge,
   ): boolean {
-    const now = this.deps.now() - (context.pausedMs?.() ?? 0);
+    const now = this.deps.now();
     const attempt = active(record);
     return (
       attempt?.attemptId === attemptId &&

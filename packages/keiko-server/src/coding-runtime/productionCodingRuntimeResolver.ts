@@ -1271,7 +1271,6 @@ function repositoryRuntimeBinding(
     context,
     signal,
     stillAuthorized: (): boolean => runtimeMutationLive(input, context, minted, authority),
-    pausedMs: () => authority.pausedMs(minted.authorityRef.runId),
     policyAllowsWithoutApproval: (action) => codeTaskDeliveryPolicyAllows(authority, action),
   };
 }
@@ -1539,6 +1538,22 @@ function acceptedRunDeadline(authority: RunToolSurfaceInput["authority"], runId:
   return deadlineMs;
 }
 
+// The accepted run owns this controller and deadline. Idle time must end its private resources
+// too; no tool call, authority re-query or Jira-specific TTL is required.
+function armAcceptedRunExpiry(
+  { input, request, authority }: Omit<RunToolSurfaceInput, "signal">,
+  controller: AbortController,
+  deadlineMs: number,
+  onAborted: Parameters<typeof armRunExpiry>[3],
+): void {
+  armRunExpiry(
+    controller,
+    (nowMs) => authority.runtimeDeadline(request.runId, nowMs) ?? deadlineMs,
+    () => runtimeNow(input).getTime(),
+    onAborted,
+  );
+}
+
 function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRunRecord {
   const { input, request, context, minted, authority, research, onRuntimeEvent } = args;
   const deadlineMs = acceptedRunDeadline(authority, request.runId);
@@ -1558,14 +1573,7 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
   });
   const detachLease = attachedRuntimeMutationLease(input, surface, backend, request.runId);
   const finishJira = runPrivateFinalizer(input, request.runId);
-  // The accepted run owns this controller and deadline. Idle time must end its private resources
-  // too; no tool call, authority re-query or Jira-specific TTL is required.
-  armRunExpiry(
-    controller,
-    (nowMs) => authority.runtimeDeadline(request.runId, nowMs) ?? deadlineMs,
-    () => runtimeNow(input).getTime(),
-    finishJira,
-  );
+  armAcceptedRunExpiry(args, controller, deadlineMs, finishJira);
   recordConfirmedPodBindings(input, request);
   return {
     manager: backend.manager,
@@ -2049,6 +2057,31 @@ function runWorkspaceReadPort(
   };
 }
 
+function commandRunnerOption(
+  input: ProductionCodingRuntimeResolverInput,
+): Pick<ProductionManagedWorktreeToolInput, "commandRunner"> {
+  return input.commandRunner === undefined ? {} : { commandRunner: input.commandRunner };
+}
+
+function runEditOptions(
+  options: ManagedToolFacadeInput,
+): Pick<ProductionManagedWorktreeToolInput, "observeEditOutcome" | "approvalProofVerifier"> {
+  const runId = options.minted.authorityRef.runId;
+  return {
+    observeEditOutcome: runEditOutcomeObserver(options.editOutcomes, runId),
+    approvalProofVerifier: options.codingToolApprovals,
+  };
+}
+
+// The run's expiry as it stands now: a pause moves it (#4883).
+function activeExpiryOf({
+  authority,
+  minted,
+  context,
+}: Pick<ManagedToolFacadeInput, "authority" | "minted" | "context">): () => string {
+  return (): string => authority.activeExpiresAt(minted.authorityRef.runId, context.expiresAt);
+}
+
 function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFacade {
   const {
     input,
@@ -2064,8 +2097,7 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     resolveWorkspaceRootAccess,
     childModel,
   } = options;
-  const activeExpiresAt = (): string =>
-    authority.activeExpiresAt(minted.authorityRef.runId, context.expiresAt);
+  const activeExpiresAt = activeExpiryOf(options);
   return createProductionManagedWorktreeToolFacade({
     toolProfile: options.toolProfile,
     authority,
@@ -2091,12 +2123,11 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     ...mutationPortOptions(options),
     invocationRegistry,
     repositorySemanticSearch: options.semanticSearch,
-    observeEditOutcome: runEditOutcomeObserver(options.editOutcomes, minted.authorityRef.runId),
-    approvalProofVerifier: options.codingToolApprovals,
+    ...runEditOptions(options),
     ...runtimeGitFacadeOptions(options),
+    ...commandRunnerOption(input),
     skillCatalog,
     explicitSkillInvocations: explicitSkills,
-    ...(input.commandRunner === undefined ? {} : { commandRunner: input.commandRunner }),
     ...managedVerificationOptions(input, minted, onRuntimeEvent),
     ...runManifestAdmission(input, context, minted, request.correlationId, activeExpiresAt),
     ...runObservers(options),

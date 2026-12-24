@@ -226,10 +226,6 @@ class SqliteCiRepairBudgetStore implements CodingRuntimeCiRepairBudgetStore {
       return blocked("storage-unavailable");
     }
   }
-  // The repair's runtime limit counts the run's active time, never a pause.
-  private activeNow(context: CiRepairBudgetContext): number {
-    return (this.deps.now?.() ?? Date.now()) - (context.pausedMs?.() ?? 0);
-  }
   private scope(context: CiRepairBudgetContext): Scope | CiRepairBudgetResult {
     if (!context.stillAuthorized()) return blocked("authority-denied");
     if (!validContext(context)) return blocked("invalid-binding");
@@ -237,7 +233,7 @@ class SqliteCiRepairBudgetStore implements CodingRuntimeCiRepairBudgetStore {
     if (snapshot === undefined) return blocked("invalid-binding");
     const draft = liveDraft(snapshot, context, (runId) => this.deps.snapshots.get(runId));
     if (draft === undefined) return blocked("invalid-binding");
-    const now = this.activeNow(context);
+    const now = this.deps.now?.() ?? Date.now();
     if (!validTime(now, context)) return blocked("invalid-input");
     const current = this.load(snapshot, context);
     if (current !== undefined && now < current.updatedAtMs) return blocked("clock-drift", current);

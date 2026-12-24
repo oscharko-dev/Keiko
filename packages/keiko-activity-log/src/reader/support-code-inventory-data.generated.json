@@ -2670,6 +2670,7 @@
     "keiko-server/mcp/mcpOAuthCredentialStore",
     "keiko-server/mcp/mcpOAuthIssuer",
     "keiko-server/mcp/mcpReconnectPolicy",
+    "keiko-server/mcp/mcpRelayRefusalWindows",
     "keiko-server/mcp/mcpServerConfirmationDigest",
     "keiko-server/mcp/mcpServerRegistry",
     "keiko-server/mcp/mcpSettingsImport",
