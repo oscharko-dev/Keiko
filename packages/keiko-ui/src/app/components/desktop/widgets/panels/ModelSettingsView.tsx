@@ -1408,9 +1408,10 @@ export function ModelsTabContent(props: ModelsTabContentProps): ReactNode {
     );
   }
   if (!props.gatewayConfigured) {
+    // A failed load says nothing about the stored connection: no invitation to set up a new one.
+    if (error !== null) return <div className={styles.cmpModelSettings}>{error}</div>;
     return (
       <div className={styles.cmpModelSettings}>
-        {error}
         <SetupHint
           mark="model"
           flush

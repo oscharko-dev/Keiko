@@ -1500,6 +1500,13 @@ describe("SettingsPanel gateway readiness checks", () => {
 });
 
 describe("SettingsPanel load-error handling (uiux-fix C287/C285)", () => {
+  it("asks to connect no gateway while the stored connection could not be read", async () => {
+    fetchConfigMock.mockRejectedValueOnce(new Error("HTTP 500"));
+    render(<SettingsPanel />);
+    await screen.findByRole("alert");
+    expect(screen.queryByTestId("models-connect-hint")).toBeNull();
+  });
+
   it.each([
     ["", "did not respond"],
     ["Failed to fetch", "did not respond"],
