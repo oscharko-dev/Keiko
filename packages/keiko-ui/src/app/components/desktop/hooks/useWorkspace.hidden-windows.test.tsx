@@ -164,6 +164,21 @@ describe("a restored layout with a window the interface does not offer", () => {
     expect(stored<AppWindow>(WS_LS).map((w) => w.id)).toEqual(["agents-1", "quality-1"]);
   });
 
+  it("stores it again when another tab wrote a layout without it", async () => {
+    seed([SHOWN, HIDDEN]);
+    render(<Harness />);
+    await settle();
+
+    fromSiblingTab([SHOWN, win({ id: "agents-2", x: 500 })]);
+    await settle();
+
+    expect(stored<AppWindow>(WS_LS).map((w) => w.id)).toEqual([
+      "agents-1",
+      "agents-2",
+      "quality-1",
+    ]);
+  });
+
   it("does not apply again what differs only in where the stored list holds it", async () => {
     seed([SHOWN]);
     render(<Harness />);
@@ -247,7 +262,7 @@ describe("a restored layout with a window the interface does not offer", () => {
   });
 
   it("does not carry it into another storage scope", async () => {
-    const scoped = (key: string, scope: string): string => `${key}.${scope}`;
+    const scoped = (key: string, scope: string): string => `${key}:${scope}`;
     window.localStorage.setItem(scoped(WS_LS, "one"), JSON.stringify([SHOWN, HIDDEN]));
     window.localStorage.setItem(scoped(WS_LS, "two"), JSON.stringify([SHOWN]));
     const { rerender } = render(<Harness scope="one" />);

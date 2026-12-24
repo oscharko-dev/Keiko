@@ -1906,8 +1906,10 @@ function useWorkspaceStorageSync({
       // must not be immediately re-written to localStorage (echoing back exactly
       // what the sibling tab wrote). suppressNextServerPersistRef already guards
       // the server PUT; this guards the localStorage write.
-      suppressNextLocalPersistRef.current = true;
       applyPersistedWorkspaceSnapshot(snapshot, layout, zc, worldVP());
+      // A kept window the sibling left out has to be written back, or a reload loses it (#4887).
+      suppressNextLocalPersistRef.current =
+        layout.hiddenRef.current.wins.length === splitHiddenWindows(snapshot).hidden.wins.length;
     };
     window.addEventListener("storage", onStorage);
     return () => {
