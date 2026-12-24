@@ -254,6 +254,7 @@ function ModelRoleSelect({
       ref={controlRef}
       className={styles.cmpRoleSelect}
       aria-label={label}
+      title={value === "" ? fallback : value}
       value={value}
       disabled={pending}
       onChange={(event) => onChange(event.currentTarget.value)}

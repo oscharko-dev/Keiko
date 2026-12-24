@@ -571,6 +571,36 @@ describe("GatewaySetupDialog", () => {
     expect(status).toHaveTextContent(/verify it in Settings > Models/i);
   });
 
+  // keiko-lab #37: the dialog reloaded after under two seconds although no chat call had answered.
+  it.each([
+    ["models it could not verify", { unverifiedChatModelIds: ["silent-chat"] }],
+    // A reranker that answered its probe is not listed; one still listed did not get wired.
+    ["a reranker it did not wire", { unsupportedModels: [{ id: "rr", reason: "rerank" }] }],
+  ] as const)("stays open until read when setup reports %s", async (_case, findings) => {
+    vi.mocked(setupGateway).mockResolvedValueOnce({
+      ok: true,
+      testedModelId: "chat",
+      testedModelIds: ["chat"],
+      providerCount: 1,
+      models: [],
+      config: {
+        providers: [],
+        circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
+      },
+      ...findings,
+    });
+    // At first run the shell keeps the dialog open only if it is told before the catalog refresh.
+    const held = vi.fn();
+    render(<GatewaySetupDialog onAwaitingContinue={held} />);
+    await userEvent.type(screen.getByLabelText(/base url/i), "https://llm-gateway.example.com/v1");
+    await userEvent.type(screen.getByLabelText(/api token/i), "example-token");
+    await userEvent.click(screen.getByRole("button", { name: /test & save/i }));
+    await screen.findByRole("status");
+
+    expect(screen.getByRole("button", { name: /^continue$/i })).toBeInTheDocument();
+    expect(held).toHaveBeenCalledOnce();
+  });
+
   it("exposes an optional Figma access token field in gateway setup", () => {
     render(<GatewaySetupDialog />);
 

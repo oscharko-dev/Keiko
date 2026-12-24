@@ -3404,6 +3404,7 @@
     "keiko-ui/app/components/desktop/markdown-editor/markdown-document-controller",
     "keiko-ui/app/components/desktop/markdown-editor/markdown-editor-commands",
     "keiko-ui/app/components/desktop/modals/CommandPalette",
+    "keiko-ui/app/components/desktop/modals/FirstRunGatewaySetup",
     "keiko-ui/app/components/desktop/modals/GatewayConfigUpload",
     "keiko-ui/app/components/desktop/modals/GatewaySetupDialog",
     "keiko-ui/app/components/desktop/modals/NewWindowDialog",

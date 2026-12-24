@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a7973bf0733c7a9c0ac3d1e8503be1ffefd053f33d7d5dd6425c0ba459b694b5",
+    "catalogDigest": "e7daca919f332a79aa19c75beac612aa0723a7bc9f04d79e3824c40817b8a42c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -32097,8 +32097,8 @@
         "failureClasses": ["gateway-setup-target"],
         "proofIds": ["gateway.setup.target.accepted.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gateway-setup.ts:8086",
-        "emitterSites": ["packages/keiko-server/src/gateway-setup.ts:8113"]
+        "registrationSite": "packages/keiko-server/src/gateway-setup.ts:8105",
+        "emitterSites": ["packages/keiko-server/src/gateway-setup.ts:8132"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -32740,7 +32740,7 @@
         "proofIds": ["gateway.tool-calling.verification.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gateway-setup.ts:189",
-        "emitterSites": ["packages/keiko-server/src/gateway-setup.ts:10490"]
+        "emitterSites": ["packages/keiko-server/src/gateway-setup.ts:10539"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -33265,7 +33265,7 @@
         "proofIds": ["gateway.voice.setup.resolved.line"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/gateway-setup.ts:220",
-        "emitterSites": ["packages/keiko-server/src/gateway-setup.ts:10512"]
+        "emitterSites": ["packages/keiko-server/src/gateway-setup.ts:10561"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -147737,63 +147737,63 @@
     {
       "op": "POST /api/gateway/setup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:6356",
+      "site": "packages/keiko-server/src/gateway-setup.ts:6375",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/gateway/setup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:7633",
+      "site": "packages/keiko-server/src/gateway-setup.ts:7652",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/gateway/setup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:8010",
+      "site": "packages/keiko-server/src/gateway-setup.ts:8029",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/gateway/setup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:8035",
+      "site": "packages/keiko-server/src/gateway-setup.ts:8054",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/gateway/setup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:8062",
+      "site": "packages/keiko-server/src/gateway-setup.ts:8081",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/gateway/setup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:8350",
+      "site": "packages/keiko-server/src/gateway-setup.ts:8369",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/gateway/setup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:8375",
+      "site": "packages/keiko-server/src/gateway-setup.ts:8394",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/gateway/setup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:8663",
+      "site": "packages/keiko-server/src/gateway-setup.ts:8685",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/gateway/setup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:8839",
+      "site": "packages/keiko-server/src/gateway-setup.ts:8861",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -150653,7 +150653,7 @@
     {
       "op": "gateway.capability",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:10377",
+      "site": "packages/keiko-server/src/gateway-setup.ts:10426",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -150679,14 +150679,14 @@
     {
       "op": "gateway.config.save",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:9732",
+      "site": "packages/keiko-server/src/gateway-setup.ts:9781",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "gateway.context-window",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-setup.ts:10434",
+      "site": "packages/keiko-server/src/gateway-setup.ts:10483",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -150942,7 +150942,7 @@
     {
       "op": "gateway.setup.target.accepted",
       "category": "gateway",
-      "site": "packages/keiko-server/src/gateway-setup.ts:8089",
+      "site": "packages/keiko-server/src/gateway-setup.ts:8108",
       "package": "keiko-server"
     },
     {

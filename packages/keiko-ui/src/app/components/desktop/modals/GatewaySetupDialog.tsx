@@ -1068,7 +1068,13 @@ function resolveSuccessMessage(input: ResolveSuccessMessageInput): string {
 type GatewaySubmissionOutcome =
   | { readonly kind: "validation-error"; readonly message: string }
   | { readonly kind: "embedding-preview"; readonly preview: GatewaySetupEmbeddingChangePreview }
-  | { readonly kind: "success"; readonly message: string; readonly skippedModelCount: number };
+  | {
+      readonly kind: "success";
+      readonly message: string;
+      readonly skippedModelCount: number;
+      /** Something did not work: the dialog stays until the person has read it. */
+      readonly needsReading?: boolean;
+    };
 
 function sendGatewaySetup(
   body: GatewaySetupInput,
@@ -1178,6 +1184,7 @@ async function performGatewaySubmission(
     // only skippedModelIds reloaded after 800 ms over a message that also named unsupported,
     // dropped or unverified models — long enough to render, too short to read.
     skippedModelCount: reportedModelCount(result),
+    needsReading: reportedModelCount(result) > 0,
   };
 }
 
@@ -2737,6 +2744,13 @@ interface GatewaySetupActionsProps {
   readonly busy: boolean;
   readonly success: string | undefined;
   readonly canSubmit: boolean;
+  /** Set while a saved result with findings waits to be read; continuing reloads Keiko. */
+  readonly onContinue: (() => void) | undefined;
+}
+
+// The submit button is replaced, so focus moves to its successor instead of being lost.
+function focusOnMount(node: HTMLButtonElement | null): void {
+  node?.focus();
 }
 
 function GatewaySetupActions({
@@ -2745,8 +2759,18 @@ function GatewaySetupActions({
   busy,
   success,
   canSubmit,
+  onContinue,
 }: GatewaySetupActionsProps): ReactNode {
   const t = useGatewaySetupTranslate();
+  if (onContinue !== undefined) {
+    return (
+      <div className="gw-actions">
+        <button className="gw-submit" type="button" onClick={onContinue} ref={focusOnMount}>
+          {t("gatewaySetup.ui.continue")}
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="gw-actions">
       {onCancel !== undefined ? (
@@ -2827,8 +2851,11 @@ export function GatewaySetupDialog({
   preserveExisting = false,
   storedApiKeyHeaderName,
   storedModels = [],
+  onAwaitingContinue,
 }: {
   readonly onCancel?: (() => void) | undefined;
+  /** A saved result has findings to read: a host that would unmount the dialog keeps it. */
+  readonly onAwaitingContinue?: (() => void) | undefined;
   readonly preserveExisting?: boolean | undefined;
   readonly storedApiKeyHeaderName?: string | undefined;
   readonly storedModels?: readonly ModelCapability[] | undefined;
@@ -2967,6 +2994,7 @@ export function GatewaySetupDialog({
   const [error, setError] = useState<string | undefined>();
   const [errorCode, setErrorCode] = useState<string | undefined>();
   const [success, setSuccess] = useState<string | undefined>();
+  const [awaitingContinue, setAwaitingContinue] = useState(false);
   const storedVoiceProviderExists = storedVoiceModels(storedModels).length > 0;
   const realtimeIdentityRef = useRef<ProviderIdentity | undefined>(
     preserveExisting ? storedRealtimeModelId(storedModels) : undefined,
@@ -3460,6 +3488,7 @@ export function GatewaySetupDialog({
     setError(undefined);
     setErrorCode(undefined);
     setSuccess(undefined);
+    setAwaitingContinue(false);
     // All controls (incl. the focused submit) become disabled while testing,
     // which would drop focus to <body> and break the Tab trap — park focus on
     // the dialog container instead (audit C186).
@@ -3525,6 +3554,8 @@ export function GatewaySetupDialog({
       setApiKey("");
       setSuccess(outcome.message);
       setEmbeddingChange(undefined);
+      // Said before the announcement: the catalog refresh it starts may unmount this dialog.
+      if (outcome.needsReading === true) onAwaitingContinue?.();
       // The stored configuration is now a different one. Announce it before the reload window opens:
       // for the ~1s the success message is on screen the Settings panel is still mounted, and every
       // readiness verdict it remembers describes the gateway that was just replaced.
@@ -3537,6 +3568,10 @@ export function GatewaySetupDialog({
       ) {
         onCancel();
         window.dispatchEvent(new CustomEvent(OPEN_MODEL_MIGRATION_EVENT));
+        return;
+      }
+      if (outcome.needsReading === true) {
+        setAwaitingContinue(true);
         return;
       }
       reloadTimerRef.current = window.setTimeout(
@@ -3794,6 +3829,7 @@ export function GatewaySetupDialog({
             busy={busy}
             success={success}
             canSubmit={canSubmit}
+            onContinue={awaitingContinue ? (): void => window.location.reload() : undefined}
           />
         </div>
       </dialog>

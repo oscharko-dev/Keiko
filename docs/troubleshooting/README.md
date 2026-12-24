@@ -396,9 +396,9 @@ same base URL, the host trust store is missing the chain.
   ```
 
 - Confirm the gateway base URL ends with `/v1` for OpenAI-compatible
-  gateways. For Azure AI Foundry endpoints the host suffix
-  `.services.ai.azure.com` is detected automatically and the
-  `/openai/v1` path is appended where required.
+  gateways. For Azure endpoints the host suffixes
+  `.services.ai.azure.com` and `.openai.azure.com` are detected
+  automatically and the `/openai/v1` path is appended where required.
 - Do not disable TLS verification globally with `NODE_TLS_REJECT_UNAUTHORIZED=0`.
   Keiko refuses to weaken TLS verification because it would defeat the
   audited transport posture documented in

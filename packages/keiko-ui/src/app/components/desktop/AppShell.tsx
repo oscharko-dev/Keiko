@@ -51,6 +51,7 @@ import {
   readWorkspaceCameraSmoothness,
   WORKSPACE_CAMERA_SMOOTHNESS_EVENT,
 } from "./workspace-appearance";
+import { FirstRunGatewaySetup } from "./modals/FirstRunGatewaySetup";
 import { type Cfg } from "./modals/PermControl";
 import { useChatSession } from "./hooks/useChatSession";
 import { useTheme } from "./hooks/useTheme";
@@ -3608,7 +3609,7 @@ function AppShellInner(): ReactNode {
                         onClose={closeCommands}
                       />
                     ) : null}
-                    {needsGatewaySetup ? <GatewaySetupDialog /> : null}
+                    <FirstRunGatewaySetup needed={needsGatewaySetup} Dialog={GatewaySetupDialog} />
                   </AnnouncerProvider>
                 </WsContext.Provider>
               </WorkspaceReplaceBufferProvider>
