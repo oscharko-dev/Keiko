@@ -123,7 +123,7 @@ function targetSupportLaunchers(target) {
 let fixtureBuildAttempt = 1;
 // The commit and run the portable manifests name: the tag build's, unless a test says otherwise.
 const tagBuildNamed = Object.freeze({ commitSha: HEAD_SHA, runId: 123456789 });
-export const PULL_REQUEST_BUILD = Object.freeze({ commitSha: "b".repeat(40), runId: 900 });
+const PULL_REQUEST_BUILD = Object.freeze({ commitSha: "b".repeat(40), runId: 900 });
 let fixtureBuild = tagBuildNamed;
 let fixtureTagBuiltTargets = [];
 // Targets a later attempt staged again, by platform target.

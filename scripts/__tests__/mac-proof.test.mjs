@@ -2,7 +2,7 @@
 // it says; everything else covers nothing.
 
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -323,6 +323,22 @@ posix("several refs in one push", () => {
     expect(git(work, "ls-remote", "origin", "refs/mac-proofs/*")).toContain(
       "refs/mac-proofs/own/a",
     );
+  });
+});
+
+posix("the signer's git", () => {
+  it("stores a proof without advice on the operator's screen", () => {
+    // Its stderr is the operator's terminal, so a process of its own shows what would be read there.
+    const script = [
+      `import { pushRefs, storeCommit } from ${JSON.stringify(join(ROOT, "scripts", "sign-mac-proof.mjs"))};`,
+      `const stored = storeCommit(${JSON.stringify(work)}, { x: "x" }, "quiet");`,
+      `pushRefs(${JSON.stringify(work)}, { "refs/mac-proofs/quiet/a": stored });`,
+    ].join("\n");
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      encoding: "utf8",
+    });
+    expect(run.status).toBe(0);
+    expect(run.stderr).not.toMatch(/graft/iu);
   });
 });
 
