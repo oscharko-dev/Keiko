@@ -181,7 +181,8 @@ file Windows does not run is named as such, no longer as a failing check.
 1.24 — #4885 amends D17 and D20 (2026-12-22): the install trusts the person's certificate
 authorities, reads scopes from their own registries, reaches Keiko's forward proxy by the
 registry's scheme, and ends npm early with a named reason when the registry cannot be reached. An
-installed container engine that does not answer counts as not installed for every caller.
+installed container engine that does not answer, or does not run Linux containers, counts as not
+installed for every caller.
 
 ## Context
 
@@ -2089,6 +2090,9 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   verify` and a workflow, which looked only at `PATH` before. The assured pre-filter plans with the
   same answer and proves each backend on its own. A governed command outside the verifier is refused
   when no other backend encloses it, instead of failing inside the engine's client.
+- **Docker running Windows containers.** The steps run a Linux image, so an engine that answers its
+  ping with the Windows platform is no backend either (`foreign-platform`). Docker on Windows
+  answered, was picked, and every check ended as failed within a fraction of a second.
 - **The person's tree.** Seatbelt steps run on this host, against the person's own `node_modules`,
   which the run's shell uses too. Their D17 install is that tree's install, under the host-shell
   rules of #4522 (consumer `host-shell`): for this host as it is, without a target probe, leaving a

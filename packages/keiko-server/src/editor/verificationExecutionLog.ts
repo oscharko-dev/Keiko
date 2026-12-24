@@ -87,6 +87,7 @@ const CONTAINER_ENGINE_ANSWER_VALUES = [
   "refused",
   "unanswered",
   "rejected",
+  "foreign-platform",
 ] as const satisfies readonly ContainerEngineAnswer[];
 
 const NETWORK_ENFORCEMENT_VALUES = [

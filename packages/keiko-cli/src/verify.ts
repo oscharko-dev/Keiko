@@ -185,8 +185,8 @@ function parseArgs(args: readonly string[]): VerifyArgs | null {
 class StepScopeError extends Error {}
 
 const CONTAINER_STOPPED_NOTE =
-  "Note: a container engine is installed but does not answer on this computer, so the checks do " +
-  "not use it.\n";
+  "Note: a container engine is installed but does not answer on this computer or does not run " +
+  "Linux containers, so the checks do not use it.\n";
 
 const PRIVATE_COPY_NOTE =
   "Note: the checks ran in a private copy of the project; files a build writes are not kept.\n";
@@ -272,7 +272,8 @@ async function runPlan(
     onContainerEnginePassedOver: (engine) => {
       const name = engine === "docker" ? "Docker" : "Podman";
       io.err(
-        `Note: ${name} is installed but does not answer on this computer, so the checks do not use it.\n`,
+        `Note: ${name} is installed but does not answer on this computer or does not run Linux ` +
+          "containers, so the checks do not use it.\n",
       );
     },
   };
