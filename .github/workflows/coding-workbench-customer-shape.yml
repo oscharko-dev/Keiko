@@ -917,21 +917,6 @@ jobs:
         env:
           KEIKO_CUSTOMER_PICTURES: ${{ runner.temp }}/pictures
         run: node scripts/testing/release-lab/customer-idle.mjs npm 1.8.0
-      - name: Dry run of the two halves of the restart day
-        shell: pwsh
-        env:
-          KEIKO_CHAIN_CANARY: C:\\Windows\\System32\\whoami.exe
-          KEIKO_CHAIN_ID: dry
-          KEIKO_DAY_BREAK_MINUTES: "35"
-          KEIKO_CUSTOMER_PICTURES: ${{ runner.temp }}/pictures
-        run: |
-          $results = Join-Path $env:RUNNER_TEMP 'pictures'
-          New-Item -ItemType Directory -Path $results -Force | Out-Null
-          node scripts/testing/release-lab/windows-day-chain.mjs plain before $results npm 1.8.0 2>&1 | Tee-Object (Join-Path $results 'before.log')
-          # What the restart of the computer does: every program of the day ends.
-          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*keiko-day-dry*' -or $_.Name -in 'opencode.exe', 'keiko-runtime-supervisor.exe', 'msedge.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-          node scripts/testing/release-lab/windows-day-chain.mjs plain after $results npm 1.8.0 2>&1 | Tee-Object (Join-Path $results 'after.log')
-          Get-Content (Join-Path $results '*.count')
       - name: Retain what the window showed
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

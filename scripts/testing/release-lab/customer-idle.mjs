@@ -30,7 +30,7 @@ const BUTTON_MS = 15_000;
 const TASK_MS = 480_000;
 export const DRAFT = "This message is typed and not sent yet.";
 const UNPAIRED = /not paired|Connect browser to|browser has to be connected/iu;
-const APPROVE = /^(Approve|Allow|Confirm)/u;
+const APPROVE = /^(Approve|Allow|Apply|Confirm)/u;
 
 const said = async (page) =>
   withoutPaths(
@@ -214,7 +214,8 @@ async function measure(root, name, artifact, minutes) {
     await runWay(product, session, way, {
       repository: product.repository,
       text: "Reply briefly without changing anything.",
-      budgetMs: TASK_MS,
+      // The window stays open through the whole absence, so the budget covers it as well.
+      budgetMs: TASK_MS + minutes * 60_000,
       plan: () => ({ next: () => undefined }),
       afterwards: async (window, picture, workbench) => {
         const here = { product, window, workbench, twin };
