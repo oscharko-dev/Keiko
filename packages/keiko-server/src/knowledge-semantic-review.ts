@@ -120,8 +120,9 @@ export function reviewAnchors(
   const anchors: ReviewAnchor[] = [];
   for (let position = start; position < end;) {
     const bound = knowledgeWindowEnd(document.text, Math.min(end, position + 750));
-    const newline = document.text.lastIndexOf("\n", bound - 1);
-    const next = newline > position + 150 ? newline + 1 : bound;
+    // Inside this anchor only, so that a document without line breaks is not walked back each time.
+    const newline = document.text.slice(position, bound).lastIndexOf("\n");
+    const next = newline > 150 ? position + newline + 1 : bound;
     const text = knowledgeSourceWindow(document.text, position, next, redact, projected);
     if (text === undefined) return [];
     anchors.push({
