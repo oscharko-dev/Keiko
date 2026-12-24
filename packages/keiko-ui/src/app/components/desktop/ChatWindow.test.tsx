@@ -80,6 +80,7 @@ import {
 } from "./hooks/usePdfCitationPreview";
 import type {
   Chat,
+  ChatConnectedScope,
   ChatMessage,
   ConversationMemoryActionWire,
   GroundedAnswer,
@@ -3170,6 +3171,60 @@ describe("ChatWindow local knowledge scope disclosure", () => {
     const option = screen.getByRole("option", { name: "Live Files context" });
     expect(option).not.toBeDisabled();
     expect(screen.queryByText(/Connect a Files window to this chat/u)).toBeNull();
+  });
+
+  // #4987 — with several folder or file scopes and no Knowledge Pod the choice cannot change
+  // anything: the picker snapped back to "Multiple sources" without a word.
+  it.each<{ readonly sources: string; readonly second: ChatConnectedScope }>([
+    {
+      sources: "two folders",
+      second: { kind: "workspace-root", root: "/repo-b", relativePaths: [], connectedAtMs: 2 },
+    },
+    {
+      sources: "a folder and one file from it",
+      second: { kind: "files", root: "/repo-a", relativePaths: ["src/a.ts"], connectedAtMs: 2 },
+    },
+  ])("greys out Live Files and says why when only $sources are connected", async ({ second }) => {
+    const user = userEvent.setup();
+    renderWindow(
+      makeSession({
+        activeChat: makeChat({
+          connectedScopes: [
+            { kind: "workspace-root", root: "/repo-a", relativePaths: [], connectedAtMs: 1 },
+            second,
+          ],
+        }),
+      }),
+    );
+
+    await openCombobox(user, "Grounding mode");
+
+    const option = screen.getByRole("option", { name: /Live Files context/u });
+    expect(option).toBeDisabled();
+    expect(option).toHaveTextContent("The connected sources are already used together.");
+    await user.click(option);
+    expect(updateChatMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps Live Files selectable when several folders and a Knowledge Pod are connected", async () => {
+    const user = userEvent.setup();
+    renderWindow(
+      makeSession({
+        activeChat: makeChat({
+          connectedScopes: [
+            { kind: "workspace-root", root: "/repo-a", relativePaths: [], connectedAtMs: 1 },
+            { kind: "workspace-root", root: "/repo-b", relativePaths: [], connectedAtMs: 2 },
+          ],
+          localKnowledgeScopes: [
+            { kind: "capsule", capsuleId: makeCapsuleId("cap-a"), connectedAtMs: 3 },
+          ],
+        }),
+      }),
+    );
+
+    await openCombobox(user, "Grounding mode");
+
+    expect(screen.getByRole("option", { name: "Live Files context" })).not.toBeDisabled();
   });
 
   it("clears mixed folder and knowledge grounding when Model only is selected", async () => {

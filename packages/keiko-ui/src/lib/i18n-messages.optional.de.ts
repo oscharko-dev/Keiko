@@ -5891,6 +5891,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.grounding.liveFiles": "Live-Dateikontext",
   "chat.grounding.liveFilesUnavailableHint":
     "Verbinde ein Files-Fenster mit diesem Chat, um Antworten in deinem Repository zu verankern.",
+  "chat.grounding.liveFilesMultipleSourcesHint":
+    "Die verbundenen Quellen werden bereits zusammen genutzt.",
   "chat.grounding.multiple": "Mehrere Quellen",
   "chat.grounding.disconnectConfirm":
     "Dadurch werden {count} Grounding-{sourceLabel} getrennt. Fortfahren?",

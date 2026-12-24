@@ -4963,10 +4963,21 @@ async function applyLocalKnowledgeScopeChange(
   }
 }
 
+// Audit F-12 — a disabled option must say why. Choosing "Live Files context" only removes the
+// connected Knowledge Pods, so with several folder or file scopes and no pod it would change
+// nothing (#4987).
+function liveFilesDisabledHint(chat: Chat, t: I18nTranslate): string | undefined {
+  if (!hasFolderGroundingScope(chat)) return t("chat.grounding.liveFilesUnavailableHint");
+  if (groundingFolderCount(chat) > 1 && !hasConnectorGroundingScope(chat)) {
+    return t("chat.grounding.liveFilesMultipleSourcesHint");
+  }
+  return undefined;
+}
+
 function staticGroundingOptions(
   value: string,
   loading: boolean,
-  liveFilesAvailable: boolean,
+  liveFilesHint: string | undefined,
   t: I18nTranslate,
   noneLabel: string,
 ): ScopeOption[] {
@@ -4975,8 +4986,8 @@ function staticGroundingOptions(
     {
       value: "files",
       label: t("chat.grounding.liveFiles"),
-      disabled: loading || !liveFilesAvailable,
-      ...(liveFilesAvailable ? {} : { description: t("chat.grounding.liveFilesUnavailableHint") }),
+      disabled: loading || liveFilesHint !== undefined,
+      ...(liveFilesHint === undefined ? {} : { description: liveFilesHint }),
     },
   ];
   if (value === "multi") {
@@ -5009,7 +5020,7 @@ function GroundingModeSelect({
   noneLabel,
   loading,
   disabled,
-  liveFilesAvailable,
+  liveFilesHint,
   capsuleChoices,
   capsuleSetChoices,
   t,
@@ -5020,7 +5031,7 @@ function GroundingModeSelect({
   readonly noneLabel: string;
   readonly loading: boolean;
   readonly disabled: boolean;
-  readonly liveFilesAvailable: boolean;
+  readonly liveFilesHint: string | undefined;
   readonly capsuleChoices: readonly ScopeOption[];
   readonly capsuleSetChoices: readonly ScopeOption[];
   readonly t: I18nTranslate;
@@ -5028,7 +5039,7 @@ function GroundingModeSelect({
   readonly onValueChange: (next: string) => void;
 }): ReactNode {
   const options = [
-    ...staticGroundingOptions(value, loading, liveFilesAvailable, t, noneLabel),
+    ...staticGroundingOptions(value, loading, liveFilesHint, t, noneLabel),
     ...catalogGroundingOptions(capsuleChoices, capsuleSetChoices, loading),
   ];
   return (
@@ -5189,9 +5200,6 @@ function LocalKnowledgeScopeControl({
     t,
     lk,
   );
-  // Audit F-12 — a disabled option must say why: without a connected Files source the reason
-  // for the greyed-out "Live Files context" entry is otherwise undiscoverable.
-  const liveFilesAvailable = hasFolderGroundingScope(chat);
   // C172 — a catalog load failure surfaces here too, with a retry; an update error wins.
   // A lost browser connection is the header's to say; the catalog reloads once it is back.
   const loadFailure =
@@ -5213,7 +5221,7 @@ function LocalKnowledgeScopeControl({
         noneLabel={terminology.none}
         loading={loading}
         disabled={controlsDisabled}
-        liveFilesAvailable={liveFilesAvailable}
+        liveFilesHint={liveFilesDisabledHint(chat, t)}
         capsuleChoices={capsuleChoices}
         capsuleSetChoices={capsuleSetChoices}
         t={t}
