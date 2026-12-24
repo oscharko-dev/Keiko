@@ -1414,6 +1414,7 @@ function useTaskAtHome(
   if (
     detail !== null &&
     input.workspace?.loading !== true &&
+    input.workspace?.readFailed !== true &&
     taskScopeMatches(detail, input, false)
   )
     atHome.current = detail.task.id;

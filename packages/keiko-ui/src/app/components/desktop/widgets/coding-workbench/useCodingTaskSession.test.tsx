@@ -1226,11 +1226,13 @@ describe("a restored task that the workspace read then leaves", () => {
     ["keeps what was typed while the workspace was still being read", true, "", 0],
     ["discards an empty composer's draft as before", true, "empty", 1],
     ["discards the draft of a task that was at home here", false, "", 1],
+    ["keeps what was typed while the workspace could not be read", true, "unreadable", 0],
   ] as const)("%s", async (_name, unreadFirst, composer, resets) => {
     const onDraftReset = vi.fn();
     const onDraftHeld = vi.fn();
     const read = activeWorkspace();
-    const unread = { ...read, loading: true, activeInstance: null };
+    const failed = composer === "unreadable";
+    const unread = { ...read, loading: !failed, readFailed: failed, activeInstance: null };
     const elsewhere = {
       ...read,
       activeInstance: { ...read.activeInstance!, workspaceId: "ws-two" },
