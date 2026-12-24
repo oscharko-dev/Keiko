@@ -103,4 +103,20 @@ describe("stream redaction releases finished prose lines", () => {
   it("leaves strict publication of blank lines as it was", () => {
     expect(createStreamingRedactor(redact).push("\r\n[\n")).toBe("");
   });
+
+  it("never publishes material before a footer whose header never arrived", () => {
+    const end = ["-----END ", "PRIVATE KEY-----"].join("");
+    const text = `Hinweis: ok\nMIIabcdefgh\nref: x\n${end}\n`;
+    for (let at = 0; at <= text.length; at += 1) {
+      const stream = floorStream();
+      const shown = stream.push(text.slice(0, at)) + stream.push(text.slice(at)) + stream.finish();
+      expect(shown, `split ${at.toString()}`).toBe(floor(text));
+    }
+  });
+
+  it("stays quick on many headers without a footer", () => {
+    const begin = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
+    const stream = floorStream();
+    for (let line = 0; line < 500; line += 1) expect(stream.push(`${begin}\n`)).toBe("");
+  });
 });

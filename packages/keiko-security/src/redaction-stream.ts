@@ -1,5 +1,5 @@
 import { yamlPublicationNeedsContext } from "./redaction-yaml.js";
-import { privateKeyBodyStart } from "./redaction-private-key.js";
+import { privateKeyBodyStart, privateKeyRegions } from "./redaction-private-key.js";
 import { completedProseLine } from "./redaction-prose-line.js";
 import {
   completeCodePrefix,
@@ -50,15 +50,13 @@ function privateKeyScope(
   return { start: open === undefined ? before : Math.min(before, open), completedThrough };
 }
 
-// A publication boundary never falls inside a key block, a closed one included: the lines after it
-// would be redacted without the header that hides them.
+// A publication boundary never falls inside a key block, a closed or head-truncated one included:
+// the lines after it would be redacted without the boundary that hides them.
 function outsideKeyBlock(text: string, boundary: number): number {
-  const block = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gu;
-  for (const match of text.matchAll(block)) {
-    if (match.index >= boundary) break;
-    if (boundary < match.index + match[0].length) return match.index;
-  }
-  return boundary;
+  const inside = privateKeyRegions(text).find(
+    (region) => region.closed && region.start < boundary && boundary < region.end,
+  );
+  return inside?.start ?? boundary;
 }
 
 function literalPrefixStart(text: string, before: number, literals: readonly string[]): number {
