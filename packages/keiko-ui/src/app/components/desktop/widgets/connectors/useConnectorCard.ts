@@ -54,6 +54,24 @@ function useCardPanels(identity: string, busy: boolean): CardPanels {
     },
   };
 }
+/** How this card reads its connector again and hands the answer to the list. */
+function publication(
+  client: AtlassianConnectorsClient,
+  authRef: string,
+  onDeleted: (authRef: string) => void,
+  onUpdated: (metadata: AtlassianConnectorMetadata) => void,
+): {
+  readonly publish: (metadata: AtlassianConnectorMetadata | undefined) => void;
+  readonly inspect: () => Promise<AtlassianConnectorMetadata | undefined>;
+} {
+  return {
+    publish: (metadata): void => {
+      if (metadata === undefined) onDeleted(authRef);
+      else onUpdated(metadata);
+    },
+    inspect: async () => (await client.listConnectors()).find((item) => item.authRef === authRef),
+  };
+}
 interface LocalVerification {
   readonly key: string;
   readonly status: AtlassianConnectorVerifyStatus;
@@ -68,17 +86,17 @@ export function useConnectorCard(
   const operation = useConnectorOperation(identity);
   const panels = useCardPanels(identity, operation.busy);
   const [verification, setVerification] = useState<LocalVerification>();
-  const publish = (metadata: AtlassianConnectorMetadata | undefined): void => {
-    if (metadata === undefined) onDeleted(connector.authRef);
-    else onUpdated(metadata);
-  };
-  const inspect = async (): Promise<AtlassianConnectorMetadata | undefined> =>
-    (await client.listConnectors()).find((item) => item.authRef === connector.authRef);
+  const { publish, inspect } = publication(client, connector.authRef, onDeleted, onUpdated);
   return {
     ...operation,
     ...panels,
     verifyStatus: verification?.key === identity ? verification.status : undefined,
-    refresh: () => operation.run("refresh", inspect, publish),
+    // What is stored now is newer than the answer of an earlier Verify.
+    refresh: () =>
+      operation.run("refresh", inspect, (metadata) => {
+        setVerification(undefined);
+        publish(metadata);
+      }),
     verify: () =>
       operation.run(
         "verify",
