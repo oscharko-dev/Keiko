@@ -168,8 +168,8 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    the status open). A job whose documents are expected to index but which ends `failed` is
    a finding, and so is a job cause outside the closed sets or `INDEXING_INTERRUPTED`. Undecided
    entries that could tip the rule leave the status open, but a job that never reached its end is
-   always a finding (`job-without-end`), and so is a single or all-documents job that ends
-   `cancelled`, which the lab never asks of them (`cancelled-without-cancel`). The product raises a counter for every document it settles
+   always a finding (`job-without-end`), and so is a single or all-documents job, or the resumed run, that
+   ends `cancelled`, which the lab never asks of them (`cancelled-without-cancel`). The product raises a counter for every document it settles
    before the event leaves, so in every run that reached its end its counters (processed, failed and
    skipped documents) must equal the documents the lab saw settle; otherwise the run shows
    `job-counters-inconsistent`.
@@ -249,7 +249,8 @@ peak memory would leave invariant 5 unchecked). A
 clean exit after the child called the product, without a result and without saying it wrote one,
 was ended by the product: a `crash`. So is a bare exit code 3 (a native `abort()` also gives it on
 Windows) or an unannounced 74 after that point. When a run fails this way, `result.json` still lists the single-document rows, the
-all-documents job and the cancel-and-resume step gathered before the failure, marked as not counted.
+all-documents job and the cancel-and-resume step gathered before the failure, marked as not counted; the cancel step keeps
+where the cancel landed.
 
 Any other error inside `run` or `download` (a full disk, a file held by another program, a list
 that cannot be read, a lab folder that is a file) is a lab failure too: exit code 2, named only by the error's name, never a crash that would read as exit
