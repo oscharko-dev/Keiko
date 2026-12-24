@@ -70,6 +70,7 @@ import {
 } from "../chunking/index.js";
 import {
   getCapsule,
+  holdEmbeddingSpacePin,
   updateCapsuleEmbeddingModelIdentity,
   updateCapsuleState,
 } from "../capsule-lifecycle.js";
@@ -4346,7 +4347,19 @@ function logJobFinished(state: RunState, result: IndexingResult): void {
 }
 
 // The durable end of a run: the job row, the pod's state and the closing line of the log.
+function holdPinForEarlierVectors(state: RunState): void {
+  const held = holdEmbeddingSpacePin(state.options.store, state.capsule.id);
+  if (held === undefined) return;
+  state.capsule = held;
+  emitPreflightActivity(state.options.logSink, state.logContext, {
+    op: "embedding.preflight.identity-retained",
+    observedDimensions: held.embeddingModelIdentity.vectorDimensions,
+    providerDigest: logDigest(held.embeddingModelIdentity.provider),
+  });
+}
+
 function finalize(state: RunState, status: IndexingResult["status"]): IndexingResult {
+  holdPinForEarlierVectors(state);
   const finishedAt = state.now();
   finalizeJobRow(state.options.store._internal.db, {
     id: state.jobId,

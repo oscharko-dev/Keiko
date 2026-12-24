@@ -518,6 +518,32 @@ export function updateCapsuleEmbeddingModelIdentity(
   return capsule;
 }
 
+const SELECT_OLDEST_OTHER_SPACE_SQL = [
+  "SELECT embedding_space_fingerprint AS fingerprint FROM vectors",
+  "WHERE capsule_id = :c AND embedding_space_fingerprint <> :pin",
+  "ORDER BY created_at LIMIT 1",
+].join(" ");
+
+// A pod's embedding-space fingerprint moves only when every vector carries the new one. While any
+// vector is still of an earlier space the pod stays pinned to it, so a failed, cancelled or partial
+// refresh never passes for a renewed pod. Returns the pod when the pin was taken back.
+export function holdEmbeddingSpacePin(
+  store: KnowledgeStore,
+  id: KnowledgeCapsuleId,
+): KnowledgeCapsule | undefined {
+  const identity = getCapsule(store, id)?.embeddingModelIdentity;
+  if (identity?.embeddingSpaceFingerprint === undefined) return undefined;
+  const earlier = store._internal.db
+    .prepare(SELECT_OLDEST_OTHER_SPACE_SQL)
+    .get({ c: String(id), pin: identity.embeddingSpaceFingerprint }) as
+    { readonly fingerprint: string } | undefined;
+  if (earlier === undefined) return undefined;
+  return updateCapsuleEmbeddingModelIdentity(store, id, {
+    ...identity,
+    embeddingSpaceFingerprint: earlier.fingerprint,
+  });
+}
+
 export interface CapsuleDetailsPatch {
   readonly displayName?: string;
   readonly description?: string;

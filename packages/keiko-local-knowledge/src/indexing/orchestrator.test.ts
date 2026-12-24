@@ -1804,6 +1804,61 @@ describe("runIndexingJob — embedding capability preflight", () => {
     }
   });
 
+  it.each(["failed", "succeeded", "full"] as const)(
+    "moves the pod's embedding-space fingerprint only with every vector (%s)",
+    async (refresh) => {
+      fixture.cleanup();
+      const pinned: EmbeddingModelIdentity = {
+        ...DEFAULT_EMBEDDING,
+        normalization: "l2",
+        instructionVersion: "keiko-embedding-input-v1",
+        embeddingSpaceFingerprint: "keiko-embedding-space-fingerprint-v1:aaaaaaaaaaaaaaaaaaaaaaaa",
+      };
+      fixture = buildFixture({ "alpha.txt": "Lorem ipsum dolor sit amet. ".repeat(8) }, pinned);
+      const space = (salt: string, chunks: "ok" | "failed"): IndexingOptions["embeddingAdapter"] =>
+        scriptedAdapter({
+          responder: (req) =>
+            chunks === "failed" && !isEmbeddingCapabilityProbe(req.input)
+              ? { ok: false, kind: "invalid-response" }
+              : {
+                  ok: true,
+                  value: {
+                    vector: deterministicVector(salt + req.input, pinned.vectorDimensions),
+                    modelId: pinned.modelId,
+                  },
+                },
+        });
+      const spaces = (): { readonly pod: unknown; readonly vectors: readonly unknown[] } => ({
+        pod: getCapsule(fixture.store, fixture.capsuleId)?.embeddingModelIdentity
+          .embeddingSpaceFingerprint,
+        vectors: fixture.store._internal.db
+          .prepare("SELECT DISTINCT embedding_space_fingerprint AS f FROM vectors")
+          .all()
+          .map((row) => (row as { readonly f: unknown }).f),
+      });
+      await drain(
+        runIndexingJob(buildOptions(fixture, { embeddingAdapter: space("", "ok"), force: true })),
+      );
+      const before = spaces();
+      const log: KnowledgeLogEvent[] = [];
+      await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            embeddingAdapter: space("moved", refresh === "failed" ? "failed" : "ok"),
+            force: refresh !== "succeeded",
+            logSink: { write: (event): void => void log.push(event) },
+          }),
+        ),
+      );
+      const after = spaces();
+      expect(after.vectors).toStrictEqual([after.pod]);
+      expect(after.pod === before.pod).toBe(refresh !== "full");
+      expect(log.some((line) => line.op === "embedding.preflight.identity-retained")).toBe(
+        refresh !== "full",
+      );
+    },
+  );
+
   it("reuses a recent preflight until the injected clock expires its cache entry", async () => {
     let requestCount = 0;
     let now = 1_000;

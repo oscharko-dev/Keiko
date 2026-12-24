@@ -158,4 +158,17 @@ describe("emitPreflightActivity — Activity Log proofs", () => {
     );
     expect(persisted).toMatchObject({ observedDimensions: 768 });
   });
+
+  it("resolves embedding.preflight.identity-retained.dimensions", () => {
+    const events = emitAndCapture({
+      op: "embedding.preflight.identity-retained",
+      observedDimensions: 768,
+      providerDigest: DIGEST,
+    });
+    const persisted = expectActivityLogProof(
+      "embedding.preflight.identity-retained.dimensions",
+      persistedLineFor("embedding.preflight.identity-retained", events),
+    );
+    expect(persisted).toMatchObject({ observedDimensions: 768 });
+  });
 });
