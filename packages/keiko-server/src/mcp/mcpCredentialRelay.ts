@@ -238,6 +238,8 @@ const MCP_RELAY_OPERATION = defineActivityLogOperation({
     // Consecutive failures behind a recycle or a backoff, and how long the next attempt must wait.
     failureCount: OPTIONAL_COUNT,
     backoffMs: OPTIONAL_COUNT,
+    // How many calls one backoff window refused, written once when the window ends.
+    refusedCallCount: OPTIONAL_COUNT,
     frames: {
       type: "string-array",
       dataClass: "opaque-id",
@@ -273,6 +275,7 @@ export interface McpRelayLine
       | "redactedCount"
       | "failureCount"
       | "backoffMs"
+      | "refusedCallCount"
     > {
   readonly method?: McpRelayMethod | undefined;
   readonly status?: number | undefined;
@@ -290,6 +293,7 @@ const MCP_RELAY_LINE_FIELDS = [
   "durationMs",
   "failureCount",
   "backoffMs",
+  "refusedCallCount",
 ] as const;
 
 /** Counts and closed values only; never a credential, a URL or a server name. */

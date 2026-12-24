@@ -615,13 +615,14 @@ function refuseDuringBackoff(
     policy.admit(name);
     return undefined;
   } catch (error) {
-    recordMcpRelay(options.log, correlationId, {
-      action: "request",
-      outcome: "refused",
-      reason: "reconnect-backoff",
-      failureCount: policy.failures(name),
-      backoffMs: policy.remainingMs(name),
-    });
+    if (policy.refused(name, correlationId))
+      recordMcpRelay(options.log, correlationId, {
+        action: "request",
+        outcome: "refused",
+        reason: "reconnect-backoff",
+        failureCount: policy.failures(name),
+        backoffMs: policy.remainingMs(name),
+      });
     return error instanceof ManagedMcpError ? error : new ManagedMcpError("backoff");
   }
 }
@@ -731,11 +732,24 @@ async function waitForRelayConnection(
   }
 }
 
+// A backoff window that ends says once how many calls it refused.
+function reconnectPolicy(options: ConnectionOptions): McpReconnectPolicy {
+  return new McpReconnectPolicy(options.now, (refusals) => {
+    recordMcpRelay(options.log, refusals.correlationId, {
+      action: "request",
+      outcome: "refused",
+      reason: "reconnect-backoff",
+      failureCount: refusals.failures,
+      refusedCallCount: refusals.count,
+    });
+  });
+}
+
 export function createConfiguredMcpConnections(input: ConnectionOptions): ConfiguredMcpConnections {
   const options = { ...input, windows: process.platform === "win32" };
   const lifetime = new AbortController();
   const connections = new Map<string, ConnectionEntry>();
-  const policy = new McpReconnectPolicy(options.now);
+  const policy = reconnectPolicy(options);
   const manager: ConfiguredMcpConnections = {
     inspect: (correlationId) =>
       options.settings
@@ -761,6 +775,7 @@ export function createConfiguredMcpConnections(input: ConnectionOptions): Config
     close: async (): Promise<void> => {
       const pending = [...connections.values()];
       lifetime.abort();
+      policy.close();
       const closing = pending.map(async ({ connection }) => (await connection).close());
       if (options.nativeOwner !== undefined) closing.push(options.nativeOwner.close());
       const drained = Promise.allSettled(closing);
