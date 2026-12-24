@@ -1228,6 +1228,7 @@ describe("a restored task that the workspace read then leaves", () => {
     ["discards the draft of a task that was at home here", false, "", 1],
   ] as const)("%s", async (_name, unreadFirst, composer, resets) => {
     const onDraftReset = vi.fn();
+    const onDraftHeld = vi.fn();
     const read = activeWorkspace();
     const unread = { ...read, loading: true, activeInstance: null };
     const elsewhere = {
@@ -1245,6 +1246,7 @@ describe("a restored task that the workspace read then leaves", () => {
           selection: undefined,
           draftWritten,
           onDraftReset,
+          onDraftHeld,
         }),
       { initialProps: { workspace: unreadFirst ? unread : read, draftWritten: false } },
     );
@@ -1254,6 +1256,8 @@ describe("a restored task that the workspace read then leaves", () => {
     rerender({ workspace: elsewhere, draftWritten });
     await waitFor(() => expect(result.current.detail).toBeNull());
     expect(onDraftReset).toHaveBeenCalledTimes(resets);
+    // Kept text is released from the task, or Start would stay refused.
+    if (resets === 0) expect(onDraftHeld).toHaveBeenLastCalledWith(undefined);
   });
 });
 

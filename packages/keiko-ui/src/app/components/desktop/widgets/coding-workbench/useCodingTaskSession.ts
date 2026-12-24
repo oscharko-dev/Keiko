@@ -1378,6 +1378,8 @@ function useSyncScope(
       // A restored task that was never at home here takes nothing the person wrote with it.
       const current = latest.current;
       const keepsText = current.draftWritten === true && atHome.current !== task.task.id;
+      // Nor does that task keep holding it: a held draft would leave Start refused.
+      if (keepsText) current.onDraftHeld?.(undefined);
       reportTaskLeft(keepsText ? { ...current, onDraftReset: undefined } : current);
     },
     [atHome, forgetDraftOwner, latest, left],
