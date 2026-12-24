@@ -65,8 +65,9 @@ the tree it describes.
    repository path.
 4. Enter every finding of the round under `findings`: `part`, `summary` and `status`, `confirmed` or `refuted`.
    A refuted one has a `reason`. A confirmed one has `cause`, `proof` and `fix`, the path of the file that fixes
-   it. Where the finding's round read that file, what is pushed has to differ from it; else a later round has to read
-   a change of it. The check does not see whether the fix holds. One that was there before has `preExisting: true` and `followUp`. A round with
+   it. Where the finding's round read that file, what is pushed has to differ from it. Else a later round of the same
+   record has to read a change of it, or the file is one the record read and `dev` has again. An imported finding that
+   misses this is corrected in its record. The check does not see whether the fix holds. One that was there before has `preExisting: true` and `followUp`. A round with
    findings names a `verifier`.
 5. Commit the fixes and run `plan` again, until the last round confirms nothing that must be fixed.
 6. When `dev` was merged after a round, `plan` adds a merge check: one reader checks the change against the merged

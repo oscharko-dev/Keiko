@@ -157,7 +157,7 @@ const readsOf = (rounds, path) =>
  * change of the file. Only recorded states are compared, never a commit, so that the answer is the
  * same in every clone.
  */
-function fixProblem({ own, head }, round, finding) {
+function fixProblem({ own, head, onDev }, round, finding) {
   const { fix } = finding;
   const [seen] = filled(fix) ? readsOf([round], fix) : [];
   if (seen !== undefined) {
@@ -166,6 +166,8 @@ function fixProblem({ own, head }, round, finding) {
   }
   const later = filled(fix) ? readsOf(own.slice(own.indexOf(round) + 1), fix) : [];
   if (later.some(([before, after]) => before !== after)) return undefined;
+  // Given back to `dev`: nothing is left to read, but a round of this record has to have read it once.
+  if (filled(fix) && readsOf(own, fix).length > 0 && head(fix) === onDev(fix)) return undefined;
   return `names no file that changed after it: name one that its round read, or that a later round read`;
 }
 
@@ -228,7 +230,7 @@ export function isRecord(record) {
 }
 
 /**
- * The problems of one record; `head` gives the pushed state of a path.
+ * The problems of one record; `head` gives the pushed state of a path, `onDev` the one on `dev`.
  */
 export function recordProblems(context, record) {
   const { git } = context;

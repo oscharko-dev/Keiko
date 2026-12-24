@@ -838,3 +838,20 @@ describe("what the fifth review found", () => {
     expect(problems()).toEqual([]);
   });
 });
+
+describe("what the sixth review found", () => {
+  it("accepts a file given back to dev that only an earlier round read", () => {
+    commit({ "src/a.mjs": lines(21) });
+    review();
+    commit({ "src/b.mjs": "b\n" });
+    review();
+    after((record) => {
+      const finding = { part: "r2p1", summary: "s", status: "confirmed", cause: "c" };
+      record.rounds[1].findings = [{ ...finding, proof: "p", fix: "src/a.mjs" }];
+      record.rounds[1].verifier = "verifier";
+    });
+    expect(problems().join()).toMatch(/names no file that changed after it/u);
+    commit({ "src/a.mjs": lines(20) });
+    expect(problems()).toEqual([]);
+  });
+});
