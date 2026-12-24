@@ -19,6 +19,7 @@ import type {
   EditorVerificationCatalog,
   EditorVerificationEvent,
   VerificationKind,
+  VerificationReport,
 } from "@oscharko-dev/keiko-contracts";
 import {
   EDITOR_VERIFICATION_EVENT_KINDS,
@@ -30,7 +31,13 @@ import {
   type DirectStreamAdmission,
 } from "../../../../../lib/browser-stream-capacity";
 import { reportClientDiagnostic } from "../../../../../lib/client-diagnostics";
+import { readStoredLocale } from "../../../../../lib/i18n";
+import {
+  translateOptionalWidget,
+  type OptionalWidgetTranslate,
+} from "../../../../../lib/optional-widget-i18n";
 import { createSameOriginApiEventSource } from "../../../../../lib/safe-event-source";
+import { verificationVerdictLabel } from "../../../../../lib/verification-verdict";
 import {
   fetchVerificationCatalog,
   mutateWorkspaceTrust,
@@ -223,6 +230,14 @@ function emit(root: string, entry: ProjectRunState, next: SharedRunState): void 
   });
 }
 
+// The store lives outside every component, so the language is read when the run ends.
+function verdictLabel(report: VerificationReport): string {
+  const locale = readStoredLocale();
+  const t: OptionalWidgetTranslate = (key, values) => translateOptionalWidget(locale, key, values);
+  const verdict = verificationVerdictLabel(t, report.overallStatus, report.counts.skipped);
+  return t("verificationVerdict.status", { verdict });
+}
+
 function labelFor(event: EditorVerificationEvent): SharedRunState & { readonly terminal: boolean } {
   switch (event.kind) {
     case "run-started":
@@ -238,7 +253,7 @@ function labelFor(event: EditorVerificationEvent): SharedRunState & { readonly t
     case "run-completed":
       return {
         running: false,
-        label: `Verification: ${event.report.overallStatus}`,
+        label: verdictLabel(event.report),
         terminal: true,
       };
     case "run-cancelled":

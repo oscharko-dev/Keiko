@@ -8,9 +8,13 @@ import { dirname, join } from "node:path";
 import { EventEmitter } from "node:events";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseCommandTaskRunRequest } from "@oscharko-dev/keiko-contracts/runtime/command-runner";
+import {
+  parseCommandTaskRunRequest,
+  validateCommandTaskRunResult,
+} from "@oscharko-dev/keiko-contracts/runtime/command-runner";
 import { COMMAND_RUN_MAX_DURATION_MS } from "./command-wall-time.js";
 import {
+  CommandCancelledError,
   CommandDeniedError,
   DEFAULT_SANDBOX_POLICY,
   type SpawnFn,
@@ -22,6 +26,8 @@ import {
   type CommandRunnerManager,
   type CommandRunnerManagerOptions,
   type CommandRunnerWorkspaceTrustDecider,
+  withStepScopeNotes,
+  type SettledOutcome,
 } from "./command-runner.js";
 import { CommandRunnerError } from "./command-runner-errors.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
@@ -1032,26 +1038,126 @@ describe("CommandRunnerManager — execution", () => {
 
     // The scope hands the task the private copy; the bubblewrap backend of this Linux test host
     // shows which root the spawn was planned on.
-    function stepScope(seen: {
+    interface StepScopeSeen {
       workspaceRoot?: string;
       correlationId?: string | undefined;
-    }): NonNullable<CommandRunnerManagerOptions["windowsStep"]> {
+      keepsFileChanges?: boolean | undefined;
+      preparedWith?: AbortSignal | undefined;
+      prepare?: () => Promise<void>;
+    }
+
+    function stepScope(
+      seen: StepScopeSeen,
+    ): NonNullable<CommandRunnerManagerOptions["windowsStep"]> {
       return async (args, run) => {
         seen.workspaceRoot = args.workspace.root;
         seen.correlationId = args.correlationId;
+        seen.keepsFileChanges = args.keepsFileChanges;
+        // As the real scope: a task whose changes must last gets no step.
+        if (args.keepsFileChanges === true) return run(undefined);
         return run({
           runDeps: {
             windowsStepSupervisor: NOT_ON_WINDOWS,
             sandboxAvailability: TEST_SANDBOX_AVAILABILITY,
+          },
+          prepare: (signal) => {
+            seen.preparedWith = signal;
+            return seen.prepare?.() ?? Promise.resolve();
           },
           workspace: () => ({ root: copyRoot, selectedRoot: copyRoot }) as WorkspaceInfo,
         });
       };
     }
 
+    // #4885 (FU-1219-49.4): a green build whose output went away with the copy said nothing of it.
+    it("says that a build ran in a private copy, and only then", async () => {
+      const spawn = vi.fn<SpawnFn>(makeSpawn({ exitCode: 0 }));
+      const inCopy = await makeManager(spawn, { windowsStep: stepScope({}) }).execute({
+        projectId: workspaceRoot,
+        taskId: "npm-script:build",
+      });
+      expect(inCopy).toMatchObject({ kind: "build", exitCode: 0, ranInPrivateCopy: true });
+      expect(validateCommandTaskRunResult(inCopy).ok).toBe(true);
+
+      const inPlace = await makeManager(spawn).execute({
+        projectId: workspaceRoot,
+        taskId: "npm-script:build",
+      });
+      expect(inPlace.exitCode).toBe(0);
+      expect(inPlace).not.toHaveProperty("ranInPrivateCopy");
+    });
+
+    it("keeps saying so when the build is stopped after it started", async () => {
+      const controller = new AbortController();
+      const child = makeSpawn({ hangs: true });
+      const spawn: SpawnFn = (command, args, options) => {
+        const started = child(command, args, options);
+        queueMicrotask(() => {
+          controller.abort();
+        });
+        return started;
+      };
+      const result = await makeManager(spawn, { windowsStep: stepScope({}) }).execute({
+        projectId: workspaceRoot,
+        taskId: "npm-script:build",
+        signal: controller.signal,
+      });
+      expect(result).toMatchObject({ failureReason: "cancelled", ranInPrivateCopy: true });
+    });
+
+    it("does not say so for a launch that was refused, because the command never ran", () => {
+      const refused = {
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+        durationMs: 1,
+        truncated: false,
+        failureReason: "denied",
+      } as unknown as SettledOutcome;
+      const notes = { startedInPrivateCopy: true };
+      expect(withStepScopeNotes(refused, notes)).toEqual(refused);
+      expect(withStepScopeNotes({ ...refused, failureReason: "timed-out" }, notes)).toHaveProperty(
+        "ranInPrivateCopy",
+        true,
+      );
+    });
+
+    it("says that the installed container engine does not answer when nothing else isolates", async () => {
+      const spawn = vi.fn<SpawnFn>(makeSpawn({ exitCode: 0 }));
+      const sandboxAvailability = { ...TEST_SANDBOX_AVAILABILITY, bubblewrap: false };
+      const result = await makeManager(spawn, {
+        runDeps: { sandboxAvailability, spawn },
+        windowsStep: (_args, run) =>
+          run(undefined, { containerEngineStopped: true, sandboxAvailability }),
+      }).execute({ projectId: workspaceRoot, taskId: "npm-script:test" });
+      expect(result.failureReason).toBe("denied");
+      expect(result.stderr).toContain("does not answer");
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it("cancels a task while its private copy is being made, before anything runs (#4842)", async () => {
+      const spawn = vi.fn<SpawnFn>(makeSpawn({ exitCode: 0 }));
+      const controller = new AbortController();
+      const seen: StepScopeSeen = {
+        prepare: () => {
+          controller.abort();
+          return Promise.reject(new CommandCancelledError("Workspace copy cancelled."));
+        },
+      };
+      const result = await makeManager(spawn, { windowsStep: stepScope(seen) }).execute({
+        projectId: workspaceRoot,
+        taskId: "npm-script:test",
+        signal: controller.signal,
+      });
+      expect(result.failureReason).toBe("cancelled");
+      expect(result).not.toHaveProperty("ranInPrivateCopy");
+      expect(seen.preparedWith?.aborted).toBe(true);
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
     it("runs the task in the private step copy of the workspace", async () => {
       const spawn = vi.fn<SpawnFn>(makeSpawn({ stdout: "copied\n", exitCode: 0 }));
-      const seen: { workspaceRoot?: string; correlationId?: string | undefined } = {};
+      const seen: StepScopeSeen = {};
       const manager = makeManager(spawn, { windowsStep: stepScope(seen) });
 
       const result = await manager.execute({
@@ -1061,9 +1167,10 @@ describe("CommandRunnerManager — execution", () => {
       });
 
       expect(result.failureReason).toBe("none");
-      expect(seen).toEqual({
+      expect(seen).toMatchObject({
         workspaceRoot: realpathSync(workspaceRoot),
         correlationId: "coding-run-4878",
+        keepsFileChanges: false,
       });
       const [, args] = spawn.mock.calls[0] ?? [];
       expect(args).toEqual(expect.arrayContaining(["--bind", copyRoot, "/keiko-execution-root"]));
@@ -1072,9 +1179,8 @@ describe("CommandRunnerManager — execution", () => {
 
     it("keeps a run task (a server or watcher) out of the step backend", async () => {
       const spawn = vi.fn<SpawnFn>(makeSpawn({ exitCode: 0 }));
-      const seen: { workspaceRoot?: string; correlationId?: string | undefined } = {};
-      // Off Windows a run task passes the scope only for the host's served backends, never its
-      // step copy (review of the combined #4878/#4877 PR); on Windows it does not enter it at all.
+      const seen: StepScopeSeen = {};
+      // A run task passes the scope only for the host's served backends, never its step copy.
       const manager = makeManager(spawn, { windowsStep: stepScope(seen) });
 
       const result = await manager.execute({
@@ -1083,6 +1189,8 @@ describe("CommandRunnerManager — execution", () => {
       });
 
       expect(result.kind).toBe("run");
+      expect(seen.keepsFileChanges).toBe(true);
+      expect(result).not.toHaveProperty("ranInPrivateCopy");
       expect(spawn).toHaveBeenCalled();
       const [, args] = spawn.mock.calls[0] ?? [];
       expect(args).not.toContain(copyRoot);

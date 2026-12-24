@@ -107,7 +107,7 @@ export interface EditorPatchApplyChangeCounts {
 //   - "skipped" — verification was explicitly disabled by deployment policy.
 //   - "denied"  — egress isolation was required but no enforcing backend was available, so the untrusted
 //                 test code was NOT executed (fail-closed; AC8/AC12).
-//   - "not-run" — no targeted test could be resolved for the applied files.
+//   - "not-run" — no test reached a verdict: none was found for the applied files, or none could start.
 export type EditorPatchVerificationOutcome = "passed" | "failed" | "skipped" | "denied" | "not-run";
 
 export const EDITOR_PATCH_VERIFICATION_OUTCOMES: readonly EditorPatchVerificationOutcome[] = [

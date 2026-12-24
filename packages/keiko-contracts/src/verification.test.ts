@@ -13,6 +13,7 @@ import {
   isVerificationReport,
   isVerificationResult,
   matchesOverallStatus,
+  verificationVerdictText,
   type VerificationFailureLocation,
   type VerificationReport,
   type VerificationResult,
@@ -242,9 +243,20 @@ describe("matchesOverallStatus (KEIKO-0159, shared with editor-agent-verificatio
     // Passed means every planned step ran: a skipped one leaves the report "skipped".
     ["passed", ["passed", "skipped"], false],
     ["skipped", ["passed", "skipped"], true],
-    ["skipped", ["skipped"], true],
+    // The orchestrator reports an empty run as failed (KEIKO-0848); the guard reads the same rule.
     ["passed", [], false],
     ["failed", [], true],
+    ["skipped", ["skipped"], true],
+    ["passed", ["skipped"], false],
+    // A refused check is no verdict: never a pass, never a failure.
+    ["denied", ["denied"], true],
+    ["denied", ["passed", "denied"], true],
+    ["denied", ["skipped", "denied"], true],
+    ["failed", ["denied"], false],
+    ["passed", ["passed", "denied"], false],
+    ["failed", ["denied", "failed"], true],
+    ["failed", ["passed", "timed-out"], true],
+    ["failed", ["passed", "resource-exceeded"], true],
     ["failed", ["passed", "failed"], true],
     ["passed", ["passed", "failed"], false],
     ["failed", ["cancelled"], false],
@@ -259,6 +271,18 @@ describe("matchesOverallStatus (KEIKO-0159, shared with editor-agent-verificatio
     expect(matchesOverallStatus("skipped", [{ status: "passed" }, { status: "skipped" }])).toBe(
       true,
     );
+  });
+});
+
+describe("verificationVerdictText", () => {
+  it.each<[VerificationStatus, string]>([
+    ["passed", "passed"],
+    ["skipped", "not fully checked"],
+    ["denied", "not verified (denied)"],
+    ["failed", "failed"],
+    ["cancelled", "cancelled"],
+  ])("a %s report reads %s", (overallStatus, text) => {
+    expect(verificationVerdictText({ overallStatus })).toBe(text);
   });
 });
 

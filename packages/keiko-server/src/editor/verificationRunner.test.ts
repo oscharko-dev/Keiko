@@ -1221,6 +1221,18 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
       );
     });
 
+    it("runs a Python project's tests on the Windows step backend (#4931)", async () => {
+      rmSync(join(workspaceRoot, "package.json"));
+      writeFileSync(join(workspaceRoot, "requirements.txt"), "pytest\n", "utf8");
+      const { manager, plans } = planned(windows);
+
+      await manager.runToReport(input({ kinds: ["test"] }), new AbortController().signal);
+
+      expect(plans[0]?.steps.map((step) => [step.command, step.scriptName])).toEqual([
+        ["python", "test"],
+      ]);
+    });
+
     it("leaves a project with a package.json to npm, pom.xml or not", async () => {
       writeFileSync(join(workspaceRoot, "pom.xml"), "<project/>\n", "utf8");
       const { manager, plans } = planned(windows);
@@ -2167,7 +2179,14 @@ describe("VerificationRunnerManager — runToReport's dependency-bootstrap and s
       execute: fakePort(withDependencies).port,
       dependencyRegistry: () => ({
         url: "https://nexus.example.test/repository/npm-group/",
-        upstreamProxy: "http://proxy.example.test:3128",
+        scopes: [
+          {
+            scope: "@corp",
+            url: "https://nexus.example.test/corp/",
+            upstreamProxy: "http://proxy.example.test:3128",
+          },
+          { scope: "@gone", url: "https://unusable-scope-registry.invalid/" },
+        ],
       }),
     });
 
@@ -2183,8 +2202,14 @@ describe("VerificationRunnerManager — runToReport's dependency-bootstrap and s
     const line = events.find((event) => event.op === "editor.verification.dependencies");
     expect(line).toMatchObject({
       correlationId: "deps-gateway",
-      extra: { registrySource: "configured", registryProxied: true },
+      extra: {
+        registrySource: "configured",
+        registryProxied: true,
+        registryScopeCount: 2,
+        registryUnusableScopeCount: 1,
+      },
     });
+    expect(JSON.stringify(line)).not.toContain("@corp");
     expect(JSON.stringify(line)).not.toContain("nexus.example.test");
     expect(JSON.stringify(line)).not.toContain("proxy.example.test");
   });

@@ -434,7 +434,7 @@ describe("runVerification — outcomes", () => {
     const report = await runVerification(planOf([denied], ws.info.root), depsWith(ws, rec.fn));
     expect(report.results[0]?.status).toBe("denied");
     expect(rec.calls()).toHaveLength(0);
-    expect(report.overallStatus).toBe("failed");
+    expect(report.overallStatus).toBe("denied");
   });
 
   it("a chatty command past maxOutputBytes that exits 0 is passed, with the trimming recorded", async () => {
@@ -500,7 +500,7 @@ describe("runVerification — outcomes", () => {
     const report = await runVerification(planOf([invalid], ws.info.root), depsWith(ws, rec.fn));
     expect(report.results[0]?.status).toBe("denied");
     expect(rec.calls()).toHaveLength(0);
-    expect(report.overallStatus).toBe("failed");
+    expect(report.overallStatus).toBe("denied");
   });
 
   it("targeted-test npx invocations reject flags and non-file arguments before spawn", async () => {
@@ -638,7 +638,7 @@ describe("runVerification — cancellation (D5)", () => {
     expect(report.results[0]?.status).toBe("denied");
     expect(rec.calls()).toHaveLength(0);
     expect(monitor.watched()).toHaveLength(0);
-    expect(report.overallStatus).toBe("failed");
+    expect(report.overallStatus).toBe("denied");
   });
 
   it("a mismatched workspace root fails closed before any step executes", async () => {
@@ -650,7 +650,7 @@ describe("runVerification — cancellation (D5)", () => {
     );
     expect(report.workspaceRoot).toBe(ws.info.root);
     expect(report.results[0]?.status).toBe("denied");
-    expect(report.overallStatus).toBe("failed");
+    expect(report.overallStatus).toBe("denied");
     expect(rec.calls()).toHaveLength(0);
   });
 });
@@ -895,6 +895,51 @@ describe("runVerification — nested package steps", () => {
     const args = rec.calls()[0]?.args ?? [];
     expect(args).toEqual(expect.arrayContaining(["--bind", realpathSync(copy.info.root)]));
     expect(args).not.toContain(realpathSync(ws.info.root));
+  });
+
+  it("prepares the step workspace before a step asks for it, and cancels a step it was cancelled in (#4842)", async () => {
+    const ws = makeWorkspace();
+    const copy = makeWorkspace();
+    const rec = recordingSpawn();
+    scriptChildClose(rec.child, { exitCode: 0 });
+    const events: string[] = [];
+    const deps = {
+      ...depsWith(ws, rec.fn),
+      stepWorkspace: (): typeof copy.info => {
+        events.push("asked");
+        return copy.info;
+      },
+    };
+    const ran = await runVerification(planOf([step()], ws.info.root), {
+      ...deps,
+      prepareStepWorkspace: () => {
+        events.push("prepared");
+        return Promise.resolve();
+      },
+    });
+    expect(ran.results[0]?.status).toBe("passed");
+    expect(events).toEqual(["prepared", "asked"]);
+
+    const controller = new AbortController();
+    const cancelled = await runVerification(planOf([step(), step()], ws.info.root), {
+      ...deps,
+      signal: controller.signal,
+      prepareStepWorkspace: () => {
+        controller.abort();
+        return Promise.reject(new Error("cancelled"));
+      },
+    });
+    expect(cancelled.results.map((result) => result.status)).toEqual(["cancelled", "cancelled"]);
+    expect(cancelled.overallStatus).toBe("cancelled");
+    expect(events).toEqual(["prepared", "asked"]);
+
+    const failure = new Error("copy failed");
+    await expect(
+      runVerification(planOf([step()], ws.info.root), {
+        ...deps,
+        prepareStepWorkspace: () => Promise.reject(failure),
+      }),
+    ).rejects.toBe(failure);
   });
 
   it("refuses a package folder that is not a directory before anything runs", async () => {

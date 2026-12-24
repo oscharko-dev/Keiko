@@ -141,6 +141,19 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = parseFailurePathExemptions(
   readFileSync(resolve(REPO_ROOT, EXEMPTIONS_PATH), "utf8"),
 );
 
+REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
+  "packages/keiko-server/src/repository-relay/npmConfigText.ts:unquoted",
+  "Pure syntax rule of npm's own configuration format: a quoted value that is not JSON is kept as the text it is, which is what npm does. Nothing failed, so there is nothing to report, and the value (it can be a credential) must never reach a diagnostic (#4885).",
+);
+REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
+  "packages/keiko-tools/src/container-engines.ts:podmanAnswer",
+  "The question whether the installed Podman answers has three closed answers; a question that throws is the answer `refused` or, on its time limit, `unanswered`. The server records every asked engine with its answer as engineState on the registered container-engine line of the check's correlation id. The engine counts as not present, so the check takes the next allowed way or is refused; it never runs unconfined (#4885).",
+);
+REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
+  "packages/keiko-verification/src/npmTrust.ts:extraCertificates",
+  "Node itself warns and carries on without an unreadable NODE_EXTRA_CA_CERTS file, and npm does the same. The file adds no trust, so a connection that needs it ends in the closed refusal registry-certificate-invalid, which the dependency line of the check records with the certificate error's code (#4885).",
+);
+
 function isReviewedFailurePath(path, owner) {
   return REVIEWED_FAILURE_PATH_EXEMPTIONS.has(`${path}:${owner}`);
 }

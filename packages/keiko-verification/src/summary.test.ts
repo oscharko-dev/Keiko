@@ -173,3 +173,15 @@ describe("renderMarkdownSummary", () => {
     expect(md).toContain("| test | cancelled | — |");
   });
 });
+
+describe("the Markdown header of a run with a check that did not run", () => {
+  it.each<[readonly VerificationStatus[], string]>([
+    [["passed", "skipped"], "### Verification: not fully checked"],
+    [["passed", "denied"], "### Verification: not run (not verified (denied))"],
+    [["cancelled"], "### Verification: cancelled (cancelled)"],
+    [["skipped"], "### Verification: not fully checked"],
+  ])("%j reads %s", (statuses, header) => {
+    const markdown = renderMarkdownSummary(report(statuses.map((status) => result({ status }))));
+    expect(markdown.split("\n")[0]).toBe(header);
+  });
+});

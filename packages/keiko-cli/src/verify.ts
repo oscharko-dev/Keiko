@@ -1,9 +1,9 @@
 // `keiko verify` — the real verification gate (NOT a dry-run). It detects the workspace, builds a
 // plan from the detected npm scripts, runs the allowlisted commands through the #6 safe tool layer
 // under per-command resource limits, and prints a redacted human table (or --json of the report).
-// Exit 0 when overall status is `passed`; 1 when any step did not pass or a workspace/runtime error
-// occurred; 2 on a usage error. Mirrors runContextCli's structure (flag parsing, --json, typed
-// error catch at the boundary).
+// Exit 0 when overall status is `passed` or `skipped`; 1 when a step did not pass, a step was denied
+// (the report then reads "not verified") or a workspace/runtime error occurred; 2 on a usage error.
+// Mirrors runContextCli's structure (flag parsing, --json, typed error catch at the boundary).
 
 import type { VerificationKind, VerificationReport } from "@oscharko-dev/keiko-verification";
 // GEN-PERF-CLI-001 — workspace/verification graphs load on dispatch, not CLI parse.
@@ -100,7 +100,7 @@ function parseArgs(args: readonly string[]): VerifyArgs | null {
   return { dir: raw.dir ?? ".", only, changed, json: raw.json };
 }
 
-async function runPlan(parsed: VerifyArgs): Promise<VerificationReport> {
+async function runPlan(parsed: VerifyArgs, io: CliIo): Promise<VerificationReport> {
   const [{ detectWorkspace }, verification] = await Promise.all([
     loadWorkspaceModule(),
     loadVerification(),
@@ -119,14 +119,19 @@ async function runPlan(parsed: VerifyArgs): Promise<VerificationReport> {
   return verification.runVerification(plan, {
     workspace,
     networkEnforcement: "enforce-or-degrade",
+    onContainerEnginePassedOver: (engine) => {
+      const name = engine === "docker" ? "Docker" : "Podman";
+      io.err(
+        `Note: ${name} is installed but does not answer on this computer, so the checks do not use it.\n`,
+      );
+    },
   });
 }
 
 async function renderText(report: VerificationReport, io: CliIo): Promise<void> {
-  const { buildVerificationSummary } = await loadVerification();
+  const { buildVerificationSummary, verificationVerdictText } = await loadVerification();
   const summary = buildVerificationSummary(report);
-  const verdict = summary.overallStatus === "skipped" ? "not fully checked" : summary.overallStatus;
-  io.out(`Verification: ${verdict} (${String(summary.durationMs)}ms)\n`);
+  io.out(`Verification: ${verificationVerdictText(report)} (${String(summary.durationMs)}ms)\n`);
   io.out("KIND\tSTATUS\tEXIT\tMS\tCOMMAND\tDETAIL\n");
   for (const r of summary.results) {
     const exit = r.exitCode === null ? "-" : String(r.exitCode);
@@ -153,7 +158,7 @@ export async function runVerifyCli(args: readonly string[], io: CliIo): Promise<
     loadVerification(),
   ]);
   try {
-    const report = await runPlan(parsed);
+    const report = await runPlan(parsed, io);
     if (parsed.json) {
       io.out(`${JSON.stringify(buildVerificationSummary(report), null, 2)}\n`);
     } else {

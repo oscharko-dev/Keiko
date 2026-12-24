@@ -3,7 +3,7 @@ import { posix, win32 } from "node:path";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import { isWindowsOrdinaryPathComponent } from "../windowsHostPath.js";
-import { npmrcEntries } from "./npmRepositoryCredentials.js";
+import { npmConfigEntries } from "./npmConfigText.js";
 
 /**
  * Where the person's and the administrator's package-manager configuration lives (#4877). Keiko
@@ -222,12 +222,13 @@ export function npmGlobalConfigPath(
   location: PackageSourceLocation,
   user?: string,
 ): string | undefined {
-  const entries = user === undefined ? undefined : npmrcEntries(user);
+  const entries = new Map(npmConfigEntries(user ?? ""));
   const global =
-    packageSourceEnvValue(location.env, "npm_config_globalconfig") ?? entries?.get("globalconfig");
+    packageSourceEnvValue(location.env, "npm_config_globalconfig") ??
+    entries.get("globalconfig")?.trim();
   if (global !== undefined) return npmPath(global, location);
   const configured =
-    packageSourceEnvValue(location.env, "npm_config_prefix") ?? entries?.get("prefix");
+    packageSourceEnvValue(location.env, "npm_config_prefix") ?? entries.get("prefix")?.trim();
   const prefix =
     configured === undefined ? defaultNpmPrefix(location) : npmPath(configured, location);
   return prefix === undefined ? undefined : pathJoin(location.platform, prefix, "etc", "npmrc");

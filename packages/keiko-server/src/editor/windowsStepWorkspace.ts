@@ -4,7 +4,7 @@
 // copy is made once, after the dependency bootstrap installed into the workspace, shared by the
 // run's steps, and removed when the run ends. Counts only on the log: never a path or a name.
 
-import { mkdtempSync, realpathSync, rmSync, type RmOptions } from "node:fs";
+import { mkdtempSync, realpathSync, rmdirSync, type RmOptions } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -13,10 +13,11 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { CommandCancelledError } from "@oscharko-dev/keiko-security";
 import { isCredentialNamedSegment, type WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
-import { copyWithoutLinks } from "./linkFreeCopy.js";
+import { copyWithoutLinks, type LinkFreeCopyCounts } from "./linkFreeCopy.js";
 
 const WINDOWS_STEP_COPY_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -35,6 +36,10 @@ const WINDOWS_STEP_COPY_OPERATION = defineActivityLogOperation({
     copiedEntryCount: { type: "integer", dataClass: "count", required: true },
     skippedLinkCount: { type: "integer", dataClass: "count", required: true },
     skippedCredentialCount: { type: "integer", dataClass: "count", required: true },
+    // Entries gone between the listing and their copy: a file somebody replaced meanwhile.
+    vanishedEntryCount: { type: "integer", dataClass: "count", required: true },
+    // Wall time of the copy: the cost a Windows check pays before its first step (#4842).
+    durationMs: { type: "integer", dataClass: "duration", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -53,7 +58,12 @@ export interface StepCopyCleanup {
 }
 
 export interface PrivateStepWorkspace {
-  /** The copy the steps run in; the first call makes it. */
+  /**
+   * Makes the copy, without blocking the server; a later call finds it made. A cancelled `signal`
+   * ends the copy with a `CommandCancelledError`, and nothing of it stays behind.
+   */
+  readonly prepare: (signal?: AbortSignal) => Promise<void>;
+  /** The copy the steps run in; throws before `prepare` settled. */
   readonly workspace: () => WorkspaceInfo;
   /**
    * Removes the copy, if one was made, and settles only once it is gone (or the removal failed and
@@ -91,6 +101,19 @@ function retryableRemoval(error: unknown): boolean {
   return typeof error.code === "string" && RETRYABLE_REMOVAL_CODES.has(error.code);
 }
 
+function reportCopyFailure(error: unknown, correlationId: string | undefined): void {
+  emitServerDiagnostic(
+    undefined,
+    serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation: "editor.verification.windows-step-copy.failed",
+      source: "editor.verification.windows-step-copy",
+      error,
+      redact: () => "A private step copy could not be made.",
+    }),
+  );
+}
+
 function reportCleanupFailure(error: unknown, correlationId: string | undefined): void {
   emitServerDiagnostic(
     undefined,
@@ -102,15 +125,6 @@ function reportCleanupFailure(error: unknown, correlationId: string | undefined)
       redact: () => "A private step copy could not be removed.",
     }),
   );
-}
-
-// Used only where the copy is being made and the caller is synchronous: a copy that failed halfway.
-function removeCopySync(root: string, correlationId: string | undefined): void {
-  try {
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  } catch (error) {
-    reportCleanupFailure(error, correlationId);
-  }
 }
 
 // One removal attempt, then (after a growing pause) the next, until it succeeds, the failure is not
@@ -149,38 +163,65 @@ async function removeCopy(
   return { durationMs: Math.max(0, clock() - startedAtMs), retryCount };
 }
 
-function makeCopy(
-  real: WorkspaceInfo,
-  activityLog: ServerLogSink,
-  correlationId: string | undefined,
-): WorkspaceInfo {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-step-")));
-  try {
-    const counts = copyWithoutLinks(real.root, root, credentialNamed);
-    activityLog.write(
-      activityLogEvent(
-        WINDOWS_STEP_COPY_OPERATION,
-        { correlationId: correlationIdOrUnknown(correlationId) },
-        {
-          outcome: "copied",
-          copiedEntryCount: counts.copiedEntryCount,
-          skippedLinkCount: counts.skippedLinkCount,
-          skippedCredentialCount: counts.excludedEntryCount,
-          completeness: "complete",
-          loss: "none",
-        },
-      ),
-    );
-  } catch (error) {
-    // Synchronous on purpose: `workspace()` is a synchronous port and this is the rare half-built
-    // copy of a failed copy; the common removal, after the run, is the asynchronous one.
-    removeCopySync(root, correlationId);
-    throw error;
-  }
-  return { ...real, root, selectedRoot: root };
+interface StepCopyRun {
+  readonly real: WorkspaceInfo;
+  readonly activityLog: ServerLogSink;
+  readonly correlationId: string | undefined;
+  readonly host: StepCopyRemovalHost;
 }
 
-/** The run's private step workspace for `real`, made on first use. */
+function logCopied(run: StepCopyRun, counts: LinkFreeCopyCounts, durationMs: number): void {
+  run.activityLog.write(
+    activityLogEvent(
+      WINDOWS_STEP_COPY_OPERATION,
+      { correlationId: correlationIdOrUnknown(run.correlationId) },
+      {
+        outcome: "copied",
+        copiedEntryCount: counts.copiedEntryCount,
+        skippedLinkCount: counts.skippedLinkCount,
+        skippedCredentialCount: counts.excludedEntryCount,
+        vanishedEntryCount: counts.vanishedEntryCount,
+        durationMs,
+        completeness: "complete",
+        loss: "none",
+      },
+    ),
+  );
+}
+
+// The copy's empty folder. One whose real path cannot be read is removed again, being empty.
+function makeCopyRoot(correlationId: string | undefined): string {
+  try {
+    const made = mkdtempSync(join(tmpdir(), "keiko-step-"));
+    try {
+      return realpathSync(made);
+    } catch (error) {
+      rmdirSync(made);
+      throw error;
+    }
+  } catch (error) {
+    reportCopyFailure(error, correlationId);
+    throw error;
+  }
+}
+
+async function makeCopy(run: StepCopyRun, signal: AbortSignal | undefined): Promise<WorkspaceInfo> {
+  const clock = run.host.now ?? Date.now;
+  const startedAtMs = clock();
+  const root = makeCopyRoot(run.correlationId);
+  try {
+    const counts = await copyWithoutLinks(run.real.root, root, credentialNamed, signal);
+    logCopied(run, counts, Math.max(0, clock() - startedAtMs));
+  } catch (error) {
+    if (!(error instanceof CommandCancelledError)) reportCopyFailure(error, run.correlationId);
+    // A half-built copy, of a failed or a cancelled one, is gone before the run goes on.
+    await removeCopy(root, run.correlationId, run.host);
+    throw error;
+  }
+  return { ...run.real, root, selectedRoot: root };
+}
+
+/** The run's private step workspace for `real`, made by the first `prepare`. */
 export function privateStepWorkspace(
   real: WorkspaceInfo,
   activityLog: ServerLogSink,
@@ -188,12 +229,28 @@ export function privateStepWorkspace(
   host: StepCopyRemovalHost = {},
 ): PrivateStepWorkspace {
   let copy: WorkspaceInfo | undefined;
+  let making: Promise<void> | undefined;
+  const make = async (signal: AbortSignal | undefined): Promise<void> => {
+    try {
+      copy = await makeCopy({ real, activityLog, correlationId, host }, signal);
+    } finally {
+      making = undefined;
+    }
+  };
   return {
+    prepare: async (signal): Promise<void> => {
+      // Two callers at once share one copy; a second one would never be removed.
+      if (copy !== undefined) return;
+      making ??= make(signal);
+      await making;
+    },
     workspace: (): WorkspaceInfo => {
-      copy ??= makeCopy(real, activityLog, correlationId);
+      if (copy === undefined) throw new Error("The private step workspace is not prepared.");
       return copy;
     },
     dispose: async (): Promise<StepCopyCleanup | undefined> => {
+      // A copy under way is removed too; how it failed is its own caller's to say.
+      await making?.catch(() => undefined);
       if (copy === undefined) return undefined;
       const { root } = copy;
       copy = undefined;

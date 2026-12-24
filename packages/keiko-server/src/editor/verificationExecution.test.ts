@@ -39,6 +39,7 @@ import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { WINDOWS_PROGRAM_START_MS } from "@oscharko-dev/keiko-security";
 import * as tools from "@oscharko-dev/keiko-tools";
 import { windowsStepRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
+import { CONTAINER_ENGINE_QUESTIONS, localDockerEngineAnswer } from "@oscharko-dev/keiko-tools";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import type { WindowsStepSupervisor } from "@oscharko-dev/keiko-contracts";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
@@ -46,7 +47,6 @@ import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import {
   executeVerificationEnforced,
   probeNetworkIsolation,
-  localDockerEngineAnswer,
   probeNetworkIsolationServed,
   verificationDependencyFailureHandler,
   verificationTerminationHandler,
@@ -365,6 +365,56 @@ describe("executeVerificationEnforced — the real governed spawn boundary", () 
       }
     },
   );
+
+  // #4885: a Podman whose machine is stopped was chosen unasked, and the step failed inside its client.
+  it.each([
+    ["refused", { available: false, backend: "container-podman", engine: "refused" }],
+    ["answered", { available: true, backend: "container-podman", engine: "answered" }],
+  ] as const)("asks an installed Podman before it is chosen: %s", async (answer, expected) => {
+    const availability = vi.spyOn(sandbox, "probeBackends").mockReturnValue({
+      bubblewrap: false,
+      unshare: false,
+      seatbelt: false,
+      docker: false,
+      podman: true,
+    });
+    const podman = vi.spyOn(CONTAINER_ENGINE_QUESTIONS, "podman").mockResolvedValue(answer);
+    try {
+      expect(await probeNetworkIsolationServed(process.cwd())).toEqual(expected);
+    } finally {
+      podman.mockRestore();
+      availability.mockRestore();
+    }
+  });
+
+  it("names the answer of the engine it chose, not of the one it passed over", async () => {
+    const availability = vi.spyOn(sandbox, "probeBackends").mockReturnValue({
+      bubblewrap: false,
+      unshare: false,
+      seatbelt: false,
+      docker: true,
+      podman: true,
+    });
+    const docker = vi.spyOn(CONTAINER_ENGINE_QUESTIONS, "docker").mockResolvedValue("refused");
+    const podman = vi.spyOn(CONTAINER_ENGINE_QUESTIONS, "podman").mockResolvedValue("answered");
+    try {
+      expect(await probeNetworkIsolationServed(process.cwd())).toEqual({
+        available: true,
+        backend: "container-podman",
+        engine: "answered",
+      });
+      podman.mockResolvedValue("unanswered");
+      expect(await probeNetworkIsolationServed(process.cwd())).toEqual({
+        available: false,
+        backend: "container-docker",
+        engine: "refused",
+      });
+    } finally {
+      docker.mockRestore();
+      podman.mockRestore();
+      availability.mockRestore();
+    }
+  });
 
   it("probeNetworkIsolation reports a real backend label and availability for this host", () => {
     const probe = probeNetworkIsolation(process.cwd());
@@ -822,7 +872,11 @@ describe("planIsolationProbe (#4496)", () => {
 
   it("refuses the run when the supervisor the probe saw is gone when the steps start", () => {
     const probe = { available: true, backend: "windows-appcontainer" } as const;
-    expect(probedStepRunDeps(probe, undefined, NONE)).toEqual({ enforcedNetworkAvailable: false });
+    // An installed Docker must not take the steps back either.
+    expect(probedStepRunDeps(probe, undefined, { ...NONE, docker: true })).toEqual({
+      enforcedNetworkAvailable: false,
+      sandboxAvailability: { ...NONE, docker: false, podman: false, windowsAppContainer: false },
+    });
   });
 
   // #4878: Docker Desktop installed and not running is a common Mac. Its run goes to Seatbelt with
@@ -869,13 +923,10 @@ describe("planIsolationProbe (#4496)", () => {
         "darwin",
       ).attestation.backend,
     ).toBe("seatbelt");
-    expect(probedStepRunDeps(probe, undefined, { ...installed, docker: false })).toEqual({
-      enforcedNetworkAvailable: true,
-      sandboxAvailability: { ...installed, docker: false },
-      stepsShareHostTree: true,
-    });
+    expect(probedStepRunDeps(probe, undefined, { ...installed, docker: false })).toEqual(deps);
     expect(probedStepRunDeps({ available: false, backend: "seatbelt" }, undefined, NONE)).toEqual({
       enforcedNetworkAvailable: false,
+      sandboxAvailability: NONE,
     });
   });
 
@@ -1006,9 +1057,33 @@ describe("planIsolationProbe (#4496)", () => {
     },
   );
 
-  it("leaves every other backend's run as the probe found it", () => {
+  it("keeps the steps off an installed Podman that the probe passed over (#4885)", () => {
+    const installed = { ...NONE, podman: true, seatbelt: true, seatbeltDescendantOwner: true };
+    const seatbelt = { available: true, backend: "seatbelt" } as const;
+    expect(probedStepRunDeps(seatbelt, undefined, installed).sandboxAvailability).toEqual({
+      ...installed,
+      podman: false,
+    });
+    const podman = { available: true, backend: "container-podman" } as const;
+    const both = { ...installed, docker: true };
+    expect(probedStepRunDeps(podman, undefined, both).sandboxAvailability).toEqual(installed);
+    expect(probedStepRunDeps(podman, undefined, installed)).toEqual({
+      enforcedNetworkAvailable: true,
+      sandboxAvailability: installed,
+    });
+  });
+
+  it("pins a served Docker's run to the Docker the probe asked, so nothing asks again", () => {
+    const docker = { ...NONE, docker: true };
     const probe = { available: true, backend: "container-docker" } as const;
-    expect(probedStepRunDeps(probe, undefined, NONE)).toEqual({ enforcedNetworkAvailable: true });
+    expect(probedStepRunDeps(probe, undefined, { ...docker, podman: true })).toEqual({
+      enforcedNetworkAvailable: true,
+      sandboxAvailability: docker,
+    });
+    expect(probedStepRunDeps({ ...probe, available: false }, undefined, docker)).toEqual({
+      enforcedNetworkAvailable: false,
+      sandboxAvailability: NONE,
+    });
   });
 });
 
@@ -1431,14 +1506,21 @@ describe("executeVerificationEnforced — every server execution is bound to app
 });
 
 describe("Windows Workbench step availability", () => {
+  const selected = { available: true, backend: "container-podman" } as const;
+  const passedOver = { available: false, backend: "container-podman", engine: "refused" } as const;
+  const stepBackend = { available: true, backend: "windows-appcontainer" } as const;
   it.each([
-    ["not-running", "daemon-not-running", true],
-    ["available", undefined, false],
-    ["policy-blocked", "policy-blocked", false],
-    ["missing", "probe-timed-out", false],
+    [selected, "not-running", "daemon-not-running", true],
+    [selected, "available", undefined, false],
+    [selected, "policy-blocked", "policy-blocked", false],
+    [selected, "missing", "probe-timed-out", false],
+    [passedOver, "not-running", "daemon-not-running", true],
+    [passedOver, "policy-blocked", "policy-blocked", false],
+    [passedOver, "missing", "probe-timed-out", false],
+    [stepBackend, "policy-blocked", "policy-blocked", false],
   ] as const)(
-    "checks the selected Podman machine before starting a step (%s)",
-    async (state, reason, host) => {
+    "checks an installed Podman machine before starting a step (%o, %s)",
+    async (probe, state, reason, host) => {
       const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
       const detect = vi.spyOn(engines, "detectContainerEngines").mockResolvedValue({
         schemaVersion: "1",
@@ -1463,7 +1545,7 @@ describe("Windows Workbench step availability", () => {
           correlationId: "workbench-step",
           windowsWorkbenchHost: () => true,
           isolation: {
-            probe: { available: true, backend: "container-podman" },
+            probe,
             durationMs: 1,
             installed: {
               bubblewrap: false,

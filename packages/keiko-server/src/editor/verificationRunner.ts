@@ -38,13 +38,16 @@ import {
   DEFAULT_VERIFICATION_LIMITS,
   detectScripts,
   isMavenProject,
+  isPythonProject,
   planDirectTargetedTests,
   planMavenSteps,
+  planPythonSteps,
   planPackageTargetedTests,
   previewLifecycleScripts,
   resolveStepNetwork,
   resolveVerificationPackage,
   scriptTableDigest,
+  UNUSABLE_SCOPE_REGISTRY,
   type ScriptBindingOutcome,
   type VerificationPackage,
   type VerificationStepOutput,
@@ -136,7 +139,7 @@ const EDITOR_VERIFICATION_EXECUTE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["vitest", "jest", "mocha", "node-test", "maven", "unknown"],
+      values: ["vitest", "jest", "mocha", "node-test", "maven", "pytest", "unknown"],
     },
     stepCount: { type: "integer", dataClass: "count", required: false },
     metadataOnly: { type: "boolean", dataClass: "closed-enum", required: false },
@@ -295,8 +298,12 @@ const EDITOR_VERIFICATION_DEPENDENCIES_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["default", "configured", "unusable"],
     },
-    // Whether the install reached the registry through Keiko's forward proxy.
+    // Whether the install reached a registry through Keiko's forward proxy.
     registryProxied: { type: "boolean", dataClass: "closed-enum", required: false },
+    // How many package scopes the configuration names a registry for, and how many of these the
+    // install cannot use (#4885). Never a scope's name.
+    registryScopeCount: { type: "integer", dataClass: "count", required: false },
+    registryUnusableScopeCount: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -657,6 +664,8 @@ export interface VerificationRunnerManagerOptions {
    * public registry when absent.
    */
   readonly dependencyRegistry?: (() => ExecuteVerificationArgs["dependencyRegistry"]) | undefined;
+  /** How a Python check reaches its packages, decided for each run (#4931). */
+  readonly pythonSource?: (() => ExecuteVerificationArgs["pythonSource"]) | undefined;
   readonly fs?: WorkspaceFs | undefined;
   readonly isWorkspaceTrustedForPackageScripts?:
     VerificationRunnerWorkspaceTrustDecider | undefined;
@@ -759,6 +768,8 @@ interface InFlightRun extends CancellableRunnerExecution {
 interface DependencyRegistryEvidence {
   readonly registrySource: "default" | "configured" | "unusable";
   readonly registryProxied: boolean;
+  readonly registryScopeCount?: number;
+  readonly registryUnusableScopeCount?: number;
 }
 
 // The registry's kind, never its address: npm's public default, the person's or administrator's
@@ -769,9 +780,14 @@ function dependencyRegistryEvidence(
 ): DependencyRegistryEvidence {
   if (registry === undefined) return { registrySource: "default", registryProxied: false };
   if (registry === "unusable") return { registrySource: "unusable", registryProxied: false };
+  const { scopes = [] } = registry;
+  const unusable = scopes.filter(({ url }) => url === UNUSABLE_SCOPE_REGISTRY).length;
   return {
     registrySource: registry.url === PUBLIC_NPM_REGISTRY ? "default" : "configured",
-    registryProxied: registry.upstreamProxy !== undefined,
+    registryProxied: [registry, ...scopes].some(({ upstreamProxy }) => upstreamProxy !== undefined),
+    ...(scopes.length === 0
+      ? {}
+      : { registryScopeCount: scopes.length, registryUnusableScopeCount: unusable }),
   };
 }
 
@@ -791,12 +807,20 @@ interface ResolvedVerificationWorkspace {
   // PR #3381 review).
 }
 
-// What the run's lines name as its runner: the workspace's test framework, or Maven (#4492).
+// What the run's lines name as its runner: the workspace's test framework, Maven (#4492) or pytest.
 interface VerificationRunner {
-  readonly testFramework: WorkspaceInfo["testFramework"] | "maven";
+  readonly testFramework: WorkspaceInfo["testFramework"] | "maven" | "pytest";
 }
 
 const MAVEN_RUNNER: VerificationRunner = Object.freeze({ testFramework: "maven" });
+const PYTHON_RUNNER: VerificationRunner = Object.freeze({ testFramework: "pytest" });
+// A project outside npm whose tests the verifier plans itself.
+type ForeignProject = "maven" | "python";
+
+function runnerOf(foreign: ForeignProject | undefined): VerificationRunner | undefined {
+  if (foreign === undefined) return undefined;
+  return foreign === "maven" ? MAVEN_RUNNER : PYTHON_RUNNER;
+}
 
 interface PreparedVerificationRun {
   readonly resolved: ResolvedVerificationWorkspace;
@@ -843,12 +867,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private readonly activityLog: ServerLogSink;
   private readonly rootAccessResolver: VerificationWorkspaceRootAccessResolver | undefined;
   private readonly dependencyRegistry: VerificationRunnerManagerOptions["dependencyRegistry"];
+  private readonly pythonSource: VerificationRunnerManagerOptions["pythonSource"];
   private readonly runs = new Map<string, InFlightRun>();
   private readonly subscriptions = createRunnerEventSubscriptions<EditorVerificationEvent>();
 
   public constructor(opts: VerificationRunnerManagerOptions) {
     this.store = opts.store;
     this.dependencyRegistry = opts.dependencyRegistry;
+    this.pythonSource = opts.pythonSource;
     this.fs = opts.fs ?? nodeWorkspaceFs;
     this.isTrusted = opts.isWorkspaceTrustedForPackageScripts ?? ((): boolean => false);
     this.worktreeHumanGrant = opts.isWorktreeTrustedByHumanGrant ?? ((): boolean => false);
@@ -1057,6 +1083,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       fs: resolved.access.fs,
       dependencyBootstrap: "auto",
       ...this.dependencyRegistryFor(entry),
+      ...this.pythonSourceFor(),
       ...scriptsBinding(plan),
       onTargetedProjectFailure: (error): void => {
         this.recordRunnerFailure(resolved.workspace, entry.correlationId, error, true);
@@ -1235,8 +1262,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     const { workspace } = resolved;
     const fs = resolved.access.fs;
     const pkg = this.resolvePackage(workspace, input, fs);
-    const maven = pkg === undefined && this.runsMaven(workspace, fs, isolation);
-    const { script: scriptSteps, all: steps } = this.plannedSteps(workspace, fs, input, pkg, maven);
+    const foreign = pkg === undefined ? this.foreignProject(workspace, fs, isolation) : undefined;
+    const { script: scriptSteps, all: steps } = this.plannedSteps(
+      workspace,
+      fs,
+      input,
+      pkg,
+      foreign,
+    );
     const scripts = detectScripts(workspace, fs, pkg?.dir).scripts;
     this.assertApprovedPlan(input, steps, scripts);
     const trust = this.assertWorkspaceTrustForSteps(
@@ -1249,12 +1282,12 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       workspaceRoot: workspace.root,
       steps,
       ...(pkg === undefined ? {} : { packageDir: pkg.dir, packageManager: pkg.manager }),
-      approvedScriptsDigest: maven ? undefined : scriptTableDigest(scripts),
+      approvedScriptsDigest: foreign === undefined ? scriptTableDigest(scripts) : undefined,
     };
     return {
       plan,
       trust,
-      runnerWorkspace: maven ? MAVEN_RUNNER : (pkg?.workspace ?? workspace),
+      runnerWorkspace: runnerOf(foreign) ?? pkg?.workspace ?? workspace,
     };
   }
 
@@ -1281,15 +1314,25 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     fs: WorkspaceFs,
     input: Pick<VerificationRunInput, "kinds" | "targetPath">,
     pkg: VerificationPackage | undefined,
-    maven: boolean,
+    foreign: ForeignProject | undefined,
   ): { readonly script: VerificationPlan["steps"]; readonly all: VerificationPlan["steps"] } {
     const scriptKinds = input.kinds.filter(isScriptBackedKind);
-    const script = maven
-      ? planMavenSteps(scriptKinds, DEFAULT_VERIFICATION_LIMITS, {
-          cacheRepository: this.mavenCacheRepository(),
-        })
-      : this.scriptSteps(workspace, scriptKinds, fs, pkg);
+    const script =
+      foreign === undefined
+        ? this.scriptSteps(workspace, scriptKinds, fs, pkg)
+        : this.foreignSteps(foreign, scriptKinds);
     return { script, all: [...script, ...this.targetedSteps(workspace, input, fs, pkg)] };
+  }
+
+  private foreignSteps(
+    foreign: ForeignProject,
+    kinds: Parameters<typeof planPythonSteps>[0],
+  ): VerificationPlan["steps"] {
+    return foreign === "python"
+      ? planPythonSteps(kinds, DEFAULT_VERIFICATION_LIMITS)
+      : planMavenSteps(kinds, DEFAULT_VERIFICATION_LIMITS, {
+          cacheRepository: this.mavenCacheRepository(),
+        });
   }
 
   private mavenCacheRepository(): string | undefined {
@@ -1297,19 +1340,21 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     return resolve === undefined ? windowsMavenRepository(process.env) : resolve();
   }
 
-  // A Maven project's tests run on the Windows step backend only (#4492, ADR-0043 D20): it reads the
-  // person's Maven and Java offline from their own folders. Every other enforcing backend's image
-  // carries no Maven, so there the project keeps its closed "no script" skip, exactly as before.
+  // Maven (#4492) and Python (#4931) project tests run on the Windows step backend only (ADR-0043
+  // D20): it reads the person's own toolchain. Every other enforcing backend's image carries
+  // neither, so there the project keeps its closed "no script" skip, exactly as before.
   // With no enforcing backend at all (#4491) the step is planned too, so the run denies it as
   // isolation unavailable instead of reporting a script that was never missing.
-  private runsMaven(
+  private foreignProject(
     workspace: WorkspaceInfo,
     fs: WorkspaceFs,
     isolation: TimedNetworkIsolationProbe | undefined,
-  ): boolean {
-    if (isolation === undefined) return false;
+  ): ForeignProject | undefined {
+    if (isolation === undefined) return undefined;
     const { available, backend } = isolation.probe;
-    return (backend === "windows-appcontainer" || !available) && isMavenProject(workspace, fs);
+    if (backend !== "windows-appcontainer" && available) return undefined;
+    if (isMavenProject(workspace, fs)) return "maven";
+    return isPythonProject(workspace, fs) ? "python" : undefined;
   }
 
   // The nested package the run verifies, or undefined for the workspace root (the unchanged path).
@@ -1523,6 +1568,11 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     const registry = this.dependencyRegistry?.();
     entry.registry = dependencyRegistryEvidence(registry);
     return dependencyRegistryArg(registry);
+  }
+
+  private pythonSourceFor(): Pick<ExecuteVerificationArgs, "pythonSource"> {
+    const pythonSource = this.pythonSource?.();
+    return pythonSource === undefined ? {} : { pythonSource };
   }
 
   // ADR-0043 D17: the dependency bootstrap's own body-free line — its state, whether a lockfile
@@ -1864,10 +1914,10 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     // Whether a Maven project runs Maven turns on the isolation backend (`runsMaven`), which only a
     // probe can answer and a probe spawns a process. The preview never guesses: it says the answer
     // depends on this computer's setup.
-    if (pkg === undefined && isMavenProject(workspace, fs)) {
+    if (pkg === undefined && (isMavenProject(workspace, fs) || isPythonProject(workspace, fs))) {
       return { kind: "host-dependent", probeFailures };
     }
-    const { all } = this.plannedSteps(workspace, fs, input, pkg, false);
+    const { all } = this.plannedSteps(workspace, fs, input, pkg, undefined);
     const scripts = detectScripts(workspace, fs, pkg?.dir).scripts;
     return {
       kind: "steps",

@@ -31,9 +31,9 @@ import {
   type BoundRepositories,
   type NativeRepositoryRelayInput,
 } from "./nativeRepositoryRelayBinding.js";
+import { gradleRelayInitScript, mavenWrapperRelayEnvironment } from "./nativeRelayBuildTools.js";
 import { OPENCODE_NATIVE_NPM_RELAY_ENV } from "./opencodeNativePolicyPlugin.js";
 import { mergedNpmConfig } from "../repository-relay/npmPackageSource.js";
-import { NPMRC_MAX_CHARS } from "../repository-relay/npmRepositoryCredentials.js";
 import {
   packageSourceFileReader,
   readNpmConfigFiles,
@@ -530,6 +530,7 @@ export function prepareNativeBuildSettings(
   const userConfig = join(input.stateRoot, "config", "npm-user-config");
   writePrivate(join(home, ".m2", "settings.xml"), relayed.maven ?? emptyMavenSettings(run));
   writeAdmitted(join(home, ".gradle", "gradle.properties"), gradle);
+  writeGradleRelay(home, input, bound);
   if (relayed.npm !== undefined) writePrivate(userConfig, relayed.npm);
   linkMavenWrapperDists(home, input);
   const result: NativeBuildSettingsResult = {
@@ -537,6 +538,7 @@ export function prepareNativeBuildSettings(
       GRADLE_USER_HOME: join(home, ".gradle"),
       ...(npm.value === undefined ? {} : { NPM_CONFIG_USERCONFIG: userConfig }),
       ...relayEnvironment(input, bound),
+      ...mavenWrapperRelay(input, bound),
       ...writePythonRelayConfig(input, python, bound),
     },
     javaProperties: javaProperties(home, input, bound),
@@ -548,6 +550,31 @@ export function prepareNativeBuildSettings(
   };
   recordNativeBuildSettingsAdmitted(input, result);
   return result;
+}
+
+/** The run's own Gradle init script; it carries the run's capability, never the person's login. */
+function writeGradleRelay(
+  home: string,
+  input: NativeBuildSettingsInput,
+  bound: BoundRepositories | undefined,
+): void {
+  const relay = input.repositoryRelay;
+  const script =
+    relay === undefined ? undefined : gradleRelayInitScript(relay.origin, bound?.maven ?? []);
+  if (script === undefined) return;
+  writePrivate(join(home, ".gradle", "init.d", "keiko-repository-relay.gradle"), script);
+}
+
+// The wrapper names an installed Maven by its download URL, which the relay would change on every
+// run: an installed distribution keeps winning over a download.
+function mavenWrapperRelay(
+  input: NativeBuildSettingsInput,
+  bound: BoundRepositories | undefined,
+): Record<string, string> {
+  const relay = input.repositoryRelay;
+  if (relay === undefined || input.readOnlyMavenWrapperDists !== undefined) return {};
+  const platform = input.platform ?? process.platform;
+  return mavenWrapperRelayEnvironment(relay.origin, bound?.maven ?? [], platform);
 }
 
 function sanitizedMaven(text: string, run: MavenRunBinding): Sanitized | undefined {
@@ -866,9 +893,8 @@ function npmConfigSource(input: NativeBuildSettingsInput): Source {
   );
   if (files.refused > 0) return { state: "refused" };
   if (files.global === undefined && files.user === undefined) return { state: "absent" };
-  // Enforce the relay's whole-document bound before sanitizing or writing a private config.
-  const text = mergedNpmConfig(files);
-  return text.length > NPMRC_MAX_CHARS ? { state: "refused" } : { state: "read", text };
+  // Each file was bounded when it was read, so the merged text is complete.
+  return { state: "read", text: mergedNpmConfig(files) };
 }
 
 /** The person's pip and uv indexes, resolved only for a run that is offered the relay. */
