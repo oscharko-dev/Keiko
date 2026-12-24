@@ -345,3 +345,21 @@ describe("a schedule change while a run holds the task", () => {
     expect(screen.getByRole("button", { name: /Pause/ })).toBeEnabled();
   });
 });
+
+describe("a schedule change while the browser is not connected", () => {
+  it("waits for the connection instead of reporting a failure", async () => {
+    lists([schedule(600_000, 0)]);
+    const lost = new ApiError("BROWSER_SESSION_REQUIRED", "connect again", 401);
+    vi.mocked(controlCodingSchedule).mockRejectedValue(lost);
+    render(<CodingWorkbenchSchedules taskId="task-9" runActive={false} />);
+    await flush();
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(lost);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(screen.getByRole("status")).toHaveTextContent("This browser is not connected.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

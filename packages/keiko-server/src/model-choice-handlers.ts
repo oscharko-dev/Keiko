@@ -86,6 +86,16 @@ function chatModelsState(deps: ChoiceDeps, configured: readonly string[]): strin
   return JSON.stringify(configured.map((id) => [id, currentConversationReady(deps, id)]));
 }
 
+// A Chat that started with a stand-in may still send its turn after the choice counts again, so the
+// stand-ins stay known until a choice is saved.
+function noteWithheldChoice(path: string, read: RememberedChoice | undefined): void {
+  const defaults = withheldChatChoices.get(path)?.defaults ?? new Set<string>();
+  const unread = read?.unread === true;
+  if (unread || read?.heldBack === true || defaults.size > 0)
+    withheldChatChoices.set(path, { unread, defaults });
+  else withheldChatChoices.delete(path);
+}
+
 /**
  * The chat model the person chose last while it is still a configured chat model, or undefined.
  * The Chat's default election asks it first (`defaultChatModelId`); readiness stays its own check.
@@ -97,12 +107,7 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
   // What the file holds now is what the next turn compares against, so a lost or replaced record
   // is written again at the next turn instead of being skipped as unchanged.
   if (deps.uiDbPath !== undefined) {
-    if (read?.unread === true || read?.heldBack === true)
-      withheldChatChoices.set(deps.uiDbPath, {
-        unread: read.unread,
-        defaults: withheldChatChoices.get(deps.uiDbPath)?.defaults ?? new Set(),
-      });
-    else withheldChatChoices.delete(deps.uiDbPath);
+    noteWithheldChoice(deps.uiDbPath, read);
     savedChatChoices.set(deps.uiDbPath, saved);
     readAgainst.set(deps.uiDbPath, chatModelsState(deps, configured));
   }
@@ -136,7 +141,7 @@ export function peekSavedChatModelChoice(
 const savedChatChoices = new Map<string, string | undefined>();
 // The configured chat models and their readiness the last read was answered against, per file.
 const readAgainst = new Map<string, string>();
-// Files whose stored choice does not count just now, because another program held the file or the
+// Files whose stored choice does not count just now, or did not when a Chat started, because another program held the file or the
 // choice is held back until its model is activated, with every default a Chat then started with: a
 // turn with such a default must not replace the person's choice.
 const withheldChatChoices = new Map<

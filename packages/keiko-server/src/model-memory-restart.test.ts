@@ -449,6 +449,18 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       expect((await newChat(deps)).selectedModel).toBe(B);
     });
 
+    it("stays guarded after a listing found its file free again", async () => {
+      const deps = await restart(await picked());
+      const before = bytes(MODEL_CHOICE_FILES.chat);
+      host.held = MODEL_CHOICE_FILES.chat;
+      const chat = await newChat(deps);
+      host.held = undefined;
+      expect(listedDefaultChatModelId(deps, "corr-poll")).toBe(B);
+      const turn = { chatId: chat.id, content: "Hello", modelId: A };
+      commitChatAfterTurn(deps, chat, turn as Parameters<typeof commitChatAfterTurn>[2], A);
+      expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
+    });
+
     it("is not replaced by an earlier default after a later Chat started with another", async () => {
       const deps = await restart(await picked());
       const before = bytes(MODEL_CHOICE_FILES.chat);
