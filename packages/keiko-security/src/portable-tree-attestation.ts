@@ -18,7 +18,17 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from "./log-port.js";
+import {
+  emitSecurityLogEvent,
+  securityErrorKind,
+  type SecurityLogSink,
+  nullSecurityLogSink,
+} from "./log-port.js";
+import {
+  inspectWindowsOwnerPrivateFilesAsync,
+  windowsOwnerPrivateDirectoryVerdict,
+  windowsOwnerPrivateVerdict,
+} from "./windows-owner-private.js";
 
 const TREE_HASH_SCHEMA = "KHT1";
 const MAX_TREE_ENTRIES = 60_000;
@@ -54,6 +64,7 @@ const TREE_DIFFERENCES = [
   "uid",
   "gid",
   "content",
+  "foreign-writer",
 ] as const;
 type TreeDifference = (typeof TREE_DIFFERENCES)[number];
 
@@ -84,7 +95,7 @@ const SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION = defineActivityLogOpe
       required: false,
       values: [...TREE_DIFFERENCES],
       maxLength: 16,
-      maxItems: 13,
+      maxItems: 14,
     },
     entryKind: {
       type: "string",
@@ -142,6 +153,18 @@ export interface PortableTreeKht1Operation {
   readonly now: () => number;
   readonly yieldControl: () => Promise<void>;
   readonly securityLogSink?: SecurityLogSink | undefined;
+  /**
+   * Whether nobody but the signed-in user and Windows may change these entries. A sidecar tree is
+   * only read again where this holds; without an answer (other platforms) it is never read again.
+   */
+  readonly confirmWriters?: ((entries: readonly TreeWriterEntry[]) => Promise<boolean>) | undefined;
+}
+
+export interface TreeWriterEntry {
+  readonly path: string;
+  readonly directory: boolean;
+  readonly dev: bigint;
+  readonly ino: bigint;
 }
 
 export class PortableTreeAttestationError extends Error {
@@ -477,7 +500,11 @@ function* portableTreeSnapshot(
   };
 }
 
-type EntryDifference = Exclude<TreeDifference, "entry-count" | "content">;
+type EntryDifference = Exclude<TreeDifference, "entry-count" | "content" | "foreign-writer">;
+
+function isEntryDifference(field: TreeDifference): field is EntryDifference {
+  return field !== "entry-count" && field !== "content" && field !== "foreign-writer";
+}
 
 function entryDifferences(left: TreeEntrySnapshot, right: TreeEntrySnapshot): TreeDifference[] {
   const same: Readonly<Record<EntryDifference, boolean>> = {
@@ -493,9 +520,7 @@ function entryDifferences(left: TreeEntrySnapshot, right: TreeEntrySnapshot): Tr
     uid: left.stat.uid === right.stat.uid,
     gid: left.stat.gid === right.stat.gid,
   };
-  return TREE_DIFFERENCES.filter(
-    (field) => field !== "entry-count" && field !== "content" && !same[field],
-  );
+  return TREE_DIFFERENCES.filter((field) => isEntryDifference(field) && !same[field]);
 }
 
 function assertSameEntry(
@@ -929,9 +954,64 @@ function assertSameContent(earlier: TreeLook | undefined, digest: string): void 
   }
 }
 
+/** Reads each entry's access list and refuses any right to change it that another account holds. */
+export async function windowsTreeWritersAreTrusted(
+  entries: readonly TreeWriterEntry[],
+  signal: AbortSignal,
+  securityLogSink: SecurityLogSink,
+  inspect = inspectWindowsOwnerPrivateFilesAsync,
+): Promise<boolean> {
+  const { principal, files } = await inspect(
+    entries.map((entry) => entry.path),
+    { securityLogSink },
+    signal,
+  );
+  return entries.every((entry, index) => {
+    const facts = files[index];
+    if (facts === undefined) return false;
+    const verdict = entry.directory
+      ? windowsOwnerPrivateDirectoryVerdict(facts, principal, entry)
+      : windowsOwnerPrivateVerdict(facts, principal, entry);
+    return verdict.kind === "owner-private";
+  });
+}
+
+function writerCheck(
+  operation: PortableTreeKht1Operation,
+): PortableTreeKht1Operation["confirmWriters"] {
+  if (operation.confirmWriters !== undefined) return operation.confirmWriters;
+  if (process.platform !== "win32") return undefined;
+  return (entries): Promise<boolean> =>
+    windowsTreeWritersAreTrusted(
+      entries,
+      operation.signal ?? new AbortController().signal,
+      operation.securityLogSink ?? nullSecurityLogSink(),
+    );
+}
+
+async function assertTrustedWriters(
+  root: string,
+  earlier: TreeLook | undefined,
+  confirm: PortableTreeKht1Operation["confirmWriters"],
+): Promise<void> {
+  if (earlier === undefined || confirm === undefined) return;
+  const entry =
+    (directory: boolean) =>
+    (seen: TreeEntrySnapshot): TreeWriterEntry => ({
+      path: portablePath(root, seen.name),
+      directory,
+      dev: seen.stat.dev,
+      ino: seen.stat.ino,
+    });
+  const entries = [
+    ...earlier.snapshot.directories.map(entry(true)),
+    ...earlier.snapshot.files.map(entry(false)),
+  ];
+  if (!(await confirm(entries))) failChanged({ differs: ["foreign-writer"] });
+}
+
 function logAttestationRepeat(
   sink: SecurityLogSink | undefined,
-  driver: "async" | "sync",
   attempt: number,
   error: unknown,
 ): void {
@@ -941,7 +1021,7 @@ function logAttestationRepeat(
     activityLogEvent(
       SECURITY_PORTABLE_TREE_ATTESTATION_REPEATED_OPERATION,
       { level: "warn" },
-      { driver, attempt, ...(entryKind === undefined ? {} : { entryKind }) },
+      { driver: "async", attempt, ...(entryKind === undefined ? {} : { entryKind }) },
     ),
   );
 }
@@ -987,11 +1067,12 @@ export async function attestPortableSidecarTree(
   operation: PortableTreeKht1Operation,
   selectedRelativePaths?: readonly string[],
 ): Promise<PortableSidecarTreeAttestation> {
+  const confirm = writerCheck(operation);
   let earlier: TreeLook | undefined;
   try {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await runTreeMachineAsync(
+        const attestation = await runTreeMachineAsync(
           portableTreeMachine(
             root,
             "sidecar",
@@ -1001,10 +1082,12 @@ export async function attestPortableSidecarTree(
           ),
           operation,
         );
+        await assertTrustedWriters(root, earlier, confirm);
+        return attestation;
       } catch (error) {
         earlier = repeatableLook(error);
-        if (earlier === undefined || attempt > MAX_REPEATS) throw error;
-        logAttestationRepeat(operation.securityLogSink, "async", attempt, error);
+        if (earlier === undefined || confirm === undefined || attempt > MAX_REPEATS) throw error;
+        logAttestationRepeat(operation.securityLogSink, attempt, error);
       }
     }
   } catch (error) {
@@ -1021,26 +1104,11 @@ export function attestPortableSidecarTreeSync(
   securityLogSink?: SecurityLogSink,
   selectedRelativePaths?: readonly string[],
 ): PortableSidecarTreeAttestation {
-  let earlier: TreeLook | undefined;
   try {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return runTreeMachineSync(
-          portableTreeMachine(
-            root,
-            "sidecar",
-            selectedRelativePath,
-            selectedRelativePaths,
-            earlier,
-          ),
-          deadline,
-        );
-      } catch (error) {
-        earlier = repeatableLook(error);
-        if (earlier === undefined || attempt > MAX_REPEATS) throw error;
-        logAttestationRepeat(securityLogSink, "sync", attempt, error);
-      }
-    }
+    return runTreeMachineSync(
+      portableTreeMachine(root, "sidecar", selectedRelativePath, selectedRelativePaths),
+      deadline,
+    );
   } catch (error) {
     logAttestationFailure(securityLogSink, "sync", error);
     throw error;

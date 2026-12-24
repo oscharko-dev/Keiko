@@ -26,6 +26,7 @@ import type { SecurityLogEvent } from "./log-port.js";
 import {
   attestPortableTreeKht1Sync,
   attestPortableSidecarTree,
+  windowsTreeWritersAreTrusted,
   attestPortableSidecarTreeSync,
   computePortableSidecarPayloadTreeDigest,
   hashPortableTreeKht1,
@@ -42,6 +43,8 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+
+import { windowsDescriptorFromSddl } from "./windows-sddl.js";
 
 const observedIo = vi.hoisted(() => ({
   selectedPath: "",
@@ -303,6 +306,7 @@ describe("portable KHT1 tree attestation", () => {
     async function attest(
       root: string,
       onYield: (count: number) => void,
+      trusted = true,
     ): Promise<{ readonly events: SecurityLogEvent[]; readonly result: Promise<unknown> }> {
       const events: SecurityLogEvent[] = [];
       let count = 0;
@@ -311,6 +315,7 @@ describe("portable KHT1 tree attestation", () => {
         "a.txt",
         operation({
           securityLogSink: { write: (event): void => void events.push(event) },
+          confirmWriters: () => Promise.resolve(trusted),
           yieldControl: () => {
             onYield((count += 1));
             return Promise.resolve();
@@ -338,6 +343,59 @@ describe("portable KHT1 tree attestation", () => {
         formatActivityLogProofLine(events[0] ?? {}),
       );
       expect(line).toMatchObject({ driver: "async", attempt: 1, entryKind: "file" });
+    });
+
+    // A right to write given away between two looks must not pass the second one.
+    it("is refused when another account may change the tree", async () => {
+      const { root, first } = changeTimeTree();
+      let moved = false;
+      const { events, result } = await attest(
+        root,
+        () => {
+          if (moved) return;
+          moved = true;
+          utimesSync(first, epoch, epoch);
+        },
+        false,
+      );
+
+      await expect(result).rejects.toThrow(/changed during attestation/u);
+      expect(events.at(-1)).toMatchObject({ extra: { differs: ["foreign-writer"] } });
+    });
+
+    it("judges every entry by the access list Windows reports for it", async () => {
+      const user = "S-1-5-21-1-2-3-1001";
+      const judge = (grant: string): Promise<boolean> => {
+        const descriptor = windowsDescriptorFromSddl(
+          `O:${user}D:P(A;;FA;;;${user})(A;;FA;;;SY)${grant}`,
+        );
+        if (descriptor === undefined) throw new Error("expected a descriptor");
+        const entry = { path: "C:\\runtime\\a", directory: false, dev: 7n, ino: 9n };
+        return windowsTreeWritersAreTrusted(
+          [entry],
+          new AbortController().signal,
+          { write: () => undefined },
+          () =>
+            Promise.resolve({
+              principal: { userSid: user, tokenOwnerSid: user },
+              files: [
+                {
+                  kind: "facts",
+                  attributes: 0x20,
+                  volumeSerial: 7n,
+                  fileIndex: 9n,
+                  links: 1,
+                  descriptor,
+                },
+              ],
+            }),
+        );
+      };
+
+      // Read for application packages stays; a write right for another account does not.
+      await expect(judge("(A;;0x1200a9;;;AC)")).resolves.toBe(true);
+      await expect(judge("(A;;FA;;;S-1-5-21-1-2-3-1002)")).resolves.toBe(false);
+      await expect(judge("(A;;WD;;;BU)")).resolves.toBe(false);
     });
 
     it("refuses changed content whose size and write time were put back", async () => {
@@ -380,6 +438,7 @@ describe("portable KHT1 tree attestation", () => {
           added.root,
           "a.txt",
           operation({
+            confirmWriters: () => Promise.resolve(true),
             securityLogSink: {
               write: (event): void => {
                 events2.push(event);
