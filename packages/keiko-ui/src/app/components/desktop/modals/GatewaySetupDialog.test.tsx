@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, setupGateway } from "@/lib/api";
+import { ApiError, checkGatewayCertificate, setupGateway } from "@/lib/api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import type { ModelCapability } from "@/lib/types";
 import { GatewaySetupDialog } from "./GatewaySetupDialog";
@@ -26,6 +26,8 @@ vi.mock("@/lib/api", () => ({
     }
   },
   setupGateway: vi.fn(),
+  checkGatewayCertificate: vi.fn(),
+  fetchGatewayCertificate: vi.fn().mockResolvedValue({ added: false }),
 }));
 
 describe("GatewaySetupDialog", () => {
@@ -39,6 +41,33 @@ describe("GatewaySetupDialog", () => {
     window.localStorage.removeItem(I18N_STORAGE_KEY);
     window.localStorage.removeItem("keiko.theme");
     document.documentElement.removeAttribute("data-theme");
+  });
+
+  it("connects again with the confirmed company certificate", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setupGateway)
+      .mockRejectedValueOnce(new ApiError("GATEWAY_CERTIFICATE_UNTRUSTED", "not trusted", 502))
+      .mockImplementationOnce(() => new Promise(() => undefined));
+    vi.mocked(checkGatewayCertificate).mockResolvedValue({
+      verdict: "fits",
+      authority: "llm.example.com:443",
+      certificateId: "b".repeat(64),
+      certificates: [{ issuer: "O=Example", validTo: "2031-06-30T00:00:00.000Z" }],
+    });
+    render(<GatewaySetupDialog onCancel={vi.fn()} />);
+    await user.type(screen.getByLabelText(/base url/iu), "https://llm.example.com/v1");
+    await user.type(screen.getByLabelText(/api token/iu), "example-token");
+    await user.click(screen.getByRole("button", { name: /test & save/iu }));
+
+    await screen.findByRole("button", { name: "Add certificate" });
+    const input = document.querySelector<HTMLInputElement>('input[accept=".pem,.crt,.cer,.der"]');
+    if (input === null) throw new Error("no certificate input");
+    await user.upload(input, new File(["certificate"], "company.pem"));
+    await user.click(await screen.findByRole("button", { name: "Trust and connect" }));
+
+    expect(vi.mocked(setupGateway).mock.calls.at(-1)?.[0]).toMatchObject({
+      gatewayCertificate: "b".repeat(64),
+    });
   });
 
   it("keeps protocol pointer and keyboard selection inside the active native modal", async () => {

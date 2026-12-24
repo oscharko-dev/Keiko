@@ -22,6 +22,7 @@ import {
 import {
   egressForCandidateValidation,
   readJsonSetupBody,
+  storedPrimaryGatewayProvider,
   validateSetupConnection,
 } from "./gateway-setup.js";
 import { processServerLogSink } from "./process-log-sink.js";
@@ -76,13 +77,6 @@ const CERTIFICATE_CHECKED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-const REFUSALS: Readonly<Record<CompanyCertificateRefusal, string>> = {
-  "too-large": "This file is too large to be a company certificate.",
-  "private-key":
-    "This file holds a private key. Keiko only takes the certificate. Ask for the certificate alone.",
-  "not-a-certificate": "This file is not a certificate. Choose a .pem, .crt or .cer file.",
-};
-
 interface CertificateRequest {
   readonly baseUrl: URL;
   readonly content: Buffer;
@@ -92,13 +86,20 @@ function badRequest(message: string, correlationId: string | undefined): RouteRe
   return { status: 400, body: errorBody("BAD_REQUEST", message, correlationId) };
 }
 
+function storedBaseUrl(deps: UiHandlerDeps): string | undefined {
+  const config = deps.gatewayConfig?.current();
+  return config === undefined ? undefined : storedPrimaryGatewayProvider(config)?.baseUrl;
+}
+
 function readRequest(
   body: unknown,
   deps: UiHandlerDeps,
   correlationId: string | undefined,
 ): CertificateRequest | RouteResult {
   const record = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-  const { baseUrl, certificate } = record;
+  const { certificate } = record;
+  // Under Edit connection the address field is empty: the certificate is for the stored gateway.
+  const baseUrl = record.baseUrl ?? storedBaseUrl(deps);
   if (typeof baseUrl !== "string" || !URL.canParse(baseUrl)) {
     return badRequest("Enter the gateway address first.", correlationId);
   }
@@ -109,7 +110,7 @@ function readRequest(
   const refused = validateSetupConnection(baseUrl, "certificate-check", "authorization", deps.env);
   if (refused !== undefined) return refused;
   if (typeof certificate !== "string") {
-    return badRequest(REFUSALS["not-a-certificate"], correlationId);
+    return badRequest("Choose a certificate file.", correlationId);
   }
   return { baseUrl: url, content: Buffer.from(certificate, "base64") };
 }
@@ -219,6 +220,17 @@ async function judge(
   return { verdict };
 }
 
+/** Whether the stored gateway address has an added certificate, for Edit connection. */
+export function handleGetGatewayCertificate(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
+  const baseUrl = storedBaseUrl(deps);
+  const certificates = deps.gatewayConfig?.current()?.gatewayCertificates ?? [];
+  const added =
+    baseUrl !== undefined &&
+    baseUrl.startsWith("https://") &&
+    certificates.some((entry) => entry.authority === tlsAuthority(new URL(baseUrl)));
+  return { status: 200, body: { added } };
+}
+
 export async function handleGatewayCertificate(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -240,7 +252,7 @@ export async function handleGatewayCertificate(
   } catch (error) {
     if (!(error instanceof CompanyCertificateRefusedError)) throw error;
     logCheck({ stage: "result", verdict: error.reason, certificateCount: 0 }, ctx.correlationId);
-    return badRequest(REFUSALS[error.reason], ctx.correlationId);
+    return { status: 200, body: { verdict: error.reason } };
   }
   const { verdict, id } = await judge(request, certificate, configPath, deps, ctx.correlationId);
   logCheck(

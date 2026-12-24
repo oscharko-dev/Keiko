@@ -849,6 +849,8 @@ export async function streamAssistantSpeech(
 }
 
 export interface GatewaySetupInput {
+  /** The id of a checked company certificate to add, or `null` to remove the one in use. */
+  readonly gatewayCertificate?: string | null;
   readonly baseUrl?: string | undefined;
   readonly apiKey?: string | undefined;
   readonly apiKeyHeaderName?: string | undefined;
@@ -908,6 +910,39 @@ function isFetchNetworkError(error: unknown): boolean {
     error instanceof TypeError &&
     /(?:failed to fetch|fetch failed|load failed|networkerror)/iu.test(error.message)
   );
+}
+
+export type GatewayCertificateVerdict =
+  | "fits"
+  | "already-trusted"
+  | "does-not-fit"
+  | "wrong-name"
+  | "expired"
+  | "unreachable"
+  | "too-large"
+  | "private-key"
+  | "not-a-certificate";
+
+export interface GatewayCertificateCheck {
+  readonly verdict: GatewayCertificateVerdict;
+  readonly authority?: string;
+  readonly certificateId?: string;
+  readonly certificates?: readonly { readonly issuer: string; readonly validTo: string }[];
+}
+
+/** Asks what a chosen company certificate would mean, before anything is trusted. */
+export function checkGatewayCertificate(body: {
+  readonly baseUrl?: string | undefined;
+  readonly certificate: string;
+}): Promise<GatewayCertificateCheck> {
+  return fetchJson<GatewayCertificateCheck>("/api/gateway/certificate", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function fetchGatewayCertificate(): Promise<{ readonly added: boolean }> {
+  return fetchJson<{ readonly added: boolean }>("/api/gateway/certificate");
 }
 
 export async function setupGateway(body: GatewaySetupInput): Promise<GatewaySetupResponse> {

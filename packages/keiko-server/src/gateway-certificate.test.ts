@@ -155,8 +155,9 @@ describe("adding a company certificate in model setup", () => {
   });
 
   it("refuses a private key and a file that is no certificate", async () => {
-    expect((await check(`${TEST_CA_CERT}\n${TEST_CA_LEAF_KEY}`)).status).toBe(400);
-    expect((await check("not a certificate")).status).toBe(400);
+    const withKey = await check(`${TEST_CA_CERT}\n${TEST_CA_LEAF_KEY}`);
+    expect(withKey.body).toEqual({ verdict: "private-key" });
+    expect((await check("not a certificate")).body).toEqual({ verdict: "not-a-certificate" });
   });
 
   it("refuses a certificate that was checked for another address", async () => {
