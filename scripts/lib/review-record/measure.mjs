@@ -3,7 +3,7 @@
 // writes it, nobody from memory.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { linesBetween } from "./git.mjs";
@@ -40,7 +40,9 @@ function sizeOf(git, pushed) {
 function escapedBefore(file) {
   if (!existsSync(file)) return [];
   const { escaped } = JSON.parse(readFileSync(file, "utf8"));
-  return Array.isArray(escaped) ? escaped : [];
+  if (escaped === undefined) return [];
+  if (!Array.isArray(escaped)) throw new Error(`${file}: "escaped" is not a list`);
+  return escaped;
 }
 
 /** The versions the rounds were planned with; `null` for a round that names none. */
@@ -66,7 +68,7 @@ export function writeRun(run) {
     return undefined;
   } catch (error) {
     // The run is a measurement: that it cannot be kept changes no verdict, and nothing is lost.
-    return `The run of this check was not written, and no file was changed: ${String(error.message)}`;
+    return `The run of this check was not written; an earlier one is unchanged: ${String(error.message)}`;
   }
 }
 
@@ -87,5 +89,12 @@ function store({ cwd, git, env, base, pushed, records, problems }) {
     escaped: escapedBefore(file),
   };
   mkdirSync(folder, { recursive: true });
-  writeFileSync(file, `${JSON.stringify(run, undefined, 2)}\n`);
+  // Written beside and renamed over, so that a write that fails leaves the earlier run whole.
+  const next = `${file}.${String(process.pid)}.tmp`;
+  try {
+    writeFileSync(next, `${JSON.stringify(run, undefined, 2)}\n`);
+    renameSync(next, file);
+  } finally {
+    rmSync(next, { force: true });
+  }
 }

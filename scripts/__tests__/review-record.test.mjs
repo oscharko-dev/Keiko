@@ -6,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -965,12 +966,15 @@ describe("the runs a later look is made of", () => {
 
   it.each([
     ["a run file cut short", () => writeFileSync(file(), "{")],
+    ["a list of later findings that is no list", () => writeFileSync(file(), '{"escaped":{}}')],
     ["a run file that is a folder", () => (rmSync(file()), mkdirSync(file()))],
   ])("keeps the verdict and says so for %s", (_name, spoil) => {
     reviewed();
     expect(problems()).toEqual([]);
     spoil();
+    const spoilt = statSync(file()).isFile() ? readFileSync(file(), "utf8") : undefined;
     expect(problems()).toEqual([]);
+    expect(spoilt && readFileSync(file(), "utf8")).toBe(spoilt);
     expect(console.log).toHaveBeenCalledWith(
       expect.stringMatching(/run of this check was not written/u),
     );
@@ -984,12 +988,12 @@ describe("the runs a later look is made of", () => {
     expect(run().readWith).toEqual([null]);
   });
 
-  it("asks for a new version or a new digest whenever the page of the procedure changes", () => {
+  it("pins the page of the procedure to the version that dev holds", () => {
     const page = resolve(import.meta.dirname, "..", "..", DEFINITION.page);
     const digest = createHash("sha256").update(readFileSync(page)).digest("hex");
     expect({ version: DEFINITION.version, digest }).toEqual({
       version: 4,
-      digest: "c0c69fb75989061245185eb483ac2013b0c0c0addf682c57674d0230f55f4514",
+      digest: "11213e0ea04737057de7e80362be449d9b5cb54f4b65c12cea44526276a39bae",
     });
   });
 });

@@ -15,7 +15,7 @@ the source for better questions here.
 compared.
 
 This page is the whole definition: cutting (section 1), prompts (sections 2 to 4), input and output (The record).
-It is frozen. A change is a new version: its reason goes into the table below, its number into
+It is frozen once it is on `dev`. From then on a change is a new version: its reason goes into the table below, its number into
 `scripts/lib/review-record/measure.mjs`. The record checks neither the model of a reader nor the table of `await`s.
 
 | Version | Reason                                                                                              |
