@@ -1889,7 +1889,7 @@ describe("SettingsPanel manual model activation", () => {
     primeFetches([{ ...chatCapability("test-chat-1"), conversationReady: true }]);
     deactivateChatModelMock.mockResolvedValue({ modelId: "test-chat-1", outcome: "deactivated" });
     render(<SettingsPanel />);
-    const deactivate = await findRowMenuItem("Deactivate");
+    const deactivate = await findRowMenuItem(/^Deactivate/);
     expect(screen.getByTestId("conv-elig-ok")).toHaveTextContent(/^Active$/);
     primeFetches([chatCapability("test-chat-1")]);
     fireEvent.click(deactivate);
@@ -1922,7 +1922,7 @@ describe("SettingsPanel manual model activation", () => {
       }),
     );
     render(<SettingsPanel />);
-    fireEvent.click(await findRowMenuItem("Deactivate"));
+    fireEvent.click(await findRowMenuItem(/^Deactivate/));
     await waitFor(() => {
       expect(refreshed).toHaveBeenCalled();
     });
@@ -1940,13 +1940,13 @@ describe("SettingsPanel manual model activation", () => {
       )
       .mockResolvedValueOnce({ modelId: "test-chat-1", outcome: "not-activated" });
     render(<SettingsPanel />);
-    fireEvent.click(await findRowMenuItem("Deactivate"));
+    fireEvent.click(await findRowMenuItem(/^Deactivate/));
     await waitFor(() => {
       expect(deactivateChatModelMock).toHaveBeenCalledTimes(1);
     });
     // The row still offers the control that retries the record.
     primeFetches([chatCapability("test-chat-1")]);
-    fireEvent.click(await findRowMenuItem("Deactivate"));
+    fireEvent.click(await findRowMenuItem(/^Deactivate/));
     await waitFor(() => {
       expect(deactivateChatModelMock).toHaveBeenCalledTimes(2);
     });
@@ -1961,7 +1961,7 @@ describe("SettingsPanel manual model activation", () => {
       new ApiError("CONFLICT", "The model's readiness check is still running.", 409),
     );
     render(<SettingsPanel />);
-    fireEvent.click(await findRowMenuItem("Deactivate"));
+    fireEvent.click(await findRowMenuItem(/^Deactivate/));
     const notice = await screen.findByRole("status", {
       name: "The model could not be deactivated",
     });
@@ -1973,7 +1973,7 @@ describe("SettingsPanel manual model activation", () => {
     primeFetches([{ ...chatCapability("test-chat-1"), conversationReady: true }]);
     deactivateChatModelMock.mockRejectedValue(new Error("network down"));
     render(<SettingsPanel />);
-    fireEvent.click(await findRowMenuItem("Deactivate"));
+    fireEvent.click(await findRowMenuItem(/^Deactivate/));
     await waitFor(() => {
       expect(deactivateChatModelMock).toHaveBeenCalledTimes(1);
     });
@@ -1986,7 +1986,9 @@ describe("SettingsPanel manual model activation", () => {
     expect(screen.getByTestId("gateway-status")).toHaveTextContent("Connected");
     expect(screen.queryByText("Check failed")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(await findRowMenuItem("Deactivate")).toBeInTheDocument();
+    expect(await findRowMenuItem(/^Deactivate/)).toHaveTextContent(
+      "Chat and coding runs stop using it until you activate it again.",
+    );
   });
 });
 
@@ -2016,7 +2018,30 @@ describe("SettingsPanel model roles and calm states", () => {
     );
     expect(screen.getByTestId("model-role-reranker")).toHaveTextContent(/^test-rerank-1$/);
     expect(screen.getByTestId("model-role-chat")).toHaveTextContent(/^Last used chat model$/);
-    expect(screen.getByRole("button", { name: "Choose reranker" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Reranker: / })).toBeEnabled();
+  });
+
+  it("names the model a new chat starts with, and each list group by its heading", async () => {
+    fetchModelsMock.mockResolvedValue({
+      models: [chatCapability("test-chat-1"), embeddingCapability("test-embed-1")],
+      embeddingModelId: "test-embed-1",
+      newChatModelId: "test-chat-1",
+    });
+    fetchConfigMock.mockResolvedValue({
+      config: { ...safeConfig("test-chat-1"), reranker: { modelId: "test-rerank-1" } },
+      configPresent: true,
+    });
+    readRoles.mockResolvedValue(SET_ROLES);
+    render(<SettingsPanel />);
+    expect(await screen.findByTestId("model-role-chat")).toHaveTextContent(/^test-chat-1$/);
+    // The group names are headings, never rows of the list they name (#4842).
+    for (const name of ["Chat", "Embedding"]) {
+      const list = screen.getByRole("list", { name });
+      expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+      expect(screen.getByRole("heading", { level: 4, name })).toBeInTheDocument();
+    }
+    // The control's name carries the model it shows (WCAG 2.5.3).
+    expect(screen.getByRole("button", { name: "Reranker: test-rerank-1" })).toBeEnabled();
   });
 
   async function changeSearchModel(): Promise<HTMLElement> {
@@ -2159,7 +2184,7 @@ describe("SettingsPanel model roles and calm states", () => {
         <SettingsPanel />
       </I18nProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Reranker auswählen" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Reranker: / }));
     const dialog = await screen.findByRole("dialog", { name: "Reranker auswählen" });
     const select = within(dialog).getByRole("combobox", { name: "Reranker" });
     const save = within(dialog).getByRole("button", { name: "Reranker speichern" });
@@ -2220,7 +2245,7 @@ describe("SettingsPanel model roles and calm states", () => {
           <SettingsPanel />
         </I18nProvider>,
       );
-      fireEvent.click(await screen.findByRole("button", { name: "Reranker auswählen" }));
+      fireEvent.click(await screen.findByRole("button", { name: /^Reranker: / }));
       const save = await screen.findByRole("button", { name: "Reranker speichern" });
       if (step === "save") fireEvent.click(save);
       expect(await screen.findByText(/Starte Keiko neu/)).toBeVisible();
@@ -2256,7 +2281,7 @@ describe("SettingsPanel model roles and calm states", () => {
       render(<SettingsPanel />);
       const trigger = selectingSearchModel
         ? await screen.findByRole("combobox", { name: "Search model" })
-        : await screen.findByRole("button", { name: "Choose reranker" });
+        : await screen.findByRole("button", { name: /^Reranker: / });
       trigger.focus();
       if (selectingSearchModel) fireEvent.change(trigger, { target: { value: "test-embed-2" } });
       else fireEvent.click(trigger);
@@ -2312,7 +2337,7 @@ describe("SettingsPanel model roles and calm states", () => {
     readRoles.mockResolvedValue(SET_ROLES);
     listRerankers.mockResolvedValue(["test-rerank-2"]);
     render(<SettingsPanel />);
-    fireEvent.click(await screen.findByRole("button", { name: "Choose reranker" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Reranker: / }));
     const dialog = await screen.findByRole("dialog", { name: "Choose reranker" });
     fireEvent.change(within(dialog).getByRole("combobox", { name: "Reranker" }), {
       target: { value: "test-rerank-2" },

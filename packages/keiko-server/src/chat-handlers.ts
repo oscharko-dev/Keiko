@@ -81,11 +81,6 @@ import {
   isCodingWorkbenchMode,
   resolveEffectiveCodingWorkbenchMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
-import {
-  conversationDefaultRank,
-  electConversationDefault,
-  preferredConversationModelOrder,
-} from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { DEFAULT_CONTEXT_PROFILE } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import {
   MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS,
@@ -175,8 +170,6 @@ import {
   currentAuditRedactString,
   currentConversationReady,
   currentConversationReadinessObservation,
-  currentConversationReadinessPresentation,
-  preferActivatedModels,
   currentContextProfileForModel,
   currentGatewayConfig,
   currentRedactionSecrets,
@@ -254,11 +247,8 @@ import {
   refusedMemoryStatement,
 } from "./memory-turn-enablement.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
-import {
-  noteDefaultWithoutChoice,
-  rememberChatModelChoice,
-  savedChatModelChoice,
-} from "./model-choice-handlers.js";
+import { defaultChatModelId } from "./chat-default-model.js";
+import { rememberChatModelChoice } from "./model-choice-handlers.js";
 import {
   logChatCreationOpenedEvent,
   logChatCreationRejectionEvent,
@@ -344,7 +334,6 @@ export {
 export type { GatewayConversationMessage } from "./conversation-gateway.js";
 export type { GatewayPromptAssembly } from "./chat-prompt-budget.js";
 
-const DEFAULT_CHAT_MODEL = "example-chat-model";
 const CHAT_HISTORY_READ_LIMIT = MAX_CONTEXT_MESSAGES * 2;
 const CHAT_SIDEBAR_LIST_LIMIT = 100;
 const DEFAULT_CHAT_TITLE = "New chat";
@@ -407,54 +396,6 @@ function asParsedOrRouteResult<T>(value: T | RouteResult): T | RouteResult {
 
 function chatCapability(deps: UiHandlerDeps, modelId: string): ModelCapability | undefined {
   return resolvedModelCapability(deps, modelId);
-}
-
-function defaultChatModelId(deps: UiHandlerDeps, correlationId: string | undefined): string {
-  const config = currentGatewayConfig(deps);
-  if (config === undefined) {
-    return DEFAULT_CHAT_MODEL;
-  }
-  // Rank-ordered (keiko-contracts conversationDefaultRank): mode-declared chat models first,
-  // mode-less special-purpose ids (the customer's first-listed OCR model) last — so neither a
-  // fresh generation nor a warm-probed OCR model can capture the default while a better
-  // candidate exists. Stable: configured order still breaks ties within a tier.
-  const chatModels = preferredConversationModelOrder(
-    listConfiguredCapabilities(config).filter((model) => model.kind === "chat"),
-  );
-  const conversationReady = (model: ModelCapability): boolean =>
-    currentConversationReady(deps, model.id);
-  const readinessObservation = (model: ModelCapability): boolean | undefined =>
-    currentConversationReadinessPresentation(deps, model.id);
-  // Readiness breaks ties within the best rank tier. Opening a local chat can keep a
-  // configured model while its readiness is unknown; inference checks readiness separately.
-  const elected =
-    chatModels.find((model) => model.id === DEFAULT_CHAT_MODEL && conversationReady(model)) ??
-    electConversationDefault(preferActivatedModels(deps, chatModels), readinessObservation);
-  const saved = savedChatModelChoice(deps, correlationId ?? UNKNOWN_CORRELATION_ID);
-  const modelId =
-    (rememberedChatModel(chatModels, saved, elected, conversationReady) ?? elected)?.id ??
-    DEFAULT_CHAT_MODEL;
-  noteDefaultWithoutChoice(deps, modelId);
-  return modelId;
-}
-
-/**
- * #4849: the chat model the person chose last starts the new Chat while it is still ready —
- * but never from a worse conversation-default rank tier than the elected default, so a
- * remembered special-purpose (OCR) model cannot capture the default of a general chat.
- */
-function rememberedChatModel(
-  chatModels: readonly ModelCapability[],
-  saved: string | undefined,
-  elected: ModelCapability | undefined,
-  conversationReady: (model: ModelCapability) => boolean,
-): ModelCapability | undefined {
-  const chosen = chatModels.find((model) => model.id === saved && conversationReady(model));
-  if (chosen === undefined) return undefined;
-  if (elected !== undefined && conversationDefaultRank(chosen) > conversationDefaultRank(elected)) {
-    return undefined;
-  }
-  return chosen;
 }
 
 function explicitChatModelId(body: Record<string, unknown>): string | undefined {

@@ -211,6 +211,10 @@
     "en": "Deactivate",
     "de": "Deaktivieren"
   },
+  "settings.models.deactivateHint": {
+    "en": "Chat and coding runs stop using it until you activate it again.",
+    "de": "Chat und Coding-Läufe nutzen es nicht, bis du es wieder aktivierst."
+  },
   "settings.models.activationHint": {
     "en": "Activate a chat model once. Keiko checks it, remembers it and asks again only after an update or a changed connection.",
     "de": "Aktiviere ein Chat-Modell einmal. Keiko prüft es, merkt es sich und fragt erst nach einem Update oder einer geänderten Verbindung wieder."

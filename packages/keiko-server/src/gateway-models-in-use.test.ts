@@ -41,6 +41,7 @@ import {
   resolveNewCapsuleEmbeddingIdentity,
   selectEmbeddingModelId,
 } from "./local-knowledge-handlers.js";
+import { rememberChatModelChoice } from "./model-choice-handlers.js";
 import { handleModels } from "./read-handlers.js";
 import type { RouteContext } from "./routes.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -1268,4 +1269,31 @@ it("proves at startup exactly the embedding alias every consumer binds first", a
   await settle(100);
   const other = first === EMBEDDING_A ? EMBEDDING_B : EMBEDDING_A;
   expect(gateway.requestsFor(other)).toBe(0);
+});
+
+// Settings → Models names what a new Chat would start with (#4842): the listing and chat creation
+// must answer the same model, before and after the person worked with another one.
+it("names on the model list the model a new chat starts with", async () => {
+  gatewayDouble();
+  const deps = composition();
+  deps.gatewayConfig?.set(selectedChatConfig([CHAT_A, CHAT_B]), true, "new-chat-model");
+  const listed = (): string | undefined =>
+    (
+      handleModels({ url: new URL("http://127.0.0.1/api/models") } as RouteContext, deps).body as {
+        readonly newChatModelId?: string;
+      }
+    ).newChatModelId;
+  await activate(deps, CHAT_A);
+  expect(listed()).toBe((await conversationElections(deps)).server);
+  await activate(deps, CHAT_B);
+  rememberChatModelChoice(deps, CHAT_B, "new-chat-model");
+  expect(listed()).toBe(CHAT_B);
+  expect((await conversationElections(deps)).server).toBe(CHAT_B);
+});
+
+it("names no new-chat model while no chat model is configured", () => {
+  const deps = composition();
+  const body = handleModels({ url: new URL("http://127.0.0.1/api/models") } as RouteContext, deps)
+    .body as { readonly newChatModelId?: string };
+  expect(body.newChatModelId).toBeUndefined();
 });

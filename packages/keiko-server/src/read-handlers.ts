@@ -10,6 +10,7 @@ import { logStartupMetadataWait } from "./gateway-startup-activity.js";
 // `config: undefined` rather than throwing).
 
 import { resolve } from "node:path";
+import { defaultChatModelId } from "./chat-default-model.js";
 import {
   findConfiguredCapability,
   toSafeObject,
@@ -117,11 +118,17 @@ export function handleModels(
   // The one embedding model every Knowledge Pod, repository search and memory binds, named by the
   // same resolver those paths use, so Settings → Models shows the model actually in use (#4821).
   const embeddingModelId = selectEmbeddingModelId(config);
+  // What a new Chat would start with, from the election chat creation uses (#4842).
+  const elected = defaultChatModelId(deps, ctx.correlationId);
+  const newChatModelId = models.some((model) => model.id === elected && model.kind === "chat")
+    ? elected
+    : undefined;
   return {
     status: 200,
     body: {
       models,
       ...(embeddingModelId === undefined ? {} : { embeddingModelId }),
+      ...(newChatModelId === undefined ? {} : { newChatModelId }),
       ...(startupCatalogPending === true || pendingConversationReadiness(deps).length > 0
         ? { startupReadinessPending: true }
         : {}),

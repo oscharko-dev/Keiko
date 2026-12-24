@@ -661,6 +661,7 @@ interface SettingsLoadHandlers {
   readonly applyConfig: (config: SafeGatewayConfig | null, present: boolean) => void;
   readonly setModels: (models: readonly ModelCapability[]) => void;
   readonly setEmbeddingModelId: (modelId: string | undefined) => void;
+  readonly setNewChatModelId: (modelId: string | undefined) => void;
   readonly setModelError: (message: string | undefined) => void;
   readonly setLoadingModels: (loading: boolean) => void;
   readonly isCancelled: () => boolean;
@@ -677,10 +678,12 @@ async function loadSettingsData(handlers: SettingsLoadHandlers, t: I18nTranslate
     handlers.applyConfig(configPayload.config, configPayload.configPresent);
     handlers.setModels(modelPayload.models);
     handlers.setEmbeddingModelId(modelPayload.embeddingModelId);
+    handlers.setNewChatModelId(modelPayload.newChatModelId);
   } catch (error) {
     if (handlers.isCancelled()) return;
     // Which search model is in use belongs to the answer that did not come.
     handlers.setEmbeddingModelId(undefined);
+    handlers.setNewChatModelId(undefined);
     handlers.setModelError(describeSettingsLoadError(error, t));
   } finally {
     if (!handlers.isCancelled()) handlers.setLoadingModels(false);
@@ -744,6 +747,7 @@ export function SettingsPanel({
   }, [initialTab, onInitialTabHandled]);
   const [models, setModels] = useState<readonly ModelCapability[]>([]);
   const [embeddingModelId, setEmbeddingModelId] = useState<string | undefined>();
+  const [newChatModelId, setNewChatModelId] = useState<string | undefined>();
   const [config, setConfig] = useState<SafeGatewayConfig | null>(null);
   const [configPresent, setConfigPresent] = useState(false);
   const [loadingModels, setLoadingModels] = useState(true);
@@ -825,6 +829,7 @@ export function SettingsPanel({
         applyConfig,
         setModels,
         setEmbeddingModelId,
+        setNewChatModelId,
         setModelError,
         setLoadingModels,
         isCancelled: () => cancelled,
@@ -937,6 +942,7 @@ export function SettingsPanel({
             gatewayConfigured={gatewayConfigured}
             models={models}
             embeddingModelId={embeddingModelId}
+            newChatModelId={newChatModelId}
             modelError={modelError}
             loadingModels={loadingModels}
             readiness={readiness}

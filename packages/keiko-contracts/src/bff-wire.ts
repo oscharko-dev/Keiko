@@ -2138,6 +2138,8 @@ export interface GatewayModelsResponseWire {
   readonly models: ModelCapability[];
   /** The embedding model every Knowledge Pod, repository search and memory binds (#4821). */
   readonly embeddingModelId?: string;
+  /** The model a new Chat starts with when none is named (#4842). */
+  readonly newChatModelId?: string;
   readonly startupReadinessPending?: true;
 }
 

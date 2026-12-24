@@ -392,7 +392,8 @@ export function RerankerControl({ settings, onSaved }: SelectionProps): ReactNod
         ref={openerRef}
         size="sm"
         disabled={pending}
-        aria-label={t("settings.models.roleChooseReranker")}
+        // The name starts with the role and contains the shown value (WCAG 2.5.3).
+        aria-label={`${t("settings.models.roleReranker")}: ${currentLabel}`}
         onClick={open}
       >
         {currentLabel}
