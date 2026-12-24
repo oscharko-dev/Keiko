@@ -22,7 +22,7 @@ The lab folder is `.keiko-lab/document-corpus-lab/` in the checkout (ignored by 
 `--lab-dir <dir>` to put it elsewhere. `download` writes `cache/<sha256>` and
 `download-report.json`. Every `run` whose arguments are valid writes a new folder `runs/<run id>/`, an invalid or
 unreadable list included, with `result.json`,
-`result.md` (the tables for a pull request) and one folder per job with its spec, its body-free
+`result.md` (the tables for a pull request, each document row with its public address) and one folder per job with its spec, its body-free
 result and its peak memory. `--keep-stores` keeps each job's copied documents and store for
 debugging; by default they are deleted after the job.
 
@@ -225,7 +225,9 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    for memory only by its peak file or the watchdog's own last line on stderr with this job's
    limit, so product text that merely quotes the marker cannot make a job a `memory-limit`. The limit is a constant in
    `job-runner.mjs` and is written into every result; it is never raised silently.
-6. **Consistency**: a document gets the same outcome alone and inside the all-documents job.
+6. **Consistency**: a document gets the same outcome alone and inside the all-documents job. An
+   all-documents job that left no result (a crash, a hang, the memory limit) is a finding, and its
+   comparison with the single jobs is `null`, shown as "not comparable".
 
 A job that makes **no progress for 10 minutes** is classified as `hang` and stopped. Every product
 event before the job's end, readable or not, and every activity-log line of the job counts as
@@ -236,7 +238,7 @@ neither is growth past 4 GiB (`STORE_PROGRESS_LIMIT_BYTES`, written into every r
 store of the corpus stays far below it), so a loop that only rewrites the store or keeps appending
 to it still ends as a hang. The job's process stays alive while the product works, so an iterator
 that waits on a promise nothing will settle falls silent and ends as a hang, as the server would
-stall; if Node still ends it with its exit code for an unsettled await (13), that is a hang too. The store is checked each time the 10 minutes
+stall; any exit after the product was called, Node's code 13 included, is a crash. The store is checked each time the 10 minutes
 run out, so a job is stopped at the latest after 20 minutes without any progress. A job is never called a hang
 because of its total duration: the product's 60-minute `maxWallClockMs` guards one step without
 progress, and a healthy large document may keep delivering for longer.
