@@ -655,20 +655,27 @@ describe("memory learning passes", () => {
       }),
     });
     const chat = makeChat(deps);
-    const first = writeTurn(deps, chat, "I write Atlas in Rust.");
-    writeTurn(deps, chat, "I live in Hamburg.");
-    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint("Noted.") };
-    deps.store.updateChatToolTranscript(first.userId, { kind: "answer-cut", cut }, "cut");
-    const learning = deps.store.memoryLearning;
-    if (learning === undefined) throw new Error("memory learning store missing");
-    const pending = learning.listPending.bind(learning);
-    // An earlier pass stopped right after the first question: its answer comes with the next page.
-    vi.spyOn(learning, "listPending").mockImplementation((id, limit) => {
-      const rows = pending(id, limit);
-      return rows[0]?.id === first.userId ? rows.slice(1) : rows;
+    // Two turns overlap: the first question is asked before memory was on, and its cut answer
+    // arrives after the second question, so the pending rows start behind the record.
+    const row = { ...NO_RUN, chatId: chat.chatId };
+    const first = deps.store.createMessage({
+      ...row,
+      role: "user",
+      content: "a",
+      timestamp: clock,
     });
+    writeTurn(deps, chat, "I live in Hamburg.");
+    deps.store.createMessage({ ...row, role: "assistant", content: "Half", timestamp: clock });
+    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint("Half") };
+    deps.store.updateChatToolTranscript(first.id, { kind: "answer-cut", cut }, "cut");
+    const learning = deps.store.memoryLearning;
+    const position = learning?.listPending(chat.chatId, 1)[0]?.position;
+    if (learning === undefined || position === undefined) throw new Error("nothing pending");
+    // An earlier pass stopped right after the first question.
+    learning.advance(chat.chatId, position);
     await memoryLearningRuntime(deps).runPass("inactivity", undefined);
-    expect(sent.join("").split("Noted.")).toHaveLength(2);
+    expect(sent.join("")).toContain("Noted.");
+    expect(sent.join("")).not.toContain("Half");
   });
 
   it("learns nothing while the person has never decided", async () => {
