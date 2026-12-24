@@ -71,7 +71,9 @@ type StepScope = ReturnType<
 export interface VerifyHost {
   readonly platform: NodeJS.Platform;
   readonly stepScope: (correlationId: string) => Promise<StepScope>;
-  readonly activityLog: () => Promise<Awaited<ReturnType<typeof cliActivityLogSink>>>;
+  readonly activityLog: () => Promise<
+    Pick<Awaited<ReturnType<typeof cliActivityLogSink>>, "write">
+  >;
 }
 
 const NODE_VERIFY_HOST: VerifyHost = {
