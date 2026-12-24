@@ -833,12 +833,52 @@ describe("CodingRuntimeEventHub once-per-run facts", () => {
     expect(hub.replay("run-a", "run-a:0")).toMatchObject({ ok: true, events: [{ sequence: 1 }] });
 
     for (let revision = 3; revision < 8; revision += 1) hub.publish(status("run-a", revision));
-    // Retained now: the fact (0) and the frames 5 and 6.
-    for (const sequence of [0, 2, 4])
+    // Retained now: the fact (0) and the frames 5 and 6. Nothing after frame 4 is missing.
+    for (const sequence of [0, 2, 3])
       expect(hub.replay("run-a", `run-a:${String(sequence)}`)).toMatchObject({
         ok: false,
         reason: "cursor-evicted",
       });
     expect(hub.replay("run-a", "run-a:5")).toMatchObject({ ok: true, events: [{ sequence: 6 }] });
   });
+
+  // Every cursor either resumes with all frames after it, or is refused: no silent gap.
+  function expectNoSilentGap(hub: CodingRuntimeEventHub, last: number): void {
+    for (let cursor = 0; cursor <= last; cursor += 1) {
+      const replay = hub.replay("run-a", `run-a:${String(cursor)}`);
+      if (!replay.ok) continue;
+      expect(replay.events.map((event) => event.sequence)).toEqual(
+        Array.from({ length: last - cursor }, (_, index) => cursor + 1 + index),
+      );
+    }
+    expect(hub.replay("run-a", `run-a:${String(last)}`)).toMatchObject({ ok: true, events: [] });
+  }
+
+  it.each(["demoted failure", "approval behind the fact", "second fact evicted"] as const)(
+    "leave no silent gap with other kept frames: %s",
+    (scenario) => {
+      const hub = new CodingRuntimeEventHub({ maxEvents: 6 });
+      let published = 0;
+      const publish = (input: CodingRuntimeEventHubInput): void => {
+        if (hub.publish(input).ok) published += 1;
+        expectNoSilentGap(hub, published - 1);
+      };
+      const ordinary = (count: number): void => {
+        for (let index = 0; index < count; index += 1) publish(status("run-a", 2));
+      };
+      const failure = (): void => {
+        if (hub.publishTurnFailure("run-a", "running", 2, "provider-failed").ok) published += 1;
+        expectNoSilentGap(hub, published - 1);
+      };
+      publish(fact("run-a"));
+      if (scenario === "second fact evicted") publish(fact("run-a"));
+      if (scenario === "approval behind the fact") publish(approval("run-a", 1));
+      ordinary(3);
+      if (scenario === "demoted failure") failure();
+      ordinary(9);
+      if (scenario === "demoted failure") failure();
+      for (let index = 0; index < 4; index += 1) publish(approval("run-a", 3));
+      ordinary(3);
+    },
+  );
 });

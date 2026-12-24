@@ -137,7 +137,7 @@ interface ModelCallFailure {
 
 interface RunBuffer {
   nextSequence: number;
-  /** The latest frame evicted from behind the kept once-per-run facts, -1 for none. */
+  /** The highest sequence that ever left the buffer, -1 for none. */
   evictedThrough: number;
   bytes: number;
   terminal: boolean;
@@ -331,8 +331,8 @@ export class CodingRuntimeEventHub {
     const earliest = retainedRun.events[0]?.event.sequence;
     // Resume is valid only from a retained event. Treating a gap as replayable risks silently
     // claiming continuity after a lossy eviction, even when all currently retained events follow it.
-    // A once-per-run fact kept at the front does not close the gap behind it.
-    if (parsed.sequence <= retainedRun.evictedThrough) return reset("cursor-evicted");
+    // A frame kept at the front (a critical one, a once-per-run fact) does not close the gap behind it.
+    if (parsed.sequence < retainedRun.evictedThrough) return reset("cursor-evicted");
     if (earliest !== undefined && parsed.sequence < earliest) return reset("cursor-evicted");
     return {
       ok: true,
@@ -420,8 +420,8 @@ export class CodingRuntimeEventHub {
     for (let index = run.events.length - 1; index >= 0; index -= 1) {
       const retained = run.events[index];
       if (retained !== undefined && !retained.critical) {
-        run.bytes -= retained.bytes;
         run.events.splice(index, 1);
+        noteRemoved(run, retained);
       }
     }
   }
@@ -449,10 +449,13 @@ function evictOne(run: RunBuffer, incoming: RetainedEvent): boolean {
   const index = evictionIndex(run, incoming);
   const removed = index < 0 ? undefined : run.events.splice(index, 1)[0];
   if (removed === undefined) return false;
-  run.bytes -= removed.bytes;
-  if (run.events.slice(0, index).every(({ event }) => isOncePerRunFact(event)))
-    run.evictedThrough = removed.event.sequence;
+  noteRemoved(run, removed);
   return true;
+}
+
+function noteRemoved(run: RunBuffer, removed: RetainedEvent): void {
+  run.bytes -= removed.bytes;
+  run.evictedThrough = Math.max(run.evictedThrough, removed.event.sequence);
 }
 
 // A terminal frame always fits: once no ordinary frame is left to evict, it displaces the oldest

@@ -399,7 +399,7 @@ const NO_MODEL = /^(?:~|null|Null|NULL|""|'')?$/u;
 
 function namesNoModel({ value, continuation }: FrontmatterEntry): boolean {
   // An empty block scalar (`|`, `>-`) is an empty text.
-  const first = BLOCK_SCALAR_INDICATOR.test(value) ? "" : value;
+  const first = BLOCK_SCALAR_INDICATOR.test(stripInlineComment(value)) ? "" : value;
   const written = [first, ...continuation].map(stripInlineComment).filter((line) => line !== "");
   return NO_MODEL.test(written.join(" "));
 }

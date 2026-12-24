@@ -38,6 +38,8 @@ describe("the agent models notice", () => {
   it.each([undefined, "run-2"])("says nothing of another run's agents (%s)", (runId) => {
     render(<CodingRunAgentModelsNotice runId={runId} events={[event([REVIEWER])]} />);
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    // Empty, it takes no room in the transcript.
+    expect(screen.getByRole("status")).toHaveClass("sr-only");
   });
 
   it("says nothing when no agent of the run got another model", () => {

@@ -28,5 +28,7 @@ describe("the project agents notice", () => {
   it.each([undefined, "run-2"])("says nothing of another run's agents (%s)", (runId) => {
     render(<CodingRunProjectAgentsNotice runId={runId} events={[EVENT]} />);
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    // Empty, it takes no room in the transcript.
+    expect(screen.getByRole("status")).toHaveClass("sr-only");
   });
 });
