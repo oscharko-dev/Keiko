@@ -2193,7 +2193,9 @@ function streamTextLanes(read: StreamRead, report: StreamReport): StreamTextLane
         : project,
       read.secrets,
     ),
-    content: createStreamingRedactor(project, read.secrets),
+    content: createStreamingRedactor(project, read.secrets, {
+      releaseProse: contentPolicy(read.request) === "preserve",
+    }),
   };
   return lanes;
 }

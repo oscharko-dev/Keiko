@@ -12,7 +12,11 @@ import {
   scopeChatToolTurn,
   type ChatToolTurnPort,
 } from "./chat-tool-runtime.js";
-import { currentContentRedactor, withChatContentPolicy } from "./content-redactor.js";
+import {
+  currentContentRedactor,
+  deploymentContentPolicy,
+  withChatContentPolicy,
+} from "./content-redactor.js";
 import { setImmediate as yieldHttpWrites } from "node:timers/promises";
 import { createStreamingRedactor } from "@oscharko-dev/keiko-security/redaction";
 import { currentRedactionSecrets } from "./deps.js";
@@ -272,6 +276,7 @@ async function streamConversation(
   const publication = createStreamingRedactor(
     (text): string => currentContentRedactor(deps)(text) as string,
     currentRedactionSecrets(deps),
+    { releaseProse: deploymentContentPolicy(deps) === "preserve" },
   );
   const publish = tokenPublisher(ctx, controller, termination);
   try {

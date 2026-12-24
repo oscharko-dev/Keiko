@@ -15,6 +15,15 @@ export interface StreamRedactionObservation {
   readonly publishedBlocks: number;
 }
 
+export interface StreamingRedactionOptions {
+  /**
+   * Publish a finished line of plain prose that only looks like the start of structured data. Only
+   * for the credential floor (`preserve`): strict redaction can bind a value from later text to an
+   * earlier "Label: value" line, so there every such line keeps waiting for the whole answer.
+   */
+  readonly releaseProse?: boolean | undefined;
+}
+
 export interface StreamingRedactor {
   observe(): StreamRedactionObservation;
   /** Emits completed safe blocks; unresolved code and credential contexts remain private. */
@@ -72,6 +81,7 @@ class BlockRedactor implements StreamingRedactor {
       text: string,
       before: number,
     ) => { readonly start: number; readonly retainUntilTerminal: boolean },
+    private readonly releaseProse: boolean,
   ) {}
 
   observe(): StreamRedactionObservation {
@@ -138,7 +148,7 @@ class BlockRedactor implements StreamingRedactor {
       (line) =>
         (completedMarkdownLabel(line) || !yamlPublicationNeedsContext(line)) &&
         this.redactText(line) === line,
-      (line) => completedProseLine(line) && this.redactText(line) === line,
+      (line) => this.releaseProse && completedProseLine(line) && this.redactText(line) === line,
     );
     this.waitingForTerminal ||= context.retainUntilTerminal || start < code.end;
     return start;
@@ -167,6 +177,12 @@ export function createStreamingRedactor(
     text: string,
     before: number,
   ) => { readonly start: number; readonly retainUntilTerminal: boolean },
+  options: StreamingRedactionOptions = {},
 ): StreamingRedactor {
-  return new BlockRedactor(redactText, literals, pendingContextStart);
+  return new BlockRedactor(
+    redactText,
+    literals,
+    pendingContextStart,
+    options.releaseProse === true,
+  );
 }

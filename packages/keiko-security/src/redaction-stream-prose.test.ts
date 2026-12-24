@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { redactContent } from "./content-redaction.js";
 import { createStreamingRedactor, redact } from "./redaction.js";
 
-const secret = ["synthetic", "credential", "482917"].join("-");
+// A shape the credential floor masks.
+const secret = ["ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"].join("_");
 const lead = "Erster Satz.\n\n";
 const rest = "\nDanach kommt normaler Text.\nUnd noch einer.\n";
 
+// The default policy of Chat: authorized content loses the credential floor only.
+const floor = (text: string): string => redactContent(text, "preserve");
+const floorStream = (): ReturnType<typeof createStreamingRedactor> =>
+  createStreamingRedactor(floor, [], { releaseProse: true });
+
 function shownBeforeTheEnd(line: string): string {
-  const stream = createStreamingRedactor(redact);
+  const stream = floorStream();
   return stream.push(`${lead}${line}\n${rest}`);
 }
 
@@ -60,10 +67,25 @@ describe("stream redaction releases finished prose lines", () => {
     `Liste: folgt jetzt.\n- name: a\n  secret: ${secret}\n`,
   ])("agrees with the whole-text redaction at every split of %j", (text) => {
     for (let at = 0; at <= text.length; at += 1) {
-      const stream = createStreamingRedactor(redact);
+      const stream = floorStream();
       const early = stream.push(text.slice(0, at)) + stream.push(text.slice(at));
       expect(early, `split ${at.toString()}`).not.toContain(secret);
+      expect(early + stream.finish(), `split ${at.toString()}`).toBe(floor(text));
+    }
+  });
+
+  // Strict redaction can bind a value from later text to an earlier labelled line, so it keeps the
+  // whole answer behind such a line, as before.
+  it.each([
+    "Hinweis: Sonnenblume\npassword: \"Sonnenblume\"\n",
+    "Hinweis: ok\nAdmin userPassword: Sonnenblume\ntags:\n- a\n",
+    "Passwort: Sonnenblume\n\ntoken:\n  - Sonnenblume\n",
+  ])("strict redaction shows nothing of %j before its whole text is known", (text) => {
+    for (let at = 0; at <= text.length; at += 1) {
+      const stream = createStreamingRedactor(redact);
+      const early = stream.push(text.slice(0, at)) + stream.push(text.slice(at));
       expect(early + stream.finish(), `split ${at.toString()}`).toBe(redact(text));
+      expect(early).not.toContain("Sonnenblume");
     }
   });
 });
