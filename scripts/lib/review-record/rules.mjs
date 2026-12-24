@@ -65,8 +65,8 @@ export function reportPath(report) {
 
 /** Whether a ledger names exactly this file, not a longer path or name that contains it. */
 function names(text, file) {
-  const literal = file.replaceAll(/[$()*+.?[\\\]^{|}]/gu, "\\$&");
-  return new RegExp(`(?<![\\w./-])${literal}(?![\\w/-]|\\.\\w)`, "u").test(text);
+  const literal = file.replaceAll(/[$()*+.?[\\\]^{|}]/gu, String.raw`\$&`);
+  return new RegExp(String.raw`(?<![\w./-])${literal}(?![\w/-]|\.\w)`, "u").test(text);
 }
 
 /** A written report of the record's folder that names every file its reader was given. */

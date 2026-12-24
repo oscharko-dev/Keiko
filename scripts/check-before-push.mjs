@@ -538,8 +538,10 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   const early = alone.filter((command) => !later.includes(command));
   // First: they take seconds, and need no build.
   const failed = runReviewRecord(base, context);
-  failed.push(...runSecretScan(base, context));
-  failed.push(...(await runAll([...PREPARATION, ...early], context, 1)));
+  failed.push(
+    ...runSecretScan(base, context),
+    ...(await runAll([...PREPARATION, ...early], context, 1)),
+  );
   // A type check needs up to 4 GB, so the number of checks at once stays small.
   const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
   const others = planned.run.filter((command) => !alone.includes(command));

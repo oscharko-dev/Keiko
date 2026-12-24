@@ -168,7 +168,7 @@ describe("the packed files", () => {
     ["an LCOV file", "TN:\nSF:a.ts\nend_of_record\n"],
     ["an empty file", ""],
     ["other JSON", "[]"],
-    ["a report written in another way", blob().toString().replace("[", "[ ")],
+    ["a report written in another way", `[ ${blob().toString().slice(1)}`],
   ])("bring %s back unchanged", (_, text) => {
     const packed = pack(Buffer.from(text));
     expect(packed.kind).toBe("plain");

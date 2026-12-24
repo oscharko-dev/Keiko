@@ -25,7 +25,8 @@ export function recordFolder(git, env = process.env) {
 /** The record files of the folder; an unreadable one is a problem, never skipped. */
 export function readRecords(folder) {
   const names = existsSync(folder) ? readdirSync(folder).filter((n) => n.endsWith(".json")) : [];
-  return names.sort().map((name) => {
+  const ordered = names.toSorted((a, b) => a.localeCompare(b, "en"));
+  return ordered.map((name) => {
     try {
       const record = JSON.parse(readFileSync(join(folder, name), "utf8"));
       return isRecord(record) ? { name, record } : { name };

@@ -22,20 +22,27 @@ const LARGEST_PACK = 256 * 1024 * 1024;
 const TEMPORARY = "RUNNER_TEMP";
 
 function gitIn(cwd) {
-  return (...args) =>
-    execFileSync(GIT, args, { cwd, maxBuffer: LARGEST_PACK, stdio: ["ignore", "pipe", "inherit"] });
+  return (args, input = "") =>
+    execFileSync(GIT, args, {
+      cwd,
+      input,
+      maxBuffer: LARGEST_PACK,
+      stdio: ["pipe", "pipe", "inherit"],
+    });
 }
 
+/** Fetches `commit`, which then is `FETCH_HEAD`. Its id reaches git on stdin, never as an argument. */
 function fetchCommit(git, commit) {
   if (!/^[0-9a-f]{40}$/u.test(commit ?? "")) throw new Error("a proof is named by its commit id");
-  git("fetch", "--quiet", "--no-tags", "origin", commit);
+  git(["fetch", "--quiet", "--no-tags", "--stdin", "origin"], `${commit}\n`);
 }
 
 /** The packed files of the proof: `file-<n>` in the statement's order, `shared-<package>` for all. */
 function packedFiles(git, commit) {
   fetchCommit(git, commit);
-  const names = git("ls-tree", "--name-only", commit).toString("utf8").split("\n").filter(Boolean);
-  const read = (name) => git("show", `${commit}:${name}`);
+  const listed = git(["ls-tree", "--name-only", "FETCH_HEAD"]).toString("utf8");
+  const names = listed.split("\n").filter(Boolean);
+  const read = (name) => git(["show", `FETCH_HEAD:${name}`]);
   const prefix = "shared-";
   const shared = names
     .filter((name) => name.startsWith(prefix))
@@ -55,7 +62,7 @@ export function restore({ check, proof, cwd, temporary }) {
   const registered = coverageChecks(register).find(({ id }) => id === check);
   if (registered === undefined) throw new Error("the register names no such job");
   fetchCommit(git, proof);
-  const statement = JSON.parse(git("show", `${proof}:proof.json`).toString("utf8"));
+  const statement = JSON.parse(git(["show", "FETCH_HEAD:proof.json"]).toString("utf8"));
   if (statement.check !== check) throw new Error("the proof answers another job");
   const { commit, list } = statement.files;
   const { read, shared } = packedFiles(git, commit);

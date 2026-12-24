@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, posix as posixPath } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -329,12 +330,12 @@ posix("several refs in one push", () => {
 posix("the signer's git", () => {
   it("stores a proof without advice on the operator's screen", () => {
     // Its stderr is the operator's terminal, so a process of its own shows what would be read there.
-    const script = [
-      `import { pushRefs, storeCommit } from ${JSON.stringify(join(ROOT, "scripts", "sign-mac-proof.mjs"))};`,
-      `const stored = storeCommit(${JSON.stringify(work)}, { x: "x" }, "quiet");`,
-      `pushRefs(${JSON.stringify(work)}, { "refs/mac-proofs/quiet/a": stored });`,
-    ].join("\n");
-    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    const script = `
+      const [work, signer] = process.argv.slice(1);
+      const { pushRefs, storeCommit } = await import(signer);
+      pushRefs(work, { "refs/mac-proofs/quiet/a": storeCommit(work, { x: "x" }, "quiet") });`;
+    const signer = pathToFileURL(join(ROOT, "scripts", "sign-mac-proof.mjs")).href;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script, work, signer], {
       encoding: "utf8",
       // A developer's own setting that hides the advice would hide the failure too.
       env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
