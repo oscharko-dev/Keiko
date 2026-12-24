@@ -2101,6 +2101,21 @@ function countFailedDocument(state: RunState, documentId: DocumentId): void {
   state.failedDocuments += 1;
 }
 
+const SEARCH_MODEL_ERROR_CODES: ReadonlySet<string> = new Set([
+  "EMBEDDING_ADAPTER_FAILED",
+  "EMBEDDING_GATEWAY_UNAVAILABLE",
+]);
+
+// A run keeps one error for all its documents, and a pod page reads from it whether a file is at
+// fault. A later failure of the search model must not overwrite a file's.
+function documentRunError(
+  previous: IndexingJobError | undefined,
+  next: IndexingJobError,
+): IndexingJobError {
+  if (previous === undefined || !SEARCH_MODEL_ERROR_CODES.has(next.code)) return next;
+  return SEARCH_MODEL_ERROR_CODES.has(previous.code) ? next : previous;
+}
+
 function appendDocumentFailure(
   state: RunState,
   events: IndexingEvent[],
@@ -2118,7 +2133,7 @@ function appendDocumentFailure(
   const causeKind = takeInternalCauseKind(state, documentId);
   trackInternalFailure(state, causeKind);
   markDocumentFailed(state, documentId);
-  state.lastError = error;
+  state.lastError = documentRunError(state.lastError, error);
   // Every POST-EXTRACTION lane funnels through here — standard, bounded, identity gate and
   // chunker alike — so this is the single site that records their failures. It is NOT every
   // failing lane: a document that never got past discovery/extraction fails inside

@@ -4126,3 +4126,45 @@ describe("runIndexingJob — activity log", () => {
     }
   });
 });
+
+describe("runIndexingJob — the error a run keeps", () => {
+  it("keeps a broken file's error when the search model then fails another document", async () => {
+    const fixture = buildFixture({
+      "a.pdf": "not a portable document",
+      "b.txt": "The model refuses this text.",
+      // Enough documents read, so the run is not reported as mostly failed.
+      "c.txt": "Readable text with enough words to be embedded.",
+      "d.txt": "More readable text with enough words to be embedded.",
+      "e.txt": "Further readable text with enough words to be embedded.",
+    });
+    try {
+      const events = await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            idSource: () => "job-mixed-causes",
+            embeddingAdapter: scriptedAdapter({
+              responder: ({ input }) =>
+                !input.includes("refuses this")
+                  ? {
+                      ok: true,
+                      value: {
+                        vector: deterministicVector(input, DEFAULT_EMBEDDING.vectorDimensions),
+                        modelId: DEFAULT_EMBEDDING.modelId,
+                      },
+                    }
+                  : { ok: false, kind: "invalid-response" },
+            }),
+          }),
+        ),
+      );
+      expect(events.filter((event) => event.kind === "document-failed")).toMatchObject([
+        { relativePath: "a.pdf" },
+        { relativePath: "b.txt", error: { code: "EMBEDDING_ADAPTER_FAILED" } },
+      ]);
+      const row = selectJobById(fixture.store._internal.db, "job-mixed-causes");
+      expect(row?.last_error_code).toMatch(/^DISCOVERY_FAILED:/u);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+});

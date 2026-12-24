@@ -640,6 +640,25 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(container.querySelector('[data-tone="danger"]')).toBeNull();
   });
 
+  it("shows no red for passages still without vectors after a run nobody's file stopped", async () => {
+    const user = userEvent.setup();
+    const data: CapsuleDetailData = {
+      ...PARTLY_READ,
+      health: {
+        ...PARTLY_READ.health,
+        failedDocuments: 0,
+        chunkCount: 6,
+        vectorCount: 4,
+      } as CapsuleHealth,
+      indexingJobs: [
+        { id: "job-paused", status: "cancelled", startedAt: 1, finishedAt: 2 },
+      ] as unknown as CapsuleDetailData["indexingJobs"],
+    };
+    const { container } = render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    await user.click(await screen.findByText("Technical details"));
+    expect(container.querySelector('[data-tone="danger"]')).toBeNull();
+  });
+
   it("counts restored documents as not processed in Technical details too", async () => {
     const user = userEvent.setup();
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(MODEL_CHANGED_UNDER_RUN)} />);

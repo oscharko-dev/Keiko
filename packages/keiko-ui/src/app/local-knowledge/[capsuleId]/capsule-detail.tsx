@@ -528,7 +528,8 @@ function missingVectorsMetaLabel(missingVectors: number, t: I18nTranslate): stri
 function missingVectorsTone(data: CapsuleDetailData): "ok" | "warn" | "danger" {
   if (data.health.chunkCount <= data.health.vectorCount) return "ok";
   // Passages the search model did not take, or has to read again, are no failure of the pod.
-  return failureCause(latestJob(data)?.lastError?.code) === "document" ? "danger" : "warn";
+  if (data.health.failedDocuments === 0) return "warn";
+  return failedDocumentsCause(data) === "document" ? "danger" : "warn";
 }
 
 function latestJobValueLabel(job: IndexingJobRecord | undefined, t: I18nTranslate): string {
