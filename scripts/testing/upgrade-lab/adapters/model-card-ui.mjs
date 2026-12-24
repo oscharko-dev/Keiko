@@ -1,5 +1,5 @@
-// Upgrade lab (#4956): the model connection in Keiko 1.5.15's Settings › Models, before the
-// Connection and Models regions existed. One card shows the gateway ("Gateway connected") and each
+// Upgrade lab (#4956): the model connection in Settings › Models of Keiko 1.5.15 up to 1.5.19, before
+// the Connection and Models regions of 1.6.0. One card shows the gateway ("Gateway connected") and each
 // model with its eligibility status and capabilities. The bench reads the same record as in the
 // later window: connected, the chat model, whether it is active and whether it uses tools.
 import { appears, closeAllWindows, settingsTab } from "./workspace-ui.mjs";

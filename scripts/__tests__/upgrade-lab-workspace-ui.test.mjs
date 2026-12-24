@@ -404,6 +404,17 @@ describe("chat", () => {
         .filter((line) => line.startsWith("fill") && line.includes("textbox:Chat message"))
         .map((line) => line.split(" = ")[1]),
     ).toEqual(["one", "two"]);
+    // Each turn waits for "Copy answer", then for the send button to read "Send message" again:
+    // the answer has stopped streaming before the next turn or the window's close.
+    const steps = log
+      .map((line) => {
+        if (line.startsWith("fill") && line.includes("textbox:Chat message")) return "fill";
+        if (line.startsWith("waitFor") && line.endsWith("button:Copy answer")) return "copy";
+        if (line.startsWith("waitFor") && line.endsWith("button:Send message")) return "idle";
+        return undefined;
+      })
+      .filter(Boolean);
+    expect(steps).toEqual(["fill", "copy", "idle", "fill", "copy", "idle"]);
     expect(
       has(
         log,
@@ -491,6 +502,36 @@ describe("repository", () => {
     expect(
       await ui.useRepository(page, { name: "sample-repo", file: "src/marker.txt", marker: "MARK" }),
     ).toBe(true);
+  });
+
+  it("reads the branch once it has loaded, and a branch that never loads as changed", async () => {
+    let reads = 0;
+    const loading = fakePage((method, path) => {
+      if (method === "getAttribute" && path.endsWith("button:^Branch: ")) {
+        reads += 1;
+        return reads < 3 ? "Branch: Loading branches" : "Branch: main";
+      }
+      if (method === "innerText" && path.includes("list:Commit history"))
+        return "init abc1234 Upgrade Lab 2026-01-01";
+      return undefined;
+    });
+    expect(await ui.readRepository(loading.page, { name: "sample-repo" })).toMatchObject({
+      branch: "main",
+    });
+    expect(reads).toBe(3);
+    const stuck = fakePage(
+      (method, path) => {
+        if (method === "getAttribute" && path.endsWith("button:^Branch: "))
+          return "Branch: Loading branches";
+        if (method === "innerText" && path.includes("list:Commit history"))
+          return "init abc1234 Upgrade Lab 2026-01-01";
+        return undefined;
+      },
+      { passTime: true },
+    );
+    expect(
+      await withPassingTime(() => ui.readRepository(stuck.page, { name: "sample-repo" })),
+    ).toMatchObject({ branch: "Loading branches" });
   });
 
   it("reads a repository whose history never lists a commit as one without a head", async () => {
@@ -634,7 +675,7 @@ describe("Knowledge Pod", () => {
   });
 
   it("reads how many documents are ready and asks it in a chat", async () => {
-    const { page } = fakePage((method, path) => {
+    const { page, log } = fakePage((method, path) => {
       if (method === "innerText" && path.includes("text:^(Ready|Empty|Needs)"))
         return "Ready · 3 documents · processed today";
       if (method === "innerText" && path.includes("filter:Knowledge evidence"))
@@ -646,6 +687,15 @@ describe("Knowledge Pod", () => {
       answered: true,
       references: 3,
     });
+    // The question goes out only once the Pod's pill offers to disconnect it from the chat.
+    const pill = log.findIndex(
+      (line) => line.startsWith("waitFor") && line.includes("button:Disconnect Lab pod from chat"),
+    );
+    const question = log.findIndex(
+      (line) => line.startsWith("fill") && line.includes("textbox:Chat message"),
+    );
+    expect(pill).toBeGreaterThan(-1);
+    expect(pill).toBeLessThan(question);
   });
 
   it("counts no documents for a pod that is not ready", async () => {
@@ -677,10 +727,25 @@ describe("Knowledge Pod", () => {
       answered: false,
       references: 0,
     });
-    const bare = fakePage((method, path) =>
-      method === "count" && path.includes("filter:Knowledge evidence") ? 0 : undefined,
-    );
+    // The evidence would name references, but it never appears: the answer has none.
+    const bare = fakePage((method, path) => {
+      if (method === "waitFor" && path.includes("filter:Knowledge evidence"))
+        return timedOut("none");
+      if (method === "innerText" && path.includes("filter:Knowledge evidence"))
+        return "Knowledge evidence 0 citations · 3 / 16 references";
+      return undefined;
+    });
     expect(await ui.usePod(bare.page, { name: "Lab pod", question: "q" })).toEqual({
+      answered: true,
+      references: 0,
+    });
+    // Evidence that names no references counts none either.
+    const unnamed = fakePage((method, path) =>
+      method === "innerText" && path.includes("filter:Knowledge evidence")
+        ? "Knowledge evidence 2 citations"
+        : undefined,
+    );
+    expect(await ui.usePod(unnamed.page, { name: "Lab pod", question: "q" })).toEqual({
       answered: true,
       references: 0,
     });

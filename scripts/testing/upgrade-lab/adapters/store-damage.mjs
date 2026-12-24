@@ -16,17 +16,36 @@ function openDatabase(file) {
   return database;
 }
 
-function changeOne(file, statements) {
-  const database = openDatabase(file);
+/**
+ * Runs `statements` in one transaction and returns how many rows they changed. A database that is
+ * locked fails at BEGIN with its own error: only a transaction that began is rolled back, and a
+ * rollback that fails too never hides the first error.
+ */
+export function changeOne(file, statements, open = openDatabase) {
+  const database = open(file);
+  let begun = false;
   try {
     database.exec("BEGIN IMMEDIATE");
+    begun = true;
     let changed = 0;
     for (const [sql, ...params] of statements)
       changed += Number(database.prepare(sql).run(...params).changes);
     database.exec("COMMIT");
     return changed;
   } catch (error) {
-    database.exec("ROLLBACK");
+    if (begun && database.isTransaction !== false) {
+      try {
+        database.exec("ROLLBACK");
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [error, rollbackError],
+          "the damage failed and did not roll back",
+          {
+            cause: rollbackError,
+          },
+        );
+      }
+    }
     throw error;
   } finally {
     database.close();

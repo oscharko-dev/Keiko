@@ -3,9 +3,10 @@
 import { BenchError } from "../session/bench-error.mjs";
 import paired from "./v1.5-paired.mjs";
 import unpaired from "./v1.5-unpaired.mjs";
+import connection from "./v1.6.mjs";
 import current from "./v1.7.mjs";
 
-export const ADAPTERS = Object.freeze([unpaired, paired, current]);
+export const ADAPTERS = Object.freeze([unpaired, paired, connection, current]);
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/u;
 
 /** `[major, minor, patch, prerelease]`; a prerelease sorts before its release. */

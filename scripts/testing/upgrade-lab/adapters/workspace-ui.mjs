@@ -134,8 +134,9 @@ export async function settled(page, probe, what, timeoutMs = WINDOW_TIMEOUT_MS) 
 
 // ---------------------------------------------------------------- settings stored by the server
 
-// The field shows the typed value at once; only its "Source: user" line proves that the server
-// stored it.
+// The field shows the typed value at once. A value the seed sets is stored once its "Source: user"
+// line appears; a value that was the user's already shows that line before, so a use proves its
+// store by reading the value back from a reopened window (useServerSettings).
 async function setSpin(page, settings, name, value) {
   const field = settings.getByRole("spinbutton", { name });
   await field.fill(value);
@@ -321,16 +322,21 @@ async function send(chat, text) {
   const before = await log.getByRole("article").count();
   await chat.getByRole("textbox", { name: "Chat message" }).fill(text);
   await chat.getByRole("button", { name: "Send message" }).click();
-  // An answer is complete once it offers "Copy answer". Closing the window before that cancels the
-  // turn, and the product then stores it as cancelled without its answer.
+  // An answer offers "Copy answer" while it still streams; it is complete once the send button
+  // reads "Send message" again. Closing the window before that cancels the turn, and the product
+  // then stores it as cancelled without its answer.
   await log
     .getByRole("article")
     .nth(before + 1)
     .getByRole("button", { name: "Copy answer" })
     .waitFor({ timeout: ANSWER_TIMEOUT_MS });
+  await chat
+    .getByRole("button", { name: "Send message", exact: true })
+    .waitFor({ timeout: ANSWER_TIMEOUT_MS });
 }
 
-export async function seedChat(page, { title, attachment, turns }) {
+/** A new chat with the attachment and `turns`; `afterTurn()` runs once each turn is answered. */
+export async function seedChat(page, { title, attachment, turns, afterTurn = () => undefined }) {
   const chat = await newChat(page, title);
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
@@ -341,7 +347,10 @@ export async function seedChat(page, { title, attachment, turns }) {
     .getByText(/upgrade-lab-notes\.txt/u)
     .first()
     .waitFor({ timeout: WINDOW_TIMEOUT_MS });
-  for (const turn of turns) await send(chat, turn); // NOSONAR typescript:S9382 -- turns are sequential
+  for (const turn of turns) {
+    await send(chat, turn); // NOSONAR typescript:S9382 -- turns are sequential
+    await afterTurn(); // NOSONAR typescript:S9382 -- counted between the turns
+  }
   await closeAllWindows(page);
 }
 
@@ -461,12 +470,15 @@ export async function seedRepository(page, { path }) {
   await closeAllWindows(page);
 }
 
+const LOADING_BRANCHES = "Loading branches";
+
 async function selectRepository(page, name) {
   const { git, combo, connect } = await gitWindow(page);
   if (connect) return openFromRecent(git, name);
   await combo.click();
+  // A repository listed as unavailable (a disabled option) is not there for a person either.
   const option = page.getByRole("option", { name: new RegExp(`^${name},`, "u") });
-  if (!(await appears(option.first()))) {
+  if (!(await appears(option.first())) || !(await option.first().isEnabled())) {
     await page.keyboard.press("Escape");
     return undefined;
   }
@@ -489,12 +501,16 @@ export async function readRepository(page, { name }) {
       await history.click({ timeout: 5_000 }).catch(() => false);
     return appears(commit, 2_000);
   });
-  // Once the history is there the branch is loaded too; a branch that never shows stays "No branch".
-  const branch = (
-    (await git.getByRole("button", { name: /^Branch: /u }).getAttribute("aria-label")) ?? ""
-  )
-    .replace(/^Branch: /u, "")
-    .trim();
+  // The branch is read once it has loaded; one that never loads reads "Loading branches", and one
+  // that never shows "No branch": both a changed record.
+  const branchButton = git.getByRole("button", { name: /^Branch: /u });
+  let branch = "";
+  await settles(page, async () => {
+    branch = ((await branchButton.getAttribute("aria-label")) ?? "")
+      .replace(/^Branch: /u, "")
+      .trim();
+    return branch !== LOADING_BRANCHES;
+  });
   // The commit's subject and short id; the author's initials and the date around them are left out.
   // A history that never lists a commit reads as no head: a changed record, not a failed read.
   const head = listed
@@ -587,6 +603,12 @@ export async function usePod(page, { name, question }) {
   await pods.getByRole("button", { name: `Use in chat: ${name}` }).click();
   const chat = windowRegion(page, "Chat").last();
   await chat.waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  // The Pod joins the chat once its pill offers to disconnect it; a question sent before that is
+  // asked without the Pod.
+  await chat
+    .getByRole("button", { name: `Disconnect ${name} from chat`, exact: true })
+    .first()
+    .waitFor({ timeout: WINDOW_TIMEOUT_MS });
   await send(chat, question);
   const evidence = chat
     .getByRole("group")

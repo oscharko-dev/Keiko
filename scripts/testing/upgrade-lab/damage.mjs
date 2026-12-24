@@ -61,8 +61,15 @@ export function copyProtectedAcls(
       encoding: "utf8",
     },
   );
-  if (result.status !== 0)
-    throw new BenchError("negative-control", "the snapshot could not keep the access lists");
+  if (result.status !== 0) {
+    // The cause reaches bench-error.log for a person: the spawn error, or PowerShell's last words.
+    const said = String(result.stderr ?? "")
+      .trim()
+      .slice(-2_000);
+    throw new BenchError("negative-control", "the snapshot could not keep the access lists", {
+      cause: result.error ?? new Error(said === "" ? `exit ${String(result.status)}` : said),
+    });
+  }
 }
 
 function copyTree(from, to, options) {
