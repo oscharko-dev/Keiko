@@ -587,8 +587,14 @@
       P("M10.6 6.4 L8.2 8.5 L10.6 10.6"),
   };
 
+  // Any empty size (none, 0, NaN from a bad data-size) draws at the library's 22 px.
+  function pixelSize(size) {
+    if (size) return size;
+    return 22;
+  }
+
   function svg(name, size) {
-    var px = size || 22;
+    var px = pixelSize(size);
     if (!Object.hasOwn(G, name)) {
       window.console.warn('[LiftGlyph] unknown data-licon name: "' + name + '"');
     }
