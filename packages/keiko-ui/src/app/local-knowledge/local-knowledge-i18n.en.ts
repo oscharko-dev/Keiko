@@ -989,7 +989,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.refused.targetChanged":
     "The search model changed since you chose. Check the change again.",
   "localKnowledge.migration.interrupted":
-    "Processing with {to} did not finish. Try again: what was already processed is kept while the model stays the same.",
+    "Processing with {to} did not finish. Try again: Keiko checks the model first and keeps what was already processed if it still fits.",
   "localKnowledge.migration.state.unfinished": "Not finished: {reason}",
   "localKnowledge.migration.interruptedStartOver":
     "Processing with {to} did not finish. The search model settings have changed since, so processing starts over.",

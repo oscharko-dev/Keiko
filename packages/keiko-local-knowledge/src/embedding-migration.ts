@@ -627,8 +627,12 @@ export function reopenChangedPods(
   options: { readonly finalRound: boolean },
 ): number {
   const db = store._internal.db;
+  // Only the run that owns the change asks: a pod another process's status read called interrupted
+  // is still its own to finish.
   const changed = listEmbeddingMigrationPods(store).filter(
-    (pod) => pod.choice === "reindex" && pod.state === "ready" && !podIsReady(db, pod),
+    (pod) =>
+      pod.choice === "reindex" &&
+      (pod.errorCode === "interrupted" || (pod.state === "ready" && !podIsReady(db, pod))),
   );
   for (const pod of changed) {
     if (options.finalRound) settlePod(store, pod, "failed", "changed-during-migration");

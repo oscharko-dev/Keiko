@@ -1068,7 +1068,7 @@ describe("EmbeddingMigrationPanel", () => {
     });
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
     expect(
-      await screen.findByText(/did not finish. Try again: what was already processed is kept/),
+      await screen.findByText(/did not finish. Try again: Keiko checks the model first/),
     ).toBeVisible();
     expect(screen.getByText(/^Not finished: the change was interrupted/)).toBeVisible();
     expect(screen.queryByText(/failed for/)).toBeNull();

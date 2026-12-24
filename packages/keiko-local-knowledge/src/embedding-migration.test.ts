@@ -553,6 +553,17 @@ describe("central embedding-model migration (#4821)", () => {
     expect(count(store, SHADOW, POD_A)).toBeGreaterThan(0);
   });
 
+  it("reopens a pod another process called interrupted while this run still owns it", async () => {
+    const store = await twoPodStoreWithMigration();
+    settleInterruptedEmbeddingMigration(store);
+
+    expect(reopenChangedPods(store, { finalRound: false })).toBe(1);
+
+    const settled = await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(settled).toMatchObject({ state: "ready" });
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true });
+  });
+
   it("re-indexes a pod left behind by an earlier change onto the active model", async () => {
     const store = await twoPodStore();
     adoptActiveCentralEmbedding(store, DEFAULT_EMBEDDING);

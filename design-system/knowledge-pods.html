@@ -2245,15 +2245,16 @@
                     Each open pod says why. A change of the search model settings and an
                     interruption of Keiko are amber (messages.html, interrupted); every other reason
                     is red, among them an error of Keiko’s own and the new model failing on the pod.
-                    A new try keeps the passages already processed while the model and its
-                    connection are still the ones of the open change. When they changed, another
-                    model is configured and the run was only interrupted, the notice says that
-                    processing starts over; with no model configured it only says that the change
-                    did not finish, and offers no new choice. When processing starts over, and when
-                    a pod failed after such a change, the person chooses again. With nothing left to
-                    choose no pod list is shown, and the notice names the change without saying the
-                    pods answer when their model is not configured. Discard says what it drops and
-                    is followed by “The change was discarded.”, which can be closed.
+                    While the model and its connection are still the ones of the open change, a new
+                    try checks the model and keeps the passages already processed if they still fit.
+                    When they changed, another model is configured and the run was only interrupted,
+                    the notice says that processing starts over; with no model configured it only
+                    says that the change did not finish, and offers no new choice. When processing
+                    starts over, and when a pod failed after such a change, the person chooses
+                    again. With nothing left to choose no pod list is shown, and the notice names
+                    the change without saying the pods answer when their model is not configured.
+                    Discard says what it drops and is followed by “The change was discarded.”, which
+                    can be closed.
                   </td>
                   <td>Try again or choose again, or Discard this change</td>
                 </tr>

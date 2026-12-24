@@ -1009,7 +1009,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.refused.targetChanged":
     "Das Suchmodell hat sich seit deiner Auswahl geändert. Prüfe den Wechsel erneut.",
   "localKnowledge.migration.interrupted":
-    "Das Einlesen mit {to} wurde nicht abgeschlossen. Versuche es erneut: Bereits Eingelesenes bleibt erhalten, solange das Modell dasselbe ist.",
+    "Das Einlesen mit {to} wurde nicht abgeschlossen. Versuche es erneut: Keiko prüft zuerst das Modell und behält das bereits Eingelesene, wenn es noch passt.",
   "localKnowledge.migration.state.unfinished": "Nicht abgeschlossen: {reason}",
   "localKnowledge.migration.interruptedStartOver":
     "Das Einlesen mit {to} wurde nicht abgeschlossen. Die Einstellungen zum Suchmodell haben sich seitdem geändert, deshalb beginnt das Einlesen von vorn.",
