@@ -1278,7 +1278,7 @@ function useDialogChoices(
   readonly acknowledged: boolean;
   readonly acknowledge: (value: boolean) => void;
   readonly startEnabled: boolean;
-  /** False for a repair that only leaves pods as they are: it processes nothing. */
+  /** False in a repair that processes no pod. */
   readonly processes: boolean;
 } {
   const [chosen, setChoices] = useState<Choices>(() => initialChoices(pods, mode));
