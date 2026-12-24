@@ -695,6 +695,7 @@ const GIT_STEP_OUTCOME_BY_STATUS: ReadonlyMap<string, CodingSafeActivityGitOutco
 // its status word.
 const COMMIT_OUTCOME_BY_REASON: ReadonlyMap<string, CodingSafeActivityGitOutcome> = new Map([
   ["verification-failed", "verification-failed"],
+  ["earlier-check-failed", "verification-failed"],
   ["candidate-not-staged", "not-staged"],
   ["buffers-dirty", "unsaved-changes"],
 ]);
@@ -1029,6 +1030,7 @@ const COMMIT_PROOF_NEXT_ACTIONS: ReadonlyMap<unknown, string> = new Map([
   ["candidate-drift", "verify-again"],
   ["proof-unavailable", "verify-again"],
   ["buffers-dirty", "save-then-verify"],
+  ["earlier-check-failed", "repair-then-verify"],
   ["candidate-not-staged", "stage-then-verify"],
 ]);
 
@@ -1243,6 +1245,9 @@ const UNVERIFIED_COMMIT_GUIDANCE = `${STAGED_VERIFICATION_REQUIRED} or, when it 
 const SIGNING_FAILED_COMMIT_GUIDANCE =
   "Git could not sign this commit, so nothing was committed. Keiko signs every commit with the person's own Git signing setup and never commits unsigned. Do not retry this commit and do not try to change the Git signing configuration. Report the actual verification result. Explain that committing requires a working Git signing setup (key, agent or signing program).";
 
+const EARLIER_CHECK_FAILED_COMMIT_GUIDANCE =
+  "A check failed on this staged change, or since the last code edit, and has not passed since; another check passing does not answer it. Run each check named in failedChecks again for this change: the same target, or for a shell command the same command line (for an npx or npm test call that only named files, the same call without them also answers). If it fails, fix the cause, stage the change and verify it, then propose the commit again. Never report the change as verified while such a check is failing.";
+
 function commitBlockGuidance(
   result: VerifiedCommitResult,
   hasShell: boolean,
@@ -1251,6 +1256,8 @@ function commitBlockGuidance(
     return { guidance: PROTECTED_BRANCH_COMMIT_GUIDANCE };
   if (result.status === "failed" && result.reason === "signing-failed")
     return { guidance: SIGNING_FAILED_COMMIT_GUIDANCE };
+  if (result.status === "verification-failed" && result.reason === "earlier-check-failed")
+    return { guidance: EARLIER_CHECK_FAILED_COMMIT_GUIDANCE };
   return result.status === "verification-failed" && result.reason === "verification-missing"
     ? { guidance: hasShell ? UNVERIFIED_COMMIT_GUIDANCE : UNVERIFIED_COMMIT_WITHOUT_SHELL }
     : {};

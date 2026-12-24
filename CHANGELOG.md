@@ -5,6 +5,19 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.8.1
+
+### Fixed
+
+- A verification with a skipped step is no longer reported as passed and does not prove a commit.
+  Its report and `keiko verify` say "not fully checked"; the exit code of `keiko verify` is
+  unchanged.
+- Coding Workbench: a check that ran and failed is no longer replaced by a different check that
+  passes afterwards on the same change. With Ask for approval and Supervised workspace the commit
+  is then refused until the failed check passes, and the commit card names it. With Full access you
+  can still commit, and the failure is recorded. The open checks are kept while Keiko runs; a
+  restart forgets them.
+
 ## 1.8.0
 
 ### Before you update

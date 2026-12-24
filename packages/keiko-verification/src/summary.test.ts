@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildVerificationSummary, renderMarkdownSummary, summarizeForAudit } from "./summary.js";
+import { verificationOverallStatus } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { buildAppliedLimits } from "./limits.js";
 import { DEFAULT_VERIFICATION_LIMITS } from "./types.js";
 import type { VerificationReport, VerificationResult, VerificationStatus } from "./types.js";
@@ -31,9 +32,7 @@ function report(results: readonly VerificationResult[]): VerificationReport {
   return {
     workspaceRoot: "/ws",
     results,
-    overallStatus: results.every((r) => r.status === "passed" || r.status === "skipped")
-      ? "passed"
-      : "failed",
+    overallStatus: verificationOverallStatus(results),
     startedAtMs: 0,
     durationMs: 100,
     counts: {
@@ -162,6 +161,11 @@ describe("renderMarkdownSummary", () => {
     expect(md).toContain("| Kind | Status | Exit | ms | Command | Detail |");
     expect(md).toContain("| test | failed | 1 |");
     expect(md).not.toContain(SECRET);
+  });
+
+  it("heads a report with a step left out as not fully checked", () => {
+    const md = renderMarkdownSummary(report([result(), result({ status: "skipped" })]));
+    expect(md).toContain("### Verification: not fully checked");
   });
 
   it("shows an em dash for a null exit code", () => {

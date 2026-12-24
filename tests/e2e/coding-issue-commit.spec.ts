@@ -27,6 +27,7 @@ import {
   commitStateDir,
   type CommitFixtureOperation,
 } from "./support/coding-issue-commit.js";
+import type { CommitCheckOperation } from "./support/coding-issue-commit-checks.js";
 // ADR-0124 D6: a declined step answers with this exact result; imported from the server source
 // rather than restated (AGENTS.md #7).
 import { humanDecisionToolResult } from "../../packages/keiko-server/src/coding-runtime/codingToolFacade.js";
@@ -57,13 +58,13 @@ function observe(): Observation {
   return JSON.parse(readFileSync(commitObservationPath(stateDir), "utf8")) as Observation;
 }
 async function control(
-  operation: CommitFixtureOperation,
+  operation: CommitFixtureOperation | CommitCheckOperation,
   proposalId?: string,
 ): Promise<Observation> {
   return waitControl(await startControl(operation, proposalId));
 }
 async function startControl(
-  operation: CommitFixtureOperation,
+  operation: CommitFixtureOperation | CommitCheckOperation,
   proposalId?: string,
 ): Promise<number> {
   const id = observe().lastControl + 1;
@@ -454,4 +455,38 @@ test("#3386 @coding-issue-commit actual UI denial rejects only that step", async
   expect(approvalDecisionsFor(pending.proposalId, "denied").length).toBeGreaterThan(0);
   await finish(page);
   completedCases.push("explicit-ui-denial-rejects-step-only");
+});
+
+// The tests were red before the change and nobody fixed them. Another check passing afterwards is
+// no proof of the change: the window names the red check, and the same check turning green lifts it.
+test("#3386 @coding-issue-commit a red check holds the commit until it passes", async ({
+  page,
+}) => {
+  await openWorkbench(page);
+  const root = await startVerified(page, "supervised-coding", "red-tests");
+  const before = git(root, ["rev-parse", "HEAD"]);
+  expect((await control("verify-tests")).result?.status).toBe("failed");
+  await control("verify-typecheck");
+  const refused = await control("propose");
+  expect(refused.result?.verifiedCommit).toMatchObject({
+    status: "verification-failed",
+    reason: "earlier-check-failed",
+    failedChecks: ["test"],
+  });
+  await page.reload();
+  const card = page.getByRole("region", { name: "Commit result" });
+  await expect(card.getByTestId("cwb-commit-red-check")).toContainText("Tests");
+  for (const theme of ["light", "dark"] as const) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await card.screenshot({ path: join(stateDir, `red-check-refusal-${theme}.png`) });
+  }
+  expect(git(root, ["rev-parse", "HEAD"])).toBe(before);
+  expect((await control("verify-tests")).result?.status).toBe("completed");
+  const { proposalId } = await readyCommitProposal(page, "supervised-coding");
+  const executed = await control("execute", proposalId);
+  expect(executed.result?.verifiedCommit?.status).toBe("succeeded");
+  expect(git(root, ["rev-list", "--count", `${before}..HEAD`])).toBe("1");
+  await finish(page);
 });

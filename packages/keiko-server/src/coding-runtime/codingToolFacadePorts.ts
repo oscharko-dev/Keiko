@@ -527,6 +527,8 @@ export interface CodingToolNativeCommitProof {
 
 export interface CodingToolNativeCommitProofOutcome {
   readonly passed: boolean;
+  /** The line's own selection, so a later result can answer exactly this check. */
+  readonly checkScopeDigest?: string | undefined;
   readonly kinds: readonly VerificationKind[];
   readonly exitCode: number;
   readonly durationMs: number;

@@ -171,8 +171,11 @@ cancelled, the in-flight step classifies `cancelled` and every remaining step is
 `cancelled` (not `skipped`, because the work was abandoned, not absent). Cancellation is honored
 within the #6 termination bound: SIGTERM, then SIGKILL after `SandboxPolicy.terminationGraceMs`
 (default 2000 ms), and rejected timeout/cancellation paths still carry elapsed step duration so the
-report does not hide the blocking cost. The report's `overallStatus` is `passed` iff every result is
-in `{passed, skipped}`; `cancelled` if the run was harness-cancelled; otherwise `failed`.
+report does not hide the blocking cost. One function, `verificationOverallStatus` in
+`keiko-contracts`, computes the report's `overallStatus` and checks it on the wire: `cancelled` if
+the run or a step was cancelled; `failed` for an empty plan, a failed dependency bootstrap or any
+step that is neither `passed` nor `skipped`; `passed` iff every planned step passed; otherwise
+`skipped`, which means not checked, also when other steps passed.
 
 ### D6 — Public plans fail closed to Keiko-generated verification shapes
 

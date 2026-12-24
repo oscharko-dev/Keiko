@@ -1396,6 +1396,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.title": "Commit-Ergebnis",
   "codingWorkbench.commitResult.head": "Erstellter Commit",
   "codingWorkbench.commitResult.findings": "Git-Prüfungen",
+  "codingWorkbench.commitResult.redCheck.title":
+    "Fehlgeschlagen und seither nicht bestanden: {checks}",
   "codingWorkbench.commitResult.status.succeeded": "Commit erstellt",
   "codingWorkbench.commitResult.status.approval-required": "Commit wartet auf Freigabe",
   "codingWorkbench.commitResult.status.blocked": "Commit blockiert",
@@ -1419,6 +1421,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Ein Teil der Änderung ist noch nicht vorgemerkt. Merke ihn vor, verifiziere die vorgemerkte Änderung und schlage den Commit dann erneut vor.",
   "codingWorkbench.commitResult.reason.verification-failed":
     "Die erforderliche Verifizierung war nicht erfolgreich.",
+  "codingWorkbench.commitResult.reason.earlier-check-failed":
+    "Lass Keiko den Fehler beheben und erneut prüfen. Sobald die Prüfung besteht, lass Keiko noch einmal committen.",
   "codingWorkbench.commitResult.reason.verification-stale":
     "Die Verifizierung passt nicht mehr zur vorgemerkten Änderung. Verifiziere sie erneut.",
   "codingWorkbench.commitResult.reason.candidate-drift":

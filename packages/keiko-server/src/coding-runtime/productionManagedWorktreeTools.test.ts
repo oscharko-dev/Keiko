@@ -650,7 +650,8 @@ describe("production managed worktree tools", () => {
     const completeVerification = vi.fn<VerifiedCommitService["completeVerification"]>(() =>
       Promise.resolve(true),
     );
-    const service = { ...verificationService(), completeVerification };
+    const recordRefusedRun = vi.fn();
+    const service = { ...verificationService(), completeVerification, recordRefusedRun };
     const settle = vi.fn();
     const facade = verificationFacade({
       records,
@@ -680,6 +681,7 @@ describe("production managed worktree tools", () => {
         }),
       }),
     ).toMatchObject({ status: "failed" });
+    expect(recordRefusedRun).toHaveBeenCalledOnce();
     expect(completeVerification).not.toHaveBeenCalled();
     expect(events).toEqual([]);
     expect(executed).not.toHaveBeenCalled();
@@ -2894,7 +2896,10 @@ describe("production managed worktree tools", () => {
       }),
     ).resolves.toMatchObject({ status: "failed", reasonCode: "VERIFICATION_NOT_RUN" });
     expect(completeVerification).not.toHaveBeenCalled();
-    expect(observeVerification).toHaveBeenCalledExactlyOnceWith(notRun);
+    expect(observeVerification).toHaveBeenCalledExactlyOnceWith(notRun, {
+      targetOf: expect.any(Function) as unknown,
+      editRevision: undefined,
+    });
   });
 
   // Owner decision (2026-11-02): script trust is a mode-dependent disposition. The tool hands the
@@ -4417,6 +4422,18 @@ describe("production managed worktree tools", () => {
     };
     const commitProposal: VerifiedCommitProposal = {
       binding: approvalRequiredResult,
+      checked: {
+        runId: "run-1",
+        candidate: {
+          head: { kind: "born", sha: approvalRequiredResult.parentSha },
+          base: { kind: "born", sha: approvalRequiredResult.baseSha },
+          stagedTreeDigest: approvalRequiredResult.stagedTreeDigest,
+          repositoryDigest: approvalRequiredResult.repositoryDigest,
+          clean: true,
+        },
+        editRevision: undefined,
+      },
+      namedTargets: [],
       command: {
         kind: "commit",
         message: "feat: approved",

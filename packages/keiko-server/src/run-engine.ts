@@ -468,10 +468,10 @@ function dispatchExplain(
 }
 
 // Maps a VerificationStatus to the BFF RunStatus. Verify has no "appliable" snapshot — the gates
-// either pass, fail/deny (terminal), are skipped as a whole, or are cancelled. `passed` and
-// `skipped` → completed: a report whose every step was skipped is an honest verdict the run
+// either pass, fail/deny (terminal), are left unchecked, or are cancelled. `passed` and
+// `skipped` → completed: a report with a step that did not run is an honest verdict the run
 // reached, not a run that broke (KEIKO-0848; the `run:completed` event still carries
-// `overall=skipped`, and the verified-commit path refuses it as `verification-missing`).
+// `overall=skipped`, and the verified-commit path refuses it as `verification-failed`).
 // `cancelled` → cancelled; every other terminal status (failed/denied/timed-out/
 // resource-exceeded) is surfaced as `failed` so the registry stays in a known terminal state.
 function verifyStatusToRun(status: VerificationReport["overallStatus"]): TerminalStatus {

@@ -138,12 +138,16 @@ import {
   windowsToolchainNotice,
   withoutToolchainNotice,
 } from "@oscharko-dev/keiko-tools/internal/exec";
-import { openCodeNativeCreditedKinds } from "./opencodeNativePolicy.js";
+import {
+  openCodeNativeCreditedKinds,
+  openCodeNativeWholeRunDigest,
+} from "./opencodeNativePolicy.js";
 import {
   codingVerificationTargetDigest,
   ProjectCheckTargets,
   type NativeCheckTarget,
 } from "./projectCheckTargets.js";
+import type { VerificationCheckScope } from "../gitDelivery/openFailedChecks.js";
 import type {
   RepositorySemanticSearchLease,
   RepositorySemanticSearchResolver,
@@ -435,7 +439,13 @@ const CODING_RUNTIME_VERIFICATION_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["candidate-not-staged", "buffers-dirty", "candidate-drift", "proof-unavailable"],
+      values: [
+        "candidate-not-staged",
+        "buffers-dirty",
+        "candidate-drift",
+        "proof-unavailable",
+        "earlier-check-failed",
+      ],
     },
     proofStage: {
       type: "string",
@@ -1914,10 +1924,12 @@ async function runVerificationCall(
   const editRevision = input.verificationRevision?.();
   const executed = input.verificationAdmitted?.();
   const target = run.checkTargets.governed(request);
-  let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound);
+  // One governed call is one check, so every step of its report answers for the same target.
+  const scope = { targetOf: (): string => target, editRevision };
+  let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
   if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
     if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, attempt.error.trustScope)) {
-      attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound);
+      attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
     }
   }
   if (attempt.outcome === "refused") return attempt.result;
@@ -2106,6 +2118,17 @@ type VerificationAttempt =
     }
   | { readonly outcome: "threw"; readonly error: unknown };
 
+// The plan built for the effect is no longer the one the person approved: the same closed refusal as
+// the entry check, before any step started.
+function failedVerificationAttempt(
+  input: ProductionManagedWorktreeToolInput,
+  error: unknown,
+): VerificationAttempt {
+  return error instanceof VerificationPlanChangedError
+    ? { outcome: "refused", result: verificationPortRefusal(input, "verification-plan-changed") }
+    : { outcome: "threw", error };
+}
+
 /**
  * One whole attempt at the verification effect, extracted so it can be made a second time after an
  * operator's package-script trust decision. Extracting it rather than retrying `runToReport` alone
@@ -2123,6 +2146,7 @@ async function runVerificationAttempt(
   guard: CodingToolMutationGuard,
   signal: AbortSignal | undefined,
   bound: string | undefined,
+  scope: VerificationCheckScope,
 ): Promise<VerificationAttempt> {
   // Built on demand, never in advance: `verificationPortRefusal` EMITS the refusal diagnostic as a
   // side effect, so materialising it up front would report a revoked authority on every attempt
@@ -2146,21 +2170,24 @@ async function runVerificationAttempt(
       signal ?? new AbortController().signal,
     );
     const afterRun = verificationLivenessRefusal(input, guard, signal);
-    if (afterRun !== undefined) return revoked(afterRun);
-    const commitProof = await completeCandidateVerification(input, begun, report, guard, signal);
+    if (afterRun !== undefined) {
+      // No proof without authority, but a red result of a run just paused is still owed.
+      const ticket = begun?.kind === "ticket" ? begun.ticket : undefined;
+      input.verifiedCommitService?.recordRefusedRun?.(ticket, report, scope);
+      return revoked(afterRun);
+    }
+    const commitProof = await completeCandidateVerification(
+      input,
+      begun,
+      report,
+      guard,
+      signal,
+      scope,
+    );
     return { outcome: "completed", report, failureOutput, commitProof };
   } catch (error) {
     const refusal = verificationLivenessRefusal(input, guard, signal);
-    if (refusal !== undefined) return revoked(refusal);
-    // The plan built for the effect is no longer the one the person approved: the same closed
-    // refusal as the entry check, before any step started.
-    if (error instanceof VerificationPlanChangedError) {
-      return {
-        outcome: "refused",
-        result: verificationPortRefusal(input, "verification-plan-changed"),
-      };
-    }
-    return { outcome: "threw", error };
+    return refusal === undefined ? failedVerificationAttempt(input, error) : revoked(refusal);
   }
 }
 
@@ -2731,9 +2758,14 @@ async function completeCandidateVerification(
   report: VerificationReport,
   guard: CodingToolMutationGuard,
   signal: AbortSignal | undefined,
+  scope: VerificationCheckScope,
 ): Promise<CodingToolCommitProofResult | undefined> {
   if (input.verifiedCommitService === undefined || begun === undefined) return undefined;
-  if (begun.kind === "proof-unavailable") return unavailableCommitProof(begun.cause);
+  if (begun.kind === "proof-unavailable") {
+    // No proof could be opened, but a red check still ran and is still owed.
+    input.verifiedCommitService.observeVerification(report, scope);
+    return unavailableCommitProof(begun.cause);
+  }
   try {
     return await recordCandidateVerification(
       input.verifiedCommitService,
@@ -2741,6 +2773,7 @@ async function completeCandidateVerification(
       report,
       guard,
       signal,
+      scope,
     );
   } catch (error) {
     return unavailableCommitProof(
@@ -2755,24 +2788,34 @@ async function recordCandidateVerification(
   report: VerificationReport,
   guard: CodingToolMutationGuard,
   signal: AbortSignal | undefined,
+  scope: VerificationCheckScope,
 ): Promise<CodingToolCommitProofResult | undefined> {
   if (begun.kind !== "ticket") {
     // Not a commit proof, but still a check the run ran: kept for the pull request's list (F57).
-    service.observeVerification(report);
+    service.observeVerification(report, scope);
     return refusedCommitProof(begun);
   }
   // A run that executed no step (each one skipped, denied or native-shell-required) says nothing
   // about the staged candidate. Completing the ticket would record it as a failed proof and replace
   // a passing proof the native shell check already recorded for the same tree (#3907 AC3).
   if (!verificationRanAStep(report)) {
-    service.observeVerification(report);
+    service.observeVerification(report, scope);
     return undefined;
   }
-  const recorded = await service.completeVerification(begun.ticket, report, {
-    check: guard.check,
-    signal,
-  });
+  const recorded = await service.completeVerification(
+    begun.ticket,
+    report,
+    { check: guard.check, signal },
+    scope,
+  );
   if (recorded) return { commitProof: "recorded" };
+  if (service.heldByEarlierFailure?.() === true) {
+    return {
+      commitProof: "unavailable",
+      reasonCode: "earlier-check-failed",
+      nextAction: "repair-then-verify",
+    };
+  }
   // Full access: the staged candidate may be committed beside untracked files, unproven (#3907).
   const outside = service.unprovenAdmission?.();
   return outside === undefined
@@ -3076,7 +3119,8 @@ function nativeVerificationHooks(
           : undefined,
         input.windowsMappedShell,
       ),
-    commitProof: (): CodingToolNativeCommitProof | undefined => nativeCommitProof(input),
+    commitProof: (): CodingToolNativeCommitProof | undefined =>
+      nativeCommitProof(input, checkTargets),
   };
 }
 
@@ -3090,12 +3134,27 @@ function nativeVerificationHooks(
  */
 function nativeCommitProof(
   input: ProductionManagedWorktreeToolInput,
+  checkTargets: ProjectCheckTargets,
 ): CodingToolNativeCommitProof | undefined {
   if (input.verifiedCommitService === undefined) return undefined;
+  const editRevision = input.verificationRevision?.();
+  // Taken before the ticket's Git read: the shell line does not wait for it.
+  const admittedAtMs = Date.now();
   const opened = openNativeCommitProof(input);
   return {
     settle: (outcome): void => {
-      void settleNativeCommitProof(input, opened, outcome);
+      const { checkScopeDigest } = outcome;
+      void settleNativeCommitProof(input, opened, outcome, {
+        targetOf: (kind) => checkTargets.native({ kind, checkScopeDigest }).digest,
+        wholeRunOf: (kind) => {
+          const whole = openCodeNativeWholeRunDigest(checkScopeDigest);
+          return whole === undefined
+            ? undefined
+            : checkTargets.native({ kind, checkScopeDigest: whole }).digest;
+        },
+        editRevision,
+        admittedAtMs,
+      });
     },
   };
 }
@@ -3111,6 +3170,7 @@ async function settleNativeCommitProof(
   input: ProductionManagedWorktreeToolInput,
   opened: ReturnType<typeof openNativeCommitProof>,
   outcome: CodingToolNativeCommitProofOutcome,
+  scope: VerificationCheckScope,
 ): Promise<void> {
   const { begun, atMs } = await opened;
   const report = nativeVerificationReport(input.workspaceRoot, outcome, atMs);
@@ -3120,6 +3180,7 @@ async function settleNativeCommitProof(
     report,
     { check: () => true },
     undefined,
+    scope,
   );
   if (proof !== undefined) recordNativeCommitProof(input, outcome, proof);
 }
