@@ -981,6 +981,21 @@ const REACH_SERVER_COMMAND = "curl -s --max-time 5 http://127.0.0.1:$(cat dev-se
 const idleCommand = (seconds: number, marker: string): string =>
   `ruby -e 'sleep ${String(seconds)}' ${marker}`;
 
+/**
+ * Whether the runtime reported a command it had moved to the background. Until it has, the answer
+ * names what the session holds and whether the command still runs, so that a failed wait says why.
+ */
+async function shellReport(run: Run, marker: string): Promise<string> {
+  const messages = await run.client.messages(run.sessionId);
+  const seen = messages.map((message) =>
+    message.type === "synthetic"
+      ? `synthetic:${String(object(message.metadata)?.source)}`
+      : message.type,
+  );
+  if (seen.includes("synthetic:shell")) return "reported";
+  return `no shell report; command processes ${String(liveCount(marker))}; messages ${seen.join(",")}`;
+}
+
 async function settledIdle(run: Run): Promise<void> {
   await expect
     .poll(async () => Object.keys(await run.client.active()).length, { timeout: 20_000 })
@@ -1839,16 +1854,7 @@ describe("pinned native OpenCode command that outlives its timeout (#4546)", () 
         await withRun({ mode: "autonomous-delivery" }, async (run) => {
           const moved = await scriptedTurn(run, shell(idleCommand(3, marker), { timeout: 1_000 }));
           expect(moved).toContain("moved to the background");
-          await expect
-            .poll(
-              async () =>
-                (await run.client.messages(run.sessionId)).some(
-                  (message) =>
-                    message.type === "synthetic" && object(message.metadata)?.source === "shell",
-                ),
-              { timeout: 30_000 },
-            )
-            .toBe(true);
+          await expect.poll(() => shellReport(run, marker), { timeout: 30_000 }).toBe("reported");
           await settledIdle(run);
           const messages = await run.client.messages(run.sessionId);
           const firstIdle = messages.findIndex((message) => message.type === "idle");

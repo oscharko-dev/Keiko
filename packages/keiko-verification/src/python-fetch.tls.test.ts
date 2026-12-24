@@ -38,7 +38,7 @@ describe.runIf(available)("the Python fetch behind a private certificate", () =>
       "openssl",
       [
         ...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"],
-        ...["-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+        ...["-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"],
         ...["-keyout", file("key.pem"), "-out", file("cert.pem")],
       ],
       { stdio: "ignore" },
@@ -57,7 +57,9 @@ describe.runIf(available)("the Python fetch behind a private certificate", () =>
       },
     );
     await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
-    indexUrl = `https://127.0.0.1:${String((server.address() as AddressInfo).port)}/simple/`;
+    // By name, as a company's index is: pip 25.1 with Python 3.14 crashes in its own certificate
+    // check on an index given as an IP address.
+    indexUrl = `https://localhost:${String((server.address() as AddressInfo).port)}/simple/`;
   });
 
   afterAll(async () => {
