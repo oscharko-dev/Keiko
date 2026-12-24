@@ -123,6 +123,7 @@ import {
   isWorkspaceStorageChanged,
   workspaceStorageKey,
 } from "./workspace-storage";
+import { sessionRead } from "../../../../lib/inflight-reads";
 
 export type { AppWindow, View };
 export type { UseWorkspaceResult, ViewportWorld };
@@ -1396,7 +1397,7 @@ async function fetchServerWorkspaceSnapshot(
     const headers: Record<string, string> = { Accept: "application/json" };
     headers["If-None-Match"] = workspaceStateEtag(knownRevision);
     if (storageScope !== undefined) headers["X-Keiko-Workspace-Storage"] = storageScope;
-    const response = await fetch(WORKSPACE_STATE_API, { headers });
+    const response = await sessionRead(WORKSPACE_STATE_API, { headers });
     if (response.status === 304) {
       noteWorkspaceSyncRecovered();
       return "unchanged";

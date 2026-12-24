@@ -9,6 +9,7 @@ import { isEditorVerificationCatalog } from "@oscharko-dev/keiko-contracts/runti
 import { isWorkspaceTrustStatus } from "@oscharko-dev/keiko-contracts/runtime/workspace-trust";
 import { ApiError } from "./api";
 import { bffFetchJson } from "./http";
+import { sessionRead } from "./inflight-reads";
 
 const TRUST_URL = "/api/editor/verification/trust";
 const CATALOG_URL = "/api/editor/verification/catalog";
@@ -99,7 +100,7 @@ export async function fetchVerificationCatalog(
   signal?: AbortSignal,
 ): Promise<EditorVerificationCatalog> {
   const url = `${CATALOG_URL}?projectId=${encodeURIComponent(root)}`;
-  const response = await fetch(url, signal === undefined ? undefined : { signal });
+  const response = await sessionRead(url, signal === undefined ? undefined : { signal });
   if (!response.ok) throw new Error("verification catalog rejected");
   const payload: unknown = await response.json();
   if (!isEditorVerificationCatalog(payload) || payload.projectId !== root) {

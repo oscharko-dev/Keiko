@@ -183,7 +183,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/pr-description-application";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { clientErrorEvidence } from "./client-error-evidence";
-import { coalescedFetch, mayJoinInflightRead } from "./inflight-reads";
+import { coalescedFetch, mayJoinInflightRead, sessionRead } from "./inflight-reads";
 import { readStoredLocale, translate } from "./i18n";
 import {
   buildBffHeaders,
@@ -418,7 +418,7 @@ export async function bffFailure(res: Response, method = "GET", path?: string): 
 async function fetchBinary(path: string, init?: RequestInit): Promise<Uint8Array> {
   const method = (init?.method ?? "GET").toUpperCase();
   const isStateChanging = method !== "GET" && method !== "HEAD";
-  const res = await fetch(path, {
+  const res = await sessionRead(path, {
     ...init,
     cache: "no-store",
     signal: withReadDeadline(init, isStateChanging),
