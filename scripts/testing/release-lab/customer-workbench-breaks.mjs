@@ -299,7 +299,12 @@ export async function breaksInARow(day) {
       BUTTON_MS,
       "the process table stayed unreadable",
     );
-    for (const [index, brk] of AFTERNOON.entries()) await oneBreak(day, brk, index);
+    for (const [index, brk] of AFTERNOON.entries()) {
+      // Only Windows has the helper; elsewhere there is nothing to end.
+      if (brk.ends === HELPER && process.platform !== "win32") {
+        day.records.push({ step: `break-${brk.name}`, outsideThisLab: true });
+      } else await oneBreak(day, brk, index);
+    }
   } finally {
     day.machine.close();
   }
