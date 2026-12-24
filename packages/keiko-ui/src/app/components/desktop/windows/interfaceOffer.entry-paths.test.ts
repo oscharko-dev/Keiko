@@ -11,6 +11,7 @@ import {
   MAX_WORKSPACE_WINDOWS,
   parsePersistedWindows,
   sanitizePersistedWorkspace,
+  splitHiddenWindows,
 } from "../hooks/workspace-persistence";
 import { COMMAND_TOOL_TYPES } from "../workspaceCommands";
 import {
@@ -87,14 +88,20 @@ describe("interface offer — hidden surfaces (#4846)", () => {
     expect(wins().map((win) => win.type)).toEqual(["governedGit", "chat"]);
   });
 
-  it("drops hidden windows and their connections from a restored or synced layout", () => {
+  it("shows no hidden window or link of a restored or synced layout, and keeps them", () => {
     const files = persistedWindow("files");
     const restored = sanitizePersistedWorkspace(
       [files, ...HIDDEN.map((type) => persistedWindow(type))],
       [{ id: "files-quality", a: "files", b: "quality" }],
     );
-    expect(restored.wins.map((win) => win.type)).toEqual(["files"]);
-    expect(restored.conns).toEqual([]);
+    const { shown, hidden } = splitHiddenWindows(restored);
+    expect(shown.wins.map((win) => win.type)).toEqual(["files"]);
+    expect(shown.conns).toEqual([]);
+    // The Prompt Enhancer is transient: no layout ever stored it.
+    expect(hidden.wins.map((win) => win.type)).toEqual(
+      HIDDEN.filter((type) => type !== "promptEnhancer"),
+    );
+    expect(hidden.conns.map((conn) => conn.id)).toEqual(["files-quality"]);
   });
 
   it("pastes no hidden window from the workspace clipboard", () => {
