@@ -39,6 +39,6 @@
 
 /* The delivering line's label. Mixed in oklab: mixing with white in oklch turns the hue to pink,
    and red means a failure. */
-.cmpBadgeDelivering.cmpBadgeDelivering:not([data-armed]):not(:hover) {
+.cmpBadgeDelivering.cmpBadgeDelivering:not([data-armed]) {
   background: color-mix(in oklab, var(--accent) 16%, var(--surface-primary));
 }

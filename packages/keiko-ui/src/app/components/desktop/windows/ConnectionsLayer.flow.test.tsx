@@ -3,7 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishChatSourceDelivery } from "@/lib/chat-source-flow";
 import type { WorkspaceApi } from "../hooks/useWorkspace.types";
 import { registerChatWindowRuntime } from "./chatWindowActivity";
-import { deliveryMs, emissionFor, MAX_LIVE_POINTS, samplePath } from "./connectionParticles";
+import {
+  clearParticles,
+  deliveryMs,
+  emissionFor,
+  emitParticles,
+  MAX_LIVE_POINTS,
+  samplePath,
+} from "./connectionParticles";
 import { ConnectionsLayer } from "./ConnectionsLayer";
 import type { AppWindow, Connection } from "./types";
 import { deliveryEdgeIds } from "./useConnectionDeliveries";
@@ -167,6 +174,31 @@ describe("a connection moves only while its source delivers", () => {
 
     expect(animate).not.toHaveBeenCalled();
     expect(document.querySelectorAll('[data-chevron="true"]')).toHaveLength(3);
+  });
+});
+
+describe("the point budget", () => {
+  it("does not give a cleared line's points back twice", () => {
+    const layer = document.createElement("div");
+    const made: { onfinish: null | (() => void) }[] = [];
+    const record = (): { onfinish: null | (() => void) } => {
+      const animation = { onfinish: null };
+      made.push(animation);
+      return animation;
+    };
+    Object.defineProperty(HTMLElement.prototype, "animate", { value: record, configurable: true });
+    const send = (): number => {
+      const before = made.length;
+      emitParticles(layer, "p", "M0,0 C100,0 100,0 200,0", 24);
+      return made.length - before;
+    };
+    const fill = (): number[] => Array.from({ length: 6 }, send);
+    const first = fill();
+    clearParticles(layer);
+    for (const animation of made) animation.onfinish?.();
+
+    expect(fill()).toEqual(first);
+    clearParticles(layer);
   });
 });
 

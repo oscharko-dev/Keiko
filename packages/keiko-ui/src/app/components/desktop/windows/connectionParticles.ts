@@ -18,7 +18,8 @@ const SAMPLES = 32;
 // A long line is crossed in this time at most, so the movement ends soon after the delivery.
 const MAX_TRAVEL_MS = 2200;
 // Each moving point is its own compositor layer; many delivering lines share this budget. A line
-// takes a quarter of what is left, and never less than a few points: a delivering line must move.
+// takes a quarter of what is left, and never less than a few points, even beyond the budget: a
+// delivering line must move.
 export const MAX_LIVE_POINTS = 180;
 const MIN_POINTS = 3;
 let livePoints = 0;
