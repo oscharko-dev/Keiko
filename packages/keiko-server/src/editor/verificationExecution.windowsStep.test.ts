@@ -77,6 +77,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -433,11 +434,18 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     vi.mocked(sandbox.probeBackends).mockReturnValue(DOCKER_INSTALLED);
     // An engine on another computer is never asked and never used, so no socket is touched.
     vi.stubEnv("DOCKER_HOST", "tcp://192.0.2.1:2375");
+    vi.stubEnv("DOCKER_CONTEXT", "");
     const stopped = await workflowVerificationStepScope("wf-3")(workspace(), (deps) =>
       Promise.resolve(deps?.containerEngineStopped),
     );
     expect(stopped).toBe(true);
-    vi.unstubAllEnvs();
+  });
+
+  it("says nothing about an engine on a host that has none installed (#4947)", async () => {
+    const plain = await workflowVerificationStepScope("wf-4")(workspace(), (deps) =>
+      Promise.resolve(deps?.containerEngineStopped),
+    );
+    expect(plain).toBeUndefined();
   });
 
   // FU-1218-04.3: a verify stage took its network availability from a second, synchronous probe,

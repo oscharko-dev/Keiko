@@ -686,7 +686,7 @@ export interface GovernedWindowsStep {
   readonly prepare: PrivateStepWorkspace["prepare"];
   /** The private copy the command runs in. */
   readonly workspace: () => WorkspaceInfo;
-  /** An installed container engine is not served, so the step stands in for it (#4947). */
+  /** The step stands in for an installed container engine that is not served (#4947). */
   readonly containerEngineStopped?: true;
 }
 
@@ -756,15 +756,16 @@ export type HostStepBackends = Pick<
   readonly containerEngineStopped?: true;
 };
 
-// The step backend is no choice here, so an engine it stood in for was the only one left.
-function onlyEngineStopped({ installed, probe }: TimedNetworkIsolationProbe): boolean {
+// An installed engine that the probe passed over: the run is refused in its name, or the Windows
+// step backend stands in for it.
+function installedEngineNotServed({ installed, probe }: TimedNetworkIsolationProbe): boolean {
   if (!probe.available) return probe.backend.startsWith("container-");
   const engineInstalled = installed?.docker === true || installed?.podman === true;
   return engineInstalled && probe.backend === "windows-appcontainer";
 }
 
 function hostStepBackends(timed: TimedNetworkIsolationProbe): HostStepBackends {
-  const stopped = onlyEngineStopped(timed) ? { containerEngineStopped: true as const } : {};
+  const stopped = installedEngineNotServed(timed) ? { containerEngineStopped: true as const } : {};
   // From the probe that chose the backends, so a plan never asks a second one that may disagree.
   const network = { enforcedNetworkAvailable: timed.probe.available };
   if (!timed.probe.available)
@@ -799,7 +800,7 @@ export interface WorkflowVerificationStepScopeDeps {
   readonly prepareStepWorkspace?: PrivateStepWorkspace["prepare"] | undefined;
   readonly stepsShareHostTree?: boolean | undefined;
   readonly enforcedNetworkAvailable?: boolean | undefined;
-  /** An installed container engine is not served, so the checks do not use it (#4947). */
+  /** An installed engine is passed over and no other engine serves the run (#4947). */
   readonly containerEngineStopped?: true | undefined;
 }
 
@@ -851,7 +852,7 @@ async function runInGovernedStepCopy<T>(
       },
       prepare: copy.prepare,
       workspace: copy.workspace,
-      ...(onlyEngineStopped(timed) ? { containerEngineStopped: true as const } : {}),
+      ...(installedEngineNotServed(timed) ? { containerEngineStopped: true as const } : {}),
     });
   } finally {
     await copy.dispose();
