@@ -89,7 +89,11 @@ export function useChatModelProgress(input: {
     streamingAssistantMessage?.content.length ?? 0,
     input.progress,
   );
-  const modelSpeed = useModelSpeed({ active: measuring, ...meter });
+  const modelSpeed = useModelSpeed({
+    active: measuring,
+    providerCount: input.progress !== undefined,
+    ...meter,
+  });
   const toolWait = useModelSpeed({
     active: exchange !== undefined,
     answerKey: exchange === undefined ? undefined : `${chatKey}:tool:${exchange.call.id}`,

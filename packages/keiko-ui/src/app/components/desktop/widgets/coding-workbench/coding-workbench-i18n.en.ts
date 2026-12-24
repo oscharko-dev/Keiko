@@ -1,10 +1,15 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
+
+const EDITS_BLOCKED =
+  "Keiko stopped this run because it could not safely apply an edit. If a rollback was incomplete, review the workspace before trying again. Edits may be refused several times in a row when no Coding Workbench is connected for this workspace, access was lost or a policy protects the path. Fix the cause before you start the task again.";
+
 export const EN_CODING_WORKBENCH_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
   "codingWorkbench.progress.review": "Review now",
   "codingWorkbench.progress.answer": "Answer question",
   "codingWorkbench.attach.preparing":
     "Your files are still being prepared. Send again in a moment.",
+  "codingWorkbench.attach.rejected.empty": "Empty file. Add a file with content to attach.",
   "codingWorkbench.attach.rejected.unsupported":
     "No text could be read from this file. Attach it in another format, or reference a workspace file with @.",
   "codingWorkbench.attach.rejected.model":
@@ -29,6 +34,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This file is damaged, so no text could be read from it. Repair or export it again, then attach it.",
   "codingWorkbench.attach.rejected.unreadable": "The file could not be read. Add it again.",
   "codingWorkbench.schedules.title": "Scheduled continuations",
+  "codingWorkbench.schedules.loading": "Reading scheduled continuations…",
+  "codingWorkbench.schedules.empty": "No continuations are scheduled for this task.",
+  "codingWorkbench.schedules.retry": "Retry",
+  "codingWorkbench.schedules.close": "Close scheduled continuations",
   "codingWorkbench.schedules.unnamed": "Scheduled continuation",
   "codingWorkbench.schedules.next": "{label} · next {time}",
   "codingWorkbench.schedules.dueNow": "{label} · due now",
@@ -45,16 +54,172 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.actionFor": "{action}: {label}",
   "codingWorkbench.schedules.waitsFor.run": "Waits until the current run finishes.",
   "codingWorkbench.schedules.waitsFor.undo":
-    "The change was held back while the last turn could still be undone. Try again once Undo last turn is no longer offered, for example when the next run starts.",
+    "The change was held back while the last request could still be undone. Try again once Undo is no longer offered, for example when the next run starts.",
   "codingWorkbench.schedules.error": "The schedules could not be read or changed. Try again.",
   "codingWorkbench.history.scheduled": "Scheduled continuation",
+  "codingWorkbench.history.runNote": "Note about a run",
   "codingWorkbench.history.title": "Coding History",
+  "codingWorkbench.history.action": "History",
+  "codingWorkbench.history.taskMenu": "Task actions",
+  "codingWorkbench.attention": "A Workbench needs your attention",
+  "codingWorkbench.find.label": "Find in transcript",
+  "codingWorkbench.find.close": "Close transcript search",
+  "codingWorkbench.find.scope":
+    "Search loaded messages. Load earlier messages to search farther back.",
+  "codingWorkbench.find.noMatches": "No matching messages.",
+  "codingWorkbench.currentRequest": "Current request",
+  "codingWorkbench.shortcuts.label": "Keyboard shortcuts",
+  "codingWorkbench.shortcuts.close": "Close keyboard shortcuts",
+  "codingWorkbench.shortcuts.review": "Review changes",
+  "codingWorkbench.shortcuts.send": "Send the message or start the run",
+  "codingWorkbench.shortcuts.queue": "Queue the message while a run is working",
+  "codingWorkbench.shortcuts.answer": "Answer a single-choice question, outside text fields",
+  "codingWorkbench.shortcuts.decide": "Approve or deny, while the approval has focus",
+  "codingWorkbench.shortcuts.line": "Insert a line break",
+  "codingWorkbench.shortcuts.confirmStop": "File changes may be in progress. Stop this run?",
+  "codingWorkbench.shortcuts.cancelStop": "Keep running",
+  "codingWorkbench.history.actionLabel": "Coding History",
+  "codingWorkbench.turnSummary.title": "Result",
+  "codingWorkbench.turnSummary.files.one": "1 file changed",
+  "codingWorkbench.turnSummary.files": "{count} files changed",
+  "codingWorkbench.turnSummary.open.one": "1 open change",
+  "codingWorkbench.turnSummary.open": "{count} open changes",
+  "codingWorkbench.turnSummary.undone": "Undone",
+  "codingWorkbench.turnSummary.stoppedAfter": "Stopped after {duration}",
+  "codingWorkbench.turnSummary.lines.added": "Lines added: {count}",
+  "codingWorkbench.turnSummary.lines.removed": "Lines removed: {count}",
+  "codingWorkbench.turnSummary.files.more": "Show {count} more",
+  "codingWorkbench.turnSummary.files.fewer": "Show fewer",
+  "codingWorkbench.turnSummary.files.unlisted":
+    "Not listed here: {count}. The review shows every open change.",
+  "codingWorkbench.turnSummary.review": "Review changes",
+  "codingWorkbench.turnSummary.prepareCommit": "Prepare commit",
+  "codingWorkbench.turnSummary.prepareCommitPrompt":
+    "Prepare a commit proposal for these changes. Stop for my review before committing.",
+  "codingWorkbench.turnSummary.temporaryDraft":
+    "This request belongs to this repository and branch. Clear it to return to your saved draft.",
+  "codingWorkbench.turnSummary.draftBlocked": "Send or clear the text in the message field first.",
+  "codingWorkbench.turnSummary.draftTitle": "Puts the request into the message field",
+  "codingWorkbench.turnSummary.help": "What to do",
+  "codingWorkbench.turnSummary.retry": "Try again",
+  "codingWorkbench.turnSummary.fix": "Let Keiko fix it",
+  "codingWorkbench.turnSummary.openGit": "Open Git",
+  "codingWorkbench.turnSummary.retryPrompt.run":
+    "The last run ended before it was done. Continue my last request from the current state of the files.",
+  "codingWorkbench.turnSummary.retryPrompt.commit": "The commit did not happen. Try it again.",
+  "codingWorkbench.turnSummary.retryPrompt.push": "The push did not happen. Try it again.",
+  "codingWorkbench.turnSummary.retryPrompt.pullRequest":
+    "The pull request was not opened. Try it again.",
+  "codingWorkbench.turnSummary.fixPrompt":
+    "A check failed. Find the cause, fix it and run the check again.",
+  "codingWorkbench.turnSummary.check": "Check",
+  "codingWorkbench.turnSummary.checkPassed": "{verifier} passed",
+  "codingWorkbench.turnSummary.checkFailed": "{verifier} failed",
+  "codingWorkbench.turnSummary.checkPartial": "{verifier} ran only in part",
+  "codingWorkbench.turnSummary.checkNotRun": "{verifier} did not run",
+  "codingWorkbench.turnSummary.checkNotRun.plural": "{verifier} did not run",
+  "codingWorkbench.turnSummary.checksNotRun": "These checks did not run: {verifiers}",
+  "codingWorkbench.turnSummary.noCheck": "No automatic check",
+  "codingWorkbench.turnSummary.checkWhy.waiting-for-trust":
+    "You have not allowed this project's build files yet.",
+  "codingWorkbench.turnSummary.checkWhy.no-runnable-steps": "Keiko found none for this change.",
+  "codingWorkbench.turnSummary.checkWhy.not-run": "A step was skipped, denied or stopped.",
+  "codingWorkbench.turnSummary.checkWhy.isolation-unavailable":
+    "Keiko could not start the check on this computer.",
+  "codingWorkbench.turnSummary.checkWhy.scripts-refused":
+    "Windows did not run a script file this check needs.",
+  "codingWorkbench.turnSummary.checkWhy.dependencies-unavailable":
+    "The project's dependencies could not be installed.",
+  "codingWorkbench.turnSummary.checkWhy.check-not-started": "The check could not be carried out.",
+  "codingWorkbench.turnSummary.checkWhy.no-check-run": "Keiko ran no check after the last change.",
+  "codingWorkbench.turnSummary.checkWhy.budget-exhausted":
+    "The run used up its budget before the check.",
+  "codingWorkbench.turnSummary.checkHelp.waiting-for-trust":
+    "Check again. Keiko asks once more when the check starts; allow the build files there.",
+  "codingWorkbench.turnSummary.checkHelp.isolation-unavailable":
+    "Ask your IT to allow Keiko's helper program. Then check again.",
+  "codingWorkbench.turnSummary.checkHelp.scripts-refused":
+    "Usually a rule of your organization prevents that. Run the check where script files are allowed, for example in your build pipeline.",
+  "codingWorkbench.turnSummary.checkHelp.dependencies-unavailable":
+    "Check the package source in Settings. Then check again.",
+  "codingWorkbench.turnSummary.missed.commit": "Not committed",
+  "codingWorkbench.turnSummary.missed.push": "Not pushed",
+  "codingWorkbench.turnSummary.missed.pullRequest": "Pull request not opened",
+  "codingWorkbench.turnSummary.unconfirmed.commit": "Commit not confirmed",
+  "codingWorkbench.turnSummary.unconfirmed.push": "Push not confirmed",
+  "codingWorkbench.turnSummary.unconfirmed.pullRequest": "Pull request not confirmed",
+  "codingWorkbench.turnSummary.missedWhy.approval-lapsed": "The approval no longer applied.",
+  "codingWorkbench.turnSummary.missedWhy.changed":
+    "The files or the branch changed in the meantime.",
+  "codingWorkbench.turnSummary.missedWhy.check-failed": "A check failed.",
+  "codingWorkbench.turnSummary.missedWhy.conflicts": "Files still hold merge conflicts.",
+  "codingWorkbench.turnSummary.missedWhy.failed": "Git reported an error.",
+  "codingWorkbench.turnSummary.missedWhy.git-busy":
+    "Another run or Git step was using this folder.",
+  "codingWorkbench.turnSummary.missedWhy.git-refused":
+    "Git or a rule of this project did not allow it.",
+  "codingWorkbench.turnSummary.missedWhy.github-access":
+    "Keiko has no access to GitHub for this project.",
+  "codingWorkbench.turnSummary.missedWhy.message-rules":
+    "The commit message does not follow the rules of this project.",
+  "codingWorkbench.turnSummary.missedWhy.not-allowed": "This run was not allowed to do it.",
+  "codingWorkbench.turnSummary.missedWhy.not-approved": "It was not approved.",
+  "codingWorkbench.turnSummary.missedWhy.not-reviewable":
+    "The change could not be shown in full for approval.",
+  "codingWorkbench.turnSummary.missedWhy.prepared": "Keiko prepared it but did not carry it out.",
+  "codingWorkbench.turnSummary.missedWhy.protected-branch":
+    "Keiko does not commit to a protected branch.",
+  "codingWorkbench.turnSummary.missedWhy.signing": "Git could not sign the commit.",
+  "codingWorkbench.turnSummary.missedWhy.unchecked": "No passed check covers the change yet.",
+  "codingWorkbench.turnSummary.missedWhy.unconfirmed": "There is no confirmation that it happened.",
+  "codingWorkbench.turnSummary.missedWhy.unknown": "Keiko could not carry it out.",
+  "codingWorkbench.turnSummary.missedWhy.unsaved": "The editor holds unsaved changes.",
+  "codingWorkbench.turnSummary.missedHelp.git-refused": "Look at the branch in the Git window.",
+  "codingWorkbench.turnSummary.missedHelp.not-allowed": "Do it yourself in the Git window.",
+  "codingWorkbench.turnSummary.missedHelp.not-reviewable":
+    "Review and commit it in the Git window.",
+  "codingWorkbench.turnSummary.missedHelp.unsaved": "Save the files in the editor. Then try again.",
+  "codingWorkbench.turnSummary.missedHelp.protected-branch":
+    "Use a branch of its own for the task.",
+  "codingWorkbench.turnSummary.missedHelp.signing":
+    "Check the signing setup of Git. Then try again.",
+  "codingWorkbench.turnSummary.missedHelp.github-access":
+    "Check the GitHub connection in Knowledge Pods and in Settings. Then try again.",
+  "codingWorkbench.turnSummary.missedHelp.unconfirmed":
+    "Look in the Git window before you try again.",
+  "codingWorkbench.turnSummary.runFailed": "Run failed",
+  "codingWorkbench.turnSummary.failureWhy.provider-failed":
+    "The model service did not complete the answer.",
+  "codingWorkbench.turnSummary.failureWhy.stream-incomplete":
+    "The connection to the model broke during the answer.",
+  "codingWorkbench.turnSummary.failureWhy.turn-rejected": "The model did not accept the request.",
+  "codingWorkbench.turnSummary.failureWhy.output-exhausted":
+    "The model used up its answer length before it was done.",
+  "codingWorkbench.turnSummary.failureWhy.empty-answer": "The model sent an empty answer.",
+  "codingWorkbench.turnSummary.failureWhy.invalid-tool-call":
+    "The model sent a step Keiko cannot carry out.",
+  "codingWorkbench.turnSummary.failureWhy.provider-unavailable": "The model could not be reached.",
+  "codingWorkbench.turnSummary.failureWhy.time-limit": "The run reached its time limit.",
+  "codingWorkbench.turnSummary.failureWhy.edits-refused":
+    "The model's changes did not fit the files.",
+  "codingWorkbench.verification.incomplete": "Done, not fully checked",
+  "codingWorkbench.verification.recheckPrompt":
+    "Run this check again for these changes: {verifier}.",
+  "codingWorkbench.verification.recheckAllPrompt": "Run the project's check for these changes.",
+  "codingWorkbench.verification.recheck": "Check again",
+  "codingWorkbench.verification.checkNow": "Check now",
+  "codingWorkbench.verification.continue": "Continue",
+  "codingWorkbench.activity.technicalDetails": "Technical details",
+  "codingWorkbench.activity.expandAnswer": "Show all ({count} lines)",
+  "codingWorkbench.activity.foldAnswer": "Show fewer lines",
   "codingWorkbench.history.new": "New task",
   "codingWorkbench.newWorkbench": "Open another Workbench",
   "codingWorkbench.slotUnavailable.title": "Coding Workbench {number} is not available",
   "codingWorkbench.slotUnavailable.body":
     "Keiko currently allows fewer Coding Workbenches at once than this layout holds. Close this window and continue in another Workbench.",
   "codingWorkbench.history.retry": "Try again",
+  "codingWorkbench.history.draftHeld":
+    "Open the original task from History to continue its saved draft, or choose New task.",
   "codingWorkbench.history.noBranch": "Folder",
   "codingWorkbench.history.search": "Search coding tasks",
   "codingWorkbench.history.filter": "Task status",
@@ -62,12 +227,20 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.completed": "Completed",
   "codingWorkbench.history.error":
     "The coding task could not be loaded or updated. Retry from Coding History.",
+  "codingWorkbench.history.preview":
+    "This workspace could not open. The conversation is read-only. Try again to continue the task.",
+  "codingWorkbench.history.back": "Back to Workbench",
+  "codingWorkbench.history.previewEmpty": "This task has no saved messages.",
+  "codingWorkbench.history.previewTools": "Open the task’s workspace to see tool details.",
   "codingWorkbench.history.loading": "Loading task…",
   "codingWorkbench.history.listError": "The task list could not be loaded. Try Refresh.",
   "codingWorkbench.history.renameError": "The task could not be renamed. Try again.",
   "codingWorkbench.history.listLoading": "Loading tasks…",
   "codingWorkbench.history.refresh": "Refresh",
-  "codingWorkbench.history.empty": "No tasks match this view. Start a new task to get going.",
+  "codingWorkbench.history.empty": "No saved tasks yet. Start a new task or import one.",
+  "codingWorkbench.history.emptyView": "No tasks in this view. Switch tabs to see other tasks.",
+  "codingWorkbench.history.noMatches": "No tasks match your search in this view.",
+  "codingWorkbench.history.clearSearch": "Clear search",
   "codingWorkbench.history.taskTitle": "Task title",
   "codingWorkbench.history.save": "Save",
   "codingWorkbench.history.cancel": "Cancel",
@@ -133,6 +306,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.finish": "Complete task",
   "codingWorkbench.history.fork": "Fork task",
   "codingWorkbench.history.showEarlier": "Show earlier messages ({count} hidden)",
+  "codingWorkbench.history.loadEarlier": "Load earlier messages",
+  "codingWorkbench.history.earlierFailed": "Earlier messages could not be loaded. Try again.",
   "codingWorkbench.history.forkFrom": "Fork from here",
   "codingWorkbench.history.forkNotice":
     "Your next message starts a new task forked from “{title}”. The new task keeps this conversation up to the fork point and does not change “{title}”.",
@@ -356,7 +531,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.agent": "Agent",
   "codingWorkbench.info.toolProfile": "Tool profile",
   "codingWorkbench.info.toolProfile.native": "OpenCode native tools",
-  "codingWorkbench.info.toolProfile.mapped": "Keiko mapped tools, not full native parity",
+  "codingWorkbench.info.toolProfile.mappedPlan":
+    "Plan reads the project. In Build, the agent can edit files and request project checks within the selected mode. Checks may run with your account’s file and network access.",
+  "codingWorkbench.info.toolProfile.mapped":
+    "The agent can edit files when the selected mode allows it. Available project checks depend on the runner. Plan is unavailable.",
   "codingWorkbench.info.modelReadiness": "Model readiness",
   "codingWorkbench.info.modelReadiness.verified": "Verified",
   "codingWorkbench.info.modelReadiness.partial": "Partly verified",
@@ -401,23 +579,21 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.mode.eyebrow": "Autonomy",
   "codingWorkbench.mode.unconfirmed": "Awaiting server confirmation",
   "codingWorkbench.mode.governed-assist.short":
-    "Reads freely; asks before every file change and command",
+    "Reads and searches, with approval for edits and project checks",
   "codingWorkbench.mode.governed-assist.description":
-    "Reads and searches run freely; every file change and every command asks for approval, and there is no internet access. Git commit, push, and pull request are done by Keiko after separate approval, never by the agent's shell. Files outside the workspace and secret files such as .env and keys are never accessible.",
-  "codingWorkbench.mode.supervised-coding.short":
-    "Routine edits and vetted project commands run; other commands ask",
+    "The agent reads and searches within the task’s authority. Keiko asks before file edits and project checks. Commit, push, and pull request each require separate approval. .env and private keys stay protected from the agent’s direct file access.",
+  "codingWorkbench.mode.supervised-coding.short": "Routine edits and vetted project checks can run",
   "codingWorkbench.mode.supervised-coding.description":
-    "Routine workspace edits and vetted project commands run; other commands ask for approval, and there is no internet access. Git commit, push, and pull request are done by Keiko after separate approval, never by the agent's shell. Files outside the workspace and secret files such as .env and keys are never accessible.",
+    "The agent can make routine edits and request vetted project checks within the task’s authority. Keiko may ask for approval for other actions. Commit, push, and pull request each require separate approval. .env and private keys stay protected from the agent’s direct file access.",
   "codingWorkbench.mode.autonomous-delivery.short":
-    "Works without asking within the task's authority; internet only here",
+    "Works without asking within the task’s authority",
   "codingWorkbench.mode.autonomous-delivery.description":
-    "Files, commands, and the internet work without asking within the task's authority. Accepted Code-task commit, push, and draft pull request operations are done by Keiko within the validated Authority Envelope, never by the agent's shell. Files outside the workspace and secret files such as .env and keys are never accessible. Merge remains separately approval-gated.",
+    "The agent can act without asking within the task’s validated authority, including any network access that authority allows. For an accepted coding task, Keiko can commit, push, and open a draft pull request within that authority. Merge requires separate approval. .env and private keys stay protected from the agent’s direct file access.",
   "codingWorkbench.task.eyebrow": "Task",
   "codingWorkbench.task.title": "Describe the bounded coding task",
   "codingWorkbench.task.instructions": "Task instructions",
-  "codingWorkbench.task.placeholder":
-    "Ask Keiko to inspect, explain, implement, test, or repair something in this project…",
-  "codingWorkbench.task.placeholder.followUp": "Reply to Keiko, or ask for the next change…",
+  "codingWorkbench.task.placeholder": "What should Keiko do here?",
+  "codingWorkbench.task.placeholder.followUp": "Reply or ask for a change…",
   "codingWorkbench.task.help":
     "Task text is transient intent. Start unlocks only after every readiness check is confirmed.",
   "codingWorkbench.task.starting": "Starting…",
@@ -509,7 +685,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.agent.build.description":
     "The agent changes files and runs commands within the selected mode.",
   "codingWorkbench.composer.agent.plan.description":
-    "The agent analyzes and writes a plan without changing workspace files.",
+    "The agent is instructed to analyze the project and propose a plan. The selected permissions still apply.",
   "codingWorkbench.composer.agent.custom.description":
     "A primary agent this repository defines; it works within the selected mode.",
   "codingWorkbench.composer.help":
@@ -539,8 +715,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This Workbench could not reopen the Chat handoff for review. You can try again or create a new handoff from Chat.",
   "codingWorkbench.composer.taskSeedSourceRetry": "Retry Chat handoff",
   "codingWorkbench.composer.taskSeedDismiss": "Dismiss Chat handoff",
-  "codingWorkbench.composer.activeRunElsewhere":
-    "Another coding run is already active in this installation, so this window now shows it. Your task text was kept, so you can start it when that run ends.",
   "codingWorkbench.composer.workspaceMismatch":
     "This run keeps the authority of the workspace it started in, which is no longer the active one. The information panel and run status keep describing that run; switch back through the header workspace selector to review or edit its files.",
   "codingWorkbench.composer.blocked.busy": "Keiko is already processing a runtime action.",
@@ -552,6 +726,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This paused run is waiting for a required decision. Use the decision action shown above.",
   "codingWorkbench.composer.blocked.notReady":
     "Keiko is not ready to start this coding run yet. Check the Workbench information above.",
+  "codingWorkbench.composer.blocked.pairingFailed": "Keiko could not check this browser session.",
+  "codingWorkbench.pairing.recheck": "Check browser session again",
   "codingWorkbench.composer.blocked.pairing":
     "Keiko is still checking whether this browser session is paired.",
   "codingWorkbench.composer.blocked.unpaired":
@@ -560,6 +736,16 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.blocked.workspace": "Keiko is still checking the task workspace.",
   "codingWorkbench.composer.blocked.runtime": "Keiko is still checking the coding runtime.",
   "codingWorkbench.composer.blocked.run": "Keiko is still checking the current run state.",
+  "codingWorkbench.composer.blocked.modelSourceUnavailable":
+    "The model source cannot be used right now. Check it under Settings > Models.",
+  "codingWorkbench.composer.blocked.modelSourceUnreachable":
+    "Keiko could not reach the model gateway at its last check. Check the connection under Settings > Models.",
+  "codingWorkbench.composer.blocked.workspaceUnhealthy":
+    "The task workspace cannot take a run right now (state: {health}). Check the folder, or choose another repository or folder.",
+  "codingWorkbench.composer.blocked.runActive":
+    "A Coding run is still active. Wait until it ends, or stop it first.",
+  "codingWorkbench.composer.blocked.runDecision":
+    "The current Coding run waits for your decision. Answer its request first.",
   "codingWorkbench.composer.blocked.modelSelection":
     "No coding model is selected yet. Keiko picks one as soon as a model is ready. If none appears, pick one with Choose coding model or activate a model under Settings > Models first.",
   "codingWorkbench.editorBridge.reconnecting": "Edits are paused: reconnecting the editor bridge.",
@@ -607,19 +793,34 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The workspace is read-only while Undo is available for a Coding run.",
   "codingWorkbench.repository.holdOther":
     "The workspace is read-only while another Coding operation uses it.",
-  "codingWorkbench.repository.holdRecovery":
-    "The workspace is read-only until you acknowledge the Coding run’s recovery.",
   "codingWorkbench.repository.holdRecheck": "Check again",
   "codingWorkbench.repository.locationError":
     "The selected checkout could not be opened. Choose a branch in Git, then try again.",
+  "codingWorkbench.repository.worktreeLostTitle": "This worktree is no longer available",
+  "codingWorkbench.repository.worktreeLostBody":
+    "This Coding Workbench no longer has the worktree it worked in. Choose where the next run works. Local is your own folder.",
+  "codingWorkbench.repository.worktreeLostBodyWorktreeOnly":
+    "This Coding Workbench no longer has the worktree it worked in. The next run needs a new one.",
+  "codingWorkbench.repository.startPlaceTitle": "Where should the next run work?",
+  "codingWorkbench.repository.startPlaceBody":
+    "Keiko works in your own folder here only after you choose it. Local is your own folder.",
+  "codingWorkbench.repository.startFolderTitle": "Work directly in this folder?",
+  "codingWorkbench.repository.startFolderBody":
+    "Keiko found no Git repository here, so there is no worktree. Local is your own folder. You can also choose a repository.",
+  "codingWorkbench.repository.startFolderBodyNoGit":
+    "Git is not installed, so there is no worktree. Local is your own folder.",
+  "codingWorkbench.repository.worktreeLostNew": "New worktree",
+  "codingWorkbench.repository.worktreeLostLocal": "Work in Local",
   "codingWorkbench.repository.locationUnregistered":
     "Keiko no longer finds this folder among the added folders. Add it again, then try again.",
   "codingWorkbench.repository.locationRunActive":
-    "A Coding run is still active or waits for you to acknowledge its recovery, in this or in another repository. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then choose Retry.",
+    "A Coding run is still active, in this or in another repository. Open that run in the Coding Workbench and choose “Stop run”, then choose Retry.",
   "codingWorkbench.repository.locationUnbound":
     "Reconnect this repository in Git, then choose Retry.",
   "codingWorkbench.repository.locationGitUnreadable":
     "Git could not open this checkout. Check that Git is installed and that you chose the repository's top folder, then try again.",
+  "codingWorkbench.repository.locationUnsafe":
+    "Git does not open this repository because its folder belongs to another account. Choose a repository in a folder of your own.",
   "codingWorkbench.repository.cloneAction": "Clone repository…",
   "codingWorkbench.repository.openFolderAction": "Open folder…",
   "codingWorkbench.repository.removeAction": "Remove repository…",
@@ -647,7 +848,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeNotPaired":
     "Deleting Coding History needs this window to be paired with Keiko, so nothing was removed. Open Keiko through the launcher and remove the repository there.",
   "codingWorkbench.repository.removeRunActive":
-    "A Coding run of this repository is still active or waits for you to acknowledge its recovery. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then remove the repository. If no run is shown, restart Keiko.",
+    "A Coding run of this repository is still active. Open that run in the Coding Workbench and choose “Stop run”, then remove the repository. If no run is shown, restart Keiko.",
   "codingWorkbench.repository.removeOptionHint": "{path} · choose to remove it from Keiko",
   "codingWorkbench.repository.search": "Search repositories",
   "codingWorkbench.repository.searchBranch": "Search branches",
@@ -677,8 +878,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This folder's Git status could not be read, so it may not be a Git repository. Open Git to check it.",
   "codingWorkbench.repository.folderModeHint":
     "Not a Git repository: the agent edits, runs and verifies here, without commits or pushes.",
+  "codingWorkbench.repository.folderModeHintNoGit":
+    "Git is not installed: the agent edits, runs and verifies here, without commits or pushes.",
   "codingWorkbench.repository.folderModeUnsupported":
     "On this installation, Keiko runs a coding task only in a new worktree of a Git repository, so it cannot work in this folder. Choose a Git repository.",
+  "codingWorkbench.repository.folderModeUnsupportedNoGit":
+    "Git is not installed. On this installation, Keiko runs a coding task only in a new worktree, and that needs Git. Install Git, then restart Keiko.",
   "codingWorkbench.repository.deniedHelp":
     "Keiko may not read this folder: its location is excluded from the read surface for safety, for example because it lies inside a tool's own state directory, or access to it was denied. This is a policy decision, not a missing Git repository. Choose a repository outside that location, or open Git to see the refusal.",
   "codingWorkbench.repository.deniedBlocker":
@@ -742,7 +947,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.installVolume.notLocal":
     "Coding runs cannot start because Keiko is installed in a network or redirected folder. Install Keiko on a local drive of this computer.",
   "codingWorkbench.installVolume.unverified":
-    "Keiko could not check its installation folder just now because Windows answered too slowly. Try again in a moment; if it keeps happening, restart Keiko.",
+    "Keiko could not check its installation folder just now because Windows gave no answer. Try again in a moment; if it keeps happening, restart Keiko.",
   "codingWorkbench.runtime.outdated":
     "Coding runs cannot start because the coding engine installed with this Keiko is an older version that Keiko no longer approves. Update Keiko to the latest version.",
   "codingWorkbench.runtime.disabled":
@@ -774,7 +979,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setup.runtimeUnavailable":
     "Starting a coding run is unavailable on this installation until the coding runtime is active. You can still bind a workspace. Check startup diagnostics in the Activity Log before changing this installation.",
   "codingWorkbench.setup.runtimeEvaluation":
-    "This installation runs an unverified evaluation runtime. It carries no Apple or Microsoft code signature, and on macOS it runs without the Endpoint Security containment a release build uses. Its payload integrity is still checked byte for byte on every start.",
+    "This installation uses an unverified evaluation runtime. No Apple or Microsoft code signature has been confirmed. Keiko checks the runtime files against the expected hashes.",
   "codingWorkbench.readiness.modelSource.label": "Model source",
   "codingWorkbench.readiness.modelSource.select": "Select an available source",
   "codingWorkbench.readiness.workspace.label": "Task workspace",
@@ -784,9 +989,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.readiness.runtime.pending": "Checking coding runtime…",
   "codingWorkbench.readiness.runtime.verified": "Platform-verified — signed and notarized runtime",
   "codingWorkbench.readiness.runtime.evaluation":
-    "Unverified evaluation runtime — no platform signature",
+    "Unverified evaluation runtime — platform signature unconfirmed",
   "codingWorkbench.readiness.runtime.unavailable": "Coding runtime unavailable",
   "codingWorkbench.timeline.details": "Run details",
+  "codingWorkbench.timeline.technicalEvents": "Technical events",
+  "codingWorkbench.timeline.closeTechnicalEvents": "Close technical events",
   "codingWorkbench.activity.group.read": "Read {count} files",
   "codingWorkbench.activity.group.read.one": "Read 1 file",
   "codingWorkbench.activity.group.search": "Ran {count} searches",
@@ -808,7 +1015,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.timeline.tool.git_status": "Git status",
   "codingWorkbench.timeline.tool.repository_search": "Repository search",
   "codingWorkbench.timeline.tool.workspace_discover": "Workspace discovery",
-  "codingWorkbench.timeline.tool.workspace_read": "Workspace read",
+  "codingWorkbench.timeline.tool.workspace_read": "Read file",
   "codingWorkbench.timeline.tool.read": "Read file",
   "codingWorkbench.timeline.tool.glob": "Find files",
   "codingWorkbench.timeline.tool.grep": "Search in files",
@@ -827,8 +1034,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.timeline.tool.subagent": "Subagent",
   "codingWorkbench.timeline.tool.todo": "Task list",
   "codingWorkbench.timeline.tool.question": "Question",
-  "codingWorkbench.timeline.tool.changeset_edit": "Change files",
-  "codingWorkbench.timeline.tool.verification": "Verification",
+  "codingWorkbench.timeline.tool.changeset_edit": "Edit file",
+  "codingWorkbench.timeline.tool.changeset_edit.many": "Edit {count} files",
+  "codingWorkbench.timeline.tool.verification": "Run check",
   "codingWorkbench.timeline.tool.research_fetch": "Research fetch",
   "codingWorkbench.timeline.tool.skill_discover": "Skill discovery",
   "codingWorkbench.timeline.tool.keiko_skill": "Skill",
@@ -844,16 +1052,22 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.timeline.tool.git_branch": "Create task branch",
   "codingWorkbench.timeline.tool.ci_status": "CI status",
   "codingWorkbench.changes.title": "Changes",
+  "codingWorkbench.changes.filePicker": "Changed files",
+  "codingWorkbench.changes.goToFile": "Go to file",
+  "codingWorkbench.changes.viewed": "Viewed",
+  "codingWorkbench.changes.addReferences": "Add to draft ({count})",
+  "codingWorkbench.changes.clearReferences": "Clear selections",
+  "codingWorkbench.changes.diff.fileRegion": "Diff for {path}",
   "codingWorkbench.changes.idle": "Start a run to inspect its workspace changes.",
   "codingWorkbench.changes.loading": "Loading the latest bounded changes…",
   "codingWorkbench.changes.bindingLost":
     "The run's task-workspace binding is no longer available. No diff is shown.",
-  "codingWorkbench.changes.unavailable":
-    "Changes are unavailable. The app session may need to be paired again; no stale diff is shown.",
+  "codingWorkbench.changes.unavailable": "Changes are unavailable",
+  "codingWorkbench.changes.unavailableLine":
+    "The app session may need to be paired again; no stale diff is shown.",
   "codingWorkbench.changes.unpaired":
     "Browser window not paired — open Keiko through the launcher to read this run's task workspace. No diff is shown.",
-  "codingWorkbench.changes.error": "Changes could not be refreshed. No stale diff is shown.",
-  "codingWorkbench.changes.retry": "Refresh changes",
+  "codingWorkbench.changes.error": "Changes could not be refreshed",
   "codingWorkbench.changes.asOf": "As of {head}",
   "codingWorkbench.changes.empty": "This run has no workspace changes at this revision.",
   "codingWorkbench.changes.changedFiles": "{count} changed files",
@@ -870,12 +1084,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.fileState.unstaged": "Unstaged",
   "codingWorkbench.changes.resize": "Resize the changed files list",
   "codingWorkbench.changes.diff.title": "Selected file diff",
+  "codingWorkbench.changes.diff.open": "Open file diff",
+  "codingWorkbench.changes.diff.close": "Close changes",
   "codingWorkbench.changes.diff.region": "Run-scoped file diff",
   "codingWorkbench.changes.diff.loading": "Loading the selected file diff…",
   "codingWorkbench.changes.diff.empty": "No text diff is available for this changed file.",
-  "codingWorkbench.changes.diff.error":
-    "The selected file diff is unavailable. No stale diff is shown.",
-  "codingWorkbench.changes.diff.retry": "Retry diff",
+  "codingWorkbench.changes.diff.error": "The selected file diff is unavailable",
   "codingWorkbench.changes.diff.truncated":
     "This bounded file diff is incomplete because it reached the server limit.",
   "codingWorkbench.diffWindow.notice":
@@ -933,11 +1147,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.answerLoading": "Loading the rest…",
   "codingWorkbench.activity.textReadFailed": "The rest could not be loaded.",
   "codingWorkbench.activity.textRetry": "Retry",
-  "codingWorkbench.activity.copy.answer": "Copy answer as Markdown",
-  "codingWorkbench.activity.copy.copied": "Copied",
-  "codingWorkbench.activity.copy.copiedStatus": "Answer copied as Markdown",
-  "codingWorkbench.activity.copy.failedStatus":
-    "Clipboard access failed. Select the answer manually and copy it.",
   "codingWorkbench.activity.role.user": "You",
   "codingWorkbench.activity.role.assistant": "Coding agent",
   "codingWorkbench.activity.role.keiko": "Keiko",
@@ -952,6 +1161,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.toolState.no-runnable-steps": "Nothing to run",
   "codingWorkbench.activity.toolState.not-run": "Not run",
   "codingWorkbench.activity.toolState.isolation-unavailable": "Cannot run here",
+  "codingWorkbench.activity.toolState.scripts-refused": "Cannot run here",
   "codingWorkbench.activity.toolState.dependencies-unavailable": "Dependencies missing",
   "codingWorkbench.activity.toolState.not-done": "Not done",
   "codingWorkbench.activity.toolState.prepared": "Prepared",
@@ -1018,6 +1228,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.model.setup.activate-model": "Activate a model",
   "codingWorkbench.modelActivation.settings": "Details in Settings > Models",
   "codingWorkbench.toolCheck.action": "Check tool calling",
+  "codingWorkbench.toolCheck.pending":
+    "Checking tool calling for {model}… You can keep editing your draft.",
   "codingWorkbench.modelSource.gateway": "Keiko Gateway",
   "codingWorkbench.modelSource.openaiGateway": "OpenAI through Gateway",
   "codingWorkbench.modelSource.codexSubscription": "ChatGPT/Codex subscription",
@@ -1058,6 +1270,13 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.controls.resumeMode.label": "Resume autonomy",
   "codingWorkbench.controls.resumeMode.help":
     "Resume with the server-confirmed current mode or a stricter mode. Widening is unavailable.",
+  "codingWorkbench.approval.expired": "This approval request has expired.",
+  "codingWorkbench.approval.editUnconfirmedTitle": "This review is closed.",
+  "codingWorkbench.approval.editUnconfirmed":
+    "Keiko could not confirm the result. Check the files before asking Keiko to try again.",
+  "codingWorkbench.approval.editExpiredTitle": "This file change request has expired.",
+  "codingWorkbench.approval.editExpired": "Check the files before asking Keiko to try again.",
+  "codingWorkbench.trust.expired": "The request to trust build files for this run has expired.",
   "codingWorkbench.approval.eyebrow": "Approval required",
   "codingWorkbench.approval.details": "Details",
   "codingWorkbench.approval.facts": "Approval facts",
@@ -1230,6 +1449,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.title": "Commit result",
   "codingWorkbench.commitResult.head": "Created commit",
   "codingWorkbench.commitResult.findings": "Git checks",
+  "codingWorkbench.commitResult.redCheck.title": "Failed and not passed since: {checks}",
   "codingWorkbench.commitResult.status.succeeded": "Commit created",
   "codingWorkbench.commitResult.status.approval-required": "Commit awaits approval",
   "codingWorkbench.commitResult.status.blocked": "Commit blocked",
@@ -1244,7 +1464,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.reason.authority-denied":
     "Current authority does not permit this commit.",
   "codingWorkbench.commitResult.reason.checkout-busy":
-    "Another Coding run or Git operation is using this checkout. Finish it or acknowledge its recovery, then try the same commit again.",
+    "Another Coding run or Git operation is using this checkout. Wait until it is finished, then try the same commit again.",
   "codingWorkbench.commitResult.reason.verification-missing":
     "Run the required verification before proposing this commit.",
   "codingWorkbench.commitResult.reason.buffers-dirty":
@@ -1253,6 +1473,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Part of the change is not staged yet. Stage it, verify the staged change, then propose the commit again.",
   "codingWorkbench.commitResult.reason.verification-failed":
     "The required verification did not pass.",
+  "codingWorkbench.commitResult.reason.earlier-check-failed":
+    "Ask Keiko to fix what failed and check it again. Once it passes, ask Keiko to commit again.",
   "codingWorkbench.commitResult.reason.verification-stale":
     "The verification no longer matches the staged change. Verify it again.",
   "codingWorkbench.commitResult.reason.candidate-drift":
@@ -1440,22 +1662,26 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Could not confirm this decision with the run. Try again.",
   "codingWorkbench.changesetReview.deliveryFailedCode":
     "Could not confirm this decision with the run ({code}). The change was not written — try again.",
-  "codingWorkbench.recovery.eyebrow": "Recovery required",
-  "codingWorkbench.recovery.title": "Reconcile before retrying",
+  "codingWorkbench.recovery.openAction":
+    "This action was still open when the run ended: {action}. Check its result first. Keiko never sends it again by itself.",
+  "codingWorkbench.recovery.settled": "All actions of this run had finished.",
+  "codingWorkbench.recovery.goOn":
+    "Your changes so far stay in the folder. You can go on right away: your next message starts a new run.",
+  "codingWorkbench.recovery.programsTitle": "A program of this run may still be running",
+  "codingWorkbench.recovery.resultStands":
+    "The result of the run stands and you can go on right away.",
+  "codingWorkbench.recovery.programsOpen":
+    "Keiko could not confirm that all programs of this run have ended, so one of them may still change files in this folder. A new worktree keeps your next task apart.",
+  "codingWorkbench.recovery.close": "Close note",
+  "codingWorkbench.recovery.title": "The run was interrupted",
   "codingWorkbench.recovery.summary":
     "Keiko does not know whether the last action went through, for example a change in Jira or an edit to files. Check the result there first. Keiko never sends it again by itself.",
-  "codingWorkbench.recovery.summaryNoAction":
-    "Keiko's activity record shows no action had started. Check your workspace if you are unsure, then retry as a fresh run.",
   "codingWorkbench.recovery.retry": "Retry as a fresh run",
   "codingWorkbench.recovery.retryPending": "Starting a fresh run…",
   "codingWorkbench.recovery.cancelRetry": "Cancel retry",
-  "codingWorkbench.recovery.acknowledge": "Acknowledge recovery",
   "codingWorkbench.recovery.newTask": "Start a new task",
   "codingWorkbench.recovery.retryUnavailable":
-    "Keiko can no longer read the settings used for this run. Start a new task.",
-  "codingWorkbench.recovery.retryUnavailableNeedsAcknowledgement":
-    "Keiko can no longer read the settings used for this run. Acknowledge recovery before starting a new task.",
-  "codingWorkbench.recovery.unavailableTitle": "Review this recovery",
+    "Keiko can no longer read the settings this run started with, so it cannot be repeated from here.",
   "codingWorkbench.recovery.observedNoAction":
     "Keiko’s activity record shows no action had started.",
   "codingWorkbench.recovery.retryMode": "Retry uses the mode {mode}.",
@@ -1481,16 +1707,19 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.awaiting-approval": "Approval required",
   "codingWorkbench.runState.stopping": "Stopping",
   "codingWorkbench.runState.succeeded": "Succeeded",
+  "codingWorkbench.runStatus.finished": "Run finished",
+  "codingWorkbench.runStatus.missedStep": "Done, one step is still open",
+  "codingWorkbench.runStatus.missedSteps": "Done, {count} steps are still open",
   "codingWorkbench.runState.failed": "Failed",
   "codingWorkbench.runState.cancelled": "Stopped",
   "codingWorkbench.runState.taken-over": "Taken over",
-  "codingWorkbench.runState.recovery-required": "Recovery required",
+  "codingWorkbench.runState.recovery-required": "Interrupted",
   "codingWorkbench.runStatus.memoryWait.memory-pressure":
-    "Waiting for free memory. The run starts once enough memory is free, at most about 3 GB, and on macOS once the system is not under memory pressure. Close other apps, or cancel.",
+    "Little memory is free. The run starts as soon as there is enough, after one minute at the latest. Closing other apps helps, or cancel.",
   "codingWorkbench.runStatus.memoryWait.in-flight-starts":
     "Waiting for other runs to finish starting.",
   "codingWorkbench.runStatus.memoryWait.observation-unavailable":
-    "Available memory could not be measured. Waiting to retry.",
+    "Available memory could not be measured. Keiko tries again and starts the run after one minute at the latest.",
   "codingWorkbench.runStatus.elapsed": "Elapsed {duration}",
   "codingWorkbench.runStatus.duration": "Took {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",
@@ -1508,8 +1737,16 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.phase.decision": "Waiting for your decision",
   "codingWorkbench.runStatus.readiness": "Readiness details",
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
-  "codingWorkbench.runStatus.processGuardUnavailable":
-    "Process protection is unavailable. The macOS sandbox confines this run. Endpoint Security cannot verify when the run's processes end.",
+  "codingWorkbench.protection.windows.title": "This run works without the Windows sandbox",
+  "codingWorkbench.protection.windows.body":
+    "It has your account’s file and network access, and the mode you chose still applies. If keiko-runtime-supervisor.exe is blocked, your IT team can allow it.",
+  "codingWorkbench.protection.windows.detail": String.raw`Keiko’s sandbox helper, keiko-runtime-supervisor.exe, isn’t available on this computer, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. You don’t need to do anything. If your organization blocks the helper, your IT team can allow it by the hash of the file, which can change with an update. The file is in the runtime\native folder of the Keiko installation. Keiko starts a checked copy of it from a temporary folder, so a rule for the path isn’t enough.`,
+  "codingWorkbench.protection.macos.title": "The macOS sandbox confines this run",
+  "codingWorkbench.protection.macos.body":
+    "Keiko can’t independently confirm when the run’s processes end. You don’t need to do anything.",
+  "codingWorkbench.protection.link": "How Keiko protects runs",
+  "codingWorkbench.protection.newTab": "(opens in a new tab)",
+  "codingWorkbench.protection.close": "Close notice",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "The model answered without using any tools. No files were changed and no commands were run.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":
@@ -1522,7 +1759,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.announcement.runChecking": "Checking the run status.",
   "codingWorkbench.announcement.answerNeeded": "Your answer is needed",
   "codingWorkbench.announcement.noActiveRun": "No active coding run.",
-  "codingWorkbench.announcement.recoveryComplete": "Recovery acknowledgement complete.",
   "codingWorkbench.announcement.setupReady": "Authentication setup plan ready.",
   "codingWorkbench.announcement.setupChecking": "Authentication setup plan checking.",
   "codingWorkbench.announcement.setupUnavailable": "Authentication setup plan unavailable.",
@@ -1545,7 +1781,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.announcement.runtime.notSelected": "Runtime not selected.",
   "codingWorkbench.announcement.runtime.notChecked": "Runtime not checked.",
   "codingWorkbench.announcement.runtime.evaluation":
-    "Runtime available as an unverified evaluation runtime. It carries no platform signature.",
+    "Runtime available as an unverified evaluation runtime. Platform signature unconfirmed.",
   "codingWorkbench.announcement.authenticationNotSelected":
     "Subscription authentication not selected.",
   "codingWorkbench.announcement.authenticationChecking": "Authentication checking.",
@@ -1581,12 +1817,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.model-gateway-retry-stopped": "Model gateway retry stopped",
   "codingWorkbench.event.detail": "Seq. {sequence} · Rev. {revision}",
   "codingWorkbench.event.detailFailure": "Seq. {sequence} · Rev. {revision} · Failure: {failure}",
-  "codingWorkbench.event.failure.edits-blocked":
-    "Keiko stopped the run because its edits were refused several times in a row for a reason the model cannot fix by changing the edit: for example, no Coding Workbench is connected for this workspace, access to the workspace was lost, or the path is protected by policy. Fix that condition, for example by keeping the Coding Workbench open for this workspace, then start the task again; your changes so far stay in the task workspace.",
+  "codingWorkbench.event.failure.edits-blocked": EDITS_BLOCKED,
   "codingWorkbench.event.failure.edit-retries-exhausted":
     "Keiko stopped the run because the model's edits were refused several times in a row, for example because they no longer matched the file. Start the task again, rephrase or split it, or choose another model; your changes so far stay in the task workspace.",
   "codingWorkbench.event.failure.runtime":
-    "Keiko ended the run after the actions shown above because of an internal error. Start the task again. If the error recurs, create an error report below and pass it to your support.",
+    "The run ended unexpectedly after the actions shown above. Your changes so far are still there. Send your next message to continue. If it happens again, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.invalid-intent":
     "Keiko refused the task before it ran, for example because a file you referenced with @ is missing, outside the workspace or protected, because an attached file is not an image or PDF the selected model accepts, or because the slash command is not available. Check the referenced and attached files and the command, then start the task again.",
   "codingWorkbench.event.failure.workspace-unqualified":
@@ -1608,7 +1843,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.runtime-supervisor-refused":
     "Keiko could not start the coding run on this Windows computer because Windows refused the start. Start the task again. If it happens again, ask your administrator.",
   "codingWorkbench.event.failure.runtime-path-lookup-denied":
-    "Keiko could not start the coding run on this Windows computer because Windows denied the protected coding environment a folder lookup it needs. Starting the task again will not help, and no setting in Keiko changes this yet. Create an error report below and pass it to your support, who can look up the cause on the Keiko troubleshooting page for blocked coding runs.",
+    "Windows denied a folder lookup needed to start the coding run on this Windows computer. Create an error report below and share it with your support team.",
   "codingWorkbench.event.failure.generic":
     "This step could not be completed. Try again. If the error recurs, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.envelope-duration-exhausted":
@@ -1619,6 +1854,16 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko ended the run because it reached the maximum number of running processes.",
   "codingWorkbench.event.failure.native-resource-monitor-unavailable":
     "Keiko could not verify resource monitoring for this run.",
+  "codingWorkbench.event.failure.session-read-unavailable":
+    "The saved session was unavailable. Try the task again.",
+  "codingWorkbench.event.failure.session-read-timeout":
+    "Loading the saved session took too long. Try the task again.",
+  "codingWorkbench.event.failure.session-read-incomplete":
+    "Keiko received an incomplete response while loading the saved session. Try the task again.",
+  "codingWorkbench.event.failure.session-read-invalid":
+    "Keiko received an invalid response while loading the saved session. Try the task again.",
+  "codingWorkbench.event.failure.session-read-oversized":
+    "The response for the saved session was too large to load. Start a new task.",
   "codingWorkbench.event.failure.output-limit-reached":
     "The model used up the output allowance of one step, usually by thinking at length, before it answered or used a tool, so Keiko ended the run. Your changes so far stay in the task workspace. Start the task again or split it into smaller steps. If it happens again, choose another model or ask your administrator to raise the model's output limit.",
   "codingWorkbench.event.failure.output-exhausted-repeated":
@@ -1626,19 +1871,19 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.stopped":
     "This run was stopped. Nothing failed, and your changes so far stay in the task workspace.",
   "codingWorkbench.event.failure.provider-unavailable":
-    "The run ended because the model provider could not be reached or stopped answering, even after Keiko waited and retried. Nothing was rejected. Check that the model gateway and its provider are running, then start the task again; your changes so far stay in the task workspace. An operator can lengthen the wait with the gateway setting codingOutageWindowMs.",
+    "The model could not be reached, even after several tries. Check that the model gateway is running, then start the task again. Your changes are kept. An administrator can lengthen the wait with the gateway setting codingOutageWindowMs.",
   "codingWorkbench.event.failure.model-turn-failed":
-    "The run ended because its last model step failed, for the reason shown on that step above. Address that reason, then start the task again; your changes so far stay in the task workspace.",
+    "The run ended because its last model step failed. Start the task again; your changes so far stay in the task workspace.",
   "codingWorkbench.event.failure.verification-not-evidenced":
-    "The task is not verified: its checks failed, did not run, or preceded the final edit. Your changes remain in the task workspace. Inspect the latest verification result, resolve its cause, and rerun the relevant checks before completing the task.",
+    "The change is not fully checked: a check failed, did not run, or ran before the last change. Look at the latest check, then check again.",
   "codingWorkbench.event.failure.verificationGap.no-check-run":
-    "The changes to the project's code were not checked: no check ran after the last change, so nothing shows they work. Your changes stay in the task workspace. Ask Keiko to run the project's check and repair what it finds, or say in the box below which check to run.",
+    "No check ran after the last change. Let Keiko check it, or say in the message field which check to run.",
   "codingWorkbench.event.failure.verificationGap.check-failed":
-    "A check failed after the last change and the run ended before it was repaired. Your changes stay in the task workspace. Ask Keiko to run it again and repair the cause, or describe the fix in the box below.",
+    "A check failed after the last change. Let Keiko fix the cause, or describe the fix in the message field.",
   "codingWorkbench.event.failure.verificationGap.check-not-started":
-    "The check could not start, so the changes were not checked. The step above names the reason, for example a refused permission or a tool this computer lacks. Your changes stay in the task workspace. Remove that reason, then ask Keiko to run the check again.",
+    "The check could not be carried out. The step above names the reason. Once it is solved, check again.",
   "codingWorkbench.event.failure.verificationGap.budget-exhausted":
-    "The run used up its budget of tool calls or changed bytes before a check could run, so the changes were not checked. Your changes stay in the task workspace. Start a new run to check them with a fresh budget.",
+    "The run used up its budget before the check. Start again to check the change.",
   "codingWorkbench.event.runFailed": "Coding run failed",
   "codingWorkbench.event.turnFailure.provider-failed":
     "The model provider rejected this turn. Check the selected model's gateway configuration and readiness, then retry.",
@@ -1677,6 +1922,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.verification.status.failed": "Failed",
   "codingWorkbench.verification.status.partial": "Partial",
   "codingWorkbench.verification.status.notRun": "Not run",
+  "codingWorkbench.verification.status.incomplete": "Incomplete",
   "codingWorkbench.verification.checks":
     "Checks: {passed} passed, {failed} unsuccessful, {skipped} skipped",
   "codingWorkbench.verification.checksWithBlocked":
@@ -1688,51 +1934,158 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.memoryRecallCount": "Memories returned: {count}.",
   "codingWorkbench.activity.memoryRecallNone": "No memory was returned.",
   "codingWorkbench.activity.editRefusalNotUtf8":
-    "The file was left unchanged because it is not saved as UTF-8 text.",
+    "The file was left unchanged because it is not saved as UTF-8 text. Check its encoding.",
   "codingWorkbench.activity.editRefusal.DIRTY":
-    "The file has unsaved changes in the editor, so the edit was not applied.",
+    "The file has unsaved changes. Save it before continuing.",
   "codingWorkbench.activity.editRefusal.VERSION_MISMATCH":
-    "The file changed since the agent read it, so the edit was not applied.",
+    "The file changed since the last read. Ask the agent to read it again.",
   "codingWorkbench.activity.editRefusal.CONTENT_HASH_MISMATCH":
-    "The file changed since the agent read it, so the edit was not applied.",
+    "The file changed since the last read. Ask the agent to read it again.",
   "codingWorkbench.activity.editRefusal.NO_ACTIVE_SESSION":
-    "No editor session was open for this file.",
+    "No Workbench is connected for this run. Reopen this task and keep it open.",
   "codingWorkbench.activity.editRefusal.NO_ACTIVE_BRIDGE":
-    "The editor was not connected, so the edit was not applied.",
-  "codingWorkbench.activity.editRefusal.INVALID_EDITS": "The requested edit did not fit the file.",
+    "The Workbench disconnected. Reopen this task and keep it open.",
+  "codingWorkbench.activity.editRefusal.INVALID_EDITS":
+    "The change did not fit the file. Request a revised proposal.",
   "codingWorkbench.activity.editRefusal.OUT_OF_SCOPE":
-    "The file is outside the folder this task may change.",
+    "This task cannot change the file. Check the selected folder and permissions.",
   "codingWorkbench.activity.editRefusal.DECOMPOSE_PER_ROOT":
-    "The edit touched more than one folder and has to be split.",
+    "The change spans folders. Request a separate edit for each folder.",
   "codingWorkbench.activity.editRefusal.PRECONDITION_REQUIRED":
-    "The edit named no version of the file to change.",
-  "codingWorkbench.activity.editRefusal.POLICY_DENIED": "Keiko's rules do not allow this edit.",
-  "codingWorkbench.activity.editRefusal.APPROVAL_REQUIRED": "This edit needs your approval first.",
-  "codingWorkbench.activity.editRefusal.TIMED_OUT": "The edit took too long and was stopped.",
+    "The file version was missing. Ask the agent to read the file first.",
+  "codingWorkbench.activity.editRefusal.POLICY_DENIED":
+    "Keiko blocked this edit. Check the task permissions.",
+  "codingWorkbench.activity.editRefusal.APPROVAL_REQUIRED":
+    "This edit needs approval. Request a new proposal for review.",
+  "codingWorkbench.activity.editRefusal.TIMED_OUT":
+    "The editor did not respond in time. Check the files before continuing.",
   "codingWorkbench.activity.editRefusal.QUEUE_FULL":
-    "Too many edits were waiting, so this one was not taken.",
-  "codingWorkbench.activity.editRefusal.CANCELLED": "The edit was cancelled.",
+    "The review queue is full. Finish the pending reviews first.",
+  "codingWorkbench.activity.editRefusal.CANCELLED":
+    "The edit was cancelled. Check the files before continuing.",
   "codingWorkbench.activity.editRefusal.PROVIDER_UNAVAILABLE":
-    "The editor service was not available.",
+    "The editor is unavailable. Reopen this task and check the files.",
   "codingWorkbench.activity.editRefusal.UNSUPPORTED_OPERATION":
-    "The editor cannot make this kind of change.",
-  "codingWorkbench.activity.editRefusal.LIMIT_EXCEEDED": "The edit was larger than allowed.",
-  "codingWorkbench.activity.editRefusal.DUPLICATE_ACTION": "The same edit was already requested.",
+    "The editor cannot make this change. Check the requested operation.",
+  "codingWorkbench.activity.editRefusal.LIMIT_EXCEEDED":
+    "The edit was too large. Request smaller changes.",
+  "codingWorkbench.activity.editRefusal.DUPLICATE_ACTION":
+    "This edit was already requested. Check the earlier result.",
   "codingWorkbench.activity.editRefusal.MUTATION_IN_FLIGHT":
-    "Another edit to this file was still being applied.",
-  "codingWorkbench.activity.editRefusal.RESPONSE_TOO_LARGE": "The editor's answer was too large.",
-  "codingWorkbench.activity.editRefusal.TRANSPORT_FAILURE": "The connection to the editor failed.",
+    "Another edit is pending. Wait for its result.",
+  "codingWorkbench.activity.editRefusal.RESPONSE_TOO_LARGE":
+    "The editor response was too large. Check the files before continuing.",
+  "codingWorkbench.activity.editRefusal.TRANSPORT_FAILURE":
+    "The connection to the editor failed. Check the files before continuing.",
   "codingWorkbench.activity.editRefusal.REDIRECT_BLOCKED":
-    "The edit was redirected, which Keiko does not follow.",
+    "Keiko blocked a redirect from the editor. Check the files before continuing.",
+  "codingWorkbench.activity.editRefusal.EDIT_SESSION_LOOKUP_FAILED":
+    "Keiko could not check the editor session. No edit was submitted. Reopen this task.",
   "codingWorkbench.activity.editRefusal.EDIT_TRANSPORT_ERROR":
-    "The edit could not reach the editor.",
-  "codingWorkbench.activity.editRefusal.EDIT_PREPARE_FAILED": "The edit could not be prepared.",
+    "Keiko could not reach the editor. Check the files before continuing.",
+  "codingWorkbench.activity.editRefusal.EDIT_PREPARE_FAILED":
+    "The edit could not be prepared. Check the proposed changes.",
   "codingWorkbench.activity.editRefusal.WORKSPACE_ACCESS_LOST":
-    "Keiko lost access to the workspace folder.",
+    "Keiko lost access to the folder. Reconnect it to continue.",
+  "codingWorkbench.activity.editRefusal.EDIT_ROLLBACK_INCOMPLETE":
+    "Some files could not be restored. Review the workspace before continuing.",
+  "codingWorkbench.activity.editRefusal.EDIT_IDENTITY_MISMATCH":
+    "The edit did not match this run or session. Reopen this task.",
+  "codingWorkbench.activity.editRefusal.EDIT_LEASE_REFUSED":
+    "Write permission was missing. Check this task's permissions.",
+  "codingWorkbench.activity.editRefusal.EDIT_WORKSPACE_UNAVAILABLE":
+    "The workspace folder is unavailable. Reconnect it to continue.",
+  "codingWorkbench.activity.editRefusal.EDIT_OUTSIDE_WORKSPACE":
+    "The file is outside the workspace. Check the selected folder.",
+  "codingWorkbench.activity.editRefusal.EDIT_REVIEW_REQUIRED":
+    "The change needs approval and was not queued. Request a new proposal for review.",
+  "codingWorkbench.activity.editRefusal.EDIT_WRITE_BUSY":
+    "Another change is still being written. Wait for it to finish.",
+  "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
+    "The final check rejected the edit. Review the current files.",
+  "codingWorkbench.activity.editOpenFile":
+    "Keiko changed no files. The file is open in another program. Close it there before retrying.",
+  "codingWorkbench.activity.retained.inFolder":
+    "Some files could not be restored. Keiko kept your original file as {name} in the folder {folder}. Copy back what is missing before you delete it. Other files named “.keiko-remove…” can be originals too.",
+  "codingWorkbench.activity.retained.inProject":
+    "Some files could not be restored. Keiko kept your original file as {name} in this project. Copy back what is missing before you delete it. Other files named “.keiko-remove…” can be originals too.",
+  "codingWorkbench.activity.leftover.edit": "Keiko changed no files.",
+  "codingWorkbench.activity.leftover.read": "Keiko didn’t read the file.",
+  "codingWorkbench.activity.leftover.inFolder":
+    "An earlier edit left the temporary file {name} in the folder {folder}, and Keiko can’t remove it yet.",
+  "codingWorkbench.activity.leftover.inProject":
+    "An earlier edit left the temporary file {name} in this project, and Keiko can’t remove it yet.",
+  "codingWorkbench.activity.leftover.next":
+    "Close other programs that use its folder, then ask Keiko to try again. If this comes back, save a copy of the temporary file elsewhere, then delete the temporary file.",
+  "codingWorkbench.activity.editOpenFileRestored":
+    "Keiko restored the files. The file is open in another program. Close it there before retrying.",
+  "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":
+    "Keiko changed no files. Check folder access and whether another app has a file open.",
+  "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":
+    "Write permission ended. Keiko restored the files. Check access.",
+  "codingWorkbench.activity.editRefusal.EDIT_CANCELLED_ROLLED_BACK":
+    "Edit cancelled. Keiko restored the files. Check them before continuing.",
+  "codingWorkbench.activity.editRefusal.EDIT_WRITE_ROLLED_BACK":
+    "Writing failed. Keiko restored the previous files. Review them before continuing.",
+  "codingWorkbench.activity.editRefusal.EDIT_COMMIT_FAILED":
+    "Keiko could not save the changes together. Check the files.",
+  "codingWorkbench.activity.editRefusal.EDIT_RESULT_UNAVAILABLE":
+    "Keiko could not confirm whether the edit took effect. Check the files.",
+  "codingWorkbench.activity.editRefusal.EDIT_REVIEW_FAILED":
+    "The review failed without a clear result. Check the files.",
+  "codingWorkbench.activity.editPrepare.workspace-access-lost":
+    "Keiko lost access to the folder. Reconnect it to continue.",
+  "codingWorkbench.activity.editPrepare.cancelled":
+    "Edit preparation was cancelled. Check the task before continuing.",
+  "codingWorkbench.activity.editPrepare.guard-denied":
+    "This run can no longer edit files. Check its permissions.",
+  "codingWorkbench.activity.editPrepare.changeset-invalid":
+    "The proposed changes were invalid. Request a revised proposal.",
+  "codingWorkbench.activity.editPrepare.binding-unavailable":
+    "Keiko could not link the edit to this run and workspace. Reopen this task.",
+  "codingWorkbench.activity.editPrepare.editor-context-unavailable":
+    "Keiko could not link the edit to this run and workspace. Reopen this task.",
+  "codingWorkbench.activity.editPrepare.lease-unavailable":
+    "Keiko could not obtain write permission. Check this task's permissions.",
+  "codingWorkbench.activity.editPrepare.replacement-read-failed":
+    "Keiko could not read the file. Check the file and permissions.",
+  "codingWorkbench.activity.editRead.unsupported-platform":
+    "The file reader does not support this platform. Check the file manually.",
+  "codingWorkbench.activity.editRead.workspace-unavailable":
+    "The folder is unavailable. Reconnect it to continue.",
+  "codingWorkbench.activity.editRead.artifact-unverified":
+    "Keiko could not verify the file reader. Check the installation.",
+  "codingWorkbench.activity.editRead.busy":
+    "The file reader was busy. Wait for the current read to finish.",
+  "codingWorkbench.activity.editRead.cancelled":
+    "The read was cancelled. Check the task before continuing.",
+  "codingWorkbench.activity.editRead.timeout":
+    "The file read timed out. Check that the file is accessible.",
+  "codingWorkbench.activity.editRead.process-failed":
+    "The file reader stopped unexpectedly. Check the installation.",
+  "codingWorkbench.activity.editRead.protocol-invalid":
+    "The file reader returned an invalid response. Check the installation.",
+  "codingWorkbench.activity.editRead.denied":
+    "Read access to the file was denied. Check its permissions.",
+  "codingWorkbench.activity.editRead.not-found":
+    "The file was not found. Check the selected folder and filename.",
+  "codingWorkbench.activity.editRead.not-text": "The file is not UTF-8 text. Check its encoding.",
+  "codingWorkbench.activity.editRead.too-large":
+    "The file exceeds the read limit. Check it manually.",
+  "codingWorkbench.activity.editRead.unstable":
+    "The file changed during the read. Wait until saving finishes.",
+  "codingWorkbench.activity.editRead.exception":
+    "A read error interrupted the edit. Check the file manually.",
+  "codingWorkbench.activity.editRead.postflight-refused":
+    "The check after reading failed. Check the file and permissions.",
+  "codingWorkbench.activity.editRead.preflight-refused":
+    "The check before reading failed. Check the file and permissions.",
+  "codingWorkbench.activity.editRead.response-too-large":
+    "The file reader returned too much data. Check the file manually.",
   "codingWorkbench.activity.editRefusal.EDIT_MUTATION_FAILED":
-    "Writing the change to the file failed.",
+    "The edit failed. Check the files before continuing.",
   "codingWorkbench.activity.editRefusal.ci-observation-required":
-    "The change waits for the CI result first.",
+    "This change needs the latest CI result. Check that result first.",
   "codingWorkbench.activity.affectedFile": "Affected file: {path}",
   "codingWorkbench.activity.failureOrigin.keiko-refused": "Blocked by Keiko",
   "codingWorkbench.activity.failureOrigin.approval-declined": "Declined by you",
@@ -1775,6 +2128,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.commandRow.readFailed":
     "The command and its output could not be loaded.",
   "codingWorkbench.activity.commandRow.retry": "Load again",
+  "codingWorkbench.activity.stepRow.unavailable":
+    "This step\u2019s details are no longer available.",
+  "codingWorkbench.activity.stepRow.readFailed": "This step\u2019s details could not be loaded.",
   "codingWorkbench.activity.commandRow.noOutput": "No output",
   "codingWorkbench.activity.commandRow.error": "Error message",
   "codingWorkbench.activity.commandRow.modelSaw": "Model received {kept} of {total} lines",
@@ -1782,7 +2138,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.prompt": "Prompt",
   "codingWorkbench.activity.input": "Input",
   "codingWorkbench.activity.agentMessage": "Message to the agent",
-  "codingWorkbench.activity.attachments": "Sent with this message",
   "codingWorkbench.activity.subagentReport": "Report",
   "codingWorkbench.activity.output": "Output",
   "codingWorkbench.activity.changeStat": "Lines added: {added}, removed: {removed}",
@@ -1796,19 +2151,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The model saw only the start of this result; the rest was kept out of its context.",
   "codingWorkbench.activity.outputShortened.hintLines":
     "The model saw the first {kept} of {total} lines of this result; the rest was kept out of its context.",
-  "codingWorkbench.activity.verification.passed": "Every requested verification check passed.",
-  "codingWorkbench.activity.verification.failed-check":
-    "A verification check ran and failed. The model received the failing locations.",
-  "codingWorkbench.activity.verification.waiting-for-trust":
-    "Verification has not run: you have not yet trusted this repository's build files. Choose \u201cTrust this repository's build files\u201d at the top of the Coding Workbench, then verify again.",
-  "codingWorkbench.activity.verification.no-runnable-steps":
-    "Verification has not run: the verifier found nothing it can run for this request, for example because the selected package has no test, lint or build script. That is not a failing check.",
-  "codingWorkbench.activity.verification.not-run":
-    "Verification did not run to completion: a step was skipped, denied or cancelled. That is not a failing check.",
-  "codingWorkbench.activity.verification.isolation-unavailable":
-    "Not checked: Keiko runs project checks only in a protected area, and none is available on this computer. Keiko uses the protection built into macOS and Windows, or Docker or Podman. The change is kept. Check it yourself, or start Docker and run the check again.",
-  "codingWorkbench.activity.verification.dependencies-unavailable":
-    "Verification has not run: Keiko could not install the project's dependencies, so no check ran. That is not a failing check. Install the dependencies in the project folder yourself, then verify again.",
+  "codingWorkbench.activity.verification.passed": "The check passed.",
+  "codingWorkbench.activity.verification.failed-check": "The check failed.",
   "codingWorkbench.activity.git.prepared": "Prepared here; no further decision is needed.",
   "codingWorkbench.activity.git.waiting-for-approval":
     "Waiting for a decision before this step is carried out.",
@@ -1958,10 +2302,18 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This window is out of date and did not say which repository it shows, so nothing was started and nothing was changed ({code}). Reload this window, then press Start again.",
   "codingWorkbench.alert.startRefusedBranchChanged":
     "The branch of this repository changed to {branch} outside Keiko after the window last read it, so nothing was started and nothing was changed ({code}). Keiko has read the checkout again and shows {branch} now. Check the branch, and press Start again.",
-  "codingWorkbench.alert.startRefusedActiveRun":
-    "Another run is still active in this task, so Keiko did not start a second one ({code}). Wait until it has finished or stop it, then start again.",
-  "codingWorkbench.alert.startRefusedRecoveryRequired":
-    "A run in this task was interrupted and still needs your decision before anything new can start ({code}). Open that run and choose “Acknowledge recovery”, then start again.",
+  "codingWorkbench.alert.startRefusedActiveRun": "Check the current run and try again ({code}).",
+  "codingWorkbench.hold.runtime-slot-held":
+    "Keiko cannot confirm cleanup of the last run yet. Try again later ({code}).",
+  "codingWorkbench.hold.action-finishing":
+    "The previous task has ended, but one of its actions is still finishing in this folder. The folder becomes free by itself. Try again in a moment, or choose another branch or worktree ({code}).",
+  "codingWorkbench.hold.run-executing":
+    "A Coding run is still active. Wait for it to finish or stop it ({code}).",
+  "codingWorkbench.hold.run-starting": "A Coding run is starting. Wait for its status ({code}).",
+  "codingWorkbench.hold.task-held-elsewhere":
+    "This task is in use elsewhere. Try again later ({code}).",
+  "codingWorkbench.hold.checkout-switching":
+    "Wait for the checkout switch to finish, then try again ({code}).",
   "codingWorkbench.alert.startRefusedIssueContext":
     "Keiko could not read the issue this task is bound to ({code}). Check that you are still signed in to the issue tracker and that the issue still exists, then start again.",
   "codingWorkbench.alert.startRefusedDrift":
@@ -1976,13 +2328,13 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko could not activate your approval ({code}). Press Start again. If it happens again, create an error report and pass it to your support.",
   "codingWorkbench.alert.startRefusedReplayCap":
     "Too many repeated requests were sent for this run ({code}). Wait a moment, then start the task again.",
-  "codingWorkbench.alert.startRefusedEditsBlocked":
-    "Keiko stopped the run because the agent's edits were refused several times in a row ({code}), for example because of a protected path, a rule of the selected mode, or a file it cannot edit. The run details show which. Adjust the task or the mode, then start again.",
+  "codingWorkbench.alert.startRefusedEditsBlocked": `${EDITS_BLOCKED} ({code})`,
   "codingWorkbench.alert.actionFailedSupportId": "Support id: {correlationId}.",
   "codingWorkbench.alert.authenticationRefreshFailed": "Authentication could not be refreshed.",
   "codingWorkbench.alert.authenticationSetupRefreshFailed":
     "Authentication setup could not be refreshed.",
   "codingWorkbench.alert.modelSourceRefreshFailed": "Model source could not be refreshed.",
+  "codingWorkbench.alert.refreshModels": "Refresh models",
   "codingWorkbench.alert.runtimeRefreshFailed": "Runtime could not be refreshed.",
   "codingWorkbench.alert.runtimeUnqualified":
     "Starting a coding run stays unavailable until this installation's coding runtime is confirmed active. Check startup diagnostics in the Activity Log before changing this installation.",
@@ -2056,58 +2408,73 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.trust.runWaitingNotice":
     "This run is waiting for you. To check its work, Keiko needs to run this repository's build files (for example pom.xml or package.json). Allow this when you trust this repository; only you can decide. The run continues by itself as soon as you do.",
   "codingWorkbench.trust.driftNotice":
-    "You already trusted this repository, but this task has changed its build files (for example pom.xml or package.json). Allow this once you have looked at the change; only you can decide.",
+    "You already trusted this repository, but this task has changed the package.json in its top folder. Allow this once you have looked at the change; only you can decide.",
   "codingWorkbench.trust.allow": "Trust this repository's build files",
   "codingWorkbench.trust.allowing": "Allowing…",
-  "codingWorkbench.revert.region": "Last turn",
+  "codingWorkbench.revert.region": "Last request",
   "codingWorkbench.revert.summary":
-    "The last turn changed {count} files (+{additions} / -{deletions}).",
+    "Your last request changed {count} files (+{additions} / -{deletions}).",
   "codingWorkbench.revert.summary.one":
-    "The last turn changed 1 file (+{additions} / -{deletions}).",
+    "Your last request changed 1 file (+{additions} / -{deletions}).",
   "codingWorkbench.revert.summary.index":
-    "The last turn changed what is staged for {count} files; no file content changed.",
+    "Your last request changed what is staged for {count} files; no file content changed.",
   "codingWorkbench.revert.summary.index.one":
-    "The last turn changed what is staged for 1 file; no file content changed.",
+    "Your last request changed what is staged for 1 file; no file content changed.",
   "codingWorkbench.revert.summary.index.incomplete":
-    "The last turn changed what is staged, but Keiko could not record every path. An undo restores no staged path and reports the index as unavailable; check the Git window afterwards.",
+    "Your last request changed what is staged, but Keiko could not record every path. An undo leaves everything staged as it is; check the Git window afterwards.",
+  "codingWorkbench.revert.staged": "{count} files are back to the state before your last request.",
+  "codingWorkbench.revert.staged.one": "1 file is back to the state before your last request.",
   "codingWorkbench.revert.staged.index":
-    "The last turn is undone: what it staged is back to the earlier state and no file content changed. Stop the run to keep the undo. No new task starts in this run while the undo is in place.",
+    "What your last request staged is back to the earlier state; no file content changed.",
   "codingWorkbench.revert.staged.index.partial":
-    "The last turn is undone for {count} files: what it staged for them is back to the earlier state. Restore the changes, or stop the run to keep the undo. No new task starts in this run while the undo is in place.",
+    "What your last request staged is back to the earlier state for {count} files.",
   "codingWorkbench.revert.staged.index.partial.one":
-    "The last turn is undone for 1 file: what it staged for it is back to the earlier state. Restore the changes, or stop the run to keep the undo. No new task starts in this run while the undo is in place.",
+    "What your last request staged is back to the earlier state for 1 file.",
   "codingWorkbench.revert.staged.index.none":
-    "The last turn is undone, but no staged change was taken back and no file content changed. Stop the run to keep the undo. No new task starts in this run while the undo is in place.",
-  "codingWorkbench.revert.undo": "Undo last turn",
+    "Your last request is undone, but no staged change was taken back and no file content changed.",
+  "codingWorkbench.revert.staged.live":
+    "Restore the changes, or stop the run to keep the undo. Until then no new task starts in this run.",
+  "codingWorkbench.revert.staged.settled":
+    "You can restore the changes until your next request, for at most 30 minutes after the run.",
+  "codingWorkbench.revert.undo": "Undo last request",
+  "codingWorkbench.revert.undo.short": "Undo",
   "codingWorkbench.revert.undo.confirm":
-    "Undo the last turn? This stops the turn if it is still running and puts the files it changed back to their earlier content. While the run stays open you can restore the changes.",
-  "codingWorkbench.revert.undo.confirmAction": "Confirm undo",
-  "codingWorkbench.revert.staged":
-    "The last turn is undone: {count} files are back to their earlier content. Restore the changes, or stop the run to keep the undo. No new task starts in this run while the undo is in place.",
-  "codingWorkbench.revert.staged.one":
-    "The last turn is undone: 1 file is back to its earlier content. Restore the changes, or stop the run to keep the undo. No new task starts in this run while the undo is in place.",
+    "{count} files return to the state before your last request.",
+  "codingWorkbench.revert.undo.confirm.one":
+    "1 file returns to the state before your last request.",
+  "codingWorkbench.revert.undo.confirm.index":
+    "What your last request staged returns to the earlier state.",
+  "codingWorkbench.revert.undo.confirm.live":
+    "If Keiko is still working, it stops first. You can restore the changes while the run stays open.",
+  "codingWorkbench.revert.undo.confirm.settled":
+    "You can restore the changes until your next request, for at most 30 minutes after the run.",
+  "codingWorkbench.revert.undo.confirmAction": "Undo now",
   "codingWorkbench.revert.restore": "Restore changes",
   "codingWorkbench.revert.restore.confirm":
-    "Restore the undone changes? The files go back to the content the turn left. If you edited one of these files since the undo, nothing is overwritten and the restore is refused.",
-  "codingWorkbench.revert.restore.confirmAction": "Confirm restore",
+    "The files get back the content Keiko wrote. If you edited one of them since the undo, nothing is overwritten and everything stays as it is.",
+  "codingWorkbench.revert.restore.confirmAction": "Restore now",
   "codingWorkbench.revert.cancel": "Cancel",
   "codingWorkbench.revert.busy": "Applying…",
   "codingWorkbench.revert.unsettled.sendRefused": "Sending is blocked until this undo is settled.",
   "codingWorkbench.revert.unsettled":
-    "Undo is unsettled: the files show neither the state before nor after the turn, so Keiko holds new messages back. Restore one of the two states and send again, and Keiko settles it on its own, or end the run to continue elsewhere.",
-  "codingWorkbench.revert.index.restored":
-    "Changes this turn staged are unstaged again, as they were before the turn.",
+    "The undo is not finished: the files show neither the state before nor after your last request, so Keiko holds new messages back. Restore one of the two states and send again, or stop the run to continue.",
+  "codingWorkbench.revert.index.restored": "What it staged is unstaged again, as before.",
   "codingWorkbench.revert.index.partial":
-    "Some staged changes were left in place: they may be yours or this turn's, and Keiko could not tell which. Check the Git window before you commit.",
+    "Some staged changes were left in place: they may be yours or Keiko's, and Keiko could not tell which. Check the Git window before you commit.",
   "codingWorkbench.revert.index.changed-after-turn":
-    "The staged changes were left as they are because the Git index changed after the turn. Check the Git window before you commit: files may still be staged.",
+    "The staged changes were left as they are because the staging changed after the request. Check the Git window before you commit: files may still be staged.",
   "codingWorkbench.revert.index.head-moved":
-    "The staged changes were left as they are because the turn committed. Check the Git window before you push.",
+    "The staged changes were left as they are because the request made a commit. Check the Git window before you push.",
   "codingWorkbench.revert.index.index-flags-changed":
-    "Index settings (for example skip-worktree) on a file changed after the turn; Keiko did not touch that file's index entry. Check the Git window before you commit.",
+    "Git settings of a file (for example skip-worktree) changed after the request, so Keiko left its staging as it is. Check the Git window before you commit.",
   "codingWorkbench.revert.index.unavailable":
-    "The Git index could not be read or changed, so files may still be staged. Check the Git window before you commit.",
+    "Keiko could not read or change what is staged, so files may still be staged. Check the Git window before you commit.",
   "codingWorkbench.inbox.region": "Messages waiting for this task",
+  "codingWorkbench.inbox.title": "Inbox",
+  "codingWorkbench.inbox.empty": "No messages are waiting for this task.",
+  "codingWorkbench.inbox.loading": "Reading waiting messages…",
+  "codingWorkbench.inbox.inactive": "Waiting messages are available during a running turn.",
+  "codingWorkbench.inbox.close": "Close inbox",
   "codingWorkbench.inbox.summary": "{count} messages are waiting for the running task.",
   "codingWorkbench.inbox.summary.one": "1 message is waiting for the running task.",
   "codingWorkbench.inbox.delivery.steer": "Send now",

@@ -52,7 +52,7 @@ import type {
 } from "@oscharko-dev/keiko-server";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import {
-  resolvePreferredInstallLayout,
+  resolveLaunchInstallLayout,
   writeInstallLayoutOverrideEvidence,
   writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
@@ -64,6 +64,7 @@ import { launcherSecretFilePath } from "./launcher-secret-file.js";
 // Only type imports may reference the package at module scope here.
 import { loadSecurity, loadServer as loadServerModule } from "./lazy-modules.js";
 import { currentNodeSupport } from "./node-support.js";
+import { holdLaunchWitness, launchWitnessAddress } from "./ui-launch-witness.js";
 import { beginUiStartupProgress, type UiStartupProgress } from "./ui-startup-progress.js";
 import {
   processExitingActivityLogEvent,
@@ -78,6 +79,7 @@ import {
   isKeikoUiLaunchId,
   KEIKO_UI_LAUNCH_ID_ENV,
   peekShutdownRequest,
+  writeOpenPrograms,
   writeShutdownRequest,
 } from "./state-paths.js";
 
@@ -215,6 +217,14 @@ const PROCESS_STARTED_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
       values: ["reported", "record-unavailable", "write-failed"],
+    },
+    // Windows: this launch could not hold its named pipe (ui-launch-witness.ts), so a stop needs the
+    // process query to identify it. Absent when it holds it, and on every other platform.
+    launchWitness: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["unavailable"],
     },
     processScope: {
       type: "string",
@@ -518,14 +528,14 @@ function launchIdOption(launchId: string | undefined): Pick<UiCliArgs, "launchId
   return launchId === undefined ? {} : { launchId };
 }
 
-function defaultStaticRoot(cwd: string): string {
-  const preferredLayout = resolvePreferredInstallLayout(cwd);
+function defaultStaticRoot(cwd: string, env: EnvSource): string {
+  const preferredLayout = resolveLaunchInstallLayout(cwd, env);
   if (preferredLayout !== undefined) return preferredLayout.staticRoot;
   // The root bin shim (`dist/cli/index.js`) surfaces `KEIKO_UI_STATIC_ROOT` so the
   // cli package does not have to know its own installation layout. The
   // import.meta.url fallback preserves the standalone behaviour for callers that
   // construct UiCliDeps without going through the bin shim (e.g. in tests).
-  const fromEnv = process.env.KEIKO_UI_STATIC_ROOT;
+  const fromEnv = env.KEIKO_UI_STATIC_ROOT;
   if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "ui", "static");
 }
@@ -1073,11 +1083,11 @@ function alreadyFlagged(env: EnvSource, execArgv: readonly string[]): boolean {
 // Re-spawns the current process with --experimental-sqlite prepended, inheriting stdio. Returns
 // the exit code the child terminated with so the parent can propagate it.
 async function reExecWithSqliteFlag(
-  _env: EnvSource,
+  env: EnvSource,
   spawnFn: SpawnFn,
   cwd: string,
 ): Promise<number> {
-  const entry = resolvePreferredInstallLayout(cwd)?.binPath ?? process.argv[1];
+  const entry = resolveLaunchInstallLayout(cwd, env)?.binPath ?? process.argv[1];
   if (entry === undefined) return 1;
   const childArgs: string[] = [SQLITE_FLAG, ...process.execArgv, entry, ...process.argv.slice(2)];
   const child = spawnFn(process.execPath, childArgs, {
@@ -1364,6 +1374,17 @@ interface ProcessStartedContext {
   readonly installModeProbe: (() => Promise<UpdateInstallModeKind | undefined>) | undefined;
 }
 
+/** The signs a second command reads from this launch, named only when one could not be given. */
+function launchSignFields(): {
+  readonly startupSign?: NonNullable<typeof startupSignState>;
+  readonly launchWitness?: NonNullable<typeof launchWitnessState>;
+} {
+  return {
+    ...(startupSignState === undefined ? {} : { startupSign: startupSignState }),
+    ...(launchWitnessState === undefined ? {} : { launchWitness: launchWitnessState }),
+  };
+}
+
 // Writes `process.started` (when an activity log is in scope) and, on the real CLI path only,
 // schedules the heartbeat. Returns the heartbeat's stop callback so the caller can thread it into
 // `waitForShutdown`; returns `undefined` when there is nothing to stop (no activity log, or the
@@ -1404,7 +1425,7 @@ async function reportProcessStarted(
         ...(installMode === undefined ? {} : { installMode }),
         ...(installModeErrorKind === undefined ? {} : { installModeErrorKind }),
         ...(gatewayProviderCount === undefined ? {} : { gatewayProviderCount }),
-        ...(startupSignState === undefined ? {} : { startupSign: startupSignState }),
+        ...launchSignFields(),
       },
     ),
   );
@@ -1859,6 +1880,7 @@ async function startUiServer(options: StartUiServerOptions): Promise<void> {
   const exit = armExitEvidence(server, io, launch, stateDir);
   await reconcileAfterListen({ ...recoveryContext, current: recoveryCurrent, server });
   if (recoveryCurrent !== undefined) readiness.open = true;
+  recoveryContext.handlerDeps.updateSession?.settleAfterRestart?.(parsed.port);
   await importLegacyAuditAfterRecovery(options, isRealLaunch, activityLog);
   // Printed before the (possibly filesystem-probing, on the real launch path) `process.started`
   // write below, so the operator's terminal reports "listening" the instant it is true rather
@@ -2031,8 +2053,34 @@ async function launchWithRuntimeLoopback(
     });
     return 0;
   } finally {
-    if (deps.createServer === undefined) await handlerDeps.dispose?.();
+    if (deps.createServer === undefined)
+      reportOpenPrograms(stateDir, await handlerDeps.dispose?.());
   }
+}
+
+// The log is sealed by now, and the run's own coding-runtime.reap.stage line already says that its
+// end stayed unproven. This note is for the person who ran `keiko stop`; without it only its
+// sentence is missing.
+function reportOpenPrograms(
+  stateDir: string,
+  report: Awaited<ReturnType<NonNullable<UiHandlerDeps["dispose"]>>>,
+): void {
+  if (report === undefined) return;
+  const errorKind = runShutdownHook(() => {
+    writeOpenPrograms(stateDir, report.processIds);
+  });
+  if (errorKind !== undefined) warnShutdownHookFailed(errorKind);
+}
+
+// Every Keiko service has ended and the Activity Log is sealed when the command returns. What can
+// still hold this process open is not Keiko's: a program that a coding run left behind keeps the
+// pipes it inherited, and a Windows program we asked may not have answered yet. The old server then
+// stayed after `keiko stop`, and the next start refused to run beside it (#4966).
+const LINGER_MS = 1_000;
+
+/** Ends this process if something else keeps it alive; an ordinary end is never delayed. */
+export function endLingeringUiProcess(end: () => void = (): never => process.exit()): void {
+  setTimeout(end, LINGER_MS).unref();
 }
 
 async function resolveUiLauncherSecretEnv(
@@ -2071,11 +2119,12 @@ export async function runUiCli(
   // never in `process.env`, so no process this one starts inherits it.
   // The file channel reads only this launch's own artifact; a foreground `keiko ui` with no
   // launcher at all is its own launcher and draws its secret in memory (#4673).
+  // Before the server module is loaded, so that loading it already counts as progress.
+  await beginStartupProgress(cwd, localEnv, parsed, deps);
   const effectiveEnv = await resolveUiLauncherSecretEnv(cwd, localEnv, parsed.launchId);
   prepareUiInstallLayoutEvidence(cwd, effectiveEnv, deps);
-  await beginStartupProgress(cwd, effectiveEnv, parsed, deps);
   advanceStartupProgress();
-  const staticRoot = deps.staticRoot ?? defaultStaticRoot(cwd);
+  const staticRoot = deps.staticRoot ?? defaultStaticRoot(cwd, effectiveEnv);
   if (!ensureStaticRoot(staticRoot, io)) {
     endStartupProgress();
     return 1;
@@ -2111,6 +2160,7 @@ export async function runUiCli(
 // phase below, and the bound of a Windows program that blocks it. Only a launched UI reports: the
 // launcher supplied the launch id it waits on. Other platforms record nothing.
 let startupProgress: UiStartupProgress | undefined;
+let launchWitnessState: "unavailable" | undefined;
 let startupSignState: "reported" | "record-unavailable" | "write-failed" | undefined;
 
 async function beginStartupProgress(
@@ -2123,6 +2173,9 @@ async function beginStartupProgress(
   if (process.platform !== "win32") return;
   if (deps.createServer !== undefined || launchId === undefined) return;
   startupSignState = "reported";
+  holdLaunchWitness(launchWitnessAddress(currentProcessId(), launchId), () => {
+    launchWitnessState = "unavailable";
+  });
   const progress = beginUiStartupProgress(resolveRuntimeStateDir(cwd, env), launchId, {
     recordFailure: (failure) => {
       if (failure !== "unreadable") startupSignState = failure;

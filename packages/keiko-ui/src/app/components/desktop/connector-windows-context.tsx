@@ -7,6 +7,7 @@ import type { WorkspaceApi } from "./hooks/useWorkspace.types";
 export interface ConnectorWindows {
   readonly manageServers: () => void;
   readonly managePods: (showOverview?: boolean) => void;
+  readonly manageModels?: () => void;
 }
 
 const ConnectorWindowsContext = createContext<ConnectorWindows | undefined>(undefined);
@@ -36,6 +37,9 @@ export function useWorkspaceConnectorWindows(
       add === undefined
         ? undefined
         : {
+            manageModels: (): void => {
+              add("settings", { initialTab: "models" });
+            },
             manageServers: (): void => {
               add("settings", { initialTab: "mcp" });
             },

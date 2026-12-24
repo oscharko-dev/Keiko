@@ -1,6 +1,7 @@
 import type { CodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts";
 import type { CodingRuntimeHost } from "./codingRuntimeControlPlane.js";
 import type { CodingRuntimeManager } from "./codingRuntimeManager.js";
+import { isIncompleteRollback } from "./codingRuntimeRefusalEscalation.js";
 import type { CodingRuntimeEditOutcomeObserver } from "./codingToolFacadePorts.js";
 import type { CodingSafeActivityRunScope } from "./codingSafeActivityRunDirectory.js";
 
@@ -9,6 +10,7 @@ interface RunOwner {
   receive?: ((event: CodingWorkbenchRuntimeEvent) => void) | undefined;
   verified?: ((runId: string) => void) | undefined;
   edits?: CodingRuntimeEditOutcomeObserver | undefined;
+  recordRollbackIncomplete?: CodingRuntimeEditOutcomeObserver["recordRollbackIncomplete"];
   readonly feedScope: CodingSafeActivityRunScope | undefined;
 }
 
@@ -73,12 +75,21 @@ export function createLocalCodingRunHost(host: CodingRuntimeHost): LocalCodingRu
     forView: () => createLocalCodingRunView(host, manager, owners, forget),
     retireController: (runId): boolean => {
       if (manager.health(runId).status !== "stopped") return false;
-      const owner = owners.get(runId);
-      if (owner !== undefined) owners.set(runId, { feedScope: owner.feedScope });
+      retireOwner(owners, runId);
       return true;
     },
     forget,
   };
+}
+
+function retireOwner(owners: Map<string, RunOwner>, runId: string): void {
+  const owner = owners.get(runId);
+  if (owner !== undefined)
+    owners.set(runId, {
+      feedScope: owner.feedScope,
+      recordRollbackIncomplete:
+        owner.edits?.recordRollbackIncomplete ?? owner.recordRollbackIncomplete,
+    });
 }
 
 function createLocalCodingRunView(
@@ -164,7 +175,7 @@ function attachRunOwner(
       try {
         feeds?.bind(request.runId);
         const material = launch.resolve(request);
-        if (owner.runId !== undefined) owners.delete(owner.runId);
+        if (owner.runId !== undefined) retireOwner(owners, owner.runId);
         owner.runId = request.runId;
         if (view.publishOnLaunch) presentRun(view, request.runId);
         return material;
@@ -181,9 +192,15 @@ function routeEditOutcomes(
   owners: ReadonlyMap<string, RunOwner>,
 ): CodingRuntimeEditOutcomeObserver {
   const observe: CodingRuntimeEditOutcomeObserver = (runId, outcome) => {
-    owners.get(runId)?.edits?.(runId, outcome);
+    const owner = owners.get(runId);
+    if (owner?.edits) owner.edits(runId, outcome);
+    else if (isIncompleteRollback(outcome)) owner?.recordRollbackIncomplete?.(runId);
   };
   return Object.assign(observe, {
+    recordRollbackIncomplete: (runId: string): void => {
+      const owner = owners.get(runId);
+      (owner?.edits?.recordRollbackIncomplete ?? owner?.recordRollbackIncomplete)?.(runId);
+    },
     verificationRevision: (runId: string) =>
       owners.get(runId)?.edits?.verificationRevision?.(runId),
     verificationBlocked: (

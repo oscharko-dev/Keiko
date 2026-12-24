@@ -41,6 +41,8 @@ export type {
   ScriptBindingOutcome,
 } from "./boundScript.js";
 
+export { verificationVerdictText } from "@oscharko-dev/keiko-contracts/runtime/verification";
+
 export { classifyOutcome } from "./classify.js";
 export type { AbortReason, OutcomeInput } from "./classify.js";
 
@@ -55,6 +57,8 @@ export {
 export type { PlanOptions } from "./plan.js";
 export { isMavenProject, mavenTestArguments, planMavenSteps } from "./maven.js";
 export type { MavenStepHost } from "./maven.js";
+export { isPythonProject, planPythonSteps } from "./python.js";
+export type { PythonPackageSource } from "./python-fetch.js";
 
 export { detectPackageManager, resolveVerificationPackage } from "./package-dir.js";
 export type {
@@ -88,3 +92,9 @@ export type {
   VerificationResultSummary,
   VerificationSummary,
 } from "./summary.js";
+export { npmTrustedCertificates, npmTrustEnvironment } from "./npmTrust.js";
+export {
+  UNUSABLE_SCOPE_REGISTRY,
+  type DependencyRegistry,
+  type ScopedDependencyRegistry,
+} from "./registryEgress.js";

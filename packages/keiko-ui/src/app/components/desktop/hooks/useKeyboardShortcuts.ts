@@ -14,6 +14,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
+import { keyEventTarget, takesTextInput } from "../interactionGuards";
 import type {
   WorkspaceKeyChord,
   WorkspaceKeyChordModifier,
@@ -86,19 +87,12 @@ function eventMatchesChord(
   return true;
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-}
-
 /**
  * Opt-in marker for a text field that must NOT swallow the shell chords. Put it on (or on an
  * ancestor of) the field; `useKeyboardShortcuts` then applies the forwarding rule below instead of
  * suppressing every chord.
  *
- * The chat composer is the case this exists for: `isEditableTarget` above suppresses the whole
+ * The chat composer is the case this exists for: `takesTextInput` suppresses the whole
  * shell chord set inside any text field, which left Cmd/Ctrl+P, Cmd/Ctrl+Shift+P and
  * Cmd/Ctrl+Shift+F dead in the product's primary input. The editor already had an explicit bypass
  * for exactly this shape (`EditorShellActionsContext`, a capturing listener on the editor
@@ -128,12 +122,15 @@ function forwardableFromOptedInField(event: KeyboardEvent): boolean {
 
 function optsIntoShellChords(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  return target.closest(`[${SHELL_CHORD_BYPASS_ATTRIBUTE}]`) !== null;
+  // The code editor forwards the same chords as an opted-in field: Cmd/Ctrl without Alt.
+  // The editor is marked by its host: the engine's own class name may not reach the first load.
+  return target.closest(`[${SHELL_CHORD_BYPASS_ATTRIBUTE}], [data-code-editor]`) !== null;
 }
 
 function suppressedByEditableTarget(event: KeyboardEvent): boolean {
-  if (!isEditableTarget(event.target)) return false;
-  if (!optsIntoShellChords(event.target)) return true;
+  const target = keyEventTarget(event);
+  if (!(target instanceof Element) || !takesTextInput(target)) return false;
+  if (!optsIntoShellChords(target)) return true;
   return !forwardableFromOptedInField(event);
 }
 

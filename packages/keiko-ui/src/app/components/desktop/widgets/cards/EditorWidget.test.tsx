@@ -3442,8 +3442,8 @@ describe("EditorWidget — status bar and command surface (Issue #1205)", () => 
     expect(active).toHaveAttribute("aria-selected", "true");
     expect(inactive).toHaveAttribute("aria-selected", "false");
     expect(inactive.closest(".ed-tab")).toHaveAttribute("data-dirty", "true");
-    expect(active.querySelector(".fi-img")).toHaveAttribute("src", "/assets/icons/typescript.svg");
-    expect(inactive.querySelector(".fi-img")).toHaveAttribute("src", "/assets/icons/json.svg");
+    expect(active.querySelector(".fi-img")).toHaveAttribute("data-file-type", "typescript");
+    expect(inactive.querySelector(".fi-img")).toHaveAttribute("data-file-type", "json");
     expect(inactive.querySelector(".ed-dirty")).not.toHaveAttribute("title");
 
     await userEvent.click(inactive);
@@ -3702,10 +3702,7 @@ describe("EditorWidget — status bar and command surface (Issue #1205)", () => 
       expect(hiddenTab).not.toHaveAttribute("data-tip");
       expect(hiddenTab).not.toHaveAttribute("title");
       expect(hiddenTab).toHaveAttribute("draggable", "true");
-      expect(hiddenTab.querySelector(".fi-img")).toHaveAttribute(
-        "src",
-        "/assets/icons/markdown.svg",
-      );
+      expect(hiddenTab.querySelector(".fi-img")).toHaveAttribute("data-file-type", "markdown");
       fireEvent.dragStart(hiddenTab, { dataTransfer: { effectAllowed: "", setData: vi.fn() } });
       expect(draggedPaths).toContain("README.md");
       await waitFor(() => {

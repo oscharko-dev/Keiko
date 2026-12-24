@@ -26,7 +26,10 @@ import {
   type WorkspaceFs,
   boundWorkspaceFs,
 } from "@oscharko-dev/keiko-workspace";
-import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import {
+  nodeWorkspaceFs,
+  WorkspaceDescriptorReadError,
+} from "@oscharko-dev/keiko-workspace/internal/fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rewriteGitPointerInPlace } from "../test-support/git-pointer-fixture.js";
 import {
@@ -603,6 +606,28 @@ describe("resolveManagedWorkspaceRootAccess", () => {
       },
     });
     expect(JSON.stringify(denialEvents(activityLog)[0])).not.toContain("managed-root-identity");
+  });
+
+  // #4931: files that come and go beside the pointer end every attempt to read it. Such an error has
+  // no errno, so it was logged as "internal" with nothing that names it.
+  it("names an unstable pointer read as a failed read with its cause", () => {
+    vi.mocked(inspectManagedGitdirIdentityOutcome).mockReturnValueOnce({
+      kind: "failed",
+      cause: new WorkspaceDescriptorReadError("directory-membership-changed"),
+    });
+    const activityLog = createBufferedServerLogSink();
+
+    expect(resolveAccessLogged(activityLog, "wra-churn-0001")).toBeUndefined();
+    expect(denialEvents(activityLog)).toHaveLength(1);
+    expect(denialEvents(activityLog)[0]).toMatchObject({
+      correlationId: "wra-churn-0001",
+      errorKind: "read-failed",
+      extra: {
+        decision: "denied",
+        reason: "managed-root-resolution-failed",
+        causeChain: ["WorkspaceDescriptorReadError"],
+      },
+    });
   });
 
   // An empty requested root must never reach the managed classifier as a valid path — proven by the

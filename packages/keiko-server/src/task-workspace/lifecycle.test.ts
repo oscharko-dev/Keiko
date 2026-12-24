@@ -497,6 +497,22 @@ describe("the workspace write guard inside the lifecycle", () => {
     expect(store.getById(b.workspaceId)).toEqual(b);
   });
 
+  // A settled run's Undo window does not hold a selection (#3904): it asks as a binding.
+  it("admits a selection as a binding, never as a write of the workspace", async () => {
+    const a = store.upsert(instance("a"));
+    const admit = vi.fn();
+    await service.setActive({
+      workspaceId: a.workspaceId,
+      requestedBy: "op",
+      acquireLock: false,
+      admit,
+    });
+    expect(admit).toHaveBeenCalledWith({ kind: "workspace-binding", workspaceId: a.workspaceId });
+    expect(admit).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "workspace-transition" }),
+    );
+  });
+
   it("refuses a pause of a workspace a run uses and keeps it active and selected", async () => {
     const inst = store.upsert(instance("a"));
     await service.setActive({

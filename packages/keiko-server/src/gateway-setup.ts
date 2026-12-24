@@ -3235,8 +3235,7 @@ const PROBE_FAILURE_UNCLASSIFIED = 0;
 function probeCodeSeverity(code: string | undefined): number {
   if (code === ERROR_CODES.AUTHENTICATION) return 4;
   if (code === ERROR_CODES.RATE_LIMIT) return 3;
-  // A candidate's own smoke deadline surfaces as CANCELLED when it fires while the gateway sleeps
-  // before a retry: the same "never answered" fact as a TIMEOUT, ranked the same (PR #3602 review).
+  // A cancelled candidate never answered either, so it ranks like a TIMEOUT (PR #3602 review).
   if (
     code !== undefined &&
     (SETUP_NETWORK_ERROR_CODES.has(code) || code === ERROR_CODES.CANCELLED)
@@ -3386,12 +3385,9 @@ interface ChatSmokeAdmission {
 }
 
 // A per-candidate smoke failure that must be KEPT unverified rather than dropped (PR #3602
-// review): a rate limit, any existing `SETUP_NETWORK_ERROR_CODES` network-failure code (this
-// candidate's own `AbortSignal.timeout` deadline below can legitimately surface as either
-// `TimeoutError` or `CancelledError` — `Gateway.chat()`'s retry loop notices an already-fired
-// caller signal at the top of its backoff sleep and reports cancellation even though the deadline,
-// not a real cancel, is what fired it — both codes are already covered by that set), or a transient
-// HTTP status an intermediating proxy (e.g. the field customer's LiteLLM) answers with under load.
+// review): a rate limit, a cancellation, any existing `SETUP_NETWORK_ERROR_CODES` network-failure
+// code (this candidate's own `AbortSignal.timeout` deadline below surfaces as a timeout wherever it
+// fires, in the request or in the gateway's retry backoff), or a transient HTTP status an intermediating proxy (e.g. the field customer's LiteLLM) answers with under load.
 // Reuses `transientGatewayStatus` — the SAME "gateway is overloaded, not broken" policy the
 // tool-calling probe already classifies by — instead of a second private status list. Anything else
 // is real evidence the candidate does not work and stays dropped.
@@ -8482,8 +8478,7 @@ const TEMPORARY_SETUP_ERROR_CODES: ReadonlySet<string> = new Set([
   "UND_ERR_HEADERS_TIMEOUT",
   "UND_ERR_SOCKET",
   ERROR_CODES.TIMEOUT,
-  // The per-candidate smoke deadline firing during the gateway's retry backoff (PR #3602 review):
-  // a whole round that ends this way is deferred exactly like one that timed out.
+  // A whole round that was cancelled is deferred exactly like one that timed out (PR #3602 review).
   ERROR_CODES.CANCELLED,
 ]);
 

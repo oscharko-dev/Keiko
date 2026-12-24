@@ -72,10 +72,26 @@ export const EDIT_REFUSAL_REASON_CODES = [
   "TIMED_OUT",
   "CANCELLED",
   "EDIT_MUTATION_FAILED",
+  "EDIT_IDENTITY_MISMATCH",
+  "EDIT_LEASE_REFUSED",
+  "EDIT_WORKSPACE_UNAVAILABLE",
+  "EDIT_OUTSIDE_WORKSPACE",
+  "EDIT_REVIEW_REQUIRED",
+  "EDIT_WRITE_BUSY",
+  "EDIT_VALIDATION_FAILED",
+  "EDIT_WRITE_NOT_APPLIED",
+  "EDIT_LEASE_ROLLED_BACK",
+  "EDIT_CANCELLED_ROLLED_BACK",
+  "EDIT_WRITE_ROLLED_BACK",
+  "EDIT_COMMIT_FAILED",
+  "EDIT_RESULT_UNAVAILABLE",
+  "EDIT_REVIEW_FAILED",
+  "EDIT_ROLLBACK_INCOMPLETE",
   "RESPONSE_TOO_LARGE",
   "TRANSPORT_FAILURE",
   "REDIRECT_BLOCKED",
   "EDIT_TRANSPORT_ERROR",
+  "EDIT_SESSION_LOOKUP_FAILED",
   "INVALID_EDITS",
   "CONTENT_HASH_MISMATCH",
   "VERSION_MISMATCH",
@@ -117,6 +133,25 @@ const REPAIRABLE = (errorKind: ActivityLogErrorKind): EditRefusalKind => ({
   errorKind,
 });
 
+// Only the editor's final refusal can name whether a write happened or was restored.
+const WRITE_REFUSAL_KINDS = {
+  EDIT_IDENTITY_MISMATCH: UNREPAIRABLE("authority-denied"),
+  EDIT_LEASE_REFUSED: UNREPAIRABLE("authority-denied"),
+  EDIT_WORKSPACE_UNAVAILABLE: UNREPAIRABLE("unavailable"),
+  EDIT_OUTSIDE_WORKSPACE: UNREPAIRABLE("authority-denied"),
+  EDIT_REVIEW_REQUIRED: UNREPAIRABLE("authority-denied"),
+  EDIT_WRITE_BUSY: UNREPAIRABLE("conflict"),
+  EDIT_VALIDATION_FAILED: UNREPAIRABLE("validation-failed"),
+  EDIT_WRITE_NOT_APPLIED: UNREPAIRABLE("internal"),
+  EDIT_LEASE_ROLLED_BACK: UNREPAIRABLE("authority-denied"),
+  EDIT_CANCELLED_ROLLED_BACK: UNREPAIRABLE("cancelled"),
+  EDIT_WRITE_ROLLED_BACK: UNREPAIRABLE("internal"),
+  EDIT_COMMIT_FAILED: UNREPAIRABLE("internal"),
+  EDIT_RESULT_UNAVAILABLE: UNREPAIRABLE("unavailable"),
+  EDIT_REVIEW_FAILED: UNREPAIRABLE("internal"),
+  EDIT_ROLLBACK_INCOMPLETE: UNREPAIRABLE("internal"),
+} satisfies Partial<Record<EditRefusalReasonCode, EditRefusalKind>>;
+
 // `EDIT_PREPARE_FAILED` names several causes: the entry here is the class of a refusal that carried
 // no (known) cause, which keeps the higher bound as it always did; `classifyEditRefusal` reads the
 // cause when there is one. A refusal that carried no closed code at all takes the higher bound too.
@@ -133,11 +168,13 @@ const EDIT_REFUSAL_KINDS: Readonly<Record<EditRefusalReasonCode, EditRefusalKind
   TIMED_OUT: UNREPAIRABLE("timeout"),
   CANCELLED: UNREPAIRABLE("cancelled"),
   EDIT_MUTATION_FAILED: UNREPAIRABLE("internal"),
+  ...WRITE_REFUSAL_KINDS,
   FILE_NOT_UTF8: UNREPAIRABLE("validation-failed"),
   RESPONSE_TOO_LARGE: UNREPAIRABLE("unavailable"),
   TRANSPORT_FAILURE: UNREPAIRABLE("unavailable"),
   REDIRECT_BLOCKED: UNREPAIRABLE("unavailable"),
   EDIT_TRANSPORT_ERROR: UNREPAIRABLE("unavailable"),
+  EDIT_SESSION_LOOKUP_FAILED: UNREPAIRABLE("unavailable"),
   INVALID_EDITS: REPAIRABLE("validation-failed"),
   CONTENT_HASH_MISMATCH: REPAIRABLE("conflict"),
   VERSION_MISMATCH: REPAIRABLE("conflict"),
@@ -187,11 +224,20 @@ export interface EditRefusalClassification extends EditRefusalKind {
 }
 
 /**
- * Whether a refusal says nothing about the model's edit and so counts for nothing: the preparation of
- * the edit, or the governed read it waited on, was cancelled.
+ * A confirmed sharing lock or cancellation can leave the files unchanged without saying anything
+ * about the proposed edit. Keep the answer visible without consuming or resetting the streak.
  */
-export function isUncountedEditRefusal(cause: EditRefusalCause): boolean {
+export function isUncountedEditRefusal(
+  cause: EditRefusalCause & {
+    readonly reasonCode?: string;
+    readonly confirmedSharingLock?: true | undefined;
+  },
+): boolean {
   return (
+    (cause.confirmedSharingLock === true &&
+      (cause.reasonCode === "EDIT_WRITE_NOT_APPLIED" ||
+        cause.reasonCode === "EDIT_WRITE_ROLLED_BACK")) ||
+    cause.reasonCode === "EDIT_CANCELLED_ROLLED_BACK" ||
     cause.readReason === "cancelled" ||
     (cause.prepareCause !== undefined && PREPARE_CAUSE_COUNTING[cause.prepareCause] === "uncounted")
   );
@@ -217,10 +263,11 @@ export function classifyEditRefusal(
     : "UNCLASSIFIED";
   const kind = refusalKind(code, cause);
   const unrepairable = kind.refusalClass === "unrepairable";
+  const retryBound = unrepairable ? UNREPAIRABLE_EDIT_REFUSAL_BOUND : REPAIRABLE_EDIT_REFUSAL_BOUND;
   return {
     reasonCode: code,
     ...kind,
-    bound: unrepairable ? UNREPAIRABLE_EDIT_REFUSAL_BOUND : REPAIRABLE_EDIT_REFUSAL_BOUND,
+    bound: code === "EDIT_ROLLBACK_INCOMPLETE" ? 1 : retryBound,
     failureCode: unrepairable ? "edits-blocked" : "edit-retries-exhausted",
   };
 }
@@ -295,7 +342,11 @@ function escalationFor(
   streak: RefusalStreak,
   cause: EditRefusalCause,
 ): CodingRuntimeRefusalEscalation | undefined {
-  const reached = reachedBound(streak);
+  // Only a completed rollback leaves a known tree on which another attempt is safe.
+  const reached =
+    latest.reasonCode === "EDIT_ROLLBACK_INCOMPLETE"
+      ? { consecutiveCount: 1 }
+      : reachedBound(streak);
   if (reached === undefined) return undefined;
   return {
     ...latest,
@@ -307,6 +358,10 @@ function escalationFor(
   };
 }
 
+export function isIncompleteRollback(outcome: CodingToolEditOutcome): boolean {
+  return outcome.kind === "refused" && outcome.reasonCode === "EDIT_ROLLBACK_INCOMPLETE";
+}
+
 /**
  * Per-run streaks of the refused edits since the run's last applied edit. One entry per run the
  * orchestration observed, removed when the run settles (`clear`), so the maps stay bounded by the
@@ -316,22 +371,32 @@ export class CodingRuntimeEditRefusalStreaks {
   private readonly streaks = new Map<string, RefusalStreak>();
   private readonly escalations = new Map<string, CodingRuntimeRefusalEscalation>();
 
-  /** Counts one answered edit of the run; returns the escalation once, when a bound is met. */
+  /** Record an escalation once. An incomplete rollback supersedes any prior retry verdict. */
   observe(
     runId: string,
     outcome: CodingToolEditOutcome,
   ): CodingRuntimeRefusalEscalation | undefined {
-    if (this.escalations.has(runId)) return undefined;
+    const prior = this.escalations.get(runId);
+    // The final state of the workspace matters even after a retry bound stopped the turn.
+    if (isIncompleteRollback(outcome)) {
+      if (prior?.reasonCode === "EDIT_ROLLBACK_INCOMPLETE") return undefined;
+      return this.recordRefusal(runId, "EDIT_ROLLBACK_INCOMPLETE", {});
+    }
+    if (prior !== undefined) return undefined;
     if (outcome.kind === "applied") {
       this.streaks.delete(runId);
       return undefined;
     }
-    const cause: EditRefusalCause = {
-      prepareCause: outcome.prepareCause,
-      readReason: outcome.readReason,
-    };
-    if (isUncountedEditRefusal(cause)) return undefined;
-    const latest = classifyEditRefusal(outcome.reasonCode, cause);
+    if (isUncountedEditRefusal(outcome)) return undefined;
+    return this.recordRefusal(runId, outcome.reasonCode, outcome);
+  }
+
+  private recordRefusal(
+    runId: string,
+    reasonCode: string,
+    cause: EditRefusalCause,
+  ): CodingRuntimeRefusalEscalation | undefined {
+    const latest = classifyEditRefusal(reasonCode, cause);
     const streak = extendStreak(this.streaks.get(runId), latest);
     this.streaks.set(runId, streak);
     const escalation = escalationFor(latest, streak, cause);

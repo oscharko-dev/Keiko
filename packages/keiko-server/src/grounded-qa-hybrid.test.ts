@@ -51,6 +51,7 @@ import {
   adoptActiveCentralEmbedding,
   createCapsuleSet,
   cutOverEmbeddingMigration,
+  holdPodForIndexing,
   openKnowledgeStore,
   persistHtmlManualSourceMetadata,
   reembedPodIntoShadow,
@@ -130,7 +131,11 @@ import {
   setServerLogger,
 } from "./observability/index.js";
 import { lookupGroundedTurn } from "./grounded-turn-registry.js";
+import { runLocalKnowledgeProvider } from "./editor/codingContextProviders.js";
+import { handleEditorLocalKnowledgeRetrieve } from "./editor/contextRoutes.js";
 import { retrieveEditorLocalKnowledge } from "./editor/localKnowledgeRetrieval.js";
+import { processServerLogSink } from "./process-log-sink.js";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { WorkspaceNotFoundError } from "@oscharko-dev/keiko-workspace";
@@ -493,11 +498,37 @@ async function seedIndexingCapsule(displayName: string): Promise<KnowledgeCapsul
   const seeded = await seedCapsuleWithVectors(knowledgeStore, {
     displayName,
     ...seedIds(displayName),
+    documentId: `doc-${displayName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
   });
   updateCapsuleState(knowledgeStore, seeded.capsuleId, "indexing");
   knowledgeStore.close();
   return seeded.capsuleId;
 }
+
+function recordFailedRun(capsuleId: KnowledgeCapsuleId, code: string): void {
+  const knowledgeStore = openKnowledgeStore({
+    dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+  });
+  knowledgeStore._internal.db
+    .prepare(
+      "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents, processed_documents, failed_documents, skipped_documents, last_error_code, last_error_message, resume_token, cancellation_requested) VALUES ('job-failed', :c, '[]', 12, 13, 'failed', 1, 0, 1, 0, :code, 'Run ended.', NULL, 0)",
+    )
+    .run({ c: capsuleId, code });
+  updateCapsuleState(knowledgeStore, capsuleId, "error");
+  knowledgeStore.close();
+}
+
+// A pod that is processed again while every document keeps a complete index: it still answers.
+async function seedReprocessedCapsule(displayName: string): Promise<KnowledgeCapsuleId> {
+  const capsuleId = await seedIndexingCapsule(displayName);
+  releasePodHolds.push(holdPodForIndexing(capsuleId, () => true));
+  return capsuleId;
+}
+
+const releasePodHolds: (() => void)[] = [];
+afterEach(() => {
+  for (const release of releasePodHolds.splice(0)) release();
+});
 
 function auditKindsFor(capsuleId: KnowledgeCapsuleId): readonly string[] {
   const knowledgeStore = openKnowledgeStore({
@@ -3104,6 +3135,38 @@ describe("hybrid grounded ask — every folder denied + 2 connectors", () => {
 });
 
 describe("hybrid grounded ask — not-ready connector is skipped", () => {
+  // A run that ended on a changed search model leaves the pod recorded as an error. Nothing in the pod
+  // is broken: the answer says that it needs processing, as the pod list and the pod's own page do.
+  it.each([
+    ["INCOMPATIBLE_EMBEDDING_IDENTITY", "stale-capsule"],
+    ["PARSE_ERR", "retrieval-failure"],
+  ])("names why a pod whose last run ended with %s is skipped", async (code, reason) => {
+    const { capsuleId: ready } = await seedReadyCapsule("Ready Docs");
+    const stopped = await seedIndexingCapsule("Stopped Docs");
+    recordFailedRun(stopped, code);
+    const chatId = makeHybridChat(
+      [],
+      [ready, stopped].map((capsuleId) => ({ kind: "capsule", capsuleId, connectedAtMs: NOW })),
+    );
+    const connectorRetrieve: ConnectorRetrieve = () =>
+      Promise.resolve({
+        references: [connectorReference(ready, 99, "doc-from-ready")],
+        noEvidence: false,
+      });
+
+    const result = await handleGroundedAsk(
+      routeCtx(JSON.stringify({ chatId, content: "What do you know?" })),
+      hybridDeps(),
+      undefined,
+      undefined,
+      { connectorRetrieve, answer: sentinelAnswerer() },
+    );
+
+    const answer = asHybrid(result.body as GroundedAnswer);
+    const activity = answer.retrievalActivity?.pods.find((pod) => pod.podId === stopped);
+    expect(activity).toMatchObject({ state: "degraded", reasonCodes: [reason] });
+  });
+
   it("skips the indexing connector, surfaces uncertainty naming it, and the ready connector's citations are present", async () => {
     // Arrange: one ready connector + one indexing (not-ready) connector.
     // scopeStateFailure detects the indexing state and pushes to `skipped` instead of retrieving.
@@ -3190,6 +3253,47 @@ describe("hybrid grounded ask — not-ready connector is skipped", () => {
     // Retrieval was called exactly once (only the ready connector)
     // mutation: removing the skip check → retrievalCallCount would be 2
     expect(retrievalCallCount).toBe(1);
+  });
+
+  it("keeps asking a pod that is processed again and says so beside its result", async () => {
+    const first = await seedReprocessedCapsule("Handbook");
+    const second = await seedReprocessedCapsule("Policies");
+    const chatId = makeHybridChat(
+      [],
+      [
+        { kind: "capsule", capsuleId: first, connectedAtMs: NOW },
+        { kind: "capsule", capsuleId: second, connectedAtMs: NOW },
+      ],
+    );
+    const asked: string[] = [];
+    const connectorRetrieve: ConnectorRetrieve = (_store, scope): Promise<RetrievalResult> => {
+      const capsuleId = scope.kind === "capsule" ? scope.capsuleId : first;
+      asked.push(String(capsuleId));
+      return Promise.resolve({
+        references: [connectorReference(capsuleId, 99, `doc-from-${String(capsuleId)}`)],
+        noEvidence: false,
+      });
+    };
+
+    const result = await handleGroundedAsk(
+      routeCtx(JSON.stringify({ chatId, content: "What do you know?" })),
+      hybridDeps(),
+      undefined,
+      undefined,
+      { connectorRetrieve, answer: sentinelAnswerer() },
+    );
+
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const answer = asHybrid(result.body as GroundedAnswer);
+    expect([...asked].sort()).toEqual([String(first), String(second)].sort());
+    expect(answer.uncertainty.some((entry) => entry.claim.includes("skipped"))).toBe(false);
+    for (const podId of [first, second]) {
+      const pod = answer.retrievalActivity?.pods.find((entry) => entry.podId === podId);
+      expect(pod?.state).toBe("searched");
+      expect(pod?.reasonCodes).toEqual(
+        expect.arrayContaining(["searched", "indexing-in-progress"]),
+      );
+    }
   });
 
   it("returns no evidence without calling the model when every connector is skipped", async () => {
@@ -4353,8 +4457,14 @@ function fixtureGroundedResponse(modelId: string, content: string): NormalizedRe
 it.each([true, false])(
   "editor refuses a reachable foreign Pod with an embedding provider available: %s",
   async (embeddingConfigured) => {
+    const searches: unknown[] = [];
     const knowledgeStore = openKnowledgeStore({
       dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+      logSink: {
+        write: ({ op, correlationId }) => {
+          if (op === "search.knowledge-pod.ranked") searches.push(correlationId);
+        },
+      },
     });
     try {
       const { active, retired } = await seedPodsWithDifferentIndexes(knowledgeStore);
@@ -4377,6 +4487,7 @@ it.each([true, false])(
         scopeFor(retired),
         CUTOVER_QUESTION,
         signal,
+        "editor-search",
       );
       expect(refused).toMatchObject({ kind: "ok", noEvidence: true, references: [] });
       expect(request).not.toHaveBeenCalled();
@@ -4386,6 +4497,7 @@ it.each([true, false])(
         scopeFor(active),
         CUTOVER_QUESTION,
         signal,
+        "editor-search",
       );
       expect(compatible).toMatchObject({
         kind: "ok",
@@ -4393,6 +4505,34 @@ it.each([true, false])(
         references: [expect.objectContaining({ capsuleId: active })],
       });
       if (!embeddingConfigured) expect(request).not.toHaveBeenCalled();
+      expect(searches).toEqual(["editor-search", "editor-search"]);
+      // The two editor entry points hand their request's correlation on.
+      const log = createBufferedServerLogSink();
+      const writer = vi.spyOn(processServerLogSink(), "write").mockImplementation(log.write);
+      try {
+        const ctx = routeCtx(JSON.stringify({ queryText: CUTOVER_QUESTION, capsuleId: active }));
+        await handleEditorLocalKnowledgeRetrieve({ ...ctx, correlationId: "editor-route" }, deps);
+        await runLocalKnowledgeProvider(
+          {
+            deps,
+            realRoot: tmp,
+            fs: nodeWorkspaceFs,
+            signal,
+            maxBytesPerExcerpt: 1_000,
+            currentTimeMs: () => NOW,
+            nowMs: NOW,
+            correlationId: "editor-context",
+          },
+          { queryText: CUTOVER_QUESTION, capsuleId: active, capsuleSetId: undefined },
+        );
+      } finally {
+        writer.mockRestore();
+      }
+      const ranked = log.events.filter(({ op }) => op === "search.knowledge-pod.ranked");
+      expect(ranked.map(({ correlationId }) => correlationId)).toEqual([
+        "editor-route",
+        "editor-context",
+      ]);
     } finally {
       knowledgeStore.close();
     }

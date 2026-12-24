@@ -299,7 +299,7 @@ describe("EditorAgentAuthorityRegistry", () => {
     expect(
       registry.reserveForAction(
         registered.authorityRef,
-        action(),
+        action({ sessionId: "accepted-window" }),
         ROOT,
         "autonomous-delivery",
         3,
@@ -322,9 +322,19 @@ describe("EditorAgentAuthorityRegistry", () => {
     expect(
       registry.resolveForAction(
         registered.authorityRef,
+        secondSession,
+        ROOT,
+        "autonomous-delivery",
+        NOW,
+      ),
+    ).toMatchObject({ ok: true });
+    expect(
+      registry.reserveForAction(
+        registered.authorityRef,
         firstSession,
         ROOT,
         "autonomous-delivery",
+        0,
         NOW,
       ),
     ).toMatchObject({ ok: true });
@@ -608,6 +618,24 @@ function registeredRuntime(over: Partial<CodingWorkbenchAuthorityEnvelope> = {})
   if (!registration.ok) throw new Error("runtime registration failed: " + registration.reason);
   return { registry, reference: registration.authorityRef };
 }
+
+describe("EditorAgentAuthorityRegistry.requiresMutationLease", () => {
+  it("keeps a runtime authority's origin after it is revoked", () => {
+    const { registry, reference } = registeredRuntime();
+    expect(registry.requiresMutationLease("another-window", reference)).toBe(true);
+    registry.revoke(reference);
+    expect(registry.requiresMutationLease("another-window", reference)).toBe(true);
+  });
+
+  it("never gives an ordinary authority a runtime origin, revoked or not", () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const ordinary = registry.register(envelope(), "autonomous-delivery", NOW);
+    if (!ordinary.ok) throw new Error("expected registration");
+    expect(registry.requiresMutationLease("another-window", ordinary.authorityRef)).toBe(false);
+    registry.revoke(ordinary.authorityRef);
+    expect(registry.requiresMutationLease("another-window", ordinary.authorityRef)).toBe(false);
+  });
+});
 
 describe("EditorAgentAuthorityRegistry.runtimeDelegationFits (#3417)", () => {
   const read = { toolCalls: 1, patchBytes: 0 } as const;

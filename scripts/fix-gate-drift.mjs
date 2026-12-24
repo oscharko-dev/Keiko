@@ -42,6 +42,8 @@ export const DRIFT_REPAIRS = Object.freeze([
   },
   { label: "package build the generators read", script: "scripts/build-packages.mjs", args: [] },
   { label: "Activity Log op catalog", script: "scripts/generate-op-catalog.mjs", args: [] },
+  // After the op catalog: the list names its operations and digests.
+  { label: "fixed wire values", script: "scripts/generate-fixed-wire-values.mjs", args: [] },
   {
     label: "support-code inventory",
     script: "scripts/generate-support-code-inventory.mjs",
@@ -85,6 +87,7 @@ export const DRIFT_REPAIRS = Object.freeze([
     script: "scripts/testing/github-chat-lab/openapi-inventory.mjs",
     args: ["--write-ledger"],
   },
+  { label: "file type icons", script: "scripts/generate-file-types.mjs", args: [] },
   { label: "design-system audit palette", script: "design-system/audit-palette.js", args: [] },
   {
     label: "workflow Node lane inventory",
@@ -134,6 +137,7 @@ export const FRESHNESS_CHECKS = Object.freeze([
     script: "scripts/generate-lastenheft-golden.mjs",
     args: ["--check"],
   },
+  { label: "one file icon family", script: "scripts/check-file-type-icons.mjs", args: [] },
   { label: "Lift icon parity", script: "scripts/check-lift-icon-parity.mjs", args: [] },
   {
     label: "updater UI evidence source digests",

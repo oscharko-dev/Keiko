@@ -89,6 +89,7 @@ Every status and degradation reason the connector can surface maps to one entry 
 | `field-validation` (write)                                            | [13](#13-field-validation)                                   |
 | `connector-access-denied`, `connector-write-denied` (disposition)     | [14](#14-connector-access-denied-and-connector-write-denied) |
 | `authority-invalid`, `authority-expired`, `authority-budget-exceeded` | [15](#15-authority-envelope-failures)                        |
+| `indexing-failed` (sync)                                              | [16](#16-indexing-failed)                                    |
 
 ---
 
@@ -710,6 +711,39 @@ and exhausted budgets fail closed in every mode (ADR-0129; ADR-0128 D2).
    its own validated envelope.
 3. Do not attempt to bypass envelope validation — it is the boundary that keeps agent-initiated
    external actions inside human-approved authority.
+
+---
+
+## 16. `indexing-failed`
+
+| Field             | Value                                |
+| ----------------- | ------------------------------------ |
+| Severity          | Medium                               |
+| Surface           | Local UI, Atlassian connector (sync) |
+| Stable identifier | `indexing-failed` failure reason     |
+
+**Symptom**
+
+A sync run reports `indexing-failed`. Atlassian delivered the content, but some or all of it could
+not be indexed. The pod does not answer from the items that hold no index. What was indexed before
+stays.
+
+**Root Cause**
+
+The embedding model configured under Settings is missing, unreachable or refused the text, or a
+change of model left items whose stored text is gone. The connection to Atlassian is not the cause.
+
+**Diagnostic Steps**
+
+1. Check under Settings that an embedding model is configured and passes its test.
+2. Check the run's redacted diagnostics for the `indexing-failed` reason and its
+   `<correlation-id>`.
+
+**Resolution**
+
+1. Repair the embedding model, then sync the pod again. The items that were left out are fetched
+   again.
+2. If the same items fail again, export the support report for that `<correlation-id>`.
 
 ---
 

@@ -1796,6 +1796,8 @@ describe("DELETE /api/projects", () => {
       resolve: (): never => {
         throw new Error("not used");
       },
+      markDelivered: (): void => undefined,
+      purgeExpired: (): { nextExpiryAt?: number } => ({}),
       deleteBound: (): void => undefined,
       deleteForChat: (): never => {
         throw new Error("not used");
@@ -1854,6 +1856,8 @@ describe("DELETE /api/projects", () => {
       resolve: (): never => {
         throw new Error("not used");
       },
+      markDelivered: (): void => undefined,
+      purgeExpired: (): { nextExpiryAt?: number } => ({}),
       deleteBound: (): void => undefined,
       deleteForChat: (): never => {
         throw new Error("not used");
@@ -1901,6 +1905,8 @@ describe("DELETE /api/projects", () => {
       resolve: (): never => {
         throw new Error("not used");
       },
+      markDelivered: (): void => undefined,
+      purgeExpired: (): { nextExpiryAt?: number } => ({}),
       deleteBound: (): void => undefined,
       deleteForChat: (): never => {
         throw new Error("not used");
@@ -1928,6 +1934,8 @@ describe("DELETE /api/projects", () => {
       resolve: (): never => {
         throw new Error("not used");
       },
+      markDelivered: (): void => undefined,
+      purgeExpired: (): { nextExpiryAt?: number } => ({}),
       deleteBound: (): void => undefined,
       deleteForChat: (): never => {
         throw new Error("not used");
@@ -2193,6 +2201,8 @@ describe("DELETE /api/projects", () => {
       resolve: (): never => {
         throw new Error("not used");
       },
+      markDelivered: (): void => undefined,
+      purgeExpired: (): { nextExpiryAt?: number } => ({}),
       deleteBound: (): void => undefined,
       deleteForChat: (): never => {
         throw new Error("not used");
@@ -2237,6 +2247,8 @@ describe("DELETE /api/projects", () => {
       resolve: (): never => {
         throw new Error("not used");
       },
+      markDelivered: (): void => undefined,
+      purgeExpired: (): { nextExpiryAt?: number } => ({}),
       deleteBound: (): void => undefined,
       deleteForChat: (): never => {
         throw new Error("not used");
@@ -2556,6 +2568,8 @@ describe("DELETE /api/projects", () => {
       resolve: (): never => {
         throw new Error("not used");
       },
+      markDelivered: (): void => undefined,
+      purgeExpired: (): { nextExpiryAt?: number } => ({}),
       deleteBound: (): void => undefined,
       deleteForChat: (): never => {
         throw new Error("not used");
@@ -4919,6 +4933,8 @@ describe("DELETE /api/chats", () => {
       resolve: (): never => {
         throw new Error("not used");
       },
+      markDelivered: (): void => undefined,
+      purgeExpired: (): { nextExpiryAt?: number } => ({}),
       deleteBound: (): void => undefined,
       deleteForChat: (): never => {
         throw new Error("sealed store unavailable");
@@ -4952,6 +4968,8 @@ describe("DELETE /api/chats", () => {
       resolve: (): never => {
         throw new Error("not used");
       },
+      markDelivered: (): void => undefined,
+      purgeExpired: (): { nextExpiryAt?: number } => ({}),
       deleteBound: (): void => undefined,
       deleteForChat,
       stageDeleteForChats: (): never => {

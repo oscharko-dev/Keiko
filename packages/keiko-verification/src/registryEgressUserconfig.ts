@@ -33,15 +33,42 @@ import {
   type RegistryEgressProxy,
 } from "./registryEgress.js";
 
+// What a global npm configuration of this computer must not decide for the install: the empty
+// `noproxy` lets no destination bypass the egress proxy (npm ignores an empty variable), and npm's
+// own certificate authorities would replace the ones it is given (`npmTrustEnvironment`).
+const PINNED_SETTINGS = "noproxy=\ncafile=null\nca=null\nstrict-ssl=true\n";
+
+// npm ends an unquoted value at a `;` or `#`, which a token may contain.
+function iniValue(value: string): string {
+  return /[;#\\"'\s]/u.test(value) ? JSON.stringify(value) : value;
+}
+
+function iniLine(key: string, value: string): string {
+  return `${iniValue(key)}=${value}\n`;
+}
+
 /** The npm user-config line that carries the registry's credential under its own path. */
 function registryAuthLine(auth: RegistryEgressUserconfigOptions["registryAuth"]): string {
   if (auth === undefined) return "";
   const url = new URL(auth.registry);
   const scope = `//${url.host}${url.pathname}`;
   const { credential } = auth;
-  if (credential.kind === "bearer") return `${scope}:_authToken=${credential.token}\n`;
+  if (credential.kind === "bearer") {
+    return iniLine(`${scope}:_authToken`, iniValue(credential.token));
+  }
   const pair = Buffer.from(`${credential.username}:${credential.password}`, "utf8");
-  return `${scope}:_auth=${pair.toString("base64")}\n`;
+  return iniLine(`${scope}:_auth`, pair.toString("base64"));
+}
+
+function scopeLines(scopes: NonNullable<DependencyRegistry["scopes"]>): string {
+  return scopes
+    .map(({ scope, spellings, url, credential }) => {
+      const auth = credential === undefined ? undefined : { registry: url, credential };
+      const names = [...new Set([scope, ...(spellings ?? [])])];
+      const lines = names.map((name) => `${name}:registry=${iniValue(url)}\n`);
+      return `${lines.join("")}${registryAuthLine(auth)}`;
+    })
+    .join("");
 }
 
 const USERCONFIG_FOLDER_PREFIX = ".keiko-npm-";
@@ -122,6 +149,8 @@ export interface RegistryEgressUserconfigOptions {
         readonly credential: NonNullable<DependencyRegistry["credential"]>;
       }
     | undefined;
+  /** The scopes that read from a registry of their own (#4885), each with its own credential. */
+  readonly scopes?: DependencyRegistry["scopes"];
 }
 
 /** The install's npm user configuration, bound to the identity of the folder that holds it. */
@@ -166,11 +195,15 @@ export function writeRegistryEgressUserconfig(
     }
     assertSameFolder(directory, made);
     const url = authenticatedProxyUrl(proxy);
-    const auth = registryAuthLine(options.registryAuth);
+    const auth = registryAuthLine(options.registryAuth) + scopeLines(options.scopes ?? []);
     const owner = ownerLine(currentProcessId());
-    writeCredential(userconfig, `${owner}proxy=${url}\nhttps-proxy=${url}\n${auth}`, (opened) => {
-      if (windows) assertWindowsCustody(directory, userconfig, opened, options);
-    });
+    writeCredential(
+      userconfig,
+      `${owner}proxy=${url}\nhttps-proxy=${url}\n${PINNED_SETTINGS}${auth}`,
+      (opened) => {
+        if (windows) assertWindowsCustody(directory, userconfig, opened, options);
+      },
+    );
     assertSameFolder(directory, made);
   } catch (error) {
     removeUnwrittenUserconfig(directory, made, error, remove);

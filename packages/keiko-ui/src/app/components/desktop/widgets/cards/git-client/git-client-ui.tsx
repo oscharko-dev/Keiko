@@ -11,8 +11,9 @@ import type { GitRepositoryStatusResponse } from "@/lib/types";
 // "Git Window" redesign migrated the palette to the design-system tokens (--ok/--warn/--danger/
 // --info, --fg*, --inset, --line). See ADR-0098 for the git-client window conventions.
 
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Icons } from "../../../Icons";
+import { InlineMessage } from "../../shared/InlineMessage";
 import { STATUS_LABEL, violationLabel } from "./git-client-seam";
 import type { GitMutationOutcome } from "./git-client-seam";
 import { PREVIEW_STYLE, SECONDARY_BTN, SUBTLE_TEXT_STYLE } from "./git-client-styles";
@@ -20,6 +21,8 @@ import { PREVIEW_STYLE, SECONDARY_BTN, SUBTLE_TEXT_STYLE } from "./git-client-st
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const InfoIcon = Icons.info;
 const CheckIcon = Icons.check;
+const ErrorIcon = Icons.error;
+const ClockIcon = Icons.clock;
 
 export type PillTone = "neutral" | "accent" | "success" | "warning" | "danger" | "info";
 
@@ -50,33 +53,95 @@ function toneColor(tone: PillTone): string {
 export interface BranchReadFailure {
   readonly message: string;
   readonly timedOut: boolean;
+  /** A new read of the same thing is running; the failure stays until that one settled. */
+  readonly busy: boolean;
 }
 
-export function GitReadTimeout({
+/** The reads of the Git window that say so when they fail, named as Chat names them. */
+export type GitReadName =
+  "gitStatus" | "gitBranches" | "gitSummary" | "gitRemotes" | "gitHistory" | "gitDiff";
+
+function retryStyle(className: string | undefined, busy: boolean): CSSProperties | undefined {
+  const base = className === undefined ? SECONDARY_BTN : undefined;
+  return busy ? { ...base, opacity: 0.6, cursor: "default" } : base;
+}
+
+/**
+ * Retry of one failed read. It stays in place while the read runs, so the keyboard keeps its
+ * focus, and its accessible name says which read it repeats.
+ */
+export function GitReadRetry({
+  read,
+  busy,
   onRetry,
-  label,
+  className,
 }: {
+  readonly read: GitReadName;
+  readonly busy: boolean;
   readonly onRetry: () => void;
-  readonly label?: string | undefined;
+  /** A surface with its own button style passes it; the busy look then comes from that style. */
+  readonly className?: string | undefined;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
-    <div
-      style={{
-        ...SUBTLE_TEXT_STYLE,
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: 8,
-      }}
+    <button
+      type="button"
+      className={className}
+      style={retryStyle(className, busy)}
+      aria-label={t("gitClientWindow.read.retryNamed", { read: t(`chat.processing.${read}`) })}
+      aria-disabled={busy || undefined}
+      aria-busy={busy || undefined}
+      onClick={busy ? undefined : onRetry}
     >
-      {label === undefined ? null : <span>{label}</span>}
-      <output>{t("chat.git.reason.timedOut")}</output>
-      <button type="button" style={SECONDARY_BTN} onClick={onRetry}>
-        {t("gitDelivery.action.retry")}
-      </button>
-    </div>
+      {t("gitDelivery.action.retry")}
+    </button>
   );
+}
+
+/** A failed read, beside the place it should have filled (design-system/git-window.html#reads). */
+export function GitReadNotice({
+  read,
+  message,
+  note,
+  timedOut,
+  busy,
+  onRetry,
+}: {
+  readonly read: GitReadName;
+  /** Why it failed. A read that ran out of time says that instead. */
+  readonly message?: string | undefined;
+  /**
+   * Set when nothing failed and the read is only not allowed: a calm note with this second line. It
+   * stays this component, so the retry keeps the keyboard focus when one kind turns into the other.
+   */
+  readonly note?: string | undefined;
+  readonly timedOut: boolean;
+  readonly busy: boolean;
+  readonly onRetry: () => void;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const look = readNoticeLook(timedOut, note !== undefined);
+  return (
+    <InlineMessage
+      compact
+      // messages.html: what blocks is an alert, a calm hint is announced politely.
+      role={timedOut ? undefined : "alert"}
+      announce={timedOut}
+      tone={look.tone}
+      icon={<look.Icon size={16} />}
+      title={timedOut ? t("chat.git.reason.timedOut") : (message ?? "")}
+      body={note}
+      actions={<GitReadRetry read={read} busy={busy} onRetry={onRetry} />}
+    />
+  );
+}
+
+function readNoticeLook(
+  timedOut: boolean,
+  calm: boolean,
+): { readonly tone: "hint" | "info" | "danger"; readonly Icon: typeof ClockIcon } {
+  if (timedOut) return { tone: "hint", Icon: ClockIcon };
+  return calm ? { tone: "info", Icon: InfoIcon } : { tone: "danger", Icon: ErrorIcon };
 }
 
 export function StatusPill({

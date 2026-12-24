@@ -63,9 +63,19 @@ export function canonicalChatTurnGroundingScopeIdentity(chat: Chat): string {
   return deriveChatGroundingScopeIdentity({ ...chat, status: "open" });
 }
 
+// A picture's name is what its card shows, not what was asked: a turn accepted before names
+// travelled keeps its identity, and a redacted name never makes a second turn of it.
+function withoutNames(
+  projection: CanonicalChatTurnSemanticProjection,
+): CanonicalChatTurnSemanticProjection {
+  if (projection.routeKind !== "plain") return projection;
+  const attachments = projection.attachments.map(({ name: _name, ...attachment }) => attachment);
+  return { ...projection, attachments };
+}
+
 export function canonicalChatTurnIdentityContent(
   projection: CanonicalChatTurnSemanticProjection,
 ): string {
-  const canonical = canonicalise([CANONICAL_CHAT_TURN_IDENTITY_DOMAIN, projection]);
+  const canonical = canonicalise([CANONICAL_CHAT_TURN_IDENTITY_DOMAIN, withoutNames(projection)]);
   return JSON.stringify([CANONICAL_CHAT_TURN_IDENTITY_VERSION, sha256Hex(canonical)]);
 }

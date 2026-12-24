@@ -106,17 +106,21 @@ const browserStorageState = join(stateDir, "paired-browser.json");
 // instead of the intentionally-unreachable https://provider.invalid. The gateway egress policy
 // permits loopback and the config schema permits http:// for loopback hosts, so no product code
 // changes. Non-sending smoke specs are unaffected (they never dispatch a model call).
+// The mock model reads pictures. That is set here and not in the shared fixture, because the fixture
+// belongs to the performance measurement and a change there makes its committed evidence stale.
 const prepareRuntimeConfig = [
   "const fs = require('node:fs');",
   `fs.mkdirSync(${JSON.stringify(stateDir)}, { recursive: true });`,
   `const cfg = JSON.parse(fs.readFileSync(${JSON.stringify(fixtureConfigPath)}, 'utf8'));`,
   `for (const provider of cfg.providers ?? []) { provider.baseUrl = ${JSON.stringify(modelBaseUrl)}; }`,
+  "for (const capability of cfg.capabilities ?? []) { capability.supportsImageInput = true; }",
   `fs.writeFileSync(${JSON.stringify(runtimeConfigPath)}, JSON.stringify(cfg, null, 2));`,
 ].join(" ");
 
 // #4857 (all-round release lab, Tier 1): with KEIKO_E2E_ARTIFACT the same journeys run against the
 // installed artifact a customer receives; without it, against the development runner below.
 const artifact = artifactUnderTest();
+const pairingSetup = join(root, "tests", "e2e", "support", "paired-browser-state.ts");
 
 type WebServer = Exclude<NonNullable<PlaywrightTestConfig["webServer"]>, readonly unknown[]>;
 
@@ -138,6 +142,7 @@ function keikoWebServer(): WebServer {
     });
     return {
       ...common,
+      cwd: server.cwd,
       command: `${prepare} && ${server.command}`,
       env: { ...HERMETIC_OUTBOUND_ENV, ...server.env },
     };
@@ -154,7 +159,10 @@ function keikoWebServer(): WebServer {
 }
 
 export default defineConfig({
-  globalSetup: join(root, "tests", "e2e", "support", "paired-browser-state.ts"),
+  globalSetup:
+    artifact === undefined
+      ? pairingSetup
+      : [join(root, "tests", "e2e", "support", "artifact-shell-setup.ts"), pairingSetup],
   testDir: join(root, "tests", "e2e"),
   // Playwright's default testMatch also collects *.test.ts, which are vitest suites here
   // (e.g. the *.static.test.ts source-shape tests) and crash at collection time.

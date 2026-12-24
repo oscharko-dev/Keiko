@@ -58,5 +58,5 @@ it("preserves the complete Jira catalog and shared tool guidance", () => {
       guidance: JIRA_TOOL_GUIDANCE,
     }),
   );
-  expect(fingerprint).toBe("51ee036f9d8c96e6062b7059f0eb6b76df54c6973f9226e800c7f24c9ebc914c");
+  expect(fingerprint).toBe("10297621ce2a3edd93b3dfcc15e99e3df4e04d0476379fbf7692c81c5e6a4a41");
 });

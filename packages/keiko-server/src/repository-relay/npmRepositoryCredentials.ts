@@ -10,6 +10,7 @@ import {
   type RepositoryResolution,
   type ResolvedRepository,
 } from "./repositoryRelayTargets.js";
+import { npmConfigEntries, npmEnvironmentText } from "./npmConfigText.js";
 
 /**
  * The registries of an npm user config and the credentials npm itself would send to them (#4522).
@@ -18,35 +19,41 @@ import {
  *
  * Covered: `registry`, `@scope:registry`, and the auth keys scoped by a registry path as npm scopes
  * them (`//host[:port]/path/:_authToken`, `:_auth`, `:username` with `:_password`), found for a
- * registry at its own path or at the nearest parent path, as npm walks up. `${NAME}` takes its value
+ * registry at its own path or at the nearest parent path, as npm walks up; npm also takes the path
+ * without its last slash (`//host/path:_authToken`). `${NAME}` takes its value
  * from the given environment; any other `${...}` form is refused.
  */
 const NPM_ENV = /^([A-Za-z_]\w*)$/u;
-const NPMRC_MAX_CHARS = 256 * 1024;
-const SCOPE_REGISTRY = /^(@[a-z0-9][\w.-]*):registry$/iu;
-const AUTH_KEY = /^(\/\/.+\/):(_authToken|_auth|username|_password)$/u;
+// The characters npm admits in a scope name.
+const SCOPE_REGISTRY = /^(@[\w.!~*'()-]+):registry$/u;
+// A key npm may read as a scope's registry, whatever stands for the scope.
+const SCOPE_REGISTRY_LIKE = /^(?:@.*|.*\$\{.*):registry$/su;
+const AUTH_KEY = /^(\/\/.+):(_authToken|_auth|username|_password)$/u;
 
+type ConfigEntries = ReturnType<typeof npmConfigEntries>;
 type AuthField = "_authToken" | "_auth" | "username" | "_password";
 type AuthFields = Partial<Record<AuthField, string>>;
 
-function unquoted(value: string): string {
-  const quote = value.at(0);
-  return value.length >= 2 && (quote === '"' || quote === "'") && value.endsWith(quote)
-    ? value.slice(1, -1)
-    : value;
+/**
+ * One setting of the merged npm configuration `npmrc`, or of its `npm_config_*` variable, which
+ * npm lets win; `${NAME}` in a file is read from the environment as npm does, and a name the
+ * environment does not have leaves the setting unknown.
+ */
+export function npmConfigValue(
+  npmrc: string,
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+): string | undefined {
+  const variable = `npm_config_${key}`;
+  const fromEnv = Object.entries(env).find(([name]) => name.toLowerCase() === variable)?.[1];
+  if (fromEnv !== undefined && fromEnv.trim() !== "") return configured(fromEnv.trim());
+  const value = new Map(npmConfigEntries(npmrc, env)).get(key) ?? "";
+  return configured(npmEnvironmentText(value, env));
 }
 
-/** The `key=value` pairs of an ini-style config; the last occurrence of a key wins. */
-function npmrcEntries(npmrc: string): ReadonlyMap<string, string> {
-  const entries = new Map<string, string>();
-  for (const line of npmrc.slice(0, NPMRC_MAX_CHARS).split(/\r?\n/u)) {
-    const text = line.trim();
-    if (text === "" || text.startsWith(";") || text.startsWith("#")) continue;
-    const separator = text.indexOf("=");
-    if (separator <= 0) continue;
-    entries.set(text.slice(0, separator).trim(), unquoted(text.slice(separator + 1).trim()));
-  }
-  return entries;
+// npm's way to say that a setting is not set.
+function configured(value: string | undefined): string | undefined {
+  return value === "" || value === "null" ? undefined : value;
 }
 
 /** `//host[:port]/path/` normalised the way a registry URL's own host is (default ports dropped). */
@@ -54,30 +61,55 @@ function nerfDart(url: URL): string {
   return `//${url.host}${url.pathname}`;
 }
 
-function normalisedAuthPrefix(prefix: string, protocol: string): string | undefined {
+// npm compares the key's own text with the registry's address. A spelling that a URL reader would
+// change (a default port, a query, `..`, capitals in the host) names no registry for npm either.
+function isAuthPrefix(prefix: string, protocol: string): boolean {
   const candidate = `${protocol}${prefix}`;
-  return URL.canParse(candidate) ? nerfDart(new URL(candidate)) : undefined;
+  return URL.canParse(candidate) && nerfDart(new URL(candidate)) === prefix;
 }
 
-function authByPrefix(
-  entries: ReadonlyMap<string, string>,
-  protocol: string,
-): ReadonlyMap<string, AuthFields> {
+type AuthByPrefix = ReadonlyMap<string, AuthFields>;
+
+// npm passes over a place that holds only a part of a login, such as a user name alone.
+function isWholeLogin(auth: AuthFields): boolean {
+  const given = (field: AuthField): boolean => (auth[field] ?? "") !== "";
+  return given("_authToken") || given("_auth") || (given("username") && given("_password"));
+}
+
+// Of the two spellings of one path npm reads the one with the slash, and the other only without a
+// login there.
+function wholeLogins(entries: ConfigEntries, protocol: string): AuthByPrefix {
+  const spellings = [false, true].flatMap((slash) => [...authBySpelling(entries, protocol, slash)]);
+  return new Map(spellings.filter(([, auth]) => isWholeLogin(auth)));
+}
+
+function authBySpelling(entries: ConfigEntries, protocol: string, slash: boolean): AuthByPrefix {
   const byPrefix = new Map<string, AuthFields>();
   for (const [key, value] of entries) {
     const match = AUTH_KEY.exec(key);
-    const prefix = match?.[1] === undefined ? undefined : normalisedAuthPrefix(match[1], protocol);
-    if (prefix === undefined || match?.[2] === undefined) continue;
+    const path = match?.[1];
+    if (path?.endsWith("/") !== slash) continue;
+    const prefix = slash ? path : `${path}/`;
+    if (!isAuthPrefix(prefix, protocol) || match?.[2] === undefined) continue;
     byPrefix.set(prefix, { ...byPrefix.get(prefix), [match[2]]: value });
   }
   return byPrefix;
 }
 
-/** The auth entry for a registry at its own path or, failing that, the nearest parent path. */
-function authForRegistry(
-  byPrefix: ReadonlyMap<string, AuthFields>,
-  url: URL,
-): AuthFields | undefined {
+/**
+ * The login npm sends to a registry. Without a whole one, a part of a login still refuses the
+ * registry, so that the person learns what is missing instead of reading it without a login. An
+ * empty field is no login at all, as for npm.
+ */
+function authForRegistry(entries: ConfigEntries, url: URL): AuthFields | undefined {
+  return (
+    nearestAuth(wholeLogins(entries, url.protocol), url) ??
+    nearestAuth(authBySpelling(entries, url.protocol, true), url)
+  );
+}
+
+/** The auth entry at the registry's own path or, failing that, the nearest parent path. */
+function nearestAuth(byPrefix: AuthByPrefix, url: URL): AuthFields | undefined {
   const segments = url.pathname.split("/").filter((segment) => segment !== "");
   for (let depth = segments.length; depth >= 0; depth -= 1) {
     const path = `/${segments.slice(0, depth).join("/")}${depth === 0 ? "" : "/"}`;
@@ -149,8 +181,9 @@ function passwordCredential(
 function credentialFromFields(
   fields: Readonly<Record<AuthField, string | undefined>>,
 ): CredentialResolution {
-  if (fields._authToken !== undefined) return tokenCredential(fields._authToken);
-  if (fields._auth !== undefined) return authCredential(fields._auth);
+  // An empty field is no login: npm then reads the next one.
+  if ((fields._authToken ?? "") !== "") return tokenCredential(fields._authToken ?? "");
+  if ((fields._auth ?? "") !== "") return authCredential(fields._auth ?? "");
   return passwordCredential(fields.username, fields._password);
 }
 
@@ -177,33 +210,96 @@ interface Declared {
   readonly source: "registry" | "scoped-registry";
   readonly scope?: string;
   readonly url: string;
+  readonly spellings?: ReadonlyMap<string, string>;
 }
 
-function declaredRegistries(entries: ReadonlyMap<string, string>): readonly Declared[] {
-  const declared: Declared[] = [];
-  for (const [key, value] of entries) {
-    if (key === "registry") declared.push({ source: "registry", url: value });
-    const scope = SCOPE_REGISTRY.exec(key)?.[1];
-    if (scope !== undefined)
-      declared.push({ source: "scoped-registry", scope: scope.toLowerCase(), url: value });
+/**
+ * The registries npm would use: the last `registry`, and one for each scope. A scope's name is in
+ * lower case, so that spelling of the key wins over another one; without it another spelling
+ * still names the scope's registry here, because its packages must not be looked up elsewhere. npm
+ * compares the spelling, so each one is kept for the install's own configuration.
+ */
+function declaredRegistries(entries: ConfigEntries): readonly Declared[] {
+  let registry: Declared | undefined;
+  const scopes = new Map<string, DeclaredScope>();
+  for (const [key, url] of entries) {
+    if (key === "registry") registry = { source: "registry", url };
+    const name = SCOPE_REGISTRY.exec(key)?.[1];
+    if (name !== undefined) {
+      const scope = name.toLowerCase();
+      scopes.set(scope, declaredScope(scope, name, url, scopes.get(scope)));
+    }
   }
-  return declared;
+  return [...(registry === undefined ? [] : [registry]), ...scopes.values()];
+}
+
+type DeclaredScope = Declared & { readonly exact: boolean };
+
+function declaredScope(
+  scope: string,
+  name: string,
+  url: string,
+  known: DeclaredScope | undefined,
+): DeclaredScope {
+  const spellings = new Map([...(known?.spellings ?? []), [name, url] as const]);
+  const exact = name === scope;
+  return known?.exact === true && !exact
+    ? { ...known, spellings }
+    : { source: "scoped-registry", scope, url, exact, spellings };
+}
+
+/** The scopes the merged configuration names a registry for, in lower case, usable or not. */
+export function declaredNpmScopes(
+  npmrc: string,
+  env: Readonly<Record<string, string | undefined>> = {},
+): readonly string[] {
+  const entries = npmConfigEntries(npmrc, repositoryResolutionEnvironment(env));
+  return declaredRegistries(entries).flatMap(({ scope }) => scope ?? []);
+}
+
+/** How the configuration spells `scope` in its keys, each spelling with the address it names. */
+export function npmScopeSpellings(
+  npmrc: string,
+  env: Readonly<Record<string, string | undefined>>,
+  scope: string,
+): ReadonlyMap<string, string> {
+  const entries = npmConfigEntries(npmrc, repositoryResolutionEnvironment(env));
+  const declared = declaredRegistries(entries).find((registry) => registry.scope === scope);
+  return declared?.spellings ?? new Map();
+}
+
+/**
+ * Whether the configuration names a registry for a scope that cannot be told (an unresolved
+ * `${NAME}` in the key). Which packages must not come from the default registry is then unknown.
+ */
+export function namesUnknownNpmScope(
+  npmrc: string,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  return npmConfigEntries(npmrc, repositoryResolutionEnvironment(env)).some(
+    ([key]) => SCOPE_REGISTRY_LIKE.test(key) && !SCOPE_REGISTRY.test(key),
+  );
 }
 
 /**
  * Every relayable registry of `npmrc` with the credential npm would send, and a count of what was
- * left out by closed reason. `ownOrigin` is Keiko's own server origin, which is never a target.
+ * left out by closed reason. `ownOrigin` is Keiko's own server origin, which is never a target;
+ * `wanted` limits the answer, refusals included, to the registries it accepts; a scope that cannot
+ * be told is counted in any case, because it may be a wanted one.
  */
 export function resolveNpmRegistries(
   npmrc: string,
   env: Readonly<Record<string, string | undefined>>,
   ownOrigin?: string,
+  wanted: (registry: Pick<Declared, "source" | "scope">) => boolean = () => true,
 ): RepositoryResolution {
   const tally = new RefusalTally();
-  const entries = npmrcEntries(npmrc);
   const allowedEnv = repositoryResolutionEnvironment(env);
+  const entries = npmConfigEntries(npmrc, allowedEnv);
+  // A scope that cannot be told is left out, and counted like a registry that cannot be.
+  if (namesUnknownNpmScope(npmrc, env)) tally.add("url-interpolated");
   const repositories: ResolvedRepository[] = [];
-  for (const declared of declaredRegistries(entries)) {
+  for (const declared of declaredRegistries(entries).filter(wanted)) {
     if (isInterpolated(declared.url)) {
       tally.add("url-interpolated");
       continue;
@@ -213,7 +309,7 @@ export function resolveNpmRegistries(
       tally.add(admitted.reason);
       continue;
     }
-    const auth = authForRegistry(authByPrefix(entries, admitted.url.protocol), admitted.url);
+    const auth = authForRegistry(entries, admitted.url);
     const credential = resolveCredential(auth, allowedEnv);
     if (!credential.ok) {
       tally.add(credential.reason);

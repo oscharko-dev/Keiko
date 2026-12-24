@@ -1718,6 +1718,7 @@ it("retains acknowledged uncertainty when terminal persistence fails", async () 
   const broken = {
     find: journal.find.bind(journal),
     prepare: journal.prepare.bind(journal),
+    unconfirmedEarlierWrite: journal.unconfirmedEarlierWrite.bind(journal),
     prepareRetryableEffect: journal.prepareRetryableEffect.bind(journal),
     checkRetryableEffect: journal.checkRetryableEffect.bind(journal),
     settleManagedNonEffect: journal.settleManagedNonEffect.bind(journal),

@@ -1,3 +1,4 @@
+import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
 import {
   CodingRunAdmissionWindow,
@@ -25,13 +26,17 @@ import {
 import type { ScheduledWakeHost, ScheduledWakeStart } from "./codingScheduledWakes.js";
 
 const CLOSED_START = { ok: false, failureCode: "runtime-unavailable" } as const;
-const CONFLICTING_START = { ok: false, failureCode: "active-run-conflict" } as const;
+const CONFLICTING_START = {
+  ok: false,
+  failureCode: "active-run-conflict",
+  slotHold: "checkout-switching",
+} as const;
 const CLOSED_WAKE = { ok: false, refusal: "active-run-conflict" } as const;
 
 export interface CodingRunWindowView {
   readonly control: CodingWorkbenchRuntimeControl;
   readonly wakeHost: ScheduledWakeHost;
-  readonly canAdmitInteractiveRetry: () => boolean;
+  readonly retryHold: () => CodingWorkbenchSlotHold | undefined;
   readonly projection?: CodingSafeActivityProjection | undefined;
   readonly withRepositoryRemoval: CodingRuntimeOrchestrator["withRepositoryRemoval"];
   readonly close: () => readonly CodingRuntimeOrchestrator[];
@@ -49,14 +54,19 @@ export function createCodingRunWindowView(input: CodingRunWindowViewInput): Codi
   const window = new CodingRunAdmissionWindow(
     input.createActor,
     (actor) => actor.workspaceSelectionBlock()?.cause === "runtime-slot-held",
+    (actor) => actor.hasUnprovenRuntime(),
   );
   const wakeHost = scheduledWindowControl(input, window);
   return {
     control: scopedWorkbenchControl(input, window, wakeHost),
     wakeHost,
-    canAdmitInteractiveRetry: (): boolean => {
+    retryHold: (): CodingWorkbenchSlotHold | undefined => {
+      if (window.selectionReserved()) return "checkout-switching";
+      if (window.starting()) return "run-starting";
+      if (activeRow(input) !== undefined) return "run-executing";
       const block = wakeHost.blocked();
-      return block === undefined || block === "undo-window";
+      if (block === undefined || block === "undo-window") return undefined;
+      return window.current()?.workspaceSelectionBlock()?.cause ?? "runtime-slot-held";
     },
     projection: input.projection,
     close: () => window.close(),
@@ -87,11 +97,13 @@ function readViewStatus(
   input: CodingRunWindowViewInput,
   current: CodingRuntimeOrchestrator | undefined,
 ): CodingWorkbenchRuntimeSnapshot {
-  if (current !== undefined) return current.status();
-  const recent =
-    input.snapshots.listRecentActive(1)[0] ??
-    input.snapshots.listAll(1).find((row) => row.terminalAt !== undefined);
-  const snapshot = recent === undefined ? undefined : input.fallback.getSnapshot(recent.runId);
+  if (current?.workspaceSelectionBlock() !== undefined) return current.status();
+  const recent = activeRow(input);
+  if (recent === undefined && current !== undefined) return current.status();
+  const displayed =
+    recent ?? input.snapshots.listAll(1).find((row) => row.terminalAt !== undefined);
+  const snapshot =
+    displayed === undefined ? undefined : input.fallback.getSnapshot(displayed.runId);
   return snapshot ?? codingRuntimeIdleSnapshot(new Date());
 }
 
@@ -116,11 +128,6 @@ export async function shutdownCodingRunActors(
   if (faults.length === 1 && faults[0] instanceof Error) throw faults[0];
   if (faults.length > 0) throw new AggregateError(faults, "Coding run shutdown failed.");
   return results;
-}
-
-function unacknowledgedRecovery(input: CodingRunWindowViewInput): boolean {
-  const row = activeRow(input);
-  return row?.state === "recovery-required" && row.recoveryAcknowledgedAt === undefined;
 }
 
 type WindowOperation =
@@ -158,7 +165,11 @@ function interactiveWindowStarts(
         async (actor, previous) => {
           if (abandoned?.aborted === true || authority?.isCurrent() === false)
             return actor.start(body, correlationId, abandoned, authority);
-          if (!(await preparePrecedingActor(previous))) return CONFLICTING_START;
+          if (!(await preparePrecedingActor(previous)))
+            return {
+              ...CONFLICTING_START,
+              slotHold: previous?.startHold() ?? "runtime-slot-held",
+            };
           return actor.start(body, correlationId, abandoned, authority);
         },
         queuedAdmissionCancellation(abandoned, authority),
@@ -198,31 +209,23 @@ function scopedWorkbenchControl(
         results.at(-1) ?? { ok: true, snapshot: readViewStatus(input, undefined) }
       );
     },
-    hasLiveRun: () => activeRow(input) !== undefined,
+    hasLiveRun: () => window.starting() || activeRow(input) !== undefined,
     hasExecutingRun: () => codingRunExecutes(activeRow(input)),
-    ...windowSelection(input, window),
+    ...windowSelection(window),
   };
   return withLocalControl(input.fallback, view);
 }
 
 function windowSelection(
-  input: CodingRunWindowViewInput,
   window: CodingRunAdmissionWindow<CodingRuntimeOrchestrator>,
 ): Pick<
   CodingWorkbenchRuntimeControl,
   "workspaceSelectionBlock" | "workspaceSelectionRefused" | "admitWorkspaceSelection"
 > {
-  const block = (): ReturnType<CodingRuntimeOrchestrator["workspaceSelectionBlock"]> => {
-    const current = window.current();
-    if (current !== undefined) return current.workspaceSelectionBlock();
-    const row = activeRow(input);
-    return row?.state === "recovery-required" && row.recoveryAcknowledgedAt === undefined
-      ? { cause: "recovery-unacknowledged", runId: row.runId }
-      : undefined;
-  };
+  const block = (): ReturnType<CodingRuntimeOrchestrator["workspaceSelectionBlock"]> =>
+    window.current()?.workspaceSelectionBlock();
   const selectionRefused = (correlationId?: string): boolean =>
-    window.current()?.workspaceSelectionRefused(correlationId) ??
-    input.fallback.workspaceSelectionRecoveryRefused(block()?.runId, correlationId);
+    window.current()?.workspaceSelectionRefused(correlationId) ?? false;
   return {
     workspaceSelectionBlock: block,
     workspaceSelectionRefused: selectionRefused,
@@ -266,8 +269,7 @@ function scheduledWindowControl(
   const read = input.fallback.scheduledWakeHost();
   const current = (): ScheduledWakeHost | undefined => window.current()?.scheduledWakeHost();
   const blocked: ScheduledWakeHost["blocked"] = () => {
-    if (window.selectionReserved() || window.starting() || unacknowledgedRecovery(input))
-      return "run-active";
+    if (window.selectionReserved() || window.starting()) return "run-active";
     return current()?.blocked();
   };
   return {

@@ -1,4 +1,5 @@
 import { GITHUB_WRITE_LABELS, isGitHubToolExchange } from "./github-result-view";
+import { jiraDraftData, jiraDraftFellShort } from "./jira-draft-shortfall";
 import { gitHubReviewNotPublished } from "./jira-approval-dispatch";
 import {
   CHAT_TOOL_BATCH_TOOL_NAME,
@@ -589,6 +590,23 @@ function awaitsHumanInput(
     turnState === "pending"
   );
 }
+/** A confirmed or refused draft write that left issues out; an uncertain one keeps its warning. */
+function draftFellShort(exchange: ChatToolExchange, outcome: JiraMutationResultState): boolean {
+  if (outcome !== "succeeded" && outcome !== "rejected" && outcome !== "not-dispatched")
+    return false;
+  const data = jiraDraftData(
+    plainRecord(exchange.result?.data) ?? {},
+    plainRecord(exchange.draftProgress),
+  );
+  return jiraDraftFellShort(data, outcome === "succeeded");
+}
+function reportedMutationState(
+  exchange: ChatToolExchange,
+  outcome: JiraMutationResultState,
+): WidgetMessageKey {
+  if (jiraMutationUnchanged(exchange)) return "chat.jira.write.unchanged";
+  return draftFellShort(exchange, outcome) ? "chat.jira.write.partial" : OUTCOME_KEYS[outcome];
+}
 function managedMutationState(
   exchange: ChatToolExchange,
   turnState: ChatTurnState | undefined,
@@ -597,8 +615,7 @@ function managedMutationState(
   if (outcome === "succeeded" && mutationIdentityMissing(exchange)) return OUTCOME_KEYS.unknown;
   if (outcome === "succeeded" && succeededWithoutConfirmation(exchange))
     return OUTCOME_KEYS["succeeded-unconfirmed"];
-  if (outcome !== undefined)
-    return jiraMutationUnchanged(exchange) ? "chat.jira.write.unchanged" : OUTCOME_KEYS[outcome];
+  if (outcome !== undefined) return reportedMutationState(exchange, outcome);
   return exchange.result === undefined && turnState === "pending"
     ? OUTCOME_KEYS.pending
     : OUTCOME_KEYS.unknown;
@@ -645,6 +662,8 @@ export function jiraToolState(
 }
 export function jiraToolOutcomeHelp(state: WidgetMessageKey): WidgetMessageKey | undefined {
   switch (state) {
+    case "chat.jira.write.partial":
+      return "chat.jira.write.partialHelp";
     case "chat.jira.write.unchanged":
       return "chat.jira.write.unchangedHelp";
     case "chat.mcp.write.unconfirmed":

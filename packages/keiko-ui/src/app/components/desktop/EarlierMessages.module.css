@@ -1,0 +1,5 @@
+.cmpEarlierMessages {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-2) var(--space-3);
+}

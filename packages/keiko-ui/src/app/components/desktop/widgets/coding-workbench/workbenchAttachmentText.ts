@@ -19,12 +19,14 @@ import {
 
 /** Why no text came from the file; closed, so the composer's notice names it without the file. */
 export type WorkbenchTextFailure =
-  "unsupported" | "no-text" | "protected" | "too-large" | "damaged" | "unreadable";
+  "empty" | "unsupported" | "no-text" | "protected" | "too-large" | "damaged" | "unreadable";
 
 export interface WorkbenchText {
   readonly text: string;
   /** Whether the file itself is plain text, so it keeps its own name. */
   readonly plain: boolean;
+  /** Whether only the beginning fits; the text ends with the mark of the cut. */
+  readonly truncated: boolean;
 }
 
 const FAILURES: Readonly<Record<AttachmentTextFailure, WorkbenchTextFailure>> = {
@@ -39,11 +41,11 @@ const FAILURES: Readonly<Record<AttachmentTextFailure, WorkbenchTextFailure>> = 
 const MARKER_BYTES = utf8ByteLength(DOCUMENT_TRUNCATION_MARKER);
 
 /** The text within one attached text file's bound, the cut marked. */
-function fitted(text: string, truncated: boolean): string {
+function fitted(text: string, truncated: boolean): Pick<WorkbenchText, "text" | "truncated"> {
   const max = CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES;
-  if (!truncated && utf8ByteLength(text) <= max) return text;
+  if (!truncated && utf8ByteLength(text) <= max) return { text, truncated: false };
   const cut = truncateToUtf8Budget(text, max - MARKER_BYTES);
-  return cut + DOCUMENT_TRUNCATION_MARKER;
+  return { text: cut + DOCUMENT_TRUNCATION_MARKER, truncated: true };
 }
 
 /** `signal` ends with the draft the file was added to: its upload and the reader's parse stop. */
@@ -58,10 +60,10 @@ export async function workbenchTextOf(
     const read = await readPlainText(file, CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES);
     // A NUL byte marks a binary file under a text type: the runtime would refuse it as text.
     if (read === "not-utf8" || read.text.includes("\u0000")) return "unsupported";
-    if (read.text.trim().length === 0) return "no-text";
-    return { text: fitted(read.text, read.truncated), plain: true };
+    if (read.text.trim().length === 0) return "empty";
+    return { ...fitted(read.text, read.truncated), plain: true };
   }
   const read = await readAttachmentTextOf(file, undefined, signal);
   if (!read.ok) return FAILURES[read.reason];
-  return { text: fitted(read.text, read.truncated), plain: read.plain };
+  return { ...fitted(read.text, read.truncated), plain: read.plain };
 }

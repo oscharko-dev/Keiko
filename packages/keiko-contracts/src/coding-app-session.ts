@@ -14,13 +14,16 @@ import {
   isRecord,
   result,
   validateUntrustedDisplayText,
+  validateSafeId,
 } from "./coding-workbench-runtime-api-validation.js";
 import {
   validateCodingSafeActivityAnswerPage,
+  validateCodingSafeActivitySentPicture,
   validateCodingSafeActivityToolDetail,
   validateCodingSafeActivityFeed,
   validateCodingSafeActivityTextDeltas,
   type CodingSafeActivityAnswerPage,
+  type CodingSafeActivitySentPicture,
   type CodingSafeActivityToolDetail,
   type CodingSafeActivityFeed,
   type CodingSafeActivityTextDelta,
@@ -104,6 +107,11 @@ export const CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS = 32;
  * redeems the attestation and the handoff page that carries it both read this one value.
  */
 export const CODING_APP_SESSION_PAIRING_MAX_AGE_MS = 120_000;
+/**
+ * How long a page waits for the server's answer to "Connect browser". It is longer than any bound the
+ * server puts on its platform openers, so the page never gives up before the server has answered.
+ */
+export const CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS = 90_000;
 /** Maximum launcher-secret size, in UTF-8 bytes, on every channel and at both ends. */
 export const CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES = 512;
 
@@ -222,8 +230,17 @@ export interface CodingAppSessionSafeActivityContent {
   readonly textDeltas?: readonly CodingSafeActivityTextDelta[];
 }
 
+/** Live only. Never copy a model response or an activity snapshot for a gauge reading. */
+export interface CodingAppSessionModelProgress {
+  readonly kind: "model-progress";
+  readonly turnId?: string | undefined;
+  readonly runId: string;
+  readonly step: number;
+  readonly chars: number;
+}
+
 export type CodingAppSessionChannelContent =
-  CodingAppSessionTextContent | CodingAppSessionSafeActivityContent;
+  CodingAppSessionModelProgress | CodingAppSessionTextContent | CodingAppSessionSafeActivityContent;
 
 /**
  * The authenticated channel snapshot. Fail-closed (ADR-0141 D6): an unpaired caller receives the
@@ -248,6 +265,30 @@ export function contentFreeCodingAppSessionChannelSnapshot(): CodingAppSessionCh
   return { schemaVersion: CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION, content: null };
 }
 
+interface NullableFieldResponse {
+  readonly noun: string;
+  readonly path: string;
+  readonly field: string;
+  readonly valid: (held: unknown) => boolean;
+}
+
+/** The one shape of a fail-closed read: exact keys, correct version, and one valid field or `null`. */
+function validateNullableFieldResponse<T>(
+  value: unknown,
+  { noun, path, field, valid }: NullableFieldResponse,
+): CodingWorkbenchValidationResult<T> {
+  if (!isRecord(value)) return invalid(`${noun} must be an object`);
+  const errors = exactKeys(value, ["schemaVersion", field], path);
+  if (value.schemaVersion !== CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION) {
+    errors.push(`${path}.schemaVersion is invalid`);
+  }
+  if (!(field in value)) errors.push(`${path}.${field} is required`);
+  else if (value[field] !== null && !valid(value[field])) {
+    errors.push(`${path}.${field} is invalid`);
+  }
+  return result(value, errors);
+}
+
 /**
  * One page of a retained assistant answer the feed names (`fullAnswer`), read over the authenticated
  * channel. Fail-closed like the snapshot (ADR-0141 D6): an unpaired caller, an unknown run or
@@ -267,16 +308,12 @@ export function contentFreeCodingAppSessionAnswerResponse(): CodingAppSessionAns
 export function validateCodingAppSessionAnswerResponse(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingAppSessionAnswerResponse> {
-  if (!isRecord(value)) return invalid("answer response must be an object");
-  const errors = exactKeys(value, ["schemaVersion", "page"], "answerResponse");
-  if (value.schemaVersion !== CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION) {
-    errors.push("answerResponse.schemaVersion is invalid");
-  }
-  if (!("page" in value)) errors.push("answerResponse.page is required");
-  else if (value.page !== null && !validateCodingSafeActivityAnswerPage(value.page).ok) {
-    errors.push("answerResponse.page is invalid");
-  }
-  return result(value, errors);
+  return validateNullableFieldResponse(value, {
+    noun: "answer response",
+    path: "answerResponse",
+    field: "page",
+    valid: (held) => validateCodingSafeActivityAnswerPage(held).ok,
+  });
 }
 
 /**
@@ -298,16 +335,39 @@ export function contentFreeCodingAppSessionToolDetailResponse(): CodingAppSessio
 export function validateCodingAppSessionToolDetailResponse(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingAppSessionToolDetailResponse> {
-  if (!isRecord(value)) return invalid("tool detail response must be an object");
-  const errors = exactKeys(value, ["schemaVersion", "detail"], "toolDetailResponse");
-  if (value.schemaVersion !== CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION) {
-    errors.push("toolDetailResponse.schemaVersion is invalid");
-  }
-  if (!("detail" in value)) errors.push("toolDetailResponse.detail is required");
-  else if (value.detail !== null && !validateCodingSafeActivityToolDetail(value.detail).ok) {
-    errors.push("toolDetailResponse.detail is invalid");
-  }
-  return result(value, errors);
+  return validateNullableFieldResponse(value, {
+    noun: "tool detail response",
+    path: "toolDetailResponse",
+    field: "detail",
+    valid: (held) => validateCodingSafeActivityToolDetail(held).ok,
+  });
+}
+
+/**
+ * One picture a person sent with a message, read over the authenticated channel. Fail-closed like
+ * the snapshot (ADR-0141 D6): an unpaired caller, an unknown run or message, a file that is no
+ * picture and a picture no longer held all receive the same `picture: null` shape.
+ */
+export interface CodingAppSessionSentPictureResponse {
+  readonly schemaVersion: typeof CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION;
+  readonly picture: CodingSafeActivitySentPicture | null;
+}
+
+/** The single source of the fail-closed picture-free response. */
+export function contentFreeCodingAppSessionSentPictureResponse(): CodingAppSessionSentPictureResponse {
+  return { schemaVersion: CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION, picture: null };
+}
+
+/** Validate a sent picture response: exact keys, correct version, a valid picture or `null`. */
+export function validateCodingAppSessionSentPictureResponse(
+  value: unknown,
+): CodingWorkbenchValidationResult<CodingAppSessionSentPictureResponse> {
+  return validateNullableFieldResponse(value, {
+    noun: "sent picture response",
+    path: "sentPictureResponse",
+    field: "picture",
+    valid: (held) => validateCodingSafeActivitySentPicture(held).ok,
+  });
 }
 
 /** The content-free acknowledgement shape returned by pairing and lifecycle endpoints. */
@@ -329,9 +389,33 @@ function serializedUtf8Bytes(value: object): number {
   }
 }
 
+function checkModelProgress(value: Record<string, unknown>, path: string, errors: string[]): void {
+  errors.push(...exactKeys(value, ["kind", "runId", "turnId", "step", "chars"], path));
+  if ("turnId" in value) validateSafeId(value.turnId, path + ".turnId", errors, 128);
+  validateSafeId(value.runId, path + ".runId", errors, 128);
+  for (const [field, minimum] of [
+    ["step", 1],
+    ["chars", 0],
+  ] as const) {
+    const count = value[field];
+    if (
+      typeof count !== "number" ||
+      !Number.isSafeInteger(count) ||
+      count < minimum ||
+      count > 1_000_000_000
+    ) {
+      errors.push(path + "." + field + " must be a bounded count");
+    }
+  }
+}
+
 function checkChannelContent(value: unknown, path: string, errors: string[]): void {
   if (!isRecord(value)) {
     errors.push(`${path} must be an object or null`);
+    return;
+  }
+  if (value.kind === "model-progress") {
+    checkModelProgress(value, path, errors);
     return;
   }
   if (value.kind === "safe-activity") {

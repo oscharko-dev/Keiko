@@ -1469,7 +1469,7 @@ the npm folder package is built from the published release.
 
 **Companion prerelease for the npm folder package.** Because the package cannot be a release asset,
 a release owner publishes it afterwards with `.github/workflows/npm-folder-publish.yml`. The
-workflow runs `scripts/testing/qualify-npm-folder-package.mjs` on native hardware (`macos-15`,
+workflow runs `scripts/testing/qualify-npm-folder-package.mjs` on native hardware (`macos-26`,
 `macos-15-intel`, `windows-2025`): it builds the package from the published release with the one
 builder, extracts the ZIP with the platform's tool into a folder whose path holds a space, starts it
 through the real start file and proves the first start installs, health reports exactly the version,

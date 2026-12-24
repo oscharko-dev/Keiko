@@ -10,6 +10,7 @@ import {
   type CloneRepositoryOptions,
   type CloneRepositoryProgress,
 } from "./api";
+import { serverApiError } from "./api-shared-primitives";
 import { buildBffHeaders, newClientCorrelationId } from "./bff-correlation";
 import type { ProjectResponse } from "./types";
 
@@ -41,7 +42,7 @@ interface CloneFailureBody {
 
 function cloneFailureOf(data: { status?: unknown; body?: unknown }): ApiError {
   const { error = {} } = (data.body ?? {}) as { error?: CloneFailureBody };
-  const failure = new ApiError(
+  const failure = serverApiError(
     typeof error.code === "string" ? error.code : "INTERNAL",
     typeof error.message === "string" ? error.message : "The clone failed.",
     typeof data.status === "number" ? data.status : 500,

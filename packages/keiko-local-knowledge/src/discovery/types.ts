@@ -74,9 +74,17 @@ export type DiscoveryErrorCode =
   | "MALFORMED_INPUT"
   | "PARSER_TIMEOUT"
   | "PARSER_FAILED"
+  // The file is protected: a password, a certificate, a method no reader knows. Apart from
+  // PARSER_FAILED because its owner closed it on purpose. An Office file from before OOXML that was
+  // saved under a new extension looks the same from outside and is reported here, too.
+  | "ENCRYPTED_DOCUMENT"
+  // The path resolves to a location the workspace policy withholds.
+  | "POLICY_DENIED"
   | "STAT_FAILED"
   | "LIMIT_REACHED"
-  | "INVALID_SCOPE";
+  | "INVALID_SCOPE"
+  // An unexpected throw while one file was extracted or persisted; the file fails, the walk goes on.
+  | "INTERNAL_ERROR";
 
 export interface DiscoveryError {
   readonly code: DiscoveryErrorCode;
@@ -117,6 +125,14 @@ export type ExtractionEvent =
   | {
       readonly kind: "scope-error";
       readonly error: DiscoveryError;
+    }
+  // Extracting or persisting this one file threw. The file is recorded as failed and the walk goes
+  // on; the consumer decides how the document is reported.
+  | {
+      readonly kind: "file-error";
+      readonly relativePath: string;
+      readonly documentId: DocumentId;
+      readonly cause: unknown;
     }
   | {
       readonly kind: "cancelled";

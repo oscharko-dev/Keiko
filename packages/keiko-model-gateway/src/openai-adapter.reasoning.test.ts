@@ -1,3 +1,4 @@
+import { gatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import { CODE_REDACTION_REVISION } from "@oscharko-dev/keiko-security/redaction";
 // #3878: LiteLLM normalises a provider's reasoning as `reasoning_content` on chat-completion deltas
 // and messages (vLLM or Gemma behind a reasoning parser, Anthropic thinking blocks). The adapter
@@ -13,6 +14,7 @@ import { OpenAiAdapter, ResponseRedactionError } from "./openai-adapter.js";
 import type { ModelGatewayLogEvent, ModelGatewayLogSink } from "./observability.js";
 import type {
   GatewayRequest,
+  NormalizedResponse,
   GatewayStreamChunk,
   ModelProviderConfig,
   StreamReadBounds,
@@ -80,6 +82,102 @@ async function chunksOf(stream: AsyncIterable<GatewayStreamChunk>): Promise<Gate
   for await (const chunk of stream) chunks.push(chunk);
   return chunks;
 }
+
+describe("a configured key that is one of Keiko's own words", () => {
+  const config = {
+    ...CONFIG,
+    apiKey: "read",
+    reasoningContinuation: "required-with-tools" as const,
+  };
+  const name = "read_file";
+  const request = (): GatewayRequest & { readonly reasoningDelivery: "forward" } => ({
+    ...REQUEST,
+    reasoningDelivery: "forward" as const,
+    toolCatalog: gatewayCatalogAdvertisement(Date.now(), [name]),
+  });
+  const reasoning = "I should read it first.";
+  const toolCall = {
+    id: "call-1",
+    type: "function",
+    function: { name, arguments: '{"path":"a.txt"}' },
+  };
+
+  it.each([false, true])(
+    "keeps the turn, its required reasoning and the tool's name (stream=%s)",
+    async (stream) => {
+      const adapter = adapterAnswering(() =>
+        stream
+          ? sse([
+              streamDelta({ role: "assistant", reasoning_content: reasoning }),
+              streamDelta({ tool_calls: [{ index: 0, ...toolCall }] }),
+              finish("tool_calls"),
+              DONE,
+            ])
+          : json({
+              choices: [
+                {
+                  index: 0,
+                  message: {
+                    role: "assistant",
+                    content: "",
+                    reasoning_content: reasoning,
+                    tool_calls: [toolCall],
+                  },
+                  finish_reason: "tool_calls",
+                },
+              ],
+            }),
+      );
+
+      const response = stream
+        ? doneOf(await chunksOf(adapter.callStream(request(), config, BOUNDS))).response
+        : await adapter.call(request(), config);
+
+      expect(response.reasoning).toBe(reasoning);
+      expect(response.toolCalls.map((call) => call.name)).toEqual([name]);
+    },
+  );
+});
+
+describe("a configured credential inside a tool call's id", () => {
+  const answered = (apiKey: string, id: string): Promise<NormalizedResponse> =>
+    adapterAnswering(() =>
+      json({
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: "",
+              tool_calls: [
+                {
+                  id,
+                  type: "function",
+                  function: { name: "read_file", arguments: '{"path":"a"}' },
+                },
+              ],
+            },
+            finish_reason: "tool_calls",
+          },
+        ],
+      }),
+    ).call(
+      { ...REQUEST, toolCatalog: gatewayCatalogAdvertisement(Date.now(), ["read_file"]) },
+      { ...CONFIG, apiKey },
+    );
+
+  it("refuses the call when the id echoes a real key", async () => {
+    const secret = "synthetic-echoed-credential";
+
+    await expect(answered(secret, `call-${secret}`)).rejects.toThrow("invalid-arguments");
+  });
+
+  it("keeps the id when the key is one of Keiko's words", async () => {
+    const response = await answered("local", "call-local-1");
+
+    expect(response.toolCalls.map((call) => call.id)).toEqual(["call-local-1"]);
+  });
+});
 
 describe("opaque reasoning credential floor (#4059)", () => {
   it.each([false, true])(

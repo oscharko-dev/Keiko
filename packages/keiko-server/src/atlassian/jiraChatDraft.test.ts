@@ -40,6 +40,7 @@ import {
   executeJiraChatDraft,
   jiraDraftChildIntent,
   jiraDraftGuidance,
+  JIRA_DRAFT_UNPROVEN_GUIDANCE,
   JIRA_DRAFT_MIXED_REFUSAL_GUIDANCE,
   JIRA_DRAFT_PARTLY_LOCAL_REFUSAL_GUIDANCE,
   JIRA_DRAFT_UNKNOWN_SOURCE_REFUSAL_GUIDANCE,
@@ -634,6 +635,42 @@ describe("executeJiraChatDraft (#4178)", () => {
       expect(replay.data.guidance).toContain("Verify");
       expect(replay.data.guidance).toContain("remaining");
       expect(jira.posts()).toHaveLength(sent ? 2 : 1);
+    },
+  );
+
+  // FU-1219-64.1: before schema 107 the journal kept no receipt of an issue it found in Jira.
+  it.each(["attempted", "deadline", "blocked", "progress"] as const)(
+    "asks for a check in Jira when an old settlement cannot say whether the issue existed (%s)",
+    async (path) => {
+      const jira = syntheticJira();
+      const items = tree("root");
+      await executeJiraChatDraft(execution(jira, { items }));
+      const posts = jira.posts().length;
+      const fixture = journalFixture();
+      const input = execution(jira, { items }, [], fixture);
+      expect(itemsOf(await executeJiraChatDraft(input))).toMatchObject([
+        { state: "existing" },
+        { state: "existing" },
+      ]);
+      rewindSchemaFixture(fixture.db, 106);
+      runMigrations(fixture.db);
+      let initial: CatalogJsonObject | undefined;
+      const replay = await executeJiraChatDraft({
+        ...input,
+        ...(path === "deadline" ? { budget: { writeMs: 0, totalMs: 0 } } : {}),
+        retainProgress: (snapshot) => {
+          initial ??= snapshot();
+        },
+      });
+      const data = path === "progress" ? initial : replay.data;
+      const rows = data?.items as unknown as readonly CatalogJsonObject[];
+      const row = rows[path === "blocked" ? 1 : 0];
+      expect(row).toMatchObject({ state: "failed", replayed: true });
+      expect(row).not.toHaveProperty("issueKey");
+      expect(data?.guidance).toBe(JIRA_DRAFT_UNPROVEN_GUIDANCE);
+      expect(data?.outcome).toBe("not-dispatched");
+      expect(replay.isError).toBe(true);
+      expect(jira.posts()).toHaveLength(posts);
     },
   );
 
@@ -1878,6 +1915,11 @@ describe("what a draft run tells the model about items it could not create (#435
     for (const items of [[failed("a", undefined)], [failed("a", "jira"), failed("b", undefined)]])
       expect(jiraDraftGuidance(items)).toBe(JIRA_DRAFT_UNKNOWN_SOURCE_REFUSAL_GUIDANCE);
     expect(JIRA_DRAFT_UNKNOWN_SOURCE_REFUSAL_GUIDANCE).not.toMatch(/Jira refused|Keiko refused/u);
+  });
+  // The template gate refuses with violations only; it is still Keiko's refusal, not Jira's.
+  it("never leaves Keiko's share out because it carries no messages", () => {
+    const gated = { ...failed("a", "keiko"), detail: { violations: [] } };
+    expect(jiraDraftGuidance([gated, failed("b", "jira")])).toBe(JIRA_DRAFT_MIXED_REFUSAL_GUIDANCE);
   });
   it("names both when Keiko refused one item and Jira another, created or not", () => {
     for (const items of [

@@ -1,5 +1,6 @@
 import { mintChatSourceWithGitHub } from "./github/chatSourceRegistration.js";
-import { mintAndBoundChatTurn } from "./chat-tool-turn.js";
+import { chatModelToolReadiness, mintAndBoundChatTurn } from "./chat-tool-turn.js";
+import { logConversationAdmission } from "./conversation-readiness-log.js";
 import {
   mintAcceptedKnowledgeChatAuthority,
   prepareAcceptedKnowledgeChatAuthority,
@@ -37,16 +38,39 @@ export class KnowledgeChatToolTurn extends LocalChatSourceToolTurn {
     super(options, { consumerPort: knowledgeChatConsumerPort, owner: KNOWLEDGE_CHAT_SOURCE_OWNER });
   }
 }
+// A Pod question needs no tools: the route retrieves and the model answers in plain text
+// (docs/local-knowledge/knowledge-pods.md). Connected GitHub content does need them, and it is the
+// Chat's binding that says so: a model without tools never gets as far as the GitHub supplement.
+function answersInPlainText(
+  deps: UiHandlerDeps,
+  modelId: string,
+  readsGitHub: boolean,
+  correlationId: string,
+): boolean {
+  if (readsGitHub) return false;
+  const reason = chatModelToolReadiness(deps, modelId);
+  if (reason === undefined) return false;
+  const generation = deps.gatewayConfig?.generation();
+  logConversationAdmission("allowed-without-tools", correlationId, generation, generation, reason);
+  return true;
+}
+
 export async function createKnowledgeChatToolTurn(
   deps: UiHandlerDeps,
   modelId: string,
   message: ChatMessage,
   signal: AbortSignal,
   correlationId: string | undefined,
+  answersWithoutTools = false,
 ): Promise<KnowledgeChatToolTurn | undefined> {
-  if (chatKnowledgeScopes(deps.store.findChatById(message.chatId)).length === 0) return undefined;
+  const chat = deps.store.findChatById(message.chatId);
+  if (chatKnowledgeScopes(chat).length === 0) return undefined;
   if (deps.knowledgeChatCatalog === undefined) return undefined;
   const correlation = correlationIdOrUnknown(correlationId);
+  const readsGitHub = deps.githubChatCatalog !== undefined && chat?.githubPodBinding !== undefined;
+  if (answersWithoutTools && answersInPlainText(deps, modelId, readsGitHub, correlation)) {
+    return undefined;
+  }
   const managed = await deps.knowledgeChatCatalog.get();
   const bound = mintAndBoundChatTurn<KnowledgeChatTurnOptions["authority"]>(
     deps,

@@ -14,7 +14,6 @@ import {
 } from "@oscharko-dev/keiko-contracts/editor-agent";
 import {
   parseCodingWorkbenchRuntimeApprovalDecisionRequest,
-  parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest,
   parseCodingWorkbenchRuntimeRetryRequest,
   parseCodingWorkbenchRuntimeStartRequest,
   parseCodingWorkbenchRuntimeStopRequest,
@@ -448,19 +447,6 @@ async function handleRecoveryCommand(
   fixture: RuntimeFixtureState,
   options: RuntimeOptions,
 ): Promise<boolean> {
-  if (pathname.endsWith(`/${FIXTURE_RUN_ID}/recovery-ack`)) {
-    const request = await parsedRequest(
-      route,
-      parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest,
-      fixture,
-      FIXTURE_RUN_ID,
-    );
-    if (request !== null) {
-      fixture.recoveryAcknowledged = true;
-      await transition(route, fixture, "recovery-required");
-    }
-    return true;
-  }
   if (!pathname.endsWith(`/${FIXTURE_RUN_ID}/retry`)) return false;
   // A Retry body is the start's intent plus its stated selection; the fixture reads the intent.
   const retry = await parsedRequest(route, retryIntentOf, fixture);
@@ -468,10 +454,7 @@ async function handleRecoveryCommand(
     await refuseStart(route, options.retryRefusalCode);
     return true;
   }
-  if (retry !== null && fixture.recoveryAcknowledged) {
-    fixture.recoveryAcknowledged = false;
-    await transition(route, fixture, "running");
-  }
+  if (retry !== null) await transition(route, fixture, "running");
   return true;
 }
 

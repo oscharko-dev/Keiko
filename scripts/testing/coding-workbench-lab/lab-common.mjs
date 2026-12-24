@@ -261,9 +261,12 @@ export function labRepositoryPath(explicit, env = process.env, readText = readFi
   return root;
 }
 
-/** The body that makes the dev server work on the lab repository (POST /api/task-workspaces/local). */
+/**
+ * The body that makes the dev server work on the lab repository (POST /api/task-workspaces/local).
+ * `placeChosen`: whoever starts the lab names this copy as the place to work in.
+ */
 export function checkoutRequest(repo, branch) {
-  return { root: repo, branch, requestedBy: "studio-operator" };
+  return { root: repo, branch, requestedBy: "studio-operator", placeChosen: true };
 }
 
 /**
@@ -271,7 +274,7 @@ export function checkoutRequest(repo, branch) {
  * branch to select.
  */
 export function folderRequest(root) {
-  return { root, requestedBy: "studio-operator" };
+  return { root, requestedBy: "studio-operator", placeChosen: true };
 }
 
 /**

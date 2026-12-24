@@ -547,8 +547,9 @@ order in `mutex.ts`) and never call back into `reconcile()`.
 
 When a live pass cannot write a row because Coding holds the workspace, its report includes the
 closed `runHold` reason without changing the persisted instance. Only the exact admitted actor
-can establish `run-owned`. A reservation or retained Undo remains a write hold, and a durable
-unacknowledged run requires operator action in the Workbench. A missing or broken binding takes
+can establish `run-owned`. A reservation remains a write hold. A settled run's Undo
+window holds every write of the worktree, but not the pass or a selection, which write
+only Keiko's own records (#3904). An interrupted run holds nothing. A missing or broken binding takes
 precedence over every hold, including when a live advisory lock also protects the row.
 
 Conservative means: classify first, restore only if clean. The reconciliation

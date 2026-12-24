@@ -15,11 +15,9 @@ import {
   Component,
   Fragment,
   memo,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
-  useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -51,7 +49,9 @@ import {
   type RepositoryReferenceTextPart,
 } from "./repositoryReferences";
 import type { CitationPreviewController } from "./hooks/usePdfCitationPreview";
-import { useWindowStageEvidence } from "./hooks/useWindowStageEvidence";
+import { CopyButton } from "./copy/CopyButton";
+import copyStyles from "./copy/copyButton.module.css";
+import { tableText } from "./copy/table-text";
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const CopyIcon = Icons.copy;
 
@@ -104,115 +104,30 @@ interface RenderOptions {
 }
 
 // ---------------------------------------------------------------------------
-// Copy button for code blocks
-// ---------------------------------------------------------------------------
-
-type CopyState = "idle" | "copied" | "failed";
-
-function CopyFeedbackTimer({ reset }: { readonly reset: () => void }): null {
-  useWindowStageEvidence("markdown copy feedback");
-  useEffect(() => {
-    const timer = setTimeout(reset, 1500);
-    return (): void => clearTimeout(timer);
-  }, [reset]);
-  return null;
-}
-
-interface CodeCopyFeedback {
-  readonly copyState: CopyState;
-  readonly status: string;
-  readonly copyOrdinal: number;
-  readonly handleCopy: () => void;
-  readonly resetCopy: () => void;
-}
-
-function useCodeCopyFeedback(text: string): CodeCopyFeedback {
-  const [copyState, setCopyState] = useState<CopyState>("idle");
-  const [status, setStatus] = useState("");
-  const [copyOrdinal, setCopyOrdinal] = useState(0);
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return (): void => {
-      mounted.current = false;
-    };
-  }, []);
-  const resetCopy = useCallback(() => {
-    setCopyState("idle");
-    setStatus("");
-  }, []);
-
-  const handleCopy = useCallback(() => {
-    // navigator.clipboard is undefined in non-secure contexts (and unimplemented in jsdom).
-    // Guard with optional chaining + an explicit existence check, and surface the failure as
-    // an announced status message rather than a silent no-op (audit C135).
-    if (typeof navigator === "undefined" || navigator.clipboard?.writeText === undefined) {
-      setCopyState("failed");
-      setStatus("Clipboard unavailable. Select the code manually and copy it.");
-      return;
-    }
-    void navigator.clipboard.writeText(text).then(
-      () => {
-        if (!mounted.current) return;
-        setCopyState("copied");
-        setStatus("Code copied");
-        setCopyOrdinal((ordinal) => ordinal + 1);
-      },
-      () => {
-        if (!mounted.current) return;
-        setCopyState("failed");
-        setStatus("Clipboard access failed. Select the code manually and copy it.");
-      },
-    );
-  }, [text]);
-  return { copyState, status, copyOrdinal, handleCopy, resetCopy };
-}
-
-function CopyButton({ text }: { readonly text: string }): ReactNode {
-  const { copyState, status, copyOrdinal, handleCopy, resetCopy } = useCodeCopyFeedback(text);
-  const copied = copyState === "copied";
-  const failed = copyState === "failed";
-
-  return (
-    <div className="sm-code-copy-wrap">
-      {copied && <CopyFeedbackTimer key={copyOrdinal} reset={resetCopy} />}
-      <button
-        type="button"
-        className="sm-code-copy"
-        aria-label={copied ? "Copied" : "Copy code block"}
-        title={copied ? "Copied" : "Copy code block"}
-        data-copied={copied ? "true" : "false"}
-        data-failed={failed ? "true" : "false"}
-        onClick={handleCopy}
-      >
-        <CopyIcon size={13} aria-hidden="true" />
-        <span>{copied ? "Copied" : "Copy"}</span>
-      </button>
-      {/* WCAG 4.1.3 — the visible label swap alone is silent for screen readers
-          (the aria-label is not re-announced on change); a status region carries
-          the copy success / unavailable feedback (audit C135). <output> is the
-          native status live region (S6819) and is inline like the <span> it
-          replaces, so the surface keeps its box. */}
-      <output className="sm-code-copy-status">{status}</output>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Code highlighting
 // ---------------------------------------------------------------------------
 
+const FENCE_LANGUAGES: ReadonlyMap<string, Lang> = new Map([
+  ["", "code"],
+  ["typescript", "ts"],
+  ["tsx", "ts"],
+  ["javascript", "js"],
+  ["jsx", "js"],
+  ["node", "js"],
+  ["python", "py"],
+  ["shell", "sh"],
+  ["bash", "sh"],
+  ["zsh", "sh"],
+  ["markdown", "md"],
+  ["yml", "yaml"],
+  ["plaintext", "code"],
+  ["text", "code"],
+  ["plain", "code"],
+]);
+
 function codeLangFromMarkdown(language: string | undefined): Lang {
   const normalized = language?.trim().toLowerCase() ?? "";
-  if (normalized.length === 0) return "code";
-  if (normalized === "typescript" || normalized === "tsx") return "ts";
-  if (normalized === "javascript" || normalized === "jsx" || normalized === "node") return "js";
-  if (normalized === "python") return "py";
-  if (normalized === "shell" || normalized === "bash" || normalized === "zsh") return "sh";
-  if (normalized === "markdown") return "md";
-  if (normalized === "yml") return "yaml";
-  if (normalized === "plaintext" || normalized === "text" || normalized === "plain") return "code";
-  return langOf(`snippet.${normalized}`);
+  return FENCE_LANGUAGES.get(normalized) ?? langOf(`snippet.${normalized}`);
 }
 
 function tokenSpans(tokens: readonly Token[], lineIndex: number): ReactNode {
@@ -418,9 +333,7 @@ function renderCodeBlockHeader(
     <div className="sm-code-block-header">
       {/* "untitled" read like a missing file name; untagged fences are plain text (C307) */}
       <span className="sm-code-lang">{lang ?? "text"}</span>
-      <div className="sm-code-copy-wrap">
-        <CopyButton text={codeText} />
-      </div>
+      <CopyButton what="code" text={codeText} />
     </div>
   );
 }
@@ -569,6 +482,35 @@ function tableEndsInCell(node: SafeMarkdownNode): boolean {
   return last !== undefined && tableEndsInCell(last);
 }
 
+function renderTable(
+  node: SafeMarkdownNode,
+  key: string,
+  options: RenderOptions,
+  trailing: ReactNode | undefined,
+): ReactNode {
+  const inCell = tableEndsInCell(node);
+  return (
+    <Fragment key={key}>
+      {options.streaming ? null : (
+        <div className={copyStyles.cmpTableActions}>
+          <CopyButton
+            what="table"
+            text={tableText(node, (text) =>
+              sanitizeRepositoryEvidenceText(text, options.repositoryKnownPaths),
+            )}
+          />
+        </div>
+      )}
+      <div className="sm-table-wrapper">
+        <table className="sm-table" style={TABLE_WRAP_STYLE}>
+          {renderChildren(node, key, options, inCell ? trailing : undefined)}
+        </table>
+        {inCell ? null : trailing}
+      </div>
+    </Fragment>
+  );
+}
+
 function renderTableNode(
   node: SafeMarkdownNode,
   key: string,
@@ -578,17 +520,8 @@ function renderTableNode(
   const alignStyle = node.align !== undefined ? { textAlign: node.align } : undefined;
 
   switch (node.kind) {
-    case "table": {
-      const inCell = tableEndsInCell(node);
-      return (
-        <div key={key} className="sm-table-wrapper">
-          <table className="sm-table" style={TABLE_WRAP_STYLE}>
-            {renderChildren(node, key, options, inCell ? trailing : undefined)}
-          </table>
-          {inCell ? null : trailing}
-        </div>
-      );
-    }
+    case "table":
+      return renderTable(node, key, options, trailing);
 
     case "thead":
       return <thead key={key}>{renderChildren(node, key, options, trailing)}</thead>;

@@ -597,12 +597,18 @@ v23/v24 migration text remains unchanged, and the source receipt is absent from 
 
 An explicit new start preserves that lineage when an intervening linked run failed before adopting
 the draft. If an older version already lost the link, start may select one unique locally retained
-draft from the most recent 32 snapshots: its recovery must have been acknowledged and released,
+draft from the most recent 32 snapshots: its run must have ended,
 its task, workspace and canonical issue binding must match, and its known PR must have a matching
 successful internal commit receipt. Missing proof or multiple candidates leaves the new run
 unlinked. This creates only a new predecessor edge; it never rewrites historical rows, discovers
 ownership from a remote branch, restores approval, or publishes anything. The new run receives fresh
 authority and delivery still verifies the current local candidate and live remote identity.
+
+A denied or cancelled push or draft PR can be proposed again in the same live run.
+The exact withdrawn request must have received no approval. For the same checkout and
+payload the server records the next revision with a new proposal ID and asks again.
+An open card retains its ID. A spent approval cannot authorize a replacement. A stored
+proposal alone provides no proof of withdrawal after restart.
 
 Read-only restart and CI reconciliation confirm the retained remote head, base and known PR
 identity independently of newer or uncommitted local work. They cannot publish that work or

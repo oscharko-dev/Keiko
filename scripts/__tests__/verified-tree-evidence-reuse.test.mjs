@@ -1,3 +1,4 @@
+// quick-check: guard
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +7,11 @@ import { fileURLToPath } from "node:url";
 
 import YAML from "yaml";
 
-import { acceptMergedPullCandidate } from "../resolve-verified-tree-evidence.mjs";
+import {
+  acceptMergedPullCandidate,
+  REUSED_JOB_NAMES,
+  REUSED_JOB_PREFIXES,
+} from "../resolve-verified-tree-evidence.mjs";
 import { pullRequestJobNames } from "../lib/workflow-trigger-scenarios.mjs";
 import { describe, expect, it } from "vitest";
 
@@ -30,6 +35,7 @@ const jobs = workflow.jobs;
 const GATED_JOBS = Object.freeze([
   "semantic-duplication",
   "core-quality",
+  "repository-lint",
   "sonar-rules-engine",
   "coverage-packages",
   "coverage-ui",
@@ -43,13 +49,15 @@ const GATED_JOBS = Object.freeze([
   "ui",
 ]);
 
-const GUARD = "needs.verified-tree.outputs.tree-verified != 'true'";
+/** The guard names the job it stands on, so that no job can be left out on another one's proof. */
+const guard = (job) => `!contains(needs.verified-tree.outputs.proven-gates, ',${job},')`;
 
 /** Default job results for one aggregator case: everything green, no reuse. */
 const AGGREGATOR_DEFAULTS = Object.freeze({
   CHANGE_SCOPE_RESULT: "success",
   PROTECTED_BRANCH_RESULT: "success",
   CORE_QUALITY_RESULT: "success",
+  REPOSITORY_LINT_RESULT: "success",
   COVERAGE_SONAR_RESULT: "success",
   SECRET_SCAN_RESULT: "success",
   SEMANTIC_DUPLICATION_RESULT: "success",
@@ -65,6 +73,7 @@ const AGGREGATOR_DEFAULTS = Object.freeze({
   EDITOR_FAST_PR: "false",
   VERIFIED_TREE_RESULT: "success",
   TREE_VERIFIED: "false",
+  PROVEN_GATES: "",
   TREE_EVIDENCE_RUN_ID: "",
   TREE_EVIDENCE_HEAD_SHA: "",
   TREE_EVIDENCE_TREE_SHA: "",
@@ -75,10 +84,12 @@ const AGGREGATOR_DEFAULTS = Object.freeze({
 /** A fully populated reuse claim: tree proven, every gated job skipped by the guard. */
 const REUSING = Object.freeze({
   TREE_VERIFIED: "true",
+  PROVEN_GATES: `,${GATED_JOBS.join(",")},`,
   TREE_EVIDENCE_RUN_ID: "35494673014",
   TREE_EVIDENCE_HEAD_SHA: "ff5c58ea61685b4de7b9546c8ae7fe48fa75c77d",
   TREE_EVIDENCE_TREE_SHA: "a2847b68a9c436c015dd07e6e542169c1eb56470",
   CORE_QUALITY_RESULT: "skipped",
+  REPOSITORY_LINT_RESULT: "skipped",
   COVERAGE_SONAR_RESULT: "skipped",
   SEMANTIC_DUPLICATION_RESULT: "skipped",
   SONAR_RULES_ENGINE_RESULT: "skipped",
@@ -133,38 +144,27 @@ describe("verified-tree resolver job", () => {
 // pull-request runs alive and holding the concurrency group the new head's run waits on.
 const LIVE_PR =
   "(github.event_name != 'pull_request' || github.event.pull_request.state == 'open')";
-const COND = (extra) =>
-  "${{ !cancelled() && " + LIVE_PR + " && " + (extra ? extra + " && " : "") + GUARD + " }}";
+const COND = (job, extra) =>
+  "${{ !cancelled() && " + LIVE_PR + " && " + (extra ? extra + " && " : "") + guard(job) + " }}";
 const EDITOR_CLAUSE =
   "(github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor')";
 const DOC_ONLY_CLAUSE = "needs.change-scope.outputs.documentation-only != 'true'";
 // The ONE sanctioned escape from the guard (ADR-0178 D1, amended 2026-09-25): the coverage chain
-// and the SonarCloud analysis run on every push to `dev` even for a proven tree, because SonarCloud
+// runs on every push to `dev` even for a proven tree, because SonarCloud
 // files an analysis under the branch or pull request the scanner names — the pull-request analysis
 // measures the same bytes but never advances `dev`'s branch history. Only a `push` to exactly
 // `refs/heads/dev` qualifies; a pull request, a merge group or another branch keeps the plain guard.
 const DEV_PUSH_CLAUSE = "(github.event_name == 'push' && github.ref == 'refs/heads/dev')";
-const COND_OR_DEV_PUSH = () =>
-  "${{ !cancelled() && " + LIVE_PR + " && (" + GUARD + " || " + DEV_PUSH_CLAUSE + ") }}";
-// The coverage suites themselves take that escape only while the proving run's coverage cannot be
-// reused (ADR-0178 D1, amended for #4796): on a proven `dev` tree whose every coverage artifact is
-// still there, `Coverage and SonarCloud` merges those blobs and the ten suites do not run again.
-const DEV_PUSH_WITHOUT_REUSABLE_COVERAGE =
-  "(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')";
+const COND_OR_DEV_PUSH = (job) =>
+  "${{ !cancelled() && " + LIVE_PR + " && (" + guard(job) + " || " + DEV_PUSH_CLAUSE + ") }}";
+// The coverage suites themselves take no escape: on a proven `dev` tree the coverage resolver names
+// them only while the proving run's files are still there (ADR-0178 D1, amended for #4796, and D9).
 const WITH_NEW_PACKAGES = "needs.verified-tree.outputs.coverage-complement != '[]'";
 const WITH_NEW_UI = "needs.verified-tree.outputs.coverage-pr-ui != 'true'";
 const WITH_SELECTED_UI = "needs.change-scope.outputs.test-ui != 'false'";
 const WITH_SELECTED_SCRIPTS = "needs.change-scope.outputs.test-packages == ''";
-const COND_OR_UNREUSED_DEV_PUSH = (scope = "") =>
-  "${{ !cancelled() && " +
-  LIVE_PR +
-  " && (" +
-  GUARD +
-  " || " +
-  DEV_PUSH_WITHOUT_REUSABLE_COVERAGE +
-  ")" +
-  (scope ? " && " + scope : "") +
-  " }}";
+const COND_COVERAGE = (job, scope) =>
+  "${{ !cancelled() && " + LIVE_PR + " && " + guard(job) + " && " + scope + " }}";
 
 /**
  * The EXACT condition each gated job must carry. A substring check would also accept a
@@ -178,19 +178,22 @@ const WITHOUT_HOTFIX = (condition) =>
   condition.replace(/ \}\}$/u, " && needs.verified-tree.outputs.hotfix-lane != 'true' }}");
 
 const EXPECTED_CONDITIONS = Object.freeze({
-  "semantic-duplication": COND(),
-  "core-quality": COND(),
-  "sonar-rules-engine": COND(),
-  "coverage-packages": WITHOUT_HOTFIX(COND_OR_UNREUSED_DEV_PUSH(WITH_NEW_PACKAGES)),
-  "coverage-ui": WITHOUT_HOTFIX(COND_OR_UNREUSED_DEV_PUSH(`${WITH_SELECTED_UI} && ${WITH_NEW_UI}`)),
-  "coverage-scripts": WITHOUT_HOTFIX(COND_OR_UNREUSED_DEV_PUSH(WITH_SELECTED_SCRIPTS)),
-  "coverage-sonar": WITHOUT_HOTFIX(COND_OR_DEV_PUSH()),
-  "build-scan-sbom-smoke": COND(EDITOR_CLAUSE),
-  "cross-platform-smoke": COND(DOC_ONLY_CLAUSE),
-  "portable-secure-read": COND(DOC_ONLY_CLAUSE),
-  "firefox-smoke": WITHOUT_HOTFIX(COND(EDITOR_CLAUSE)),
-  "webkit-smoke": WITHOUT_HOTFIX(COND(EDITOR_CLAUSE)),
-  ui: COND(),
+  "semantic-duplication": COND("semantic-duplication"),
+  "core-quality": COND("core-quality"),
+  "repository-lint": WITHOUT_HOTFIX(COND("repository-lint")),
+  "sonar-rules-engine": COND("sonar-rules-engine"),
+  "coverage-packages": WITHOUT_HOTFIX(COND_COVERAGE("coverage-packages", WITH_NEW_PACKAGES)),
+  "coverage-ui": WITHOUT_HOTFIX(
+    COND_COVERAGE("coverage-ui", `${WITH_SELECTED_UI} && ${WITH_NEW_UI}`),
+  ),
+  "coverage-scripts": WITHOUT_HOTFIX(COND_COVERAGE("coverage-scripts", WITH_SELECTED_SCRIPTS)),
+  "coverage-sonar": WITHOUT_HOTFIX(COND_OR_DEV_PUSH("coverage-sonar")),
+  "build-scan-sbom-smoke": COND("build-scan-sbom-smoke", EDITOR_CLAUSE),
+  "cross-platform-smoke": COND("cross-platform-smoke", DOC_ONLY_CLAUSE),
+  "portable-secure-read": COND("portable-secure-read", DOC_ONLY_CLAUSE),
+  "firefox-smoke": WITHOUT_HOTFIX(COND("firefox-smoke", EDITOR_CLAUSE)),
+  "webkit-smoke": WITHOUT_HOTFIX(COND("webkit-smoke", EDITOR_CLAUSE)),
+  ui: COND("ui"),
 });
 
 /**
@@ -222,17 +225,6 @@ function runResolver(env) {
   };
 }
 
-/** Inventory entries the resolver requires evidence for, read from its source. */
-function resolverInventory(constant) {
-  const source = readFileSync(
-    join(repoRoot, "scripts", "resolve-verified-tree-evidence.mjs"),
-    "utf8",
-  );
-  const body =
-    new RegExp(constant + " = Object.freeze\\(\\[([\\s\\S]*?)\\]", "u").exec(source)?.[1] ?? "";
-  return [...body.matchAll(/"([^"]+)"/gu)].map((match) => match[1]);
-}
-
 describe("every expensive job is gated on proven-tree evidence", () => {
   it.each(GATED_JOBS)("%s carries EXACTLY the approved condition", (name) => {
     expect(String(jobs[name].if)).toBe(EXPECTED_CONDITIONS[name]);
@@ -256,9 +248,8 @@ describe("every expensive job is gated on proven-tree evidence", () => {
 describe("the resolver refuses every event that may not reuse", () => {
   // An EMPTY event name is refused one step earlier, by the required-variable check, so it is
   // asserted separately below rather than here.
-  // `pull_request` is admitted only for a title- or body-only edit (ADR-0178 D6); every other
-  // pull-request event is refused before any lookup by the describe block that follows.
-  it.each(["workflow_dispatch", "schedule", "pushy", "Push", "MERGE_GROUP"])(
+  // A pull-request run produces the evidence and never reuses any (ADR-0178 D6).
+  it.each(["pull_request", "workflow_dispatch", "schedule", "pushy", "Push", "MERGE_GROUP"])(
     "refuses event %s on the event itself, before any lookup",
     (event) => {
       const outcome = runResolver({
@@ -291,49 +282,6 @@ describe("the resolver refuses every event that may not reuse", () => {
   });
 });
 
-// ADR-0178 D6 admits exactly one pull-request event, a title- or body-only edit. Every other
-// pull-request event, a base retarget included, is refused on its payload before any lookup; the
-// unusable token would otherwise change the reason.
-describe("the resolver refuses every pull-request event but a title or body edit", () => {
-  const head = { sha: "1".repeat(40) };
-  it.each([
-    ["opened", { action: "opened", pull_request: { head } }],
-    ["synchronize", { action: "synchronize", pull_request: { head } }],
-    ["reopened", { action: "reopened", pull_request: { head } }],
-    ["ready_for_review", { action: "ready_for_review", pull_request: { head } }],
-    ["a base retarget", { action: "edited", changes: { base: {} }, pull_request: { head } }],
-    [
-      "a base and body edit",
-      { action: "edited", changes: { base: {}, body: {} }, pull_request: { head } },
-    ],
-  ])("refuses %s on the payload, before any lookup", (_label, event) => {
-    const eventPath = join(mkdtempSync(join(tmpdir(), "keiko-resolver-event-")), "event.json");
-    writeFileSync(eventPath, JSON.stringify(event));
-    const outcome = runResolver({
-      GITHUB_EVENT_PATH: eventPath,
-      KEIKO_CANDIDATE_TREE_SHA: "2".repeat(40),
-      KEIKO_EVENT_NAME: "pull_request",
-      KEIKO_REPOSITORY: "oscharko-dev/Keiko",
-      KEIKO_HEAD_SHA: "0".repeat(40),
-      KEIKO_TOKEN: "unused-the-event-is-refused-first",
-    });
-    expect(outcome.verified).toBe("false");
-    expect(outcome.reason).toContain("only a title or body edit may reuse pull-request evidence");
-  });
-
-  it("refuses a pull-request event without a payload", () => {
-    const outcome = runResolver({
-      GITHUB_EVENT_PATH: "",
-      KEIKO_EVENT_NAME: "pull_request",
-      KEIKO_REPOSITORY: "oscharko-dev/Keiko",
-      KEIKO_HEAD_SHA: "0".repeat(40),
-      KEIKO_TOKEN: "unused",
-    });
-    expect(outcome.verified).toBe("false");
-    expect(outcome.reason).toContain("pull-request event payload is unavailable");
-  });
-});
-
 // A candidate run is only evidence if it EXECUTED every job this run skips, which holds only while
 // the resolver's inventory covers all of them. A job gated in the workflow but missing from the
 // resolver would let an unmeasured gate pass itself off as proven.
@@ -352,8 +300,8 @@ function gatedDisplayNames(job) {
 }
 
 describe("the resolver inventory covers every gated job", () => {
-  const names = resolverInventory("REUSED_JOB_NAMES");
-  const prefixes = resolverInventory("REUSED_JOB_PREFIXES");
+  const names = REUSED_JOB_NAMES;
+  const prefixes = REUSED_JOB_PREFIXES;
 
   it("reads a non-empty inventory, so a parsing regression cannot pass this vacuously", () => {
     expect(names.length).toBeGreaterThan(0);
@@ -409,7 +357,13 @@ const BROWSER_SMOKE_JOBS = [
 describe.each(BROWSER_SMOKE_JOBS)("complete $browser smoke shards", (browser) => {
   it("distributes the full selection without increasing workers or the smoke deadline", () => {
     const job = jobs[browser.job];
-    expect(job.strategy).toEqual({ "fail-fast": false, matrix: { shard: [1, 2] } });
+    expect(job.strategy).toEqual({
+      "fail-fast": false,
+      matrix: {
+        shard: [1, 2],
+        exclude: `\${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['${browser.job}'] || fromJSON('[]') }}`,
+      },
+    });
     expect(job.permissions).toEqual({ contents: "read" });
     const smoke = job.steps.find((step) => step.name === browser.step);
     // #4810: the smoke runs whenever the fail-open classifier cannot prove that no changed path
@@ -472,7 +426,13 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
     expect(jobs["node-26-compatibility"]).toBeUndefined();
     expect(jobs["runtime-qualification"]).toBeUndefined();
     const job = jobs["coverage-packages"];
-    expect(job.strategy).toEqual({ "fail-fast": false, matrix: { shard: [1, 2, 3, 4, 5, 6] } });
+    expect(job.strategy).toEqual({
+      "fail-fast": false,
+      matrix: {
+        shard: [1, 2, 3, 4, 5, 6],
+        exclude: "${{ fromJSON(needs.verified-tree.outputs.proven-package-shards || '[]') }}",
+      },
+    });
     expect(job["timeout-minutes"]).toBe(45);
     expect(job["continue-on-error"]).toBeUndefined();
     const coverage = job.steps.find((step) => step.name === "Measure package coverage shard");
@@ -592,6 +552,14 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
 });
 
 describe("the aggregator still fails closed", () => {
+  it("never reuses a tree while the repository lint failed or did not report", () => {
+    for (const result of ["failure", "cancelled", ""]) {
+      expect(runAggregator({ REPOSITORY_LINT_RESULT: result })).toBe(1);
+      expect(runAggregator({ ...REUSING, REPOSITORY_LINT_RESULT: result })).toBe(1);
+    }
+    expect(runAggregator({ REPOSITORY_LINT_RESULT: "skipped" })).toBe(1);
+  });
+
   it.each(["failure", "cancelled", "skipped", "", "unknown"])(
     "rejects unsuccessful required coverage/test result %s for a code change",
     (result) => {
@@ -618,12 +586,27 @@ describe("the aggregator still fails closed", () => {
     expect(job.strategy.matrix.include).toEqual([
       { platform_target: "linux-x64", runner: "ubuntu-latest" },
       { platform_target: "windows-x64", runner: "windows-latest" },
-      { platform_target: "macos-arm64", runner: "macos-15" },
+      { platform_target: "macos-arm64", runner: "macos-26" },
       { platform_target: "macos-x64", runner: "macos-15-intel" },
     ]);
-    expect(job.steps.at(-1).run).toBe(
-      "node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}",
+    const qualify = job.steps.filter(
+      (step) =>
+        step.run === "node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}",
     );
+    expect(qualify).toHaveLength(1);
+    // A leg the pull-request run proved is left out on `dev` (ADR-0178 D9). Where our Mac answers the
+    // macOS arm64 leg it is left out too: there a step demands the signed proof and is red without it.
+    expect(qualify[0].if).toBe("env.PROVEN != 'true' && env.OURS != 'true'");
+    expect(job.env.PROVEN).toBe(
+      "${{ contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) }}",
+    );
+    expect(job.env.OURS).toBe(
+      "${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.outputs.ours == 'true' }}",
+    );
+    const demand = job.steps.find((step) => step.name === "Require the signed proof of our Mac");
+    expect(demand.if).toBe("env.OURS == 'true'");
+    expect(demand["continue-on-error"]).toBeUndefined();
+    expect(demand.run).toContain("--require mac-arm64-secure-read");
     expect(jobs.ci.needs).toContain("portable-secure-read");
     expect(jobs.ci.steps[0].env.PORTABLE_SECURE_READ_RESULT).toBe(
       "${{ needs.portable-secure-read.result }}",
@@ -632,6 +615,30 @@ describe("the aggregator still fails closed", () => {
   it("accepts a complete reuse claim whose gates were skipped by the guard", () => {
     expect(runAggregator(REUSING)).toBe(0);
   });
+
+  // ADR-0178 D9: a gate the resolver does not name must have run and passed here.
+  it.each(GATED_JOBS.filter((job) => jobs.ci.needs.includes(job)))(
+    "refuses a skipped %s that no proof names",
+    (job) => {
+      const variable = Object.entries(jobs.ci.steps[0].env).find(
+        ([, value]) => value === `\${{ needs.${job}.result }}`,
+      )[0];
+      const unproven = {
+        ...REUSING,
+        PROVEN_GATES: `,${GATED_JOBS.filter((name) => name !== job).join(",")},`,
+      };
+      expect(runAggregator({ ...unproven, [variable]: "skipped" })).toBe(1);
+      expect(runAggregator({ ...unproven, [variable]: "failure" })).toBe(1);
+      expect(runAggregator({ ...unproven, [variable]: "success" })).toBe(0);
+    },
+  );
+
+  it.each(["CHANGE_SCOPE_RESULT", "PROTECTED_BRANCH_RESULT", "SECRET_SCAN_RESULT"])(
+    "never accepts a skipped %s, which every run measures itself",
+    (variable) => {
+      expect(runAggregator({ ...REUSING, [variable]: "skipped" })).toBe(1);
+    },
+  );
 
   // A push to `dev` reuses the other gates but runs the coverage chain and the Sonar analysis
   // (ADR-0178 D1, 2026-09-25): a passed analysis is an always-on gate that ran, a failed one is
@@ -702,12 +709,14 @@ describe("acceptMergedPullCandidate", () => {
     merged_at: "2026-09-20T07:16:40Z",
     merge_commit_sha: SHA,
     head: { sha: "ff5c58ea61685b4de7b9546c8ae7fe48fa75c77d" },
+    base: { ref: "dev" },
   });
 
   it("accepts the pull request this commit is the squash of", () => {
     expect(acceptMergedPullCandidate(valid, SHA)).toEqual({
       number: 3561,
       headSha: "ff5c58ea61685b4de7b9546c8ae7fe48fa75c77d",
+      base: "dev",
     });
   });
 
@@ -735,6 +744,8 @@ describe("acceptMergedPullCandidate", () => {
     ["the head sha is missing", { ...valid, head: {} }],
     ["the head is missing", { ...valid, head: undefined }],
     ["the head sha is empty", { ...valid, head: { sha: "" } }],
+    ["the base is missing", { ...valid, base: undefined }],
+    ["the base name is empty", { ...valid, base: { ref: "" } }],
   ])("refuses a candidate with no usable identity (%s)", (_d, candidate) => {
     expect(acceptMergedPullCandidate(candidate, SHA)).toBeNull();
   });
@@ -745,66 +756,6 @@ describe("acceptMergedPullCandidate", () => {
       expect(acceptMergedPullCandidate(candidate, SHA)).toBeNull();
     },
   );
-});
-
-// #4513: a title- or body-only edit reused the evidence and skipped `ui` and
-// `build-scan-sbom-smoke`. GitHub does not evaluate a skipped job's name expression, so their checks
-// carried the raw expression and branch protection waited for both protected names forever.
-describe("protected checks on a reused pull-request edit", () => {
-  const PROTECTED_NAME = /&& '([^']+)' \|\| 'inactive PR - /u;
-  const skippedOnReuse = Object.entries(jobs)
-    .filter(([, job]) => PROTECTED_NAME.test(String(job.name)))
-    .filter(([, job]) => String(job.if ?? "").includes("tree-verified != 'true'"))
-    .map(([id, job]) => ({ id, name: PROTECTED_NAME.exec(job.name)[1] }));
-  const standIn = jobs["reused-required-checks"];
-
-  it("finds the protected jobs that a verified tree skips", () => {
-    expect(skippedOnReuse.map(({ id }) => id).sort()).toEqual(["build-scan-sbom-smoke", "ui"]);
-  });
-
-  it("reports every such protected name for exactly an open pull request's verified reuse", () => {
-    expect(standIn?.name).toBe("${{ matrix.check }}");
-    expect([...standIn.strategy.matrix.check].sort()).toEqual(
-      skippedOnReuse.map(({ name }) => name).sort(),
-    );
-    expect(standIn.needs).toBe("verified-tree");
-    expect(standIn.if).toBe(
-      "${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && needs.verified-tree.outputs.tree-verified == 'true' }}",
-    );
-    expect(standIn.permissions).toEqual({});
-  });
-
-  it("fails closed unless the resolver verified the tree and named its evidence", () => {
-    const [step] = standIn.steps;
-    expect(step.env).toMatchObject({
-      VERIFIED_TREE_RESULT: "${{ needs.verified-tree.result }}",
-      TREE_VERIFIED: "${{ needs.verified-tree.outputs.tree-verified }}",
-      EVIDENCE_RUN_ID: "${{ needs.verified-tree.outputs.evidence-run-id }}",
-      EVIDENCE_TREE_SHA: "${{ needs.verified-tree.outputs.evidence-tree-sha }}",
-    });
-    const run = (env) =>
-      spawnSync("bash", ["-c", step.run], {
-        encoding: "utf8",
-        env: { PATH: process.env.PATH, ...env },
-      });
-    const verified = {
-      VERIFIED_TREE_RESULT: "success",
-      TREE_VERIFIED: "true",
-      EVIDENCE_RUN_ID: "44954604344",
-      EVIDENCE_TREE_SHA: "a".repeat(40),
-      CHECK_NAME: "ui",
-    };
-    expect(run(verified).status).toBe(0);
-    for (const broken of [
-      { VERIFIED_TREE_RESULT: "failure" },
-      { TREE_VERIFIED: "false" },
-      { EVIDENCE_RUN_ID: "" },
-      { EVIDENCE_RUN_ID: "12; echo" },
-      { EVIDENCE_TREE_SHA: "abc" },
-    ]) {
-      expect(run({ ...verified, ...broken }).status, JSON.stringify(broken)).toBe(1);
-    }
-  });
 });
 
 // ADR-0178 D1 (#4796): a proven `dev` tree merges the proving run's coverage. The analysis job must
@@ -840,11 +791,13 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
     expect(fromRun).toHaveLength(3);
     expect(local).toHaveLength(3);
     for (const step of fromRun) {
-      const condition =
-        step.with.name === "coverage-report-ui"
-          ? "${{ (" + REUSED + ") || needs.verified-tree.outputs.coverage-pr-ui == 'true' }}"
-          : "${{ " + REUSED + " }}";
-      expect(step.if).toBe(condition);
+      // ADR-0178 D9: single shards come from the proving run too, named by an exact pattern.
+      const single = {
+        ".vitest-reports": "coverage-package-blobs != ''",
+        ".vitest-reports-scripts": "coverage-script-blobs != ''",
+        "packages/keiko-ui/coverage": "coverage-pr-ui == 'true'",
+      }[step.with.path];
+      expect(step.if).toBe("${{ (" + REUSED + ") || needs.verified-tree.outputs." + single + " }}");
       expect(step.with["run-id"]).toBe("${{ needs.verified-tree.outputs.evidence-run-id }}");
       expect(step.with.repository).toBe("${{ github.repository }}");
     }
@@ -865,6 +818,7 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
   it("records fresh green controls only after measuring the whole suite in this run", () => {
     const receipt = steps.find((step) => step.name === "Record a complete green full-test control");
     expect(receipt.if).toContain("needs.verified-tree.outputs.coverage-pr-packages != 'true'");
+    expect(receipt.if).toContain("needs.verified-tree.outputs.coverage-partial != 'true'");
     for (const suite of ["packages", "ui", "scripts"]) {
       expect(receipt.if).toContain(`needs.coverage-${suite}.result == 'success'`);
     }

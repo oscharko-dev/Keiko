@@ -1,0 +1,63 @@
+/* The colours of the file types (files.html). The pen (--ft-*) is readable as text, at least 4.5:1
+   on every surface a file name stands on. The fill (--ft-*-fill) is the format's known colour on
+   the sheet; it carries no meaning alone, the label or sign says the same. */
+:root {
+  --ft-red: #ff8a80;
+  --ft-red-fill: #7a2721;
+  --ft-word: #82b1ff;
+  --ft-word-fill: #1f4380;
+  --ft-green: #5fd08e;
+  --ft-green-fill: #1c5636;
+  --ft-orange: #ff9a6b;
+  --ft-orange-fill: #7a3415;
+  --ft-yellow: #f3dc45;
+  --ft-yellow-fill: #6b5c00;
+  --ft-blue: #6db6f8;
+  --ft-blue-fill: #1b4b78;
+  --ft-cyan: #4fd0e6;
+  --ft-cyan-fill: #11525f;
+  --ft-violet: #c3a1f7;
+  --ft-violet-fill: #4b2f78;
+  --ft-pink: #f58ad0;
+  --ft-pink-fill: #712558;
+  --ft-amber: #f2b63c;
+  --ft-amber-fill: #6b4700;
+  --ft-brown: #dfa577;
+  --ft-brown-fill: #623c1f;
+  --ft-slate: #aab4b8;
+  --ft-slate-fill: #3f494e;
+}
+:root[data-theme="light"] {
+  --ft-red: #b91c1c;
+  --ft-red-fill: #ff9c92;
+  --ft-word: #1f56ad;
+  --ft-word-fill: #9cc2ff;
+  --ft-green: #146c3a;
+  --ft-green-fill: #8fdcab;
+  --ft-orange: #a93509;
+  --ft-orange-fill: #ffb38a;
+  --ft-yellow: #5e4b00;
+  --ft-yellow-fill: #f7df1e;
+  --ft-blue: #1f64ab;
+  --ft-blue-fill: #96cbf8;
+  --ft-cyan: #006a80;
+  --ft-cyan-fill: #86dcec;
+  --ft-violet: #6b35b0;
+  --ft-violet-fill: #cfb3fb;
+  --ft-pink: #a81376;
+  --ft-pink-fill: #ffabdc;
+  --ft-amber: #7d4400;
+  --ft-amber-fill: #fcc64f;
+  --ft-brown: #84451a;
+  --ft-brown-fill: #e3b48e;
+  --ft-slate: #53616a;
+  --ft-slate-fill: #cdd7db;
+}
+.ft {
+  color: var(--ft);
+  display: block;
+  flex: none;
+}
+.ft .ft-fill {
+  fill: var(--ft-fill);
+}

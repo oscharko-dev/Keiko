@@ -69,6 +69,28 @@ function continuationIsLive(
     chatApprovalContinuationIsLive(options.deps.store, context.userMessageId)
   );
 }
+function sentBefore(
+  options: JiraChatAdmissionOptions,
+  context: JiraChatCatalogContext,
+  identity: JiraChatWriteActionIdentity,
+  podId: string,
+): boolean {
+  const { operation, actionDigest } = identity;
+  const turnRef =
+    context.userMessageId === undefined
+      ? undefined
+      : options.deps.store.findMessageById(context.userMessageId)?.canonicalTurnRef;
+  return (
+    turnRef !== undefined &&
+    options.deps.store.chatToolMutations?.unconfirmedEarlierWrite({
+      chatId: context.chatId,
+      operation,
+      actionDigest,
+      podId,
+      turnRef,
+    }) === true
+  );
+}
 function currentWrite(
   options: JiraChatAdmissionOptions,
   action: JiraChatCatalogAction,
@@ -87,11 +109,10 @@ function currentWrite(
   const registry = options.deps.atlassianActionApprovalRegistry;
   if (!current.ok || identity === undefined || registry === undefined || context.signal.aborted)
     return undefined;
-  const policy = jiraChatWriteDisposition(
-    identity.operation,
-    current.envelope,
-    options.reciprocalLink === true,
-  );
+  const policy = jiraChatWriteDisposition(identity.operation, current.envelope, {
+    reciprocalLink: options.reciprocalLink === true,
+    sentBefore: sentBefore(options, context, identity, current.envelope.subject.podId),
+  });
   const entry = registry.findChatWriteApproval(
     current.envelope.subject,
     context.authorityReference,
@@ -211,6 +232,21 @@ export async function requestCatalogWriteApproval(
     : undefined;
 }
 
+/** Why this write asks a person even where the mode would send it without asking. */
+function confirmationMarks(
+  options: JiraChatAdmissionOptions,
+  context: JiraChatCatalogContext,
+  identity: JiraChatWriteActionIdentity,
+  podId: string,
+): Pick<JiraChatWriteActionIdentity, "reciprocalLink" | "sentBefore"> {
+  return {
+    ...(options.reciprocalLink && identity.operation === "jira.upsert-remote-link"
+      ? { reciprocalLink: true }
+      : {}),
+    ...(sentBefore(options, context, identity, podId) ? { sentBefore: true } : {}),
+  };
+}
+
 /** The approval a person must decide, if this write needs one. */
 async function requestedApproval(
   options: JiraChatAdmissionOptions,
@@ -221,15 +257,21 @@ async function requestedApproval(
   if (identity === undefined || options.reviewableWrite?.(action) !== true) return undefined;
   const reviewed = await reviewedIdentity(options, action, identity);
   if (reviewed === undefined) return undefined;
+  const current = resolveCurrentJiraChatAuthority(
+    options.deps,
+    context.chatId,
+    context.authorityReference,
+    new Date(options.now()).toISOString(),
+    context.correlationId,
+  );
+  if (!current.ok) return undefined;
   const result = requestJiraChatWriteApproval(
     options.deps,
     context.chatId,
     context.authorityReference,
     {
       ...(await withApprovalNames(options, action, reviewed)),
-      ...(options.reciprocalLink && identity.operation === "jira.upsert-remote-link"
-        ? { reciprocalLink: true }
-        : {}),
+      ...confirmationMarks(options, context, identity, current.envelope.subject.podId),
     },
     new Date(options.now()).toISOString(),
     context.correlationId,

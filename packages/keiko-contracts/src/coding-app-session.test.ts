@@ -6,8 +6,10 @@ import {
   codingAppSessionAcknowledgement,
   contentFreeCodingAppSessionAnswerResponse,
   contentFreeCodingAppSessionChannelSnapshot,
+  contentFreeCodingAppSessionSentPictureResponse,
   contentFreeCodingAppSessionToolDetailResponse,
   validateCodingAppSessionAnswerResponse,
+  validateCodingAppSessionSentPictureResponse,
   validateCodingAppSessionToolDetailResponse,
   validateCodingAppSessionChannelContent,
   validateCodingAppSessionChannelSnapshot,
@@ -236,6 +238,55 @@ describe("coding app-session tool detail response", () => {
   });
 });
 
+// 2026-12-22: a picture sent with a message is read by its place among the message's files.
+describe("coding app-session sent picture response", () => {
+  const picture = {
+    schemaVersion: "1",
+    runId: "run-1",
+    messageId: "msg-1",
+    index: 0,
+    mime: "image/png",
+    base64: "iVBORw0KGgo=",
+  };
+
+  it("serves one fail-closed picture-free shape and accepts a valid picture", () => {
+    const none = contentFreeCodingAppSessionSentPictureResponse();
+    expect(none).toEqual({ schemaVersion: "1", picture: null });
+    expect(validateCodingAppSessionSentPictureResponse(none).ok).toBe(true);
+    expect(validateCodingAppSessionSentPictureResponse({ schemaVersion: "1", picture }).ok).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    ["a missing picture", { schemaVersion: "1" }],
+    ["a wrong version", { schemaVersion: "2", picture: null }],
+    ["an extra key", { schemaVersion: "1", picture: null, name: "a.png" }],
+    [
+      "a picture of another version",
+      { schemaVersion: "1", picture: { ...picture, schemaVersion: "2" } },
+    ],
+    ["an unsafe message id", { schemaVersion: "1", picture: { ...picture, messageId: "../m" } }],
+    ["a negative place", { schemaVersion: "1", picture: { ...picture, index: -1 } }],
+    ["a place past the list", { schemaVersion: "1", picture: { ...picture, index: 16 } }],
+    ["a broken place", { schemaVersion: "1", picture: { ...picture, index: 0.5 } }],
+    [
+      "a drawing that can carry a script",
+      { schemaVersion: "1", picture: { ...picture, mime: "image/svg+xml" } },
+    ],
+    ["empty bytes", { schemaVersion: "1", picture: { ...picture, base64: "" } }],
+    ["bytes that are not base64", { schemaVersion: "1", picture: { ...picture, base64: "<b>=" } }],
+    [
+      "too many bytes",
+      { schemaVersion: "1", picture: { ...picture, base64: "A".repeat(1_398_108) } },
+    ],
+    ["a picture that is no object", { schemaVersion: "1", picture: "iVBORw0KGgo=" }],
+    ["a non-object", "picture"],
+  ] as const)("rejects %s", (_label, value) => {
+    expect(validateCodingAppSessionSentPictureResponse(value).ok).toBe(false);
+  });
+});
+
 describe("coding app-session pairing attestation", () => {
   it("propagates unexpected decoder faults instead of treating them as malformed input", () => {
     const fragment = encodeCodingAppSessionPairingFragment(attestation);
@@ -342,5 +393,24 @@ describe("coding app-session pairing attestation", () => {
     ).toBeUndefined();
     const fragment = encodeCodingAppSessionPairingFragment(attestation);
     expect(decodeCodingAppSessionPairingFragment(fragment.slice(0, -4))).toBeUndefined();
+  });
+});
+
+describe("Workbench model progress", () => {
+  const valid = { kind: "model-progress", runId: "run-1", step: 1, chars: 0 };
+  it("allows only counts from one identified model step", () => {
+    expect(validateCodingAppSessionChannelContent(valid).ok).toBe(true);
+    for (const change of [
+      { step: 0 },
+      { chars: -1 },
+      { chars: 1.5 },
+      { chars: 1_000_000_001 },
+      { runId: "" },
+      { runId: "a/b" },
+      { body: "text" },
+      { step: Number.NaN },
+    ]) {
+      expect(validateCodingAppSessionChannelContent({ ...valid, ...change }).ok).toBe(false);
+    }
   });
 });

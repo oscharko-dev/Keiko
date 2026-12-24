@@ -10,7 +10,7 @@ import type { UiHandlerDeps } from "./deps.js";
 export interface KnowledgeEmbeddingEpoch {
   readonly indexEpoch: number;
   readonly gatewayGeneration: number | undefined;
-  readonly searchOptions: { readonly centralEmbeddingModel?: CentralEmbeddingModel };
+  readonly searchOptions: { readonly centralEmbeddingModel: CentralEmbeddingModel | undefined };
 }
 
 export function bindKnowledgeEvidenceEpoch(

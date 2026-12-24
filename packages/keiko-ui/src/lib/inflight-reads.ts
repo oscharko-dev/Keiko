@@ -14,12 +14,18 @@
 // A state-changing request ends every join window when it starts and again when it settles, so a
 // read issued after a write never receives a response that predates it.
 
+import { CHAT_TURN_CARRIED_PATHS } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { CORRELATION_HEADER } from "./bff-correlation";
+import { reportClientDiagnostic } from "./client-diagnostics";
+import { clientErrorEvidence } from "./client-error-evidence";
+import { sessionBoundRead } from "./session-read-gate";
 
 export interface CoalescedFetchOptions {
   /** `false` when the caller names its own correlation id or supplies its own abort signal. */
   readonly joinable: boolean;
   readonly onWriteDispatched?: (() => void) | undefined;
+  /** `false` for the reads that establish the app session: they never wait for its recovery. */
+  readonly sessionBound?: boolean | undefined;
 }
 
 /** Whether a read may join: the caller opted in and nothing about it is the caller's own. */
@@ -35,7 +41,8 @@ export function mayJoinInflightRead(request: {
   );
 }
 
-function isRead(init: RequestInit | undefined): boolean {
+/** Whether a request is a plain GET: what may be shared, and sent again after a session repair. */
+export function isRead(init: RequestInit | undefined): boolean {
   const method = (init?.method ?? "GET").toUpperCase();
   return method === "GET" && init?.body === undefined;
 }
@@ -45,6 +52,29 @@ function readKey(path: string, init: RequestInit | undefined): string {
     .filter(([name]) => name.toLowerCase() !== CORRELATION_HEADER.toLowerCase())
     .sort(([a], [b]) => a.localeCompare(b));
   return JSON.stringify([path, init?.cache ?? "", init?.credentials ?? "", headers]);
+}
+
+function sendRead(
+  path: string,
+  init: RequestInit | undefined,
+  sessionBound = true,
+): Promise<Response> {
+  if (!sessionBound) return Promise.resolve(fetch(path, init));
+  return sessionBoundRead(
+    path,
+    (correlationId) => Promise.resolve(fetch(path, joinedTo(init, correlationId))),
+    init?.signal ?? undefined,
+  );
+}
+
+function joinedTo(
+  init: RequestInit | undefined,
+  correlationId: string | undefined,
+): RequestInit | undefined {
+  if (correlationId === undefined) return init;
+  const headers = new Headers(init?.headers);
+  headers.set(CORRELATION_HEADER, correlationId);
+  return { ...init, headers };
 }
 
 // A joiner and the first caller each read their own copy of the body. A fetch double without
@@ -120,7 +150,7 @@ function replacementRead(
 ): Promise<Response> {
   const current = sharedReads.get(key);
   if (current !== undefined) return joinSharedRead(key, path, init, current);
-  const read = Promise.resolve(fetch(path, init));
+  const read = sendRead(path, init);
   share(key, read);
   return read.then(copyOf);
 }
@@ -166,6 +196,32 @@ function joinSharedRead(
   });
 }
 
+// A Chat turn stays open for as long as its model works, so it shares the page's one Chat
+// connection instead of holding one of the browser's six. The transport loads with the first turn.
+async function sendTurn(path: string, init: RequestInit): Promise<Response> {
+  let transport: typeof import("./chat-turn-transport");
+  try {
+    transport = await import("./chat-turn-transport");
+  } catch (error) {
+    // The chunk is gone (Keiko was updated while the page stayed open): the turn needs no transport.
+    // i18n-exempt: body-free diagnostic message for the activity log, never rendered
+    reportClientDiagnostic(
+      "[keiko] chat page transport could not be loaded; the turn goes directly",
+      {
+        errorKind: "unavailable",
+        errorEvidence: clientErrorEvidence(error),
+      },
+    );
+    return fetch(path, init);
+  }
+  return transport.sendChatTurn(path, init);
+}
+
+function sendWrite(path: string, init: RequestInit | undefined): Promise<Response> {
+  const carried = (CHAT_TURN_CARRIED_PATHS as readonly string[]).includes(path);
+  return carried && init !== undefined ? sendTurn(path, init) : Promise.resolve(fetch(path, init));
+}
+
 export function coalescedFetch(
   path: string,
   init: RequestInit | undefined,
@@ -176,16 +232,16 @@ export function coalescedFetch(
     const settle = (): void => {
       endInflightReads();
     };
-    const write = Promise.resolve(fetch(path, init));
+    const write = sendWrite(path, init);
     write.then(settle, settle);
     options.onWriteDispatched?.();
     return write;
   }
-  if (!options.joinable) return Promise.resolve(fetch(path, init));
+  if (!options.joinable) return sendRead(path, init, options.sessionBound);
   const key = readKey(path, init);
   const shared = sharedReads.get(key);
   if (shared !== undefined) return joinSharedRead(key, path, init, shared);
-  const read = Promise.resolve(fetch(path, init));
+  const read = sendRead(path, init);
   share(key, read);
   return read.then(copyOf);
 }

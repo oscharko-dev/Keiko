@@ -3749,6 +3749,9 @@ async function admitGroundedJiraTurn(
       {
         uiLanguage: admitted.input.uiLanguage,
         githubReviewPublication: admitted.input.githubReviewPublication,
+        // Only a Chat that asks Pods alone can be answered without tools; with a folder beside
+        // them the model needs its tools, and a model without them is refused before any read.
+        searchesKnowledge: buildConnectedScopes(admitted.chat).length === 0,
         connectedFolder: () =>
           admitConnectedFolderToolSource(
             admitted.chat,

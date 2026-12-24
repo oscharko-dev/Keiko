@@ -115,7 +115,26 @@ function isRenameRecord(record: string): boolean {
   return record.startsWith("2 ");
 }
 
-export function parsePorcelainV2Branch(stdout: string): PorcelainV2Status {
+// Display only. The exact names emitted by keiko-tools/writer do not prove ownership.
+// Cleanup still needs the writer's receipt and live identity checks.
+const WRITER_TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+export function isWriterStagingName(path: string): boolean {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  if (!name.endsWith(".tmp")) return false;
+  const stem = name.slice(0, -4);
+  const marker = stem.lastIndexOf(".");
+  const prefix = stem.slice(0, marker);
+  return (
+    (prefix === ".keiko-remove" || /^\..+\.keiko-write\.[1-9]\d*$/su.test(prefix)) &&
+    WRITER_TOKEN.test(stem.slice(marker + 1))
+  );
+}
+
+export function parsePorcelainV2Branch(
+  stdout: string,
+  view: "raw" | "display" = "raw",
+): PorcelainV2Status {
   const records = stdout.split("\0").filter((record) => record.length > 0);
   const headers: PorcelainHeaders = { detached: false, ahead: 0, behind: 0 };
   const counts: PorcelainCounts = { staged: 0, unstaged: 0, untracked: 0, conflicted: 0 };
@@ -126,6 +145,9 @@ export function parsePorcelainV2Branch(stdout: string): PorcelainV2Status {
       applyHeader(record, headers);
       continue;
     }
+    // Sync and snapshot checks retain every record, even when the summary omits a writer name.
+    if (view === "display" && record.startsWith("? ") && isWriterStagingName(record.slice(2)))
+      continue;
     applyChangeRecord(record, counts);
     changeRecords += 1;
     if (isRenameRecord(record)) index += 1;

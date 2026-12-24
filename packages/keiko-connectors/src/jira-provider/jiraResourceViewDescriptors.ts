@@ -27,11 +27,8 @@ const VERSION = object({ ...jiraNativeVersionFields, versionId: ID, projectId: I
   "versionId",
   "name",
 ]);
-const COMPONENT = object({ ...jiraNativeComponentFields, projectId: ID }, [
-  "id",
-  "name",
-  "project",
-]);
+// Data Center names no project on a row of the paged component list.
+const COMPONENT = object({ ...jiraNativeComponentFields, projectId: ID }, ["id", "name"]);
 const COLUMN = {
   anyOf: [
     object({ value: NAME, label: text(255) }, ["value"]),
@@ -77,7 +74,7 @@ export const JIRA_RESOURCE_VIEW_READ_DEFINITIONS = {
     page(VERSION),
   ),
   "jira.component-page": read(
-    "Read one native component page with optional text and exact project-ID filters. Reuse the native component projection and retain its required observed project key plus an optional observed numeric project ID. Keep missing metadata unknown; this does not create, update or infer access to components or projects.",
+    "Read one native component page with optional text and exact project-ID filters. Jira may name no project on a row; read the component itself to learn it. Keep missing metadata unknown; this does not create, update or infer access to components or projects.",
     PAGE_INPUT,
     page(COMPONENT),
   ),

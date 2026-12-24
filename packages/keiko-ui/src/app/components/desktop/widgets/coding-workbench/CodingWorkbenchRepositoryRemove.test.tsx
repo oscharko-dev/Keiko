@@ -630,7 +630,7 @@ describe("the second question for a repository with Coding tasks", () => {
     // Only a run of this repository refuses it (#4667).
     expect(alert).toHaveTextContent("A Coding run of this repository is still active");
     // It says where to act, with the buttons' real names.
-    expect(alert).toHaveTextContent("“Acknowledge recovery” or “Stop run”");
+    expect(alert).toHaveTextContent("“Stop run”");
     expect(alert).toHaveTextContent("Open that run in the Coding Workbench");
     // The box stays ticked for the retry.
     expect(screen.getByRole("checkbox", TASKS_BOX)).toBeChecked();

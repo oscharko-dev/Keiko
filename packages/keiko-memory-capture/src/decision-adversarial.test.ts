@@ -8,6 +8,7 @@ import type {
   UserId,
 } from "@oscharko-dev/keiko-contracts/memory";
 
+import { threadCpuMs } from "../../../tests/support/property-testing.js";
 import { extractSalientMemories, parseSalienceItems } from "./salience.js";
 import type {
   CaptureContext,
@@ -1059,9 +1060,13 @@ describe("second review round on #4699", () => {
     );
     const timed = async (runs: number): Promise<number> => {
       const said = `${floor}. ${"A. ".repeat(runs)}`;
-      const started = performance.now();
-      await learn(said, items);
-      return performance.now() - started;
+      let fastest = Number.POSITIVE_INFINITY;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const started = threadCpuMs();
+        await learn(said, items);
+        fastest = Math.min(fastest, threadCpuMs() - started);
+      }
+      return fastest;
     };
     await timed(500);
     const small = await timed(2000);

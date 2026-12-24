@@ -145,7 +145,7 @@ head ref. A failed deletion never fails the merge, and a protected head branch i
 `protected-branch-delete` provider capability. Deployments that prefer GitHub's own auto-delete-head-branch
 setting pass `deleteBranchAfterMerge: false`.
 
-## Policy and the UI window (AC1 / AC4)
+## Policy and the Git window (AC1 / AC4)
 
 `KEIKO_DEFAULT_MERGE_POLICY_PACK` authorises `merge` as `approval-gated` (`requiredApprovers: []` — at
 least one approver of any identity), with `defaultRule: { decision: "blocked" }` so every other action
@@ -153,15 +153,13 @@ kind is fail-closed. The pack governs _authorization_ (may this action proceed, 
 approval); merge _prerequisites_ (checks, approvals, conflicts, strategy compatibility) live in the
 readiness layer, because the policy evaluator selects one decision per action kind and cannot express
 "approval-gated AND base-restricted AND strategy-restricted" in a single rule. A deployment may override
-with a stricter pack (e.g. naming specific `requiredApprovers`). The merge surface is always registered.
+with a stricter pack (e.g. naming specific `requiredApprovers`). Open **Git**, then choose **Merge…**.
 It becomes operational only when the project worktree, a bound GitHub connection, provider readiness, eligible
 strategy, policy, and required approval are all satisfied.
 
-`GovernedMergeCard.tsx` is a new sibling card under a new `"governedMerge"` window kind, launched from the
-PR card's review-ready state. It hosts the strategy selector (populated from the eligible set), the
+`GovernedMergeCard.tsx` renders the Merge pane within Git. It hosts the strategy selector (populated from the eligible set), the
 readiness / blocker panel, the final high-risk approval affordance, and the rejection / recovery display.
-All status and error signals are conveyed by text and `aria-live`, never by colour alone; `globals.css` is
-not modified (ADR-0051 gate); all styling uses inline CSS custom properties.
+Status and error signals use text and `aria-live`.
 
 ## Tests and evidence (AC5)
 

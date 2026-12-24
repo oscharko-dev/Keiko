@@ -49,9 +49,17 @@ const READY_COPY = {
   },
 } as const;
 
+/** What the status regions say; the copy button of an error text keeps an empty one ready. */
+function spokenStatus(): readonly (string | null)[] {
+  return screen
+    .getAllByRole("status")
+    .map((region) => region.textContent)
+    .filter((text) => text !== "");
+}
+
 function expectReadyCopy(locale: "en" | "de", scope: "server" | "client-only"): void {
   const copy = READY_COPY[locale];
-  expect(screen.getByRole("status").textContent).toBe(copy[scope]);
+  expect(spokenStatus()).toEqual([copy[scope]]);
   expect(screen.queryByText(copy[scope === "server" ? "client-only" : "server"])).toBeNull();
   for (const forbidden of [copy.expired, copy.failed, copy.unavailable]) {
     expect(screen.queryByText(forbidden)).toBeNull();

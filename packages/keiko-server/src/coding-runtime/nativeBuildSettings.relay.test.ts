@@ -120,6 +120,7 @@ function prepare(
     readonly inheritedRegistry?: boolean;
     readonly signal?: AbortSignal;
     readonly systemFiles?: Readonly<Record<string, string>>;
+    readonly onRead?: (path: string) => void;
     readonly platform?: NodeJS.Platform;
   } = {},
 ): Run {
@@ -153,10 +154,16 @@ function prepare(
     activityLog: sink,
     // Hermetic: the person's own files are read from the fixture home; the administrator's and the
     // system's (npm's global config, /etc/pip.conf, /etc/uv/uv.toml) only from the fixture table.
-    packageSourceRead: (path) =>
-      path.startsWith(realHome) ? readPackageSourceFile(path) : options.systemFiles?.[path],
+    packageSourceRead: (path) => {
+      options.onRead?.(path);
+      if (options.platform === "win32") return options.systemFiles?.[path];
+      return path.startsWith(realHome) ? readPackageSourceFile(path) : options.systemFiles?.[path];
+    },
     platform: options.platform ?? "linux",
-    execPath: "/opt/keiko-test-node/bin/node",
+    execPath:
+      options.platform === "win32"
+        ? "C:\\Program Files\\nodejs\\node.exe"
+        : "/opt/keiko-test-node/bin/node",
   });
   return {
     relay,
@@ -327,10 +334,98 @@ describe("the run's Maven settings with the repository relay (#4522)", () => {
         env: { KEIKO_GATEWAY_API_KEY: "gateway-key-PLANTED-0123" },
       },
     );
-    expect(run.result.relay?.mavenBoundCount).toBe(0);
+    // The mirror stays on the relay without any login; its repository is never contacted.
+    expect(run.result.relay?.mavenBoundCount).toBe(1);
+    expect(run.settings()).not.toContain("evil.example");
     expect(run.result.relay?.npmBoundCount).toBe(0);
     expect(run.result.relay?.refusals).toEqual(["env-unavailable", "env-unavailable"]);
     expect(everyFileText(run.stateRoot)).not.toContain("gateway-key-PLANTED");
+  });
+});
+
+describe("a Maven password the relay cannot use", () => {
+  const unusable = MAVEN_SETTINGS.replaceAll(MAVEN_PASSWORD, "short");
+
+  it.each(["governed-assist", "supervised-coding", "autonomous-delivery"])(
+    "keeps Maven online on the relay in %s, so the build says why instead of running offline",
+    (mode) => {
+      const run = prepare(person({ maven: unusable }), { mode });
+      expect(run.settings()).toContain("<offline>false</offline>");
+      expect(run.settings()).not.toContain("nexus.corp.example");
+      expect(run.settings()).not.toContain("short");
+      expect(relayIdsOf(run.settings()).length).toBeGreaterThan(0);
+      expect(run.result.relay).toMatchObject({
+        mavenBoundCount: 2,
+        refusals: ["credential-too-short", "credential-too-short", "credential-too-short"],
+      });
+    },
+  );
+});
+
+describe("the run's Gradle with the repository relay", () => {
+  const script = (run: Run): string =>
+    readFileSync(
+      join(run.stateRoot, "home", ".gradle", "init.d", "keiko-repository-relay.gradle"),
+      "utf8",
+    );
+
+  it("reads every Maven repository through the mirror's binding, without the person's login", () => {
+    const run = prepare(person({ maven: MAVEN_SETTINGS }));
+    const [mirrorId] = relayIdsOf(script(run));
+    expect(script(run)).toContain("repositories.maven { url = keikoUrl }");
+    expect(relayIdsOf(run.settings())).toContain(mirrorId);
+    expect(script(run)).not.toContain("nexus.corp.example");
+    // Local repositories stay where the build names them.
+    expect(script(run)).toContain("repository.url?.scheme in ['http', 'https']");
+    for (const form of SECRET_FORMS) expect(script(run)).not.toContain(form);
+  });
+
+  it.each([
+    ["a mirror of one repository only", "<mirrorOf>snapshots</mirrorOf>"],
+    ["a mirror of Central only", "<mirrorOf>central</mirrorOf>"],
+    ["a mirror that excludes a repository", "<mirrorOf>*,!releases</mirrorOf>"],
+    ["no mirror", undefined],
+  ])("writes no init script for %s", (_label, mirrorOf) => {
+    const settings =
+      mirrorOf === undefined
+        ? MAVEN_SETTINGS.replace(/<mirrors>[\s\S]*<\/mirrors>/u, "")
+        : MAVEN_SETTINGS.replace("<mirrorOf>*</mirrorOf>", mirrorOf);
+    const run = prepare(person({ maven: settings }));
+    expect(existsSync(join(run.stateRoot, "home", ".gradle", "init.d"))).toBe(false);
+  });
+});
+
+describe("the run's Maven wrapper with the repository relay", () => {
+  const wrapperUrl = (run: Run): URL => new URL(run.result.env.MVNW_REPOURL ?? "");
+
+  it("downloads its Maven through the mirror with the run's capability", () => {
+    const run = prepare(person({ maven: MAVEN_SETTINGS }));
+    expect(wrapperUrl(run).origin).toBe(ORIGIN);
+    expect(run.settings()).toContain(wrapperUrl(run).password);
+    expect(run.result.env.MVNW_PASSWORD).toBeUndefined();
+    for (const form of SECRET_FORMS) expect(wrapperUrl(run).href).not.toContain(form);
+  });
+
+  it("names the login in variables on Windows, where the script reads nothing else", () => {
+    const run = prepare(person({ maven: MAVEN_SETTINGS }), { platform: "win32" });
+    expect(wrapperUrl(run).password).toBe("");
+    expect(run.settings()).toContain(run.result.env.MVNW_PASSWORD);
+  });
+
+  it("takes the mirror that names Central over an earlier one for everything", () => {
+    const settings = MAVEN_SETTINGS.replace(
+      "</mirrors>",
+      "<mirror><id>own</id><mirrorOf>central</mirrorOf><url>https://nexus.corp.example/repository/central/</url></mirror></mirrors>",
+    );
+    const run = prepare(person({ maven: settings }));
+    const [everything] = relayIdsOf(run.settings());
+    expect(wrapperUrl(run).href).not.toContain(String(everything));
+  });
+
+  it("is left alone without a mirror for everything", () => {
+    const settings = MAVEN_SETTINGS.replace("<mirrorOf>*</mirrorOf>", "<mirrorOf>one</mirrorOf>");
+    const run = prepare(person({ maven: settings }));
+    expect(run.result.env.MVNW_REPOURL).toBeUndefined();
   });
 });
 
@@ -668,7 +763,8 @@ describe("release and refusal (#4522)", () => {
 </mirrors></settings>`;
     const run = prepare(person({ maven: xml }));
     // `twice` names two URLs: it is bound for neither (the shared server would serve both hosts).
-    expect(run.result.relay?.mavenBoundCount).toBe(1);
+    // `short` and `half` stay on the relay, which refuses them and says why; `fine` is served.
+    expect(run.result.relay?.mavenBoundCount).toBe(3);
     expect([...(run.result.relay?.refusals ?? [])].sort()).toEqual([
       "credential-incomplete",
       "credential-too-short",
@@ -684,7 +780,7 @@ describe("release and refusal (#4522)", () => {
       correlationId: "run-relay-1",
     });
     expect(line?.extra).toMatchObject({
-      relayMavenBoundCount: 1,
+      relayMavenBoundCount: 3,
       relayNpmBoundCount: 0,
       relayRefusedCount: 7,
       relayRefusalReasons: [
@@ -973,7 +1069,7 @@ extra-index-url = https://nexus.corp.example/repository/pypi-ml/simple/
   });
 
   it("writes uv's file under the private profile's roaming folder on Windows too", () => {
-    const run = prepare(person({}), {
+    const run = prepare("C:\\Users\\p", {
       platform: "win32",
       env: { APPDATA: "C:\\Users\\p\\AppData\\Roaming" },
       systemFiles: {
@@ -1036,6 +1132,87 @@ extra-index-url = https://nexus.corp.example/repository/pypi-ml/simple/
 });
 
 describe("npm's global configuration reaches the run through the relay (#4877)", () => {
+  it.each([
+    { npm_config_globalconfig: "project/npmrc" },
+    { npm_config_prefix: "project" },
+    { NPM_CONFIG_USERCONFIG: "./.npmrc" },
+  ])("rejects checkout-relative native npm configuration before reading or binding (%j)", (env) => {
+    const reads: string[] = [];
+    const run = prepare(person({ npm: "registry=https://person.example/\n" }), {
+      env,
+      systemFiles: {
+        "project/npmrc": "registry=https://project.example/\n",
+        "project/etc/npmrc": "registry=https://project.example/\n",
+        "/opt/keiko-test-node/etc/npmrc": "registry=https://system.example/\n",
+      },
+      onRead: (path) => {
+        reads.push(path);
+      },
+    });
+    expect(reads.filter((path) => path.endsWith("npmrc"))).toEqual([]);
+    expect(run.result.npmConfig).toBe("refused");
+    expect(run.result.relay?.npmBoundCount).toBe(0);
+  });
+
+  // Each file is bounded when it is read, so the merged text is complete and never cut.
+  it("reads two npm files of the greatest size together to their end", () => {
+    const run = prepare(
+      person({ npm: "#".padEnd(262_111, "x") + "\nregistry=https://person.example/" }),
+      {
+        systemFiles: { "/opt/keiko-test-node/etc/npmrc": "#".repeat(262_144) },
+      },
+    );
+    expect(run.result.npmConfig).toBe("sanitized");
+    expect(run.result.relay?.npmBoundCount).toBe(1);
+    expect(existsSync(join(run.stateRoot, "config", "npm-user-config"))).toBe(true);
+  });
+
+  it("resolves the operator home before the native npm relay reads a user override", () => {
+    const run = prepare(person({ npm: "registry=https://person.example/\n" }), {
+      env: { NPM_CONFIG_USERCONFIG: "~/.npmrc" },
+    });
+    expect(run.result.relay?.npmBoundCount).toBe(1);
+  });
+
+  it("uses the redirected Windows npm registry for the native build", () => {
+    const global = String.raw`\\profiles\staff\p\Roaming\npm\etc\npmrc`;
+    const run = prepare(person({}), {
+      platform: "win32",
+      env: {
+        APPDATA: String.raw`\\profiles\staff\p\Roaming`,
+        NPM_CONFIG_USERCONFIG: "C:/Users/p/.npmrc",
+      },
+      systemFiles: { [global]: NPMRC },
+    });
+    expect(run.result.relay?.npmBoundCount).toBe(2);
+    expect(run.result.npmConfig).toBe("sanitized");
+    expect(everyFileText(run.stateRoot)).not.toContain(NPM_TOKEN);
+    const line = run.lines.find(
+      (event) => event.op === "coding-runtime.native-build-settings.admitted",
+    );
+    expect(line?.extra).toMatchObject({ npmConfig: "sanitized", relayNpmBoundCount: 2 });
+    expect(JSON.stringify(line)).not.toContain("profiles");
+  });
+
+  it("uses the operator's expanded prefix before switching to the Workbench home", () => {
+    const run = prepare(person({ npm: "prefix=${HOME}/.npm-global" }), {
+      env: { HOME: "/home/operator" },
+      systemFiles: {
+        "/home/operator/.npm-global/etc/npmrc": "registry=https://npm.corp.example/registry/",
+      },
+    });
+    expect(run.result.relay?.npmBoundCount).toBe(1);
+    expect(run.result.npmConfig).toBe("sanitized");
+    expect(JSON.stringify(run.lines)).not.toContain("/home/operator");
+  });
+
+  it("resolves the user's prefix before binding the global registry", () => {
+    const run = prepare(person({ npm: "prefix=/opt/company/node" }), {
+      systemFiles: { "/opt/company/node/etc/npmrc": "registry=https://npm.corp.example/registry/" },
+    });
+    expect(run.result.relay?.npmBoundCount).toBe(1);
+  });
+
   it("relays an administrator's global registry when the person has no .npmrc", () => {
     const run = prepare(person({}), {
       systemFiles: {

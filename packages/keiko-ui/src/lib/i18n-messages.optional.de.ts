@@ -1013,6 +1013,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.live.refresh": "Status aktualisieren",
   "atlassianConnectors.live.more": "Weitere Aktionen: {name}",
   "atlassianConnectors.live.state.unknown": "Status unbekannt",
+  "atlassianConnectors.live.state.renewAccess": "Zugriff erneuern",
   "atlassianConnectors.live.state.ready": "Bereit",
   "atlassianConnectors.live.refreshRequired":
     "Aktualisiere den Status, bevor du diesen Pod verwendest.",
@@ -1207,6 +1208,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Freigabe wurde widerrufen, deshalb wurde in Jira nichts geändert. Frage erneut an, wenn du die Änderung noch willst, und gib sie dann frei.",
   "chat.jira.writeApproval.outcomeUnknownHint":
     "Diese Karte kann nicht zeigen, ob die Aktion ausgeführt wurde. Das Ergebnis zeigt den Ausgang; gibt es keines, prüfe den Vorgang in Jira.",
+  "chat.jira.writeApproval.sentBefore.title": "Früherer Versuch unbestätigt",
+  "chat.jira.writeApproval.sentBefore.body":
+    "Jira hat eine frühere Änderung dieser Art nicht bestätigt, sie kann also schon da sein. Prüfe das in Jira, bevor du freigibst.",
   "chat.jira.writeApproval.preview": "Details der vorgeschlagenen Aktion",
   "chat.jira.writeApproval.working": "Aktion wird geprüft…",
   "chat.jira.writeApproval.failed":
@@ -1236,6 +1240,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Entwurf wird geladen, damit du jeden Vorgang vor der Freigabe prüfen kannst…",
   "chat.jira.draft.unavailable":
     "Dieser Entwurf ist nicht mehr verfügbar und kann deshalb nicht freigegeben werden. Bitte Keiko, ihn erneut vorzubereiten.",
+  "chat.jira.draft.loadFailed":
+    "Der Entwurf konnte nicht geladen werden und kann deshalb noch nicht freigegeben werden. Lade ihn erneut.",
   "chat.jira.fact.issue": "Vorgang",
   "chat.jira.field.summary": "Zusammenfassung",
   "chat.jira.field.description": "Beschreibung",
@@ -2562,6 +2568,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das angeforderte Ergebnis überschritt eine Grenze. Grenze die Anfrage ein oder fordere eine kleinere Seite an.",
   "chat.jira.outcome.failure.response":
     "Jira lieferte eine unlesbare Antwort. Prüfe die Jira-Verbindung und die angeforderte Aktion.",
+  "chat.jira.outcome.failure.refused":
+    "Jira hat die Änderung abgelehnt und nennt oben den Grund. Fehlt dir dafür ein Recht, hilft die Jira-Administration.",
   "chat.jira.outcome.failure.fields":
     "Prüfe die erforderlichen Jira-Felder und Vorlagenregeln, bevor du die Änderung erneut anforderst.",
   "chat.jira.outcome.failure.readParameters":
@@ -2721,6 +2729,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.processing.input": "Wartet auf deine Eingabe",
   "chat.processing.failed": "Fehlgeschlagen",
   "chat.processing.cancelled": "Abgebrochen",
+  "chat.processing.partial": "Teilweise erledigt",
   "chat.processing.attention": "Ergebnis unbestätigt",
   "chat.processing.blocked": "Nicht ausgeführt",
   "chat.processing.current": "Aktueller Schritt: {steps}",
@@ -2745,6 +2754,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.write.unchanged": "Bereits aktuell",
   "chat.jira.write.unchangedHelp":
     "Die gewünschten Werte stimmen bereits mit Jira überein. Es wurde nichts geändert.",
+  "chat.jira.write.partial": "Nicht alles in Jira angelegt",
+  "chat.jira.write.partialHelp":
+    "Die angelegten Vorgänge bleiben bestehen. Prüfe sie in Jira, bevor du den Rest erneut anforderst.",
   "chat.jira.write.succeeded": "Jira-Änderung bestätigt",
   "chat.jira.write.unconfirmed": "Jira hat die Änderung angenommen; Bestätigung unvollständig",
   "chat.jira.write.unknown": "Ausgang der Jira-Aktion unbekannt",
@@ -3386,13 +3398,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.textLeftOut": "Der Text dieses Eintrags passt nicht auf diese Seite.",
   "githubResults.diffDialogTitle": "Kombinierter Diff",
   "githubResults.diffDialogClose": "Diff-Fenster schließen",
-  "githubResults.diffCopy": "Diff kopieren",
-  "githubResults.diffCopied": "Diff kopiert.",
   "githubResults.diffPartial":
     "Es wird nur ein Teil dieses Diffs angezeigt. Der Rest wurde wegen der Größenbegrenzung ausgelassen.",
-  "githubResults.diffCopyShown": "Angezeigten Teil kopieren",
-  "githubResults.diffCopyFailed":
-    "Der Diff konnte nicht kopiert werden. Markiere den Text und kopiere ihn selbst.",
   "githubResults.diffWindowPartial":
     "Dieses Fenster zeigt nur einen Teil des Diffs. Kopieren übernimmt den ganzen Text.",
   "githubResults.diffLayout": "Ansicht",
@@ -3454,6 +3461,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.scopeAddMissing": "Dieser GitHub-Pod wurde gelöscht.",
   "githubResults.scopeAddDisconnected":
     "Bestätige die Verbindung dieses GitHub-Pods in den Knowledge Pods, bevor du das Repository erneut anforderst.",
+  "githubResults.scopeAddUnconfirmed":
+    "Keiko konnte nicht bestätigen, ob das Repository hinzugefügt wurde. Wähle erneut Hinzufügen, um es zu prüfen.",
   "githubResults.scopeAddFailed":
     "Das Repository konnte nicht hinzugefügt werden. Prüfe den GitHub-Pod und seine Verbindung und wiederhole die Anfrage.",
   "chat.connectors.jiraAdministration": "Jira-Instanz administrieren",
@@ -3476,8 +3485,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.jiraAdministrationWaiting":
     "Der Jira Pod ist gerade nicht bereit. Die Freigabe bleibt gespeichert und gilt wieder, sobald der Pod bereit ist; du kannst sie hier ausschalten.",
   "chat.connectors.pods": "Pods",
-  "chat.connectors.podsUnsupported":
-    "Pods brauchen die eigenen Tools von OpenCode, die diese Coding-Runtime nicht ausführt.",
+  "chat.connectors.podsUnsupported": "Diese Coding-Runtime bietet keine Pods an.",
   "chat.connectors.noPods": "Noch keine Jira Pods",
   "chat.connectors.attention": "Prüfen",
   "chat.connectors.access": "Zugriff",
@@ -3655,9 +3663,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Verbinde diesen Browser, um private Entwürfe zu speichern und geschützte Funktionen zu verwenden.",
   "browserApproval.launchNotice": "Keiko öffnet ein verbundenes Fenster in diesem Browser.",
   "browserApproval.restarted":
-    "Keiko wurde neu gestartet, deshalb muss dieser Browser erneut verbunden werden. Ein Klick auf „Browser verbinden“ genügt. Dein geöffneter Chat und sein Entwurf bleiben erhalten. Ein Browser, den du unter Einstellungen → Sicherheit → Browser-Freigaben gemerkt hast, verbindet sich von selbst wieder.",
+    "Keiko wurde neu gestartet, deshalb muss dieser Browser erneut verbunden werden. Ein Klick auf „Browser verbinden“ genügt. Deine Chats bleiben erhalten. Noch nicht Gesendetes bleibt in diesem Fenster. Ein Browser, den du unter Einstellungen → Sicherheit → Browser-Freigaben gemerkt hast, verbindet sich von selbst wieder.",
   "browserApproval.restartedCompact":
-    "Keiko wurde neu gestartet. Verbinde erneut; Chat und Entwurf bleiben erhalten.",
+    "Keiko wurde neu gestartet. Verbinde erneut; deine Chats bleiben erhalten.",
   "browserApproval.launchFailed":
     "Keiko konnte diesen Browser nicht verbinden. Versuche es erneut oder öffne Keiko über den Starter.",
   "browserApproval.launchOpenedElsewhere":
@@ -3761,6 +3769,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der gespeicherte Entwurf konnte nicht geladen werden. Deine Änderungen sind noch nicht gespeichert. Lass dieses Fenster geöffnet und versuche es erneut.",
   "chat.draft.failed":
     "Dieser Entwurf konnte nicht gespeichert werden. Lass dieses Fenster geöffnet und versuche es erneut.",
+  "chat.draft.awaitsBrowser": "Dein Entwurf bleibt in diesem Fenster.",
+  "jiraWait.openPods": "Knowledge Pods öffnen",
+  "browserApproval.connectToSend": "Browser verbinden, um zu senden",
+  "browserApproval.connectToContinue": "Browser verbinden, um fortzufahren",
+  "browserApproval.notConnected": "Dieser Browser ist nicht verbunden.",
+  "chat.draft.title.notSaved": "Entwurf nicht gespeichert",
+  "chat.draft.title.notLoaded": "Gespeicherter Entwurf nicht geladen",
+  "chat.draft.title.conflict": "Wähle, welchen Entwurf du behältst",
+  "chat.grounding.sourceUpdatePendingTitle": "Verbundene Quellen werden aktualisiert",
+  "chat.grounding.sourceUpdateFailedTitle": "Quellen nicht aktualisiert",
   "chat.draft.conflict":
     "Ein anderes Fenster hat den gespeicherten Entwurf geändert. Behalte diesen Entwurf, um ihn zu ersetzen, oder ersetze diesen Text durch den gespeicherten Entwurf.",
   "chat.draft.retry": "Erneut speichern",
@@ -4082,7 +4100,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
 
   "attachment.rejection.deliveryRefused":
     "Das Bild konnte nicht sicher gespeichert oder für die Übertragung autorisiert werden. Füge es erneut hinzu und versuche es noch einmal.",
-  "attachment.imagesDelivered": "Bilder an das ausgewählte Modell übertragen",
   "attachment.cleanupDeferred":
     "Die verschlüsselte lokale Bildkopie konnte jetzt nicht entfernt werden und läuft automatisch ab.",
   "agentRunWidget.workflow.verify": "Verifizieren",
@@ -4130,6 +4147,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "agentRunWidget.summary.evidenceOutcome": "{label}: Nachweis geladen: {outcome}.",
   "agentRunWidget.summary.unknownOutcome": "unbekannt",
   "agentRunWidget.verification.title": "Verifizierung",
+  "verificationVerdict.status": "Verifizierung: {verdict}",
+  "verificationVerdict.passed": "bestanden",
+  "verificationVerdict.passedOneNotRun": "bestanden, 1 Prüfung lief nicht",
+  "verificationVerdict.passedSomeNotRun": "bestanden, {count} Prüfungen liefen nicht",
+  "verificationVerdict.failed": "fehlgeschlagen",
+  "verificationVerdict.timedOut": "Zeitlimit erreicht",
+  "verificationVerdict.resourceExceeded": "Ressourcenlimit überschritten",
+  "verificationVerdict.cancelled": "abgebrochen",
+  "verificationVerdict.denied": "nicht geprüft (nicht zugelassen)",
+  "verificationVerdict.skipped": "nicht vollständig geprüft",
   "agentRunWidget.field.status": "Status",
   "agentRunWidget.field.duration": "Dauer",
   "agentRunWidget.field.confidence": "Konfidenz",
@@ -4297,6 +4324,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der angeforderte Commit ist im begrenzten Verlauf nicht verfügbar.",
   "gitClientWindow.history.loadFailed": "Der Commit-Verlauf konnte nicht geladen werden.",
   "gitClientWindow.status.loadFailed": "Der Repository-Status konnte nicht geladen werden.",
+  "gitClientWindow.read.retryNamed": "Erneut versuchen: {read}",
   "gitClientWindow.remotes.loadFailed": "Die Git-Remotes konnten nicht geladen werden.",
   "gitClientWindow.branch.loadFailed": "Die Branches konnten nicht geladen werden.",
   "gitClientWindow.sync.summaryUnavailable": "Der Sync-Status konnte nicht gelesen werden.",
@@ -4368,6 +4396,71 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.contextWindow.label": "Hinweis zum Kontextfenster",
   "chat.contextWindow.notice":
     "Der sichtbare Verlauf enthält {count} Beiträge. Kontext jenseits der Grenze von 48 Beiträgen kann komprimiert werden.",
+  "grounded.files.capabilityUnattached":
+    "Dieses Modell liefert selbst keine verlässlichen Quellenangaben. Dieser Antwort wurden keine Quellenangaben angehängt.",
+  "grounded.files.inspection": "Verbundene Belege prüfen",
+  "grounded.files.inspect": "Dateien prüfen",
+  "grounded.files.assembled": "Für diese Antwort zusammengestellte Dateien",
+  "grounded.files.omitted": "Ausgelassene Dateien",
+  "grounded.files.path": "Datei relativ zum Scope",
+  "grounded.files.lines": "Zeilen",
+  "grounded.files.bytes": "Bytes der Ausschnitte",
+  "grounded.files.reason": "Grund",
+  "grounded.files.scope": "Scope: {scope}",
+  "grounded.files.root": "Verbundener Stammordner",
+  "grounded.files.loading": "Belege werden geladen…",
+  "grounded.files.failed":
+    "Belege konnten nicht geladen werden. Zum erneuten Versuch den Abschnitt schließen und wieder öffnen.",
+  "grounded.files.manifestBoundary":
+    "Dies sind die vor der Prompt-Anpassung erfassten Dateien der Suche. Der Prompt-Zähler oben erfasst, wie viele Dateien das Modell tatsächlich erreichten.",
+  "grounded.files.boundedDetail":
+    "Das Manifest enthält eine begrenzte Liste der Auslassungen. Die Zusammenfassung zeigt die vollständig erfasste Anzahl.",
+  "grounded.files.capability": "Dieses Modell zitiert nicht selbst; Keiko hängt Belege an.",
+  "grounded.files.copy": "Kopieren",
+  "grounded.files.copyPath": "Pfad kopieren: {path}",
+  "grounded.files.copied": "Pfad kopiert.",
+  "grounded.files.copyFailed": "Kopieren fehlgeschlagen. Den Pfad auswählen und manuell kopieren.",
+  "grounded.uncertainty.memoryKind": "Gedächtniskontext",
+  "grounded.uncertainty.warningReference": "Siehe den Zitierhinweis oben.",
+  "grounded.uncertainty.memoryContext": "Die Antwort nutzte Gedächtniskontext ohne Quellenangabe.",
+  "grounded.coverage.file":
+    "Diese Antwort bezieht sich auf die verbundene Datei. Sie konnte nicht vollständig durchsucht werden (erfasste Ausschlüsse: {detail}).",
+  "grounded.promptCounters.one":
+    "{citations} Quellenangabe · {inPrompt} Dateien im Prompt · {ranking} nach Relevanz oder Budget ausgelassen · {eligibility} nicht zulässig",
+  "grounded.promptCounters.other":
+    "{citations} Quellenangaben · {inPrompt} Dateien im Prompt · {ranking} nach Relevanz oder Budget ausgelassen · {eligibility} nicht zulässig",
+  "grounded.promptCounters.unrecorded": "nicht erfasst",
+  "grounded.retrieval.semantic": "Semantische Suche wurde verwendet.",
+  "grounded.retrieval.lexical": "Die Suche verwendete nur Textabgleiche.",
+  "grounded.retrieval.reranker":
+    "Die Relevanzverfeinerung war nicht verfügbar; die ursprüngliche Rangfolge wurde verwendet.",
+  "grounded.retrieval.scopeApplied": "Der Ordnerkontext wurde einbezogen.",
+  "grounded.retrieval.scopeOverflow": "Der Ordnerkontext überschritt die Kapazität der Anfrage.",
+  "grounded.retrieval.scopeRefused":
+    "Zusätzlicher Kontext aus dem gesamten Ordner wurde für diese Anfrage nicht verwendet.",
+  "grounded.retrieval.scopeIncomplete": "Der Ordner konnte nicht vollständig untersucht werden.",
+  "grounded.retrieval.lowConfidence": "Es wurde kein verlässlicher Belegtreffer gefunden.",
+  "grounded.reference.cited": "Zitierter Beleg",
+  "grounded.reference.readUncited": "Gelesen, nicht zitiert",
+  "grounded.reference.unknown": "Lesestatus unbekannt",
+  "grounded.reference.unread": "Nicht gelesen",
+  "voiceDialog.interrupt.action": "Unterbrechen",
+  "voiceDialog.interrupt.ariaLabel": "Assistenten unterbrechen",
+  "voiceDialog.interrupt.unavailableHint": "Nur verfügbar, während der Assistent spricht",
+  "chat.grounding.sourceUpdatePending": "Dein Entwurf bleibt erhalten.",
+  "chat.grounding.sourceUpdateFailed":
+    "Verbinde die Quelle vor dem Senden erneut. Dein Entwurf bleibt erhalten.",
+  "chat.grounding.help":
+    "Keiko sucht für quellenbezogene Antworten in den verbundenen Quellen und kennzeichnet allgemeines Wissen als eigene Einschätzung. Das Modell hat keine Datei-Werkzeuge. Öffne eine Datei in Dateien oder erwähne sie mit @, um sie in den Bereich aufzunehmen.",
+  "scope.missing.add": "Datei in den Bereich aufnehmen",
+  "scope.missing.folder": "Verbundener Ordner",
+  "scope.missing.chooseFolder": "Verbundenen Ordner auswählen",
+  "scope.missing.title": "Fehlende Belege",
+  "scope.missing.count": "Keiko hat {count} gemeldete Datei(en) nicht gelesen.",
+  "scope.missing.help": "So funktioniert die Suche in verbundenen Dateien",
+  "scope.missing.failed": "Die Datei konnte nicht in den Bereich aufgenommen werden.",
+  "chat.earlier.show": "Frühere Nachrichten anzeigen",
+  "chat.earlier.loading": "Frühere Nachrichten werden geladen…",
   "chat.history.purge": "Dauerhaft löschen",
   "chat.history.renameEmptyTitle": "Titel darf nicht leer sein.",
   "chat.history.renameFailed": "Umbenennen fehlgeschlagen.",
@@ -4386,144 +4479,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commandPalette.empty": "Keine passenden Befehle.",
   "commandPalette.result.singular": "{count} Befehl",
   "commandPalette.result.plural": "{count} Befehle",
-  "browserWidget.error.unexpected": "Unerwarteter Fehler.",
-  "browserWidget.error.streamUnavailable":
-    "Live-Ereignisse: Es konnte keine Verbindung hergestellt werden. Keiko versucht es automatisch erneut; bis dahin werden keine Ereignisse angezeigt.",
-  "browserWidget.error.streamDisconnected":
-    "Die Live-Browserereignisse wurden getrennt. Öffnen Sie die Sitzung erneut, um den Feed fortzusetzen.",
-  "browserWidget.event.sessionOpened": "Sitzung geöffnet",
-  "browserWidget.event.navigated": "navigiert",
-  "browserWidget.event.screenshotCaptured": "Screenshot erfasst",
-  "browserWidget.event.contentCaptured": "Inhalt erfasst",
-  "browserWidget.event.sessionClosed": "Sitzung geschlossen",
-  "browserWidget.event.trustWarning": "Vertrauenswarnung",
-  "browserWidget.event.error": "Fehler",
-  "browserWidget.event.persisted": "gespeichert",
-  "browserWidget.event.dryRun": "Probelauf",
-  "browserWidget.event.bytes": "{count} Byte",
-  "browserWidget.common.yes": "ja",
-  "browserWidget.common.no": "nein",
-  "browserWidget.status.screenshotReady":
-    "Screenshot bereit (Probelauf) — mit Anwenden dauerhaft speichern.",
-  "browserWidget.status.eventsGap":
-    "Live-Ereignisse waren kurz pausiert, weil ein anderer Datenstrom die Verbindung brauchte. Ereignisse aus dieser Lücke werden nicht angezeigt.",
-  "browserWidget.status.persistedAs": "Gespeichert als {path}.",
-  "browserWidget.status.persistedAsPrefix": "Gespeichert als",
-  "browserWidget.status.currentOrigin": "Aktueller Ursprung: {origin}",
-  "browserWidget.status.currentOriginPrefix": "Aktueller Ursprung:",
-  "browserWidget.status.reachable": "Erreichbar: {state}",
-  "browserWidget.preview.alt": "Vorschau des ausstehenden Screenshots",
-  "browserWidget.preview.noSession":
-    "Keine Sitzung — wählen Sie einen Port und öffnen Sie eine Sitzung",
-  "browserWidget.preview.sessionOpen":
-    "Sitzung geöffnet — erfassen Sie mit Screenshot eine Vorschau",
-  "browserWidget.field.port": "Port",
-  "browserWidget.field.url": "URL",
-  "browserWidget.actions.group": "Browseraktionen",
-  "browserWidget.busy.check": "Chrome wird geprüft…",
-  "browserWidget.busy.open": "Sitzung wird geöffnet…",
-  "browserWidget.busy.navigate": "Navigation läuft…",
-  "browserWidget.busy.screenshot": "Screenshot wird erfasst…",
-  "browserWidget.busy.apply": "Screenshot wird angewendet…",
-  "browserWidget.busy.captureHtml": "HTML wird erfasst…",
-  "browserWidget.busy.close": "Sitzung wird geschlossen…",
-  "browserWidget.action.check": "Prüfen",
-  "browserWidget.action.open": "Sitzung öffnen",
-  "browserWidget.action.navigate": "Navigieren",
-  "browserWidget.action.screenshot": "Screenshot",
-  "browserWidget.action.apply": "Anwenden",
-  "browserWidget.action.captureHtml": "HTML erfassen",
-  "browserWidget.action.close": "Schließen",
-  "browserWidget.log.ariaLabel": "Browserereignisprotokoll",
-  "commandsWidget.error.unexpected": "Unerwarteter Fehler.",
-  "commandsWidget.error.dismiss": "Fehler schließen",
-  "commandsWidget.task.approvalRequiredSuffix": " · Genehmigung erforderlich",
-  "commandsWidget.event.started": "gestartet",
-  "commandsWidget.event.completed": "abgeschlossen",
-  "commandsWidget.event.failed": "fehlgeschlagen",
-  "commandsWidget.event.cancelled": "abgebrochen",
-  "commandsWidget.result.exit": "Exit-Code {code}",
-  "commandsWidget.result.duration": "{duration} ms",
-  "commandsWidget.result.outputTruncated": "Ausgabe gekürzt",
-  "commandsWidget.result.truncated": "gekürzt",
-  "commandsWidget.result.timedOut": "Zeitüberschreitung",
-  "commandsWidget.result.run": "Lauf {id}",
-  "commandsWidget.result.task": "Aufgabe {id}",
-  "commandsWidget.result.finished": "Lauf abgeschlossen: {details}",
-  "commandsWidget.result.stdoutAriaLabel": "Standardausgabe der Aufgabe",
-  "commandsWidget.result.stderrAriaLabel": "Fehlerausgabe der Aufgabe",
-  "commandsWidget.field.projectPath": "Projektpfad",
-  "commandsWidget.field.projectPathPlaceholder": "/absoluter/pfad/zum/projekt",
-  "commandsWidget.field.task": "Aufgabe",
-  "commandsWidget.field.discoveredTasks": "Gefundene Aufgaben",
-  "commandsWidget.action.running": "Wird ausgeführt…",
-  "commandsWidget.action.run": "Aufgabe ausführen",
-  "commandsWidget.action.cancel": "Abbrechen",
-  "commandsWidget.empty.noRunnableTasks":
-    "Für dieses Projekt wurden keine ausführbaren Test-, Build- oder Laufaufgaben gefunden.",
-  "commandsWidget.trust.required":
-    "Bevor dieses repositorydefinierte Skript ausgeführt werden kann, muss der Arbeitsbereich serverseitig als vertrauenswürdig gelten.",
-  "commandsWidget.log.ariaLabel": "Letzte Befehlslaufereignisse",
-  "containerStatusWidget.engine.available": "Verfügbar",
-  "containerStatusWidget.engine.missing": "Nicht installiert",
-  "containerStatusWidget.engine.unsupported": "Nicht unterstützte Version",
-  "containerStatusWidget.engine.permissionDenied": "Berechtigung verweigert",
-  "containerStatusWidget.engine.notRunning": "Engine läuft nicht",
-  "containerStatusWidget.engine.policyBlocked": "Durch Richtlinie blockiert",
-  "containerStatusWidget.error.unexpected": "Unerwarteter Fehler.",
-  "containerStatusWidget.error.dismiss": "Fehler schließen",
-  "containerStatusWidget.event.started": "gestartet",
-  "containerStatusWidget.event.completed": "abgeschlossen",
-  "containerStatusWidget.event.failed": "fehlgeschlagen",
-  "containerStatusWidget.event.cancelled": "abgebrochen",
-  "containerStatusWidget.result.exit": "Exit-Code {code}",
-  "containerStatusWidget.result.notAvailable": "n. v.",
-  "containerStatusWidget.result.duration": "{duration} ms",
-  "containerStatusWidget.result.outputTruncated": "Ausgabe gekürzt",
-  "containerStatusWidget.result.truncated": "gekürzt",
-  "containerStatusWidget.result.timedOut": "Zeitüberschreitung",
-  "containerStatusWidget.result.run": "Lauf {id}",
-  "containerStatusWidget.result.task": "Aufgabe {id}",
-  "containerStatusWidget.result.finished": "Lauf abgeschlossen: {details}",
-  "containerStatusWidget.engines.ariaLabel": "Container-Engines",
-  "containerStatusWidget.capability.checking": "Container-Engine wird gesucht…",
-  "containerStatusWidget.capability.noneDetected":
-    "Es wurde keine Container-Engine erkannt. Containerdiagnosen sind nicht verfügbar; der übrige Betrieb von Keiko ist nicht betroffen.",
-  "containerStatusWidget.status.ariaLabel": "Status der Container-Engine",
-  "containerStatusWidget.field.diagnosticTask": "Diagnoseaufgabe",
-  "containerStatusWidget.field.allowlistedTasks": "Freigegebene Aufgaben",
-  "containerStatusWidget.action.running": "Wird ausgeführt…",
-  "containerStatusWidget.action.run": "Diagnose ausführen",
-  "containerStatusWidget.action.cancel": "Abbrechen",
-  "containerStatusWidget.log.ariaLabel": "Letzte Containerlaufereignisse",
-  "terminalWidget.error.unexpected": "Unerwarteter Fehler.",
-  "terminalWidget.error.dismiss": "Fehler schließen",
-  "terminalWidget.event.started": "gestartet",
-  "terminalWidget.event.completed": "abgeschlossen",
-  "terminalWidget.event.failed": "fehlgeschlagen",
-  "terminalWidget.event.cancelled": "abgebrochen",
-  "terminalWidget.result.exit": "Exit-Code {code}",
-  "terminalWidget.result.truncated": "gekürzt",
-  "terminalWidget.result.timedOut": "Zeitüberschreitung",
-  "terminalWidget.result.truncatedSuffix": ", Ausgabe gekürzt",
-  "terminalWidget.result.timedOutSuffix": ", Zeitüberschreitung",
-  "terminalWidget.result.finished":
-    "Befehl abgeschlossen: Exit-Code {code}, {duration} ms{truncated}{timedOut}",
-  "terminalWidget.result.stdoutAriaLabel": "Standardausgabe des Befehls",
-  "terminalWidget.result.stderrAriaLabel": "Fehlerausgabe des Befehls",
-  "terminalWidget.field.projectPath": "Projektpfad",
-  "terminalWidget.field.projectPathPlaceholder": "/absoluter/pfad/zum/projekt",
-  "terminalWidget.field.command": "Befehl",
-  "terminalWidget.field.allowedCommands": "Erlaubte Befehle",
-  "terminalWidget.field.args": "Argumente (leerzeichensepariert)",
-  "terminalWidget.field.argsPlaceholder": "z. B. -la src",
-  "terminalWidget.field.cwd": "Arbeitsverzeichnis (optional)",
-  "terminalWidget.field.cwdPlaceholder": "(Projektstamm)",
-  "terminalWidget.action.running": "Wird ausgeführt…",
-  "terminalWidget.action.run": "Ausführen",
-  "terminalWidget.action.cancel": "Abbrechen",
-  "terminalWidget.limits": "Grenzen: {output} Ausgabe · {timeout} Zeitlimit",
-  "terminalWidget.log.ariaLabel": "Letzte Terminalereignisse",
   "commitComposer.hint.selectRepository": "Wähle ein Repository zum Committen.",
   "commitComposer.hint.stageChanges":
     "Änderungen bereitstellen, um einen Commit-Entwurf vorzubereiten.",
@@ -5445,7 +5400,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.omission.unsupported-format": "nicht unterstütztes Format",
   "grounded.omission.no-text-layer": "keine Textebene",
   "grounded.omission.malformed-document": "beschädigtes Dokument",
-  "grounded.omission.encrypted-document": "passwortgeschütztes Dokument",
+  "grounded.omission.encrypted-document": "geschütztes Dokument oder altes Office-Format",
   "grounded.reviewBadge": "Bitte prüfen",
   "grounded.ownAssessment.label": "Eigene Einschätzung von Keiko · nicht aus den Quellen",
   "grounded.citation.unverified": "nicht bestätigt",
@@ -5578,6 +5533,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.search.empty": "Keine passenden Belege für diese Suche gefunden.",
   "grounded.search.emptyCoverage":
     "{scanned} / {eligible} zulässige Dateien durchsucht. Überlappende Suchbereiche können dieselbe Datei mehrfach zählen.",
+  "grounded.keywordOnly.title": "Nur nach Stichwörtern gesucht",
+  "grounded.keywordOnly.body":
+    "Das Suchmodell hat für {pods} nicht geantwortet. Anders formulierte Textstellen können fehlen.",
+  "grounded.keywordOnly.action": "Suchmodell prüfen",
   "grounded.warning.rerankerUnavailable":
     "Ranking: Reranker nicht verfügbar — es wird die zusammengeführte Suchreihenfolge angezeigt.",
   "grounded.count.unsupportedCitation.one": "{count} nicht belegte Quellenangabe",
@@ -5659,11 +5618,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.role.user": "Du",
   "chat.keikoLogo": "Keiko-Logo",
   "chat.keikoResponding": "Keiko antwortet",
-  "chat.copy.copiedStatus": "Antwort kopiert",
-  "chat.copy.failedStatus":
-    "Zugriff auf die Zwischenablage fehlgeschlagen. Wähle die Antwort manuell aus und kopiere sie.",
-  "chat.copy.copied": "Kopiert",
-  "chat.copy.message": "Antwort kopieren",
   "chat.answer.startCodingTask": "Coding-Aufgabe aus dieser Antwort starten",
   "chat.regenerate.cancelled": "Regenerierung abgebrochen",
   "chat.regenerate.running": "Antwort wird neu generiert",
@@ -5771,6 +5725,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.model.unavailable": "Modellliste nicht verfügbar",
   "chat.model.noEligible": "Kein dialogfähiges Modell",
   "chat.model.change": "Modell wechseln",
+  "chat.model.selected": "Chat-Modell: {model}",
   "chat.model.checking": "{model} wird geprüft…",
   "chat.model.notReady":
     "{model} ist nicht bereit. Wähle ein anderes Modell oder prüfe es unter Einstellungen > Modelle.",
@@ -5796,7 +5751,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.send.statusQueued": "Nachricht wird gesendet…",
   "chat.send.statusContacting": "Antwort wird vorbereitet…",
   "chat.send.statusWaitingForConnection":
-    "Wartet auf eine freie Verbindung. Andere Chats und Workbenches antworten gerade; diese Antwort beginnt, sobald eine davon fertig ist.",
+    "Wartet auf eine freie Verbindung. Andere Vorgänge in Keiko nutzen sie gerade; diese Antwort beginnt, sobald eine frei ist.",
   "chat.send.statusAwaitingDecision": "Deine Entscheidung steht aus",
   "chat.send.statusStreaming": "Antwort wird empfangen…",
   "chat.send.statusCancelled": "Antwort abgebrochen.",
@@ -6086,18 +6041,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "attachment.rejection.oversized":
     "Die Datei ist größer als das Limit von 8 MiB. Wähle eine kleinere Datei oder fasse den Inhalt als Text zusammen.",
   "attachment.rejection.empty": "Leere Datei. Füge eine Datei mit Inhalt hinzu.",
-  "attachment.remove": "Anhang {name} entfernen",
-  "attachment.pending": "Ausstehende Anhänge",
   "attachment.voiceStaged": "Wird mit deinem nächsten gesprochenen Beitrag gesendet",
 
   "attachment.drop": "Dateien hier ablegen, um sie anzufügen",
   "attachment.attachFile": "Datei anfügen",
-  "attachment.docsContext": "Dokumente als Kontext einbezogen",
-  "attachment.docContextLabel": "Dokument als Kontext einbezogen:",
-  "attachment.docsContextLabel": "Dokumente als Kontext einbezogen:",
-  "attachment.truncated": " (gekürzt)",
-  "attachment.truncatedHint":
-    "Ein Teil des Dokumenttexts wurde gekürzt, damit er ins Kontextlimit passt.",
+  "attachment.docOmittedLabel": "In dieser Antwort nicht berücksichtigtes Dokument:",
+  "attachment.docsOmittedLabel": "In dieser Antwort nicht berücksichtigte Dokumente:",
+  "attachment.docsOmittedHint":
+    "Eine Frage hat nur begrenzt Platz für Dokumente. Hänge weniger oder kürzere Dokumente an.",
   "updates.versionLine": "Aktuell {current} -> Ziel {target}",
   "updates.versionUnavailable": "Aktuell {current}; neueste Version konnte nicht geprüft werden.",
   "updates.versionReleaseUnavailable":
@@ -6111,6 +6062,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "updates.error.title": "Update-Status nicht verfügbar",
   "updates.error.load": "Update-Status konnte nicht vom lokalen Keiko-Backend geladen werden.",
   "updates.window.kicker": "Gesteuertes Update",
+  "updates.backupBeforeInstall":
+    "Um nach einem Datenbank-Upgrade zur alten Version zurückzukehren, brauchst du eine Sicherung von vor dem Update und die zugehörigen Schlüssel. Beende Keiko vor dem Update und kopiere den Datenordner.",
   "updates.primary.title": "Empfohlene Aktion",
   "updates.primary.available": "Prüfe die Statusauswirkungen und installiere, wenn du bereit bist.",
   "updates.primary.portableAvailable":
@@ -6139,16 +6092,34 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das Update wurde abgebrochen. Versuche es erneut, wenn du bereit bist.",
   "updates.primary.failed":
     "Das Update wurde nicht abgeschlossen. Prüfe die Fehlerdetails vor einem erneuten Versuch.",
+  "updates.primary.restartNow":
+    "Keiko {version} ist bereit. Beim Neustart enden laufende Antworten und Aufgaben; gespeicherte Chats, Aufgaben und Dateien bleiben erhalten.",
+  "updates.primary.running":
+    "Das Update wird vorbereitet. Bis zum Neustart ändert sich für dich nichts.",
+  "updates.primary.reviewPending":
+    "Keiko liest zuerst, was die neue Version ändert, und bietet dann die Installation an.",
   "updates.primary.restart": "Neustart und Prüfung schließen das Update ab.",
   "updates.action.check": "Erneut prüfen",
   "updates.action.install": "Update installieren",
   "updates.action.updatePortable": "Keiko aktualisieren",
   "updates.action.retry": "Update erneut versuchen",
+  "updates.action.restart": "Keiko neu starten",
   "updates.action.cancel": "Update abbrechen",
   "updates.action.verifyRestart": "Neustart prüfen",
+  "updates.restart.summaryByHand": "Selbst neu starten",
+  "updates.restart.running":
+    "Keiko startet neu. Es öffnet sich gleich in einem neuen Browserfenster.",
+  "updates.restart.notStarted": "Keiko hat nicht von selbst neu gestartet. Nutze den Befehl unten.",
+  "updates.restart.noAnswer":
+    "Keiko antwortet noch nicht. Öffnet sich kein Browserfenster, nutze den Befehl unten.",
+  "updates.restart.otherRunning":
+    "Ein anderes Keiko aus derselben Installation läuft noch. Beende es zuerst und starte dann dieses neu.",
+  "updates.restart.stopFirst": "Beende Keiko zuerst mit Strg+C in dem Terminal, in dem es läuft.",
+  "updates.restart.reopenedTitle": "Keiko wurde neu gestartet",
+  "updates.restart.reopenedBody":
+    "Keiko hat sich in einem neuen Browserfenster geöffnet. Dieses Fenster kannst du schließen.",
   "updates.restart.summary": "Neustart-Anweisungen",
-  "updates.restart.ready":
-    "Keiko {version} ist installiert. Schließe das Update mit einem Neustart ab.",
+  "updates.restart.ready": "Keiko {version} ist bereit. Ein Neustart schließt das Update ab.",
   "updates.restart.notDetected":
     "Neustart noch nicht erkannt. Führe den Neustart-Befehl aus und klicke danach erneut auf Neustart prüfen.",
   "updates.restart.verifyHelp": "Wenn Keiko wieder geöffnet ist, klicke auf Neustart prüfen.",
@@ -6160,6 +6131,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "updates.restart.commandLabel": "Keiko neu starten",
   "updates.check.checking": "Updates werden geprüft…",
   "updates.check.current": "Gerade geprüft. Kein neueres Update verfügbar.",
+  "updates.check.reading":
+    "Keiko lädt Version {version} und liest, was sie ändert. Bei langsamer Verbindung kann das einige Minuten dauern; du kannst weiterarbeiten.",
+  "updates.check.packageIssue":
+    "Gerade geprüft. Keiko kann das Update nicht selbst installieren; der Grund steht unten.",
   "updates.check.available": "Gerade geprüft. Ein neueres Update ist verfügbar.",
   "updates.check.unavailable": "Gerade geprüft. Update-Status konnte nicht geprüft werden.",
   "updates.check.releaseUnavailable":
@@ -6196,6 +6171,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "updates.action.defer": "Aufschieben",
   "updates.progress.label": "Update-Fortschritt",
   "updates.impact.title": "Auswirkung",
+  "updates.impact.goingBack":
+    "Startet die neue Version nicht, kehrt Keiko von selbst zur aktuellen zurück, solange diese Daten noch nicht umgewandelt wurden. Danach kann eine ältere Version sie möglicherweise nicht mehr öffnen.",
   "updates.impact.body": "Dieses Update betrifft lokalen Zustand.",
   "updates.manualReview.title": "Lokales Zustandsrisiko vor Installation",
   "updates.manualReview.body":
@@ -6222,6 +6199,41 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "updates.manual.title": "Manueller Update-Pfad",
   "updates.manual.body":
     "Keiko kann sich aus dieser Installation nicht sicher selbst aktualisieren. Folge den freigegebenen manuellen Anweisungen, starte Keiko neu und prüfe die Version danach hier.",
+  "updates.package.installing":
+    "Die neue Version wird neben der aktuellen installiert. Du kannst weiterarbeiten.",
+  "updates.package.checking": "Die neue Version wird geprüft.",
+  "updates.package.cancelled":
+    "Das Update wurde abgebrochen. Die aktuelle Version ist unverändert.",
+  "updates.package.failed.install":
+    "npm konnte Keiko {version} nicht installieren. Die aktuelle Version ist unverändert.",
+  "updates.package.failed.verification":
+    "Das geladene Keiko {version} ist unvollständig oder nicht die geprüfte Version. Es wurde verworfen; die aktuelle Version ist unverändert.",
+  "updates.package.failed.preparation":
+    "Keiko konnte Version {version} nicht neben die aktuelle schreiben; die aktuelle ist unverändert. Prüfe den freien Speicherplatz und versuche es erneut.",
+  "updates.package.failed.elsewhere":
+    "Ein anderes Keiko aus derselben Installation bereitet gerade ein Update vor. Warte, bis es fertig ist, und versuche es erneut.",
+  "updates.package.failed.other":
+    "Das Update auf Keiko {version} wurde nicht abgeschlossen. Die aktuelle Version ist unverändert; du kannst es erneut versuchen.",
+  "updates.package.failed.activation":
+    "Keiko {version} ließ sich nicht starten oder nicht einwechseln. Die installierte Version bleibt in Gebrauch, es ging nichts verloren.",
+  "updates.package.failed.filesInUse":
+    "Ein anderes Programm hat Dateien von Keiko benutzt, deshalb wurde nicht auf {version} gewechselt. Die installierte Version bleibt in Gebrauch, es ging nichts verloren. Schließe andere Keiko-Fenster und Terminals und versuche es erneut.",
+  "updates.package.failed.replaced":
+    "Inzwischen wurde eine andere Version von Keiko installiert und bleibt in Gebrauch; die vorbereitete {version} wurde verworfen. Prüfe erneut, ob es ein Update gibt.",
+  "updates.package.issue.npmUnavailable":
+    "npm ließ sich auf diesem Computer nicht starten. Frage deine IT, ob npm für dieses Konto erlaubt ist, und prüfe dann erneut.",
+  "updates.package.issue.folderNotWritable":
+    "Dieses Konto darf nicht in den Ordner schreiben, in dem Keiko installiert ist. Es wurde nichts geändert. Bitte die Person, die Keiko installiert hat, den Befehl unten auszuführen.",
+  "updates.package.issue.diskSpaceLow":
+    "Die neue Version braucht neben der aktuellen etwa 1,5 GB freien Speicherplatz. Schaffe Platz und prüfe erneut.",
+  "updates.package.issue.signInRequired":
+    "Deine npm-Registry verlangt eine Anmeldung oder erlaubt diesem Konto nicht, Keiko zu laden. Melde dich in einem Terminal bei npm an und prüfe erneut.",
+  "updates.package.issue.checksumMismatch":
+    "Das geladene Paket passt nicht zu seiner veröffentlichten Prüfsumme. Keiko hat es verworfen. Prüfe später erneut.",
+  "updates.package.issue.unreadable":
+    "Das geladene Paket ließ sich nicht lesen, daher weiß Keiko nicht, was es ändert. Keiko hat es verworfen.",
+  "updates.package.issue.downloadFailed":
+    "Keiko konnte die neue Version nicht aus deiner npm-Registry laden. Prüfe die Verbindung und dann das Update erneut.",
   "updates.manual.default":
     "Nutze deinen freigegebenen Paketverwaltungsprozess, starte Keiko neu und prüfe erneut.",
   "updates.manual.stepCommand":
@@ -6292,6 +6304,28 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "updates.portablePolicy.checkAgain": "Prüfe erneut, nachdem sich die Policy geändert hat.",
   "updates.portablePolicy.finish": "Prüfe nach der Policy-Änderung von hier aus erneut.",
   "updates.patchNotes.summary": "Patch Notes",
+  "sourceNotice.login-missing.title": "Zugang zur Paketquelle einrichten",
+  "sourceNotice.login-missing.text": "Trage deine Zugangsdaten ein oder bitte deine IT darum.",
+  "sourceNotice.login-rejected.title": "Anmeldung bei der Paketquelle abgelaufen oder falsch",
+  "sourceNotice.login-rejected.text": "Erneuere deine Zugangsdaten oder bitte deine IT darum.",
+  "sourceNotice.access-denied.title": "Kein Zugriff auf ein Paket",
+  "sourceNotice.access-denied.text": "Bitte die Verwaltung deiner Paketquelle um Leserecht.",
+  "sourceNotice.unreachable.title": "Die Paketquelle ist nicht erreichbar",
+  "sourceNotice.unreachable.text": "Prüfe Netzwerk oder VPN und versuche es erneut.",
+  "sourceNotice.certificate-unknown.title": "Zertifikat der Paketquelle ist unbekannt",
+  "sourceNotice.certificate-unknown.text": "Bitte deine IT, das Firmenzertifikat zu installieren.",
+  "sourceNotice.certificate-invalid.title": "Zertifikat der Paketquelle ist ungültig",
+  "sourceNotice.certificate-invalid.text":
+    "Es ist abgelaufen oder passt nicht zur Adresse. Gib die Details an deine IT weiter.",
+  "sourceNotice.login-unusable.title": "Zugriffstoken für die Paketquelle hinterlegen",
+  "sourceNotice.login-unusable.text":
+    "Dein Passwort ist zu kurz, unvollständig oder unlesbar. Deine IT gibt dir ein Token.",
+  "sourceNotice.safe": "Dateien und Aufgabe sind sicher.",
+  "sourceNotice.retry": "Erneut versuchen",
+  "sourceNotice.details": "Technische Details",
+  "sourceNotice.cause": "Ursache",
+  "sourceNotice.status": "Status",
+  "sourceNotice.file": "Datei",
   "updates.details.summary": "Technische Details und Logs",
   "updates.details.registry": "Registry",
   "updates.details.releaseMetadata": "Release-Metadaten",
@@ -6417,7 +6451,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "taskWorkspace.status.updating": "Task Workspace wird aktualisiert…",
   "taskWorkspace.status.reconciled": "Task Workspaces aktualisiert.",
   "taskWorkspace.error.runActive":
-    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“, dann versuche es erneut.",
+    "Ein Coding-Lauf ist noch aktiv. Öffne diesen Lauf in der Coding Workbench und wähle „Lauf anhalten“, dann versuche es erneut.",
   "taskWorkspace.reason.busy": "Eine andere Workspace-Aktion wird gerade ausgeführt.",
   "taskWorkspace.reason.switchUnavailable":
     "Es kann nur zu Workspaces gewechselt werden, die aktiv, pausiert oder handoff-bereit sind oder den Status „Wiederherstellung erforderlich“ haben.",
@@ -6504,7 +6538,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Confluence- und Jira-Connectoren registrieren, Bereiche synchronisieren und gesteuerte Schreibaktionen prüfen.",
   "atlassianConnectors.section.connectors": "Connectoren",
   "atlassianConnectors.loading": "Connectoren werden geladen…",
+  "atlassianConnectors.loadFailed": "Connectoren konnten nicht geladen werden.",
   "atlassianConnectors.retry": "Erneut versuchen",
+  "atlassianConnectors.createFailed.invalid":
+    "Keiko hat diese Angaben nicht angenommen. Prüfe Adresse und Zugriffstoken und erstelle den Pod dann erneut.",
+  "atlassianConnectors.createFailed.limit":
+    "Für eine weitere Verbindung ist kein Platz mehr. Entferne eine, die du nicht mehr nutzt, und erstelle den Pod dann erneut.",
+  "atlassianConnectors.createFailed.conflict":
+    "Diese Verbindung wurde bereits angelegt. Schließe den Dialog und sieh in der Liste nach.",
+  "atlassianConnectors.createFailed.other":
+    "Die Verbindung konnte nicht angelegt werden. Erstelle den Pod erneut. Schlägt es wieder fehl, exportiere das Aktivitätsprotokoll für den Support.",
   "atlassianConnectors.empty":
     "Noch keine Connectoren. Fügen Sie einen hinzu, um Confluence-Bereiche oder Jira-Projekte zu synchronisieren.",
   "atlassianConnectors.provider.confluence": "Confluence",
@@ -6553,9 +6596,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.verify.auth-unverified.label": "Nicht bestätigt",
   "atlassianConnectors.verify.auth-unverified.copy":
     "Die Antwort stammt nicht von Jira selbst, zum Beispiel weil ein Anmelde-Proxy oder eine Sicherheitsprüfung geantwortet hat. Das Token wurde nicht abgelehnt und nichts wurde geändert. Melde dich erneut an oder versuche es später noch einmal; das Token kannst du jederzeit ersetzen.",
+  "atlassianConnectors.verify.busy.label": "Server ist ausgelastet",
+  "atlassianConnectors.verify.busy.copy":
+    "Der Server hat um Geduld gebeten oder selbst einen Fehler gemeldet, deshalb wurde die Verbindung nicht geprüft. Nichts wurde geändert. Prüfe in einem Moment noch einmal.",
   "atlassianConnectors.verify.forbidden.label": "Zugriff verweigert",
   "atlassianConnectors.verify.forbidden.copy":
-    "Atlassian hat den Zugriff verweigert. Prüfe die Kontoberechtigungen sowie Einschränkungen der Website oder Lizenz. Prüfe die Verbindung danach erneut.",
+    "Atlassian hat den Zugriff verweigert. Prüfe die Kontoberechtigungen sowie Einschränkungen der Website oder Lizenz. Prüfe die Verbindung danach erneut. Fehlen dem Token die Rechte, ersetze es.",
   "atlassianConnectors.verify.unreachable.label": "Website nicht erreichbar",
   "atlassianConnectors.verify.unreachable.copy":
     "Die Basis-URL konnte nicht erreicht werden. Prüfen Sie URL und Netzwerk und versuchen Sie es erneut.",
@@ -6564,7 +6610,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Website hat nicht rechtzeitig geantwortet. Versuchen Sie es gleich erneut.",
   "atlassianConnectors.verify.redirect-refused.label": "Weiterleitung abgelehnt",
   "atlassianConnectors.verify.redirect-refused.copy":
-    "Die Adresse leitet weiter. Gib die endgültige HTTPS-Adresse der Atlassian-Website ein.",
+    "Die Adresse leitet weiter, oft auf eine zwischengeschaltete Anmeldeseite. Gib die endgültige HTTPS-Adresse der Atlassian-Website ein, oder melde dich dort an und prüfe die Verbindung erneut.",
   "atlassianConnectors.verify.invalid-response.label": "Ungültige Atlassian-Antwort",
   "atlassianConnectors.verify.invalid-response.copy":
     "Die Adresse lieferte keine gültige Atlassian-JSON-Antwort. Prüfe die Adresse und das Anmelde-Gateway.",
@@ -6635,6 +6681,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.sync.reason.cancelled": "Der Sync wurde vor dem Abschluss abgebrochen.",
   "atlassianConnectors.sync.reason.malformed-payload":
     "Einige Elemente lieferten unerwartete Daten und wurden übersprungen.",
+  "atlassianConnectors.sync.reason.indexing-failed":
+    "Ein Teil der Inhalte konnte nicht indexiert werden. Synchronisieren Sie erneut. Bleibt es dabei, prüfen Sie das Suchmodell in den Einstellungen.",
   "atlassianConnectors.approvals.title": "Freigaben für Schreibaktionen",
   "atlassianConnectors.approvals.empty": "Keine Schreibaktionen warten auf Prüfung.",
   "atlassianConnectors.approvals.target": "Ziel",
@@ -6759,6 +6807,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.report.parentUnverified":
     "Die Epic-Zugehörigkeit stammt aus einem benutzerdefinierten Feld, dessen Rolle Jira nicht angibt.",
   "chat.jira.report.exportMarkdown": "Markdown exportieren",
+  "chat.jira.report.effort.open": "Offene Schätzung",
+  "chat.jira.report.effort.remaining": "Restaufwand",
+  "chat.jira.report.effort.unestimated": "Offen ohne Schätzung",
+  "chat.jira.report.effort.perSprint": "Erledigt je Sprint",
+  "chat.jira.report.effort.personDays": "{value} PT",
+  "chat.jira.report.effort.hours": "{value} Std.",
+  "chat.jira.report.effort.dayLength":
+    "1 Personentag = {hours} Stunden (Einstellung der Zeiterfassung in Jira).",
+  "chat.jira.report.effort.hoursOnly":
+    "Jira hat keine Arbeitsstunden je Tag genannt, deshalb sind das Stunden und keine Personentage.",
   "chat.jira.report.exportCsv": "CSV exportieren",
   "chat.jira.report.exportFailed":
     "Der Bericht konnte nicht exportiert werden. Führe ihn erneut aus, um ihn zu exportieren.",
@@ -7073,34 +7131,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "pdfCitationPreviewWindow.loading.rendering": "Verifizierte PDF-Vorschau wird gerendert…",
   "pdfCitationPreviewWindow.loading.opening": "Verifizierte PDF-Vorschau wird geöffnet…",
   "pdfCitationPreviewWindow.scrollRegionLabel": "{documentLabel} PDF-Vorschau",
-  "reviewWidget.evidence": "Nachweis",
-  "reviewWidget.evidenceError": "Nachweisfehler: {message}",
-  "reviewWidget.diffReviewLabel": "Diff-Überprüfung",
-  "reviewWidget.heading": "Überprüfung",
-  "reviewWidget.pasteRunId": "Füge unten eine Lauf-ID ein, um einen vorgeschlagenen Diff zu laden.",
-  "reviewWidget.runIdLabel": "Lauf-ID",
-  "reviewWidget.runIdPlaceholder": "z. B. 7f3a9c12…",
-  "reviewWidget.loadRun": "Lauf laden",
-  "reviewWidget.enterRunIdWindowConfig":
-    "Gib in der Fensterkonfiguration eine Lauf-ID ein, um einen vorgeschlagenen Diff zu laden.",
-  "reviewWidget.loadingDiff": "Diff wird geladen",
-  "reviewWidget.notFound": "Es wurde kein Lauf mit dieser ID gefunden.",
-  "reviewWidget.stillRunning":
-    "Der Lauf wird noch ausgeführt. Der vorgeschlagene Diff erscheint, sobald der Lauf abgeschlossen ist.",
-  "reviewWidget.noDiff": "Für diesen Lauf gibt es keinen vorgeschlagenen Diff zur Überprüfung.",
-  "reviewWidget.changedFilesLabel": "Geänderte Dateien",
-  "reviewWidget.elevatedReview": "Erweiterte Überprüfung",
-  "reviewWidget.truncated.prefix": "Diff bei 512 KB gekürzt. Öffne das",
-  "reviewWidget.truncated.linkText": "Nachweismanifest",
-  "reviewWidget.truncated.suffix": "für den vollständigen Datensatz.",
-  "reviewWidget.applying": "Wird angewendet…",
-  "reviewWidget.applied": "Angewendet",
-  "reviewWidget.apply": "Anwenden",
-  "reviewWidget.fileCountSingular": "{count} Datei",
-  "reviewWidget.fileCountPlural": "{count} Dateien",
-  "reviewWidget.confirmApplySingular": "Anwenden bestätigen ({count} Datei)",
-  "reviewWidget.confirmApplyPlural": "Anwenden bestätigen ({count} Dateien)",
-  "reviewWidget.unexpectedError": "Unerwarteter Fehler.",
   "gitClientWindow.changes.countOne": "{count} Änderung",
   "gitClientWindow.changes.countMany": "{count} Änderungen",
   "gitClientWindow.changes.stagedCount": "{count} vorgemerkt",
@@ -7396,19 +7426,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "inspectorPanel.ui.activeWindow": "Aktives Fenster",
   "inspectorPanel.ui.noWindowFocused": "Kein Fenster fokussiert",
   "inspectorPanel.ui.openWindows": "Geöffnete Fenster",
-  "projectPanel.ui.noRegisteredProjects": "Keine registrierten Projekte",
   "searchResults.ui.workspaceSearchResults": "Suchergebnisse im Arbeitsbereich",
   "voiceDialog.ui.stopVoiceDialogue": "Sprachdialog beenden",
   "voiceDialog.ui.leaveVoiceDialogue": "Sprachdialog verlassen",
-  "voiceDialog.ui.interruptTheAssistant": "Assistenten unterbrechen",
   "chatWindow.ui.whenMutedKeikoCannotHear":
     "Bei Stummschaltung kann Keiko Ihr Mikrofon nicht hören, bis Sie die Stummschaltung aufheben.",
   "workflowHandoff.ui.workflowResultActions": "Aktionen für das Workflow-Ergebnis",
   "workflowHandoff.ui.openResult": "Ergebnis öffnen",
-  "runtimeHub.ui.projectPath": "Projektpfad",
-  "runtimeHub.ui.runtimeActions": "Runtime-Aktionen",
-  "runtimeHub.ui.addAProjectPathTo":
-    "Fügen Sie einen Projektpfad hinzu, um Aufgaben- und Git-Workflows zu aktivieren.",
   "agentGate.ui.grantAppliesOnlyToThis": "Die Freigabe gilt nur für diese eingereihte Aktion.",
   "agentGate.ui.permissionScope": "Berechtigungsumfang",
   "figmaJson.ui.figmaJson": "Figma-JSON",
@@ -7426,6 +7450,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "relationshipPanel.ui.focusModeOn": "Fokusmodus: an",
   "relationshipPanel.ui.focusModeOff": "Fokusmodus: aus",
   "voiceDialog.ui.voiceProfile": "Sprachprofil: {profile}",
+  "voiceDialog.ui.voiceProfileTitle": "Sprachprofil",
+  "voiceDialog.ui.mode": "Sprachdialogmodus",
+  "voiceDialog.ui.speak": "Sprechen",
+  "voiceDialog.ui.startSpeaking": "Sprechen starten",
+  "voiceDialog.ui.stopSpeakingAndSend": "Sprechen beenden und senden",
   "workflowHandoff.ui.run": "Workflow-Lauf {label} – {status}",
   "governedDelivery.ui.confirmHighRisk": "Ich bestätige diesen Merge mit hohem Risiko",
   "governedDelivery.ui.createPr": "Pull Request erstellen",
@@ -7448,8 +7477,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "voiceDialog.ui.personaNeutral": "Neutrale Stimme",
   "gitClientWindow.sync.run": "Sync ausführen: {state}",
   "gitClientWindow.sync.syncing": "synchronisiert",
-  "projectPanel.ui.projects": "Projekte",
-  "voiceDialog.ui.interrupt": "Unterbrechen",
   "voiceDialog.ui.stop": "Stopp",
   "workflowHandoff.ui.evidence": "Nachweis",
   "relationshipDialog.ui.cancel": "Abbrechen",
@@ -7481,8 +7508,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.create": "Erstellen",
   "governedDelivery.ui.pullRequest": "Pull Request",
   "governedDelivery.ui.update": "Aktualisieren",
-  "runtimeHub.ui.commands": "Befehle",
-  "runtimeHub.ui.containers": "Container",
   "gitClientWindow.ui.recent": "Zuletzt verwendet",
   "gitClientWindow.ui.repositoryUnavailable": "Nicht verfügbar",
   "gitClientWindow.ui.repositoryUnreadableNote":
@@ -7660,14 +7685,63 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.gauge.firstText": "Erste Ausgabe nach {time}",
   "modelSpeed.gauge.bounds":
     "Grün ab {fast} Token/s, Gelb ab {slow}, Rot unter {slow}. Geschätzt aus dem Text, den das Modell streamt.",
-  "modelSpeed.gauge.last": "Letzte Antwort: {rate} Token/s",
+  "modelSpeed.gauge.last": "Zuletzt gemessen: {rate} Token/s",
   "modelSpeed.gauge.none": "Noch keine Antwort gemessen.",
+  "modelSpeed.gauge.unrated": "Ausgabe empfangen. Zu wenige Messwerte für eine Schätzung.",
+  "modelSpeed.gauge.unratedLabel":
+    "Modellgeschwindigkeit. Ausgabe empfangen. Zu wenige Messwerte für eine Schätzung.",
   "modelSpeed.gauge.live": "Live, während das Modell antwortet.",
   "modelSpeed.gauge.restLabel":
-    "Modellgeschwindigkeit. Letzte Antwort: etwa {rate} Token pro Sekunde.",
+    "Modellgeschwindigkeit. Zuletzt gemessen: etwa {rate} Token pro Sekunde.",
   "modelSpeed.gauge.noneLabel": "Modellgeschwindigkeit. Noch keine Antwort gemessen.",
   "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
   "modelWait.retrying": "Der Modelldienst ist gerade ausgelastet. Keiko versucht es weiter.",
   "modelWait.elapsed": "wartet seit {elapsed}",
   "modelWait.tool": "{tool} antwortet noch. Keiko wartet weiter.",
+  // Texts that only lazily loaded windows and dialogs read. They live here rather than in the
+  // core catalog, which every page loads before it starts.
+  "common.on": "an",
+  "common.off": "aus",
+  "common.advanced": "erweitert",
+  "gatewaySetup.workflowEligibleModels": "Für Coding-Workflows freigegebene Modelle",
+  "gatewaySetup.workflowEligibleModelsPlaceholder":
+    "Ausdrücklich freigegebene Coding-Modellnamen einfügen, einen pro Zeile",
+  "gatewaySetup.unusable.unsupported":
+    " Nicht verwendet (vom Gateway deklarierter Modus): {models}.",
+  "gatewaySetup.unusable.dropped":
+    " Embedding-Prüfung fehlgeschlagen, nicht gespeichert: {models}.",
+  "gatewaySetup.unusable.unverified":
+    " Übernommen, aber als Embedding-Modell nicht verifiziert: {models}.",
+  "gatewaySetup.unusable.unverifiedChat":
+    " Übernommen, aber als Chat-Modell nicht verifiziert: {models}. Wähle eines in Chat oder im Coding Workbench, um es zu prüfen, oder verifiziere es unter Einstellungen > Modelle.",
+  "updates.versionUnknown": "unbekannt",
+  "updates.status.available": "Update verfügbar",
+  "updates.status.critical": "Kritisches Update verfügbar",
+  "updates.status.unavailable": "Update-Status nicht verfügbar",
+  "updates.status.releaseUnavailable": "Update-Prüfung nicht verfügbar",
+  "updates.status.installing": "Update wird installiert",
+  "updates.status.restart": "Neustart erforderlich",
+  "updates.status.success": "Update installiert",
+  "updates.status.failed": "Update fehlgeschlagen",
+  "updates.remediation.restart": "Neustart erforderlich",
+  "updates.remediation.repair": "Lokale Statusreparatur",
+  "updates.remediation.reindex": "Lokales Wissen neu einlesen",
+  "updates.remediation.migration": "Migration erforderlich",
+  "updates.remediation.manualReview": "Prüfung erforderlich",
+  "updates.actionStatus.pending": "Ausstehend",
+  "updates.actionStatus.running": "Läuft",
+  "updates.actionStatus.completed": "Abgeschlossen",
+  "updates.actionStatus.failed": "Fehlgeschlagen",
+  "updates.actionStatus.deferred": "Aufgeschoben",
+  "updates.actionStatus.manualReview": "Prüfung erforderlich",
+  "updates.featureState.ready": "Bereit",
+  "updates.featureState.degraded": "Eingeschränkt",
+  "updates.featureState.unavailable": "Nicht verfügbar",
+  "updates.featureState.manualReview": "Prüfung erforderlich",
+  "updates.phase.preparing": "Update wird vorbereitet",
+  "updates.phase.running": "Update wird installiert",
+  "updates.phase.restartRequired": "Neustart erforderlich",
+  "updates.phase.succeeded": "Update installiert",
+  "updates.phase.failed": "Update fehlgeschlagen",
+  "updates.phase.cancelled": "Update abgebrochen",
 } satisfies OptionalWidgetMessageCatalog;

@@ -20,7 +20,7 @@ import type {
 //    empty "no ready pods" catalog, and it is reported through the client diagnostic sink.
 //  - Every diagnostic is body-free: counts and closed identifiers, never a pod name or a path.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ActivityLogErrorKind, CapsuleLifecycleState } from "@oscharko-dev/keiko-contracts";
 import type { ClientKnowledgeCatalogRefresh } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -29,6 +29,7 @@ import { correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId, responseCorrelationIdOf } from "@/lib/bff-correlation";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import { bffRequestErrorKind } from "@/lib/http";
+import { onEarlierSearchModel, shownLifecycleState } from "@/app/local-knowledge/failure-cause";
 
 import {
   capsulesForKnowledgePodUi,
@@ -40,9 +41,14 @@ import {
 } from "@/lib/local-knowledge-api";
 import type { ChatLocalKnowledgeScope } from "@/lib/types";
 
+export interface KnowledgeCatalogCapsule extends CapsuleListEntry {
+  /** The state comes from an earlier read that this window has not confirmed yet. */
+  readonly stateUnconfirmed?: true;
+}
+
 export interface KnowledgeCatalogSnapshot {
   /** Every listed Knowledge Pod, in every lifecycle state (names and states, not just options). */
-  readonly capsules: readonly CapsuleListEntry[];
+  readonly capsules: readonly KnowledgeCatalogCapsule[];
   readonly capsuleSets: readonly CapsuleSetListEntry[];
   /** `null` when both lists loaded. */
   readonly loadError: unknown;
@@ -74,8 +80,10 @@ export interface BoundScopeAvailability {
   readonly bound: number;
   /** Bound sources the catalog does not list at all. */
   readonly missing: number;
-  /** Bound Knowledge Pods that are listed but not `ready`. */
+  /** Bound Knowledge Pods that are listed but cannot answer. */
   readonly notReady: number;
+  /** Bound Knowledge Pods that answer from their previous index while they are processed again. */
+  readonly processedAgain: number;
 }
 
 const EMPTY_KNOWLEDGE_CATALOG: KnowledgeCatalogSnapshot = {
@@ -84,7 +92,25 @@ const EMPTY_KNOWLEDGE_CATALOG: KnowledgeCatalogSnapshot = {
   loadError: null,
   loadedAt: 0,
 };
-const NO_BOUND_SCOPES: BoundScopeAvailability = { bound: 0, missing: 0, notReady: 0 };
+const NO_BOUND_SCOPES: BoundScopeAvailability = {
+  bound: 0,
+  missing: 0,
+  notReady: 0,
+  processedAgain: 0,
+};
+const UNBOUND_SCOPES: readonly ChatLocalKnowledgeScope[] = [];
+
+interface SelectionRead {
+  readonly snapshot: KnowledgeCatalogSnapshot;
+  readonly loading: boolean;
+  readonly loadError: unknown;
+}
+
+const EMPTY_SELECTION_READ: SelectionRead = {
+  snapshot: EMPTY_KNOWLEDGE_CATALOG,
+  loading: true,
+  loadError: null,
+};
 
 export const KNOWLEDGE_CATALOG_TTL_MS = 30_000;
 const KNOWLEDGE_CATALOG_ERROR_TTL_MS = 5_000;
@@ -108,6 +134,25 @@ let pendingLoad:
   { readonly promise: Promise<KnowledgeCatalogSnapshot>; readonly startedAt: number } | undefined;
 // A cleared cache must not be repopulated by a request that started before the clear.
 let cacheEpoch = 0;
+const selectionListeners = new Set<() => void>();
+let selectionRead = EMPTY_SELECTION_READ;
+
+function subscribeToSelectionReads(listener: () => void): () => void {
+  selectionListeners.add(listener);
+  return (): void => {
+    selectionListeners.delete(listener);
+  };
+}
+
+function publishSelectionRead(): void {
+  selectionRead = {
+    // Before any good read, what a partly failed one did bring (the Pods without their sets).
+    snapshot: lastGoodSnapshot ?? cachedSnapshot ?? EMPTY_KNOWLEDGE_CATALOG,
+    loading: pendingLoad !== undefined || cachedSnapshot === undefined,
+    loadError: pendingLoad === undefined ? (cachedSnapshot?.loadError ?? null) : null,
+  };
+  for (const listener of selectionListeners) listener();
+}
 
 function freshnessMs(snapshot: KnowledgeCatalogSnapshot): number {
   return snapshot.loadError === null ? KNOWLEDGE_CATALOG_TTL_MS : KNOWLEDGE_CATALOG_ERROR_TTL_MS;
@@ -116,7 +161,9 @@ function freshnessMs(snapshot: KnowledgeCatalogSnapshot): number {
 function reusableSnapshot(now: number, maxAgeMs: number): KnowledgeCatalogSnapshot | undefined {
   if (cachedSnapshot === undefined) return undefined;
   const age = now - cachedSnapshot.loadedAt;
-  return age < Math.min(freshnessMs(cachedSnapshot), maxAgeMs) ? cachedSnapshot : undefined;
+  return age >= 0 && age < Math.min(freshnessMs(cachedSnapshot), maxAgeMs)
+    ? cachedSnapshot
+    : undefined;
 }
 
 // `catalog` is a failure that escaped the per-list handling (a request that could not even be made).
@@ -149,7 +196,7 @@ function settleCatalogList<Response, Entry>(
 ): CatalogListOutcome<Entry> {
   if (result.status !== "fulfilled") {
     reportCatalogLoadFailure(list, result.reason);
-    return { failed: true, reason: result.reason };
+    return { failed: true, reason: result.reason ?? new Error("Knowledge catalog list failed") };
   }
   try {
     return { failed: false, entries: toEntries(result.value) };
@@ -195,7 +242,11 @@ async function fetchKnowledgeCatalogSnapshot(
 // retryable error snapshot, so a caller's `loading` always settles.
 function failedCatalogSnapshot(reason: unknown): KnowledgeCatalogSnapshot {
   reportCatalogLoadFailure("catalog", reason);
-  return { ...EMPTY_KNOWLEDGE_CATALOG, loadError: reason, loadedAt: Date.now() };
+  return {
+    ...EMPTY_KNOWLEDGE_CATALOG,
+    loadError: reason ?? new Error("Knowledge catalog load failed"),
+    loadedAt: Date.now(),
+  };
 }
 
 function timeoutError(): DOMException {
@@ -222,9 +273,7 @@ function boundedCatalogLoad(): Promise<KnowledgeCatalogSnapshot> {
 }
 
 function cacheSnapshot(snapshot: KnowledgeCatalogSnapshot): void {
-  if (cachedSnapshot === undefined || snapshot.loadedAt >= cachedSnapshot.loadedAt) {
-    cachedSnapshot = snapshot;
-  }
+  cachedSnapshot = snapshot;
   if (snapshot.loadError === null) lastGoodSnapshot = snapshot;
 }
 
@@ -245,15 +294,17 @@ export function loadKnowledgeCatalog(
     return pendingLoad.promise;
   }
   const epoch = cacheEpoch;
-  const promise: Promise<KnowledgeCatalogSnapshot> = boundedCatalogLoad()
-    .then((snapshot) => {
-      if (epoch === cacheEpoch) cacheSnapshot(snapshot);
-      return snapshot;
-    })
-    .finally(() => {
-      if (epoch === cacheEpoch && pendingLoad?.promise === promise) pendingLoad = undefined;
-    });
+  const promise: Promise<KnowledgeCatalogSnapshot> = boundedCatalogLoad().then((snapshot) => {
+    // Replaced meanwhile: the callers of this load get the newer answer, if there is one.
+    if (epoch !== cacheEpoch || pendingLoad?.promise !== promise)
+      return pendingLoad?.promise ?? cachedSnapshot ?? snapshot;
+    cacheSnapshot(snapshot);
+    pendingLoad = undefined;
+    publishSelectionRead();
+    return snapshot;
+  });
   pendingLoad = { promise, startedAt: Date.now() };
+  publishSelectionRead();
   return promise;
 }
 
@@ -271,6 +322,7 @@ function discardKnowledgeCatalogCache(): void {
   cachedSnapshot = undefined;
   lastGoodSnapshot = undefined;
   pendingLoad = undefined;
+  publishSelectionRead();
 }
 
 /**
@@ -284,14 +336,22 @@ export function markKnowledgeCatalogStale(): void {
   cacheEpoch += 1;
   cachedSnapshot = undefined;
   pendingLoad = undefined;
+  // A Workbench that shows the list now follows at once: its rows wait for the new read.
+  if (selectionListeners.size > 0) void loadKnowledgeCatalog();
+  else publishSelectionRead();
 }
 
 export function clearKnowledgeCatalogCacheForTests(): void {
   discardKnowledgeCatalogCache();
 }
 
+/**
+ * Whether a pod can be asked: it is ready, or the server says that it keeps answering from its
+ * previous index while it is processed again. A pod on an earlier search model answers neither way.
+ */
 export function isReadyCapsule(capsule: CapsuleListEntry): boolean {
-  return capsule.lifecycleState === "ready";
+  if (onEarlierSearchModel(capsule)) return false;
+  return capsule.lifecycleState === "ready" || capsule.knowledgePod?.answersWhileIndexing === true;
 }
 
 // The pod-set readiness projection (keiko-local-knowledge `setReadiness`) is `ready`/`degraded`
@@ -300,13 +360,15 @@ export function isReadyCapsule(capsule: CapsuleListEntry): boolean {
 const READY_SET_READINESS: ReadonlySet<string> = new Set(["ready", "degraded"]);
 
 /**
- * A Knowledge Pod Set is ready when the same rule as for a Pod holds for every member. Without a
+ * A Knowledge Pod Set is ready when its members answer; the server names a set whose Pods are all on
+ * an earlier search model as stale, and one with a part of them there still answers. Without a
  * summary echoed by the server the member count is the only signal available, and withholding
  * every set on a missing-metadata response would hide sets that are in fact usable; the server
  * still revalidates every member when the set is used.
  */
 export function isReadyCapsuleSet(set: CapsuleSetListEntry): boolean {
   if (set.capsuleCount <= 0) return false;
+  if (set.knowledgePod?.answersWhileIndexing === true) return true;
   const readiness = set.knowledgePod?.readiness;
   return readiness === undefined || READY_SET_READINESS.has(readiness);
 }
@@ -334,15 +396,17 @@ const CAPSULE_STATE_LABEL_KEYS: Readonly<
 /**
  * The name a bound Knowledge Pod carries in the chat: the bare name while it is ready, otherwise
  * the name plus its real state ("test (indexing)"), so a pod that exists never shows as an id.
+ * A state from an earlier read stays unsaid until this window has read it itself: a pod that
+ * finished a moment ago must not read as still being processed.
  */
 export function capsuleNameWithState(
-  capsule: CapsuleListEntry,
+  capsule: KnowledgeCatalogCapsule,
   t: I18nTranslate,
   prefix?: (name: string) => string,
 ): string {
   const label = prefix === undefined ? capsule.displayName : prefix(capsule.displayName);
-  const state = capsule.lifecycleState;
-  if (state === "ready") return label;
+  const state = shownLifecycleState(capsule);
+  if (state === "ready" || capsule.stateUnconfirmed === true) return label;
   return t("chat.grounding.withState", { label, state: t(CAPSULE_STATE_LABEL_KEYS[state]) });
 }
 
@@ -360,16 +424,18 @@ export function boundScopeAvailability(
   const setIds = new Set(snapshot.capsuleSets.map((capsuleSet) => String(capsuleSet.id)));
   let missing = 0;
   let notReady = 0;
+  let processedAgain = 0;
   for (const scope of scopes) {
     if (scope.kind === "capsule") {
       const capsule = states.get(String(scope.capsuleId));
       if (capsule === undefined) missing += 1;
       else if (!isReadyCapsule(capsule)) notReady += 1;
+      else if (capsule.lifecycleState !== "ready") processedAgain += 1;
     } else if (!setIds.has(String(scope.capsuleSetId))) {
       missing += 1;
     }
   }
-  return { bound: scopes.length, missing, notReady };
+  return { bound: scopes.length, missing, notReady, processedAgain };
 }
 
 /** Whether the chat is bound to something the catalog cannot currently vouch for. */
@@ -378,7 +444,8 @@ export function boundScopesNeedRecovery(
   snapshot: KnowledgeCatalogSnapshot,
 ): boolean {
   if (availability.bound === 0) return false;
-  return snapshot.loadError !== null || availability.missing + availability.notReady > 0;
+  const { missing, notReady, processedAgain } = availability;
+  return snapshot.loadError !== null || missing + notReady + processedAgain > 0;
 }
 
 function pageIsVisible(): boolean {
@@ -439,7 +506,8 @@ function usePickerOpenRefresh(loadedAt: number, refresh: () => void): () => void
   return useCallback((): void => {
     const firstOpen = !pickerOpenedRef.current;
     pickerOpenedRef.current = true;
-    if (firstOpen && loadedAt > 0 && Date.now() - loadedAt < FIRST_OPEN_REUSE_MS) return;
+    const age = Date.now() - loadedAt;
+    if (firstOpen && loadedAt > 0 && age >= 0 && age < FIRST_OPEN_REUSE_MS) return;
     refresh();
   }, [loadedAt, refresh]);
 }
@@ -462,16 +530,34 @@ type CatalogSeed =
   | {
       readonly snapshot: KnowledgeCatalogSnapshot;
       readonly refresh: "none" | "background" | "foreground";
+      /** The oldest answer a background refresh may reuse; the freshness window without it. */
+      readonly maxAgeMs?: number;
     };
+
+// A pod that was not ready when the cache was read may be by now: a chat opened with Use in chat
+// right after processing starts from exactly that cache. Its state is marked until it is read again.
+function withUnconfirmedStates(snapshot: KnowledgeCatalogSnapshot): KnowledgeCatalogSnapshot {
+  if (snapshot.capsules.every((capsule) => shownLifecycleState(capsule) === "ready"))
+    return snapshot;
+  return {
+    ...snapshot,
+    capsules: snapshot.capsules.map((capsule) =>
+      shownLifecycleState(capsule) === "ready" ? capsule : { ...capsule, stateUnconfirmed: true },
+    ),
+  };
+}
 
 function catalogSeed(): CatalogSeed {
   const cached = reusableSnapshot(Date.now(), KNOWLEDGE_CATALOG_TTL_MS);
   if (cached?.loadError === null) {
-    return { snapshot: cached, refresh: "none" };
+    const snapshot = withUnconfirmedStates(cached);
+    return snapshot === cached
+      ? { snapshot, refresh: "none" }
+      : { snapshot, refresh: "background", maxAgeMs: 0 };
   }
   if (lastGoodSnapshot !== undefined) {
     return {
-      snapshot: lastGoodSnapshot,
+      snapshot: withUnconfirmedStates(lastGoodSnapshot),
       refresh: cached === undefined ? "background" : "foreground",
     };
   }
@@ -553,7 +639,9 @@ function useCatalogSnapshotState(): CatalogSnapshotState {
 
   useEffect(() => {
     if (seed.refresh === "foreground") applyForeground(reloadKnowledgeCatalog);
-    else if (seed.refresh === "background") refreshInBackground(KNOWLEDGE_CATALOG_TTL_MS);
+    else if (seed.refresh === "background") {
+      refreshInBackground(seed.maxAgeMs ?? KNOWLEDGE_CATALOG_TTL_MS);
+    }
   }, [applyForeground, refreshInBackground, seed]);
 
   useDiscardOnSessionChange(applyForeground, setSnapshot);
@@ -691,5 +779,28 @@ export function useKnowledgeCatalog(
     loaded: snapshot.loadedAt > 0 && snapshot.loadError === null,
     refresh,
     refreshOnPickerOpen,
+  };
+}
+
+/** Workbench windows display the same read and only pick from its latest successful result. */
+export function useKnowledgeCatalogForSelection(): Omit<KnowledgeCatalog, "refreshing"> & {
+  readonly isCurrentForSelection: () => boolean;
+} {
+  const { refresh, refreshOnPickerOpen } = useKnowledgeCatalog(UNBOUND_SCOPES);
+  const read = useSyncExternalStore(
+    subscribeToSelectionReads,
+    () => selectionRead,
+    () => EMPTY_SELECTION_READ,
+  );
+  const loaded = !read.loading && read.loadError === null;
+  return {
+    capsules: read.snapshot.capsules,
+    capsuleSets: read.snapshot.capsuleSets,
+    loading: read.loading,
+    loadError: read.loadError,
+    loaded,
+    refresh,
+    refreshOnPickerOpen,
+    isCurrentForSelection: (): boolean => loaded && read === selectionRead,
   };
 }

@@ -182,8 +182,8 @@ required check or review rule. Publishing a release and dismissing a review stay
 (ADR-0135).
 
 Integration goes through native auto-merge only (2026-12-21, #4931): a head merged before its
-required checks concluded leaves `dev` no proof to reuse, so `dev` runs the full matrix and the
-release waits for it (Keiko 1.7.2: more than 60 minutes). Auto-merge merges the moment the checks
+required checks concluded leaves jobs without a result, so `dev` runs those (ADR-0178 D9) and the
+release waits for them (Keiko 1.7.2, before D9: more than 60 minutes). Auto-merge merges the moment the checks
 succeed on the exact head (ADR-0178 D8).
 
 ## Pods are configured in one place (2026-12-03)
@@ -279,7 +279,7 @@ the running Node.js is outside the `engines` range of the package's own manifest
 closed `nodeSupport` value on `process.started`; it never refuses the start.
 It is no product release asset (its lockfile needs the integrity npm reports for the published
 version), so a release owner runs `npm-folder-publish.yml` after a release: it starts every
-package on its own platform (`scripts/testing/qualify-npm-folder-package.mjs` on `macos-15`,
+package on its own platform (`scripts/testing/qualify-npm-folder-package.mjs` on `macos-26`,
 `macos-15-intel`, `windows-2025`) and only then publishes the exact tested ZIPs as the attested
 GitHub prerelease `npm-folder-<version>`. That prerelease is a transport, never latest, and grants
 no update trust; keep the dot before the form in the asset names.
@@ -425,8 +425,10 @@ error level tints its card; warning, hint, info and success are neutral cards wh
 level. One mapping decides the level of every state, kept in the design system's
 [`messages.html`](../design-system/messages.html#mapping) and the severity map of
 `design-system/components.css`; the product follows it with one module that turns a state into a
-level, and no component picks a colour on its own. The one exception is the model speed gauge
-in the composer (see the slow-gateways decision): a reading on a scale, where red means slow.
+level, and no component picks a colour on its own. There are two named exceptions. The model speed
+gauge in the composer (see the slow-gateways decision) is a reading on a scale, where red means slow.
+A removed line in a diff is a quiet red, as people know it from every diff, and always carries its
+minus sign.
 
 ## Memory is off until a person allows it (2026-12-17)
 

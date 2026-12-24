@@ -220,7 +220,7 @@ describe("ChatWindow a11y", () => {
     );
 
     expect(screen.queryByRole("button", { name: "Apply to editor" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Copy code block" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
     const results = await axe(container);
     expect(results).toHaveNoViolations();
   });
@@ -481,12 +481,10 @@ describe("ChatWindow first-run setup hint", () => {
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     const hint = screen.getByTestId("chat-setup-hint");
-    const status = within(hint).getByRole("status");
-    expect(status).toHaveAttribute("aria-live", "polite");
-    expect(status).toHaveTextContent(scenario.title);
-    expect(status).toHaveTextContent(scenario.body);
+    expect(hint).toHaveTextContent(scenario.title);
+    expect(hint).toHaveTextContent(scenario.body);
     // The blocked send keeps pointing at the sentence that says why.
-    expect(status).toHaveAttribute("id", "cmp-no-model-alert");
+    expect(container.querySelector("#cmp-no-model-alert")).toHaveTextContent(scenario.title);
     await userEvent.setup().click(within(hint).getByRole("button", { name: scenario.action }));
     expect(onOpenModelSettings).toHaveBeenCalledOnce();
     expect(await axe(container)).toHaveNoViolations();

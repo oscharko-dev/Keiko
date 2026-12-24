@@ -45,6 +45,8 @@ export interface KnowledgeToolRead {
   /** Runs only after the final source/result guards: a parsed model result becomes orchestration,
    * a follow-up search counts against its turn (#4799). */
   readonly confirmModelOperation?: () => void;
+  /** Gives back what the read holds in the turn's budget; called once, after confirm or refusal. */
+  readonly releaseReservation?: () => void;
   /** Final admission for a result derived from a pinned embedding epoch. */
   readonly assertEvidenceCurrent?: () => void;
 }
@@ -91,6 +93,16 @@ function logRead(
   });
 }
 
+/** Why a call may no longer use what it selected, asked before its text leaves this process. */
+export function knowledgeAdmissionRefusal(
+  environment: KnowledgeToolEnvironment,
+): "denied" | "source-changed" | undefined {
+  const { context, snapshot, deps, store } = environment;
+  if (context.signal.aborted || !context.beforeEffect()) return "denied";
+  const current = knowledgeDocumentSnapshot(deps, store, context).fingerprint;
+  return current === snapshot.fingerprint ? undefined : "source-changed";
+}
+
 function sourceStillCurrent(
   environment: KnowledgeToolEnvironment,
   operation: KnowledgeDocumentActivity["operation"],
@@ -111,10 +123,23 @@ async function admittedRead(
   operation: KnowledgeDocumentActivity["operation"],
   read: (environment: KnowledgeToolEnvironment) => KnowledgeToolRead | Promise<KnowledgeToolRead>,
 ): Promise<KnowledgeToolRead> {
-  const { context, snapshot } = environment;
+  const { snapshot } = environment;
   if (snapshot.scopes.length === 0)
     return knowledgeToolFailure(snapshot.refusals[0] ?? "no-knowledge-pod");
   const result = await read(environment);
+  try {
+    return admittedResult(environment, operation, result);
+  } finally {
+    result.releaseReservation?.();
+  }
+}
+
+function admittedResult(
+  environment: KnowledgeToolEnvironment,
+  operation: KnowledgeDocumentActivity["operation"],
+  result: KnowledgeToolRead,
+): KnowledgeToolRead {
+  const { context } = environment;
   if (context.signal.aborted || !context.beforeEffect()) return knowledgeToolFailure("denied");
   if (!sourceStillCurrent(environment, operation, result))
     return knowledgeToolFailure("source-changed");

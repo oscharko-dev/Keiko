@@ -24,6 +24,7 @@
     <link rel="stylesheet" href="keiko-dataviz.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <link rel="stylesheet" href="reference.css" />
     <link rel="stylesheet" href="keiko-nav.css" />
     <link rel="stylesheet" href="journeys.css" />
@@ -33,6 +34,7 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -53,7 +55,10 @@
         <h2>Breadcrumbs and back</h2>
         <p>
           Link each parent to a real destination. Mark the current page with text and keep
-          separators out of the accessible name.
+          separators out of the accessible name. In the bar of a window the same path is one line
+          with a chevron between its parts (<span class="cls">.c-crumbs--bar</span>,
+          <a href="coding-workbench-run.html#principle">Workbench Run</a>); in a narrow one the way
+          to the level above stays.
         </p>
         <div class="box stack">
           <nav class="c-crumbs" aria-label="Breadcrumb">
@@ -204,10 +209,7 @@
         </p>
         <div class="box stack">
           <div class="row apart">
-            <strong class="row"
-              ><span class="mark" data-licon="files" data-size="18" aria-hidden="true"></span
-              >plan.md</strong
-            >
+            <strong class="row"><span data-file="plan.md" data-size="18"></span>plan.md</strong>
             <button
               class="c-btn"
               id="open-actions"

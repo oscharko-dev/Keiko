@@ -749,3 +749,32 @@ describe("the generated native policy plugin never renames a tool call (#4546)",
         }
   });
 });
+
+it.each([false, true])(
+  "protects the Windows Workbench shell without enabling other native tools (MCP %s)",
+  async (mcp) => {
+    const source = createGeneratedOpenCodeNativePolicyPlugin({ windowsShell: true, mcpOnly: mcp });
+    const harness = await pluginHarness("supervised-coding", { effect: "deny" }, {}, source);
+    await harness.evaluate(event(["test.txt"]));
+    expect(harness.requests).toEqual([]);
+    const shell = { ...event(["npm test"]), action: "shell" };
+    await harness.evaluate(shell);
+    expect(shell.effect).toBe("deny");
+    expect(harness.requests).toHaveLength(1);
+    expect(harness.requests[0]).toMatchObject({ permission: "shell", resources: ["npm test"] });
+    await harness.evaluate({ ...event(["*"]), action: "synthetic_search" });
+    expect(harness.requests).toHaveLength(mcp ? 2 : 1);
+    const child = {
+      env: {
+        Path: "tools",
+        npm_config_offline: "true",
+        OPENCODE_CONFIG_CONTENT: "binding",
+        KEIKO_CODING_RUN_ID: "run",
+        keiko_tool_facade_url: "endpoint",
+        OpenCode_Server_Password: "password",
+      },
+    };
+    harness.shell(child);
+    expect(child.env).toEqual({ Path: "tools", npm_config_offline: "true" });
+  },
+);

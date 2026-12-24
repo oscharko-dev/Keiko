@@ -532,6 +532,38 @@ describe("AddDocuments — a broad folder asks once with its file count", () => 
     expect(
       screen.queryByRole("button", { name: t("localKnowledge.add.broad.confirm") }),
     ).toBeNull();
+    // The question took the focus with it; the keyboard goes on where adding starts.
+    expect(await addButton()).toHaveFocus();
+  });
+
+  it("puts the keyboard back on Add documents when the confirmed folder cannot be added", async () => {
+    const { connectImpl, onAdded } = renderAdd();
+    connectImpl.mockResolvedValueOnce(BROAD);
+    const user = await pickFolder("/Users/olli/Desktop");
+    connectImpl.mockRejectedValueOnce(new Error("refused"));
+
+    await user.click(
+      await screen.findByRole("button", { name: t("localKnowledge.add.broad.confirm") }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("refused");
+    expect(onAdded).not.toHaveBeenCalled();
+    expect(await addButton()).toHaveFocus();
+  });
+
+  it("goes back to the typed path after a cancelled question", async () => {
+    useHost({ supported: false, modes: [] });
+    const { connectImpl } = renderAdd();
+    connectImpl.mockResolvedValueOnce(BROAD);
+    const user = userEvent.setup();
+    await user.click(await addButton());
+    const input = await screen.findByLabelText(/folder or file/i);
+    await user.type(input, "/Users/olli/Desktop");
+    await user.click(screen.getByRole("button", { name: t("localKnowledge.add.manual.add") }));
+    await user.click(await screen.findByRole("button", { name: t("common.cancel") }));
+
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("/Users/olli/Desktop");
   });
 
   it("drops the open question once the typed path changes", async () => {

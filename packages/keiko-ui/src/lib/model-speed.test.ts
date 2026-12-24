@@ -154,8 +154,33 @@ describe("model speed trace", () => {
     expect(trace.firstTokenAt).toBe(1_000);
     // One token arrived after an eleven-second pause: no rate yet, never thousands per second.
     expect(rawTokensPerSecond(trace, 13_000)).toBeUndefined();
-    trace = observeModelText(trace, 4_044, 14_000);
-    expect(rawTokensPerSecond(trace, 14_000)).toBeCloseTo(5, 6);
+    trace = observeModelText(trace, 4_014, 12_500);
+    trace = observeModelText(trace, 4_054, 14_500);
+    expect(rawTokensPerSecond(trace, 14_500)).toBeCloseTo(5, 6);
+  });
+
+  // FU-1218-13.4: the first count after a pause is written at once, later ones a slice behind.
+  it("does not measure from the first count after a pause, as little as from the first output", () => {
+    let trace = stream(startModelSpeedTrace(0), 10, 0, 6_000);
+    const before = trace.samples.at(-1)?.chars ?? 0;
+    // 40 characters a second resume at 9,000 ms; the count at 9,500 misses the last slice.
+    const resumed: readonly (readonly [number, number])[] = [
+      [9_000, 10],
+      [9_500, 20],
+      [10_000, 40],
+      [10_500, 60],
+      [11_000, 80],
+      [11_500, 100],
+      [12_000, 120],
+    ];
+    const readings: number[] = [];
+    for (const [at, chars] of resumed) {
+      trace = observeModelText(trace, before + chars, at);
+      const rate = rawTokensPerSecond(trace, at);
+      if (rate !== undefined) readings.push(rate);
+    }
+    expect(readings.length).toBeGreaterThan(0);
+    for (const rate of readings) expect(rate).toBeCloseTo(10, 6);
   });
 
   it("holds the shown rate still while the text pauses", () => {

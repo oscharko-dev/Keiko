@@ -271,20 +271,29 @@ export function stopFile(folder, os) {
   return join(folder, os === "win32" ? "Stop Keiko.cmd" : "Stop Keiko.command");
 }
 
+const WRAPPER_VARIABLE = "KEIKO_LAB_WRAPPER";
+
 // A person double-clicks the file; the shell (sh, cmd) runs it. cmd is given the path verbatim.
 // `/s` makes cmd remove the first and the last quote of everything after `/c`, so the path is
 // quoted twice: what remains is the path in one pair of quotes, and a space in it cannot split it.
-// Quoted once, cmd ran the path up to its first space (#4503).
+// Quoted once, cmd ran the path up to its first space (#4503). The path reaches cmd through a
+// variable, so no part of it is ever text of the command.
 export function shellInvocation(file, os) {
   return os === "win32"
-    ? { command: "cmd.exe", args: ["/d", "/s", "/c", `""${file}""`], verbatim: true }
-    : { command: "sh", args: [file], verbatim: false };
+    ? {
+        command: "cmd.exe",
+        args: ["/d", "/s", "/c", `""%${WRAPPER_VARIABLE}%""`],
+        verbatim: true,
+        env: { [WRAPPER_VARIABLE]: file },
+      }
+    : { command: "sh", args: [file], verbatim: false, env: {} };
 }
 
 /** Runs a start or stop file with output to files: the Keiko it opens must not hold a pipe open. */
 export function runWrapper(file, { env, cwd, logPath, timeoutMs, os = platform() }) {
-  const { command, args, verbatim } = shellInvocation(file, os);
-  return runLogged(command, args, { env, cwd, logPath, timeoutMs, verbatim });
+  const { command, args, verbatim, env: added } = shellInvocation(file, os);
+  const options = { env: { ...env, ...added }, cwd, logPath, timeoutMs, verbatim };
+  return runLogged(command, args, options);
 }
 
 /** Runs one command with its output in a file and resolves its exit status and that output. */
@@ -587,17 +596,14 @@ const RUNTIME_PACKAGE_MISSING_REASONS = Object.freeze([
 function emergencyStop(session, os) {
   if (session.folder === undefined) return;
   try {
-    spawnSync(
-      os === "win32" ? "cmd.exe" : "sh",
-      shellInvocation(stopFile(session.folder, os), os).args,
-      {
-        env: session.env,
-        cwd: homedir(),
-        timeout: STOP_TIMEOUT_MS,
-        windowsVerbatimArguments: os === "win32",
-        stdio: "ignore",
-      },
-    );
+    const stop = shellInvocation(stopFile(session.folder, os), os);
+    spawnSync(stop.command, stop.args, {
+      env: { ...session.env, ...stop.env },
+      cwd: homedir(),
+      timeout: STOP_TIMEOUT_MS,
+      windowsVerbatimArguments: stop.verbatim,
+      stdio: "ignore",
+    });
     for (const pid of processesOf(session.folder, os)) process.kill(pid, "SIGKILL");
   } catch {
     // Cleanup reports through the run's own result; a process that is already gone is the goal.

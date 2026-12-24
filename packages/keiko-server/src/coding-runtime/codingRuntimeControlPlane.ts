@@ -245,10 +245,12 @@ export interface CodingRuntimeControlPlaneInput {
   readonly reserveStartingWorkspace?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["reserveStartingWorkspace"];
+  readonly holdFinishingWorkspace?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["holdFinishingWorkspace"];
   /** Process-wide ledger used once at bootstrap before further Workbench views are created. */
   readonly startupSnapshots?: CodingRuntimeSnapshotStore | undefined;
   readonly startupReconciled?: boolean | undefined;
-  readonly isDetachedRecovery?: ((runId: string) => boolean) | undefined;
   readonly externalWakes?: boolean | undefined;
   readonly evidence: CodingRuntimeEvidenceAggregator;
   readonly workspaceLifecycle: WorkspaceLifecycleService;
@@ -354,9 +356,8 @@ function initializeRuntimeRecovery(
   if (input.startupReconciled !== true) orchestrator.startupReconcileNow(input.startupSnapshots);
 }
 
-// The process bootstrap sweeps orphaned run state and wakes retained sessions. A run keeps its state while its
-// snapshot is unsettled: live, or recovery-required and not yet acknowledged. Everything else
-// belongs to no run that could still use it.
+// The process bootstrap sweeps orphaned run state and wakes retained sessions. Every run
+// of an earlier process is closed before, so only a run of this process still uses its state.
 function processWideDuties(
   input: CodingRuntimeControlPlaneInput,
   orchestrator: CodingRuntimeOrchestrator,
@@ -470,7 +471,6 @@ function createControlPlaneOrchestrator(
     approvalAuthority,
     eventHub,
     snapshots: input.snapshots,
-    isDetachedRecovery: input.isDetachedRecovery,
     evidence: input.evidence,
     workspaceLifecycle: input.workspaceLifecycle,
     launchResolver,
@@ -514,6 +514,7 @@ function parallelWorkbenchGuards(
   | "claimContinuingTask"
   | "claimRecoveryRetry"
   | "reserveStartingWorkspace"
+  | "holdFinishingWorkspace"
 > {
   return {
     taskHeldElsewhere: taskHeldElsewhereOf(input.liveTaskIdsElsewhere),
@@ -521,6 +522,7 @@ function parallelWorkbenchGuards(
     claimContinuingTask: input.claimContinuingTask,
     claimRecoveryRetry: input.claimRecoveryRetry,
     reserveStartingWorkspace: input.reserveStartingWorkspace,
+    holdFinishingWorkspace: input.holdFinishingWorkspace,
   };
 }
 
@@ -573,6 +575,7 @@ function attachEditOutcomeObserver(
       orchestrator.observeEditOutcome(runId, outcome);
     },
     {
+      recordRollbackIncomplete: orchestrator.recordRollbackIncomplete,
       verificationRevision: (runId: string): number | undefined =>
         orchestrator.verificationRevision(runId),
       verificationBlocked: (

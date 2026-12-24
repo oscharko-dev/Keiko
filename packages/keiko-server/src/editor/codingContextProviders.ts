@@ -43,7 +43,8 @@ import {
   type SearchScope,
   type WorkspaceFs,
 } from "@oscharko-dev/keiko-workspace";
-import { readCitationExcerpt } from "@oscharko-dev/keiko-local-knowledge";
+import { readRedactedCitationExcerpt } from "@oscharko-dev/keiko-local-knowledge";
+import { excerptRedactor } from "../content-redactor.js";
 import { retrieveMemoryContext } from "@oscharko-dev/keiko-memory-retrieval";
 import { mapWithConcurrency } from "../bounded-concurrency.js";
 import type { UiHandlerDeps } from "../deps.js";
@@ -813,7 +814,12 @@ function localKnowledgeExcerpts(
     if (isAborted(ctx.signal)) {
       break;
     }
-    const text = readCitationExcerpt(store, reference.capsuleId, reference.citation);
+    const text = readRedactedCitationExcerpt(
+      store,
+      reference.capsuleId,
+      reference.citation,
+      excerptRedactor(ctx.deps, (value) => redactExcerpt(ctx.deps, value)),
+    );
     const prepared = prepareExcerpt(ctx, {
       sourceKind: "local-knowledge",
       id: reference.chunkId,
@@ -857,6 +863,7 @@ export async function runLocalKnowledgeProvider(
       scope,
       query,
       ctx.signal,
+      ctx.correlationId,
     );
     if (outcome.kind === "conflict") {
       return { excerpts: [], omission: omission("local-knowledge", "denied") };

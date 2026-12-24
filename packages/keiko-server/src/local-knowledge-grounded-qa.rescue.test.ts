@@ -11,7 +11,9 @@ import {
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { redact } from "@oscharko-dev/keiko-security";
 import type { FinishReason } from "@oscharko-dev/keiko-contracts";
+import type { RetrievalEmbeddingLaneStatus } from "@oscharko-dev/keiko-local-knowledge";
 import type {
   ChunkId,
   CapsuleSetId,
@@ -40,13 +42,15 @@ import {
   seedCapsuleWithVectors,
 } from "@oscharko-dev/keiko-local-knowledge/testing";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
-import { createServerLogger, setServerLogger } from "./observability/index.js";
+import { createServerLogger, setServerLogger, type ServerLogEvent } from "./observability/index.js";
 import {
   AuthenticationError,
   CallerAttemptAdmissionError,
   CancelledError,
   ConfigInvalidError,
   TransportError,
+  type NormalizedResponse,
+  ContextOverflowError,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { GroundedAnswer } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { DEFAULT_GROUNDING_LIMITS } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -740,6 +744,89 @@ describe("grounded prompt context evidence", () => {
 // #4371: a turn whose scope names a Knowledge Pod (or Pod Set) that no longer exists is refused with
 // a readable conflict before any model call, so a pod that vanished after it was bound can never
 // reach the provider.
+describe("a credential across the excerpt limit", () => {
+  it("reaches neither the reranker nor the model, not even in part (#4885)", async () => {
+    // Built at run time, so no scanner takes the source for a credential.
+    const key = ["sk", "proj", "Zq7Lm2Vx9".repeat(4)].join("-");
+    const lead = "alpha beta deployment key ";
+    const embeddingModelId = "text-embedding-3-small";
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: rescueTmp }),
+    });
+    const seeded = await seedCapsuleWithVectors(knowledgeStore, {
+      displayName: "Edge Capsule",
+      capsuleId: "cap-edge",
+      sourceId: "src-edge",
+      text: `${lead}${key} rotates monthly.`,
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    updateCapsuleState(knowledgeStore, seeded.capsuleId, "ready");
+    knowledgeStore.close();
+    const project = rescueStore.createProject(rescueTmp, "edge-project");
+    const created = rescueStore.createChat(project.path, "Edge", "chat-model");
+    const chat = rescueStore.updateChat(created.id, {
+      localKnowledgeScope: { kind: "capsule", capsuleId: seeded.capsuleId, connectedAtMs: 1 },
+    });
+    const sent: string[] = [];
+    const answer = answerModel("Alpha beta [1].", "edge");
+    const deps: UiHandlerDeps = {
+      config: {
+        providers: [testProvider("chat-model"), testProvider(embeddingModelId)],
+        circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
+        capabilities: [chatCapability("chat-model"), embeddingCapability(embeddingModelId)],
+        // The limit falls inside the credential.
+        grounding: { maxExcerptChars: lead.length + 8 },
+        reranker: {
+          modelId: "qwen3-reranker",
+          baseUrl: "https://reranker.example/v1",
+          apiKey: "reranker-test-key",
+          timeoutMs: 30_000,
+        },
+      },
+      configPresent: true,
+      evidenceStore: {
+        put: () => "",
+        list: () => [],
+        get: () => undefined,
+        delete: () => undefined,
+      },
+      env: {},
+      redactor: (value: unknown): unknown => (typeof value === "string" ? redact(value) : value),
+      registry: createRunRegistry(),
+      modelPortFactory: () => ({
+        ...answer,
+        call: (request, signal): ReturnType<ModelPort["call"]> => {
+          sent.push(JSON.stringify(request.messages));
+          return answer.call(request, signal);
+        },
+      }),
+      store: rescueStore,
+      uiDbPath: join(rescueTmp, "keiko-ui.db"),
+      localKnowledgeEmbeddingRequest: scriptedAdapter().request,
+      rerankRequest: (request) => {
+        sent.push(...request.documents);
+        return Promise.resolve({
+          ok: true,
+          value: { modelId: "qwen3-reranker", results: [{ index: 0, relevanceScore: 1 }] },
+        });
+      },
+    };
+
+    const result = await handleLocalKnowledgeGroundedAsk(
+      chat,
+      { chatId: chat.id, content: "alpha beta", modelId: "chat-model" },
+      deps,
+      new AbortController().signal,
+    );
+
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const provided = sent.join("\n");
+    expect(provided).toContain("alpha beta deployment key [REDAC");
+    expect(provided).not.toContain("sk-pr");
+    expect(JSON.stringify(result.body)).not.toContain("sk-pr");
+  });
+});
+
 describe("a turn whose scope names a vanished Knowledge Pod", () => {
   it.each([
     {
@@ -3824,6 +3911,66 @@ describe("local-knowledge retrieval activity", () => {
     }
   });
 
+  // #4963: only a lane whose query got no vector was searched by keywords alone. A degraded lane
+  // carries the same reason code although the search model answered it.
+  it.each([
+    ["embedding-failed", true],
+    ["degraded", undefined],
+  ] as const)(
+    "marks a pod of a %s lane as searched by keywords only: %s",
+    async (status, marked) => {
+      const knowledgeStore = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: rescueTmp }),
+      });
+      try {
+        const seeded = await seedCapsuleWithVectors(knowledgeStore, {
+          displayName: "Lane Capsule",
+          capsuleId: "cap-lane-keyword",
+          sourceId: "src-lane-keyword",
+          documentId: "doc-lane-keyword",
+        });
+        const searched = (
+          lane: RetrievalEmbeddingLaneStatus,
+        ): Parameters<typeof buildKnowledgePodRetrievalActivity>[0]["sources"][number] => ({
+          selected: {
+            capsules: [requireCapsule(knowledgeStore, seeded.capsuleId)],
+            scopeKind: "capsule" as const,
+            scopeLabel: "Lane Capsule",
+          },
+          result: {
+            references: [],
+            citationCounts: new Map<string, number>(),
+            noEvidence: true,
+            retrievalDiagnostics: {
+              ...activityDiagnostics("lexical-degraded"),
+              embeddingLaneCount: 1,
+              embeddingLanes: [
+                {
+                  laneId: "embedding-lane",
+                  capsuleIds: [seeded.capsuleId],
+                  status: lane,
+                  queryEmbeddingRequested: true,
+                  vectorCount: 1,
+                  denseCandidateCount: 0,
+                },
+              ],
+            },
+          },
+        });
+        // The same pod reached through a second source that was searched normally stays marked.
+        const activity = buildKnowledgePodRetrievalActivity({
+          store: knowledgeStore,
+          sources: [searched(status), searched("searched")],
+        });
+
+        expect(activity.pods[0]?.reasonCodes).toContain("embedding-failed");
+        expect(activity.pods[0]?.keywordOnly).toBe(marked);
+      } finally {
+        knowledgeStore.close();
+      }
+    },
+  );
+
   it("surfaces not-ready Knowledge Pods without retrieving or leaking raw content", async () => {
     const knowledgeStore = openKnowledgeStore({
       dbPath: resolveKnowledgeStorePath({ runtimeStateDir: rescueTmp }),
@@ -4564,6 +4711,32 @@ describe("mapGroundedAskError", () => {
   });
 });
 
+// A tool turn whose tool loop answers with the model's first reply.
+function answeringToolTurn(
+  overrides: Partial<NonNullable<UiHandlerDeps["chatToolTurn"]>> = {},
+): NonNullable<UiHandlerDeps["chatToolTurn"]> {
+  return {
+    onTranscript: (): void => undefined,
+    hasUsableObservation: (): boolean => true,
+    reportEvidence: [],
+    reportsToolAction: false,
+    readOnlySynthesisRequest: (request): Parameters<ModelPort["call"]>[0] => request,
+    meter: (model): ModelPort => model,
+    stream: (): never => {
+      throw new TypeError("Streaming was not requested");
+    },
+    call: (model, request, signal): ReturnType<ModelPort["call"]> => model.call(request, signal),
+    signal: new AbortController().signal,
+    deadlineAtMs: Date.now() + 60_000,
+    answersAtDeadline: false,
+    answersAfterScopeChange: false,
+    endedEarly: false,
+    settleRetryFailure: (): undefined => undefined,
+    bindEvidenceSources: (): void => undefined,
+    ...overrides,
+  };
+}
+
 describe("local-knowledge prompt-only follow-up search (#4799)", () => {
   it("lets a model without a tool turn search again in its own words before it answers", async () => {
     const embeddingModelId = "text-embedding-3-small";
@@ -4687,5 +4860,260 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
     } finally {
       resetServerLogger();
     }
+  });
+
+  type AnswerCall = (
+    prompt: string,
+    round: number,
+    request: Parameters<ModelPort["call"]>[0],
+  ) => string;
+
+  /** Asks a Pod of `text` a question; `answer` plays the model, `window` its context window. */
+  async function askPod(input: {
+    readonly slug: string;
+    readonly text: string;
+    readonly answer: AnswerCall;
+    readonly window?: () => number;
+    readonly chatToolTurn?: UiHandlerDeps["chatToolTurn"];
+    readonly policy?: KnowledgePodModelUsePolicy;
+  }): Promise<{
+    readonly answer: GroundedAnswer;
+    readonly prompts: readonly string[];
+    readonly embedded: readonly string[];
+    readonly reconciled: ServerLogEvent | undefined;
+    readonly ops: readonly string[];
+  }> {
+    const embeddingModelId = "text-embedding-3-small";
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: rescueTmp }),
+    });
+    const seeded = await seedCapsuleWithVectors(knowledgeStore, {
+      displayName: "Contract",
+      capsuleId: `cap-${input.slug}`,
+      sourceId: `src-${input.slug}`,
+      text: input.text,
+      ...(input.policy === undefined ? {} : { modelUsePolicy: input.policy }),
+      chunkingOptions: { maxTokens: 64, minTokens: 0, overlapTokens: 0 },
+    });
+    updateCapsuleState(knowledgeStore, seeded.capsuleId, "ready");
+    knowledgeStore.close();
+    const project = rescueStore.createProject(rescueTmp, input.slug);
+    const created = rescueStore.createChat(project.path, input.slug, "chat-model");
+    const chat = rescueStore.updateChat(created.id, {
+      localKnowledgeScope: { kind: "capsule", capsuleId: seeded.capsuleId, connectedAtMs: 1 },
+    });
+    const prompts: string[] = [];
+    const embedded: string[] = [];
+    const adapter = scriptedAdapter();
+    const window = input.window ?? ((): number => 64_000);
+    const model: ModelPort = {
+      call: async (request): Promise<NormalizedResponse> => {
+        const prompt = request.messages.map((message) => message.content).join("\n");
+        const rewrites = request.messages[0]?.content.includes("Rewrite broad") === true;
+        if (!rewrites) prompts.push(prompt);
+        const content = rewrites
+          ? '{"queries":["notice period"]}'
+          : input.answer(prompt, prompts.length, request);
+        return Promise.resolve({
+          modelId: "chat-model",
+          content,
+          finishReason: "stop" as const,
+          toolCalls: [],
+          structuredOutput: null,
+          usage: {
+            requestId: `${input.slug}-${String(prompts.length)}`,
+            promptTokens: 5,
+            completionTokens: 8,
+            latencyMs: 1,
+            costClass: "medium" as const,
+          },
+        });
+      },
+    };
+    const deps: UiHandlerDeps = {
+      config: {
+        providers: [testProvider("chat-model"), testProvider(embeddingModelId)],
+        circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
+        capabilities: [
+          Object.defineProperty(
+            { ...chatCapability("chat-model"), maxOutputTokens: 512 },
+            "contextWindow",
+            { get: window, enumerable: true },
+          ),
+          embeddingCapability(embeddingModelId),
+        ],
+        // Fewer passages than the handbook has, so a search can bring in one not shown before.
+        grounding: { ...DEFAULT_GROUNDING_LIMITS, maxPromptReferences: 5 },
+      },
+      configPresent: true,
+      evidenceStore: {
+        put: () => "",
+        list: () => [],
+        get: () => undefined,
+        delete: () => undefined,
+      },
+      env: {},
+      // The production default: content loses the credential floor.
+      contentRedaction: "preserve",
+      redactor: (value: unknown): unknown => value,
+      registry: createRunRegistry(),
+      modelPortFactory: () => model,
+      store: rescueStore,
+      uiDbPath: join(rescueTmp, "keiko-ui.db"),
+      localKnowledgeEmbeddingRequest: (request) => {
+        embedded.push(request.input);
+        return adapter.request(request);
+      },
+      ...(input.chatToolTurn === undefined ? {} : { chatToolTurn: input.chatToolTurn }),
+    };
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleLocalKnowledgeGroundedAsk(
+        chat,
+        { chatId: chat.id, content: "What is the notice period?", modelId: "chat-model" },
+        deps,
+        new AbortController().signal,
+        undefined,
+        `corr-${input.slug}`,
+      );
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      return {
+        answer: result.body as GroundedAnswer,
+        prompts,
+        embedded,
+        reconciled: sink.events.find((event) => event.op === "search.citations.reconciled"),
+        ops: sink.events.map((event) => event.op),
+      };
+    } finally {
+      resetServerLogger();
+    }
+  }
+
+  /** Ten passages about one subject each, so a search for a subject finds its own passage. */
+  const CLAUSES = [
+    "notice period three months",
+    "holiday thirty days yearly",
+    "salary paid monthly",
+    "overtime compensated later",
+    "travel costs refunded",
+    "laptop returned finally",
+    "training budget available",
+    "parking space assigned",
+    "pension scheme offered",
+    "confidentiality lasts forever",
+  ];
+  const HANDBOOK = CLAUSES.map(
+    (clause, index) =>
+      `Clause ${String(index + 1)}: ${clause}. ${`Detail ${String(index + 1)} explains it. `.repeat(8)}`,
+  ).join("\n\n");
+
+  function citedPassages(prompt: string): number {
+    return new Set(CLAUSES.filter((clause) => prompt.includes(clause))).size;
+  }
+
+  it("records a search that was offered and not used", async () => {
+    const asked = await askPod({
+      slug: "follow-up-unused",
+      text: "The notice period is three months.",
+      answer: () => "The notice period is three months [1].",
+    });
+    expect(asked.prompts).toHaveLength(1);
+    expect(asked.prompts[0]).toContain("SEARCH: <search words>");
+    expect(asked.reconciled?.extra).toMatchObject({
+      followUpSearchCount: 0,
+      followUpSearchAddedReferenceCount: 0,
+      followUpSearchOutcome: "not-used",
+    });
+  });
+
+  it("offers no plain-text search to a model that searches with its tools", async () => {
+    const asked = await askPod({
+      slug: "follow-up-tool-turn",
+      text: "The notice period is three months.",
+      answer: () => "The notice period is three months [1].",
+      chatToolTurn: answeringToolTurn(),
+    });
+    expect(asked.prompts[0]).not.toContain("SEARCH: <search words>");
+    expect(asked.reconciled?.extra).not.toHaveProperty("followUpSearchOutcome");
+  });
+
+  // FU-1218-73.1: the model's words are embedding input like the question, under the same policies.
+  it("sends the model's search words to the embedding provider only without their credentials", async () => {
+    const credential = `sk-${"a1B2c3D4".repeat(5)}`;
+    const asked = await askPod({
+      slug: "follow-up-credential",
+      text: "The notice period is three months.",
+      answer: (_prompt, round) =>
+        round === 1
+          ? `SEARCH: termination ${credential}`
+          : "The notice period is three months [1].",
+    });
+    expect(asked.prompts).toHaveLength(2);
+    expect(asked.embedded.some((text) => text.includes("termination"))).toBe(true);
+    expect(asked.embedded.join("\n")).not.toContain(credential);
+  });
+
+  it("sends no search words for a Pod whose policy keeps embeddings local", async () => {
+    const standard = standardPodModelUsePolicy();
+    const asked = await askPod({
+      slug: "follow-up-policy",
+      text: "The notice period is three months.",
+      policy: {
+        ...standard,
+        operations: { ...standard.operations, externalEmbeddings: "deny" },
+      },
+      answer: (_prompt, round) =>
+        round === 1 ? "SEARCH: termination months" : "The notice period is three months [1].",
+    });
+    expect(asked.prompts).toHaveLength(2);
+    expect(asked.embedded).toEqual([]);
+  });
+
+  it("keeps the found passage first when the window holds fewer passages than were merged", async () => {
+    const asked = await askPod({
+      slug: "follow-up-fitted",
+      text: HANDBOOK,
+      window: () => 1_150,
+      answer: (_prompt, round) =>
+        round === 1 ? "SEARCH: confidentiality lasts" : "Confidentiality lasts forever [1].",
+    });
+    expect(asked.prompts).toHaveLength(2);
+    const [first = "", second = ""] = asked.prompts;
+    expect(first).not.toContain("confidentiality lasts forever");
+    expect(second).toContain("confidentiality lasts forever");
+    expect(citedPassages(second)).toBeLessThan(5);
+    // The answer's [1] is the passage the model was shown as [1].
+    const citations =
+      asked.answer.groundingKind === "local-knowledge" ? asked.answer.citations : [];
+    expect(citations).toHaveLength(1);
+  });
+
+  it("fits the follow-up round again when the provider names a smaller window", async () => {
+    let window = 64_000;
+    const asked = await askPod({
+      slug: "follow-up-window",
+      text: HANDBOOK,
+      window: () => window,
+      answer: (_prompt, round) => {
+        if (round === 1) return "SEARCH: confidentiality lasts";
+        if (round > 2) return "Confidentiality lasts forever [1].";
+        // What the Gateway does before it reports the overflow: the stated window is adopted.
+        window = 1_150;
+        const overflow = new ContextOverflowError("provider reported context overflow");
+        overflow.reportedContextWindowTokens = window;
+        throw overflow;
+      },
+    });
+    expect(asked.prompts).toHaveLength(3);
+    expect(asked.ops).toContain("gateway.context-window.retry");
+    const [, refused = "", fitted = ""] = asked.prompts;
+    expect(citedPassages(fitted)).toBeLessThan(citedPassages(refused));
+    expect(fitted).toContain("confidentiality lasts forever");
+    expect(asked.reconciled?.extra).toMatchObject({
+      followUpSearchCount: 1,
+      followUpSearchOutcome: "answered-after-search",
+    });
+    expect(asked.answer.content).toBe("Confidentiality lasts forever [1].");
   });
 });

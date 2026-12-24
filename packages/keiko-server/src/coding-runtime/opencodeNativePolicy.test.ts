@@ -15,6 +15,8 @@ import { validateCodingWorkbenchPermissionRequest } from "@oscharko-dev/keiko-co
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 
 import {
+  openCodeNativeWholeRunDigest,
+  openCodeNativeCheckDigest,
   decideOpenCodeNativePolicy,
   nativeAuthorityReasonLogValue,
   parseOpenCodeNativePolicyRequest,
@@ -1218,6 +1220,45 @@ describe("checks a passing line also proves (Keiko 1.3.1 qualification)", () => 
     (): ReadonlyMap<string, string> =>
       map;
 
+  it.each([
+    "node.exe .\\test\\sum.test.js",
+    "node .\\tests\\file.spec.ts",
+    "node.exe test\\nested/a.test.cjs",
+  ])("recognizes the relative Windows Node test %s only on Windows", (command) => {
+    expect(openCodeNativeVerificationKind([command], true)).toBe("test");
+    expect(openCodeNativeVerificationKind([command])).toBeUndefined();
+  });
+
+  it.each([
+    "\\test\\a.test.js",
+    "\\\\host\\share\\a.test.js",
+    "C:\\test\\a.test.js",
+    "C:test/a.test.js",
+    "C:/test/a.test.js",
+    "..\\test\\a.test.js",
+    "test/..\\a.test.js",
+    "test\\a.js",
+  ])("leaves %s outside Windows verification", (operand) => {
+    expect(openCodeNativeVerificationKind(["node.exe " + operand], true)).toBeUndefined();
+  });
+
+  it("credits a Windows launcher inside a project check without granting other launchers", () => {
+    const read = scripts(new Map([["check", "NPM.CMD run lint && npx.cmd tsc --noEmit"]]));
+    expect(openCodeNativeCreditedKinds(["npm.cmd run check"], read, true)).toEqual([
+      "lint",
+      "typecheck",
+    ]);
+    expect(openCodeNativeVerificationKind(["npm.cmd run check"])).toBeUndefined();
+    for (const command of [
+      "npm.ps1 test",
+      "node.cmd --test",
+      "npm.cmd test | echo",
+      "npm.cmd test --help",
+    ]) {
+      expect(openCodeNativeVerificationKind([command], true)).toBeUndefined();
+    }
+  });
+
   it("credits every check the lab repository's `npm run check` chains", () => {
     expect(openCodeNativeVerificationKind(["npm run check"])).toBe("test");
     expect(openCodeNativeCreditedKinds(["npm run check"], scripts())).toEqual([
@@ -2002,5 +2043,50 @@ describe("a Jira Pod the human chose for the run (owner decision 2026-10-30)", (
       expect(
         jira("registry-only").actions.get(mcpToolAction("jira", tool))?.runGrantedRead,
       ).toBeUndefined();
+  });
+});
+
+describe("which whole run releases a red shell line", () => {
+  const whole = (command: string, workdir = "."): string | undefined =>
+    openCodeNativeWholeRunDigest(openCodeNativeCheckDigest(command, workdir));
+
+  it.each([
+    ["npx vitest run src/typo.test.ts", "npx vitest run"],
+    ["npm test -- typo", "npm test"],
+    ["npm run test:unit -- typo", "npm run test:unit"],
+    ["npx vitest run ./src/typo.test.ts 2>&1", "npx vitest run"],
+    ["cd packages/a && npx jest src/a.test.js", "cd packages/a && npx jest"],
+    ["npm t -- typo", "npm t"],
+    ["npm run-script test -- typo", "npm run-script test"],
+    ["npx vitest run src/typo.test.ts 2>&1", "npx vitest run 2>&1"],
+  ])("releases %s by %s", (line, call) => {
+    expect(whole(line)).toBe(openCodeNativeCheckDigest(call, "."));
+  });
+
+  it("keeps the whole run in the directory the line started in", () => {
+    expect(whole("npx jest typo.js", "packages/a")).toBe(
+      openCodeNativeCheckDigest("npx jest", "packages/a"),
+    );
+  });
+
+  it.each([
+    "npm test",
+    "node --test spec/check.js",
+    "pytest tests/typo.py",
+    "npm run test:e2e",
+    "npm run check",
+    "npm run build -- web",
+    "npm run lint -- src/a.ts",
+    "npm run typecheck && npm test",
+    "npx vitest run --root packages/a",
+    "npx vitest run -c e2e.config.ts",
+    "npx vitest run ../other/a.test.ts",
+    "npm -w a test",
+    "npm test -wa",
+    "pnpm -r test",
+    "cargo test --package a",
+    "npm test && pytest a.py",
+  ])("releases %s only by itself", (line) => {
+    expect(whole(line)).toBeUndefined();
   });
 });

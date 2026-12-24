@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { useEffect, useRef, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { Chat } from "@/lib/types";
+import { codingRepositorySelectionPatch } from "../hooks/codingWorkbenchSlots";
 import type { WindowRenderContext } from "../windows/WindowsRegistry";
 import type { AppWindow } from "../windows/types";
 import { makeMutations } from "../hooks/workspaceActions";
@@ -192,7 +193,6 @@ vi.mock("../hooks/useWorkspaceManifest", () => ({
   }),
 }));
 
-vi.mock("./panels/ProjectPanel", () => ({ ProjectPanel: () => <div>ProjectPanel</div> }));
 vi.mock("./panels/ChatHistoryPanel", () => ({
   ChatHistoryPanel: ({
     openChatWindow,
@@ -231,16 +231,7 @@ vi.mock("./panels/PromptEnhancerPanel", () => ({
     </div>
   ),
 }));
-vi.mock("./panels/PluginsPanel", () => ({ PluginsPanel: () => <div>PluginsPanel</div> }));
-vi.mock("./panels/AutomationsPanel", () => ({
-  AutomationsPanel: () => <div>AutomationsPanel</div>,
-}));
-vi.mock("./panels/MobilePanel", () => ({ MobilePanel: () => <div>MobilePanel</div> }));
 vi.mock("./panels/InspectorPanel", () => ({ InspectorPanel: () => <div>InspectorPanel</div> }));
-vi.mock("./panels/NotificationsPanel", () => ({
-  NotificationsPanel: () => <div>NotificationsPanel</div>,
-}));
-vi.mock("./panels/ResourcesPanel", () => ({ ResourcesPanel: () => <div>ResourcesPanel</div> }));
 vi.mock("./panels/TimelinePanel", () => ({ TimelinePanel: () => <div>TimelinePanel</div> }));
 vi.mock("./panels/SettingsPanel", () => ({
   SettingsPanel: ({
@@ -378,66 +369,6 @@ vi.mock("./cards/EditorWidget", () => ({
     );
   },
 }));
-vi.mock("./cards/BrowserWidget", () => ({
-  BrowserWidget: ({ url }: { readonly url?: string }) => (
-    <div data-testid="browser-widget">{url ?? "blank"}</div>
-  ),
-}));
-vi.mock("./cards/TerminalWidget", () => ({
-  TerminalWidget: ({
-    cwd,
-    projectPath,
-  }: {
-    readonly cwd?: string;
-    readonly projectPath?: string;
-  }) => <div data-testid="terminal-widget">{`${cwd ?? ""}:${projectPath ?? ""}`}</div>,
-}));
-vi.mock("./cards/RuntimeHubWidget", () => ({
-  RuntimeHubWidget: ({
-    projectPath,
-    onProjectPathChange,
-    onOpenFiles,
-    onOpenCommands,
-    onOpenContainers,
-    onOpenGovernedGit,
-    onOpenPullRequest,
-    onOpenMerge,
-  }: {
-    readonly projectPath?: string;
-    readonly onProjectPathChange: (projectPath: string) => void;
-    readonly onOpenFiles: (projectPath?: string) => void;
-    readonly onOpenCommands: (projectPath: string) => void;
-    readonly onOpenContainers: (projectPath?: string) => void;
-    readonly onOpenGovernedGit: (projectPath: string) => void;
-    readonly onOpenPullRequest: (projectPath: string) => void;
-    readonly onOpenMerge: (projectPath: string) => void;
-  }) => (
-    <div data-testid="runtime-hub-widget">
-      <span>{projectPath ?? ""}</span>
-      <button type="button" onClick={() => onProjectPathChange("/next-runtime")}>
-        Change runtime project
-      </button>
-      <button type="button" onClick={() => onOpenFiles("/repo")}>
-        Runtime files
-      </button>
-      <button type="button" onClick={() => onOpenCommands("/repo")}>
-        Runtime tasks
-      </button>
-      <button type="button" onClick={() => onOpenContainers("/repo")}>
-        Runtime containers
-      </button>
-      <button type="button" onClick={() => onOpenGovernedGit("/repo")}>
-        Runtime git
-      </button>
-      <button type="button" onClick={() => onOpenPullRequest("/repo")}>
-        Runtime pr
-      </button>
-      <button type="button" onClick={() => onOpenMerge("/repo")}>
-        Runtime merge
-      </button>
-    </div>
-  ),
-}));
 vi.mock("./coding-workbench/CodingWorkbenchWindow", () => ({
   CodingWorkbenchWindow: ({
     selectedRoot,
@@ -564,19 +495,6 @@ vi.mock("./cards/git-client/GitClientWindow", () => ({
         Reveal Git file
       </button>
     </div>
-  ),
-}));
-vi.mock("./cards/ReviewWidget", () => ({
-  ReviewWidget: ({
-    runId,
-    onRunIdSubmit,
-  }: {
-    readonly runId?: string;
-    readonly onRunIdSubmit: (runId: string) => void;
-  }) => (
-    <button type="button" data-testid="review-widget" onClick={() => onRunIdSubmit("run-entered")}>
-      {runId ?? "no-run"}
-    </button>
   ),
 }));
 vi.mock("./cards/AgentRunWidget", () => ({
@@ -767,6 +685,7 @@ function makeCtx(): WindowRenderContext & {
     openWindow: vi.fn(() => "win-1"),
     focusWindow: vi.fn(),
     updateWindow: vi.fn(),
+    updateWindowCfg: vi.fn(),
     openEditorFile: vi.fn(() => ({ ok: false as const, message: "Unable to open editor." })),
   };
 }
@@ -822,10 +741,8 @@ describe("workspace widget renderer registry", () => {
 
   it("defers the real root picker until its window opens and keeps children unmounted while loading", async () => {
     expect(boundRootModuleLoadsAtRegistryImport).toBe(0);
-    render(<>{WIN_TYPES.terminal.render({ projectPath: "/repo" }, makeCtx())}</>);
-    expect(screen.queryByTestId("terminal-widget")).not.toBeInTheDocument();
-    expect(await screen.findByTestId("terminal-widget")).toHaveTextContent("/repo");
-    expect(boundRootModuleLoaded).toHaveBeenCalledTimes(1);
+    render(<>{WIN_TYPES.governedPullRequest.render({ projectPath: "/repo" }, makeCtx())}</>);
+    await waitFor(() => expect(boundRootModuleLoaded).toHaveBeenCalledTimes(1));
   });
 
   it("registers a renderer for every declared window type", () => {
@@ -1034,10 +951,6 @@ describe("workspace widget renderer registry", () => {
       resolvedRoot: undefined,
     });
 
-    view.rerender(<>{WIN_TYPES.review.render({}, ctx)}</>);
-    fireEvent.click(await screen.findByTestId("review-widget"));
-    expect(ctx.updateCfg).toHaveBeenCalledWith({ runId: "run-entered" });
-
     view.rerender(
       <>
         {WIN_TYPES.editor.render(
@@ -1051,8 +964,6 @@ describe("workspace widget renderer registry", () => {
           },
           ctx,
         )}
-        {WIN_TYPES.browser.render({ url: "https://example.test" }, ctx)}
-        {WIN_TYPES.terminal.render({ cwd: "/repo", projectPath: "/repo" }, ctx)}
         {WIN_TYPES.agents.render({ workflow: "verify", access: "full", keikoMode: true }, ctx)}
       </>,
     );
@@ -1076,8 +987,6 @@ describe("workspace widget renderer registry", () => {
       openFiles: ["README.md"],
       layoutJson: '{"version":1}',
     });
-    expect(await screen.findByTestId("browser-widget")).toHaveTextContent("https://example.test");
-    expect(await screen.findByTestId("terminal-widget")).toHaveTextContent("/repo:/repo");
     expect(await screen.findByTestId("agent-widget")).toHaveTextContent("verify:/repo:src/app.ts");
 
     view.rerender(<>{WIN_TYPES.promptEnhancer.render({}, ctx)}</>);
@@ -1094,31 +1003,9 @@ describe("workspace widget renderer registry", () => {
     expect(await screen.findByTestId("update-window")).toHaveTextContent("UpdateWindow");
   });
 
-  it("maps the runtime hub into existing runtime and governed delivery windows", async () => {
-    const ctx = makeCtx();
-    render(<>{WIN_TYPES.runtime.render({ projectPath: "/repo" }, ctx)}</>);
-
-    expect(await screen.findByTestId("runtime-hub-widget")).toHaveTextContent("/repo");
-    fireEvent.click(screen.getByRole("button", { name: "Change runtime project" }));
-    expect(ctx.updateCfg).toHaveBeenCalledWith({ projectPath: "/next-runtime" });
-    fireEvent.click(screen.getByRole("button", { name: "Runtime files" }));
-    expect(ctx.openWindow).toHaveBeenCalledWith("files", { root: "/repo" });
-    fireEvent.click(screen.getByRole("button", { name: "Runtime tasks" }));
-    expect(ctx.openWindow).toHaveBeenCalledWith("commands", { projectPath: "/repo" });
-    fireEvent.click(screen.getByRole("button", { name: "Runtime containers" }));
-    expect(ctx.openWindow).toHaveBeenCalledWith("containerStatus", { projectPath: "/repo" });
-    fireEvent.click(screen.getByRole("button", { name: "Runtime git" }));
-    expect(ctx.openWindow).toHaveBeenCalledWith("governedGit", { projectPath: "/repo" });
-    fireEvent.click(screen.getByRole("button", { name: "Runtime pr" }));
-    expect(ctx.openWindow).toHaveBeenCalledWith("governedPullRequest", { projectPath: "/repo" });
-    fireEvent.click(screen.getByRole("button", { name: "Runtime merge" }));
-    expect(ctx.openWindow).toHaveBeenCalledWith("governedMerge", { projectPath: "/repo" });
-  });
-
   it("renders the Coding Workbench singleton through the workspace registry", async () => {
     const ctx = makeCtx();
     expect(WIN_TYPES.coding.icon).toBe("codingWorkbench");
-    expect(WIN_TYPES.terminal.icon).toBe("terminal");
     render(<>{WIN_TYPES.coding.render({}, ctx)}</>);
 
     expect(await screen.findByTestId("coding-workbench-window")).toHaveTextContent(
@@ -1336,9 +1223,12 @@ describe("active workspace binding override (Issue #446)", () => {
       </>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Complete issue clone" }));
-    expect(ctx.updateWindow).toHaveBeenCalledWith("coding-source", {
-      cfg: { repositoryPath: "/repos/cloned" },
-    });
+    // Merged, never replaced: the window keeps its slot, its held draft and its worktrees.
+    expect(ctx.updateWindow).not.toHaveBeenCalled();
+    expect(ctx.updateWindowCfg).toHaveBeenCalledExactlyOnceWith(
+      "coding-source",
+      codingRepositorySelectionPatch("/repos/cloned"),
+    );
     expect(ctx.focusWindow).toHaveBeenCalledWith("coding-source");
     expect(ctx.updateCfg).toHaveBeenCalledWith({ repositoryReturnWindow: "" });
   });
@@ -1358,10 +1248,12 @@ describe("active workspace binding override (Issue #446)", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Complete folder choice" }));
 
-    expect(ctx.updateWindow).toHaveBeenCalledTimes(1);
-    expect(ctx.updateWindow).toHaveBeenCalledWith("asking-window", {
-      cfg: { repositoryPath: "/repos/opened" },
-    });
+    // Merged, never replaced: the window keeps its slot, its held draft and its worktrees.
+    expect(ctx.updateWindow).not.toHaveBeenCalled();
+    expect(ctx.updateWindowCfg).toHaveBeenCalledExactlyOnceWith(
+      "asking-window",
+      codingRepositorySelectionPatch("/repos/opened"),
+    );
     const lines = reports.mock.calls.filter(([note]) => note.includes("repository-returned"));
     expect(lines).toHaveLength(1);
     expect(JSON.stringify(lines[0])).not.toContain("/repos/opened");
@@ -1374,7 +1266,7 @@ describe("active workspace binding override (Issue #446)", () => {
     render(<>{WIN_TYPES.governedGit.render({ repositoryDialog: "open" }, ctx)}</>);
     fireEvent.click(await screen.findByRole("button", { name: "Complete folder choice" }));
 
-    expect(ctx.updateWindow).not.toHaveBeenCalled();
+    expect(ctx.updateWindowCfg).not.toHaveBeenCalled();
     expect(reports.mock.calls.filter(([note]) => note.includes("repository-returned"))).toEqual([]);
   });
 
@@ -1626,18 +1518,6 @@ describe("active workspace binding override (Issue #446)", () => {
     );
 
     expect(await screen.findByTestId("files-root")).toHaveTextContent("/picked/folder");
-  });
-
-  it("terminal renderer scopes projectPath + cwd to the active root", async () => {
-    render(
-      <>
-        {WIN_TYPES.terminal.render(
-          { projectPath: "/cfg/old", cwd: "/cfg/old" },
-          boundCtx("/wt/active"),
-        )}
-      </>,
-    );
-    expect(await screen.findByTestId("terminal-widget")).toHaveTextContent("/wt/active:/wt/active");
   });
 
   // RELOCATED REGRESSION PIN (Issue #446, ADR-0090 D4) — do not delete, move it if the layer moves.

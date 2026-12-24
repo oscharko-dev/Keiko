@@ -81,11 +81,7 @@ function saveGrant(
           .run(encoded, entry.grant.grantId, canonicalise(previous)).changes === 1
       );
     }
-    if (
-      entry.grant.state !== "pending" ||
-      readGrants(db).length >= ATLASSIAN_ACTION_APPROVAL_MAX_PENDING
-    )
-      return false;
+    if (entry.grant.state !== "pending" || !roomForGrant(db)) return false;
     return (
       db
         .prepare(
@@ -94,6 +90,20 @@ function saveGrant(
         .run(entry.grant.grantId, entry.grant.subject.chatId, encoded).changes === 1
     );
   });
+}
+
+// The bound holds what can still grant something. A rejected or revoked row is history only: the
+// oldest one gives its place to a new request.
+function roomForGrant(db: DatabaseSync): boolean {
+  const rows = readGrants(db);
+  if (rows.length < ATLASSIAN_ACTION_APPROVAL_MAX_PENDING) return true;
+  const closed = rows
+    .filter(({ grant }) => grant.state !== "pending" && grant.state !== "granted")
+    .sort((left, right) => left.grant.requestedAt - right.grant.requestedAt);
+  const oldest = closed[0];
+  if (oldest === undefined) return false;
+  db.prepare("DELETE FROM chat_tool_read_grants WHERE grant_id = ?").run(oldest.grant.grantId);
+  return true;
 }
 
 /** A granted read may restart its time, forward only; nothing else about it changes. */

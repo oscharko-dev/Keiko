@@ -110,6 +110,17 @@ export function insertJobRow(db: DatabaseSync, input: InsertJobInput): void {
   });
 }
 
+export function updateJobSources(
+  db: DatabaseSync,
+  id: string,
+  sourceIds: readonly KnowledgeSourceId[],
+): void {
+  db.prepare("UPDATE indexing_jobs SET source_ids_json = :sources WHERE id = :id").run({
+    id,
+    sources: JSON.stringify(sourceIds.map(String)),
+  });
+}
+
 export interface JobCounters {
   readonly total: number;
   readonly processed: number;

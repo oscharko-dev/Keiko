@@ -19,6 +19,7 @@ import {
   isEmbeddedClipboardSurfaceTarget,
   isHandToolKeyIgnoredTarget,
   isInteractiveSurfaceTarget,
+  keyEventTarget,
   isPrimaryActivationPointer,
   isTextEntryTarget,
   isTextInputTarget,
@@ -1079,7 +1080,11 @@ export function Workspace({
       setHandTool(active);
     };
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (layoutLocked || event.code !== "Space" || isHandToolKeyIgnoredTarget(event.target))
+      if (
+        layoutLocked ||
+        event.code !== "Space" ||
+        isHandToolKeyIgnoredTarget(keyEventTarget(event))
+      )
         return;
       event.preventDefault();
       if (!handToolRef.current) setHandToolActive(true);

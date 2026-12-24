@@ -3,6 +3,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   applyAuthoritativeInstallLayout,
+  endLingeringUiProcess,
   installProcessGuards,
   runCli,
 } from "@oscharko-dev/keiko-cli";
@@ -58,3 +59,7 @@ process.exitCode = await runCli(
   },
   process.env,
 );
+
+// Only the server command is ended like this: its teardown is complete here, while a short command
+// may still drain the late log events named above.
+if (process.argv[2] === "ui") endLingeringUiProcess();

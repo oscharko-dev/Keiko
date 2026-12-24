@@ -358,23 +358,42 @@ describe("a revoked Coding run holds no live capacity (#4931)", () => {
     });
   });
 
-  it("never forgets a revocation: the revoked bound refuses new runs instead", () => {
+  // A revoked authority can grant nothing, so it takes no room. Counting it refused every new one
+  // after 4,096 revocations within an authority's lifetime, until a restart.
+  it("never forgets a revocation and never lets one take the place of a new run", () => {
     const registry = new EditorAgentAuthorityRegistry();
     const oldest = registry.register(codingEnvelope("run-0"), CEILING, NOW);
     if (!oldest.ok) throw new Error("expected registration");
     registry.revoke(oldest.authorityRef);
-    for (let run = 1; run < EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS; run++) {
+    for (let run = 1; run <= EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS; run++) {
       const registered = registry.register(codingEnvelope(`run-${String(run)}`), CEILING, NOW);
-      if (!registered.ok) throw new Error("expected registration");
+      if (!registered.ok) throw new Error(`expected registration of run ${String(run)}`);
       registry.revoke(registered.authorityRef);
     }
+    expect(registry.register(codingEnvelope("run-99999"), CEILING, NOW).ok).toBe(true);
     expect(registry.register(codingEnvelope("run-0"), CEILING, NOW)).toEqual({
       ok: false,
       reason: "revoked",
     });
-    expect(registry.register(codingEnvelope("run-99999"), CEILING, NOW)).toEqual({
+    expect(registry.resolve(oldest.authorityRef, "/repo", CEILING, NOW)).toEqual({
       ok: false,
-      reason: "invalid",
+      reason: "revoked",
     });
-  });
+  }, 60_000);
+
+  it("keeps admitting Chat turns after thousands of Chats were deleted", () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const deleted = chatTurnAuthority("chat-0", 0);
+    expect(registry.registerChat(deleted, CEILING, NOW).ok).toBe(true);
+    registry.releaseChatAuthorities("chat-0");
+    expect(registry.revokeChatAuthorities("chat-0")).toBe(1);
+    for (let chat = 1; chat <= EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS; chat++) {
+      const id = `chat-${String(chat)}`;
+      const registered = registry.registerChat(chatTurnAuthority(id, 0), CEILING, NOW);
+      if (!registered.ok) throw new Error(`expected registration of chat ${String(chat)}`);
+      registry.releaseChatAuthorities(id);
+      registry.revokeChatAuthorities(id);
+    }
+    expect(registry.registerChat(deleted, CEILING, NOW)).toEqual({ ok: false, reason: "revoked" });
+  }, 60_000);
 });

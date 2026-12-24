@@ -48,6 +48,7 @@ const CHOOSE_MODEL_BLOCKERS: ReadonlySet<string> = new Set([
   "missing-provider",
   "missing-credentials",
   "non-chat",
+  "model-context-window-insufficient",
 ]);
 
 // Reasons that are a verdict only once a model was checked. Before any model is activated nothing
@@ -86,10 +87,12 @@ export function chatModelBlocker(capabilities: readonly ModelCapability[] | unde
   return NO_READY_MODEL_BLOCKER;
 }
 
-// Activating is the step only while no model has a verdict yet and one is waiting for it.
+// Activating is the step only while no model has a verdict and one is waiting for it. One failed
+// check is a verdict: it stays visible beside the models nobody activated yet. Where a surface knows
+// the readiness of the one model it would use, `modelReadiness` decides before this is asked.
 function unprobedStep(catalog: CatalogVerdicts | null): ModelSetupStep | "failure" {
-  if (catalog === null || catalog.activated > 0 || catalog.awaiting === 0) return "failure";
-  return "activate-model";
+  if (catalog === null || catalog.awaiting === 0) return "failure";
+  return catalog.awaiting === catalog.configured ? "activate-model" : "failure";
 }
 
 function modelOutcome(facts: SetupFacts): ModelSetupStep | "failure" | null {

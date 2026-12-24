@@ -6,6 +6,7 @@
 // verified one a step runs exactly as it did before, and the log says so. Closed values only: never
 // a path.
 
+import { spawn } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync, type Stats } from "node:fs";
 import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,9 +16,18 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { WindowsStepNode } from "@oscharko-dev/keiko-contracts";
+import { resolveWindowsSystemDirectory } from "@oscharko-dev/keiko-security";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { NPM_LANE_RUNTIME_APPROVALS } from "../coding-runtime/npmLaneRuntimeApprovals.js";
 import type { NpmLaneStepNodeApproval } from "../coding-runtime/npmLaneRuntimeApprovals.js";
+import { requireCreatedChild } from "../coding-runtime/nativeChildCreation.js";
+import {
+  isWindowsProgramCreationRefusalCode,
+  pinnedWindowsProgramSource,
+  probeWindowsProgram,
+  releaseAfterWindowsProbe,
+  type WindowsLaunchProbeOutcome,
+} from "../coding-runtime/windowsProgramProbe.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { sha256FileAsync, sha256FileSync } from "../file-sha256.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
@@ -40,7 +50,7 @@ const WINDOWS_STEP_NODE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["step-node", "install-cmd", "not-npm"],
+      values: ["step-node", "npm-copy", "install-cmd", "not-npm"],
     },
     npmFallback: {
       type: "string",
@@ -254,6 +264,47 @@ export function windowsStepNodeFor(
   };
 }
 
+const STEP_NODE_REPLIES = ["v26.13.1\n", "v26.13.1\r\n"].map((reply) => Buffer.from(reply));
+
+interface StepNodeStartProbe {
+  readonly installed: string;
+  readonly executable: string;
+  readonly pin: NpmLaneStepNodeApproval;
+  readonly signal: AbortSignal;
+  readonly correlationId?: string | undefined;
+}
+
+async function probeStepNode(input: StepNodeStartProbe): Promise<WindowsLaunchProbeOutcome> {
+  const { installed, executable, pin, signal, correlationId } = input;
+  const source = await pinnedWindowsProgramSource(
+    { path: installed, sha256: pin.sha256, sizeBytes: pin.sizeBytes },
+    correlationId,
+  );
+  if (source === undefined) return "probe-failed";
+  return probeWindowsProgram(
+    {
+      spawn: () => {
+        const child = spawn(executable, ["--version"], {
+          cwd: dirname(executable),
+          env: { SYSTEMROOT: resolveWindowsSystemDirectory() },
+          shell: false,
+          stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+        });
+        requireCreatedChild(child);
+        return child;
+      },
+      expected: STEP_NODE_REPLIES,
+      copyPath: executable,
+      closeInput: true,
+      isRefusalCode: isWindowsProgramCreationRefusalCode,
+      correlationId,
+    },
+    signal,
+    source,
+  );
+}
+
 /** The file and pin questions a private step Node.js copy asks; tests inject all of them. */
 export interface StepNodeCopyPorts {
   readonly pin: () => NpmLaneStepNodeApproval | undefined;
@@ -263,6 +314,7 @@ export interface StepNodeCopyPorts {
   readonly sizeOf: (path: string) => Promise<number>;
   readonly sha256: (path: string) => Promise<string>;
   readonly removeDirectory: (path: string) => Promise<void>;
+  readonly probeStart?: (input: StepNodeStartProbe) => Promise<WindowsLaunchProbeOutcome>;
 }
 
 export const nodeStepNodeCopyPorts: StepNodeCopyPorts = {
@@ -272,12 +324,14 @@ export const nodeStepNodeCopyPorts: StepNodeCopyPorts = {
   sizeOf: async (path) => (await stat(path)).size,
   sha256: sha256FileAsync,
   removeDirectory: (path) => rm(path, { recursive: true, force: true }),
+  probeStart: probeStepNode,
 };
 
 /** The step Node.js a run executes: its own private copy, or none when the copy is not the pin. */
 export type StepNodeRefusal = "no-pin" | "size" | "hash" | "copy-failed";
 
 export type RefusedStepNode = Extract<PrivateStepNode, { readonly outcome: StepNodeRefusal }>;
+type StepNodeStartReason = Exclude<WindowsLaunchProbeOutcome, "started">;
 
 export type PrivateStepNode =
   | {
@@ -291,6 +345,12 @@ export type PrivateStepNode =
       /** The error behind `copy-failed`, for the caller's diagnostic; never logged here. */
       readonly failure?: unknown;
       readonly dispose: () => Promise<void>;
+    }
+  | {
+      readonly stepNode: undefined;
+      readonly outcome: "start-unavailable";
+      readonly startReason: StepNodeStartReason;
+      readonly dispose: () => Promise<void>;
     };
 
 /**
@@ -303,6 +363,8 @@ export type PrivateStepNode =
 export async function privateStepNode(
   installed: WindowsStepNode,
   ports: StepNodeCopyPorts,
+  signal = new AbortController().signal,
+  correlationId?: string,
 ): Promise<PrivateStepNode> {
   const pin = ports.pin();
   const none = (outcome: StepNodeRefusal): RefusedStepNode => ({
@@ -317,19 +379,43 @@ export async function privateStepNode(
     const executable = join(directory, STEP_NODE_FILE_NAME);
     await ports.copyFile(installed.executable, executable);
     const failed = await copyMismatch(ports, executable, pin);
-    if (failed === undefined) {
-      const made = directory;
-      return {
-        stepNode: { directory, executable, record: installed.record },
-        outcome: "copied",
-        dispose: () => ports.removeDirectory(made),
-      };
+    if (failed !== undefined) {
+      await ports.removeDirectory(directory);
+      return none(failed);
     }
-    await ports.removeDirectory(directory);
-    return none(failed);
+    const made = directory;
+    const dispose = (): Promise<void> =>
+      releaseAfterWindowsProbe(executable, () => ports.removeDirectory(made));
+    const startReason = await stepNodeStartReason(ports, {
+      installed: installed.executable,
+      executable,
+      pin,
+      signal,
+      correlationId,
+    });
+    if (startReason !== undefined)
+      return { stepNode: undefined, outcome: "start-unavailable", startReason, dispose };
+    return {
+      stepNode: { directory, executable, record: installed.record },
+      outcome: "copied",
+      dispose,
+    };
   } catch (error) {
     if (directory !== undefined) await ports.removeDirectory(directory).catch(() => undefined);
     return { ...none("copy-failed"), failure: error };
+  }
+}
+
+async function stepNodeStartReason(
+  ports: StepNodeCopyPorts,
+  input: StepNodeStartProbe,
+): Promise<StepNodeStartReason | undefined> {
+  try {
+    const verdict = await ports.probeStart?.(input);
+    return verdict === "started" ? undefined : verdict;
+  } catch {
+    // Transport failures and resource pressure give no application-control verdict.
+    return "probe-failed";
   }
 }
 

@@ -13,12 +13,13 @@ import type {
 
 import { correlationIdOrUnknown } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
-import type {
-  CodingRuntimeRevertCounts,
-  CodingRuntimeRevertRefusal,
-  CodingRuntimeRevertResult,
-  CodingRuntimeRevertState,
-  CodingRuntimeStagedRevertOutcome,
+import {
+  listedTurnFiles,
+  type CodingRuntimeRevertCounts,
+  type CodingRuntimeRevertRefusal,
+  type CodingRuntimeRevertResult,
+  type CodingRuntimeRevertState,
+  type CodingRuntimeStagedRevertOutcome,
 } from "./codingRuntimeRevert.js";
 import { governedIndexRecord, resetGovernedIndexPaths } from "./governedIndexPaths.js";
 import {
@@ -1145,14 +1146,15 @@ async function revertState(
   if (held !== undefined) return held;
   const interrupts = run.interruptSeq ?? 0;
   try {
-    const counts = diffCounts(await turnDiff(run));
+    const diffs = await turnDiff(run);
     const indexPaths = await indexPathCount(ports, run);
     // A turn whose index record is incomplete keeps Undo offered, with no path claimed: the Undo
     // restores nothing for it and reports the index `unavailable`.
     const incomplete = await turnIndexIncomplete(run.turnIndex, governedIndexRecord(run.runId));
     return {
       staged: false,
-      ...counts,
+      ...diffCounts(diffs),
+      ...(diffs.length > 0 ? { files: listedTurnFiles(diffs) } : {}),
       ...(indexPaths > 0 ? { indexPathCount: indexPaths } : {}),
       ...(incomplete ? { indexIncomplete: true } : {}),
     };

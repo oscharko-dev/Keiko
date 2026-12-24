@@ -365,7 +365,7 @@ function buildSummary(
   lastSync: GitLastSyncMetadata | undefined,
   operationInProgress: GitOperationInProgress | undefined,
 ): GitRepositorySummary {
-  const parsed = parsePorcelainV2Branch(status.stdout);
+  const parsed = parsePorcelainV2Branch(status.stdout, "display");
   const remoteAliases = remotes.map((remote) => ({ name: remote.name }));
   return {
     schemaVersion: GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION,

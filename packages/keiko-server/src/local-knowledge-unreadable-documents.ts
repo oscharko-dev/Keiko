@@ -17,13 +17,13 @@ const INTRODUCTION = {
 
 const EXPLANATIONS: Readonly<Record<"de" | "en", Readonly<Record<UnreadableReason, string>>>> = {
   de: {
-    "encrypted-document": "Die Datei ist mit einem Passwort geschützt.",
+    "encrypted-document": "Die Datei ist geschützt oder in einem alten Office-Format gespeichert.",
     "malformed-document": "Die Datei ist beschädigt.",
     "no-text-layer": "Die Datei enthält nur Bilder oder gescannte Seiten, keinen lesbaren Text.",
     "size-exceeded": "Die Datei ist zu groß.",
   },
   en: {
-    "encrypted-document": "The file is password-protected.",
+    "encrypted-document": "The file is protected or in an old Office format.",
     "malformed-document": "The file is damaged.",
     "no-text-layer": "The file holds only images or scanned pages, no readable text.",
     "size-exceeded": "The file is too large.",

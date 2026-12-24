@@ -37,6 +37,22 @@ describe("rowRunMeta", () => {
     );
   });
 
+  it("says that a pod which is processed again keeps answering", () => {
+    const input = {
+      kind: "processing",
+      run: run(),
+      documents: "",
+      answering: true,
+      ...WHEN,
+    } as const;
+    expect(rowRunMeta({ ...input, remainingMs: undefined }, de)).toBe(
+      "Dokument 3 von 5 · antwortet weiter",
+    );
+    expect(rowRunMeta({ ...input, remainingMs: 25 * MIN }, en)).toBe(
+      "Document 3 of 5 · about 25 min left · keeps answering",
+    );
+  });
+
   it("names a kept place for a paused pod only when a checkpoint keeps one", () => {
     const paused = { kind: "paused", documents: "", remainingMs: undefined, ...WHEN } as const;
     expect(rowRunMeta({ ...paused, run: run({ status: "cancelled" }) }, de)).toBe("2 von 5 fertig");
@@ -87,7 +103,7 @@ describe("rowRunMeta", () => {
       ),
     ).toBe("Gestoppt: Das Suchmodell ist nicht erreichbar");
     expect(rowRunMeta({ ...base, kind: "failed", run: run({ status: "failed" }) }, de)).toBe(
-      "Vor dem Ende gestoppt",
+      "Öffne den Pod, um den Grund zu sehen",
     );
     expect(
       rowRunMeta(

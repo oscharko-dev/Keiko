@@ -25,6 +25,19 @@ user `~/.npmrc` (D2). The same resolution now also names the npm registry of Kei
 its in-app npm update and the governed verifier's dependency install
 (`packages/keiko-server/src/package-source-resolution.ts`).
 
+The relay, verifier and updater locate npm's global file from the same operator settings.
+The user file may set `globalconfig` or `prefix`, with `npm_config_globalconfig` and
+`npm_config_prefix` taking precedence per key. An explicit global file wins. Otherwise the file
+is `<prefix>/etc/npmrc`. Directory settings in the file follow npm's quote, escape and inline
+comment rules before substitution. npm configuration paths resolve the operator's profile folders
+before a run changes its home. The lookup accepts `HOME`, `USERPROFILE`, `APPDATA`,
+`LOCALAPPDATA` and `XDG_CONFIG_HOME`. An optional reference to an absent folder expands to
+the empty string. A missing required folder, escaped placeholder or recursive reference
+leaves the source unavailable. Credentials and registry URLs do not participate in this path lookup.
+On Windows npm normally uses `%APPDATA%\npm`, including an ordinary
+redirected profile share. The install receives the paths checked by the updater. Its destination
+remains the exact installation reviewed with the candidate, even if the configured prefix differs.
+
 Builds on [ADR-0181](ADR-0181-shared-managed-mcp-host.md) and its MCP credential relay (#3903 AC3).
 On Windows it relies on the loopback relay of [ADR-0043](ADR-0043-enforced-execution-isolation.md)
 D21.
@@ -67,8 +80,8 @@ authenticates the capability itself.
 
 - **Targets.** A relay target is a mirror, or a repository or plugin repository of an active profile,
   from the person's own user-level `~/.m2/settings.xml`, a registry from npm's configuration as the
-  person's own npm reads it (the global config next to npm's installation, then the user
-  `~/.npmrc` or the file `npm_config_userconfig` names, the later one winning per key), or a Python
+  person's own npm reads it (the global config, then `~/.npmrc` or the file `npm_config_userconfig`
+  names, the later one winning per key), or a Python
   package index from pip's and uv's system and user configuration (`pip.conf`/`pip.ini`,
   `PIP_CONFIG_FILE`, `uv.toml`, `UV_CONFIG_FILE`) and their `PIP_*`/`UV_*` index variables. A
   Python credential is taken out of the index URL's user info, or from uv's
@@ -106,6 +119,21 @@ authenticates the capability itself.
 - **Minimum length.** A credential shorter than eight characters is not bound
   (`credential-too-short`): it could not be told apart from ordinary bytes of an artifact, so the
   relay could not keep D4's promise for it.
+- **A login that cannot be used is said, not dropped.** When a Maven repository has a login the
+  relay cannot use (incomplete, too short, not decryptable, unresolved variable), the repository
+  stays on the relay without any login. The relay never contacts it, and answers every request with
+  401 and a reason phrase that Maven prints. Leaving it out made Maven run offline, or against its
+  public default at Full access, and the person only read that an artifact was never downloaded.
+- **Gradle reads through the Maven mirror.** When a bound mirror stands for every remote
+  repository (`*` or `external:*`, with no `!` exclusion), the run's private Gradle home gets an init
+  script that reads every `http` and `https` Maven repository of the build through that binding,
+  with the run's capability. Local repositories stay as the build names them, and the person's init
+  scripts and Gradle logins are not carried over. A mirror of Central only, or none, leaves Gradle
+  with the repositories its build names.
+- **The Maven wrapper downloads through the same mirror.** The run gets `MVNW_REPOURL` with the
+  binding and its capability (on Windows also `MVNW_USERNAME` and `MVNW_PASSWORD`). Where the
+  person's installed wrapper distributions are admitted read-only, the variable is not set: the
+  wrapper names an installed Maven by its download URL.
 
 ### D3 — Requests are reads in the repository layout
 
@@ -362,8 +390,11 @@ D9) and up to three redirects (D3). The difference follows from what each relay 
   (`AppData\Roaming\uv`); which one a given uv release reads there has not been qualified on a
   Windows machine yet.
 - **Other package managers.** Yarn Berry, Go, Cargo and NuGet are not routed through the relay.
-- **Gradle.** Gradle names its repositories in build scripts. It is not covered yet; an init script
-  in the private Gradle home can bind it to the same relay later.
+- **Wrapper downloads not covered.** `gradlew` takes its distribution URL from the project, and the
+  run cannot redirect it. Below Full access, a Maven version the person has not installed is not
+  downloaded while installed distributions are admitted.
+- **Gradle without a Maven mirror.** Gradle names its repositories in build scripts and in the
+  person's init scripts, which the run does not read. Only the mirror of D2 binds it.
 - **Git hosts.** Check runs, reviews and comments on the Git host are not covered.
 
 ## Alternatives considered

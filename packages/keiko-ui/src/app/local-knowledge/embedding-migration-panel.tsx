@@ -22,10 +22,10 @@ import type {
   EmbeddingMigrationPodStatus,
   EmbeddingMigrationRequestChoice,
   EmbeddingMigrationStatusResponse,
+  EmbeddingMigrationTargetModel,
 } from "@oscharko-dev/keiko-contracts";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import { Icons } from "@/app/components/desktop/Icons";
 import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
 import {
@@ -33,14 +33,15 @@ import {
   fetchEmbeddingMigration,
   startEmbeddingMigration,
 } from "@/lib/local-knowledge-api";
+import { ApiError } from "@/lib/api";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { formatError } from "./format-error";
 import { useConfirmDialogEscape } from "./disconnect-dialog";
+import { LevelGlyph } from "./level-glyph";
 import { KnowledgePodDialog } from "./knowledge-pod-dialog";
-import { PodGlyphs } from "./pod-glyphs";
 import {
   useLocalKnowledgeTranslate as useTranslate,
   type I18nTranslate,
@@ -48,8 +49,6 @@ import {
 } from "./local-knowledge-i18n";
 import styles from "./embedding-migration-panel.module.css";
 
-const { alert: AlertGlyph } = PodGlyphs;
-const { error: ErrorGlyph } = Icons;
 const POLL_INTERVAL_MS = 2_000;
 const CHOICES: readonly EmbeddingMigrationRequestChoice[] = ["reindex", "delete", "leave"];
 // A pod left behind by an earlier change is re-indexed or deleted: leaving it again changes nothing.
@@ -104,6 +103,9 @@ function report(message: string, error: unknown): void {
 
 interface MigrationState {
   readonly status: EmbeddingMigrationStatusResponse | undefined;
+  // The last read failed: with no status at all the hub says so, instead of showing nothing.
+  readonly failed: boolean;
+  readonly reloading: boolean;
   readonly reload: () => void;
   readonly replace: (status: EmbeddingMigrationStatusResponse) => void;
 }
@@ -113,11 +115,15 @@ function useMigrationStatus(onSettled: () => void, overviewRevision: number): Mi
   const [tick, setTick] = useState(0);
   // Counts every settled request, success or failure, so a failed poll still arms the next one.
   const [settled, setSettled] = useState(0);
-  const wasRunning = useRef(false);
+  const [failed, setFailed] = useState(false);
+  const [reloading, setReloading] = useState(false);
   // Bumped by every status the panel sets itself (a start or stop answer): a read that began before
   // it is older than that answer and must not overwrite it.
   const version = useRef(0);
-  const reload = useCallback((): void => setTick((value) => value + 1), []);
+  const reload = useCallback((): void => {
+    setReloading(true);
+    setTick((value) => value + 1);
+  }, []);
   const replace = useCallback((next: EmbeddingMigrationStatusResponse): void => {
     version.current += 1;
     setStatus(next);
@@ -128,21 +134,37 @@ function useMigrationStatus(onSettled: () => void, overviewRevision: number): Mi
     const startedAt = version.current;
     fetchEmbeddingMigration({ signal: controller.signal })
       .then((next) => {
-        if (!controller.signal.aborted && version.current === startedAt) setStatus(next);
+        if (controller.signal.aborted) return;
+        setFailed(false);
+        if (version.current === startedAt) setStatus(next);
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
+        setFailed(true);
         report("Embedding-model change status could not be loaded.", error);
       })
       .finally(() => {
-        if (!controller.signal.aborted) setSettled((value) => value + 1);
+        if (controller.signal.aborted) return;
+        setReloading(false);
+        setSettled((value) => value + 1);
       });
     return (): void => {
       controller.abort();
     };
   }, [tick, overviewRevision]);
 
-  const running = status?.running === true;
+  usePollWhileRunning(status?.running === true, settled, reload, onSettled);
+  return { status, failed, reloading, reload, replace };
+}
+
+/** Reads the status again while a change runs, and reports its end once. */
+function usePollWhileRunning(
+  running: boolean,
+  settled: number,
+  reload: () => void,
+  onSettled: () => void,
+): void {
+  const wasRunning = useRef(false);
   useEffect(() => {
     if (wasRunning.current && !running) onSettled();
     wasRunning.current = running;
@@ -152,49 +174,105 @@ function useMigrationStatus(onSettled: () => void, overviewRevision: number): Mi
       clearTimeout(timer);
     };
   }, [running, settled, reload, onSettled]);
-
-  return { status, reload, replace };
 }
 
 // ---------------------------------------------------------------------------
 // Per-pod progress
 // ---------------------------------------------------------------------------
 
-function failureReason(code: string | undefined, t: I18nTranslate): string {
+function failureReason(
+  code: string | undefined,
+  { activeConfigured, mode }: ProgressView,
+  t: I18nTranslate,
+): string {
   if (code === "incomplete") return t("localKnowledge.migration.reason.incomplete");
   if (code === "changed-during-migration") return t("localKnowledge.migration.reason.changed");
   if (code === "interrupted") return t("localKnowledge.migration.reason.interrupted");
   if (code === "policy-denied") return t("localKnowledge.migration.reason.policyDenied");
+  if (code === "source-refused") return t("localKnowledge.migration.reason.sourceRefused");
+  if (code === "chunk-text-unavailable") {
+    // Without the previous model a rebuild has to wait until the change has ended without this pod.
+    return activeConfigured || mode === "repair"
+      ? t("localKnowledge.migration.reason.textMissing")
+      : t("localKnowledge.migration.reason.textMissingUnconfigured");
+  }
   return t("localKnowledge.migration.reason.other");
 }
 
-// A repair re-indexes only pods left behind; every other pod is sent as "leave" because it is
-// already on the active model and keeps answering, so it is never shown as unavailable.
+// A pod left as it is needs nothing when it is on the run's model already: every pod a repair does
+// not name, and a pod that was processed with the new model before the change.
 function isCurrentPod(pod: EmbeddingMigrationPodStatus, mode: Mode): boolean {
-  return mode === "repair" && pod.choice === "leave" && pod.reindexRequired !== true;
+  if (pod.choice !== "leave") return false;
+  return pod.onTargetModel === true || (mode === "repair" && pod.reindexRequired !== true);
+}
+
+interface ProgressView {
+  readonly mode: Mode;
+  readonly to: string;
+  /** The model the pods answer with can be reached. */
+  readonly activeConfigured: boolean;
+  /** The previous model is still active and configured, so its pods answer until the change ends. */
+  readonly previousAnswers: boolean;
+}
+
+function progressView(status: EmbeddingMigrationStatusResponse, mode: Mode): ProgressView {
+  // Pods are compared with the run's model while it runs, and with the configured one otherwise.
+  const target = status.running ? (status.run?.target ?? status.target) : status.target;
+  return {
+    mode,
+    to: (target ?? status.run?.target ?? status.active)?.modelId ?? "",
+    activeConfigured: status.activeConfigured,
+    previousAnswers: mode === "change" && status.activeConfigured,
+  };
+}
+
+function leftPodText(
+  pod: EmbeddingMigrationPodStatus,
+  view: ProgressView,
+  t: I18nTranslate,
+): string {
+  return view.previousAnswers && pod.reindexRequired !== true && pod.chunkCount > 0
+    ? t("localKnowledge.migration.state.leftAnswering")
+    : t("localKnowledge.migration.state.left");
+}
+
+function currentPodText(
+  pod: EmbeddingMigrationPodStatus,
+  { activeConfigured, to }: ProgressView,
+  t: I18nTranslate,
+): string {
+  // Until the change is complete, questions are asked with the previous model.
+  if (pod.reindexRequired === true) {
+    return t("localKnowledge.migration.state.currentAfterChange", { to });
+  }
+  return activeConfigured
+    ? t("localKnowledge.migration.state.current", { to })
+    : t("localKnowledge.migration.state.currentUnconfigured", { to });
 }
 
 function podStateText(
   pod: EmbeddingMigrationPodStatus,
-  mode: Mode,
-  to: string,
+  view: ProgressView,
   t: I18nTranslate,
 ): string {
-  if (isCurrentPod(pod, mode)) return t("localKnowledge.migration.state.current", { to });
-  if (pod.choice === "leave") return t("localKnowledge.migration.state.left");
+  if (isCurrentPod(pod, view.mode)) return currentPodText(pod, view, t);
+  if (pod.choice === "leave") return leftPodText(pod, view, t);
   if (pod.state === "reindexing") {
     return t("localKnowledge.migration.state.reindexing", {
       embedded: (pod.embeddedCount ?? 0).toString(),
       total: pod.chunkCount.toString(),
     });
   }
+  if (pod.waitingForProcessing === true) return t("localKnowledge.migration.state.waiting");
   if (pod.state === "ready") return t("localKnowledge.migration.state.ready");
   // A stop the person asked for is not a failure.
   if (pod.state === "failed" && pod.errorCode === "cancelled") {
     return t("localKnowledge.migration.state.stopped");
   }
   if (pod.state === "failed") {
-    return t("localKnowledge.migration.state.failed", { reason: failureReason(pod.errorCode, t) });
+    return t("localKnowledge.migration.state.failed", {
+      reason: failureReason(pod.errorCode, view, t),
+    });
   }
   return t("localKnowledge.migration.state.pending");
 }
@@ -212,22 +290,24 @@ function podTone(
 
 function ProgressList({
   pods,
-  mode,
-  to,
+  view,
   headingId,
 }: {
   readonly pods: readonly EmbeddingMigrationPodStatus[];
-  readonly mode: Mode;
-  readonly to: string;
+  readonly view: ProgressView;
   readonly headingId: string;
 }): ReactNode {
   const t = useTranslate();
   return (
     <ul className={styles.cmpMigrationPods} aria-labelledby={headingId}>
       {pods.map((pod) => (
-        <li key={pod.capsuleId} className={styles.cmpMigrationPod} data-tone={podTone(pod, mode)}>
+        <li
+          key={pod.capsuleId}
+          className={styles.cmpMigrationPod}
+          data-tone={podTone(pod, view.mode)}
+        >
           <span className={styles.cmpMigrationPodName}>{pod.displayName}</span>
-          <span className={styles.cmpMigrationPodState}>{podStateText(pod, mode, to, t)}</span>
+          <span className={styles.cmpMigrationPodState}>{podStateText(pod, view, t)}</span>
         </li>
       ))}
     </ul>
@@ -242,8 +322,23 @@ function hasPodResults(status: EmbeddingMigrationStatusResponse): boolean {
   return status.running || status.pods.some((pod) => pod.state !== undefined);
 }
 
+// What a new start would move to: the configured model, which the dialog asks to confirm.
 function modelValues(status: EmbeddingMigrationStatusResponse): Record<string, string> {
   return { from: status.active?.modelId ?? "", to: status.target?.modelId ?? "" };
+}
+
+// What the shown progress or result belongs to: the run's own model. The configuration can name
+// another one meanwhile, which this run never used.
+function runValues(status: EmbeddingMigrationStatusResponse): Record<string, string> {
+  const values = modelValues(status);
+  return status.run === undefined ? values : { ...values, to: status.run.target.modelId };
+}
+
+// A retry repeats the change that failed. When the configured model is another one by now, the next
+// start is a new change, and the person confirms it as one.
+function retriesSameChange(status: EmbeddingMigrationStatusResponse): boolean {
+  if (failedPodCount(status) === 0) return false;
+  return status.run === undefined || status.run.target.modelId === status.target?.modelId;
 }
 
 function changeBannerText(status: EmbeddingMigrationStatusResponse, t: I18nTranslate): string {
@@ -251,12 +346,16 @@ function changeBannerText(status: EmbeddingMigrationStatusResponse, t: I18nTrans
   const configured = status.activeConfigured;
   if (status.running) {
     return configured
-      ? t("localKnowledge.migration.running", values)
-      : t("localKnowledge.migration.runningUnconfigured", values);
+      ? t("localKnowledge.migration.running", runValues(status))
+      : t("localKnowledge.migration.runningUnconfigured", runValues(status));
   }
   const failed = failedPodCount(status);
   if (failed > 0) {
-    const counts = { ...values, failed: failed.toString(), total: status.pods.length.toString() };
+    const counts = {
+      ...runValues(status),
+      failed: failed.toString(),
+      total: status.pods.length.toString(),
+    };
     return configured
       ? t("localKnowledge.migration.failedSummary", counts)
       : t("localKnowledge.migration.failedSummaryUnconfigured", counts);
@@ -272,20 +371,20 @@ function bannerText(
   t: I18nTranslate,
 ): string {
   if (mode === "change") return changeBannerText(status, t);
-  if (status.running) return t("localKnowledge.migration.runningRepair", modelValues(status));
+  if (status.running) return t("localKnowledge.migration.runningRepair", runValues(status));
   const failed = failedPodCount(status);
   if (failed > 0) {
     return t("localKnowledge.migration.repairFailed", {
-      ...modelValues(status),
+      ...runValues(status),
       failed: failed.toString(),
     });
   }
-  return t("localKnowledge.migration.repair", {
-    ...modelValues(status),
-    names: reindexRequiredPods(status)
-      .map((pod) => pod.displayName)
-      .join(", "),
-  });
+  const names = reindexRequiredPods(status)
+    .map((pod) => pod.displayName)
+    .join(", ");
+  return status.target === undefined
+    ? t("localKnowledge.migration.repairNoTarget", { names })
+    : t("localKnowledge.migration.repair", { ...modelValues(status), names });
 }
 
 // One short sentence for assistive technology: how far the run is, or how many pods failed. The
@@ -304,10 +403,18 @@ function progressSummary(status: EmbeddingMigrationStatusResponse, t: I18nTransl
   });
 }
 
+// The run the person saw is over or replaced: nothing of theirs is left to stop, and the reloaded
+// status shows what runs now.
+function runIsOver(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "MIGRATION_RUN_CHANGED";
+}
+
 function StopButton({
+  runId,
   note,
   onStopped,
 }: {
+  readonly runId: string | undefined;
   readonly note: string | undefined;
   readonly onStopped: () => void;
 }): ReactNode {
@@ -315,12 +422,17 @@ function StopButton({
   const [stopping, setStopping] = useState(false);
   const [failed, setFailed] = useState(false);
   const stop = (): void => {
+    if (runId === undefined) return;
     setStopping(true);
     setFailed(false);
-    cancelEmbeddingMigration()
+    cancelEmbeddingMigration(runId)
       .then(onStopped)
       .catch((error: unknown) => {
         report("Embedding-model change could not be stopped.", error);
+        if (runIsOver(error)) {
+          onStopped();
+          return;
+        }
         // The button stays disabled after a successful stop until the run is gone; only a failed
         // stop gives it back, with the reason in words.
         setStopping(false);
@@ -329,7 +441,7 @@ function StopButton({
   };
   return (
     <>
-      <Button variant="ghost" disabled={stopping} onClick={stop}>
+      <Button variant="ghost" disabled={stopping || runId === undefined} onClick={stop}>
         {stopping ? t("localKnowledge.migration.stopping") : t("localKnowledge.migration.stop")}
       </Button>
       {note === undefined ? null : <p className={styles.cmpMigrationNote}>{note}</p>}
@@ -338,7 +450,7 @@ function StopButton({
           role="alert"
           tone="danger"
           title={t("localKnowledge.migration.stopFailed")}
-          icon={<ErrorGlyph size={16} />}
+          icon={<LevelGlyph level="danger" />}
         />
       ) : null}
     </>
@@ -352,7 +464,7 @@ function stopNote(
 ): string | undefined {
   if (mode === "repair") return undefined;
   return status.activeConfigured
-    ? t("localKnowledge.migration.stopNote", modelValues(status))
+    ? t("localKnowledge.migration.stopNote", runValues(status))
     : t("localKnowledge.migration.stopNoteUnconfigured");
 }
 
@@ -361,7 +473,7 @@ function bannerAction(
   mode: Mode,
   t: I18nTranslate,
 ): string {
-  if (failedPodCount(status) > 0) return t("localKnowledge.migration.retry");
+  if (retriesSameChange(status)) return t("localKnowledge.migration.retry");
   return mode === "repair"
     ? t("localKnowledge.migration.repairAction")
     : t("localKnowledge.migration.choose");
@@ -379,10 +491,19 @@ function BannerActions({
   readonly onReload: () => void;
 }): ReactNode {
   const t = useTranslate();
+  // Without a configured search model there is nothing to process the pods with.
+  if (!status.running && status.target === undefined) {
+    return <p className={styles.cmpMigrationNote}>{t("localKnowledge.migration.noTarget")}</p>;
+  }
   return (
     <div className={styles.cmpMigrationActions}>
       {status.running ? (
-        <StopButton note={stopNote(status, mode, t)} onStopped={onReload} />
+        <StopButton
+          key={status.run?.id}
+          runId={status.run?.id}
+          note={stopNote(status, mode, t)}
+          onStopped={onReload}
+        />
       ) : (
         <Button variant="primary" onClick={onChoose}>
           {bannerAction(status, mode, t)}
@@ -390,6 +511,13 @@ function BannerActions({
       )}
     </div>
   );
+}
+
+// Progress is worth knowing, a pod that could not be processed is a failure, everything else
+// waits for the person (design-system/messages.html).
+function bannerLevel(status: EmbeddingMigrationStatusResponse): "danger" | "info" | "warn" {
+  if (failedPodCount(status) > 0) return "danger";
+  return status.running ? "info" : "warn";
 }
 
 function MigrationBanner({
@@ -406,34 +534,33 @@ function MigrationBanner({
   readonly onReload: () => void;
 }): ReactNode {
   const t = useTranslate();
-  const headingId = useId();
   const progressId = useId();
+  const level = bannerLevel(status);
   return (
-    <section
-      className={styles.cmpMigrationBanner}
-      data-tone={failedPodCount(status) > 0 ? "danger" : "warn"}
-      aria-labelledby={headingId}
-    >
-      <h2 id={headingId} ref={headingRef} className={styles.cmpMigrationTitle} tabIndex={-1}>
-        {t("localKnowledge.migration.title")}
-      </h2>
-      <p className={styles.cmpMigrationText}>{bannerText(status, mode, t)}</p>
-      <output className="visually-hidden">{progressSummary(status, t)}</output>
-      {hasPodResults(status) ? (
-        <>
-          <h3 id={progressId} className="visually-hidden">
-            {t("localKnowledge.migration.progress")}
-          </h3>
-          <ProgressList
-            pods={status.pods}
-            mode={mode}
-            to={status.active?.modelId ?? status.target?.modelId ?? ""}
-            headingId={progressId}
-          />
-        </>
-      ) : null}
-      <BannerActions status={status} mode={mode} onChoose={onChoose} onReload={onReload} />
-    </section>
+    <div className={styles.cmpMigrationBanner}>
+      <InlineMessage
+        tone={level}
+        headingRef={headingRef}
+        title={t("localKnowledge.migration.title")}
+        body={bannerText(status, mode, t)}
+        icon={<LevelGlyph level={level} />}
+      >
+        <output className="visually-hidden">{progressSummary(status, t)}</output>
+        {hasPodResults(status) ? (
+          <>
+            <h3 id={progressId} className="visually-hidden">
+              {t("localKnowledge.migration.progress")}
+            </h3>
+            <ProgressList
+              pods={status.pods}
+              view={progressView(status, mode)}
+              headingId={progressId}
+            />
+          </>
+        ) : null}
+        <BannerActions status={status} mode={mode} onChoose={onChoose} onReload={onReload} />
+      </InlineMessage>
+    </div>
   );
 }
 
@@ -507,13 +634,34 @@ function undecidedCount(pods: readonly EmbeddingMigrationPodStatus[], choices: C
   return pods.filter((pod) => choices[pod.capsuleId] === undefined).length;
 }
 
+// A pod processed with the new model already keeps answering when it is left as it is, so the
+// person need not pay for processing it twice.
+function podLegend(pod: EmbeddingMigrationPodStatus, to: string, t: I18nTranslate): string {
+  const values = { name: pod.displayName, documentCount: pod.documentCount.toString() };
+  const single = pod.documentCount === 1;
+  if (pod.onTargetModel !== true) {
+    return t(
+      single ? "localKnowledge.migration.choose.pod.one" : "localKnowledge.migration.choose.pod",
+      values,
+    );
+  }
+  return t(
+    single
+      ? "localKnowledge.migration.choose.podCurrent.one"
+      : "localKnowledge.migration.choose.podCurrent",
+    { ...values, to },
+  );
+}
+
 function PodChoiceList({
   pods,
+  to,
   options,
   choices,
   onChoices,
 }: {
   readonly pods: readonly EmbeddingMigrationPodStatus[];
+  readonly to: string;
   readonly options: readonly EmbeddingMigrationRequestChoice[];
   readonly choices: Choices;
   readonly onChoices: (next: Choices) => void;
@@ -524,10 +672,7 @@ function PodChoiceList({
       {pods.map((pod) => (
         <ChoiceGroup
           key={pod.capsuleId}
-          legend={t("localKnowledge.migration.choose.pod", {
-            name: pod.displayName,
-            documentCount: pod.documentCount.toString(),
-          })}
+          legend={podLegend(pod, to, t)}
           options={options}
           value={choices[pod.capsuleId]}
           onChange={(choice) => onChoices({ ...choices, [pod.capsuleId]: choice })}
@@ -539,12 +684,14 @@ function PodChoiceList({
 
 function ChooseStep({
   pods,
+  to,
   mode,
   choices,
   onChoices,
   children,
 }: {
   readonly pods: readonly EmbeddingMigrationPodStatus[];
+  readonly to: string;
   readonly mode: Mode;
   readonly choices: Choices;
   readonly onChoices: (next: Choices) => void;
@@ -563,7 +710,7 @@ function ChooseStep({
         value={allChoice(pods, choices)}
         onChange={setAll}
       />
-      <PodChoiceList pods={pods} options={options} choices={choices} onChoices={onChoices} />
+      <PodChoiceList {...{ pods, to, options, choices, onChoices }} />
       {children}
     </>
   );
@@ -622,51 +769,55 @@ function DeleteAcknowledgement({
 interface DialogProps {
   readonly status: EmbeddingMigrationStatusResponse;
   // The model the person confirmed: the start names only this one, never a refreshed target.
-  readonly targetModelId: string;
+  readonly target: EmbeddingMigrationTargetModel;
   readonly mode: Mode;
   readonly initialStep: Step;
   readonly onCancel: () => void;
   readonly onRefresh: () => void;
+  // Why the last start was refused. The panel keeps it: the refusal can restart the dialog.
+  readonly refusal: string | null;
+  readonly onRefused: (reason: string | null) => void;
+  readonly onStarting: (starting: boolean) => void;
   readonly onStarted: (status: EmbeddingMigrationStatusResponse) => void;
 }
 
-// The request covers every pod: the decided pods with their choice, and in a repair every pod that
-// is already on the current model as "leave", which keeps it exactly as it is.
+// The request covers every pod: the pods the dialog shows with their choice, and in a repair every
+// other pod as "leave", which keeps it exactly as it is. A choice for a pod that is no longer shown
+// (its state changed while the dialog was open) is never sent.
 function requestedChoices(
   status: EmbeddingMigrationStatusResponse,
   mode: Mode,
   choices: Choices,
 ): { readonly capsuleId: string; readonly choice: EmbeddingMigrationRequestChoice }[] {
+  const shown = new Set(podsToDecide(status, mode));
   return status.pods.flatMap((pod) => {
-    const choice =
-      choices[pod.capsuleId] ??
-      (mode === "repair" && pod.reindexRequired !== true ? "leave" : undefined);
+    const choice = shown.has(pod) ? choices[pod.capsuleId] : "leave";
     return choice === undefined ? [] : [{ capsuleId: pod.capsuleId, choice }];
   });
 }
 
 function useStartMigration(
-  props: Pick<DialogProps, "status" | "targetModelId" | "mode" | "onStarted" | "onRefresh">,
+  props: Pick<
+    DialogProps,
+    "status" | "target" | "mode" | "onStarted" | "onRefresh" | "onRefused" | "onStarting"
+  >,
   choices: Choices,
-): { readonly starting: boolean; readonly error: string | null; readonly start: () => void } {
+): { readonly starting: boolean; readonly start: () => void } {
   const t = useTranslate();
   const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   // Guards a second click that lands before the disabled state renders.
   const inFlight = useRef(false);
   const start = (): void => {
     if (inFlight.current) return;
     inFlight.current = true;
     setStarting(true);
-    setError(null);
-    startEmbeddingMigration(
-      props.targetModelId,
-      requestedChoices(props.status, props.mode, choices),
-    )
+    props.onStarting(true);
+    props.onRefused(null);
+    startEmbeddingMigration(props.target, requestedChoices(props.status, props.mode, choices))
       .then(props.onStarted)
       .catch((cause: unknown) => {
         report("Embedding-model change could not be started.", cause);
-        setError(formatError(cause, t));
+        props.onRefused(formatError(cause, t));
         // The pod list may have changed since the dialog opened (a pod created or deleted, a run
         // started elsewhere): refresh it so the next attempt decides for the pods that exist now.
         props.onRefresh();
@@ -674,9 +825,10 @@ function useStartMigration(
       .finally(() => {
         inFlight.current = false;
         setStarting(false);
+        props.onStarting(false);
       });
   };
-  return { starting, error, start };
+  return { starting, start };
 }
 
 // The pods the person chose to delete, from the pods that exist now. The acknowledgement is tied to
@@ -795,14 +947,14 @@ function useDialogFocus(
 }
 
 // A retry starts from the choices of the run that settled: a failed or finished pod keeps
-// "re-index", a pod left as it is keeps "leave". A repair starts with "re-index" for every pod
-// that does not answer, so re-indexing them is one click on Start; deleting is never preselected.
-// The person can still change any of them.
+// "re-index", a pod left as it is keeps "leave". A repair starts with "re-index" for every pod it
+// names, so re-indexing them is one click on Start: it does not offer "leave", so a "leave" stored
+// by the earlier change must not stay chosen unseen. Deleting is never preselected.
 function initialChoices(pods: readonly EmbeddingMigrationPodStatus[], mode: Mode): Choices {
   return Object.fromEntries(
     pods.flatMap((pod) => {
-      if (pod.choice !== undefined) return [[pod.capsuleId, pod.choice]];
-      return mode === "repair" && pod.reindexRequired === true ? [[pod.capsuleId, "reindex"]] : [];
+      const choice = mode === "repair" ? "reindex" : pod.choice;
+      return choice === undefined ? [] : [[pod.capsuleId, choice]];
     }),
   );
 }
@@ -837,7 +989,9 @@ function useDialogChoices(
 
 function DialogError({ error }: { readonly error: string | null }): ReactNode {
   if (error === null) return null;
-  return <InlineMessage role="alert" tone="warn" title={error} icon={<AlertGlyph size={16} />} />;
+  return (
+    <InlineMessage role="alert" tone="warn" title={error} icon={<LevelGlyph level="warn" />} />
+  );
 }
 
 // While the start is in flight, the dialog cannot be dismissed: the change (and any deletion) goes
@@ -858,7 +1012,7 @@ function MigrationDialog(props: DialogProps): ReactNode {
   const [step, setStep] = useState<Step>(initialStep);
   const pods = podsToDecide(status, mode);
   const choices = useDialogChoices(pods, mode);
-  const { starting, error, start } = useStartMigration(props, choices.choices);
+  const { starting, start } = useStartMigration(props, choices.choices);
   const cancel = useGuardedCancel(starting, props.onCancel);
   useDialogFocus(dialogRef, cancelRef, cancel);
   useStepFocus(titleRef, step);
@@ -877,9 +1031,9 @@ function MigrationDialog(props: DialogProps): ReactNode {
       {step === "confirm" ? (
         <ConfirmStep status={status} />
       ) : (
-        <MigrationChoices {...choices} {...{ pods, mode, hintId }} />
+        <MigrationChoices {...choices} {...{ pods, mode, hintId }} to={props.target.modelId} />
       )}
-      <DialogError error={error} />
+      <DialogError error={props.refusal} />
       <DialogActions
         step={step}
         canGoBack={initialStep === "confirm"}
@@ -899,6 +1053,7 @@ function MigrationDialog(props: DialogProps): ReactNode {
 
 function MigrationChoices({
   pods,
+  to,
   mode,
   choices,
   setChoices,
@@ -909,11 +1064,12 @@ function MigrationChoices({
   hintId,
 }: ReturnType<typeof useDialogChoices> & {
   readonly pods: readonly EmbeddingMigrationPodStatus[];
+  readonly to: string;
   readonly mode: Mode;
   readonly hintId: string;
 }): ReactNode {
   return (
-    <ChooseStep pods={pods} mode={mode} choices={choices} onChoices={setChoices}>
+    <ChooseStep {...{ pods, to, mode, choices }} onChoices={setChoices}>
       <DeleteAcknowledgement
         names={toDelete.names}
         acknowledged={acknowledged}
@@ -930,13 +1086,39 @@ function MigrationChoices({
 
 interface OpenDialog {
   readonly step: Step;
-  readonly target: string;
+  readonly mode: Mode;
+  readonly target: EmbeddingMigrationTargetModel;
 }
 
-// The choices and a deletion acknowledgement belong to the model the person confirmed. When a
-// refreshed status names another one, the dialog starts over at `restartStep` for the new model.
+// What the person is deciding about: the model with its connection, and whether every pod is asked
+// about or only the ones left behind.
+interface DialogSubject {
+  readonly mode: Mode;
+  readonly target: EmbeddingMigrationTargetModel;
+}
+
+function subjectKey(subject: DialogSubject): string {
+  return `${subject.mode}:${subject.target.revision}`;
+}
+
+// While another window's change runs there is nothing to decide: the banner explains it. This
+// window's own start reports itself as running too while its model is checked; its dialog stays until
+// the status was read again after the answer, because a refusal is shown there.
+function dialogSubject(
+  status: EmbeddingMigrationStatusResponse | undefined,
+  mode: Mode | undefined,
+  ownStart: boolean,
+): DialogSubject | undefined {
+  return status?.target === undefined || (status.running && !ownStart) || mode === undefined
+    ? undefined
+    : { mode, target: status.target };
+}
+
+// The choices and a deletion acknowledgement belong to the subject the person confirmed. When a
+// refreshed status names another one, the dialog starts over at `restartStep`; when there is
+// nothing left to decide, it closes.
 function useMigrationDialog(
-  target: string | undefined,
+  subject: DialogSubject | undefined,
   restartStep: Step,
 ): {
   readonly dialog: OpenDialog | null;
@@ -944,12 +1126,12 @@ function useMigrationDialog(
   readonly close: () => void;
 } {
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
-  if (dialog !== null && target !== undefined && dialog.target !== target) {
-    setDialog({ step: restartStep, target });
+  if (dialog !== null && (subject === undefined || subjectKey(dialog) !== subjectKey(subject))) {
+    setDialog(subject === undefined ? null : { step: restartStep, ...subject });
   }
   return {
     dialog,
-    open: (step) => setDialog({ step, target: target ?? "" }),
+    open: (step) => setDialog(subject === undefined ? null : { step, ...subject }),
     close: () => setDialog(null),
   };
 }
@@ -963,56 +1145,123 @@ function dialogSteps(
 } {
   if (status === undefined || mode !== "change") return { first: "choose", restart: "choose" };
   // A retry skips the explanation the person already confirmed for this change.
-  return { first: failedPodCount(status) === 0 ? "confirm" : "choose", restart: "confirm" };
+  return { first: retriesSameChange(status) ? "choose" : "confirm", restart: "confirm" };
+}
+
+/** The dialog with the state of this window's own start, which keeps it open until it is answered. */
+function usePanelDialog(
+  { status, reloading, failed }: MigrationState,
+  mode: Mode | undefined,
+): ReturnType<typeof useMigrationDialog> & {
+  readonly refusal: string | null;
+  readonly setRefusal: (reason: string | null) => void;
+  readonly setStarting: (starting: boolean) => void;
+} {
+  const [starting, setStarting] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // After a refusal the status last read may still name this start: it counts until the next one.
+  const ownStart = starting || (refusal !== null && (reloading || failed));
+  const dialog = useMigrationDialog(
+    dialogSubject(status, mode, ownStart),
+    dialogSteps(status, mode).restart,
+  );
+  return { ...dialog, refusal, setRefusal, setStarting };
+}
+
+// When the check fails the hub cannot say whether pods need a decision, or whether what it shows is
+// still current. It says that calmly and offers the check again.
+function StatusUnknown({
+  outdated,
+  checking,
+  onRetry,
+}: {
+  /** An earlier answer stands beside this notice. */
+  readonly outdated: boolean;
+  readonly checking: boolean;
+  readonly onRetry: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <InlineMessage
+      role="status"
+      title={t("localKnowledge.migration.unknown.title")}
+      body={t(
+        outdated
+          ? "localKnowledge.migration.unknown.outdated"
+          : "localKnowledge.migration.unknown.body",
+      )}
+      icon={<LevelGlyph level="hint" />}
+      actions={
+        <Button size="sm" disabled={checking} onClick={onRetry}>
+          {t("localKnowledge.migration.unknown.retry")}
+        </Button>
+      }
+    />
+  );
+}
+
+// Beside a banner the notice says that the banner may be outdated; alone, that nothing is known.
+function failedCheck(state: MigrationState, mode: Mode | undefined): ReactNode {
+  return state.failed ? (
+    <StatusUnknown
+      outdated={mode !== undefined}
+      checking={state.reloading}
+      onRetry={state.reload}
+    />
+  ) : null;
+}
+
+interface EmbeddingMigrationPanelProps {
+  readonly onPodsChanged: () => void;
+  readonly overviewRevision?: number;
 }
 
 export function EmbeddingMigrationPanel({
   onPodsChanged,
   overviewRevision = 0,
-}: {
-  readonly onPodsChanged: () => void;
-  readonly overviewRevision?: number;
-}): ReactNode {
-  const { status, reload, replace } = useMigrationStatus(onPodsChanged, overviewRevision);
+}: EmbeddingMigrationPanelProps): ReactNode {
+  const state = useMigrationStatus(onPodsChanged, overviewRevision);
+  const { status, reload, replace } = state;
   const bannerRef = useRef<HTMLHeadingElement>(null);
   const mode = status === undefined ? undefined : modeOf(status);
-  const steps = dialogSteps(status, mode);
-  const { dialog, open, close } = useMigrationDialog(
-    status === undefined ? undefined : (status.target?.modelId ?? ""),
-    steps.restart,
-  );
-  // A status that cannot be read shows nothing here: the failure is reported as a diagnostic, and
-  // each pod's own row still states whether its index matches the model in use.
-  if (status === undefined || mode === undefined) return null;
+  const { dialog, open, close, refusal, setRefusal, setStarting } = usePanelDialog(state, mode);
+  if (status === undefined || mode === undefined) return failedCheck(state, mode);
+  const choose = (): void => {
+    // The dialog decides for the pods that exist now, not for the list the banner loaded.
+    reload();
+    setRefusal(null);
+    open(dialogSteps(status, mode).first);
+  };
+  const started = (next: EmbeddingMigrationStatusResponse): void => {
+    close();
+    replace(next);
+    onPodsChanged();
+    // The button that opened the dialog is gone while the change runs: focus its banner.
+    queueMicrotask(() => bannerRef.current?.focus());
+  };
   return (
     <>
+      {failedCheck(state, mode)}
       <MigrationBanner
         status={status}
         mode={mode}
         headingRef={bannerRef}
-        onChoose={() => {
-          // The dialog decides for the pods that exist now, not for the list the banner loaded.
-          reload();
-          open(steps.first);
-        }}
+        onChoose={choose}
         onReload={reload}
       />
-      {dialog !== null && !status.running ? (
+      {dialog !== null ? (
         <MigrationDialog
-          key={dialog.target}
+          key={subjectKey(dialog)}
           status={status}
-          targetModelId={dialog.target}
-          mode={mode}
+          target={dialog.target}
+          mode={dialog.mode}
           initialStep={dialog.step}
           onCancel={close}
           onRefresh={reload}
-          onStarted={(next) => {
-            close();
-            replace(next);
-            onPodsChanged();
-            // The button that opened the dialog is gone while the change runs: focus its banner.
-            queueMicrotask(() => bannerRef.current?.focus());
-          }}
+          refusal={refusal}
+          onRefused={setRefusal}
+          onStarting={setStarting}
+          onStarted={started}
         />
       ) : null}
     </>

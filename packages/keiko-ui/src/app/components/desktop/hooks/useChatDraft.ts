@@ -2,13 +2,18 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useReducer } from "react";
 import type { PrivateDraftSurface } from "@/lib/chat-draft-api";
+import { appSessionChangedAt } from "@/lib/app-session-state";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import { ChatDraftController, type DraftPhase } from "./chat-draft-controller";
-import { dirty } from "./chat-draft-state";
+import { dirty, type DraftEntry } from "./chat-draft-state";
 
 export interface ChatDraftPersistence {
   readonly phase: DraftPhase;
   readonly pending: boolean;
+  /** Saving waits for this browser to be connected again. */
+  readonly awaitsBrowser?: boolean;
+  /** The last read or save was refused for a lost browser connection and has not been repeated. */
+  readonly lostSession?: boolean;
   readonly hasUnsavedChanges: boolean;
   readonly retry: () => Promise<void>;
   readonly prepareClose: () => Promise<boolean>;
@@ -21,6 +26,23 @@ interface ChatDraftState {
   readonly setText: (text: string) => void;
   readonly persistence: ChatDraftPersistence;
   readonly controller: ChatDraftController;
+}
+
+// A session received since the refusal ends the wait, also for a chat that was not re-read yet.
+function browserWait(entry: DraftEntry): { lostSession: boolean; awaitsBrowser: boolean } {
+  const refusedAt = entry.phase === "unavailable" ? entry.refusedAt : undefined;
+  return {
+    lostSession: refusedAt !== undefined,
+    awaitsBrowser: refusedAt !== undefined && appSessionChangedAt() <= refusedAt,
+  };
+}
+
+// A session can also come back without a redemption (a repaired local session). A draft refused
+// before is read again then, so its state never stays behind a wait that is over.
+function useRereadAfterRefusal(retry: () => Promise<void>, resumed: boolean): void {
+  useEffect(() => {
+    if (resumed) void retry();
+  }, [resumed, retry]);
 }
 
 function useDraftController(
@@ -63,6 +85,13 @@ function useDraftRecovery(
   const restoreSaved = useCallback(async (): Promise<void> => {
     if (chatId !== undefined) await controller.restoreSaved(chatId);
   }, [chatId, controller]);
+  // Read again on focus and whenever this window receives a session.
+  const redemptions = useCodingAppSessionRedemptions();
+  useEffect(() => {
+    void retry();
+    window.addEventListener("focus", retry);
+    return (): void => window.removeEventListener("focus", retry);
+  }, [retry, redemptions]);
   return { retry, keepLocal, restoreSaved };
 }
 
@@ -80,7 +109,6 @@ export function usePrivateDraft(
   onReplace?: () => void,
 ): ChatDraftState {
   const controller = useDraftController(onReplace, surface);
-  const redemptions = useCodingAppSessionRedemptions();
   const key = chatId ?? "";
   const entry = controller.entry(key);
   // The notice describes local content; an unknown saved base still retains its CAS intent.
@@ -90,16 +118,15 @@ export function usePrivateDraft(
     [controller, key],
   );
   const { retry, keepLocal, restoreSaved } = useDraftRecovery(controller, chatId);
-  useEffect(() => {
-    void retry();
-    window.addEventListener("focus", retry);
-    return (): void => window.removeEventListener("focus", retry);
-  }, [retry, redemptions]);
   const prepareClose = useCallback((): Promise<boolean> => controller.prepareClose(), [controller]);
   const isCloseReady = useCallback((): boolean => !controller.hasUnsaved(), [controller]);
+  const { lostSession, awaitsBrowser } = browserWait(entry);
+  useRereadAfterRefusal(retry, lostSession && !awaitsBrowser);
   const persistence = useMemo(
     () => ({
       phase: entry.phase,
+      awaitsBrowser,
+      lostSession,
       pending: entry.pending,
       hasUnsavedChanges,
       retry,
@@ -110,6 +137,8 @@ export function usePrivateDraft(
     }),
     [
       entry.phase,
+      awaitsBrowser,
+      lostSession,
       entry.pending,
       hasUnsavedChanges,
       retry,

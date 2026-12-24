@@ -111,6 +111,11 @@ export function renderUpdateStatus(input: {
     `Affected state: ${listOrNone(input.report.affectedStateStores)}`,
     `User action required: ${yesNo(input.report.userActionRequired)}`,
     `One-click eligible: ${yesNo(input.report.oneClickEligible)}`,
+    ...(input.report.updateAvailable
+      ? [
+          "To go back after a database upgrade, you need a pre-update backup and its matching keys. Stop Keiko and copy its data folder before updating.",
+        ]
+      : []),
     ...policyLines(input.status),
     ...installModeLines(input.status),
     activeSessionLine(input.status),

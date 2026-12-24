@@ -46,6 +46,19 @@ export function embeddingIdentityMatchesCentralModel(
   );
 }
 
+// Whether two recorded models are one and the same as far as the store can tell. Either side can be a
+// record from before the endpoint fingerprint existed, which names no endpoint to compare.
+export function isSameCentralModel(
+  left: CentralEmbeddingModel | undefined,
+  right: CentralEmbeddingModel | undefined,
+): boolean {
+  if (left === undefined || right === undefined) return false;
+  return (
+    embeddingIdentityMatchesCentralModel(left, right) ||
+    embeddingIdentityMatchesCentralModel(right, left)
+  );
+}
+
 const CENTRAL_EMBEDDING_REFUSED = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,

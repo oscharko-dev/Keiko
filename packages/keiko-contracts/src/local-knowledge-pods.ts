@@ -6,6 +6,7 @@
 // privacy posture, and compatibility lineage. It carries no document bodies, source paths, prompts,
 // endpoints, credentials, vectors, or raw evidence.
 
+import { containsIssuerToken } from "./issuer-token-shapes.js";
 import type {
   EmbeddingProfileCompatibilityReason,
   EmbeddingProfileCompatibilityStatus,
@@ -187,6 +188,9 @@ export interface KnowledgePodSummary {
   readonly tags: readonly string[];
   readonly readiness: KnowledgePodReadiness;
   readonly lifecycleState?: CapsuleLifecycleState;
+  // Present while a pod (or a set with such a member) is processed again and still answers from the
+  // index it had before. Absent on a first processing, which has nothing complete to answer from.
+  readonly answersWhileIndexing?: true;
   readonly counts: KnowledgePodCounts;
   readonly setReadiness?: KnowledgePodSetReadinessSummary;
   readonly sourceKinds: readonly KnowledgePodSourceKind[];
@@ -265,6 +269,7 @@ const SUMMARY_KEYS = [
   "tags",
   "readiness",
   "lifecycleState",
+  "answersWhileIndexing",
   "counts",
   "setReadiness",
   "sourceKinds",
@@ -752,13 +757,17 @@ function matchesAnyPattern(value: string, patterns: readonly RegExp[]): boolean 
   return patterns.some((pattern) => pattern.test(value));
 }
 
+function containsSecretShape(value: string): boolean {
+  return matchesAnyPattern(value, SECRET_PATTERNS) || containsIssuerToken(value);
+}
+
 function isSafePodText(value: unknown, allowEmpty: boolean): value is string {
   if (typeof value !== "string") return false;
   if (!allowEmpty && value.trim().length === 0) return false;
   return (
     isSafeDisplaySummary(value) &&
     !matchesAnyPattern(value, FILESYSTEM_PATH_PATTERNS) &&
-    !matchesAnyPattern(value, SECRET_PATTERNS) &&
+    !containsSecretShape(value) &&
     !containsTokenParameterKey(value) &&
     !containsEndpointLikeText(value) &&
     !COOKIE_HEADER_RE.test(value) &&
@@ -1138,6 +1147,9 @@ function validateSummaryScalars(input: Record<string, unknown>, errors: string[]
     errors.push("summary.readiness is invalid");
   }
   validateLifecycleState(input.lifecycleState, errors);
+  if (input.answersWhileIndexing !== undefined && input.answersWhileIndexing !== true) {
+    errors.push("summary.answersWhileIndexing must be true when present");
+  }
   validateUpdatedAt(input.updatedAt, errors);
   validateOptionalSafeText(
     input.manualSourceFingerprint,

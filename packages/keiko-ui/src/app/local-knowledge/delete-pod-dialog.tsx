@@ -17,6 +17,7 @@ import {
   type I18nTranslate,
 } from "./local-knowledge-i18n";
 import styles from "./pod-row.module.css";
+import { PodErrorNotice } from "./pod-error-notice";
 
 // PascalCase names for the shared glyphs used as JSX components here.
 const { close: CloseIcon, success: SuccessIcon, trash: TrashIcon } = Icons;
@@ -141,11 +142,7 @@ function DeleteTitle({ name }: { readonly name: string }): ReactNode {
 
 function DialogError({ error }: { readonly error: string | null }): ReactNode {
   if (error === null) return null;
-  return (
-    <div role="alert" className="mc-dialog-error">
-      {error}
-    </div>
-  );
+  return <PodErrorNotice failed="remove" message={error} />;
 }
 
 function DialogActions({

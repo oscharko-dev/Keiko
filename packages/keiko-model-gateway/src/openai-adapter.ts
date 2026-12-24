@@ -1,4 +1,5 @@
 import type { GatewayCallRequest } from "./gateway.js";
+import { abortError, requestSignal } from "./caller-abort.js";
 import { physicalSendRequest, SendHeldError } from "./gateway-physical-send.js";
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import {
@@ -23,6 +24,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   AuthenticationError,
+  CallerDeadlineError,
   CancelledError,
   ContextOverflowError,
   ERROR_CODES,
@@ -33,6 +35,7 @@ import {
   ProviderEmptyAnswerError,
   ProviderError,
   ProviderOutputExhaustedError,
+  ProviderResponseInvalidError,
   RateLimitError,
   TimeoutError,
   TransportError,
@@ -60,13 +63,16 @@ import {
 } from "./http.js";
 import {
   createGatewayToolCatalogBridge,
+  GatewayToolCatalogError,
   retainMeasuredCatalogFailureUsage,
   type GatewayToolCatalogBridge,
 } from "./toolCatalogBridge.js";
+import { retainHandBack } from "./toolCallHandBack.js";
 import {
   bindNormalizedToolCalls,
   carriedReasoning,
   normalizeChatResponse,
+  normalizeForHandBack,
   normalizedFinishReason,
   normalizedTokenUsage,
   partialUsageFromAnswer,
@@ -76,7 +82,12 @@ import {
   reportedPartialTokenUsage,
   textFromContent,
 } from "./normalize.js";
-import { redact, redactContent, redactSecretLiterals } from "@oscharko-dev/keiko-security";
+import {
+  distinctiveSecrets,
+  redact,
+  redactContent,
+  redactSecretLiterals,
+} from "@oscharko-dev/keiko-security";
 import {
   CODE_REDACTION_REVISION,
   createStreamingRedactor,
@@ -609,14 +620,6 @@ function chatDispatchFields(
   };
 }
 
-function cancellationWasDeadline(signal: AbortSignal | undefined): boolean {
-  return (
-    signal?.aborted === true &&
-    signal.reason instanceof DOMException &&
-    signal.reason.name === "TimeoutError"
-  );
-}
-
 function requestAbortError(
   signal: AbortSignal,
   modelId: string,
@@ -624,9 +627,14 @@ function requestAbortError(
   phase = "",
 ): CancelledError | TimeoutError {
   const suffix = phase.length === 0 ? "" : ` ${phase}`;
-  return cancellationWasDeadline(signal)
-    ? new TimeoutError(`request for '${modelId}' timed out${suffix}`, secrets)
-    : new CancelledError(`request for '${modelId}' cancelled${suffix}`, secrets);
+  return abortError(
+    signal,
+    {
+      timedOut: `request for '${modelId}' timed out${suffix}`,
+      cancelled: `request for '${modelId}' cancelled${suffix}`,
+    },
+    secrets,
+  );
 }
 
 interface ChatRequestBody {
@@ -717,11 +725,9 @@ function requestDeadline(
   bounds: StreamReadBounds | undefined,
   cancel: AbortSignal | undefined,
 ): RequestDeadline {
-  const withCancel = (signals: readonly AbortSignal[]): AbortSignal =>
-    AbortSignal.any(cancel === undefined ? [...signals] : [...signals, cancel]);
   if (bounds === undefined) {
     return {
-      signal: withCancel([AbortSignal.timeout(timeoutMs)]),
+      signal: requestSignal([AbortSignal.timeout(timeoutMs)], cancel),
       responseStarted: noop,
       dispose: noop,
     };
@@ -729,7 +735,7 @@ function requestDeadline(
   const start = timedAbort(bounds.silenceMs, "the provider did not start its response in time");
   const budget = timedAbort(bounds.budgetMs, "the provider response outlasted its budget");
   return {
-    signal: withCancel([start.signal, budget.signal]),
+    signal: requestSignal([start.signal, budget.signal], cancel),
     responseStarted: start.dispose,
     dispose: (): void => {
       start.dispose();
@@ -1137,26 +1143,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // retrying the identical response can never succeed.
 export class ResponseRedactionError extends MalformedToolCallError {}
 
-// A provider answer the gateway cannot use and that no retry can change: the response exceeded the
-// body size limit, or a complete SSE frame was not JSON. The provider answered (HTTP 200), so this is
-// neither a transport cut (TransportError, retried for the whole outage window) nor an outage; the
-// identical request produces the identical oversized or unparseable answer. Not retried by the
-// gateway, and the coding sidecar answers it as a final rejection instead of a stream interruption.
-// `reason` is the closed validation class, never provider text.
-export class ProviderResponseInvalidError extends ProviderError {
-  override readonly retryable = false;
-  readonly reason: GatewayResponseBodyValidationError["validation"];
-
-  constructor(
-    modelId: string,
-    reason: GatewayResponseBodyValidationError["validation"],
-    secrets: readonly string[] = [],
-  ) {
-    super(`provider response for '${modelId}' was unusable (${reason})`, 200, secrets);
-    this.reason = reason;
-  }
-}
-
 // KEIKO-0778 sibling (see qualityIntelligence/redaction.ts and promptEnhancement/redaction.ts,
 // which already fix the identical defect for their own deepRedact): without a ceiling, a
 // pathologically deep tool-call-arguments or JSON-mode structured-output payload drives this
@@ -1263,11 +1249,16 @@ function redactToolCall(
   exactContent: ValueScrub,
   isExactContentTool: (alias: string) => boolean,
   policy: ContentRedactionPolicy,
+  offered: ReadonlySet<string>,
 ): NormalizedToolCall {
-  const name = redact(call.name, secrets);
+  // The name of an offered tool is Keiko's own: rewritten, the call would match no tool.
+  const name = offered.has(call.name) ? call.name : redact(call.name, secrets);
   const scrub = toolArgumentScrub(name, secrets, exactContent, isExactContentTool, policy);
   return {
     ...call,
+    // The provider's id pairs a call with its result. A real credential in it is still marked, which
+    // every later check refuses; a key that is one of Keiko's words leaves the id usable.
+    id: redact(call.id, distinctiveSecrets(secrets)),
     name,
     arguments: redactUnknown(call.arguments, scrub) as Record<string, unknown>,
   };
@@ -1281,16 +1272,18 @@ interface RedactedResponse {
 function redactResponse(
   response: NormalizedResponse,
   secrets: readonly string[],
-  isExactContentTool: (alias: string) => boolean,
+  catalog: GatewayToolCatalogBridge,
   policy: ContentRedactionPolicy,
   requiredReasoning: boolean,
 ): RedactedResponse {
   const exactContent = literalScrub(secrets);
+  const offered = new Set(catalog.tools.map((tool) => tool.name));
+  const { isExactContentTool } = catalog;
   const redacted: NormalizedResponse = {
     ...response,
     content: redactContent(response.content, policy, secrets),
     toolCalls: response.toolCalls.map((call) =>
-      redactToolCall(call, secrets, exactContent, isExactContentTool, policy),
+      redactToolCall(call, secrets, exactContent, isExactContentTool, policy, offered),
     ),
     structuredOutput: redactRecord(response.structuredOutput, secrets, policy),
     ...(response.reasoning === undefined
@@ -1306,7 +1299,9 @@ function redactResponse(
 
 /** Opaque provider continuation may pass the credential floor only byte for byte. */
 function preserveRequiredReasoning(text: string, secrets: readonly string[]): string {
-  if (redactContent(text, "preserve", secrets) !== text)
+  // It goes back to the model byte for byte; a key that is an everyday word of Keiko's own
+  // ("local") must not end the turn, a real key still does.
+  if (redactContent(text, "preserve", distinctiveSecrets(secrets)) !== text)
     throw new ResponseRedactionError(
       "Required model continuation state failed the credential floor.",
       secrets,
@@ -1335,21 +1330,47 @@ function bindCatalogResponse(
   const { reportedUsage, policy } = options;
   try {
     catalog.assertNativeTransport(response);
-    const redacted = redactResponse(
-      response,
-      secrets,
-      catalog.isExactContentTool,
-      policy,
-      options.requiredReasoning,
-    );
+    const redacted = redactResponse(response, secrets, catalog, policy, options.requiredReasoning);
     if (redacted.toolArgumentsRedacted > 0) {
       onToolArgumentsRedacted(redacted.toolArgumentsRedacted, response.toolCalls.length);
     }
     return bindNormalizedToolCalls(redacted.response, catalog.bindCalls);
   } catch (error) {
     if (reportedUsage !== undefined) retainMeasuredCatalogFailureUsage(error, reportedUsage);
+    if (error instanceof GatewayToolCatalogError)
+      retainHandBack(error, () => handBackResponse(response, secrets, catalog, options));
     throw error;
   }
+}
+
+function normalizedOrHandedBack(
+  normalize: () => NormalizedResponse,
+  handBack: () => NormalizedResponse | undefined,
+): NormalizedResponse {
+  try {
+    return normalize();
+  } catch (error) {
+    retainHandBack(error, handBack);
+    throw error;
+  }
+}
+
+/** The answer for a runtime that answers the model's mistaken calls itself, redacted as ever. */
+function handBackResponse(
+  response: NormalizedResponse,
+  secrets: readonly string[],
+  catalog: GatewayToolCatalogBridge,
+  options: { readonly policy: ContentRedactionPolicy; readonly requiredReasoning: boolean },
+): NormalizedResponse | undefined {
+  const redacted = redactResponse(
+    response,
+    secrets,
+    catalog,
+    options.policy,
+    options.requiredReasoning,
+  ).response;
+  const toolCalls = catalog.handBackCalls(redacted.toolCalls, secrets);
+  return toolCalls === undefined ? undefined : { ...redacted, toolCalls };
 }
 
 function assertUsableAssistantResponse(
@@ -1978,8 +1999,11 @@ function recordDataEvent(report: StreamReport): void {
 
 type StreamReadOutcome = "completed" | "whole-body" | "stalled" | "failed";
 
+// Only the provider's own silence is a stall; a caller that stopped waiting proves nothing about it.
 function streamReadOutcome(error: unknown): StreamReadOutcome {
-  return error instanceof TimeoutError ? "stalled" : "failed";
+  return error instanceof TimeoutError && !(error instanceof CallerDeadlineError)
+    ? "stalled"
+    : "failed";
 }
 
 // What one streamed read needs from its call.
@@ -2170,8 +2194,9 @@ export class OpenAiAdapter implements ProviderAdapter {
   // terminal `done` with the assembled, redacted, catalog-bound NormalizedResponse. Tool calls are
   // accumulated from `choices[0].delta.tool_calls` fragments across chunks and bound against the
   // advertised catalog only once fully assembled at `done` — never exposed mid-stream, and never
-  // reaching the caller unbound if the catalog rejects them (catalog.bindCalls throws, so this
-  // generator throws before yielding `done`). With `bounds` it is the read of a buffered attempt
+  // yielded unbound here if the catalog rejects them (catalog.bindCalls throws, so this generator
+  // throws before yielding `done`; `toolCallHandBack.ts` says when the gateway still gives such an
+  // answer to the coding runtime). With `bounds` it is the read of a buffered attempt
   // (ADR-0003): their silence and budget bound the read instead of one `timeoutMs`.
   callStream = async function* (
     this: OpenAiAdapter,
@@ -2372,27 +2397,40 @@ export class OpenAiAdapter implements ProviderAdapter {
       isRecord(payload) ? payload.usage : undefined,
       0,
     );
-    const normalized = normalizeChatResponse(
-      payload,
-      config.modelId,
-      {
-        requestId: this.deps.requestId,
-        latencyMs: this.now() - start,
-        costClass: this.deps.costClass,
-      },
-      request.responseFormat?.type === "json_schema",
-      secrets,
+    const seed = {
+      requestId: this.deps.requestId,
+      latencyMs: this.now() - start,
+      costClass: this.deps.costClass,
+    };
+    const binding = {
+      reportedUsage,
+      policy: contentPolicy(request),
+      requiredReasoning: requiresReasoningState(request, config),
+    };
+    const normalized = normalizedOrHandedBack(
+      (): NormalizedResponse =>
+        normalizeChatResponse(
+          payload,
+          config.modelId,
+          seed,
+          request.responseFormat?.type === "json_schema",
+          secrets,
+        ),
+      // Arguments that are no JSON object: the runtime can answer that call as well.
+      () =>
+        handBackResponse(
+          normalizeForHandBack(payload, config.modelId, seed, secrets),
+          secrets,
+          catalog,
+          binding,
+        ),
     );
     assertUsableAssistantResponse(normalized, config.modelId, secrets, reportedUsage);
     return bindCatalogResponse(
       normalized,
       secrets,
       catalog,
-      {
-        reportedUsage,
-        policy: contentPolicy(request),
-        requiredReasoning: requiresReasoningState(request, config),
-      },
+      binding,
       (redactedStringCount, toolCallCount) => {
         this.logToolArgumentsRedacted(config.modelId, redactedStringCount, toolCallCount);
       },

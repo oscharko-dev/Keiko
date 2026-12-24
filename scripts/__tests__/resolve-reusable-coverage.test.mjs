@@ -34,6 +34,7 @@ const ENV = {
   KEIKO_EVENT_NAME: "push",
   KEIKO_REF: "refs/heads/dev",
   KEIKO_TREE_VERIFIED: "true",
+  KEIKO_UNPROVEN_JOBS: "[]",
   KEIKO_EVIDENCE_RUN_ID: "4242",
   KEIKO_REPOSITORY: "owner/repo",
   KEIKO_TOKEN: "test-token",
@@ -275,6 +276,16 @@ describe("resolveReusableCoverage", () => {
     });
   });
 
+  it.each(["", "not json", '{"a":1}', "[7]"])(
+    "throws on the list of unproven jobs %j instead of trusting every file",
+    async (list) => {
+      withEnv({ KEIKO_UNPROVEN_JOBS: list });
+      const fetch = stubArtifacts({ artifacts: complete() });
+      await expect(resolveReusableCoverage()).rejects.toThrow();
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
   it("throws on an API error, which the entry point turns into running the suites", async () => {
     withEnv({});
     stubArtifacts({}, 404);
@@ -297,7 +308,8 @@ describe("publishCoverage", () => {
         remainder: { ui: true, packages: ["keiko-sdk"] },
       });
       expect(readFileSync(output, "utf8")).toBe(
-        "coverage-reusable=false\ncoverage-reusable=true\ncoverage-reusable=false\n" +
+        "coverage-reusable=false\ncoverage-reusable=true\n" +
+          "proven-suites=,coverage-packages,coverage-scripts,coverage-ui,\ncoverage-reusable=false\n" +
           'coverage-pr-packages=true\ncoverage-pr-ui=true\ncoverage-complement=["keiko-sdk"]\n',
       );
     } finally {

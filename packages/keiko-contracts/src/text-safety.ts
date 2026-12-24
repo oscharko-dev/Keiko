@@ -227,3 +227,23 @@ function hasAsciiWordBoundary(value: string, cursor: number, end: number): boole
     !(code >= 97 && code <= 122)
   );
 }
+
+// The ending that says what a file is; a document sent as its text has more than one
+// (`report.docx.txt`).
+const FILE_NAME_ENDING = /(?:\.[\p{L}\p{N}_-]{1,12}){1,3}$/u;
+
+/**
+ * `name` within `maxChars` UTF-16 units. A longer name is cut before its ending and marked with an
+ * ellipsis, so it still says what kind of file it is; no character is split. Pure.
+ */
+export function boundedFileName(name: string, maxChars: number): string {
+  if (name.length <= maxChars) return name;
+  const ending = FILE_NAME_ENDING.exec(name)?.[0] ?? "";
+  const kept = ending.length + 1 < maxChars ? `…${ending}` : "…";
+  let start = "";
+  for (const character of name) {
+    if (start.length + character.length + kept.length > maxChars) break;
+    start += character;
+  }
+  return start + kept;
+}

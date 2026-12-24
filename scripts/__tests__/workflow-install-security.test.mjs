@@ -20,14 +20,25 @@ describe("workflow package installation security", () => {
     expect(installCommands.every((line) => line === "run: npm ci --ignore-scripts")).toBe(true);
   });
 
-  it.each([".github/workflows/e2e-extended.yml", ".github/workflows/release.yml"])(
+  it.each([
+    [".github/workflows/e2e-extended.yml", "run: node scripts/install-playwright.mjs chromium"],
+    [
+      ".github/workflows/release.yml",
+      "run: node node_modules/playwright/cli.js install --with-deps chromium",
+    ],
+  ])(
     "invokes the locked Playwright CLI without on-demand npx installation in %s",
-    (workflow) => {
+    (workflow, command) => {
       const source = readFileSync(resolve(repoRoot, workflow), "utf8");
       expect(source).not.toMatch(/^\s*run:\s+npx\b/mu);
-      expect(source).toContain(
-        "run: node node_modules/playwright/cli.js install --with-deps chromium",
-      );
+      expect(source).toContain(command);
     },
   );
+
+  it("installs through the locked Playwright CLI in the bounded installer too", () => {
+    const source = readFileSync(resolve(repoRoot, "scripts/install-playwright.mjs"), "utf8");
+
+    expect(source).toContain('resolve("node_modules/playwright/cli.js")');
+    expect(source).not.toContain("npx");
+  });
 });

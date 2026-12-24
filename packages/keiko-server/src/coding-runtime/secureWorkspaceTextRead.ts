@@ -1,6 +1,23 @@
 import { createHash } from "node:crypto";
+import { lstatSync, opendirSync, realpathSync, type BigIntStats, type Dirent } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+import {
+  nodeWorkspaceFs,
+  readDespiteMembershipChurn,
+  WorkspaceDescriptorReadError,
+  type WorkspaceDescriptorUtf8Read,
+} from "@oscharko-dev/keiko-workspace/internal/fs";
 
-import { isDenied, isRepositoryClaudeSkillPath } from "@oscharko-dev/keiko-workspace";
+import { correlationIdOrUnknown } from "../correlation.js";
+import { emitServerDiagnostic } from "../diagnostics-log.js";
+import { isWindowsLocalDriveFilePath } from "../windowsHostPath.js";
+import { errorCodeSuffix, type WindowsLaunchRefusal } from "./windowsProgramProbe.js";
+
+import {
+  resolveWithinWorkspace,
+  isDenied,
+  isRepositoryClaudeSkillPath,
+} from "@oscharko-dev/keiko-workspace";
 
 import {
   proveWorkspacePathAbsent,
@@ -8,6 +25,7 @@ import {
   type WorkspacePathLstat,
 } from "./secureWorkspaceTextReadAbsence.js";
 import {
+  SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
   SECURE_WORKSPACE_TEXT_READ_MAX_PATH_BYTES,
   SECURE_WORKSPACE_TEXT_READ_MAX_ROOT_BYTES,
   decodeSecureWorkspaceReadResponse,
@@ -18,7 +36,9 @@ import {
   encodeSecureWorkspaceNativeRequest,
   decodeSecureWorkspaceNativeResponse,
   decodeSecureWorkspaceNativeDirectory,
+  encodeSecureWorkspaceNativeDirectory,
   SECURE_WORKSPACE_NATIVE_MAX_BYTES,
+  SECURE_WORKSPACE_NATIVE_MAX_DIRECTORY_ENTRIES,
   SECURE_WORKSPACE_NATIVE_MAX_PATH_COMPONENTS,
   type SecureWorkspaceNativeFileInfo,
   type SecureWorkspaceNativeDirEntry,
@@ -29,6 +49,7 @@ import {
   type SecureWorkspaceReadHelperResponse,
 } from "./secureWorkspaceTextReadProtocol.js";
 import {
+  isValidSecureWorkspaceTextReadArtifact,
   resolveSecureWorkspaceReadArtifact,
   secureWorkspaceReadArtifactByteCap,
   secureWorkspaceReadTargetFor,
@@ -220,6 +241,8 @@ export function exactWorkspaceRead(
 }
 
 export interface SecureWorkspaceTextReadDeps {
+  /** Workbench only. Verification failures and reader replies remain authoritative. */
+  readonly allowContainedReadOnLaunchRefusal?: boolean | undefined;
   /** Re-proves the selected run's binding for every admitted read. */
   readonly resolveWorkspaceRoot: (
     runId: string | undefined,
@@ -236,6 +259,338 @@ export function createSecureWorkspaceTextReadPort(
   deps: SecureWorkspaceTextReadDeps,
 ): SecureWorkspaceTextReadPort {
   return new SecureWorkspaceTextReadPortImpl(deps);
+}
+
+const READER_UNAVAILABLE = {
+  missing: "ReaderMissing",
+  "policy-refused": "ReaderPolicyRefused",
+  "launch-refused": "ReaderLaunchRefused",
+  "probe-waiting": "ReaderProbeWaiting",
+  "probe-mismatch": "ReaderProbeWrongReply",
+  "probe-silent-exit": "ReaderProbeNoReply",
+} as const;
+
+type WindowsReaderFallback = WindowsLaunchRefusal | "launch-refused" | "probe-waiting";
+
+interface ContainedTextInput {
+  readonly root: string;
+  readonly relativePath: string;
+  readonly signal: AbortSignal;
+  readonly runId: string | undefined;
+  readonly unavailable: keyof typeof READER_UNAVAILABLE;
+  readonly byteCap: number;
+  readonly snapshot: boolean;
+}
+
+type ContainedTextResult =
+  | Extract<SecureWorkspaceTextReadResult, { readonly ok: false }>
+  | Extract<SecureWorkspaceTextSnapshotResult, { readonly ok: true }>;
+
+type ContainedFileFailure = Extract<ContainedTextResult, { readonly ok: false }>;
+type ContainedFileResult =
+  | { readonly ok: true; readonly bytes: Buffer; readonly info: SecureWorkspaceTextSnapshotInfo }
+  | ContainedFileFailure;
+
+function recordContainedRead(
+  input: Pick<ContainedTextInput, "runId" | "unavailable">,
+  result: { readonly ok: boolean },
+  operation: "TEXT" | "BYTES" | "STAT" | "LIST" = "TEXT",
+  cause?: unknown,
+): void {
+  emitServerDiagnostic(undefined, {
+    correlationId: correlationIdOrUnknown(input.runId),
+    timestamp: new Date().toISOString(),
+    operation: "coding-runtime.workspace-read",
+    source: "secure-workspace-text-read.contained",
+    errorClass: READER_UNAVAILABLE[input.unavailable],
+    message: "secure-read-contained",
+    // The reply says no more than "denied"; a busy or unreadable file is told apart here.
+    code: operation + (result.ok ? "_READ" : `_REFUSED${containedCauseSuffix(cause)}`),
+    diagnosticOutcome: "routine",
+  });
+}
+
+function containedCauseSuffix(cause: unknown): string {
+  return cause instanceof WorkspaceDescriptorReadError
+    ? `_${cause.reason.toUpperCase().replaceAll("-", "_")}`
+    : errorCodeSuffix(cause);
+}
+
+function rootIdentity(root: string, target: string): string | undefined {
+  if (
+    !isAbsolute(root) ||
+    resolve(root) !== root ||
+    Buffer.from(root, "utf8").toString("utf8") !== root
+  )
+    return undefined;
+  if (process.platform === "win32" && !isWindowsLocalDriveFilePath(target)) return undefined;
+  // The native canonical name resolves mapped shares to their UNC spelling. Refuse any alias
+  // before opening the file, including paths whose lexical spelling starts with a drive letter.
+  if (nodeWorkspaceFs.realPath(root) !== root) return undefined;
+  const stat = nodeWorkspaceFs.stat(root);
+  if (!stat.isDirectory || stat.isSymbolicLink) return undefined;
+  return stat.fileIdentity;
+}
+
+function acceptableDescriptor(stat: WorkspaceDescriptorUtf8Read["stat"], rootId: string): boolean {
+  return (
+    stat.isFile &&
+    !stat.isSymbolicLink &&
+    stat.hardLinkCount === 1 &&
+    stat.fileIdentity?.split(":")[0] === rootId.split(":")[0]
+  );
+}
+
+function descriptorResult(read: WorkspaceDescriptorUtf8Read, rootId: string): ContainedFileResult {
+  const { bytes, stat, sizeBytes } = read;
+  if (bytes === undefined || !acceptableDescriptor(stat, rootId))
+    return { ok: false, reason: "denied" };
+  const { mtimeMs } = stat;
+  if (
+    bytes.length !== sizeBytes ||
+    sizeBytes !== stat.size ||
+    mtimeMs === undefined ||
+    !Number.isFinite(mtimeMs)
+  )
+    return { ok: false, reason: "unstable" };
+  return { ok: true, bytes, info: Object.freeze({ type: "file", size: sizeBytes, mtimeMs }) };
+}
+
+function descriptorFailure(cause: unknown): Extract<ContainedTextResult, { readonly ok: false }> {
+  if (cause instanceof WorkspaceDescriptorReadError) {
+    if (cause.reason === "too-large") return { ok: false, reason: "too-large" };
+    if (cause.reason === "changed" || cause.reason === "directory-membership-changed")
+      return { ok: false, reason: "unstable" };
+  }
+  return { ok: false, reason: "denied" };
+}
+
+/**
+ * Called only after the Workbench has admitted the run and its relative path. The no-follow
+ * walk can establish absence for an edit. A positive read must also pass the workspace port's
+ * independent parent lineage, canonical name, single-link and complete descriptor checks.
+ */
+async function readContainedDescriptor(
+  input: Pick<ContainedTextInput, "root" | "relativePath" | "signal" | "byteCap">,
+): Promise<ContainedFileResult> {
+  const { root, relativePath, signal, byteCap } = input;
+  const target = resolveWithinWorkspace(root, relativePath);
+  const identity = rootIdentity(root, target);
+  if (identity === undefined) return { ok: false, reason: "workspace-unavailable" };
+  const absence = await proveWorkspacePathAbsent({ root, relativePath, signal });
+  if (signal.aborted) return { ok: false, reason: "cancelled" };
+  if (rootIdentity(root, target) !== identity)
+    return { ok: false, reason: "workspace-unavailable" };
+  if (absence !== "exists")
+    return { ok: false, reason: absence === "absent" ? "not-found" : "denied", absence };
+  const read = nodeWorkspaceFs.readFileUtf8WithinRootSameDescriptor;
+  if (read === undefined) return { ok: false, reason: "denied" };
+  const descriptor = read(root, target, byteCap, "reject", "complete");
+  let keepBytes = false;
+  try {
+    if (rootIdentity(root, target) !== identity)
+      return { ok: false, reason: "workspace-unavailable" };
+    const result = descriptorResult(descriptor, identity);
+    keepBytes = result.ok;
+    return result;
+  } finally {
+    if (!keepBytes) descriptor.bytes?.fill(0);
+  }
+}
+
+type ContainedBytesResult =
+  | { readonly ok: true; readonly bytes: Buffer; readonly info: SecureWorkspaceNativeFileInfo }
+  | ContainedFileFailure;
+
+interface DirectorySnapshot {
+  readonly identities: readonly string[];
+  readonly times: readonly string[];
+  readonly leaf: BigIntStats;
+}
+
+function directorySnapshot(root: string, relativePath: string): DirectorySnapshot | undefined {
+  const identities: string[] = [];
+  const times: string[] = [];
+  let path = root;
+  let leaf = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (leaf === undefined) return undefined;
+  const device = leaf.dev;
+  for (const part of ["", ...relativePath.split("/").filter(Boolean)]) {
+    if (part !== "") {
+      path = join(path, part);
+      leaf = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (leaf === undefined) return undefined;
+    }
+    if (!leaf.isDirectory() || leaf.isSymbolicLink() || leaf.dev !== device)
+      throw new WorkspaceDescriptorReadError("outside-root");
+    if (realpathSync.native(path) !== path) throw new WorkspaceDescriptorReadError("changed");
+    identities.push([leaf.dev, leaf.ino, leaf.birthtimeNs].join(":"));
+    times.push([leaf.ctimeNs, leaf.mtimeNs].join(":"));
+  }
+  return { identities, times, leaf };
+}
+
+function directoryEntryType(entry: Dirent): SecureWorkspaceNativeDirEntry["type"] {
+  if (entry.isSymbolicLink()) return "symlink";
+  if (entry.isDirectory()) return "directory";
+  return entry.isFile() ? "file" : "other";
+}
+
+function boundedDirectoryEntries(
+  path: string,
+): readonly SecureWorkspaceNativeDirEntry[] | undefined {
+  const stream = opendirSync(path);
+  const entries: SecureWorkspaceNativeDirEntry[] = [];
+  try {
+    for (let entry = stream.readSync(); entry !== null; entry = stream.readSync()) {
+      if (entries.length >= SECURE_WORKSPACE_NATIVE_MAX_DIRECTORY_ENTRIES) return undefined;
+      entries.push({ name: entry.name, type: directoryEntryType(entry) });
+    }
+    return entries;
+  } finally {
+    stream.closeSync();
+  }
+}
+
+function readContainedDirectory(root: string, relativePath: string): ContainedBytesResult {
+  return readDespiteMembershipChurn(() => readContainedDirectoryOnce(root, relativePath));
+}
+
+function readContainedDirectoryOnce(root: string, relativePath: string): ContainedBytesResult {
+  const target = resolveWithinWorkspace(root, relativePath);
+  if (rootIdentity(root, target) === undefined)
+    return { ok: false, reason: "workspace-unavailable" };
+  const before = directorySnapshot(root, relativePath);
+  if (before === undefined) return { ok: false, reason: "not-found" };
+  const entries = boundedDirectoryEntries(target);
+  const after = directorySnapshot(root, relativePath);
+  if (
+    after === undefined ||
+    !before.identities.every((identity, index) => identity === after.identities[index])
+  )
+    return { ok: false, reason: "unstable" };
+  if (!before.times.every((time, index) => time === after.times[index]))
+    throw new WorkspaceDescriptorReadError("directory-membership-changed");
+  if (entries === undefined) return { ok: false, reason: "too-large" };
+  return {
+    ok: true,
+    bytes: encodeSecureWorkspaceNativeDirectory(entries),
+    info: { type: "directory", size: Number(after.leaf.size), mtimeMs: Number(after.leaf.mtimeMs) },
+  };
+}
+
+function decodeContainedText(file: ContainedFileResult, snapshot: boolean): ContainedTextResult {
+  if (!file.ok) return file;
+  try {
+    const value = decodeSecureWorkspaceText(file.bytes, snapshot);
+    return value.ok ? { ...value, info: file.info } : value;
+  } finally {
+    file.bytes.fill(0);
+  }
+}
+
+async function readContainedText(input: ContainedTextInput): Promise<ContainedTextResult> {
+  try {
+    const result = decodeContainedText(await readContainedDescriptor(input), input.snapshot);
+    recordContainedRead(input, result);
+    return result;
+  } catch (cause) {
+    const failure = descriptorFailure(cause);
+    recordContainedRead(input, failure, "TEXT", cause);
+    return failure;
+  }
+}
+
+interface ContainedReaderDeps extends Pick<
+  SecureWorkspaceTextReadDeps,
+  "resolveWorkspaceRoot" | "platform"
+> {
+  readonly unavailable: "missing" | "policy-refused";
+}
+
+interface ContainedReadOptions {
+  readonly unavailable: ContainedTextInput["unavailable"];
+  readonly byteCap: number;
+  readonly expectedRoot?: string;
+  readonly signal: AbortSignal;
+  readonly snapshot: boolean;
+}
+
+function allowedContainedPath(request: SecureWorkspaceTextReadRequest, allowRoot = false): boolean {
+  const path = request.relativePath;
+  return (
+    (path === "" ? allowRoot : isSecureWorkspaceTextRelativePath(path)) &&
+    isSecureWorkspaceNativeRelativePath(path) &&
+    !deniedFor(request, path)
+  );
+}
+
+function supportedContainedTarget(platform: SecureWorkspaceReadPlatform | undefined): boolean {
+  const target = secureWorkspaceReadTargetFor(
+    platform ?? { os: process.platform, arch: process.arch },
+  );
+  return target !== undefined && target !== "linux-x64";
+}
+
+// The same text policy and run bracket apply to a discovered absence and a verified launch
+// refusal. Neither grants the private native bytes, range, stat or directory protocol.
+async function containedRead(
+  deps: Pick<SecureWorkspaceTextReadDeps, "resolveWorkspaceRoot" | "platform">,
+  request: SecureWorkspaceTextReadRequest,
+  options: ContainedReadOptions,
+): Promise<ContainedTextResult> {
+  const { relativePath, runId } = request;
+  if (!allowedContainedPath(request)) return { ok: false, reason: "denied" };
+  if (!supportedContainedTarget(deps.platform))
+    return { ok: false, reason: "unsupported-platform" };
+  const { signal, expectedRoot } = options;
+  if (callerCancelled(signal)) return processRunFailure(undefined, signal, request.signal);
+  const root = await resolveLiveWorkspaceRoot(deps.resolveWorkspaceRoot, runId);
+  if (root === undefined || (expectedRoot !== undefined && root !== expectedRoot))
+    return { ok: false, reason: "workspace-unavailable" };
+  if (callerCancelled(signal)) return processRunFailure(undefined, signal, request.signal);
+  const result = await readContainedText({ ...options, root, relativePath, runId });
+  if ((await resolveLiveWorkspaceRoot(deps.resolveWorkspaceRoot, runId)) !== root)
+    return { ok: false, reason: "workspace-unavailable" };
+  return callerCancelled(signal) ? processRunFailure(undefined, signal, request.signal) : result;
+}
+
+/** Only an explicit Workbench discovery verdict admits operation without the optional reader. */
+export function createContainedWorkspaceTextReadPort(
+  deps: ContainedReaderDeps,
+): SecureWorkspaceTextReadPort {
+  let live = 0;
+  async function read(
+    request: SecureWorkspaceTextReadRequest,
+    snapshot: boolean,
+  ): Promise<ContainedTextResult> {
+    if (live >= SECURE_WORKSPACE_TEXT_READ_MAX_LIVE) return { ok: false, reason: "busy" };
+    live += 1;
+    try {
+      return await containedRead(deps, request, {
+        snapshot,
+        signal: readSignal(request.signal),
+        unavailable: deps.unavailable,
+        byteCap: SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
+      });
+    } finally {
+      live -= 1;
+    }
+  }
+  function bind(runId?: string): SecureWorkspaceTextReadPort {
+    const capture = (request: SecureWorkspaceTextReadRequest): SecureWorkspaceTextReadRequest => ({
+      ...request,
+      runId: runId ?? request.runId,
+    });
+    return {
+      readText: async (request): Promise<SecureWorkspaceTextReadResult> => {
+        const result = await read(capture(request), false);
+        return result.ok ? { ok: true, text: result.text } : result;
+      },
+      readTextSnapshot: (request) => read(capture(request), true),
+    };
+  }
+  return { ...bind(), forRun: bind };
 }
 
 interface NativeSlotWaiter {
@@ -302,7 +657,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
   ): Promise<SecureWorkspaceNativeBytesResult> {
     const material = await resolveVerifiedReadMaterial(this.deps, request.runId);
     if (!material.ok) return material;
-    if (material.verifiedArtifact.nativeProtocol !== "KSR3/KSS3")
+    if (!this.supportsNativeOperation(material.verifiedArtifact))
       return { ok: false, reason: "native-io-unavailable" };
     if (callerCancelled(signal)) return processRunFailure(undefined, signal, request.signal);
     if (request.isCurrent?.() === false) return { ok: false, reason: "denied" };
@@ -325,6 +680,13 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     }
   }
 
+  private supportsNativeOperation(artifact: SecureWorkspaceTextReadArtifact): boolean {
+    return (
+      artifact.nativeProtocol === "KSR3/KSS3" ||
+      (this.deps.allowContainedReadOnLaunchRefusal === true && artifact.target === "win32-x64")
+    );
+  }
+
   private async nativeAcquired(
     request: SecureWorkspaceNativeBytesRequest,
     operation: SecureWorkspaceNativeOperation,
@@ -340,6 +702,80 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     if (verified === undefined) return { ok: false, reason: "artifact-unverified" };
     const refusal = await this.nativePreflight(request, signal, root);
     if (refusal !== undefined) return refusal;
+    const start = await readerStartRefusal(this.deps, verified, signal, request.runId);
+    if (signal.aborted || start === "probe-failed")
+      return processRunFailure(undefined, signal, request.signal);
+    if (start !== undefined)
+      return this.nativeContainedRead(request, operation, signal, root, verified, start);
+    if (verified.nativeProtocol !== "KSR3/KSS3")
+      return { ok: false, reason: "native-io-unavailable" };
+    return this.nativeRequest(request, operation, signal, root, verified);
+  }
+
+  private async nativeContainedRead(
+    request: SecureWorkspaceNativeBytesRequest,
+    operation: SecureWorkspaceNativeOperation,
+    signal: AbortSignal,
+    root: string,
+    verified: SecureWorkspaceTextReadArtifact,
+    unavailable: WindowsReaderFallback,
+  ): Promise<SecureWorkspaceNativeBytesResult> {
+    if (!allowedContainedPath(request, operation === "list"))
+      return { ok: false, reason: "denied" };
+    const checked = await resolveTextReader(this.deps, signal);
+    if (checked === undefined || checked === "missing")
+      return { ok: false, reason: "artifact-unverified" };
+    const preflight = await this.nativePreflight(request, signal, root);
+    if (preflight !== undefined) return preflight;
+    const input = {
+      root,
+      signal,
+      unavailable,
+      runId: request.runId,
+      relativePath: request.relativePath,
+      byteCap: secureWorkspaceReadArtifactByteCap(verified),
+    };
+    let result: SecureWorkspaceNativeBytesResult;
+    let failure: unknown;
+    try {
+      const data =
+        operation === "list"
+          ? readContainedDirectory(root, request.relativePath)
+          : await readContainedDescriptor(input);
+      result = await this.finishContainedNative(request, operation, signal, root, data);
+    } catch (cause) {
+      failure = cause;
+      result = descriptorFailure(cause);
+    }
+    recordContainedRead(input, result, CONTAINED_NATIVE_LOG_OPERATION[operation], failure);
+    return result;
+  }
+
+  private async finishContainedNative(
+    request: SecureWorkspaceNativeBytesRequest,
+    operation: SecureWorkspaceNativeOperation,
+    signal: AbortSignal,
+    root: string,
+    file: ContainedBytesResult,
+  ): Promise<SecureWorkspaceNativeBytesResult> {
+    if (!file.ok) return file;
+    try {
+      const refusal = await this.nativePreflight(request, signal, root);
+      if (refusal !== undefined) return refusal;
+      const slice = containedFileRange(operation, file.bytes, request.range);
+      return { ok: true, info: file.info, bytes: Buffer.from(slice) };
+    } finally {
+      file.bytes.fill(0);
+    }
+  }
+
+  private async nativeRequest(
+    request: SecureWorkspaceNativeBytesRequest,
+    operation: SecureWorkspaceNativeOperation,
+    signal: AbortSignal,
+    root: string,
+    verified: SecureWorkspaceTextReadArtifact,
+  ): Promise<SecureWorkspaceNativeBytesResult> {
     const input: SecureWorkspaceNativeRequest = {
       root,
       relativePath: request.relativePath,
@@ -416,7 +852,9 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
   ): Promise<SecureWorkspaceNativeBytesResult> {
     let response: Uint8Array;
     try {
-      response = await this.deps.processFactory.create(artifact).run({ stdin: frame, signal });
+      response = await this.deps.processFactory
+        .create(artifact)
+        .run({ stdin: frame, signal, correlationId: request.runId });
     } catch (error) {
       return processRunFailure(error, signal, request.signal);
     }
@@ -477,7 +915,9 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     if (this.live >= SECURE_WORKSPACE_TEXT_READ_MAX_LIVE) return { ok: false, reason: "busy" };
     this.live += 1;
     try {
-      return await this.readTextGuarded(request, snapshot);
+      const captured =
+        this.deps.allowContainedReadOnLaunchRefusal === true ? { ...request } : request;
+      return await this.readTextGuarded(captured, snapshot);
     } finally {
       this.releaseSlot();
     }
@@ -487,9 +927,51 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     request: SecureWorkspaceTextReadRequest,
     snapshot: boolean,
   ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
-    const material = await resolveVerifiedReadMaterial(this.deps, request.runId);
-    if (!material.ok) return material;
+    const workspaceRoot = await resolveLiveWorkspaceRoot(
+      this.deps.resolveWorkspaceRoot,
+      request.runId,
+    );
+    if (workspaceRoot === undefined) return { ok: false, reason: "workspace-unavailable" };
+    const verifiedArtifact = await resolveTextReader(this.deps, request.signal);
+    if (request.signal?.aborted === true) return { ok: false, reason: "cancelled" };
+    if (verifiedArtifact === undefined) return { ok: false, reason: "artifact-unverified" };
+    const signal = readSignal(request.signal);
+    if (verifiedArtifact === "missing")
+      return this.readContained(request, workspaceRoot, {
+        signal,
+        snapshot,
+        unavailable: "missing",
+      });
+    const read = { signal, snapshot };
+    const refusal = await readerStartRefusal(this.deps, verifiedArtifact, signal, request.runId);
+    if (signal.aborted || refusal === "probe-failed")
+      return processRunFailure(undefined, signal, request.signal);
+    if (refusal !== undefined)
+      return this.readAfterProbeRefusal(request, workspaceRoot, { ...read, unavailable: refusal });
+    return this.readWithHelper(request, { workspaceRoot, verifiedArtifact }, read);
+  }
+
+  private async readAfterProbeRefusal(
+    request: SecureWorkspaceTextReadRequest,
+    workspaceRoot: string,
+    read: Pick<ContainedReadOptions, "signal" | "snapshot" | "unavailable">,
+  ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
+    const checked = await resolveTextReader(this.deps, read.signal);
+    if (read.signal.aborted) return processRunFailure(undefined, read.signal, request.signal);
+    if (checked === undefined) return { ok: false, reason: "artifact-unverified" };
+    return this.readContained(request, workspaceRoot, {
+      ...read,
+      unavailable: checked === "missing" ? "missing" : read.unavailable,
+    });
+  }
+
+  private async readWithHelper(
+    request: SecureWorkspaceTextReadRequest,
+    material: { workspaceRoot: string; verifiedArtifact: SecureWorkspaceTextReadArtifact },
+    read: { signal: AbortSignal; snapshot: boolean },
+  ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
     const { workspaceRoot, verifiedArtifact } = material;
+    const { signal, snapshot } = read;
     if (snapshot && verifiedArtifact.snapshotProtocol !== "KSR2/KSS2")
       return { ok: false, reason: "snapshot-unavailable" };
     const encode = snapshot
@@ -501,19 +983,52 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
       byteCap: secureWorkspaceReadArtifactByteCap(verifiedArtifact),
     });
     try {
-      const signal = readSignal(request.signal);
       let response: Uint8Array;
       try {
         response = await this.deps.processFactory
           .create(verifiedArtifact)
-          .run({ stdin: frame, signal });
+          .run({ stdin: frame, signal, correlationId: request.runId });
       } catch (error) {
-        return processRunFailure(error, signal, request.signal);
+        return await this.readAfterLoss(request, workspaceRoot, read, error);
       }
-      return await this.finishTextRead(request, material, { response, signal, snapshot });
+      return await this.finishTextRead(request, material, { response, ...read });
     } finally {
       frame.fill(0);
     }
+  }
+
+  private async readAfterLoss(
+    request: SecureWorkspaceTextReadRequest,
+    workspaceRoot: string,
+    read: { signal: AbortSignal; snapshot: boolean },
+    error: unknown,
+  ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
+    const { signal } = read;
+    const unavailable = readerLoss(this.deps, error);
+    if (unavailable === undefined || signal.aborted)
+      return processRunFailure(error, signal, request.signal);
+    const checked = await resolveTextReader(this.deps, signal);
+    if (callerCancelled(signal)) return processRunFailure(error, signal, request.signal);
+    if (checked === undefined) return { ok: false, reason: "artifact-unverified" };
+    if (unavailable === "missing" && checked !== "missing")
+      return processRunFailure(error, signal, request.signal);
+    return this.readContained(request, workspaceRoot, {
+      ...read,
+      unavailable: checked === "missing" ? "missing" : unavailable,
+    });
+  }
+
+  private async readContained(
+    request: SecureWorkspaceTextReadRequest,
+    expectedRoot: string,
+    read: Pick<ContainedReadOptions, "signal" | "snapshot" | "unavailable">,
+  ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
+    const result = await containedRead(this.deps, request, {
+      ...read,
+      expectedRoot,
+      byteCap: secureWorkspaceReadArtifactByteCap(this.deps.artifact),
+    });
+    return result.ok && !read.snapshot ? { ok: true, text: result.text } : result;
   }
 
   private async finishTextRead(
@@ -723,6 +1238,58 @@ function decodeSnapshotHelperResponse(
   }
 }
 
+// Only the Workbench text path admits a missing Windows reader. Never infer absence
+// from a failed signature, digest, path or identity check.
+async function resolveTextReader(
+  deps: SecureWorkspaceTextReadDeps,
+  signal: AbortSignal | undefined,
+): Promise<SecureWorkspaceTextReadArtifact | "missing" | undefined> {
+  const platform = deps.platform ?? { os: process.platform, arch: process.arch };
+  if (
+    deps.allowContainedReadOnLaunchRefusal === true &&
+    secureWorkspaceReadTargetFor(platform) === "win32-x64" &&
+    isValidSecureWorkspaceTextReadArtifact(deps.artifact, "win32-x64") &&
+    (await deps.processFactory.missing?.(deps.artifact, signal))
+  )
+    return "missing";
+  return resolveSecureWorkspaceReadArtifact(deps.artifact, platform, deps.artifactVerifier);
+}
+
+async function readerStartRefusal(
+  deps: SecureWorkspaceTextReadDeps,
+  verified: SecureWorkspaceTextReadArtifact,
+  signal: AbortSignal,
+  runId: string | undefined,
+): Promise<WindowsReaderFallback | "probe-failed" | undefined> {
+  const factory = deps.processFactory;
+  if (deps.allowContainedReadOnLaunchRefusal !== true || verified.target !== "win32-x64")
+    return undefined;
+  try {
+    const verdict = await factory.probeWindowsStart?.(verified, signal, runId);
+    if (verdict === "started") return undefined;
+    return verdict === "spawn-refused" ? "launch-refused" : verdict;
+  } catch {
+    // A probe error gives no proof of application control. Keep the read closed.
+    return "probe-failed";
+  }
+}
+
+function readerLoss(
+  deps: SecureWorkspaceTextReadDeps,
+  error: unknown,
+): ContainedReadOptions["unavailable"] | undefined {
+  if (
+    deps.allowContainedReadOnLaunchRefusal !== true ||
+    !(error instanceof SecureWorkspaceReadProcessError)
+  )
+    return undefined;
+  const platform = deps.platform ?? { os: process.platform, arch: process.arch };
+  if (error.reason === "launch-refused") return "launch-refused";
+  return error.reason === "launch-missing" && secureWorkspaceReadTargetFor(platform) === "win32-x64"
+    ? "missing"
+    : undefined;
+}
+
 async function resolveVerifiedReadMaterial(
   deps: SecureWorkspaceTextReadDeps,
   runId: string | undefined,
@@ -808,6 +1375,18 @@ function validNativeContent(
       ? decoded.info.size
       : Math.min(request.range.length, Math.max(0, decoded.info.size - request.range.offset));
   return decoded.bytes.byteLength === size;
+}
+
+const CONTAINED_NATIVE_LOG_OPERATION = { read: "BYTES", stat: "STAT", list: "LIST" } as const;
+
+function containedFileRange(
+  operation: SecureWorkspaceNativeOperation,
+  bytes: Buffer,
+  range: SecureWorkspaceNativeBytesRequest["range"],
+): Buffer {
+  if (operation === "stat") return bytes.subarray(0, 0);
+  if (operation === "list" || range === undefined) return bytes;
+  return bytes.subarray(range.offset, range.offset + range.length);
 }
 
 function nativeListResult(

@@ -13,6 +13,25 @@ const WORKSPACE_CLIPBOARD_VERSION = 1;
 const MAX_CLIPBOARD_WINDOWS = 32;
 export const WORKSPACE_CLIPBOARD_PASTE_OFFSET_PX = 32;
 
+// A clipboard copied by an older Keiko may mix retired windows and windows the current release
+// still supports. Ignore only the retired descriptors. Invalid or unrecognised data keeps the
+// existing rejection behaviour.
+const RETIRED_CLIPBOARD_WINDOW_TYPES: ReadonlySet<unknown> = new Set([
+  "terminal",
+  "runtime",
+  "review",
+  "project",
+  "plugins",
+  "browser",
+  "commands",
+  "containerStatus",
+  "governedMerge",
+  "automations",
+  "mobile",
+  "notifications",
+  "resources",
+]);
+
 interface WorkspaceClipboardWindowDescriptor {
   readonly type: WindowType;
   readonly x: number;
@@ -117,6 +136,7 @@ function parseWorkspaceClipboardPayload(
   }
   const descriptors: WorkspaceClipboardWindowDescriptor[] = [];
   for (const rawWindow of parsed["windows"]) {
+    if (isRecord(rawWindow) && RETIRED_CLIPBOARD_WINDOW_TYPES.has(rawWindow["type"])) continue;
     const descriptor = descriptorFromRecord(rawWindow);
     if (descriptor === null) return [];
     descriptors.push(descriptor);

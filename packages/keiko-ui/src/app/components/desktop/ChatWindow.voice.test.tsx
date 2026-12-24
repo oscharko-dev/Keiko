@@ -800,7 +800,7 @@ describe("ChatWindow voice dialog-mode switch (Issue #1559)", () => {
 
     const dialogSwitch = await screen.findByRole("switch", { name: "Voice dialogue mode" });
     // The typed composer owns the chip before dialogue starts.
-    expect(screen.getByRole("button", { name: "Remove attachment spec.txt" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove spec.txt" })).toBeInTheDocument();
 
     await userEvent.click(dialogSwitch);
 
@@ -811,13 +811,30 @@ describe("ChatWindow voice dialog-mode switch (Issue #1559)", () => {
     );
     // Exactly one reachable chip: the inert normal-layer copy is out of the accessibility tree.
     const removeButtons = within(box).getAllByRole("button", {
-      name: "Remove attachment spec.txt",
+      name: "Remove spec.txt",
     });
     expect(removeButtons).toHaveLength(1);
     expect(within(box).getByText("Sent with your next spoken turn")).toBeInTheDocument();
 
     await userEvent.click(removeButtons[0] as HTMLElement);
     expect(removePendingAttachment).toHaveBeenCalledWith("att-spoken-1");
+  });
+
+  it("says in dialogue that a file still being read goes once Keiko has read it", async () => {
+    vi.mocked(api.fetchVoiceCapability).mockResolvedValue({ voice: FULL_REALTIME_WITH_PERSONAS });
+    stubRealtimeBrowser(async () => ({}) as MediaStream);
+    renderWindow(makeSession({ addPendingAttachment: vi.fn(() => new Promise<never>(() => {})) }));
+    const dialogSwitch = await screen.findByRole("switch", { name: "Voice dialogue mode" });
+    const input = getComposerBox().querySelector<HTMLInputElement>('input[type="file"]');
+    fireEvent.change(input!, { target: { files: [new File(["x"], "late.txt")] } });
+    await userEvent.click(dialogSwitch);
+    const box = within(getComposerBox());
+    expect(
+      box.getByText("Each file goes with your next spoken turn once Keiko has read it."),
+    ).toBeVisible();
+    expect(box.queryByText("Sent with your next spoken turn")).toBeNull();
+    await userEvent.click(box.getByRole("button", { name: "Remove late.txt" }));
+    expect(box.queryByText("late.txt")).toBeNull();
   });
 
   it("warns about too many staged files in dialogue and restores the promise at 16", async () => {
@@ -847,9 +864,15 @@ describe("ChatWindow voice dialog-mode switch (Issue #1559)", () => {
     const warning = "Keep up to 16 files or your next spoken question will go without them.";
     expect(box.getByText(warning)).toBeVisible();
     expect(box.queryByText("Sent with your next spoken turn")).toBeNull();
-    await userEvent.click(box.getByRole("button", { name: "Remove attachment file-16.txt" }));
+    await userEvent.click(box.getByRole("button", { name: "Remove file-16.txt" }));
     expect(removePendingAttachment).toHaveBeenCalledWith("doc-16");
     rerender(view(16));
+    expect(box.queryByText(warning)).toBeNull();
+    // One more that is still being read would leave the turn without any of them.
+    const input = getComposerBox().querySelector<HTMLInputElement>('input[type="file"]');
+    fireEvent.change(input!, { target: { files: [new File(["x"], "late.txt")] } });
+    expect(box.getByText(warning)).toBeVisible();
+    await userEvent.click(box.getByRole("button", { name: "Remove late.txt" }));
     expect(box.queryByText(warning)).toBeNull();
     expect(box.getByText("Sent with your next spoken turn")).toBeVisible();
   });

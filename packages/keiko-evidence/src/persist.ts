@@ -52,7 +52,9 @@ export function persistEvidenceManifest(
   retention: RetentionPolicy = DEFAULT_RETENTION,
   onRetentionDeleted?: (deletedCount: number) => void,
 ): PersistedEvidenceManifest {
-  const safeManifest = deepRedactStrings(manifest, redact) as EvidenceManifest;
+  const safeManifest = deepRedactStrings(manifest, redact, {
+    keepFixedValues: true,
+  }) as EvidenceManifest;
   const location = store.put(safeManifest.run.runId, JSON.stringify(safeManifest, null, 2));
   const retentionDeletedCount = applyRetention(store, retention);
   if (retentionDeletedCount > 0) onRetentionDeleted?.(retentionDeletedCount);

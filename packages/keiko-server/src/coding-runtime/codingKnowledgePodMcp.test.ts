@@ -15,7 +15,9 @@ import {
   codingKnowledgeServerDefinition,
   createCodingKnowledgePods,
   type CodingKnowledgeRunAuthority,
+  withKnowledgeSearchTurns,
 } from "./codingKnowledgePodMcp.js";
+import type { CodingRuntimeTaskDispatcher } from "./productionCodingRuntimeHost.js";
 import { withPodServer } from "./productionOpenCodeBackend.js";
 import { CODING_MEMORY_SERVER_NAME } from "./codingMemoryRecallMcp.js";
 
@@ -121,6 +123,42 @@ describe("Knowledge Pods in a native Coding run", () => {
     await relay.connect?.("wiki", RUN);
     await relay.connect?.(CODING_KNOWLEDGE_SERVER_NAME, RUN);
     expect(base.connect).toHaveBeenCalledExactlyOnceWith("wiki", RUN);
+  });
+
+  it("keeps configured catalog checks alongside a run-bound Knowledge catalog", async () => {
+    const f = await unboundPods();
+    const pods = createCodingKnowledgePods(undefined);
+    pods.attach(f.deps);
+    const [capsuleId] = f.capsuleIds;
+    if (capsuleId === undefined) throw new Error("Expected a capsule.");
+    const binding = pods.resolve(RUN, [{ kind: "capsule", capsuleId }]);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const base = {
+      generation: (): AbortSignal => new AbortController().signal,
+      serve: vi.fn(() => Promise.resolve(new Response("ok"))),
+    };
+    const controller = new AbortController();
+    const relay = pods.connections(base, binding, authority({ signal: controller.signal }));
+    const context = {
+      correlationId: RUN,
+      invocationId: "configured",
+      signal: controller.signal,
+      beforeEffect: (): boolean => true,
+    };
+    const check = vi.fn();
+    const request = new Request("https://wiki.example.test/mcp");
+    try {
+      await relay.serve("wiki", request, context, check);
+      expect(base.serve).toHaveBeenCalledExactlyOnceWith("wiki", request, context, check);
+      await expect(relay.readCatalog("other-run")).rejects.toThrow();
+      const offered = await relay.readCatalog(RUN);
+      expect(offered.tools.map(({ name }) => name)).toEqual(["knowledge.documents"]);
+      controller.abort();
+      expect(offered.signal.aborted).toBe(true);
+      await expect(relay.readCatalog(RUN)).rejects.toThrow();
+    } finally {
+      await pods.close();
+    }
   });
 
   it("offers the read-only documents tool and reads exactly the selected Pod", async () => {
@@ -258,6 +296,98 @@ describe("Knowledge Pods in a native Coding run", () => {
     await pods.close();
     expect(live.generation(server, RUN).aborted).toBe(true);
     expect(pods.resolve(RUN, [{ kind: "capsule", capsuleId: specs }])).toBeUndefined();
+  });
+
+  // #4799's budget is for one Chat answer. A run lives for hours and takes follow-up messages.
+  it("keeps a run able to search its Pods, up to a runaway loop, until the next message", async () => {
+    const f = await unboundPods();
+    const sink = createBufferedServerLogSink();
+    const pods = createCodingKnowledgePods(sink);
+    pods.attach(f.deps);
+    const [specs] = f.capsuleIds;
+    if (specs === undefined) throw new Error("Expected a capsule.");
+    const binding = pods.resolve(RUN, [{ kind: "capsule", capsuleId: specs }]);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const relay = pods.connections(undefined, binding, authority());
+    const search = async (query: string): Promise<Record<string, unknown>> => {
+      const result = await invoke(relay, "tools/call", {
+        name: "knowledge.documents",
+        arguments: { view: "retrieve", query },
+      });
+      return result.structuredContent ?? {};
+    };
+    try {
+      const first = await search("Schadenmeldungen");
+      expect(first).toMatchObject({ remainingSearches: 24 });
+      // Far more than a Chat answer's two searches without a new passage.
+      for (let index = 0; index < 23; index += 1) {
+        expect((await search("qqqq")).outcome).toBe("succeeded");
+      }
+      // Twenty-fifth search of the message: the new passages of the first one did not spend it.
+      expect(await search("qqqq")).toMatchObject({ outcome: "succeeded", remainingSearches: 0 });
+      expect((await search("wwww")).reason).toBe("retrieval-budget-spent");
+
+      pods.newSearchTurn(RUN);
+      expect(await search("wwww")).toMatchObject({ outcome: "succeeded" });
+      const turns = sink.events.filter(({ extra }) => extra?.action === "search-turn");
+      expect(turns).toMatchObject([{ correlationId: RUN, extra: { outcome: "completed" } }]);
+    } finally {
+      await pods.closeRun(RUN);
+    }
+  });
+
+  it("returns as many passages as the run's model window holds (#4885)", async () => {
+    const f = await podFixture([{ capsuleId: "cap-long", text: specification(40).text }], {
+      bindPods: false,
+      redactor: (value) => value,
+    });
+    fixtures.push(f);
+    const pods = createCodingKnowledgePods(createBufferedServerLogSink());
+    pods.attach(f.deps);
+    const [long] = f.capsuleIds;
+    if (long === undefined) throw new Error("Expected a capsule.");
+    const passages = async (runId: string, modelWindowTokens: number): Promise<number> => {
+      const binding = pods.resolve(runId, [{ kind: "capsule", capsuleId: long }]);
+      if (binding === undefined) throw new Error("Expected a binding.");
+      const relay = pods.connections(undefined, binding, authority({ runId }), modelWindowTokens);
+      const result = await invoke(
+        relay,
+        "tools/call",
+        { name: "knowledge.documents", arguments: { view: "retrieve", query: "Minuten" } },
+        runId,
+      );
+      await pods.closeRun(runId);
+      return (result.structuredContent?.items as readonly unknown[]).length;
+    };
+
+    const small = await passages("run-small", 4_000);
+    const large = await passages("run-large", 128_000);
+
+    expect(small).toBe(8);
+    expect(large).toBeGreaterThan(small);
+  });
+
+  it("opens a new search turn for every message the run is handed", async () => {
+    const newSearchTurn = vi.fn();
+    const dispatcher = {
+      dispatch: vi.fn(() => Promise.resolve({ ok: true })),
+      replace: vi.fn(() => Promise.resolve({ ok: true })),
+      deliver: vi.fn(() => Promise.resolve({ ok: true })),
+      abort: vi.fn(() => Promise.resolve(true)),
+    } as unknown as CodingRuntimeTaskDispatcher;
+    const wrapped = withKnowledgeSearchTurns(dispatcher, {
+      ...createCodingKnowledgePods(undefined),
+      newSearchTurn,
+    });
+    const request = { runId: RUN } as Parameters<CodingRuntimeTaskDispatcher["dispatch"]>[0];
+    await wrapped.dispatch(request);
+    await wrapped.replace?.(request);
+    await wrapped.deliver?.(request);
+    await wrapped.abort(request);
+
+    expect(newSearchTurn.mock.calls).toEqual([[RUN], [RUN], [RUN]]);
+    expect(dispatcher.dispatch).toHaveBeenCalledExactlyOnceWith(request);
+    expect(dispatcher.deliver).toHaveBeenCalledExactlyOnceWith(request);
   });
 
   it("passes every other managed server to the relay it wraps", async () => {

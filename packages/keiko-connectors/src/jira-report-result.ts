@@ -14,7 +14,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { Buffer } from "node:buffer";
 import { jiraReportCommentText } from "./jira-report-export.js";
-import { jiraReportFigures } from "./jira-report-figures.js";
+import { jiraReportDataText } from "./jira-report-data-text.js";
+import { jiraReportFigures, jiraReportPersonName, jiraReportUnit } from "./jira-report-figures.js";
 import type {
   JiraReport,
   JiraReportProgress,
@@ -39,6 +40,7 @@ function progress(value: JiraReportProgress): CatalogJsonObject {
     noCategory: value.noCategory,
     donePercent: value.donePercent,
     estimate: value.estimate === null ? null : { ...value.estimate },
+    time: value.time === null ? null : { ...value.time },
   };
 }
 /**
@@ -248,6 +250,7 @@ export function jiraReportSummary(report: JiraReport): CatalogJsonObject {
     digest: report.digest,
     generatedAt: report.generatedAt,
     figures: jiraReportFigures(report),
+    ...effortSummary(report),
     scope: scopeView(report.scope),
     completeness: completenessView(report),
     hierarchy: { ...report.hierarchy },
@@ -255,10 +258,12 @@ export function jiraReportSummary(report: JiraReport): CatalogJsonObject {
       project: progress(report.progress.project),
       byType: report.progress.byType.slice(0, SUMMARY_TYPE_MAX).map((type) => ({ ...type })),
       byStatus: listedOnce(statusItems(report), "statuses", JIRA_REPORT_SUMMARY_STATUS_MAX),
+      byAssignee: listedOnce(assigneeItems(report), "assignees"),
       unassigned: report.progress.unassigned,
       overdue: report.progress.overdue,
     },
     epics: listedOnce(epicItems(report), "epics"),
+    ...sprintSummary(report),
     compliance: {
       requiredFieldRules: compliance.requiredFieldRules,
       checker: compliance.checker,
@@ -271,6 +276,7 @@ export function jiraReportSummary(report: JiraReport): CatalogJsonObject {
       issuesWithDeviations: compliance.issuesWithDeviations,
       deviationCount: compliance.deviationCount,
       byRule: compliance.byRule.map((item) => ({ ...item })),
+      byDetail: capped(compliance.byDetail.map((item) => ({ ...item }))),
       deviations: listed(deviationItems(report), "deviations"),
     },
     coverage: {
@@ -282,24 +288,80 @@ export function jiraReportSummary(report: JiraReport): CatalogJsonObject {
   };
 }
 
-function sectionItems(report: JiraReport, section: JiraReportSection): readonly CatalogJsonValue[] {
-  switch (section) {
-    case "statuses":
-      return statusItems(report);
-    case "epics":
-      return epicItems(report);
-    case "deviations":
-      return deviationItems(report);
-    case "orphans":
-      return orphanItems(report);
-    case "uncovered":
-      return [...report.coverage.uncoveredEpics];
-    case "requirements":
-      return requirementItems(report);
-    default:
-      return [];
-  }
+/**
+ * The open work as the report card shows it, converted here so that neither the card nor the model
+ * ever computes it: in person days where Jira states its hours per day, else in hours, or in the
+ * estimate field's own unit.
+ */
+function remainingEffort(
+  time: JiraReportProgress["time"],
+  convert: (seconds: number) => number,
+): CatalogJsonObject {
+  return time?.remaining === undefined ? {} : { remaining: convert(time.remaining) };
 }
+function effortSummary(report: JiraReport): CatalogJsonObject {
+  const { estimate, time } = report.progress.project;
+  if (estimate === null) return {};
+  const { estimateUnit, workingHoursPerDay: hoursPerDay } = report.scope;
+  const convert = jiraReportUnit(report).of;
+  const timed = estimateUnit === "seconds";
+  const perSprint = report.sprints?.averageCompletedEstimate;
+  const unit = hoursPerDay === undefined ? "hours" : "person-days";
+  return {
+    effort: {
+      unit: timed ? unit : "field",
+      ...(timed && hoursPerDay !== undefined ? { hoursPerDay } : {}),
+      open: convert(estimate.remaining),
+      ...(timed ? remainingEffort(time, convert) : {}),
+      // The project estimate counts done issues too; this figure is about the open ones only.
+      unestimated: report.progress.byAssignee.reduce((sum, item) => sum + item.unestimated, 0),
+      ...(perSprint === undefined ? {} : { perSprint: convert(perSprint) }),
+    },
+  };
+}
+
+function sprintItems(report: JiraReport): readonly CatalogJsonObject[] {
+  const estimated = report.progress.project.estimate !== null;
+  return (report.sprints?.sprints ?? []).map((item) => {
+    const { committedEstimate, completedEstimate, unestimated, name, ...counts } = item;
+    return {
+      ...counts,
+      name: jiraReportDataText(name),
+      ...(estimated ? { committedEstimate, completedEstimate, unestimated } : {}),
+    };
+  });
+}
+function sprintSummary(report: JiraReport): CatalogJsonObject {
+  return report.sprints === undefined ? {} : { sprints: listed(sprintItems(report), "sprints") };
+}
+function assigneeItems(report: JiraReport): readonly CatalogJsonObject[] {
+  const estimated = report.progress.project.estimate !== null;
+  return report.progress.byAssignee.map((item) => {
+    const { estimate, unestimated, name, ...counts } = item;
+    return {
+      ...counts,
+      name: jiraReportPersonName(name),
+      ...(estimated ? { estimate, unestimated } : {}),
+    };
+  });
+}
+
+type SectionItems = (report: JiraReport) => readonly CatalogJsonValue[];
+/** The pageable lists by name; `summary` and `comment` are not lists. */
+const SECTION_ITEMS: Readonly<Partial<Record<JiraReportSection, SectionItems>>> = {
+  statuses: statusItems,
+  epics: epicItems,
+  assignees: assigneeItems,
+  sprints: sprintItems,
+  deviations: deviationItems,
+  orphans: orphanItems,
+  uncovered: (report) => [...report.coverage.uncoveredEpics],
+  requirements: requirementItems,
+};
+function sectionItems(report: JiraReport, section: JiraReportSection): readonly CatalogJsonValue[] {
+  return SECTION_ITEMS[section]?.(report) ?? [];
+}
+
 /** Serialized bytes the items of one section page may take; the rest is the result's envelope. */
 export const JIRA_REPORT_SECTION_PAGE_BYTES_MAX = JIRA_REPORT_RESULT_BYTES_MAX / 2;
 

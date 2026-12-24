@@ -36,6 +36,8 @@ import {
   type KatexRenderer,
   type MathTypesetting,
 } from "./codingWorkbenchMath";
+import { CopyFrame } from "../../copy/CopyButton";
+import { patchText } from "../../copy/patch-text";
 import styles from "./CodingWorkbenchRichContent.module.css";
 
 // Rich rendering of model answers in the Workbench timeline (parity row S19). It is injected into
@@ -230,6 +232,20 @@ function diffFiles(text: string, unnamedPath: string): ShownDiff | null {
   return files.length === 0 ? null : { files, unnamed };
 }
 
+// A model also writes hunks without line numbers (`@@ ... @@`), which `git apply` refuses.
+const HUNK_WITHOUT_RANGE = /^@@(?! -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)/mu;
+
+// A diff without the name of its file or the place of its hunks is no patch that can be applied: it
+// is copied as it stands.
+function diffCopy(
+  { unnamed }: ShownDiff,
+  text: string,
+): { readonly what: "code" | "diff"; readonly text: string } {
+  return unnamed.size > 0 || HUNK_WITHOUT_RANGE.test(text)
+    ? { what: "code", text }
+    : { what: "diff", text: patchText(text) };
+}
+
 function DiffSections({
   surface,
   diff,
@@ -278,19 +294,26 @@ export function DiffBlockView({
   // Parsed and laid out once per distinct block: the element tree is memoized with its source.
   const body = useMemo(() => {
     const diff = diffFiles(text, unnamedPath);
-    return diff === null ? null : (
-      <DiffSections surface={surface} diff={diff} labels={labels} idPrefix={idPrefix} />
-    );
+    return diff === null
+      ? null
+      : {
+          copy: diffCopy(diff, text),
+          sections: (
+            <DiffSections surface={surface} diff={diff} labels={labels} idPrefix={idPrefix} />
+          ),
+        };
   }, [surface, text, unnamedPath, labels, idPrefix]);
   if (body === null) return standard;
   return (
-    <section
-      className={`${styles.cmpDiff} review`}
-      aria-label={regionLabel ?? t("codingWorkbench.richContent.diff.region")}
-      tabIndex={0}
-    >
-      {body}
-    </section>
+    <CopyFrame {...body.copy}>
+      <section
+        className={`${styles.cmpDiff} review`}
+        aria-label={regionLabel ?? t("codingWorkbench.richContent.diff.region")}
+        tabIndex={0}
+      >
+        {body.sections}
+      </section>
+    </CopyFrame>
   );
 }
 

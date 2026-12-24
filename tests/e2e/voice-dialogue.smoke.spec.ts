@@ -1303,7 +1303,7 @@ test("voice dialogue @smoke — an oversized attachment list stays staged and th
       buffer: Buffer.from("notes"),
     })),
   );
-  const files = page.getByRole("button", { name: /Remove attachment note-/u });
+  const files = page.getByRole("button", { name: /Remove note-/u });
   await expect(files).toHaveCount(17);
   await page.getByRole("switch", { name: "Voice dialogue mode" }).click();
   await expectActiveComposerSettled(page);
@@ -1325,7 +1325,7 @@ test("voice dialogue @smoke — an oversized attachment list stays staged and th
     .poll(() => persistedVoiceTurnCounts(request, scope))
     .toEqual({ assistant: 1, user: 1 });
   await expect(files).toHaveCount(17);
-  const last = page.getByRole("button", { name: "Remove attachment note-16.txt" });
+  const last = page.getByRole("button", { name: "Remove note-16.txt" });
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport({ ratio: 1 });
   await last.click();
@@ -1699,7 +1699,7 @@ async function activeComposerControlsFlow(page: Page): Promise<void> {
   await expect(page.getByRole("combobox", { name: /^Voice profile/u })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Chat message" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Attach file" })).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: "Models" })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: /^(Models$|Chat model: )/u })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Dictate a message" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Mute assistant voice" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Send message" })).toHaveCount(0);

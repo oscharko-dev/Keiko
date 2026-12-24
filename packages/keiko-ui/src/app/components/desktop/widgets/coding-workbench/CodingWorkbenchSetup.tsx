@@ -64,7 +64,12 @@ import {
 } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import { PanelTitle } from "./CodingWorkbenchPanelTitle";
-import { cx, runtimeUnavailableMessageKey } from "./codingWorkbenchLabels";
+import {
+  issueIntakeNoticeTones,
+  workbenchNoticeMarks,
+  type WorkbenchNoticeTone,
+} from "./codingWorkbenchNotice";
+import { cx, runtimeUnavailableMessageKey, runtimeUnavailableTone } from "./codingWorkbenchLabels";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { PRIMARY_WORKBENCH_SLOT, useWorkbenchDomId, useWorkbenchSlot } from "@/lib/workbench-slot";
 // The opaque single-operator actor identity, mirroring useActiveWorkspaceState. The server treats
@@ -317,6 +322,8 @@ async function executeFolderBind(input: BindInput): Promise<SetupStatus> {
         root: input.root,
         requestedBy: STUDIO_OPERATOR,
         workbenchSlot: input.workbenchSlot,
+        // The person pressed the button that works in this folder.
+        placeChosen: true,
       },
       {
         isCurrent: input.isCurrent,
@@ -557,6 +564,27 @@ const PLAIN_ALERT_KEYS: Readonly<Partial<Record<SetupErrorReason, CodingWorkbenc
   "repair-failed": "codingWorkbench.setup.repairFailed",
 };
 
+const SETUP_NOTICE_TONES: Readonly<Record<SetupErrorReason, WorkbenchNoticeTone>> = {
+  ...issueIntakeNoticeTones,
+  bind: "error",
+  refresh: "error",
+  verify: "error",
+  "branch-conflict": "warning",
+  "invalid-base-branch": "warning",
+  "invalid-request": "warning",
+  "missing-repository": "hint",
+  "repository-not-connected": "hint",
+  "repository-catalog-unavailable": "error",
+  "unsafe-path": "info",
+  "lock-contention": "warning",
+  "provisioning-failed": "error",
+  "folder-failed": "error",
+  unavailable: "hint",
+  "repair-required": "warning",
+  "operator-required": "warning",
+  "repair-failed": "error",
+};
+
 // The primary persisted finding of a refused workspace, in the same words the Task Workspace
 // manager uses for the same marker.
 function findingLabel(
@@ -644,30 +672,65 @@ function SetupNotices({
 }): ReactNode {
   const wid = useWorkbenchDomId();
   const tGlobal = useTranslate();
+  const Mark = workbenchNoticeMarks.hint;
   return (
     <>
       {runtimePosture === "unavailable" ? (
-        <p className={styles.boundaryNote} data-testid="coding-workbench-setup-runtime-note">
+        <SetupStatusNotice
+          tone={runtimeUnavailableTone(runtimeUnavailableReason)}
+          testId="coding-workbench-setup-runtime-note"
+        >
           {t(
             runtimeUnavailableMessageKey(runtimeUnavailableReason) ??
               "codingWorkbench.setup.runtimeUnavailable",
           )}
-        </p>
+        </SetupStatusNotice>
       ) : null}
       {runtimePosture === "evaluation" ? (
         <p
-          className={styles.boundaryNote}
+          className={styles.alert}
+          data-tone="hint"
           data-testid="coding-workbench-setup-runtime-evaluation-note"
         >
+          <Mark size={16} aria-hidden="true" />
           {t("codingWorkbench.setup.runtimeEvaluation")}
         </p>
       ) : null}
       {status.kind === "error" ? (
-        <p className={styles.alert} role="alert" id={wid("coding-workbench-setup-alert")}>
-          <span aria-hidden="true">!</span> {alertMessage(status, t, tGlobal)}
-        </p>
+        <SetupStatusNotice
+          id={wid("coding-workbench-setup-alert")}
+          tone={SETUP_NOTICE_TONES[status.reason]}
+        >
+          {alertMessage(status, t, tGlobal)}
+        </SetupStatusNotice>
       ) : null}
     </>
+  );
+}
+
+function SetupStatusNotice({
+  id,
+  tone,
+  children,
+  testId,
+}: {
+  readonly id?: string;
+  readonly tone: WorkbenchNoticeTone;
+  readonly children: ReactNode;
+  readonly testId?: string;
+}): ReactNode {
+  const Mark = workbenchNoticeMarks[tone];
+  return (
+    <output
+      className={styles.alert}
+      data-testid={testId}
+      data-tone={tone}
+      role={tone === "error" ? "alert" : undefined}
+      id={id}
+    >
+      <Mark size={16} aria-hidden="true" />
+      {children}
+    </output>
   );
 }
 

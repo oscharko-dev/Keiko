@@ -25,7 +25,6 @@ import {
   startCodingWorkbenchRuntime,
   stopCodingWorkbenchRuntime,
   takeOverCodingWorkbenchRuntime,
-  acknowledgeCodingWorkbenchRuntimeRecovery,
   submitCodingWorkbenchRuntimeInboxAction,
 } from "./coding-workbench-runtime-api";
 import {
@@ -67,7 +66,6 @@ vi.mock("./coding-workbench-runtime-api", async (importOriginal) => {
     retryCodingWorkbenchRuntime: vi.fn(),
     stopCodingWorkbenchRuntime: vi.fn(),
     takeOverCodingWorkbenchRuntime: vi.fn(),
-    acknowledgeCodingWorkbenchRuntimeRecovery: vi.fn(),
     submitCodingWorkbenchRuntimeInboxAction: vi.fn(),
   };
 });
@@ -214,7 +212,7 @@ describe("useCodingWorkbenchRuntimeResources profile refresh", () => {
 });
 
 describe("useCodingWorkbenchRuntimeResources source refresh", () => {
-  it("does not rediscover the catalog on repeated pending verification timer reads", async () => {
+  it("refreshes the model catalog once after the last pending verification timer read", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const catalogRefresh = vi.fn();
     window.addEventListener("keiko:gateway-model-catalog-refresh-requested", catalogRefresh);
@@ -226,10 +224,14 @@ describe("useCodingWorkbenchRuntimeResources source refresh", () => {
       const { resources, dispatch, unmount } = renderResources(runtimeState());
       await act(() => resources.refreshSource());
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(CODING_WORKBENCH_VERIFYING_REFRESH_MS * 2);
+        await vi.advanceTimersByTimeAsync(CODING_WORKBENCH_VERIFYING_REFRESH_MS);
       });
-      expect(fetchCodingWorkbenchSidecarGatewayProfile).toHaveBeenCalledTimes(3);
       expect(catalogRefresh).toHaveBeenCalledOnce();
+      await act(() => vi.advanceTimersByTimeAsync(CODING_WORKBENCH_VERIFYING_REFRESH_MS));
+      expect(fetchCodingWorkbenchSidecarGatewayProfile).toHaveBeenCalledTimes(3);
+      expect(catalogRefresh).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(CODING_WORKBENCH_VERIFYING_REFRESH_MS));
+      expect(catalogRefresh).toHaveBeenCalledTimes(2);
       expect(dispatch).toHaveBeenLastCalledWith({
         kind: "source-set",
         source: expect.objectContaining({ available: true }),
@@ -240,6 +242,61 @@ describe("useCodingWorkbenchRuntimeResources source refresh", () => {
       vi.useRealTimers();
     }
   });
+
+  it("updates a pending picker once if catalog adoption supersedes its timer", async () => {
+    const catalogRefresh = vi.fn();
+    window.addEventListener("keiko:gateway-model-catalog-refresh-requested", catalogRefresh);
+    const { resources, unmount } = renderResources(runtimeState());
+    try {
+      vi.mocked(fetchCodingWorkbenchSidecarGatewayProfile)
+        .mockResolvedValueOnce({ status: "unavailable", reason: "model-verification-pending" })
+        .mockResolvedValue({ status: "available" } as CodingWorkbenchSidecarGatewayResult);
+      await act(() => resources.refreshSource(false, undefined, true));
+      await act(() => resources.refreshSource(true));
+      await act(() => resources.refreshSource(true));
+      expect(catalogRefresh).toHaveBeenCalledTimes(2);
+      expect(
+        vi.mocked(fetchCodingWorkbenchSidecarGatewayProfile).mock.calls.map((call) => call[2]),
+      ).toEqual([true, false, false]);
+    } finally {
+      unmount();
+      window.removeEventListener("keiko:gateway-model-catalog-refresh-requested", catalogRefresh);
+    }
+  });
+
+  it.each([true, "use"] as const)(
+    "refreshes the catalog once when a passive read overtakes tool check %s",
+    async (requestedCheck) => {
+      const refresh = vi.fn();
+      const { resources, unmount } = renderResources(runtimeState({ selectedModelId: "model-a" }));
+      window.addEventListener("keiko:gateway-model-catalog-refresh-requested", refresh);
+      try {
+        let releaseFirst: (answer: CodingWorkbenchSidecarGatewayResult) => void = () => undefined;
+        const profile = vi.mocked(fetchCodingWorkbenchSidecarGatewayProfile);
+        profile
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                releaseFirst = resolve;
+              }),
+          )
+          .mockResolvedValue({ status: "available" } as CodingWorkbenchSidecarGatewayResult);
+        await act(async () => {
+          const check = resources.refreshSource(false, undefined, requestedCheck);
+          await resources.refreshSource(true);
+          releaseFirst({ status: "unavailable", reason: "model-verification-pending" });
+          await check;
+          await resources.refreshSource(true);
+        });
+        expect(refresh).toHaveBeenCalledOnce();
+        expect(profile.mock.calls.map((call) => call[2])).toEqual([requestedCheck, false, false]);
+        expect(refresh.mock.calls[0]?.[0].detail).toEqual({ check: false, afterProof: true });
+      } finally {
+        unmount();
+        window.removeEventListener("keiko:gateway-model-catalog-refresh-requested", refresh);
+      }
+    },
+  );
 
   it("projects the managed gateway source truth", async () => {
     vi.mocked(fetchCodingWorkbenchSidecarGatewayProfile).mockResolvedValue({
@@ -546,6 +603,21 @@ describe("useCodingWorkbenchRuntimeResources runtime and run refresh", () => {
         status: "unavailable",
       }),
     );
+    // Only the first read says that the Workbench was opened.
+    expect(
+      vi.mocked(getCodingWorkbenchRuntimeReadiness).mock.calls.map(([, , opened]) => opened),
+    ).toEqual([true, false]);
+  });
+
+  it("says that the Workbench was opened until one readiness read has reached the server", async () => {
+    vi.mocked(getCodingWorkbenchRuntimeReadiness).mockRejectedValueOnce(UNAVAILABLE_ERROR);
+    const { resources } = renderResources(runtimeState());
+    await act(() => resources.refreshRuntime());
+    await act(() => resources.refreshRuntime());
+    await act(() => resources.refreshRuntime());
+    expect(
+      vi.mocked(getCodingWorkbenchRuntimeReadiness).mock.calls.map(([, , opened]) => opened),
+    ).toEqual([true, true, false]);
   });
 
   // #3632: calls during an in-flight read coalesce into ONE follow-up read after it (never one read
@@ -586,6 +658,59 @@ describe("useCodingWorkbenchRuntimeResources runtime and run refresh", () => {
       "[keiko] coding workbench run status read failed",
       { kind: "other", errorKind: "unavailable", correlationId: "corr-run-status" },
     );
+  });
+
+  // #4630: the reducer drops an answer bound to an admission that ended meanwhile, so the run is read
+  // once more without it, and the drop leaves its own line under the ended request.
+  it("reads the run once more when the Start its read was bound to ended meanwhile", async () => {
+    const idle = snapshot({ state: "idle", revision: 0 });
+    const base = runtimeState();
+    const pending = {
+      status: "pending",
+      kind: "start",
+      requestId: "start-1",
+      error: null,
+    } as const;
+    const stateRef = { current: { ...base, mutation: pending } as CodingWorkbenchRuntimeState };
+    const dispatch = vi.fn();
+    vi.mocked(getCodingWorkbenchRuntimeStatus)
+      .mockImplementationOnce(() => {
+        stateRef.current = base;
+        return Promise.resolve(idle);
+      })
+      .mockResolvedValueOnce(idle);
+    const view = renderHook(() => useCodingWorkbenchRuntimeResources(stateRef, dispatch));
+
+    await act(() => view.result.current.refreshRun());
+
+    expect(vi.mocked(getCodingWorkbenchRuntimeStatus).mock.calls.map((call) => call[1])).toEqual([
+      "start-1",
+      undefined,
+    ]);
+    expect(dispatch).toHaveBeenLastCalledWith({ kind: "run-set", snapshot: idle });
+    expect(reportClientDiagnostic).toHaveBeenCalledExactlyOnceWith(
+      "[keiko] coding workbench interaction: run-read-superseded",
+      {
+        codingWorkbenchInteraction: { interaction: "run-read-superseded" },
+        correlationId: "start-1",
+      },
+    );
+  });
+
+  it("reads the run once while the Start its read is bound to is still pending", async () => {
+    const pending = {
+      status: "pending",
+      kind: "start",
+      requestId: "start-1",
+      error: null,
+    } as const;
+    vi.mocked(getCodingWorkbenchRuntimeStatus).mockResolvedValue(snapshot());
+    const { resources } = renderResources(runtimeState({ mutation: pending }));
+
+    await act(() => resources.refreshRun());
+
+    expect(getCodingWorkbenchRuntimeStatus).toHaveBeenCalledOnce();
+    expect(reportClientDiagnostic).not.toHaveBeenCalled();
   });
 
   // #4109: a status read that hit its own deadline is recorded by the API layer with its call kind
@@ -723,13 +848,13 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     );
   });
 
-  // Review 2026-11-29: a Retry from an acknowledged recovery reaches the same history begin.
+  // Review 2026-11-29: a Retry from an interrupted run reaches the same history begin.
   it("fails a retry whose run failed before it had a task, keeping it a failed request", async () => {
     vi.mocked(retryCodingWorkbenchRuntime).mockResolvedValue(
       snapshot({ runId: "run-2", state: "failed", failureCode: "runtime-failed" }),
     );
     const { mutations, dispatch } = renderMutations(
-      readyRunState(snapshot({ state: "recovery-required", recoveryAcknowledged: true }), {
+      readyRunState(snapshot({ state: "recovery-required" }), {
         canRetry: true,
       }),
     );
@@ -750,12 +875,35 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     );
   });
 
+  // #4630: a read during the Retry carries only its wait, so the successor has to be read after it.
+  it("reads the run again after a Retry whose answer the window could not install", async () => {
+    const interrupted = snapshot({ state: "recovery-required" });
+    const { mutations, dispatch, refreshRun, stateRef } = renderMutations(
+      readyRunState(interrupted, { canRetry: true }),
+    );
+    vi.mocked(retryCodingWorkbenchRuntime).mockImplementationOnce(() => {
+      const moved = { ...interrupted, revision: interrupted.revision + 1 };
+      stateRef.current = readyRunState(moved, { canRetry: true });
+      return Promise.resolve(snapshot({ runId: "run-2", state: "running" }));
+    });
+    await act(() =>
+      mutations.retry("try again", { runId: "run-1", expectedWorkspaceRoot: EXPECTED_ROOT }),
+    );
+    expect(refreshRun).toHaveBeenCalledTimes(2);
+    const completed = dispatch.mock.calls.findIndex(([action]) => {
+      return action.kind === "mutation-complete";
+    });
+    expect(refreshRun.mock.invocationCallOrder[1]).toBeGreaterThan(
+      dispatch.mock.invocationCallOrder[completed]!,
+    );
+  });
+
   it("completes a retry whose failed run has its task", async () => {
     vi.mocked(retryCodingWorkbenchRuntime).mockResolvedValue(
       snapshot({ runId: "run-2", state: "failed", conversationId: "task-1" }),
     );
     const { mutations, dispatch } = renderMutations(
-      readyRunState(snapshot({ state: "recovery-required", recoveryAcknowledged: true }), {
+      readyRunState(snapshot({ state: "recovery-required" }), {
         canRetry: true,
       }),
     );
@@ -1144,7 +1292,7 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
           });
         });
         vi.stubGlobal("fetch", fetch);
-        const prior = snapshot({ state: "recovery-required", recoveryAcknowledged: true });
+        const prior = snapshot({ state: "recovery-required" });
         const { mutations, unmount, refreshRun, dispatch } = renderMutations(
           readyRunState(kind === "retry" ? prior : null, { canStart: true, canRetry: true }),
         );
@@ -1298,9 +1446,9 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
       });
 
       it.each(["start", "retry"] as const)(
-        "keeps looking for a successor after cancelling %s from an acknowledged recovery",
+        "keeps looking for a successor after cancelling %s from an interrupted run",
         async (kind) => {
-          const predecessor = snapshot({ state: "recovery-required", recoveryAcknowledged: true });
+          const predecessor = snapshot({ state: "recovery-required" });
           const rendered = renderMutations(
             readyRunState(predecessor, { canStart: true, canRetry: true }),
           );
@@ -1447,12 +1595,9 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     );
   });
 
-  it("routes takeover, retry and recovery acknowledgement through the queue", async () => {
+  it("routes takeover and retry through the queue", async () => {
     vi.mocked(takeOverCodingWorkbenchRuntime).mockResolvedValue(snapshot({ state: "taken-over" }));
     vi.mocked(retryCodingWorkbenchRuntime).mockResolvedValue(snapshot({ revision: 5 }));
-    vi.mocked(acknowledgeCodingWorkbenchRuntimeRecovery).mockResolvedValue(
-      snapshot({ state: "recovery-required", recoveryAcknowledged: true }),
-    );
 
     const { mutations: takeoverMutations } = renderMutations(readyRunState(snapshot()));
     await act(() => takeoverMutations.takeover());
@@ -1462,7 +1607,7 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
       expect.any(AbortSignal),
     );
 
-    const { mutations: retryMutations } = renderMutations(
+    const { mutations: retryMutations, dispatch } = renderMutations(
       readyRunState(snapshot(), { canRetry: true }),
     );
     await act(() =>
@@ -1474,15 +1619,6 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
       expect.any(AbortSignal),
     );
 
-    const { mutations: recoveryMutations, dispatch } = renderMutations(
-      readyRunState(snapshot({ state: "recovery-required" })),
-    );
-    await act(() => recoveryMutations.acknowledgeRecovery());
-    expect(acknowledgeCodingWorkbenchRuntimeRecovery).toHaveBeenCalledWith(
-      "run-1",
-      { requestId: "run-1", acknowledged: true },
-      expect.any(AbortSignal),
-    );
     expect(dispatch).toHaveBeenCalledWith({
       kind: "mutation-complete",
       acknowledgedRunId: "run-1",

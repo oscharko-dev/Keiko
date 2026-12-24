@@ -1,6 +1,9 @@
 import { isAbsolute, relative, resolve } from "node:path";
 import type { WorkspaceFs, WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
-import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import {
+  nodeWorkspaceFs,
+  WorkspaceDescriptorReadError,
+} from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
   workspaceFsWithOwnedRootAuthority,
   workspaceInfoWithOwnedRootAuthority,
@@ -24,6 +27,7 @@ import { isSameProvenDirectory } from "./canonical-root.js";
 import { isManagedRootOwned } from "./managed-root.js";
 import { deriveManagedWorktreePath } from "./naming.js";
 import {
+  identityProofFailure,
   inspectManagedGitdirIdentityOutcome,
   managedIdentityDriftFor,
   type ManagedIdentityDrift,
@@ -306,6 +310,12 @@ function managedRootResolutionErrorKind(error: unknown): ActivityLogErrorKind {
   return MANAGED_ROOT_RESOLUTION_ERROR_KINDS[errorKindOf(error)] ?? "internal";
 }
 
+// An unstable pointer read carries a class and no errno: named as the failed proof it is, with that
+// class as its cause. A system error keeps the kind its own code stands for.
+function resolutionCause(cause: unknown): unknown {
+  return cause instanceof WorkspaceDescriptorReadError ? identityProofFailure(cause) : cause;
+}
+
 function canonicalManagedRootAccess(
   lookup: ManagedTaskWorkspaceLookup,
   requestedRoot: string,
@@ -334,7 +344,7 @@ function canonicalManagedRootAccess(
     // An I/O failure inside the proof is a resolution failure, with its cause and frames, not an
     // identity finding dressed up as one.
     recordManagedRootResolutionFailure(
-      verdict.cause,
+      resolutionCause(verdict.cause),
       denial.logging,
       resolutionFailureReasonFor(purpose),
     );

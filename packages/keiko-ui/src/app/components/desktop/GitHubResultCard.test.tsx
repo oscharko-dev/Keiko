@@ -1,3 +1,4 @@
+import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +11,13 @@ import type {
 import { activityLogOperationSchema } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { GITHUB_WRITE_LABELS, gitHubResultView } from "./github-result-view";
 import { ApiError } from "@/lib/api-shared-primitives";
-import { addGitHubPodRepository, listGitHubPods } from "@/lib/github-pods-api";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { requestCodingAppSessionReinspection } from "@/lib/coding-app-session-client";
+import {
+  addGitHubPodRepository,
+  GITHUB_CONNECTORS_CHANGED_EVENT,
+  listGitHubPods,
+} from "@/lib/github-pods-api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { OPTIONAL_WIDGET_DE_MESSAGES } from "@/lib/i18n-messages.optional.de";
@@ -18,6 +25,14 @@ import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import { GitHubReviewConfirmation } from "./GitHubReviewConfirmation";
 import { JiraChatTools } from "./JiraChatTools";
 
+vi.mock("@/lib/client-diagnostics", async (original) => ({
+  ...(await original<typeof import("@/lib/client-diagnostics")>()),
+  reportClientDiagnostic: vi.fn(),
+}));
+vi.mock("@/lib/coding-app-session-client", async (original) => ({
+  ...(await original<typeof import("@/lib/coding-app-session-client")>()),
+  requestCodingAppSessionReinspection: vi.fn(),
+}));
 vi.mock("@/lib/github-pods-api", async (original) => ({
   ...(await original<typeof import("@/lib/github-pods-api")>()),
   addGitHubPodRepository: vi.fn(),
@@ -1664,6 +1679,103 @@ describe("GitHub tool receipts in Chat history", () => {
     );
   });
 
+  it("keeps a scope add pending while reconciling a lost acknowledgement", async () => {
+    const listing = deferred<Awaited<ReturnType<typeof listGitHubPods>>>();
+    vi.mocked(addGitHubPodRepository).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.mocked(listGitHubPods).mockReturnValueOnce(listing.promise);
+    const changed = vi.fn();
+    window.addEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, changed);
+    try {
+      renderTranscript(refusalExchange(OUTSIDE_SCOPE), POD_ID);
+      const action = screen.getByRole("button", { name: /Add synthetic\/outside/u });
+      await userEvent.click(action);
+      expect(listGitHubPods).toHaveBeenCalledExactlyOnceWith(undefined, { repairSession: false });
+      expect(action).toBeDisabled();
+      expect(changed).not.toHaveBeenCalled();
+      await act(async () => {
+        listing.resolve([
+          {
+            ...CURRENT_POD,
+            repositories: [
+              {
+                id: 2,
+                owner: "synthetic",
+                name: "outside",
+                permissions: {
+                  metadata: "verified-read",
+                  pull_requests: "verified-read",
+                  contents: "not-yet-verified",
+                  checks: "not-yet-verified",
+                  statuses: "not-yet-verified",
+                  pullRequestWrite: "not-yet-verified",
+                },
+              },
+            ],
+          },
+        ]);
+      });
+      expect(screen.getByText(/Repository added/u)).toBeVisible();
+      expect(changed).toHaveBeenCalledTimes(1);
+      expect(addGitHubPodRepository).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, changed);
+    }
+  });
+
+  it.each([
+    ["the Pods cannot be read either", (): Promise<never> => Promise.reject(new TypeError("lost"))],
+    ["the Pod does not hold it yet", (): Promise<unknown> => Promise.resolve([CURRENT_POD])],
+  ])("never calls a scope add failed whose answer was lost when %s", async (_when, read) => {
+    vi.mocked(addGitHubPodRepository).mockRejectedValueOnce(
+      Object.assign(new ApiError("INTERNAL_ERROR", "Synthetic private text.", 500), {
+        correlationId: "synthetic-add",
+      }),
+    );
+    vi.mocked(listGitHubPods).mockImplementationOnce(read as typeof listGitHubPods);
+    const inspected = vi.mocked(requestCodingAppSessionReinspection);
+    inspected.mockClear();
+    renderTranscript(refusalExchange(OUTSIDE_SCOPE), POD_ID);
+    const action = screen.getByRole("button", { name: /Add synthetic\/outside/u });
+    await userEvent.click(action);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Keiko could not confirm whether the repository was added. Select Add again to check.",
+    );
+    expect(action).toBeEnabled();
+    expect(inspected).toHaveBeenCalledOnce();
+    expect(vi.mocked(reportClientDiagnostic)).toHaveBeenCalledWith(
+      "GitHub repository scope addition was not acknowledged.",
+      expect.objectContaining({ kind: "other", correlationId: "synthetic-add" }),
+    );
+  });
+
+  it("leaves evidence when the Pods cannot be read after a lost answer", async () => {
+    vi.mocked(addGitHubPodRepository).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.mocked(listGitHubPods).mockRejectedValueOnce(new TypeError("lost"));
+    renderTranscript(refusalExchange(OUTSIDE_SCOPE), POD_ID);
+    await userEvent.click(screen.getByRole("button", { name: /Add synthetic\/outside/u }));
+    await screen.findByRole("alert");
+    expect(vi.mocked(reportClientDiagnostic)).toHaveBeenCalledWith(
+      "GitHub Pods could not be read after a lost answer.",
+      expect.objectContaining({ kind: "other" }),
+    );
+  });
+
+  it.each([
+    ["FORBIDDEN", 403],
+    ["GITHUB_PODS_BUSY", 503],
+  ])("calls a scope add failed that the server refused with %s", async (code, status) => {
+    vi.mocked(addGitHubPodRepository).mockRejectedValueOnce(
+      new ApiError(code, "Synthetic private text.", status),
+    );
+    vi.mocked(listGitHubPods).mockClear();
+    renderTranscript(refusalExchange(OUTSIDE_SCOPE), POD_ID);
+    await userEvent.click(screen.getByRole("button", { name: /Add synthetic\/outside/u }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      OPTIONAL_WIDGET_EN_MESSAGES["githubResults.scopeAddFailed"],
+    );
+    expect(listGitHubPods).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       "github.pull-request-files",
@@ -1743,7 +1855,7 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(window).toHaveTextContent("added line");
     expect(window).toHaveTextContent("removed line");
     expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
-    expect(dialog.getByRole("button", { name: "Copy shown part" })).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Copy the part shown" })).toBeVisible();
     // The keyboard starts in the diff's own scroll pane, so the arrow and page keys scroll it.
     await waitFor(() => {
       expect(dialog.getByRole("region", { name: "Changes" })).toHaveFocus();
@@ -1903,12 +2015,8 @@ describe("GitHub tool receipts in Chat history", () => {
       const dialog = within(screen.getByRole("dialog"));
       // A combined diff GitHub or Keiko cut says so, and keeps saying so after the copy attempt.
       expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
-      await user.click(dialog.getByRole("button", { name: "Copy shown part" }));
-      expect(
-        await dialog.findByText(
-          "The diff could not be copied. Select the text and copy it yourself.",
-        ),
-      ).toBeVisible();
+      await user.click(dialog.getByRole("button", { name: "Copy the part shown" }));
+      expect(await dialog.findByText("Not copied. Select the text and copy it.")).toBeVisible();
       expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
     } finally {
       if (original === undefined) Reflect.deleteProperty(navigator, "clipboard");
@@ -1934,13 +2042,36 @@ describe("GitHub tool receipts in Chat history", () => {
       await user.click(screen.getByRole("button", { name: "Show diff" }));
       const dialog = within(screen.getByRole("dialog"));
       expect(dialog.queryByText(PARTIAL_DIFF)).toBeNull();
-      await user.click(dialog.getByRole("button", { name: "Copy diff" }));
-      expect(await dialog.findByText("Diff copied.")).toBeVisible();
-      expect(writeText).toHaveBeenCalledExactlyOnceWith(patch);
+      await user.click(dialog.getByRole("button", { name: "Copy changes as a patch" }));
+      expect(await dialog.findByRole("button", { name: "Copied" })).toBeVisible();
+      // A patch tool needs the file header GitHub leaves out of one file's patch.
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(
+        `diff --git a/src/fixture.ts b/src/fixture.ts\n--- a/src/fixture.ts\n+++ b/src/fixture.ts\n${patch}\n`,
+      );
     } finally {
       if (original === undefined) Reflect.deleteProperty(navigator, "clipboard");
       else Object.defineProperty(navigator, "clipboard", original);
     }
+  });
+
+  it.each([
+    ["added", "Copy changes as a patch", "@@ -0,0 +1 @@\n+b", "--- /dev/null\n+++ b/a.ts"],
+    ["renamed", "Copy the part shown", "@@ -1 +1 @@\n-a\n+b", "--- a/a.ts\n+++ b/a.ts"],
+    ["copied", "Copy the part shown", "@@ -1 +1 @@\n-a\n+b", "--- a/a.ts\n+++ b/a.ts"],
+  ])("offers one %s file as what it is", async (status, label, patch, header) => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        items: [{ path: "a.ts", status, patch, patchState: "provided" }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: label }));
+    expect(writeText.mock.calls[0]?.[0]).toContain(`${header}\n${patch}\n`);
   });
 
   it("says when only the window shows a part of a complete diff", async () => {
@@ -1961,7 +2092,7 @@ describe("GitHub tool receipts in Chat history", () => {
       dialog.getByText("This window shows only a part of the diff. Copy takes the whole text."),
     ).toBeVisible();
     expect(dialog.queryByText(PARTIAL_DIFF)).toBeNull();
-    expect(dialog.getByRole("button", { name: "Copy diff" })).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Copy changes as a patch" })).toBeVisible();
   });
 
   it("names a changed file mode, with or without changed lines in the same file", async () => {
@@ -2558,6 +2689,11 @@ describe("the failed checks card", () => {
     // A short excerpt is shown whole, without a disclosure.
     expect(card.getByText("##[error]2 problems").tagName).toBe("PRE");
     expect(card.getAllByText("Show the whole excerpt")).toHaveLength(1);
+    // The preview copies the whole excerpt, without opening it first.
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const block = within(preview.parentElement!);
+    await userEvent.click(block.getByRole("button", { name: "Copy output" }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(text);
     expect(card.queryByRole("link", { name: /output line/u })).toBeNull();
     expect(await axe(screen.getByRole("region", { name: "Failed checks" }))).toHaveNoViolations();
   });

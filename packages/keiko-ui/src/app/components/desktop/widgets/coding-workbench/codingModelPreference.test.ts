@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { fetchCodingModelChoice, saveCodingModelChoice } from "@/lib/api";
 import {
+  CODING_MODEL_CHANNEL,
   CODING_MODEL_STORAGE_KEY,
   loadSavedCodingModel,
   offeredSavedCodingModel,
@@ -186,5 +188,88 @@ describe("coding model preference (#4849: kept by the server)", () => {
       await loadSavedCodingModel();
     });
     expect(result.current).toEqual({ loaded: true, modelId: "gemma-4-31b-it" });
+  });
+
+  describe("with another tab open (FU-1218-38.3)", () => {
+    // The other tab, as the browser sees it: a channel of the same name in the same origin.
+    function otherTab(): { readonly channel: BroadcastChannel; readonly received: unknown[] } {
+      const channel = new BroadcastChannel(CODING_MODEL_CHANNEL);
+      const received: unknown[] = [];
+      channel.onmessage = (event: MessageEvent<unknown>): void => {
+        received.push(event.data);
+      };
+      onTestFinished(() => {
+        channel.close();
+      });
+      return { channel, received };
+    }
+
+    it("follows a pick made there without a reload", async () => {
+      server.choice = "gpt-5.4";
+      const { result } = renderHook(() => useSavedCodingModel());
+      await waitFor(() => {
+        expect(result.current.modelId).toBe("gpt-5.4");
+      });
+      server.choice = "gemma-4-31b-it";
+      otherTab().channel.postMessage("changed");
+      await waitFor(() => {
+        expect(result.current.modelId).toBe("gemma-4-31b-it");
+      });
+    });
+
+    it("tells it about a saved pick without naming the model, and nothing about a failed one", async () => {
+      const tab = otherTab();
+      await loadSavedCodingModel();
+      server.writeFails = true;
+      rememberCodingModel("gpt-5.4");
+      await waitFor(() => {
+        expect(reportClientDiagnostic).toHaveBeenCalledOnce();
+      });
+      server.writeFails = false;
+      rememberCodingModel("gemma-4-31b-it");
+      await waitFor(() => {
+        expect(tab.received).toEqual(["changed"]);
+      });
+    });
+
+    it("reads again only after its own pick reached the server, so that pick is not undone", async () => {
+      server.choice = "gpt-5.4";
+      await loadSavedCodingModel();
+      let finishWrite: () => void = () => undefined;
+      const written = new Promise<void>((resolve) => {
+        finishWrite = resolve;
+      });
+      vi.mocked(saveCodingModelChoice).mockImplementationOnce(async (modelId) => {
+        await written;
+        server.choice = modelId;
+      });
+      const reads = vi.mocked(fetchCodingModelChoice).mock.calls.length;
+      rememberCodingModel("gemma-4-31b-it");
+      const tab = otherTab();
+      const relay = otherTab();
+      tab.channel.postMessage("changed");
+      await waitFor(() => {
+        expect(relay.received).toEqual(["changed"]);
+      });
+      expect(vi.mocked(fetchCodingModelChoice).mock.calls).toHaveLength(reads);
+      expect(savedCodingModel()).toBe("gemma-4-31b-it");
+      finishWrite();
+      await waitFor(() => {
+        expect(vi.mocked(fetchCodingModelChoice).mock.calls).toHaveLength(reads + 1);
+      });
+      expect(savedCodingModel()).toBe("gemma-4-31b-it");
+    });
+
+    it("keeps its choice when the read after a foreign pick fails or names no model", async () => {
+      server.choice = "gpt-5.4";
+      await loadSavedCodingModel();
+      server.readFails = true;
+      const tab = otherTab();
+      tab.channel.postMessage("changed");
+      await waitFor(() => {
+        expect(reportClientDiagnostic).toHaveBeenCalledOnce();
+      });
+      expect(savedCodingModel()).toBe("gpt-5.4");
+    });
   });
 });

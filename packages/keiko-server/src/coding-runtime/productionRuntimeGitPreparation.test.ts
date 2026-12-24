@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,7 +48,7 @@ function trustedContext(): CodingRuntimeTrustedContext {
     taskId: "task-1",
     projectId: "repository-1",
     projectDigest: "a".repeat(64),
-    workspaceId: "workspace-1",
+    workspaceId: privateWorkspaceId("workspace-1"),
     workspaceRoot: root,
     branchRef: "codex/task",
     branchHeadDigest: "b".repeat(64),

@@ -1,3 +1,5 @@
+import type { CodingAppSessionModelProgress } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
+import type { ModelProgressStep } from "../chat-model-progress.js";
 import { createHash } from "node:crypto";
 import type {
   CodingSafeActivityFeed,
@@ -45,6 +47,7 @@ import {
   isCodingSafeActivityToolPresentation,
   type CodingSafeActivityToolPresentation,
   type CodingSafeActivityAnswerPage,
+  type CodingSafeActivitySentPicture,
   type CodingSafeActivityToolDetail,
   type CodingSafeActivityFullAnswer,
   type CodingSafeActivityMessageOrigin,
@@ -64,6 +67,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import {
+  describeError,
   emitServerDiagnostic,
   type ServerDiagnosticSink,
   type ServerDiagnosticSummary,
@@ -94,6 +98,15 @@ import {
   toolDetailTexts,
   type RetainedToolDetails,
 } from "./codingSafeActivityToolDetails.js";
+import {
+  createSentPictures,
+  heldSentPicture,
+  holdSentPictures,
+  isHeldSentPicture,
+  releaseUnlistedPictures,
+  type HeldSentPicture,
+  type SentPictures,
+} from "./codingSafeActivityPictures.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   DEFAULT_RUNTIME_MAX_DURATION_MINUTES,
@@ -405,6 +418,8 @@ export type CodingSafeActivitySignal =
       readonly origin?: CodingSafeActivityMessageOrigin | undefined;
       /** A `user` message's images and PDFs, by name and kind (never their bytes). */
       readonly attachments?: readonly CodingSafeActivityMessageAttachment[] | undefined;
+      /** The bytes of the pictures among them, held beside the feed and never in it. */
+      readonly pictures?: readonly HeldSentPicture[] | undefined;
       /**
        * An `assistant` message whose turn ended at the model's output limit, read from the runtime
        * message's finish reason. Absent: no such finish was reported.
@@ -451,6 +466,8 @@ export type CodingSafeActivitySignal =
       readonly exitStatusCheck?: VerificationKind | undefined;
       /** The finished call ran in a working directory it named itself, not the session's. */
       readonly ownWorkdir?: boolean | undefined;
+      /** In-memory identity of the check scope and its working directory. */
+      readonly checkScopeDigest?: string | undefined;
       /**
        * Where the timeline places the row when that is not this signal's own instant: a subagent's
        * report settles its launch call after later prompts, and the row stays where the call was
@@ -535,7 +552,10 @@ export interface CodingSafeActivitySubscription {
   readonly detach: () => void;
 }
 
+type ProgressListener = (progress: CodingAppSessionModelProgress) => void;
+
 export interface CodingSafeActivityProjection {
+  readonly beginModelStep?: (runId: string) => ModelProgressStep | undefined;
   readonly open: (input: CodingSafeActivityOpenInput) => void;
   readonly ingest: (runId: string, signal: CodingSafeActivitySignal) => boolean;
   readonly recordDrop: (runId: string, reason: CodingSafeActivityDropReason) => void;
@@ -559,8 +579,15 @@ export interface CodingSafeActivityProjection {
   ) => CodingSafeActivityAnswerPage | null;
   /** The texts of a listed call, from its row or, when the feed shed them, as held; null when none. */
   readonly toolDetail: (runId: string, callId: string) => CodingSafeActivityToolDetail | null;
+  /** A picture a listed message was sent with; null when there is none or it is not held. */
+  readonly sentPicture: (
+    runId: string,
+    messageId: string,
+    index: number,
+  ) => CodingSafeActivitySentPicture | null;
   readonly subscribeContent: (
     listener: (content: CodingSafeActivityContent | null) => void,
+    progress?: ProgressListener,
   ) => CodingSafeActivitySubscription;
 }
 
@@ -617,6 +644,7 @@ interface PriorState {
   readonly toolOwners: Map<string, string> | undefined;
   readonly texts: RetainedTexts | undefined;
   readonly toolDetails: RetainedToolDetails | undefined;
+  readonly pictures: SentPictures["byMessage"] | undefined;
 }
 
 const NO_ROLLBACK: PriorState = {
@@ -625,6 +653,7 @@ const NO_ROLLBACK: PriorState = {
   toolOwners: undefined,
   texts: undefined,
   toolDetails: undefined,
+  pictures: undefined,
 };
 
 function rollbackSnapshot(entry: ProjectionEntry): PriorState {
@@ -634,6 +663,7 @@ function rollbackSnapshot(entry: ProjectionEntry): PriorState {
     toolOwners: new Map(entry.toolOwners),
     texts: cloneRetainedTexts(entry.texts),
     toolDetails: cloneRetainedToolDetails(entry.toolDetails),
+    pictures: new Map(entry.pictures.byMessage),
   };
 }
 
@@ -664,9 +694,12 @@ interface ProjectionEntry {
   readonly texts: RetainedTexts;
   /** The texts of every listed call whose row the feed shed, beside the feed (#4586). */
   readonly toolDetails: RetainedToolDetails;
+  /** The pictures the listed user messages were sent with, beside the feed. */
+  readonly pictures: SentPictures;
   /** The run's failed tool calls: repeated-failure counts and which failures were logged. */
   readonly toolFailures: ToolFailureLedger;
   feed: StoredFeed;
+  modelStep: number;
   /** The run ended and its open calls were settled; no new open call is admitted after it. */
   interrupted: boolean;
 }
@@ -723,7 +756,10 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
   private readonly maxDroppedEventCount: number;
   private readonly maxSubscribers: number;
   private readonly maxSignalIdentities: number;
-  private readonly subscribers = new Set<(content: CodingSafeActivityContent | null) => void>();
+  private readonly subscribers = new Map<
+    (content: CodingSafeActivityContent | null) => void,
+    ProgressListener | undefined
+  >();
   private entry: ProjectionEntry | undefined;
   private subscriberRunId: string | undefined;
   private expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -759,9 +795,11 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       toolOwners: new Map(),
       texts: createRetainedTexts(this.limits.maxRetainedAnswerChars),
       toolDetails: createRetainedToolDetails(this.limits.maxRetainedToolDetailChars),
+      pictures: createSentPictures(),
       toolFailures: createToolFailureLedger(),
       feed: emptyFeed(input.runId, instant(now)),
       interrupted: false,
+      modelStep: 0,
     };
     if (this.subscribers.size > 0) this.subscriberRunId = input.runId;
     if (!validOpenInput(input, expiresAtMs, now)) this.expireCurrent();
@@ -814,7 +852,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
         incrementDroppedCount(entry, this.maxDroppedEventCount, signal.occurredAt, lost),
       ),
     });
-    releaseUnlistedTexts(entry.texts, (messageId) => entry.messageTurns.has(messageId));
+    releaseUnlisted(entry);
     if (finalized) this.recordTextFacts(runId, entry, countsBefore);
     // A call that failed gets its line even when the feed dropped, displaced or refused it.
     this.recordToolFailure(runId, entry);
@@ -921,6 +959,17 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
     return detail === undefined ? null : { schemaVersion: "1", runId, callId, ...detail };
   }
 
+  public sentPicture(
+    runId: string,
+    messageId: string,
+    index: number,
+  ): CodingSafeActivitySentPicture | null {
+    const entry = this.liveEntry(runId);
+    if (entry?.feed.availability !== "available" || !entry.messageTurns.has(messageId)) return null;
+    const held = heldSentPicture(entry.pictures, messageId, index);
+    return held === undefined ? null : { schemaVersion: "1", runId, messageId, ...held };
+  }
+
   private finalizeCapacityDrop(
     runId: string,
     entry: ProjectionEntry,
@@ -964,6 +1013,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       if (prior.toolDetails !== undefined) {
         restoreRetainedToolDetails(entry.toolDetails, prior.toolDetails);
       }
+      if (prior.pictures !== undefined) replaceMap(entry.pictures.byMessage, prior.pictures);
       return this.reject(runId, "capacity-rejected");
     }
     // KEIKO-0878: pre-mutation state was in the safe zone yet validate rejected -- indicates
@@ -1031,9 +1081,11 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       toolOwners: new Map(),
       texts: createRetainedTexts(0),
       toolDetails: createRetainedToolDetails(0),
+      pictures: createSentPictures(),
       toolFailures: createToolFailureLedger(),
       feed,
       interrupted: false,
+      modelStep: 0,
     };
     if (this.subscribers.size > 0) this.subscriberRunId = runId;
     this.scheduleExpiry(this.entry);
@@ -1060,7 +1112,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       if (change !== undefined) {
         this.emitDropMilestones(runId, "capacity-rejected", change.previous, change.next);
       }
-      releaseUnlistedTexts(entry.texts, (messageId) => entry.messageTurns.has(messageId));
+      releaseUnlisted(entry);
       this.notify();
     }
     this.activityLog?.write(
@@ -1078,14 +1130,65 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
     return { kind: "safe-activity", feed: cloneFeed(entry.feed) };
   }
 
+  // Keep the gauge off the history path. A late chunk after a retry, Stop, a workspace change
+  // or a new turn must never affect the next reading. Recheck authority before every delivery.
+  public beginModelStep(runId: string): ModelProgressStep | undefined {
+    const entry = this.liveEntry(runId);
+    if (entry === undefined || entry.interrupted || entry.feed.availability !== "available")
+      return undefined;
+    entry.modelStep += 1;
+    const step = entry.modelStep;
+    const turnId = entry.feed.turns.at(-1)?.turnId;
+    return {
+      step,
+      write: ({ chars }): void => {
+        if (this.liveEntry(runId) !== entry || entry.interrupted || entry.modelStep !== step)
+          return;
+        this.publishProgress({
+          kind: "model-progress",
+          runId,
+          step,
+          chars,
+          ...(turnId === undefined ? {} : { turnId }),
+        });
+      },
+    };
+  }
+
+  private publishProgress(progress: CodingAppSessionModelProgress): void {
+    // A listener can attach a new subscriber during delivery. It starts on the next frame.
+    const recipients = [...this.subscribers];
+    for (const [listener, write] of recipients) {
+      try {
+        write?.(progress);
+      } catch (error) {
+        this.subscribers.delete(listener);
+        // Progress lives outside the feed. Recording a history drop would notify it again.
+        const { errorClass, frames, causeChain } = describeError(error);
+        emitServerDiagnostic(this.diagnostics, {
+          correlationId: correlationIdOrUnknown(progress.runId),
+          timestamp: instant(this.now()),
+          operation: "coding-runtime.safe-activity",
+          source: "coding-runtime.progress-subscriber",
+          errorClass,
+          frames,
+          causeChain,
+          message: "safe-activity-dropped-subscriber-rejected",
+        });
+      }
+    }
+    if (this.subscribers.size === 0) this.subscriberRunId = undefined;
+  }
+
   public subscribeContent(
     listener: (content: CodingSafeActivityContent | null) => void,
+    progress?: ProgressListener,
   ): CodingSafeActivitySubscription {
     if (this.subscribers.size >= this.maxSubscribers) {
       this.recordDrop(this.entry?.runId ?? "unavailable", "subscriber-rejected");
       return { admitted: false, detach: (): void => undefined };
     }
-    this.subscribers.add(listener);
+    this.subscribers.set(listener, progress);
     if (this.entry !== undefined) this.subscriberRunId = this.entry.runId;
     return {
       admitted: true,
@@ -1122,7 +1225,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
   }
 
   private expireCurrent(): void {
-    const subscribers = [...this.subscribers];
+    const subscribers = [...this.subscribers.keys()];
     this.clearCurrentEntry();
     this.notifySubscribers(subscribers, null);
   }
@@ -1136,7 +1239,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       this.entry?.runId ?? this.subscriberRunId ?? operationCorrelationId,
     );
     const notify = this.entry !== undefined;
-    const subscribers = [...this.subscribers];
+    const subscribers = [...this.subscribers.keys()];
     this.clearCurrentEntry();
     this.subscribers.clear();
     this.subscriberRunId = undefined;
@@ -1165,7 +1268,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
   }
 
   private notify(): void {
-    this.notifySubscribers([...this.subscribers], this.liveUpdateContent());
+    this.notifySubscribers([...this.subscribers.keys()], this.liveUpdateContent());
   }
 
   // A live update carries what every model text gained since the previous update, within what the
@@ -1447,8 +1550,18 @@ function applyMessage(
   }
   turn.messages.push(newMessage(signal));
   entry.messageTurns.set(signal.messageId, turn.turnId);
+  if (signal.pictures !== undefined) {
+    holdSentPictures(entry.pictures, signal.messageId, signal.pictures);
+  }
   enforceTurnCount(entry, limits.maxTurns);
   return application;
+}
+
+// What the feed no longer lists is no longer held beside it.
+function releaseUnlisted(entry: ProjectionEntry): void {
+  const listed = (messageId: string): boolean => entry.messageTurns.has(messageId);
+  releaseUnlistedTexts(entry.texts, listed);
+  releaseUnlistedPictures(entry.pictures, listed);
 }
 
 function evictOldestAssistantMessage(entry: ProjectionEntry, turn: MutableTurn): boolean {
@@ -2579,6 +2692,16 @@ function validMessageAttachments(
   return signal.role === "user" && isCodingSafeActivityMessageAttachments(signal.attachments);
 }
 
+// A picture's bytes belong to a file the same message names as an image.
+function validSentPictures(
+  signal: Extract<CodingSafeActivitySignal, { readonly kind: "message" }>,
+): boolean {
+  return (signal.pictures ?? []).every(
+    (picture) =>
+      signal.attachments?.[picture.index]?.kind === "image" && isHeldSentPicture(picture),
+  );
+}
+
 // An output limit is the finish of an assistant turn, stated as the closed word `true`.
 function validOutputLimit(
   signal: Extract<CodingSafeActivitySignal, { readonly kind: "message" }>,
@@ -2593,6 +2716,7 @@ function validMessageSignal(
     safeId(signal.messageId) &&
     validMessageOrigin(signal) &&
     validMessageAttachments(signal) &&
+    validSentPictures(signal) &&
     validOutputLimit(signal) &&
     (signal.parentMessageId === undefined || safeId(signal.parentMessageId)) &&
     (signal.nativeRetry === undefined ||
@@ -2690,6 +2814,7 @@ const SIGNAL_KIND_KEYS: Readonly<Record<CodingSafeActivitySignal["kind"], readon
     "role",
     "origin",
     "attachments",
+    "pictures",
     "outputLimit",
     "parentMessageId",
     "nativeRetry",

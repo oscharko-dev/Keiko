@@ -31,11 +31,13 @@ import {
   type BoundRepositories,
   type NativeRepositoryRelayInput,
 } from "./nativeRepositoryRelayBinding.js";
+import { gradleRelayInitScript, mavenWrapperRelayEnvironment } from "./nativeRelayBuildTools.js";
 import { OPENCODE_NATIVE_NPM_RELAY_ENV } from "./opencodeNativePolicyPlugin.js";
+import { mergedNpmConfig } from "../repository-relay/npmPackageSource.js";
 import {
-  npmGlobalConfigPath,
-  npmUserConfigPath,
   packageSourceFileReader,
+  readNpmConfigFiles,
+  REFUSED_PACKAGE_SOURCE_FILE,
   readPythonConfigFiles,
   type PackageSourceFileReader,
   type PackageSourceLocation,
@@ -404,13 +406,13 @@ export interface NativeBuildSettingsInput {
   readonly signal?: AbortSignal | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   /**
-   * Reads a package-manager configuration file outside the real home (npm's global config, pip's
-   * and uv's system config) and pip's and uv's user config; the production reader when absent.
+   * Reads the user and administrator configuration for npm, pip and uv in a fixture.
+   * Production retains the native user settings reader and its failure diagnostics.
    */
   readonly packageSourceRead?: PackageSourceFileReader | undefined;
   /** The host platform the package-source paths follow; the process's own when absent. */
   readonly platform?: NodeJS.Platform | undefined;
-  /** The Node executable npm's global prefix derives from; the process's own when absent. */
+  /** The Node executable used if no npm prefix is configured. */
   readonly execPath?: string | undefined;
 }
 
@@ -528,6 +530,7 @@ export function prepareNativeBuildSettings(
   const userConfig = join(input.stateRoot, "config", "npm-user-config");
   writePrivate(join(home, ".m2", "settings.xml"), relayed.maven ?? emptyMavenSettings(run));
   writeAdmitted(join(home, ".gradle", "gradle.properties"), gradle);
+  writeGradleRelay(home, input, bound);
   if (relayed.npm !== undefined) writePrivate(userConfig, relayed.npm);
   linkMavenWrapperDists(home, input);
   const result: NativeBuildSettingsResult = {
@@ -535,6 +538,7 @@ export function prepareNativeBuildSettings(
       GRADLE_USER_HOME: join(home, ".gradle"),
       ...(npm.value === undefined ? {} : { NPM_CONFIG_USERCONFIG: userConfig }),
       ...relayEnvironment(input, bound),
+      ...mavenWrapperRelay(input, bound),
       ...writePythonRelayConfig(input, python, bound),
     },
     javaProperties: javaProperties(home, input, bound),
@@ -546,6 +550,31 @@ export function prepareNativeBuildSettings(
   };
   recordNativeBuildSettingsAdmitted(input, result);
   return result;
+}
+
+/** The run's own Gradle init script; it carries the run's capability, never the person's login. */
+function writeGradleRelay(
+  home: string,
+  input: NativeBuildSettingsInput,
+  bound: BoundRepositories | undefined,
+): void {
+  const relay = input.repositoryRelay;
+  const script =
+    relay === undefined ? undefined : gradleRelayInitScript(relay.origin, bound?.maven ?? []);
+  if (script === undefined) return;
+  writePrivate(join(home, ".gradle", "init.d", "keiko-repository-relay.gradle"), script);
+}
+
+// The wrapper names an installed Maven by its download URL, which the relay would change on every
+// run: an installed distribution keeps winning over a download.
+function mavenWrapperRelay(
+  input: NativeBuildSettingsInput,
+  bound: BoundRepositories | undefined,
+): Record<string, string> {
+  const relay = input.repositoryRelay;
+  if (relay === undefined || input.readOnlyMavenWrapperDists !== undefined) return {};
+  const platform = input.platform ?? process.platform;
+  return mavenWrapperRelayEnvironment(relay.origin, bound?.maven ?? [], platform);
 }
 
 function sanitizedMaven(text: string, run: MavenRunBinding): Sanitized | undefined {
@@ -852,14 +881,20 @@ function packageSourceLocation(input: NativeBuildSettingsInput): PackageSourceLo
  * administrator's registry reaches the run through the relay as well.
  */
 function npmConfigSource(input: NativeBuildSettingsInput): Source {
-  const location = packageSourceLocation(input);
-  const user = readSettingsFile(npmUserConfigPath(location), input.runId);
-  const global = (input.packageSourceRead ?? packageSourceFileReader(input.runId))(
-    npmGlobalConfigPath(location),
+  const files = readNpmConfigFiles(
+    packageSourceLocation(input),
+    input.packageSourceRead ?? packageSourceFileReader(input.runId),
+    input.packageSourceRead ??
+      ((path): ReturnType<PackageSourceFileReader> => {
+        const source = readSettingsFile(path, input.runId);
+        if (source.state === "refused") return REFUSED_PACKAGE_SOURCE_FILE;
+        return source.state === "read" ? source.text : undefined;
+      }),
   );
-  if (typeof global === "object") return { state: "refused" };
-  if (global === undefined || user.state === "refused") return user;
-  return { state: "read", text: user.state === "read" ? `${global}\n${user.text}` : global };
+  if (files.refused > 0) return { state: "refused" };
+  if (files.global === undefined && files.user === undefined) return { state: "absent" };
+  // Each file was bounded when it was read, so the merged text is complete.
+  return { state: "read", text: mergedNpmConfig(files) };
 }
 
 /** The person's pip and uv indexes, resolved only for a run that is offered the relay. */

@@ -3,6 +3,7 @@ import * as pathModule from "node:path";
 import { readFileSync } from "node:fs";
 import { spawnSync as realSpawnSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
 import { envValue } from "../check-release-required-workflow-names.mjs";
 import {
   assertTagKeepsBetaSequenceMonotonic,
@@ -25,6 +26,21 @@ const PRODUCTION_SCRIPT = pathModule.resolve(
   "..",
   "release-portable-prerelease.mjs",
 );
+
+const PORTABLE_ASSETS_WORKFLOW = parse(
+  readFileSync(
+    pathModule.resolve(import.meta.dirname, "../../.github/workflows/portable-assets.yml"),
+    "utf8",
+  ),
+);
+
+/** The names GitHub gives a matrix job's legs, so a renamed job turns the publisher's tests red. */
+function workflowJobNames(jobId) {
+  const { name, strategy } = PORTABLE_ASSETS_WORKFLOW.jobs[jobId];
+  return strategy.matrix.include.map((leg) =>
+    name.replace("${{ matrix.platform_target }}", leg.platform_target),
+  );
+}
 
 function realSpawn(command, args, options) {
   return realSpawnSync(command, args, { encoding: "utf8", ...options });
@@ -396,12 +412,8 @@ describe("hermetic end-to-end (scripted gh double)", () => {
 
   function goodJobs() {
     return [
-      { name: "Stage portable asset (windows-x64)", conclusion: "success" },
-      { name: "Stage portable asset (macos-arm64)", conclusion: "success" },
-      { name: "Stage portable asset (macos-x64)", conclusion: "success" },
-      { name: "Secure-read adversarial harness (windows-x64)", conclusion: "success" },
-      { name: "Secure-read adversarial harness (macos-arm64)", conclusion: "success" },
-      { name: "Secure-read adversarial harness (macos-x64)", conclusion: "success" },
+      ...workflowJobNames("stage").map((name) => ({ name, conclusion: "success" })),
+      ...workflowJobNames("secure-read-harness").map((name) => ({ name, conclusion: "success" })),
       { name: "Authorize production signing", conclusion: "skipped" },
     ];
   }
@@ -931,13 +943,18 @@ describe("hermetic end-to-end (scripted gh double)", () => {
       "failed",
       (jobs) =>
         jobs.map((job) =>
-          job.name.startsWith("Secure-read") && job.name.includes("arm64")
+          job.name.startsWith("Secure-read") && job.name.includes("windows")
             ? { ...job, conclusion: "failure" }
             : job,
         ),
+      /secure-read adversarial harness did not pass/u,
     ],
-    ["is missing", (jobs) => jobs.filter((job) => !job.name.includes("harness (macos-x64)"))],
-  ])("refuses to publish when a secure-read harness %s", (_label, edit) => {
+    [
+      "is missing",
+      (jobs) => jobs.filter((job) => !job.name.includes("harness (windows-x64)")),
+      /expected 1 secure-read harness job, found 0/u,
+    ],
+  ])("refuses to publish when a secure-read harness %s", (_label, edit, message) => {
     const recorded = [];
     expect(() =>
       withHostPlatform("darwin", () =>
@@ -945,7 +962,7 @@ describe("hermetic end-to-end (scripted gh double)", () => {
           runPortablePrerelease(["--run-id", "42", "--tag", currentTag]),
         ),
       ),
-    ).toThrowError(/secure-read adversarial harness did not pass/u);
+    ).toThrowError(message);
     expect(recorded.some((line) => line.startsWith("gh release create"))).toBe(false);
   });
 

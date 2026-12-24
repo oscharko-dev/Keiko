@@ -581,7 +581,12 @@ async function expectTurnOutcome(page, phase) {
       phase === "truncation-proof"
         ? /The model response stream (?:ended before this step completed|stopped before the turn completed)/u
         : /The model (?:gateway did not complete this step|provider rejected this turn)/u;
-    await expect(page.getByText(failure).first()).toBeVisible({ timeout: 45_000 });
+    // The turn's card names the failure and keeps what to do behind its own disclosure.
+    const advice = page.getByText(failure).first();
+    await expect(advice).toBeAttached({ timeout: 45_000 });
+    if (!(await advice.isVisible()))
+      await page.getByRole("button", { name: "What to do" }).first().click();
+    await expect(advice).toBeVisible();
     return;
   }
   await expect(page.getByText(CUSTOMER_SHAPE_REPLY, { exact: true })).toBeVisible({

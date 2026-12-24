@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { privateWorkspaceId, type PrivateWorkspaceId } from "./runtimeIdentifiers.js";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildUiStoreOverDatabase, openNodeUiDatabase } from "../store/db.js";
 import type {
   CodingWorkbenchIssueBinding,
   CodingWorkbenchOperatorDecision,
@@ -158,6 +163,55 @@ describe("CodingRuntimeSnapshotStore", () => {
     db.close();
   });
 
+  it("restores the latest run's incomplete rollback on disk without marking the next run", () => {
+    const root = mkdtempSync(join(tmpdir(), "workbench-history-"));
+    const path = join(root, "history.sqlite");
+    const db = openNodeUiDatabase(path);
+    let ui = buildUiStoreOverDatabase(db);
+    try {
+      const projectPath = join(root, "project");
+      mkdirSync(projectPath);
+      ui.createProject(projectPath);
+      const history = ui.codingHistory;
+      if (!history) throw new Error("Missing history store");
+      const task = history.create({
+        projectPath,
+        title: "Review",
+        modelId: "coding",
+        workspaceId: "ws-1",
+        taskId: "task-1",
+        branch: "main",
+        operatorDigest: digest,
+      });
+      history.bindRun(task.id, "run-1");
+      const store = createCodingRuntimeRunStore(db);
+      const owner = store.forWorkbench(2);
+      owner.create(snapshot());
+      expect(store.forWorkbench(1).recordRollbackIncomplete?.("run-1")).toBe(false);
+      expect(owner.recordRollbackIncomplete?.("run-1")).toBe(true);
+      owner.transition("run-1", {
+        state: "failed",
+        failureCode: "edits-blocked",
+        updatedAt: at,
+        terminalAt: at,
+        revision: 1,
+      });
+      ui.close();
+      ui = buildUiStoreOverDatabase(openNodeUiDatabase(path));
+      const reopened = ui.codingHistory;
+      if (!reopened) throw new Error("Missing reopened history store");
+      expect(reopened.detail(task.id, digest)?.task).toMatchObject({
+        latestRunId: "run-1",
+        rollbackIncomplete: true,
+      });
+      reopened.bindRun(task.id, "run-2");
+      expect(reopened.detail(task.id, digest)?.task).not.toHaveProperty("rollbackIncomplete");
+    } finally {
+      ui.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("round-trips only the bounded terminal process result", () => {
     const s = store();
     s.create(snapshot());
@@ -196,47 +250,58 @@ describe("CodingRuntimeSnapshotStore", () => {
     }
   });
 
-  it("persists only lifecycle snapshots and holds the recovery slot after acknowledgement", () => {
-    const s = store();
-    s.create(snapshot());
-    expect(s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z")).toEqual(["run-1"]);
-    // Recovery #3390: acknowledgement is itself an observable lifecycle mutation on the row — a
-    // poller or SSE catch-up reading the same revision back must see the acknowledgement as new
-    // fact, not a same-revision no-op. `recoveryAcknowledgedAt` alone advancing with the revision
-    // frozen at 1 (the last `markNonterminalRecoveryRequired` bump) was the exact defect: a caller
-    // diffing on revision alone never observed the acknowledgement at all.
-    const acknowledged = s.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
-    expect(acknowledged).toMatchObject({
+  it.each([0, 4])("frees slot %i when an interrupted run is closed (#4931, #4966)", (slot) => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const store = createCodingRuntimeRunStore(db);
+    store.create(snapshot(), slot);
+    expect(store.hasBlockingWorkspaceRun(digest)).toBe(true);
+    expect(store.closeInterruptedRuns(at)).toEqual([{ runId: "run-1", origin: "interrupted" }]);
+    const closed = store.get("run-1");
+    expect(closed).toMatchObject({
       state: "recovery-required",
-      revision: 2,
-      updatedAt: "2026-07-13T10:02:00.000Z",
-      recoveryAcknowledgedAt: "2026-07-13T10:02:00.000Z",
+      failureCode: "recovery-required",
+      revision: 1,
+      terminalAt: at,
     });
-    expect(() => s.create(snapshot("run-2"))).toThrow();
-    const released = s.releaseRecoveryForRetry("run-1", "2026-07-13T10:03:00.000Z");
-    expect(released).toMatchObject({
-      state: "recovery-required",
-      terminalAt: "2026-07-13T10:03:00.000Z",
-      revision: 3,
-    });
-    expect(s.create(snapshot("run-2")).runId).toBe("run-2");
-    expect(s.get("run-1")).toEqual(released);
+    expect(store.listRecentActive()).toEqual([]);
+    const restored = createCodingRuntimeRunStore(db);
+    expect(restored.closeInterruptedRuns(at)).toEqual([]);
+    expect(restored.hasBlockingWorkspaceRun(digest)).toBe(false);
+    expect(restored.get("run-1")).toEqual(closed);
+    restored.create(snapshot("run-2"), slot);
+    restored.create(snapshot("run-3"), slot === 0 ? 4 : 0);
+    expect(restored.listRecentActive()).toHaveLength(2);
   });
 
-  it("does not release recovery for retry before explicit acknowledgement", () => {
-    const s = store();
-    s.create(snapshot());
-    s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
-    expect(() => s.releaseRecoveryForRetry("run-1", "2026-07-13T10:02:00.000Z")).toThrow(
-      "acknowledged recovery runtime snapshot was not found",
+  // Version 1.7.2 kept such rows open until a person confirmed each; several could wait at once.
+  it.each([null, at])("closes every run 1.7.2 left waiting (confirmed at %s)", (confirmedAt) => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const store = createCodingRuntimeRunStore(db);
+    for (const [slot, runId] of [
+      [0, "run-1"],
+      [2, "run-2"],
+      [15, "run-3"],
+    ] as const)
+      store.create(snapshot(runId), slot);
+    db.prepare(
+      "UPDATE coding_runtime_snapshots SET state='recovery-required', failure_code='recovery-required', recovery_acknowledged_at=?",
+    ).run(confirmedAt);
+    const restored = createCodingRuntimeRunStore(db);
+    expect(restored.closeInterruptedRuns(at)).toEqual(
+      ["run-1", "run-2", "run-3"].map((runId) => ({ runId, origin: "carried-over" })),
     );
+    expect(restored.listRecentActive()).toEqual([]);
+    expect(restored.get("run-1")).toMatchObject({ state: "recovery-required", terminalAt: at });
+    restored.create(snapshot("run-4"));
   });
 
-  it("atomically admits a successor from an acknowledged recovery slot", () => {
+  it("admits a linked successor of an interrupted run without rewriting it", () => {
     const s = store();
     s.create(snapshot());
-    s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
-    s.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
+    s.closeInterruptedRuns("2026-07-13T10:01:00.000Z");
+    const interrupted = s.get("run-1");
 
     const successor = {
       ...snapshot("run-2"),
@@ -245,11 +310,7 @@ describe("CodingRuntimeSnapshotStore", () => {
       predecessorRunId: "run-1",
     } satisfies CodingRuntimeSnapshot;
     expect(s.create(successor)).toEqual(successor);
-    expect(s.get("run-1")).toMatchObject({
-      state: "recovery-required",
-      terminalAt: "2026-07-13T10:03:00.000Z",
-      revision: 3,
-    });
+    expect(s.get("run-1")).toEqual(interrupted);
     expect(s.listRecentActive()).toEqual([successor]);
   });
 
@@ -274,62 +335,25 @@ describe("CodingRuntimeSnapshotStore", () => {
     expect(s.get("run-1")).toEqual(failed);
   });
 
-  it("admits a linked successor from an acknowledged recovery row released earlier", () => {
+  it("does not treat a terminal timestamp alone as a settled predecessor", () => {
     const s = store();
-    s.create(snapshot());
-    s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
-    s.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
-    const released = s.releaseRecoveryForRetry("run-1", "2026-07-13T10:03:00.000Z");
-    const successor = {
-      ...snapshot("run-2"),
-      createdAt: "2026-07-13T10:04:00.000Z",
-      updatedAt: "2026-07-13T10:04:00.000Z",
-      predecessorRunId: "run-1",
-    } satisfies CodingRuntimeSnapshot;
+    const prior = { ...snapshot(), state: "running", terminalAt: at } as const;
+    s.create(prior);
 
-    expect(s.create(successor)).toEqual(successor);
-    expect(s.get("run-1")).toEqual(released);
-  });
-
-  it("refuses a linked successor from an unacknowledged recovery slot", () => {
-    const s = store();
-    s.create(snapshot());
-    const recovering = s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
-
-    expect(() =>
-      s.create({
-        ...snapshot("run-2"),
-        createdAt: "2026-07-13T10:02:00.000Z",
-        updatedAt: "2026-07-13T10:02:00.000Z",
-        predecessorRunId: "run-1",
-      }),
-    ).toThrow("acknowledged recovery runtime snapshot was not found");
-    expect(s.listRecentActive().map(({ runId }) => runId)).toEqual(recovering);
+    expect(() => s.create({ ...snapshot("run-2"), predecessorRunId: prior.runId })).toThrow(
+      "predecessor runtime snapshot was not settled",
+    );
+    expect(s.get(prior.runId)).toEqual(prior);
     expect(s.get("run-2")).toBeUndefined();
   });
 
-  it.each(["recovery-required", "running"] as const)(
-    "does not treat a terminal timestamp alone as released %s authority",
-    (state) => {
-      const s = store();
-      const prior = { ...snapshot(), state, terminalAt: at };
-      s.create(prior);
-
-      expect(() => s.create({ ...snapshot("run-2"), predecessorRunId: prior.runId })).toThrow(
-        "predecessor runtime snapshot was not settled",
-      );
-      expect(s.get(prior.runId)).toEqual(prior);
-      expect(s.get("run-2")).toBeUndefined();
-    },
-  );
-
-  it("retains the acknowledged recovery slot when successor insertion fails", () => {
+  it("preserves the interrupted run's record when successor insertion fails", () => {
     const s = store();
     s.create(snapshot("run-2"));
     s.transition("run-2", { state: "succeeded", revision: 1, updatedAt: at, terminalAt: at });
     s.create(snapshot());
-    s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
-    const acknowledged = s.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
+    s.closeInterruptedRuns("2026-07-13T10:01:00.000Z");
+    const interrupted = s.get("run-1");
 
     expect(() =>
       s.create({
@@ -339,116 +363,35 @@ describe("CodingRuntimeSnapshotStore", () => {
         predecessorRunId: "run-1",
       }),
     ).toThrow();
-    expect(s.get("run-1")).toEqual(acknowledged);
-    expect(s.listRecentActive()).toEqual([acknowledged]);
+    expect(s.get("run-1")).toEqual(interrupted);
+    expect(s.listRecentActive()).toEqual([]);
   });
 
-  describe("an acknowledged recovery released without lineage", () => {
-    const replacement = {
-      ...snapshot("run-2"),
-      createdAt: "2026-07-13T10:04:00.000Z",
-      updatedAt: "2026-07-13T10:04:00.000Z",
-    } satisfies CodingRuntimeSnapshot;
-
-    it("frees the slot in the same write that inserts the replacement", () => {
-      const s = store();
-      s.create(snapshot());
-      s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
-      s.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
-
-      expect(s.create(replacement, "run-1")).toEqual(replacement);
-      expect(s.get("run-2")?.predecessorRunId).toBeUndefined();
-      expect(s.get("run-1")).toMatchObject({
-        state: "recovery-required",
-        terminalAt: replacement.updatedAt,
-        revision: 3,
-      });
-      expect(s.listRecentActive()).toEqual([replacement]);
-    });
-
-    it("leaves a recovery released earlier untouched", () => {
-      const s = store();
-      s.create(snapshot());
-      s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
-      s.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
-      const released = s.releaseRecoveryForRetry("run-1", "2026-07-13T10:03:00.000Z");
-
-      expect(s.create(replacement, "run-1")).toEqual(replacement);
-      expect(s.get("run-1")).toEqual(released);
-    });
-
-    it("refuses an unacknowledged recovery and inserts nothing", () => {
-      const s = store();
-      s.create(snapshot());
-      const recovering = s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
-
-      expect(() => s.create(replacement, "run-1")).toThrow(
-        "acknowledged recovery runtime snapshot was not found",
-      );
-      expect(s.listRecentActive().map(({ runId }) => runId)).toEqual(recovering);
-      expect(s.get("run-2")).toBeUndefined();
-    });
-
-    it("keeps the recovery holding its slot when the replacement cannot be inserted", () => {
-      const s = store();
-      s.create(snapshot("run-2"));
-      s.transition("run-2", { state: "succeeded", revision: 1, updatedAt: at, terminalAt: at });
-      s.create(snapshot());
-      s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
-      const acknowledged = s.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
-
-      expect(() => s.create(replacement, "run-1")).toThrow();
-      expect(s.get("run-1")).toEqual(acknowledged);
-      expect(s.listRecentActive()).toEqual([acknowledged]);
-    });
-
-    it("rolls back the successor and predecessor release when the durable history binding fails", () => {
-      using db = new DatabaseSync(":memory:");
-      runMigrations(db);
-      const ledger = createCodingRuntimeRunStore(db, {
-        bindRun: (_taskId: string, runId: string): void => {
-          expect(
-            db
-              .prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?")
-              .get(runId),
-          ).toEqual({ workbench_slot: 0 });
-          throw new Error("test Coding History binding refusal");
-        },
-      });
-      ledger.create(snapshot(), undefined, 15);
-      ledger.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
-      const acknowledged = ledger.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
-      const attach = ledger.forWorkbench(0).createWithHistory;
-      if (attach === undefined) throw new Error("expected a shared-database history binding");
-
-      expect(() => attach(replacement, "task-one", "run-1")).toThrow(
-        "test Coding History binding refusal",
-      );
-      expect(ledger.get("run-1")).toEqual(acknowledged);
-      expect(ledger.get("run-2")).toBeUndefined();
-      expect(ledger.listRecentActive()).toEqual([acknowledged]);
-    });
-
-    it.each(["missing", "unacknowledged"])(
-      "rolls back both Workbench releases when one selected recovery is %s",
-      (proof) => {
-        using db = new DatabaseSync(":memory:");
-        runMigrations(db);
-        const ledger = createCodingRuntimeRunStore(db);
-        ledger.create(snapshot());
-        if (proof === "unacknowledged") ledger.create(snapshot("run-other"), undefined, 1);
-        ledger.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
-        const acknowledged = ledger.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
-        const other = ledger.get("run-other");
-
-        expect(() => ledger.create(replacement, ["run-1", "run-other"])).toThrow(
-          "acknowledged recovery runtime snapshot was not found",
-        );
-        expect(ledger.get("run-1")).toEqual(acknowledged);
-        expect(ledger.get("run-other")).toEqual(other);
-        expect(ledger.get("run-2")).toBeUndefined();
+  it("rolls back the successor of an interrupted run when the durable history binding fails", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db, {
+      bindRun: (_taskId: string, runId: string): void => {
+        expect(
+          db
+            .prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?")
+            .get(runId),
+        ).toEqual({ workbench_slot: 0 });
+        throw new Error("test Coding History binding refusal");
       },
+    });
+    ledger.create(snapshot(), 15);
+    ledger.closeInterruptedRuns("2026-07-13T10:01:00.000Z");
+    const interrupted = ledger.get("run-1");
+    const attach = ledger.forWorkbench(0).createWithHistory;
+    if (attach === undefined) throw new Error("expected a shared-database history binding");
+
+    expect(() => attach({ ...snapshot("run-2"), predecessorRunId: "run-1" }, "task-one")).toThrow(
+      "test Coding History binding refusal",
     );
+    expect(ledger.get("run-1")).toEqual(interrupted);
+    expect(ledger.get("run-2")).toBeUndefined();
+    expect(ledger.listRecentActive()).toEqual([]);
   });
 
   it("prunes oldest settled entries in one bounded transaction", () => {
@@ -605,17 +548,6 @@ describe("CodingRuntimeSnapshotStore fail-closed validation", () => {
     );
   });
 
-  it("rejects acknowledging recovery for a run that never entered recovery", () => {
-    const s = store();
-    s.create(snapshot());
-    expect(() => s.acknowledgeRecovery("run-1", at)).toThrow(
-      "recovery-required runtime snapshot was not found",
-    );
-    expect(() => s.acknowledgeRecovery("run-9", at)).toThrow(
-      "recovery-required runtime snapshot was not found",
-    );
-  });
-
   it("deletes a snapshot row by run id", () => {
     const s = store();
     s.create(snapshot());
@@ -745,7 +677,7 @@ describe("pauseReason persistence (schema v34)", () => {
       pauseReason: "workspace-script-trust",
     });
 
-    expect(s.markNonterminalRecoveryRequired("2026-07-13T10:00:01.000Z")).toEqual(["run-1"]);
+    expect(s.closeInterruptedRuns("2026-07-13T10:00:01.000Z")).toHaveLength(1);
 
     expect(() => s.listRecentActive(1)).not.toThrow();
     expect(s.get("run-1")).toMatchObject({ state: "recovery-required" });
@@ -754,7 +686,6 @@ describe("pauseReason persistence (schema v34)", () => {
       .prepare("SELECT pause_reason FROM coding_runtime_snapshots WHERE run_id = ?")
       .get("run-1") as { pause_reason: string | null };
     expect(row.pause_reason).toBeNull();
-    expect(() => s.acknowledgeRecovery("run-1", "2026-07-13T10:00:02.000Z")).not.toThrow();
     db.close();
   });
 
@@ -870,7 +801,7 @@ describe("issue-bound snapshots (#3385, schema v22)", () => {
     expect(
       s.transition("run-1", { state: "running", revision: 1, updatedAt: at }).issueBinding,
     ).toEqual(ISSUE_BINDING);
-    expect(s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z")).toEqual(["run-1"]);
+    expect(s.closeInterruptedRuns("2026-07-13T10:01:00.000Z")).toMatchObject([{ runId: "run-1" }]);
     const recovered = s.get("run-1");
     expect(recovered?.state).toBe("recovery-required");
     expect(recovered?.issueBinding).toEqual(ISSUE_BINDING);
@@ -1029,12 +960,12 @@ describe("verified commit persistence (#3386, schema v23)", () => {
     s.create(snapshot());
     const receipt = commitReceipt();
     expect(s.recordVerifiedCommit(receipt).verifiedCommitResult).toEqual(receipt);
-    s.markNonterminalRecoveryRequired(at);
+    s.closeInterruptedRuns(at);
     expect(s.get("run-1")?.verifiedCommitResult).toEqual(receipt);
     expect(JSON.stringify(s.get("run-1"))).not.toContain("approvalToken");
   });
   // #3384 batch-1 B5-6: a verified-commit write mutates a column that IS part of the public
-  // snapshot, so it must advance revision/updated_at exactly like acknowledge/releaseRecovery do --
+  // snapshot, so it must advance revision/updated_at like every other public write --
   // otherwise a poller or SSE catch-up sees a same-revision no-op and misses the write.
   it("advances revision and updated_at on a verified-commit write", () => {
     const s = store();
@@ -1194,6 +1125,307 @@ describe("stopCause persistence (schema v85)", () => {
       });
     }).toThrow("stopCause is only valid on a cancelled run");
     db.close();
+  });
+});
+
+describe("the first cause of an open recovery (#4944)", () => {
+  function recovered(
+    recoveryCause?: CodingRuntimeSnapshot["recoveryCause"],
+  ): ReturnType<typeof createCodingRuntimeSnapshotStore> {
+    const db = new DatabaseSync(":memory:");
+    onTestFinished(() => {
+      db.close();
+    });
+    runMigrations(db);
+    const store = createCodingRuntimeSnapshotStore(db);
+    store.create(snapshot());
+    store.transition("run-1", {
+      state: "recovery-required",
+      revision: 1,
+      updatedAt: at,
+      failureCode: "recovery-required",
+      recoveryCause,
+    });
+    return store;
+  }
+
+  it("keeps the cause beside the open question", () => {
+    expect(recovered("model-turn-failed").get("run-1")).toMatchObject({
+      failureCode: "recovery-required",
+      recoveryCause: "model-turn-failed",
+    });
+  });
+
+  it("reads a recovery without a recorded cause as one", () => {
+    const row = recovered().get("run-1");
+    expect(row?.failureCode).toBe("recovery-required");
+    expect(row).not.toHaveProperty("recoveryCause");
+  });
+
+  it("refuses a first cause on any other state", () => {
+    const store = recovered("model-turn-failed");
+    expect(() =>
+      store.transition("run-1", {
+        state: "failed",
+        revision: 2,
+        updatedAt: at,
+        failureCode: "runtime-failed",
+        recoveryCause: "model-turn-failed",
+      }),
+    ).toThrow("recoveryCause is only valid on a run that requires recovery");
+  });
+});
+
+describe("interrupted Windows runtime records", () => {
+  const pid = 78132;
+  const createdAt = "134234567890123456";
+  const bootTime = "134234567890123455";
+  const root = { pid, createdAt, bootTime };
+
+  it("binds the private root to its own run before the first process list", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    const owner = ledger.forWorkbench(2);
+    owner.create(snapshot());
+    const other = ledger.forWorkbench(3);
+    other.create(snapshot("run-2"));
+    expect(() => other.recordWindowsRoot?.("run-1", root)).toThrow();
+    expect(ledger.get("run-1")?.windowsProcessTracking).toBeUndefined();
+    owner.recordWindowsRoot?.("run-1", { pid });
+    const reopened = createCodingRuntimeRunStore(db);
+    expect(reopened.readWindowsRoot?.("run-1")).toEqual({ pid });
+    expect(other.readWindowsRoot?.("run-1")).toBeUndefined();
+    expect(reopened.readWindowsRoot?.("run-2")).toBeUndefined();
+    expect(reopened.get("run-1")).toEqual({
+      ...snapshot(),
+      processGuardUnavailable: true,
+      windowsProcessTracking: true,
+    });
+    expect(() => ledger.recordWindowsRoot?.("run-1", { pid })).toThrow();
+    expect(() => ledger.recordWindowsRoot?.("run-1", { ...root, pid: pid + 1 })).toThrow();
+    reopened.recordWindowsRoot?.("run-1", root);
+    expect(owner.readWindowsRoot?.("run-1")).toEqual(root);
+    expect(() => owner.recordWindowsRoot?.("run-1", root)).toThrow();
+    expect(() => owner.recordWindowsRoot?.("run-1", { pid, createdAt: bootTime })).toThrow();
+    expect(ledger.readWindowsRoot?.("run-1")).toEqual(root);
+    expect(JSON.stringify(ledger.listAll())).not.toMatch(/78132|13423456789012345/u);
+    ledger.delete("run-1");
+    expect(ledger.readWindowsRoot?.("run-1")).toBeUndefined();
+  });
+
+  it.each([{ pid, createdAt }, root])("accepts a measured first observation %j", (first) => {
+    const s = store();
+    s.create(snapshot());
+    s.recordWindowsRoot?.("run-1", first);
+    expect(s.readWindowsRoot?.("run-1")).toEqual(first);
+    expect(s.get("run-1")?.revision).toBe(0);
+    expect(() => s.recordProcessEnd?.("run-1", "unconfirmed")).toThrow();
+    s.transition("run-1", { state: "cancelled", revision: 1, updatedAt: at, terminalAt: at });
+    expect(() => s.recordWindowsRoot?.("run-1", root)).toThrow();
+    s.recordProcessEnd?.("run-1", "unconfirmed");
+    expect(s.get("run-1")).toMatchObject({ state: "cancelled", processEnd: "unconfirmed" });
+  });
+
+  it("rejects malformed identities without marking the run", () => {
+    const s = store();
+    s.create(snapshot());
+    for (const invalid of [
+      { pid: 0 },
+      { pid: 1.5 },
+      { pid: 0x100000000 },
+      { pid, bootTime },
+      { pid, createdAt: "000012" },
+      { pid, createdAt: "9223372036854775808" },
+      { pid, createdAt, bootTime: "no-time" },
+      { pid, createdAt: bootTime, bootTime: createdAt },
+    ]) {
+      expect(() => s.recordWindowsRoot?.("run-1", invalid)).toThrow();
+    }
+    expect(() => s.recordWindowsRoot?.("missing", root)).toThrow();
+    expect(s.get("run-1")?.windowsProcessTracking).toBeUndefined();
+    expect(s.readWindowsRoot?.("run-1")).toBeUndefined();
+  });
+
+  it("keeps an unproven process end through a restart and drops it once with the proof", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    const owner = ledger.forWorkbench(2);
+    owner.create(snapshot());
+    owner.recordWindowsRoot?.("run-1", { pid });
+    expect(() => owner.recordProcessEnd?.("run-1", "unconfirmed")).toThrow();
+    expect(ledger.closeInterruptedRuns(at)).toEqual([{ runId: "run-1", origin: "interrupted" }]);
+    expect(() => owner.recordWindowsRoot?.("run-1", root)).toThrow();
+    expect(() => ledger.forWorkbench(1).recordProcessEnd?.("run-1", "unconfirmed")).toThrow();
+    owner.recordProcessEnd?.("run-1", "unconfirmed");
+    const reopened = createCodingRuntimeRunStore(db);
+    expect(reopened.get("run-1")).toMatchObject({
+      state: "recovery-required",
+      revision: 2,
+      updatedAt: at,
+      terminalAt: at,
+      processEnd: "unconfirmed",
+    });
+    expect(reopened.readWindowsRoot?.("run-1")).toEqual({ pid });
+    // Every later start looks for the leftover process again until its end is proven.
+    expect(reopened.closeInterruptedRuns(at)).toEqual([{ runId: "run-1", origin: "unchecked" }]);
+    reopened.recordProcessEnd?.("run-1", "done");
+    expect(() => reopened.recordProcessEnd?.("run-1", "unconfirmed")).toThrow();
+    expect(owner.get("run-1")).toMatchObject({ revision: 3, processEnd: "done" });
+    expect(reopened.closeInterruptedRuns(at)).toEqual([]);
+  });
+
+  it("carries a check over that an earlier version never finished", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    ledger.create(snapshot());
+    ledger.recordWindowsRoot?.("run-1", root);
+    db.exec(
+      "UPDATE coding_runtime_snapshots SET state='recovery-required', failure_code='recovery-required'",
+    );
+    db.exec("UPDATE coding_windows_runtime_recovery SET cleanup='pending'");
+    expect(ledger.closeInterruptedRuns(at)).toEqual([{ runId: "run-1", origin: "carried-over" }]);
+    expect(ledger.get("run-1")).toMatchObject({ terminalAt: at, processEnd: "unconfirmed" });
+  });
+
+  it("notes an unproven end on a finished run that has no Windows record", () => {
+    const s = store();
+    s.create(snapshot());
+    s.transition("run-1", { state: "succeeded", revision: 1, updatedAt: at, terminalAt: at });
+    s.recordProcessEnd?.("run-1", "unconfirmed");
+    expect(s.get("run-1")).toMatchObject({ state: "succeeded", processEnd: "unconfirmed" });
+    expect(s.readWindowsRoot?.("run-1")).toBeUndefined();
+    expect(s.closeInterruptedRuns(at)).toEqual([]);
+    s.recordProcessEnd?.("run-1", "done");
+    expect(s.get("run-1")?.processEnd).toBe("done");
+  });
+});
+
+describe("the note of an ended run on its task", () => {
+  function fixture(): {
+    readonly ledger: ReturnType<typeof createCodingRuntimeRunStore>;
+    readonly history: NonNullable<ReturnType<typeof buildUiStoreOverDatabase>["codingHistory"]>;
+    readonly db: DatabaseSync;
+    readonly task: (title: string) => string;
+    readonly run: (taskId: string, runId: string) => void;
+  } {
+    const root = mkdtempSync(join(tmpdir(), "coding-run-notes-"));
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ui = buildUiStoreOverDatabase(db);
+    onTestFinished(() => {
+      ui.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    ui.createProject(root);
+    const history = ui.codingHistory;
+    if (history === undefined) throw new Error("Missing history store");
+    const ledger = createCodingRuntimeRunStore(db);
+    return {
+      ledger,
+      history,
+      db,
+      task: (title) =>
+        history.create({
+          projectPath: root,
+          title,
+          modelId: "coding",
+          workspaceId: "ws-1",
+          taskId: "task-1",
+          branch: "feature/review",
+          operatorDigest: digest,
+        }).id,
+      run: (taskId, runId): void => {
+        history.bindRun(taskId, runId);
+        ledger.create(snapshot(runId));
+      },
+    };
+  }
+  const end = (
+    ledger: ReturnType<typeof createCodingRuntimeRunStore>,
+    runId: string,
+    outcome: Partial<CodingRuntimeSnapshot>,
+  ): void => {
+    ledger.transition(runId, {
+      state: "succeeded",
+      revision: 1,
+      updatedAt: at,
+      terminalAt: at,
+      ...outcome,
+    });
+  };
+
+  it("names an interrupted run with its cause and drops the plain recovery code", () => {
+    const { ledger, history, task, run } = fixture();
+    const id = task("Review");
+    run(id, "run-1");
+    end(ledger, "run-1", { state: "recovery-required", failureCode: "recovery-required" });
+    run(id, "run-2");
+    end(ledger, "run-2", { state: "recovery-required", failureCode: "runtime-failed" });
+    expect(history.get(id)?.runNotes).toEqual([
+      { runId: "run-2", interrupted: true, cause: "runtime-failed" },
+      { runId: "run-1", interrupted: true },
+    ]);
+  });
+
+  it("notes only the unproven end of a finished run, and the late proof removes the note", () => {
+    const { ledger, history, task, run } = fixture();
+    const id = task("Review");
+    run(id, "run-1");
+    expect(history.get(id)?.runNotes).toBeUndefined();
+    end(ledger, "run-1", {});
+    expect(history.get(id)?.runNotes).toBeUndefined();
+    ledger.recordProcessEnd?.("run-1", "unconfirmed");
+    expect(history.get(id)?.runNotes).toEqual([{ runId: "run-1", processEnd: "unconfirmed" }]);
+    ledger.recordProcessEnd?.("run-1", "done");
+    expect(history.get(id)?.runNotes).toBeUndefined();
+  });
+
+  it("keeps a note until a person closes it and leaves the task's place in the list", () => {
+    const { ledger, history, db, task, run } = fixture();
+    const id = task("Review");
+    const other = task("Other");
+    for (const [taskId, runId] of [
+      [id, "run-1"],
+      [other, "run-2"],
+    ] as const) {
+      run(taskId, runId);
+      end(ledger, runId, { state: "recovery-required", failureCode: "recovery-required" });
+    }
+    const updated = (): unknown => db.prepare("SELECT id, updated_at FROM chats ORDER BY id").all();
+    const before = updated();
+    // Another task's run is not this task's to close.
+    history.update(id, { closedRunNote: "run-2" });
+    expect(history.get(id)?.runNotes).toHaveLength(1);
+    expect(history.get(other)?.runNotes).toHaveLength(1);
+    expect(history.update(id, { closedRunNote: "run-1" }).runNotes).toBeUndefined();
+    expect(history.get(other)?.runNotes).toHaveLength(1);
+    expect(updated()).toEqual(before);
+    expect(ledger.get("run-1")).toMatchObject({ state: "recovery-required", noteClosed: true });
+  });
+
+  it("shows the newest five and never a run that still works", () => {
+    const { ledger, history, task, run } = fixture();
+    const id = task("Review");
+    for (let index = 1; index <= 7; index += 1) {
+      run(id, `run-${String(index)}`);
+      end(ledger, `run-${String(index)}`, {
+        state: "recovery-required",
+        failureCode: "recovery-required",
+      });
+    }
+    run(id, "run-8");
+    history.update(id, { closedRunNote: "run-8" });
+    expect(ledger.get("run-8")?.noteClosed).toBeUndefined();
+    expect(history.get(id)?.runNotes?.map((note) => note.runId)).toEqual([
+      "run-7",
+      "run-6",
+      "run-5",
+      "run-4",
+      "run-3",
+    ]);
   });
 });
 
@@ -1358,9 +1590,9 @@ describe("workbench slots", () => {
     const { first, second } = slotStores();
     first.create(snapshot("run-a"));
     second.create(snapshot("run-b"));
-    expect(second.markNonterminalRecoveryRequired(at)).toEqual(["run-b"]);
+    expect(second.closeInterruptedRuns(at)).toMatchObject([{ runId: "run-b" }]);
     expect(first.get("run-a")?.state).toBe("starting");
-    expect(first.markNonterminalRecoveryRequired(at)).toEqual(["run-a"]);
+    expect(first.closeInterruptedRuns(at)).toMatchObject([{ runId: "run-a" }]);
   });
 
   it("refuses a slot outside the schema's range", () => {
@@ -1383,39 +1615,23 @@ describe("workbench slots", () => {
 });
 
 describe("run ledger", () => {
-  it("guards the exact checkout for a legacy recovery in a retired Workbench", () => {
-    using db = new DatabaseSync(":memory:");
-    runMigrations(db);
-    const ledger = createCodingRuntimeRunStore(db);
-    const otherDigest = "b".repeat(64);
-    const old = ledger.forWorkbench(15);
-    old.create(snapshot("run-legacy"));
-    expect(ledger.hasUnacknowledgedWorkspaceRecovery(digest)).toBe(false);
-
-    expect(ledger.markNonterminalRecoveryRequired(at)).toEqual(["run-legacy"]);
-    expect(old.get("run-legacy")?.workspaceId).toBeUndefined();
-    expect(ledger.hasUnacknowledgedWorkspaceRecovery(digest)).toBe(true);
-    expect(ledger.hasUnacknowledgedWorkspaceRecovery(otherDigest)).toBe(false);
-
-    old.acknowledgeRecovery("run-legacy", at);
-    expect(ledger.hasUnacknowledgedWorkspaceRecovery(digest)).toBe(false);
-  });
-
-  it("recovers every occupied Workbench, even when its slot is no longer offered", () => {
+  it("closes the runs of every occupied Workbench, even when its slot is no longer offered", () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);
     const ledger = createCodingRuntimeRunStore(db);
     const slots = [0, 1, 2, 4, 15];
     for (const slot of slots) {
       ledger.create(
-        { ...snapshot(`run-${String(slot)}`), workspaceId: `ws-${String(slot)}` },
-        undefined,
+        {
+          ...snapshot(`run-${String(slot)}`),
+          workspaceId: privateWorkspaceId(`ws-${String(slot)}`),
+        },
         slot,
       );
     }
 
     expect(ledger.listRecentActive()).toHaveLength(slots.length);
-    const recovered = ledger.markNonterminalRecoveryRequired(at);
+    const recovered = ledger.closeInterruptedRuns(at).map(({ runId }) => runId);
     expect(recovered).toHaveLength(slots.length);
     for (const slot of slots) {
       const runId = `run-${String(slot)}`;
@@ -1428,20 +1644,17 @@ describe("run ledger", () => {
       });
       expect(ledger.workbenchSlotOf(runId)).toBe(slot);
     }
-    expect(ledger.markNonterminalRecoveryRequired(at)).toEqual([]);
-    expect(
-      ledger
-        .forWorkbench(4)
-        .listRecentActive()
-        .map(({ runId }) => runId),
-    ).toEqual(["run-4"]);
+    expect(ledger.closeInterruptedRuns(at)).toEqual([]);
+    expect(ledger.listRecentActive()).toEqual([]);
   });
 
   it("keeps the accepted workspace and affiliation across transitions and a new ledger view", () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);
     const ledger = createCodingRuntimeRunStore(db);
-    ledger.forWorkbench(2).create({ ...snapshot(), workspaceId: "workspace-accepted" });
+    ledger
+      .forWorkbench(2)
+      .create({ ...snapshot(), workspaceId: privateWorkspaceId("workspace-accepted") });
     ledger.transition("run-1", { state: "running", revision: 1, updatedAt: at });
 
     const reopened = createCodingRuntimeRunStore(db);
@@ -1459,14 +1672,16 @@ describe("run ledger", () => {
     const ledger = createCodingRuntimeRunStore(db);
 
     for (const workspaceId of ["", "/fixture/workspace", "a".repeat(129)]) {
-      expect(() => ledger.create({ ...snapshot(), workspaceId })).toThrow(/workspaceId/u);
+      expect(() =>
+        ledger.create({ ...snapshot(), workspaceId: workspaceId as PrivateWorkspaceId }),
+      ).toThrow(/workspaceId/u);
     }
     expect(ledger.listAll()).toEqual([]);
   });
 });
 
 describe("codingRunExecutes", () => {
-  it("counts only an unsettled run that is not awaiting recovery", () => {
+  it("counts only an unsettled run that was not interrupted", () => {
     const running = { ...snapshot(), state: "running" as const };
     expect(codingRunExecutes(running)).toBe(true);
     expect(codingRunExecutes(snapshot())).toBe(true);
@@ -1474,7 +1689,5 @@ describe("codingRunExecutes", () => {
     expect(codingRunExecutes({ ...running, terminalAt: at })).toBe(false);
     const recovery = { ...snapshot(), state: "recovery-required" as const };
     expect(codingRunExecutes(recovery)).toBe(false);
-    const acknowledged: CodingRuntimeSnapshot = { ...recovery, recoveryAcknowledgedAt: at };
-    expect(codingRunExecutes(acknowledged)).toBe(false);
   });
 });

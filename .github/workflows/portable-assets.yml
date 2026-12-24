@@ -67,6 +67,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release-candidate.mjs --plan
 
+      # A re-run exists to measure what an earlier attempt could not. If the plan no longer gives this
+      # run the build, every build job would be skipped and the run would turn green unmeasured.
+      - name: Fail a re-run that no longer owns a build
+        if: ${{ github.run_attempt != '1' && steps.plan.outputs.portable-build != 'dev-rehearsal' }}
+        run: |
+          echo "This re-run owns no portable build, so it cannot measure this commit." >&2
+          exit 1
+
   stage:
     name: Stage and smoke portable asset (${{ matrix.platform_target }})
     needs: rehearsal-readiness
@@ -78,7 +86,7 @@ jobs:
           - platform_target: windows-x64
             runner: windows-2025
           - platform_target: macos-arm64
-            runner: macos-15
+            runner: macos-26
           - platform_target: macos-x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
@@ -134,6 +142,10 @@ jobs:
         run: npm run provision:ripgrep
       - name: Prepare approved sidecar payloads
         run: node scripts/prepare-approved-sidecar-payloads.mjs --target ${{ matrix.platform_target }}
+      - name: Run executable secure-read adversarial harness
+        # Both macOS legs: Windows runs it beside its stage, in secure-read-harness below.
+        if: startsWith(matrix.platform_target, 'macos-')
+        run: node native/secure-workspace-read/test-protocol.mjs
       - name: Stage stable unsigned runtime for Keiko release trust
         if: ${{ github.event_name == 'push' }}
         run: node scripts/run-portable-assets-stage.mjs --target ${{ matrix.platform_target }} --release
@@ -168,8 +180,10 @@ jobs:
           retention-days: 30
 
   # #4931: the adversarial harness compiles the secure-read helper from source and attacks it. It
-  # shares nothing with staging, so it runs beside each target's stage instead of ahead of it
-  # (Windows: 4.8 minutes off the tag build's critical path); assemble still needs it.
+  # shares nothing with staging, so on Windows it runs beside the stage instead of ahead of it
+  # (4.8 minutes off the tag build's critical path); assemble still needs it. The macOS stages run it
+  # themselves: GitHub often has no macOS runner, and every extra macOS job is one more wait for one
+  # (31 minutes for a runner that never came, run 50867012808).
   secure-read-harness:
     name: Secure-read adversarial harness (${{ matrix.platform_target }})
     needs: rehearsal-readiness
@@ -180,10 +194,6 @@ jobs:
         include:
           - platform_target: windows-x64
             runner: windows-2025
-          - platform_target: macos-arm64
-            runner: macos-15
-          - platform_target: macos-x64
-            runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read

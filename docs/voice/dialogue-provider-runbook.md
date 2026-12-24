@@ -169,10 +169,10 @@ Then walk the colleague-like conversation. Each step maps to an Epic #1556 accep
    - **Knowledge Pod / repository scope** — connect the scope, then speak. Verify the spoken user
      message, grounded answer, and sources appear in the same chat, and that MemoriaViva processes the
      turn exactly as it does for typed input (AC2).
-   - **Staged attachment** — in a chat with NO connected scope, attach a document, then speak. The chips
+   - **Staged attachment** — in a chat with NO connected scope, attach a document, then speak. The cards
      stay visible and removable in the dialogue composer, and the spoken turn carries the same
-     attachment descriptors plus extracted document context a typed turn would; the post-send
-     "documents included as context" note names exactly the documents that turn carried, and the chips
+     attachment descriptors plus extracted document context a typed turn would; the sent
+     question shows exactly the files that turn carried as cards, and the composer's cards
      clear once it settles (ADR-0154 D1/D5).
      Attachments and a grounding scope cannot be combined: the grounded route has no attachment channel,
      so a typed send is rejected and a spoken turn proceeds without the attachments while surfacing the

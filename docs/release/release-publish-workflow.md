@@ -42,8 +42,12 @@ A stable release starts from a reviewed, unpublished version already integrated 
    for a successful request.
    Merges that land on `dev` after the button was pressed do not move the tag; they belong to the next
    release. A failed tag build or required check stops the release; re-running the failed workflow
-   continues it (a failed tag build is re-run whole, never with "Re-run failed jobs": the npm root
-   and the portable bundle must come from one attempt, and the publisher refuses a mix), and a fix that needs a new `dev` commit needs a new press. A failed publish is never
+   continues it (for a failed tag build "Re-run failed jobs" is enough when the tagged commit holds
+   `scripts/lib/portable-stage-attempt.mjs`; a tag cut earlier is re-run whole. The assembly and the
+   publisher accept targets staged in an earlier attempt of the same run, never a newer one, and each
+   stays bound to the run, the commit, the tag and its digest; a tag build whose
+   failed jobs all executed zero steps under a pinned runner-failure annotation has them re-run automatically,
+   up to three attempts at once and eight through the scheduled sweep, ADR-0161), and a fix that needs a new `dev` commit needs a new press. A failed publish is never
    retried automatically: press the button again. The only exception is a failed first publish attempt whose
    failed jobs all executed zero steps under a pinned runner-failure annotation (ADR-0161): the
    advance re-runs its failed jobs once (#4804). After any failure, "Re-run failed jobs" on the publish run
@@ -57,7 +61,7 @@ A stable release starts from a reviewed, unpublished version already integrated 
    `dev` with the version (`.github/workflows/npm-folder-publish.yml`). The workflow refuses a
    version whose product release or npm package does not exist and a version that already has its
    prerelease. It qualifies `keiko-macos-arm64.npm.zip`, `keiko-macos-x64.npm.zip` and
-   `keiko-windows-x64.npm.zip` by starting each on its own platform (`macos-15`, `macos-15-intel`,
+   `keiko-windows-x64.npm.zip` by starting each on its own platform (`macos-26`, `macos-15-intel`,
    `windows-2025`), and only when all three pass and each ZIP is byte for byte the one its leg
    tested, attests their build provenance and publishes them with their `.sha256` files as the
    GitHub prerelease `npm-folder-<version>` (tag on the commit of `v<version>`, never marked latest).

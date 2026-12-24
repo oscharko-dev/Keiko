@@ -527,7 +527,7 @@ so the existing tests that do not supply it continue to compile.
 - ADR-0014 / ADR-0016: not restored (see `docs/adr/README.md`); the workspace shell is now
   governed by ADR-0026 through ADR-0030, and the Files Explorer mutation routes by ADR-0097.
   Historically these records provided the `BrowserWidget` mount-point and route-family
-  cross-references; consult the superseding ADRs for the current locations.
+  cross-references. The `BrowserWidget` window was retired with #4876.
 - Issue #61: Parent epic — local workspace shell.
 - Issue #76: Browser tool boundary (this ADR).
 - [Chrome DevTools Protocol documentation](https://chromedevtools.github.io/devtools-protocol/)

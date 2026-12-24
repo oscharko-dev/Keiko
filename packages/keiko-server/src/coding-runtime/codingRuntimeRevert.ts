@@ -1,5 +1,10 @@
 import type { CodingWorkbenchRuntimeFailureCode } from "@oscharko-dev/keiko-contracts";
-import type { CodingWorkbenchRuntimeRevertIndexOutcome } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES,
+  isCodingWorkbenchTurnFilePath,
+  type CodingWorkbenchRuntimeRevertIndexOutcome,
+  type CodingWorkbenchRuntimeTurnFile,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 /**
  * The turn-revert vocabulary every layer of the Workbench shares (B3, S04): the runtime port that
@@ -57,6 +62,8 @@ export interface CodingRuntimeRevertCounts {
 
 export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly staged: boolean;
+  /** The first files of the newest turn a list can name; absent for a staged undo. */
+  readonly files?: readonly CodingWorkbenchRuntimeTurnFile[] | undefined;
   /** What the undo did to the Git index of the paths the turn staged; absent when none (U-34b). */
   readonly index?: CodingWorkbenchRuntimeRevertIndexOutcome | undefined;
   /** Index paths of the newest turn an undo can still take back; absent when none. */
@@ -65,6 +72,20 @@ export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly indexIncomplete?: boolean | undefined;
   /** An Undo or Restore the files could not settle holds the next turn back; absent otherwise. */
   readonly unsettled?: boolean | undefined;
+}
+
+/** The files of a turn as the browser lists them: bounded, and none whose path hides something. */
+export function listedTurnFiles(
+  files: readonly {
+    readonly file: string;
+    readonly additions: number;
+    readonly deletions: number;
+  }[],
+): readonly CodingWorkbenchRuntimeTurnFile[] {
+  return files
+    .filter(({ file }) => isCodingWorkbenchTurnFilePath(file))
+    .slice(0, CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES)
+    .map(({ file, additions, deletions }) => ({ path: file, additions, deletions }));
 }
 
 export type CodingRuntimeRevertResult =

@@ -352,8 +352,9 @@ files were written and in what order, without real filesystem side-effects.
 `WorkspaceWriter` exposes four operations: `writeFileUtf8`, `mkdirp`, `remove`, `rename`. Every
 call site in `patch.ts` receives an absolute path that was already validated by
 `resolveWithinWorkspace + isDenied` before it reaches the writer (`src/tools/patch.ts:42–57`,
-`src/tools/patch.ts:223–231`). The writer adapter (`nodeWorkspaceWriter`) is deliberately thin — it
-contains no validation logic — because validation belongs to the caller, not the IO adapter.
+`src/tools/patch.ts:223–231`). The contained writer rechecks the parent and target identities at the write boundary.
+A patch deletion requests retention through `remove`. Scoped writers forward that request after
+their own validation.
 
 ### D4 — Patch validation rules, dry-run-never-writes, and fail-closed atomic apply
 
@@ -412,10 +413,87 @@ forwarding to non-replay sinks.
 raises `PatchValidationError` and writes nothing; (b) check `signal.aborted` before and during write
 planning — raises `CommandCancelledError` and writes nothing; (c) compute all new file contents in
 memory (pure); (d) write phase with rollback: if any write fails or cancellation is requested after
-a write, already-written files are restored from their in-memory originals before the error
-propagates. The atomicity
-bound is best-effort: a process kill during the rollback itself (e.g. OOM) can leave files in a
-partially reverted state, as there is no journal. This is documented, not papered over.
+a write, the writer attempts to undo completed changes in reverse order. For modification or
+deletion, the Node writer retains the original in the same directory until the patch commits.
+On Windows a handle without delete sharing can block removal of every hard link to the
+original. The writer checks the original's identity and bytes and attempts a same-name
+rename before adding a link. A sharing refusal here leaves the original alone and creates
+no alias. A handle acquired later can still prevent replacement or cleanup. After a failed
+replacement the writer tries to remove its verified staging link and checks the original
+again. A Windows sharing refusal during removal permits one immediate retry after another
+ownership check. If both names still identify exactly the original file and bytes, the
+edit is refused with cleanup pending. Earlier changes still roll back in reverse order,
+each only after its own proof. Missing proof or a failed restoration requires review.
+Restoring a deleted file recreates its name only if still vacant. A new lock can prevent
+removal of the staging link at this point too. Once all restorations have run, the
+Workbench checks each remaining pair independently, including earlier deletions.
+Before the first Windows Workbench link, the writer prepares and flushes the temporary
+files. V112 records the whole batch in the private SQLite store. Each locator binds the
+canonical root, target, reserved name, root and parent identities and file identity.
+The writer commits with full synchronization, then takes an immediate transaction and
+checks the records again. It holds that claim through synchronous publication, rollback
+and cleanup. A competing startup that claimed an unused reservation first prevents
+publication. A process exit releases the SQLite lock. No retry timer runs under it.
+
+Startup and later authorized access to the exact target claim each record before
+inspecting the names. An absent reserved name clears only the record. When both names
+still identify the same recorded regular file and there are exactly two links, Keiko
+removes only the reserved name. An editor may have changed the bytes while holding
+that file. They remain at the working name and go through the ordinary read, approval
+and patch checks. When replacement already succeeded, discarding a lone original
+requires its recorded bytes and identity and the complete replacement's file ID and
+bytes. A missing working name after deletion requires a committed deletion receipt.
+A verified exclusive creation with only the temporary name still locked counts as
+applied. Failed withdrawal of an earlier creation still counts as incomplete rollback.
+
+A held name or an unproven record stays pending. Only the authorized target receives
+the validated reserved basename. A lost or unreadable locator may make even that name
+unavailable. The Activity Log receives counts and failure categories. This maintenance
+never scans directories. Checks and unlink remain separate filesystem operations.
+
+A scanner may hold the private Windows write file after publication failed. Its removal
+gets one immediate retry with a fresh identity check. A retained single-link temporary
+counts as pending cleanup. Reporting that no edit was applied additionally requires proof
+of the original destination and bytes, or confirmed absence for a creation. A published
+or unproven change still follows the rollback and review rules.
+
+For Windows replacement the writer keeps the original under a hard link and replaces the
+target in one rename. The old file stays at its name until publication. A read handle pins
+the flushed replacement across the rename. The writer compares its bytes with the intended
+text before publication. It verifies that the final name is a regular single-link file with
+the device and file ID of the pinned file and the exact
+intended bytes, read through one guarded descriptor. Publication does not depend on
+timestamps surviving the rename. A fresh full snapshot binds rollback. If proof fails,
+the writer keeps the retained original for review. A crash before publication can leave
+an extra link to the intact original.
+
+Before undoing a creation or modification the writer verifies the published file's identity
+and bytes. To undo a Windows replacement it also pins and verifies the retained original,
+then restores it with a single replacing rename and repeats the identity and byte checks
+at the target. A refused rename keeps the published file in place and the retained original
+available. The identity checks and the rename remain separate operations. A changed file
+observed before restoration prevents that rename. Restoring a deletion requires a vacant name. The
+writer refuses to replace or remove a source that it cannot retain. Another effect on a deletion source in the same patch is
+refused. An incomplete restore requires workspace review. Rollback covers files. Empty parent
+directories created during the attempt may remain.
+
+When the link operation explicitly reports unavailable support (`ENOTSUP`, `EOPNOTSUPP` or
+`ENOSYS`), Windows refuses replacement of an existing file to avoid vacating its name.
+Other operations use a checked same-directory rename for staging, publication and restoration.
+It reserves each vacant destination exclusively, verifies the reservation, directory and source
+again before the rename, and verifies the moved file's identity and bytes. A moved original joins
+rollback before its replacement is published. Permissions, conflicts, other I/O errors or an
+unverifiable file do not trigger this fallback. Readers can briefly observe a missing name or an
+empty reservation. Node offers no portable atomic no-replace rename, so checking ownership and
+renaming remain distinct operations. A process kill in between may leave a reservation for review.
+
+The final live guard commits the patch. Cleanup then discards each retained original independently.
+A locked original cannot reverse a committed edit. The Workbench records committed originals
+in the digest-only V111 cleanup table before discard. V112 also uses the pre-link records
+above for Windows publication. Legacy receipts without a locator can be recovered only
+under an authorized access in their scope. The writer checks identity and bytes again.
+Missing proof leaves the file for human recovery. A process kill during a multi-file
+write can still leave a partial edit.
 
 ### D5 — Redaction at the tool-output edge; tool stdout never enters a HarnessEvent
 
@@ -550,9 +628,13 @@ Tool consumers (`WorkspaceToolHost` callers) depend only on the `ToolPort` inter
   interpreter/package-runner defaults — reduces the impact of exfiltration but does not eliminate
   it (hardcoded URLs, timing side-channels). This is the most significant residual risk in this
   wave. It is documented, not hidden.
-- **Rollback atomicity is best-effort.** Multi-file patch apply uses an in-memory originals buffer
-  and re-writes files on failure. A process kill (OOM, `SIGKILL` from the OS) during rollback can
-  leave the working tree in a partially reverted state. There is no write-ahead log or journal. For
+- **Rollback atomicity is best-effort.** The production patch writer retains each original file
+  during replacement or deletion. D4 describes the Windows sharing check, single replacing
+  rename and restricted fallback for filesystems without links. Rollback checks the published file's identity
+  and contents before removing it. If another writer has changed the file, Keiko preserves
+  the competing work and reports incomplete restoration for review. A process kill (OOM, `SIGKILL` from the OS) during rollback can
+  leave the working tree in a partially reverted state. The Windows staging records above recover private names.
+  They cannot reconstruct a whole multi-file rollback. For
   the regulated environment, the mitigating control is that the developer reviews and commits:
   `git status` exposes any partial write, and the repository's VCS history is the recovery path.
 - **Windows termination safety deliberately caps concurrency.** At most three Windows

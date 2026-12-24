@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <link rel="stylesheet" href="keiko-inputs.css" />
   </head>
   <body class="ds">
@@ -29,6 +30,7 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -256,8 +258,24 @@
           <div>
             <div class="c-label" id="reviewers-label">Reviewers</div>
             <div class="c-tagfield" id="tagfield">
-              <span class="c-tag">@maya<button aria-label="Remove @maya">✕</button></span>
-              <span class="c-tag">@theo<button aria-label="Remove @theo">✕</button></span>
+              <span class="c-tag"
+                >@maya<button aria-label="Remove @maya">
+                  <span
+                    class="ico"
+                    data-licon="close"
+                    data-size="12"
+                    aria-hidden="true"
+                  ></span></button
+              ></span>
+              <span class="c-tag"
+                >@theo<button aria-label="Remove @theo">
+                  <span
+                    class="ico"
+                    data-licon="close"
+                    data-size="12"
+                    aria-hidden="true"
+                  ></span></button
+              ></span>
               <input
                 type="text"
                 placeholder="Add…"
@@ -308,21 +326,7 @@
             <output class="c-field-hint" id="file-result">No files selected.</output>
             <div class="c-label">Example of measured upload progress</div>
             <div class="c-fileitem">
-              <span class="fi"
-                ><svg
-                  aria-hidden="true"
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.6"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d="M7 3 h7 l5 5 v13 H7 Z" />
-                  <path d="M14 3 v5 h5" /></svg
-              ></span>
+              <span data-file="keiko-tokens.css" data-size="22"></span>
               <div style="flex: 1">
                 <div class="nm">keiko-tokens.css <span class="mt">· 16.3 KB · 72%</span></div>
                 <div class="bar"><i style="width: 72%"></i></div>

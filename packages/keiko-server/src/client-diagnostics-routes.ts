@@ -44,8 +44,8 @@
 // pass needs to find.
 //
 // PR #3625 review: a message report whose `gitClientOperation.outcome` is not a failure (an
-// add-repository dialog discarding a result that actually succeeded, or a manual status/branches/
-// summary retry that recovered or was superseded by a newer read) spends the ROUTINE budget instead
+// add-repository dialog discarding a result that actually succeeded, or a manual Git read
+// retry that recovered or was superseded by a newer read) spends the ROUTINE budget instead
 // of the message shape's usual failure budget — the one outcome-conditional exception to "a message
 // report is always a failure budget". `logClientGitOperationSettled` also diverts that same routine
 // evidence to its own lifecycle-appropriate operation, `client.git-operation.settled`, at info with
@@ -82,6 +82,7 @@ import {
   CLIENT_CODING_WORKBENCH_TOOL_PROFILES,
   CLIENT_CODING_WORKBENCH_INTERACTIONS,
   CLIENT_CODING_WORKBENCH_READINESS_RETRY_OUTCOMES,
+  CLIENT_CODING_WORKBENCH_START_BLOCKERS,
   CLIENT_CODING_WORKBENCH_DELIVERY_STEPS,
   CLIENT_CODING_WORKBENCH_DELIVERY_STATES,
   CLIENT_CODING_WORKBENCH_PROGRESS_STATES,
@@ -104,6 +105,7 @@ import {
   CLIENT_GROUNDING_MUTATION_SURFACES,
   CLIENT_VOICE_DIALOGUE_FAILURE_STAGES,
   CLIENT_GIT_CLIENT_OPERATION_KINDS,
+  CLIENT_GIT_RETRY_OPERATION_KINDS,
   CLIENT_GIT_CLIENT_OPERATION_FAILURE_OUTCOMES,
   CLIENT_SESSION_REPAIR_ROUTINE_OUTCOMES,
   isClientBindingIngestRequest,
@@ -669,7 +671,7 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "gateway-catalog-adoption",
   "gateway-profile-refresh",
   "model-selection-availability",
-  "markdown-copy-feedback",
+  "copy-feedback",
   "transcript-navigation",
   "modal-focus-restoration",
   "browser-approval",
@@ -1032,7 +1034,11 @@ const CLIENT_SESSION_REPAIR_ACTIVITY_LOG_FAILURES = [
   "replay-skipped",
   "repair-failed",
 ] as const;
-const CLIENT_SESSION_REPAIR_ACTIVITY_LOG_RECOVERIES = ["replayed", "stream-repaired"] as const;
+const CLIENT_SESSION_REPAIR_ACTIVITY_LOG_RECOVERIES = [
+  "replayed",
+  "reads-resumed",
+  "stream-repaired",
+] as const;
 const CLIENT_SESSION_REPAIR_ACTIVITY_LOG_STREAMS = ["run-events", "shared-event-source"] as const;
 
 const CLIENT_SESSION_REPAIR_RECOVERED_OPERATION = defineActivityLogOperation({
@@ -1062,6 +1068,8 @@ const CLIENT_SESSION_REPAIR_RECOVERED_OPERATION = defineActivityLogOperation({
       required: true,
       maxLength: 128,
     },
+    // Reads the window held back since its session was lost; absent for a stream.
+    withheldReads: { type: "integer", dataClass: "count", required: false },
     ...CLIENT_DOCUMENT_FIELDS,
   },
   causal: "correlation",
@@ -1134,6 +1142,8 @@ const CLIENT_SESSION_REPAIR_FAILED_OPERATION = defineActivityLogOperation({
       required: true,
       maxLength: 128,
     },
+    // Reads the window held back since its session was lost; absent for a stream.
+    withheldReads: { type: "integer", dataClass: "count", required: false },
     ...CLIENT_DOCUMENT_FIELDS,
   },
   causal: "correlation",
@@ -1160,14 +1170,7 @@ const CLIENT_GIT_OPERATION_ATTEMPTED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: [
-        "status-read",
-        "branches-read",
-        "summary-read",
-        "remotes-read",
-        "repository-clone",
-        "repository-register",
-      ],
+      values: [...CLIENT_GIT_RETRY_OPERATION_KINDS, "repository-clone", "repository-register"],
     },
   },
   causal: "correlation",
@@ -1435,6 +1438,8 @@ const CLIENT_EVIDENCE_INSPECTED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const RESTORED_RUN_COUNT = { type: "integer", dataClass: "count", required: true } as const;
+
 // #3876 review: after a reload the Workbench restores a settled run's conversation from Coding
 // History into the timeline, within the safe-activity contract's bounds, and shows what the feed
 // cannot carry in the transcript. One line per distinct restoration: where the run's messages went,
@@ -1449,12 +1454,12 @@ const CLIENT_CODING_RUN_RESTORED_OPERATION = defineActivityLogOperation({
   owner: "keiko-server",
   emitter: "client-diagnostics-routes.logCodingClientReport",
   fields: {
-    timelineCount: { type: "integer", dataClass: "count", required: true },
-    transcriptCount: { type: "integer", dataClass: "count", required: true },
-    cutCount: { type: "integer", dataClass: "count", required: true },
-    turnCount: { type: "integer", dataClass: "count", required: true },
-    feedBytes: { type: "integer", dataClass: "count", required: true },
-    transcriptChars: { type: "integer", dataClass: "count", required: true },
+    timelineCount: RESTORED_RUN_COUNT,
+    transcriptCount: RESTORED_RUN_COUNT,
+    cutCount: RESTORED_RUN_COUNT,
+    turnCount: RESTORED_RUN_COUNT,
+    feedBytes: RESTORED_RUN_COUNT,
+    transcriptChars: RESTORED_RUN_COUNT,
     historyTruncated: { type: "boolean", dataClass: "closed-enum", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -1564,6 +1569,12 @@ const CLIENT_CODING_WORKBENCH_INTERACTION_OPERATION = defineActivityLogOperation
       dataClass: "closed-enum",
       required: false,
       values: CLIENT_CODING_WORKBENCH_READINESS_RETRY_OUTCOMES,
+    },
+    startBlocker: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: CLIENT_CODING_WORKBENCH_START_BLOCKERS,
     },
     attempt: { type: "integer", dataClass: "count", required: false },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
@@ -3275,6 +3286,12 @@ function sessionRepairCorrelation(request: ClientSessionRepairIngestRequest): {
   };
 }
 
+function withheldReadCount(request: ClientSessionRepairIngestRequest): {
+  readonly withheldReads?: number;
+} {
+  return request.withheldReads === undefined ? {} : { withheldReads: request.withheldReads };
+}
+
 function logClientSessionRepairRecovered(
   request: ClientSessionRepairIngestRequest & {
     readonly outcome: (typeof CLIENT_SESSION_REPAIR_ACTIVITY_LOG_RECOVERIES)[number];
@@ -3288,6 +3305,7 @@ function logClientSessionRepairRecovered(
       {
         outcome: request.outcome,
         ...sessionRepairCorrelation(request),
+        ...withheldReadCount(request),
         completeness: "complete",
         loss: "none",
       },
@@ -3336,6 +3354,7 @@ function logClientSessionRepairFailed(
       {
         outcome: request.outcome,
         ...sessionRepairCorrelation(request),
+        ...withheldReadCount(request),
         completeness: "complete",
         loss: "none",
       },
@@ -3351,7 +3370,7 @@ function logClientSessionRepair(
 ): void {
   const correlationId = reportCorrelationId(request.correlationId, ingestCorrelationId);
   const { outcome, stream } = request;
-  if (outcome === "replayed" || outcome === "stream-repaired") {
+  if (outcome === "replayed" || outcome === "reads-resumed" || outcome === "stream-repaired") {
     logClientSessionRepairRecovered({ ...request, outcome }, correlationId);
     return;
   }

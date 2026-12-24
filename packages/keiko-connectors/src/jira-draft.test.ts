@@ -20,7 +20,12 @@ import {
   type JiraDraft,
 } from "./jira-draft.js";
 import type { JiraTraceRequest } from "./jira-requirement-trace.js";
-import { executeJiraDraftItem, findJiraDraftItem } from "./jira-managed-mutations.js";
+import {
+  executeJiraDraftItem,
+  executeJiraManagedMutation,
+  findJiraDraftItem,
+  jiraDraftFieldRefusals,
+} from "./jira-managed-mutations.js";
 import { field, LINKS_FIELD, response } from "../../../tests/support/jira-managed-remote.js";
 
 const LABELS = {
@@ -194,6 +199,29 @@ describe("parseJiraDraft", () => {
       "ref-cycle",
       undefined,
     ],
+    [
+      "a requirement spelled with its document on one twin and without on the other",
+      {
+        items: [
+          item("a", { fields: { summary: "A" }, requirementIds: ["REQ-1"] }),
+          item("b", { fields: { summary: "A" }, requirementIds: ["0123abcd:REQ-1"] }),
+        ],
+      },
+      "item-requirements",
+      2,
+    ],
+    [
+      "the same, where two documents hold the id",
+      {
+        items: [
+          item("a", { fields: { summary: "A" }, requirementIds: ["0123abcd:REQ-1/AC1"] }),
+          item("b", { fields: { summary: "A" }, requirementIds: ["ffffffff:REQ-1/AC1"] }),
+          item("c", { fields: { summary: "A" }, requirementIds: ["REQ-1/AC1"] }),
+        ],
+      },
+      "item-requirements",
+      3,
+    ],
   ])("names the problem of %s", (_name, args, problem, position) => {
     expect(checkJiraDraft(args)).toEqual({
       ok: false,
@@ -217,6 +245,34 @@ describe("parseJiraDraft", () => {
       "sub2",
       "sub1",
     ]);
+  });
+
+  it.each([
+    ["twins of two documents", ["0123abcd:REQ-1"], ["ffffffff:REQ-1"], {}],
+    ["twins of two requirements", ["REQ-1"], ["0123abcd:REQ-2"], {}],
+    ["items that read differently", ["REQ-1"], ["0123abcd:REQ-1"], { fields: { summary: "B" } }],
+  ])("accepts %s", (_name, first, second, other) => {
+    const twin = { fields: { summary: "A" } };
+    const items = [
+      item("a", { ...twin, requirementIds: first }),
+      item("b", { ...twin, requirementIds: second, ...other }),
+    ];
+    expect(checkJiraDraft({ items }).ok).toBe(true);
+  });
+
+  it("accepts one item that spells a requirement both ways, and twins under different parents", () => {
+    const tests = { fields: { summary: "Tests" } };
+    const child = (ref: string, parent: string, id: string): Record<string, unknown> =>
+      item(ref, {
+        ...tests,
+        parent: { fieldId: "parent", ref: parent },
+        requirementIds: [id],
+      });
+    const both = item("a", { requirementIds: ["0123abcd:REQ-1", "REQ-1"] });
+    const nested = [item("e1"), item("e2"), child("t1", "e1", "0123abcd:REQ-1")];
+    expect(checkJiraDraft({ items: [both] }).ok).toBe(true);
+    expect(checkJiraDraft({ items: [...nested, child("t2", "e2", "REQ-1")] }).ok).toBe(true);
+    expect(checkJiraDraft({ items: [...nested, child("t2", "e1", "REQ-1")] }).ok).toBe(false);
   });
 
   it("has no item-count limit, and refuses unknown top-level keys", () => {
@@ -367,6 +423,22 @@ function syntheticJira(options: {
   });
   return { http, issues, queries };
 }
+const DRAFT_CONTEXT = {
+  invocationId: "draft",
+  correlationId: "draft",
+  signal: new AbortController().signal,
+  beforeEffect: (): boolean => true,
+};
+function draftConnection(
+  jira: ReturnType<typeof syntheticJira>,
+): Parameters<typeof executeJiraDraftItem>[3] {
+  return {
+    deployment: "data-center",
+    baseUrl: "https://jira.example.invalid",
+    http: jira.http,
+    issueTemplates: () => permissiveJiraTemplates(["SYN"], SYNTHETIC_ISSUE_TYPES),
+  };
+}
 function runItem(
   jira: ReturnType<typeof syntheticJira>,
   parsed: JiraDraft,
@@ -376,23 +448,36 @@ function runItem(
 ): ReturnType<typeof executeJiraDraftItem> {
   const entry = parsed.items[index];
   if (entry === undefined) throw new Error("item");
-  return executeJiraDraftItem(
-    entry,
-    keys,
-    {
-      invocationId: "draft",
-      correlationId: "draft",
-      signal: new AbortController().signal,
-      beforeEffect: () => true,
-    },
-    {
-      deployment: "data-center",
-      baseUrl: "https://jira.example.invalid",
-      http: jira.http,
-      issueTemplates: () => permissiveJiraTemplates(["SYN"], SYNTHETIC_ISSUE_TYPES),
-    },
-    trace,
-  );
+  return executeJiraDraftItem(entry, keys, DRAFT_CONTEXT, draftConnection(jira), trace);
+}
+
+/** The trace the server resolves for one requirement: scoped reference, revision, labels. */
+function tracedTo(
+  requirement: string,
+  revision = "0f0f0f0f0f0f",
+  document = "0123abcd",
+): JiraTraceRequest {
+  const footerStart = "----\nKeiko traceability";
+  const footerEnd = "End of Keiko traceability";
+  return {
+    labels: [
+      "keiko-requirement",
+      `keiko-doc-${document}`,
+      `keiko-req-${requirement}`,
+      `keiko-rev-${revision}`,
+    ],
+    footer: [
+      footerStart,
+      `Requirement: ${requirement} · Title`,
+      `Reference: ${document}:${requirement}`,
+      "Source: spec.docx · Section",
+      `Requirement digest: ${revision}`,
+      footerEnd,
+    ].join("\n"),
+    footerStart,
+    footerEnd,
+    replaceLabelPrefixes: ["keiko-rev-"],
+  };
 }
 
 describe("executeJiraDraftItem", () => {
@@ -1202,11 +1287,8 @@ describe("a draft item's identity binds its relation scope", () => {
     "reconciles an appended trace and checks literal text (labels %s)",
     async (labels) => {
       const trace = {
+        ...tracedTo("REQ-NEW"),
         labels: [],
-        footer: "----\nKeiko traceability\nRequirement: REQ-NEW\nEnd of Keiko traceability",
-        footerStart: "----\nKeiko traceability",
-        footerEnd: "End of Keiko traceability",
-        replaceLabelPrefixes: [],
       };
       const parsed = draft([milestone("p", "Topic\n" + trace.footerStart + "\nLiteral")]);
       const jira = syntheticJira({ labels, description: true });
@@ -1235,15 +1317,438 @@ describe("a draft item's identity binds its relation scope", () => {
     expect(both[0]).not.toBe(both[1]);
   });
 
-  it("never reuses a different description when labels are unavailable", async () => {
+  it("creates a separately approved same-title item whose readable description differs (no labels)", async () => {
     const jira = syntheticJira({ labels: false, description: true });
-    await runItem(jira, draft([milestone("red", "Topic red")]), 0);
-    const result = await runItem(jira, draft([milestone("blue", "Topic blue")]), 0);
-    expect(result).toMatchObject({ ok: false, reason: "conflict" });
-    expect(writes(jira)).toBe(1);
-    expect(await runItem(jira, draft([milestone("same", "Topic red")]), 0)).toMatchObject({
-      ok: true,
-      receipt: { issueKey: "SYN-1" },
+    const topics = ["red", "blue"];
+    for (const [index, topic] of topics.entries())
+      for (const attempt of [1, 2])
+        expect(
+          await runItem(jira, draft([milestone(topic, `Topic ${topic}`)]), 0),
+          `${topic} ${String(attempt)}`,
+        ).toMatchObject({ ok: true, receipt: { issueKey: `SYN-${String(index + 1)}` } });
+    expect(writes(jira)).toBe(2);
+  });
+
+  it.each([
+    ["an omitted description", undefined],
+    ["a rich description", { type: "doc" }],
+    ["a layout-only difference", "Topic  red\n"],
+  ])("refuses %s on a create screen without labels", async (_name, description) => {
+    const jira = syntheticJira({
+      labels: false,
+      description: true,
+      existing: [{ key: "SYN-7", id: "10007", fields: { summary: "Milestone", description } }],
+    });
+    expect(await runItem(jira, draft([milestone("red", "Topic red")]), 0)).toMatchObject({
+      ok: false,
+      reason: "conflict",
+    });
+    expect(writes(jira)).toBe(0);
+  });
+
+  it("creates same-title siblings with different descriptions without labels, but no twins", async () => {
+    const jira = syntheticJira({ labels: false, description: true });
+    const siblings = draft([milestone("red", "Topic red"), milestone("blue", "Topic blue")]);
+    for (const index of [0, 1, 0, 1])
+      expect(await runItem(jira, siblings, index)).toMatchObject({
+        ok: true,
+        receipt: { issueKey: `SYN-${String(index + 1)}` },
+      });
+    const twins = draft([milestone("one", "Topic red"), milestone("two", "Topic  red")]);
+    expect(await runItem(jira, twins, 0)).toMatchObject({ ok: false, reason: "conflict" });
+    expect(writes(jira)).toBe(2);
+  });
+
+  describe("source requirements (#4182)", () => {
+    const text = "Shared wording";
+    const story = (ref: string, requirement: string): Record<string, unknown> => ({
+      ...milestone(ref, text),
+      requirementIds: [requirement],
+    });
+
+    it.each([true, false])(
+      "creates and recovers one issue per source for identical wording (labels: %s)",
+      async (labels) => {
+        const jira = syntheticJira({ labels, description: true });
+        for (const [index, requirement] of ["REQ-1", "REQ-2"].entries())
+          for (const attempt of [1, 2])
+            expect(
+              await runItem(
+                jira,
+                draft([story("a", requirement)]),
+                0,
+                new Map(),
+                tracedTo(requirement),
+              ),
+              `${requirement} ${String(attempt)}`,
+            ).toMatchObject({ ok: true, receipt: { issueKey: `SYN-${String(index + 1)}` } });
+        expect(writes(jira)).toBe(2);
+      },
+    );
+
+    it("keeps the sources apart between a joint draft and separate approvals, in either order", async () => {
+      for (const jointFirst of [true, false]) {
+        const jira = syntheticJira({ labels: true, description: true });
+        const joint = async (): Promise<void> => {
+          const both = draft([story("a", "REQ-1"), story("b", "REQ-2")]);
+          const keys = new Map<string, string>();
+          for (const [index, requirement] of ["REQ-1", "REQ-2"].entries()) {
+            const key = `SYN-${String(index + 1)}`;
+            expect(await runItem(jira, both, index, keys, tracedTo(requirement))).toMatchObject({
+              ok: true,
+              receipt: { issueKey: key },
+            });
+            keys.set(both.items[index]?.ref ?? "", key);
+          }
+        };
+        const separate = async (): Promise<void> => {
+          for (const [index, requirement] of ["REQ-1", "REQ-2"].entries())
+            expect(
+              await runItem(
+                jira,
+                draft([story("x", requirement)]),
+                0,
+                new Map(),
+                tracedTo(requirement),
+              ),
+            ).toMatchObject({ ok: true, receipt: { issueKey: `SYN-${String(index + 1)}` } });
+        };
+        for (const step of jointFirst ? [joint, separate, joint] : [separate, joint, separate])
+          await step();
+        expect(writes(jira)).toBe(2);
+      }
+    });
+
+    it("treats an alias and a new content revision of one requirement as the same source", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const first = tracedTo("REQ-1", "aaaaaaaaaaaa");
+      await runItem(jira, draft([story("a", "REQ-1")]), 0, new Map(), first);
+      for (const [requirement, trace] of [
+        ["0123abcd:REQ-1", first],
+        ["REQ-1", tracedTo("REQ-1", "bbbbbbbbbbbb")],
+      ] as const)
+        expect(
+          await runItem(jira, draft([story("a", requirement)]), 0, new Map(), trace),
+        ).toMatchObject({ ok: true, receipt: { issueKey: "SYN-1" } });
+      expect(writes(jira)).toBe(1);
+    });
+
+    it("recognises a staged item whose description already carries another revision's footer", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const staged = (trace: JiraTraceRequest): JiraDraft =>
+        draft([{ ...story("a", "REQ-1"), ...milestone("a", `${text}\n\n${trace.footer}`) }]);
+      const old = tracedTo("REQ-1", "aaaaaaaaaaaa");
+      const current = tracedTo("REQ-1", "bbbbbbbbbbbb");
+      for (const [parsed, trace] of [
+        [staged(old), old],
+        [staged(current), current],
+        [draft([story("a", "REQ-1")]), current],
+      ] as const)
+        expect(await runItem(jira, parsed, 0, new Map(), trace)).toMatchObject({
+          ok: true,
+          receipt: { issueKey: "SYN-1" },
+        });
+      const other = tracedTo("REQ-2");
+      expect(await runItem(jira, staged(other), 0, new Map(), other)).toMatchObject({
+        ok: true,
+        receipt: { issueKey: "SYN-2" },
+      });
+      expect(writes(jira)).toBe(2);
+    });
+
+    it("decides by the labels when a footer is missing, and refuses partly shared sources", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const one = tracedTo("REQ-1");
+      await runItem(jira, draft([story("a", "REQ-1")]), 0, new Map(), one);
+      const stored = jira.issues[0]?.fields;
+      if (stored === undefined) throw new Error("Missing created issue");
+      const both: JiraTraceRequest = {
+        ...one,
+        labels: [...one.labels, ...tracedTo("REQ-2").labels],
+        footer: one.footer.replace(
+          one.footerEnd,
+          `Requirement: REQ-2\nReference: 0123abcd:REQ-2\n${one.footerEnd}`,
+        ),
+      };
+      expect(await runItem(jira, draft([story("a", "REQ-1")]), 0, new Map(), both)).toMatchObject({
+        ok: false,
+        reason: "conflict",
+      });
+      stored.description = text;
+      expect(await runItem(jira, draft([story("a", "REQ-1")]), 0, new Map(), both)).toMatchObject({
+        ok: false,
+        reason: "conflict",
+      });
+      expect(
+        await runItem(jira, draft([story("a", "REQ-2")]), 0, new Map(), tracedTo("REQ-2")),
+      ).toMatchObject({ ok: true, receipt: { issueKey: "SYN-2" } });
+      expect(writes(jira)).toBe(2);
+    });
+
+    const bothOf = (one: JiraTraceRequest, other: JiraTraceRequest): JiraTraceRequest => ({
+      ...one,
+      labels: [...one.labels, ...other.labels],
+      footer: one.footer.replace(
+        one.footerEnd,
+        other.footer.slice(other.footerStart.length + 1).trimEnd(),
+      ),
+    });
+
+    it.each([true, false])(
+      "refuses separate approvals whose sources are partly shared (labels: %s)",
+      async (labels) => {
+        const jira = syntheticJira({ labels, description: true });
+        await runItem(jira, draft([story("a", "REQ-1")]), 0, new Map(), tracedTo("REQ-1"));
+        const wider = bothOf(tracedTo("REQ-1"), tracedTo("REQ-2"));
+        expect(
+          await runItem(jira, draft([story("b", "REQ-1")]), 0, new Map(), wider),
+        ).toMatchObject({ ok: false, reason: "conflict" });
+        expect(writes(jira)).toBe(1);
+      },
+    );
+
+    it("creates every item of one draft whose sources are partly shared, and finds them again", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const items = draft([
+        story("a", "REQ-1"),
+        { ...milestone("b", text), requirementIds: ["REQ-1", "REQ-2"] },
+      ]);
+      const traces = [tracedTo("REQ-1"), bothOf(tracedTo("REQ-1"), tracedTo("REQ-2"))];
+      const keys = new Map<string, string>();
+      for (const [index, trace] of traces.entries()) {
+        const key = `SYN-${String(index + 1)}`;
+        expect(await runItem(jira, items, index, keys, trace)).toMatchObject({
+          ok: true,
+          receipt: { issueKey: key },
+        });
+        keys.set(items.items[index]?.ref ?? "", key);
+      }
+      // Approved again, without the keys of the first run: every item finds its own issue.
+      const again = new Map<string, string>();
+      for (const [index, trace] of traces.entries()) {
+        const result = await runItem(jira, items, index, again, trace);
+        const key = `SYN-${String(index + 1)}`;
+        expect(result).toMatchObject({ ok: true, receipt: { issueKey: key } });
+        again.set(items.items[index]?.ref ?? "", key);
+      }
+      // Alone it takes the first position, which the partly shared issue holds: refused, not doubled.
+      const alone = draft([{ ...milestone("b", text), requirementIds: ["REQ-1", "REQ-2"] }]);
+      expect(await runItem(jira, alone, 0, new Map(), traces[1])).toMatchObject({
+        ok: false,
+        reason: "conflict",
+      });
+      expect(writes(jira)).toBe(2);
+    });
+
+    describe("an item whose own issue stands beside a partly shared one", () => {
+      const both = bothOf(tracedTo("REQ-1"), tracedTo("REQ-2"));
+      const items = draft([
+        story("a", "REQ-1"),
+        { ...milestone("b", text), requirementIds: ["REQ-1", "REQ-2"] },
+      ]);
+      const created = async (): Promise<ReturnType<typeof syntheticJira>> => {
+        const jira = syntheticJira({ labels: true, description: true });
+        await runItem(jira, items, 0, new Map(), tracedTo("REQ-1"));
+        await runItem(jira, items, 1, new Map([["a", "SYN-1"]]), both);
+        expect(writes(jira)).toBe(2);
+        return jira;
+      };
+      const [own] = items.items;
+      const label = own?.identity ?? "";
+
+      it.each([
+        ["only the label from before descriptions counted", [own?.previousIdentity ?? ""]],
+        ["only the version marker", [label.replace("keiko-draft-", "keiko-draft-v2-")]],
+      ])("finds it again when it carries %s", async (_name, identities) => {
+        const jira = await created();
+        const issue = jira.issues[0];
+        if (issue === undefined) throw new Error("issue");
+        const kept = (issue.fields.labels as string[]).filter((one) => !one.includes("-draft-"));
+        issue.fields.labels = [...kept, ...identities];
+        expect(await runItem(jira, items, 0, new Map(), tracedTo("REQ-1"))).toMatchObject({
+          ok: true,
+          receipt: { issueKey: "SYN-1" },
+        });
+        expect(writes(jira)).toBe(2);
+      });
+
+      it("finds it again after a new content revision of its requirement", async () => {
+        const jira = syntheticJira({ labels: true, description: true });
+        // An item staged with its trace block: the block changes with the revision.
+        const staged = (first: JiraTraceRequest): JiraDraft =>
+          draft([
+            { ...milestone("a", `${text}\n\n${first.footer}`), requirementIds: ["REQ-1"] },
+            {
+              ...milestone("b", `${text}\n\n${both.footer}`),
+              requirementIds: ["REQ-1", "REQ-2"],
+            },
+          ]);
+        const before = tracedTo("REQ-1");
+        await runItem(jira, staged(before), 0, new Map(), before);
+        await runItem(jira, staged(before), 1, new Map([["a", "SYN-1"]]), both);
+        const after = tracedTo("REQ-1", "feedbeef0123");
+        expect(await runItem(jira, staged(after), 0, new Map(), after)).toMatchObject({
+          ok: true,
+          receipt: { issueKey: "SYN-1" },
+        });
+        expect(writes(jira)).toBe(2);
+      });
+
+      it("finds each identical sibling again by the label of its own position", async () => {
+        const jira = syntheticJira({ labels: true, description: true });
+        const siblings = draft([
+          story("a", "REQ-1"),
+          story("c", "REQ-1"),
+          { ...milestone("b", text), requirementIds: ["REQ-1", "REQ-2"] },
+        ]);
+        const traces = [tracedTo("REQ-1"), tracedTo("REQ-1"), both];
+        const keys = new Map<string, string>();
+        for (const [index, trace] of traces.entries()) {
+          expect(await runItem(jira, siblings, index, keys, trace)).toMatchObject({ ok: true });
+          keys.set(siblings.items[index]?.ref ?? "", `SYN-${String(index + 1)}`);
+        }
+        expect(writes(jira)).toBe(3);
+        for (const [index, issueKey] of ["SYN-1", "SYN-2"].entries()) {
+          expect(await runItem(jira, siblings, index, new Map(), traces[index])).toMatchObject({
+            ok: true,
+            receipt: { issueKey },
+          });
+        }
+        expect(writes(jira)).toBe(3);
+      });
+
+      it("finds it again where the project offers no labels", async () => {
+        const existing = (await created()).issues.map(({ fields, ...issue }) => {
+          const { labels: _labels, ...rest } = fields;
+          return { ...issue, fields: rest };
+        });
+        const jira = syntheticJira({ labels: false, description: true, existing });
+        const alone = draft([story("a", "REQ-1")]);
+        expect(await runItem(jira, alone, 0, new Map(), tracedTo("REQ-1"))).toMatchObject({
+          ok: true,
+          receipt: { issueKey: "SYN-1" },
+        });
+        expect(writes(jira)).toBe(0);
+      });
+    });
+
+    it("finds its own issue again beside an identical item of another document", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const items = draft([story("a", "0123abcd:REQ-1"), story("b", "ffffffff:REQ-1")]);
+      const trace = tracedTo("REQ-1", "111111111111", "ffffffff");
+      await runItem(jira, items, 1, new Map(), trace);
+      expect(await runItem(jira, items, 1, new Map(), trace)).toMatchObject({
+        ok: true,
+        receipt: { issueKey: "SYN-1" },
+      });
+      expect(writes(jira)).toBe(1);
+    });
+
+    it("finds a twin's own issue by its version marker beside a partly shared one", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const parsed = draft([
+        story("a", "REQ-1"),
+        story("c", "REQ-1"),
+        { ...milestone("b", text), requirementIds: ["REQ-1", "REQ-2"] },
+      ]);
+      const both = bothOf(tracedTo("REQ-1"), tracedTo("REQ-2"));
+      await runItem(jira, parsed, 0, new Map(), tracedTo("REQ-1"));
+      await runItem(jira, parsed, 2, new Map([["a", "SYN-1"]]), both);
+      const issue = jira.issues[0];
+      if (issue === undefined) throw new Error("issue");
+      const marker = parsed.items[0]?.identity.replace("keiko-draft-", "keiko-draft-v2-") ?? "";
+      const kept = (issue.fields.labels as string[]).filter((one) => !one.includes("-draft-"));
+      issue.fields.labels = [...kept, marker];
+      expect(await runItem(jira, parsed, 0, new Map(), tracedTo("REQ-1"))).toMatchObject({
+        ok: true,
+        receipt: { issueKey: "SYN-1" },
+      });
+      expect(writes(jira)).toBe(2);
+    });
+
+    it.each([
+      ["settled", new Map([["a", "SYN-1"]])],
+      ["deselected", new Map<string, string>()],
+    ])(
+      "refuses a further item of a source beside a partly shared issue (first item %s)",
+      async (_name, settled) => {
+        const jira = syntheticJira({ labels: true, description: true });
+        const items = draft([
+          story("a", "REQ-1"),
+          story("other", "REQ-9"),
+          { ...milestone("b", text), requirementIds: ["REQ-1", "REQ-2"] },
+        ]);
+        const both = bothOf(tracedTo("REQ-1"), tracedTo("REQ-2"));
+        const keys = new Map<string, string>();
+        for (const [index, trace] of [tracedTo("REQ-1"), tracedTo("REQ-9"), both].entries()) {
+          expect(await runItem(jira, items, index, keys, trace)).toMatchObject({ ok: true });
+          keys.set(items.items[index]?.ref ?? "", `SYN-${String(index + 1)}`);
+        }
+        // SYN-1 is the first item's, and SYN-3 proves neither a match nor an absence.
+        const more = draft([story("a", "REQ-1"), story("c", "REQ-1")]);
+        expect(await runItem(jira, more, 1, settled, tracedTo("REQ-1"))).toMatchObject({
+          ok: false,
+          reason: "conflict",
+        });
+        expect(writes(jira)).toBe(3);
+      },
+    );
+
+    it.each([true, false])(
+      "never creates the same requirement twice because its Knowledge Pod was added again (labels: %s)",
+      async (labels) => {
+        const jira = syntheticJira({ labels, description: true });
+        const run = (trace: JiraTraceRequest): ReturnType<typeof runItem> =>
+          runItem(jira, draft([story("a", "REQ-1")]), 0, new Map(), trace);
+        await run(tracedTo("REQ-1"));
+        expect(await run(tracedTo("REQ-1", "0f0f0f0f0f0f", "feedbeef"))).toMatchObject({
+          ok: false,
+          reason: "conflict",
+        });
+        // The same id with other content in another document is another requirement.
+        expect(await run(tracedTo("REQ-1", "111111111111", "feedbeef"))).toMatchObject({
+          ok: true,
+          receipt: { issueKey: "SYN-2" },
+        });
+      },
+    );
+
+    it("lets a single create of another requirement pass, and refuses one of the same", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      await runItem(jira, draft([story("a", "REQ-1")]), 0, new Map(), tracedTo("REQ-1"));
+      const create = (requirement: string): ReturnType<typeof executeJiraManagedMutation> => {
+        const { ref: _ref, requirementIds: _ids, ...args } = story("a", requirement);
+        return executeJiraManagedMutation(
+          "jira.create",
+          args as Parameters<typeof executeJiraManagedMutation>[1],
+          DRAFT_CONTEXT,
+          draftConnection(jira),
+          tracedTo(requirement),
+        );
+      };
+      expect(await create("REQ-1")).toMatchObject({
+        ok: false,
+        reason: "conflict",
+        receipt: { issueKey: "SYN-1" },
+      });
+      expect(await create("REQ-2")).toMatchObject({ ok: true, receipt: { issueKey: "SYN-2" } });
+    });
+
+    it("checks the fields of an item whose text only another requirement's issue shares", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      await runItem(jira, draft([story("a", "REQ-1")]), 0, new Map(), tracedTo("REQ-1"));
+      const refusals = (requirement: string): ReturnType<typeof jiraDraftFieldRefusals> => {
+        const { fields, ...rest } = story("a", requirement);
+        return jiraDraftFieldRefusals(
+          draft([{ ...rest, fields: { ...(fields as object), customfield_10999: "unknown" } }])
+            .items,
+          DRAFT_CONTEXT,
+          draftConnection(jira),
+          { reconcile: true },
+        );
+      };
+      expect(await refusals("REQ-2")).toMatchObject({ total: 1, refusals: [{ ref: "a" }] });
+      expect(await refusals("0123abcd:REQ-1/AC1")).toMatchObject({ total: 0 });
     });
   });
 

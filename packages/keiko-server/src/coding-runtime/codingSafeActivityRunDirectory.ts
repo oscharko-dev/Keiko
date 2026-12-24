@@ -62,6 +62,7 @@ function runProjection(
     open: (input): void => {
       lookup(input.runId)?.open(input);
     },
+    beginModelStep: (runId) => lookup(runId)?.beginModelStep?.(runId),
     ingest: (runId, signal) => lookup(runId)?.ingest(runId, signal) ?? false,
     recordDrop: (runId, reason): void => {
       lookup(runId)?.recordDrop(runId, reason);
@@ -86,6 +87,8 @@ function runProjection(
     answerText: (runId, messageId) => lookup(runId)?.answerText(runId, messageId),
     answerPage: (runId, request) => lookup(runId)?.answerPage(runId, request) ?? null,
     toolDetail: (runId, callId) => lookup(runId)?.toolDetail(runId, callId) ?? null,
+    sentPicture: (runId, messageId, index) =>
+      lookup(runId)?.sentPicture(runId, messageId, index) ?? null,
     subscribeContent: defaultProjection.subscribeContent.bind(defaultProjection),
   };
 }

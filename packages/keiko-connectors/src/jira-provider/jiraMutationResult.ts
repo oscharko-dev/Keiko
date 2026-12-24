@@ -23,6 +23,7 @@ import {
   type JiraTemplateViolation,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { JIRA_REJECTED_GUIDANCE } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import {
   JIRA_SAVED_CONFIGURATION_RECEIPTS,
   isJiraSavedConfigurationOperation,
@@ -744,13 +745,8 @@ function linkData(links: JiraMutationLinkAccount | undefined): Record<string, un
   };
 }
 
-/**
- * Fixed instructions to the model, never derived from remote text. Keiko's users are knowledge
- * workers, not developers: a refused or uncertain change must end the turn with an answer they can
- * act on, never with a stall or a raw error.
- */
-export const JIRA_REJECTED_GUIDANCE =
-  "Jira refused this change and nothing was changed. Correct the fields named in fieldErrors (fieldId, fieldName, message) or messages, then send the corrected change once. If Jira refuses it again, tell the user in plain language which field is the problem and what Jira said.";
+export { JIRA_REJECTED_GUIDANCE };
+
 /**
  * A refusal made before the change was sent: by Keiko's own checks, or by what Keiko read first
  * (#4357 AC3). Its `messages` and `fieldId` say what to do; saying "Jira refused" there would be untrue.

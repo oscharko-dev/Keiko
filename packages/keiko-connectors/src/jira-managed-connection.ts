@@ -12,6 +12,11 @@ export interface JiraManagedConnection {
   readonly baseUrl: string;
   /** Opaque, stable identity of the credential behind `http`; never a secret. */
   readonly identity?: string;
+  /**
+   * What a staged draft is bound to, where it differs from `identity`: a renewed token of the same
+   * connection keeps it, so a reviewed draft is not lost or staged and created twice (#4905).
+   */
+  readonly draftIdentity?: string;
   readonly http: AtlassianHttpBodyPort;
   readonly privateIdentity?: JiraPrivateIdentityPorts | undefined;
   /** Private receipt observer, called after a valid Jira create acknowledgement and before read-back. */

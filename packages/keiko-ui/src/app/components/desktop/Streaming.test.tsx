@@ -27,6 +27,8 @@ import {
 } from "./hooks/useChatSession";
 import { resetConversationMemorySettingsForTests } from "./hooks/memorySettings";
 import * as api from "@/lib/api";
+import { serverApiError } from "@/lib/api-shared-primitives";
+import { setServerMessageLocalizer } from "@/lib/server-message-localizer";
 import type { Chat, ChatMessage, DesktopChatSendResponse, ModelCapability } from "@/lib/types";
 import type { StreamHandlers } from "@/lib/api";
 import { notifyGatewayConfigUpdated } from "./widgets/shared/gatewaySetupBus";
@@ -2057,6 +2059,29 @@ describe("useChatSession Layer 3 SSE streaming (Issue #152)", () => {
       expect(assistants).toHaveLength(0);
     } finally {
       now.mockRestore();
+    }
+  });
+
+  // The rule reads the server's own words, whatever language they are shown in.
+  it("recognises an empty answer in a localized interface", async () => {
+    setServerMessageLocalizer(() => "Das Modell hat nichts geantwortet.");
+    vi.spyOn(api, "sendDesktopChatStream").mockRejectedValue(
+      serverApiError(
+        "GATEWAY_PROVIDER_ERROR",
+        "model 'streaming-model' returned an empty assistant response",
+        502,
+      ),
+    );
+    try {
+      const view = await bootStreamingHook();
+      act(() => view.result.current.setDraft("trigger empty response"));
+      await act(async () => {
+        await view.result.current.sendMessage();
+      });
+
+      expect(view.result.current.error).toContain(EMPTY_MODEL_RESPONSE_USER_MESSAGE);
+    } finally {
+      setServerMessageLocalizer(undefined);
     }
   });
 

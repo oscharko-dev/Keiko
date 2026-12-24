@@ -15,8 +15,22 @@
    the multi-root explorer compose this scope; the fallback is the unscaled 24px. */
 .cmpTargetScope,
 .cmpEntry,
-.cmpProjectRoot {
+.cmpProjectRoot,
+.cmpHitTarget {
   --files-target-size: calc((var(--space-8) + var(--space-1)) / var(--workspace-scene-zoom, 1));
+}
+
+/* A small control of the tree or the status line: the same hit area as a row, at every zoom. */
+.cmpHitTarget.cmpHitTarget {
+  min-width: var(--files-target-size, var(--space-8));
+  min-height: var(--files-target-size, var(--space-8));
+}
+
+/* The toolbar appears on hover. Where nothing can hover, it has to be visible at once. */
+@media (hover: none), (pointer: coarse) {
+  .cmpTool.cmpTool {
+    opacity: 1;
+  }
 }
 
 .cmpEntry.cmpEntry {

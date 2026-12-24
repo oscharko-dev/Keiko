@@ -23,12 +23,14 @@
     <link rel="stylesheet" href="keiko-editor-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="keiko-editor-views.css" />
+    <link rel="stylesheet" href="file-types.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -73,15 +75,19 @@
           </div>
           <div class="ev-tabs">
             <div class="ev-tab on">
-              <span class="ev-ft ts">TS</span>client.ts<span class="x"
+              <span data-file="client.ts" data-size="16"></span>client.ts<span class="x"
                 ><span class="ico" data-licon="close" data-size="12"></span
               ></span>
             </div>
-            <div class="ev-tab"><span class="ev-ft ts">TS</span>workspace.tsx</div>
             <div class="ev-tab">
-              <span class="ev-ft ts">TS</span>agent.ts<span class="mod"></span>
+              <span data-file="workspace.tsx" data-size="16"></span>workspace.tsx
             </div>
-            <div class="ev-tab preview"><span class="ev-ft ts">TS</span>types.ts</div>
+            <div class="ev-tab">
+              <span data-file="agent.ts" data-size="16"></span>agent.ts<span class="mod"></span>
+            </div>
+            <div class="ev-tab preview">
+              <span data-file="types.ts" data-size="16"></span>types.ts
+            </div>
             <span class="grow"></span>
             <span class="ev-tabact"
               ><span class="ico" data-licon="split" data-size="14"></span
@@ -100,9 +106,7 @@
               ><span class="ico" data-licon="chevronR" data-size="12"></span
             ></span>
             <span class="ev-crumb"
-              ><span class="fi"
-                ><span class="ev-ft ts" style="width: 14px; height: 14px">TS</span></span
-              >client.ts</span
+              ><span class="fi"><span data-file="a.ts" data-size="14"></span></span>client.ts</span
             >
             <span class="ev-crumb-sep"
               ><span class="ico" data-licon="chevronR" data-size="12"></span
@@ -214,19 +218,23 @@
         <div class="ev-frame flat" style="margin-bottom: 22px">
           <div class="ev-tabs">
             <div class="ev-tab on">
-              <span class="ev-ft ts">TS</span>client.ts<span class="x"
+              <span data-file="client.ts" data-size="16"></span>client.ts<span class="x"
                 ><span class="ico" data-licon="close" data-size="12"></span
               ></span>
             </div>
-            <div class="ev-tab"><span class="ev-ft ts">TS</span>workspace.tsx</div>
             <div class="ev-tab">
-              <span class="ev-ft ts">TS</span>agent.ts<span class="mod"></span>
+              <span data-file="workspace.tsx" data-size="16"></span>workspace.tsx
+            </div>
+            <div class="ev-tab">
+              <span data-file="agent.ts" data-size="16"></span>agent.ts<span class="mod"></span>
             </div>
             <div class="ev-tab">
               <span class="pin"><span class="ico" data-licon="bookmark" data-size="13"></span></span
               >schema.ts
             </div>
-            <div class="ev-tab preview"><span class="ev-ft ts">TS</span>types.ts</div>
+            <div class="ev-tab preview">
+              <span data-file="types.ts" data-size="16"></span>types.ts
+            </div>
             <div class="ev-tab err">
               <span class="ico" data-licon="error" data-size="13"></span>broken.ts
             </div>
@@ -356,7 +364,9 @@
             "
           >
             <div class="ev-tabs">
-              <div class="ev-tab on"><span class="ev-ft ts">TS</span>client.ts</div>
+              <div class="ev-tab on">
+                <span data-file="client.ts" data-size="16"></span>client.ts
+              </div>
               <span class="grow"></span>
             </div>
             <div class="ev-code" style="padding: 10px 0">
@@ -385,7 +395,9 @@
           </div>
           <div>
             <div class="ev-tabs">
-              <div class="ev-tab on"><span class="ev-ft ts">TS</span>client.test.ts</div>
+              <div class="ev-tab on">
+                <span data-file="client.test.ts" data-size="16"></span>client.test.ts
+              </div>
               <span class="grow"></span>
             </div>
             <div class="ev-code" style="padding: 10px 0">
@@ -445,9 +457,7 @@
               ><span class="ico" data-licon="chevronR" data-size="12"></span
             ></span>
             <span class="ev-crumb"
-              ><span class="fi"
-                ><span class="ev-ft ts" style="width: 14px; height: 14px">TS</span></span
-              >client.ts</span
+              ><span class="fi"><span data-file="a.ts" data-size="14"></span></span>client.ts</span
             >
             <span class="ev-crumb-sep"
               ><span class="ico" data-licon="chevronR" data-size="12"></span

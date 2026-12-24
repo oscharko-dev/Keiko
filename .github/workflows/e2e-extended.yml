@@ -8,7 +8,9 @@ name: E2E Extended
 
 on:
   schedule:
-    - cron: "0 6 * * *"
+    # Early on purpose: GitHub starts scheduled runs hours late, and this one belongs into the
+    # evening, when the fewest pull-request runs start (docs/qa/process-control.md, "Start times").
+    - cron: "7 14 * * *"
   workflow_dispatch:
     inputs:
       code_task_real_binary:
@@ -111,7 +113,7 @@ jobs:
       - name: Build internal packages
         run: npm run build:packages
       - name: Install Playwright browser
-        run: node node_modules/playwright/cli.js install --with-deps chromium
+        run: node scripts/install-playwright.mjs chromium
       - name: Run ${{ matrix.suite }}
         run: npm run ${{ matrix.suite }}
       # #2485: without retained traces/screenshots a nightly red is undiagnosable from logs alone
@@ -168,9 +170,12 @@ jobs:
       - name: Build UI static export
         run: npm run build:ui
       - name: Install Playwright browser
-        run: node node_modules/playwright/cli.js install --with-deps chromium
+        run: node scripts/install-playwright.mjs chromium
       - name: Run test:e2e:code-task:opencode-tracer
         run: npm run test:e2e:code-task:opencode-tracer
+      - name: Run test:e2e:coding-send-after-undo
+        if: ${{ !cancelled() }}
+        run: npm run test:e2e:coding-send-after-undo
       - name: Run test:e2e:code-task:authority
         if: ${{ !cancelled() }}
         run: npm run test:e2e:code-task:authority

@@ -11,6 +11,7 @@ import {
 import type { ManagedMcpToolDeclaration } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { object, text } from "./jiraManagedSchemas.js";
+import { JIRA_REPORT_SPRINTS_MAX } from "../jira-report-sprints.js";
 import { JIRA_READ_DURATION_MS } from "./jiraReadDuration.js";
 
 const OPEN_OBJECT = { type: "object", required: [], properties: {}, additionalProperties: true };
@@ -24,6 +25,8 @@ const REPORT_INPUT = object({
   asOf: { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", maxLength: 10 },
   parentFieldIds: { type: "array", maxItems: 4, items: FIELD_ID },
   requirementsFromPods: { type: "boolean" },
+  sprintBoardId: { type: "integer", minimum: 1 },
+  sprintCount: { type: "integer", minimum: 1, maximum: JIRA_REPORT_SPRINTS_MAX },
   requirementIds: {
     type: "array",
     maxItems: JIRA_REPORT_REQUIREMENT_ID_MAX,
@@ -40,15 +43,15 @@ const REPORT_INPUT = object({
 });
 
 const DESCRIPTION =
-  "Deterministic Jira report computed by Keiko over a project's issues: progress, estimates, template compliance (which issues deviate). " +
-  "Scope: project, JQL or Epic; counts, requirement coverage, epics without members, issues without an epic. " +
-  "For Markdown/CSV downloads use this tool with the exact JQL scope; its report card supplies both exports. Code blocks are not downloads. " +
+  "Deterministic Jira report computed by Keiko over a project's issues: progress, estimates, template compliance (which issues deviate), sprint speed. " +
+  "Scope: project, JQL or Epic; counts, work per assignee and epic, requirement coverage, orphans. " +
+  "For Markdown/CSV downloads use the exact JQL scope; its report card supplies both exports. Code blocks are not downloads. " +
   "It does not list project configuration (workflow statuses, issue types, fields, components, versions): use jira.discover. " +
-  "Quote report.figures verbatim, never recompute; include estimate field and unit. requirementsFromPods covers this Chat's Pod requirements. " +
-  "While reading, call again with only reportId. No section returns summary and report.figures; section returns that page. " +
-  "Page with reportId, section, startAt (then nextStartAt), maxResults <=100; report every deviation. " +
+  "Sprint speed: sprintBoardId (jira.boards), sprintCount. requirementsFromPods: this Chat's Pod requirements. " +
+  "Repeat report.figures' numbers unchanged in the user's language; never compute. " +
+  "While reading, call again with only reportId. No section returns summary and report.figures; section returns that page. Page with section, startAt (then nextStartAt), maxResults <=100; report every deviation. " +
   "A call that names a reportId takes reportId, section, startAt, maxResults: repeating the report's own projectKey, jql or epicKey is harmless; a different one is refused. " +
-  "For comments, read section comment and post verbatim. issuesWithoutTemplate means unjudged.";
+  "For comments post section comment verbatim. issuesWithoutTemplate means unjudged.";
 
 export function jiraReportDeclaration(): ManagedMcpToolDeclaration {
   return Object.freeze({

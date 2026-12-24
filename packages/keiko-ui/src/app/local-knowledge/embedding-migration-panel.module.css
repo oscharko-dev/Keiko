@@ -2,38 +2,24 @@
    only (docs/design-system/design-agent.md); state is always given in words, never colour alone. */
 
 .cmpMigrationBanner {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
   margin: var(--space-2) 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--feedback-warning);
-  border-radius: var(--radius-surface);
-  background: var(--feedback-warning-surface);
-  color: var(--text-primary);
-}
-
-.cmpMigrationBanner[data-tone="danger"] {
-  border-color: var(--feedback-danger);
-  background: var(--feedback-danger-surface);
-}
-
-.cmpMigrationTitle {
-  margin: 0;
-  font-size: var(--text-label);
-  font-weight: 600;
-}
-
-.cmpMigrationText {
-  margin: 0;
-  font-size: var(--text-body-sm);
-  color: var(--text-primary);
 }
 
 .cmpMigrationActions {
   display: flex;
   gap: var(--space-2);
   flex-wrap: wrap;
+}
+
+/* Inside the panel's message the pods and the next step stand apart from the text, and a long
+   reason reads from the left. */
+.cmpMigrationBanner .cmpMigrationPods,
+.cmpMigrationBanner .cmpMigrationActions {
+  margin-top: var(--space-5);
+}
+
+.cmpMigrationBanner .cmpMigrationPodState {
+  text-align: left;
 }
 
 .cmpMigrationPods {
@@ -147,7 +133,6 @@
 }
 
 @media (forced-colors: active) {
-  .cmpMigrationBanner,
   .cmpMigrationDelete,
   .cmpMigrationChoice,
   .cmpMigrationPod {

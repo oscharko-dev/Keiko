@@ -162,11 +162,32 @@ async function connectedReadMetadataChat(request: APIRequestContext): Promise<{
   return { chat, projectPath };
 }
 
+async function persistedEvidenceRunId(
+  request: APIRequestContext,
+  chatId: string,
+  projectPath: string,
+): Promise<string> {
+  const params = new URLSearchParams({ chatId, projectPath });
+  let evidenceRunId = "";
+  await expect(async () => {
+    const response = await request.get(`/api/chats/messages?${params.toString()}`);
+    expect(response.ok()).toBe(true);
+    const { messages } = (await response.json()) as {
+      readonly messages: readonly {
+        readonly groundedAnswer?: { readonly evidenceRunId?: string };
+      }[];
+    };
+    evidenceRunId = messages.at(-1)?.groundedAnswer?.evidenceRunId ?? "";
+    expect(evidenceRunId).not.toBe("");
+  }).toPass({ timeout: 15_000 });
+  return evidenceRunId;
+}
+
 async function askReadMetadata(
   page: Page,
   request: APIRequestContext,
 ): Promise<ReturnType<Page["getByRole"]>> {
-  const { chat } = await connectedReadMetadataChat(request);
+  const { chat, projectPath } = await connectedReadMetadataChat(request);
   await seedChatWindow(page, chat);
   await page.goto("/");
   const window = page.getByRole("region", { name: "Chat — Read metadata" });
@@ -180,10 +201,10 @@ async function askReadMetadata(
       reply.url().endsWith("/api/chats/messages/grounded") && reply.request().method() === "POST",
   );
   await window.getByRole("button", { name: "Send message" }).click();
-  const delivered = await response;
-  expect(delivered.status()).toBe(200);
-  const answer = (await delivered.json()) as { readonly evidenceRunId: string };
-  const manifest = await request.get(`/api/evidence/${encodeURIComponent(answer.evidenceRunId)}`);
+  // The page's own stream carries the answer; the turn's request is only accepted (chat-turn-page).
+  expect((await response).status()).toBe(202);
+  const evidenceRunId = await persistedEvidenceRunId(request, chat.id, projectPath);
+  const manifest = await request.get(`/api/evidence/${encodeURIComponent(evidenceRunId)}`);
   expect(manifest.ok()).toBe(true);
   const audit = (await manifest.json()) as {
     readonly manifest: {
@@ -710,16 +731,20 @@ test.describe("native Composer clipboard", () => {
     const composer = page.getByRole("textbox", { name: "Chat message" });
     await expect(composer).toBeVisible();
     await composer.click();
-    const scope = page.locator("[data-markdown-composer-scope]");
-    await expect
-      .poll(() => scope.evaluate((element) => getComputedStyle(element).outlineStyle))
-      .toBe("none");
+    // The composer box carries the focus ring both composers share; a pointer shows none.
+    const visibleRing = /^[a-z]+\([^)]*[^\s,/)]\) 0px 0px 0px [1-9][\d.]*px,/u;
+    const hiddenColour = /^[a-z]+\([^)]*[,/] 0\)/u;
+    const box = page.locator(".cmp-box").filter({ has: composer });
+    const ring = (): Promise<string> =>
+      box.evaluate((element) => getComputedStyle(element).boxShadow);
+    const unfocused = await ring();
+    expect(unfocused).not.toMatch(visibleRing);
     await composer.press("Tab");
     await page.keyboard.press("Shift+Tab");
     await expect(composer).toBeFocused();
-    await expect
-      .poll(() => scope.evaluate((element) => getComputedStyle(element).outlineStyle))
-      .toBe("solid");
+    await expect.poll(ring).toMatch(visibleRing);
+    expect(await ring()).not.toMatch(hiddenColour);
+    expect(await ring()).toContain(unfocused);
     const source = '@src/__tests__/file.ts\nC:\\temp\\[report]\\file.ts\n  run("* _ [value]");';
     await copyComposerText(page, composer, source);
     await composer.press("ControlOrMeta+V");

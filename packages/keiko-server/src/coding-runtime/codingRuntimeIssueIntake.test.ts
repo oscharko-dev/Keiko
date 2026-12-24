@@ -1,7 +1,7 @@
 // #3390: the orchestrator's admission step for a coding-run issue binding. The issue attachment
 // (the untrusted issue text rendered into the first turn) is transient — held only in memory from
 // "Use this issue" — while the issue binding itself is durable (persisted on the run ledger). A
-// retry or a plain start against an acknowledged recovery-required predecessor never re-supplies a
+// retry or a plain start against a recovery-required predecessor never re-supplies a
 // fresh pasted reference, so a run that starts with a durable binding but no transient attachment
 // must re-resolve the attachment through the SAME authorized reader/intake path the preview uses
 // (`buildContext`, keyed off the durable binding's own issue number) before the first turn — never

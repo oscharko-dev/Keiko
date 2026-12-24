@@ -30,7 +30,10 @@ import {
   listLargeDocumentCheckpoints,
   listResumableDocuments,
   adoptActiveCentralEmbedding,
+  capsuleAnswersWhileIndexing,
   readActiveCentralEmbedding,
+  readActiveCentralEmbeddingEpoch,
+  readEmbeddingMigrationTarget,
   openKnowledgeStore,
   refreshRepositoryPod,
   removeSourceFromCapsule,
@@ -44,8 +47,10 @@ import {
   type CentralEmbeddingModel,
   type KnowledgeStore,
   type OcrAdapter,
+  type PodModelReplacement,
 } from "@oscharko-dev/keiko-local-knowledge";
 import type {
+  CapsuleReindexRequest,
   CapsuleHealth,
   CapsuleContextualRetrievalSettings,
   CapsuleContextualRetrievalHealth,
@@ -134,6 +139,7 @@ import {
   listConfiguredCapabilities,
   requestOpenAIEmbedding,
   requestOpenAIEmbeddingBatch,
+  assertCompatibleEmbeddingIdentity,
   verifyEmbeddingCapability,
   type GatewayConfig,
   type ModelProviderConfig,
@@ -145,6 +151,11 @@ import {
 } from "@oscharko-dev/keiko-model-gateway";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { isDenied } from "@oscharko-dev/keiko-workspace";
+import {
+  recordedSourceDenial,
+  withRefusedPods,
+  withRefusedSources,
+} from "./local-knowledge-source-access.js";
 import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
 
 const MAX_BODY_BYTES = 32_000;
@@ -367,6 +378,8 @@ export function configuredProviderForCapsule(
 interface ResolvedCapsuleEmbeddingProvider {
   readonly capsule: KnowledgeCapsule;
   readonly provider: ModelProviderConfig;
+  // The verified central model the run itself moves the pod onto, when the pod is not on it yet.
+  readonly replacement?: PodModelReplacement;
 }
 
 function embeddingIdentityMatchesCapsuleAlias(
@@ -485,26 +498,50 @@ async function verifiedForceReembedIdentity(
   }
 }
 
-async function rebindCapsuleEmbeddingIdentityForForceReembed(
+// Verifies the model a full re-index moves the pod onto. The pod itself stays untouched here: the run
+// publishes the new model together with a complete index, so a run that is stopped or fails leaves
+// the pod with the index it had.
+async function resolveFullReindexModel(
   deps: UiHandlerDeps,
-  store: ReturnType<typeof openKnowledgeStore>,
+  store: KnowledgeStore,
   capsule: KnowledgeCapsule,
-): Promise<
-  | { readonly ok: true; readonly resolved: ResolvedCapsuleEmbeddingProvider }
-  | { readonly ok: false; readonly message: string }
-> {
+): Promise<ReindexProviderResolution> {
+  // Read before the model is chosen and checked: a change of the active model that completes during the
+  // check makes the choice outdated, and the run refuses it.
+  const modelEpoch = readActiveCentralEmbeddingEpoch(store);
   const provider = forceReembedProviderForCapsule(deps, store);
   if (provider === undefined) {
     return {
       ok: false,
+      reason: "no-embedding-capable-model",
       message:
         "No configured embedding-capable model is available for a full re-embed. Configure the Model Gateway before refreshing this capsule.",
     };
   }
   const verified = await verifiedForceReembedIdentity(deps, provider, capsule);
-  if (!verified.ok) return verified;
-  const rebound = updateCapsuleEmbeddingModelIdentity(store, capsule.id, verified.identity);
-  return { ok: true, resolved: { capsule: rebound, provider } };
+  if (!verified.ok) return { ...verified, reason: "embedding-preflight-failed" };
+  const { identity } = verified;
+  if (searchModelChangeOwnsPod(store, capsule, identity)) {
+    return {
+      ok: false,
+      reason: "search-model-change-open",
+      message:
+        "The search model of all Knowledge Pods is being changed. Finish or repeat that change in the Knowledge Pods hub first.",
+    };
+  }
+  return { ok: true, resolved: { capsule, provider, replacement: { identity, modelEpoch } } };
+}
+
+// While a change of the search model is open, it alone moves pods from one model to another.
+function searchModelChangeOwnsPod(
+  store: KnowledgeStore,
+  capsule: KnowledgeCapsule,
+  identity: EmbeddingModelIdentity,
+): boolean {
+  return (
+    readEmbeddingMigrationTarget(store) !== undefined &&
+    !assertCompatibleEmbeddingIdentity(capsule.embeddingModelIdentity, identity).ok
+  );
 }
 
 function providerPublicIdentity(provider: ModelProviderConfig | undefined): string | undefined {
@@ -1291,6 +1328,7 @@ function buildCapsuleHealth(
     capsuleId: capsule.id,
     sourceIds: capsule.sourceIds,
     lifecycleState: capsule.lifecycleState,
+    ...(capsuleAnswersWhileIndexing(store, capsule) ? { answersWhileIndexing: true } : {}),
     storageSizeBytes: storageSizeBytes(dbPath),
     documentCount,
     chunkCount,
@@ -1428,6 +1466,7 @@ function canonicalizeScopeRoot(scope: KnowledgeSourceScope): KnowledgeSourceScop
 function canonicalizeCapsuleSourceRoots(
   store: ReturnType<typeof openKnowledgeStore>,
   capsule: KnowledgeCapsule,
+  correlationId: string | undefined,
 ): void {
   const now = store._internal.now();
   for (const source of listCapsuleSources(store, capsule.id)) {
@@ -1437,7 +1476,7 @@ function canonicalizeCapsuleSourceRoots(
     // symlink-swapped so its realpath resolves into a denied location (e.g. ~/.ssh); refuse to
     // index it rather than walking credential files inside it. Runs for every source, including
     // already-canonical ones, so it must precede the no-op skip below.
-    if (isDenied(connectScopeRootPath(canonicalScope))) {
+    if (recordedSourceDenial(canonicalScope, correlationId) !== undefined) {
       throw new InvalidRequest("Source path is in a denied location and cannot be indexed.");
     }
     if (JSON.stringify(canonicalScope) === JSON.stringify(source.scope)) {
@@ -1476,8 +1515,9 @@ async function buildCapsuleResponseBody(
   deps: UiHandlerDeps,
   store: ReturnType<typeof openKnowledgeStore>,
   dbPath: string,
-  capsule: KnowledgeCapsule,
+  stored: KnowledgeCapsule,
 ): Promise<Record<string, unknown>> {
+  const capsule = withRefusedSources(store, stored);
   const diagnostics = loadParserDiagnostics(store, capsule.id);
   const jobs = loadIndexingJobs(store, capsule.id);
   const capabilities = await localKnowledgeExtractionCapabilitiesFor(
@@ -1704,6 +1744,14 @@ export function activeCentralEmbeddingModel(
   return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
 }
 
+/** For a run that writes a pod: which model the pod is asked with at the moment of a question. */
+export function searchModelReader(
+  currentConfig: () => GatewayConfig | undefined,
+  store: KnowledgeStore,
+): () => CentralEmbeddingModel | undefined {
+  return () => activeCentralEmbeddingModel(currentConfig(), store);
+}
+
 const NO_EMBEDDING_FOR_NEW_PODS =
   "No configured embedding-capable model is available for new capsules. Configure the Model Gateway first.";
 const ACTIVE_EMBEDDING_NOT_CONFIGURED =
@@ -1783,9 +1831,27 @@ export async function resolveNewCapsuleEmbeddingIdentity(
   | { readonly ok: true; readonly identity: KnowledgeCapsule["embeddingModelIdentity"] }
   | { readonly ok: false; readonly result: RouteResult }
 > {
-  const chosen = newPodEmbeddingProvider(currentGatewayConfig(deps), store);
-  if (!chosen.ok) return chosen;
-  return verifiedNewCapsuleEmbeddingIdentity(deps, chosen.provider);
+  for (;;) {
+    const chosen = newPodEmbeddingProvider(currentGatewayConfig(deps), store);
+    if (!chosen.ok) return chosen;
+    const verified = await verifiedNewCapsuleEmbeddingIdentity(deps, chosen.provider); // NOSONAR typescript:S9382 -- checked again only when the model changed meanwhile
+    // The search model can change while the check runs. A pod created on the earlier model would be
+    // refused by every question until it is processed again, so the new model is checked instead.
+    if (!verified.ok || !newPodModelChanged(deps, store, chosen.provider)) return verified;
+  }
+}
+
+function newPodModelChanged(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+  checked: ModelProviderConfig,
+): boolean {
+  const now = newPodEmbeddingProvider(currentGatewayConfig(deps), store);
+  return (
+    !now.ok ||
+    now.provider.modelId !== checked.modelId ||
+    embeddingProviderIdentity(now.provider) !== embeddingProviderIdentity(checked)
+  );
 }
 
 export function latestRunningJobId(
@@ -1873,6 +1939,7 @@ interface RunCapsuleIndexingJobOptions {
   // model has rotated. Start-indexing keeps force=false so a first-pass run never wipes
   // a partially-built index.
   readonly force: boolean;
+  readonly replacement?: PodModelReplacement | undefined;
   readonly resumeJob?: IndexingJobRecord | undefined;
   // Pre-generated job id so the detached start route can answer 202 with the id its job WILL
   // persist (the orchestrator's first idSource() call becomes the job id). Standard path only —
@@ -1908,8 +1975,10 @@ function resolveIndexingSourceSelection(
   if (options.mode !== "repair-failed") {
     return { shouldRun: true };
   }
-  const sourceIds = failedSourceIds(store, capsule.id);
-  return sourceIds.length === 0 ? { shouldRun: false } : { shouldRun: true, sourceIds };
+  const sourceIds = sourceIdsToRepair(store, capsule.id);
+  if (sourceIds.length > 0) return { shouldRun: true, sourceIds };
+  // Nothing failed, but a pod on an earlier search model still has to be moved to answer again.
+  return { shouldRun: options.replacement !== undefined };
 }
 
 // LK-001 (Epic #189): both the start and refresh handlers map a terminal IndexingTerminal
@@ -1974,7 +2043,12 @@ function unavailableResumeJobConflict(): RouteResult {
 
 type ReindexResumePreflight =
   | { readonly ok: true; readonly resumeJob?: IndexingJobRecord | undefined }
-  | { readonly ok: false; readonly response: RouteResult };
+  | {
+      readonly ok: false;
+      readonly reason: "resume-job-unavailable" | "job-already-running";
+      readonly blockingJobId?: string;
+      readonly response: RouteResult;
+    };
 
 function reindexResumePreflight(
   store: ReturnType<typeof openKnowledgeStore>,
@@ -1985,37 +2059,83 @@ function reindexResumePreflight(
     const recovery = findIndexingRecoveryCandidate(store, capsule.id);
     const resumeJob = requestedResumeJob(store, capsule, requestedJobId, recovery);
     return resumeJob === undefined
-      ? { ok: false, response: unavailableResumeJobConflict() }
+      ? { ok: false, reason: "resume-job-unavailable", response: unavailableResumeJobConflict() }
       : { ok: true, resumeJob };
   }
   const runningJobId = latestRunningJobId(store, capsule.id);
   return runningJobId === undefined
     ? { ok: true }
-    : { ok: false, response: runningIndexingJobConflict(capsule.id, runningJobId) };
+    : {
+        ok: false,
+        reason: "job-already-running",
+        blockingJobId: runningJobId,
+        response: runningIndexingJobConflict(capsule.id, runningJobId),
+      };
 }
+
+// Why no model can process a pod now. An open change of the search model is a conflict that the person
+// ends by finishing or repeating the change; a missing or unanswering model is a different problem.
+type ProcessingModelRefusal =
+  "no-embedding-capable-model" | "search-model-change-open" | "embedding-preflight-failed";
 
 type ReindexProviderResolution =
   | { readonly ok: true; readonly resolved: ResolvedCapsuleEmbeddingProvider }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: false; readonly reason: ProcessingModelRefusal; readonly message: string };
 
-async function resolveReindexProvider(
+// The same model and endpoint can start to answer with other vectors. Only an earlier run can tell; the
+// recorded names still match. A run that keeps the pod's old identity would end the same way again,
+// and so would every run after it until one succeeds: a move that was stopped changed nothing.
+function stoppedByChangedSpace(store: KnowledgeStore, capsule: KnowledgeCapsule): boolean {
+  const row = store._internal.db
+    .prepare(
+      [
+        "SELECT 1 AS found FROM indexing_jobs AS stopped",
+        "WHERE stopped.capsule_id = :c",
+        "  AND stopped.last_error_code = 'INCOMPATIBLE_EMBEDDING_IDENTITY'",
+        "  AND NOT EXISTS (SELECT 1 FROM indexing_jobs AS later",
+        "    WHERE later.capsule_id = :c AND later.status = 'succeeded'",
+        "      AND later.started_at >= stopped.started_at)",
+        "LIMIT 1",
+      ].join(" "),
+    )
+    .get({ c: String(capsule.id) });
+  return row !== undefined;
+}
+
+const NO_PROCESSING_MODEL_MESSAGES = {
+  refreshing:
+    "No configured embedding-capable model matches this capsule. Update the Model Gateway configuration before refreshing it.",
+  indexing:
+    "No configured embedding-capable model matches this capsule. Update the Model Gateway configuration before indexing it.",
+} as const;
+
+/**
+ * The model a pod is processed with, whoever asks for it. A pod whose model is not the central one
+ * answers no question, so processing it again moves it onto the central model; keeping its earlier
+ * one would end in the same "needs processing" the person just acted on (#4885).
+ */
+export async function resolveProcessingModel(
   deps: UiHandlerDeps,
-  store: ReturnType<typeof openKnowledgeStore>,
+  store: KnowledgeStore,
   capsule: KnowledgeCapsule,
-  force: boolean,
+  purpose: keyof typeof NO_PROCESSING_MODEL_MESSAGES,
 ): Promise<ReindexProviderResolution> {
-  if (force) {
-    const rebound = await rebindCapsuleEmbeddingIdentityForForceReembed(deps, store, capsule);
-    return rebound.ok ? { ok: true, resolved: rebound.resolved } : rebound;
-  }
   const resolved = await resolveIndexingProviderForCapsule(deps, store, capsule);
-  return resolved === undefined
-    ? {
-        ok: false,
-        message:
-          "No configured embedding-capable model matches this capsule. Update the Model Gateway configuration before refreshing it.",
-      }
-    : { ok: true, resolved };
+  if (
+    resolved !== undefined &&
+    !stoppedByChangedSpace(store, capsule) &&
+    embeddingCompatibility(deps, resolved.capsule, store).status !== "incompatible"
+  ) {
+    return { ok: true, resolved };
+  }
+  if (forceReembedProviderForCapsule(deps, store) !== undefined) {
+    return resolveFullReindexModel(deps, store, capsule);
+  }
+  return {
+    ok: false,
+    reason: "no-embedding-capable-model",
+    message: NO_PROCESSING_MODEL_MESSAGES[purpose],
+  };
 }
 
 function envFlagEnabled(value: string | undefined): boolean {
@@ -2225,6 +2345,25 @@ function operatorDiscoveryOptions(
   };
 }
 
+// A full re-embed, and a run that only catches up, renew the vectors of the stored text; every other
+// full re-index also extracts and chunks each document again.
+// The model the pod is moved onto, and the one its questions are asked with meanwhile.
+function searchModelOptions({
+  deps,
+  store,
+  options,
+}: Pick<BuildIndexingOptionsInput, "deps" | "store" | "options">): Pick<
+  Parameters<typeof runIndexingJob>[0],
+  "replacementIdentity" | "searchModel"
+> {
+  const { replacement } = options;
+  const reembedOnly = options.mode === "full-reembed" || !options.force;
+  return {
+    searchModel: searchModelReader(() => currentGatewayConfig(deps), store),
+    ...(replacement === undefined ? {} : { replacementIdentity: { ...replacement, reembedOnly } }),
+  };
+}
+
 function buildIndexingOptions(
   input: BuildIndexingOptionsInput,
 ): Parameters<typeof runIndexingJob>[0] {
@@ -2259,6 +2398,7 @@ function buildIndexingOptions(
     logSink: processServerLogSink(),
     store,
     force: options.force,
+    ...searchModelOptions(input),
     ...(options.jobId !== undefined ? { idSource: firstCallIdSource(options.jobId) } : {}),
     ...(discoveryOptions !== undefined ? { discoveryOptions } : {}),
     ...(contextualRetrieval !== undefined ? { contextualRetrieval } : {}),
@@ -2298,7 +2438,7 @@ interface RunRepositoryPodIndexingJobInput {
   readonly ocrAdapter: OcrAdapter;
   readonly signal: AbortSignal;
   readonly resumedJobId?: string | undefined;
-  readonly force: boolean;
+  readonly options: RunCapsuleIndexingJobOptions;
 }
 
 function supersedeResumedJob(
@@ -2333,7 +2473,7 @@ async function runRepositoryPodIndexingJob(
     ocrAdapter,
     signal,
     resumedJobId,
-    force,
+    options,
   } = input;
   let terminal: IndexingTerminal | undefined;
   // The capsule setting is resolved through the SAME helper the folder path uses
@@ -2354,7 +2494,8 @@ async function runRepositoryPodIndexingJob(
     // the field incident this instrumentation exists for.
     logSink: processServerLogSink(),
     signal,
-    force,
+    force: options.force,
+    ...searchModelOptions(input),
     ...(contextualRetrieval === undefined ? {} : { contextualRetrieval }),
     onIndexEvent: (event) => {
       if (event.kind === "job-started") {
@@ -2403,7 +2544,7 @@ async function runCapsuleIndexingJob(
   options: RunCapsuleIndexingJobOptions,
 ): Promise<IndexingTerminal | undefined> {
   const provider = options.provider;
-  canonicalizeCapsuleSourceRoots(store, capsule);
+  canonicalizeCapsuleSourceRoots(store, capsule, undefined);
   const adapter = localKnowledgeEmbeddingAdapterForProvider(deps, provider);
   const embeddingPreflightCacheScope = embeddingPreflightCacheScopeForProvider(deps, provider);
   const sourceSelection = resolveIndexingSourceSelection(store, capsule, options);
@@ -2467,7 +2608,7 @@ async function dispatchCapsuleIndexingJob(
       embeddingPreflightCacheScope,
       ocrAdapter,
       signal,
-      force: options.force,
+      options,
       ...(options.resumeJob !== undefined ? { resumedJobId: options.resumeJob.id } : {}),
     });
   }
@@ -2493,7 +2634,9 @@ async function dispatchCapsuleIndexingJob(
   );
 }
 
-function failedSourceIds(
+// `pending` documents have no finished index either: a move onto another search model dropped it, or
+// the run was stopped before they were read to the end.
+function sourceIdsToRepair(
   store: ReturnType<typeof openKnowledgeStore>,
   capsuleId: KnowledgeCapsule["id"],
 ): readonly KnowledgeSourceId[] {
@@ -2502,7 +2645,7 @@ function failedSourceIds(
       [
         "SELECT DISTINCT source_id",
         "FROM documents",
-        "WHERE capsule_id = :c AND status = 'failed' AND source_id IS NOT NULL",
+        "WHERE capsule_id = :c AND status IN ('failed', 'pending') AND source_id IS NOT NULL",
         "ORDER BY source_id ASC",
       ].join(" "),
     )
@@ -2522,6 +2665,52 @@ function listValidatedKnowledgePodSummaries(
       throw new KnowledgeStoreError("Knowledge Pod summary validation failed.");
     }
     return validation.value;
+  });
+}
+
+// The projection reads the store alone and compares a pod's model with itself. Whether that model is
+// still the central one is known here, by the same rule the pod's own page uses: a pod left behind by
+// a search-model change refuses questions, so the list must not call it ready. A set says so when any
+// of its pods is left behind: the others still answer, and the person sees what is missing. When all
+// of them are, a set that looked usable answers nothing either; any other state it has stays. Only the pods the summaries name are read: an
+// unreadable pod elsewhere must not fail the list.
+function withSearchModelState(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+  summaries: readonly KnowledgePodSummary[],
+): readonly KnowledgePodSummary[] {
+  const named = new Set(summaries.flatMap((summary) => summary.compatibility.capsuleIds));
+  const refused = new Map(
+    [...named].flatMap((id) => {
+      const capsule = getCapsule(store, id);
+      if (capsule === undefined) return [];
+      const compatibility = embeddingCompatibility(deps, capsule, store);
+      return compatibility.status === "incompatible" ? [[id, compatibility] as const] : [];
+    }),
+  );
+  return summaries.map((summary) => {
+    const { capsuleIds } = summary.compatibility;
+    const refusedPod = capsuleIds.find((id) => refused.has(id));
+    const compatibility = refusedPod === undefined ? undefined : refused.get(refusedPod);
+    if (compatibility === undefined) return summary;
+    const setAnswersNothing =
+      summary.kind === "pod-set" &&
+      (summary.readiness === "ready" || summary.readiness === "degraded") &&
+      capsuleIds.every((id) => refused.has(id));
+    return {
+      ...summary,
+      ...(setAnswersNothing ? { readiness: "stale" as const } : {}),
+      retrieval: {
+        ...summary.retrieval,
+        embeddingCompatibilityStatus: "incompatible",
+        embeddingCompatibilityReason:
+          compatibility.reason === "gateway-provider-mismatch"
+            ? "provider-mismatch"
+            : "model-mismatch",
+        reindexRecommended: true,
+        queryEmbeddingAllowed: false,
+      },
+    };
   });
 }
 
@@ -2608,7 +2797,8 @@ export async function handleListLocalKnowledgeCapsules(
   return runHandler(() => {
     const env = openStoreForDeps(deps);
     try {
-      const capsules = listCapsules(env.store).map((capsule) => {
+      const capsules = listCapsules(env.store).map((stored) => {
+        const capsule = withRefusedSources(env.store, stored, ctx.correlationId);
         const latestRun = capsuleRunSummary(env.store, capsule.id);
         return {
           id: capsule.id,
@@ -2620,7 +2810,15 @@ export async function handleListLocalKnowledgeCapsules(
         };
       });
       if (!shouldIncludeKnowledgePods(ctx)) return { status: 200, body: { capsules } };
-      const knowledgePods = listValidatedKnowledgePodSummaries(env.store, "pod");
+      const knowledgePods = withSearchModelState(
+        deps,
+        env.store,
+        withRefusedPods(
+          env.store,
+          listValidatedKnowledgePodSummaries(env.store, "pod"),
+          ctx.correlationId,
+        ),
+      );
       return {
         status: 200,
         body: {
@@ -2648,7 +2846,15 @@ export async function handleListLocalKnowledgeCapsuleSets(
         composedAt: capsuleSet.composedAt,
       }));
       if (!shouldIncludeKnowledgePods(ctx)) return { status: 200, body: { capsuleSets } };
-      const knowledgePods = listValidatedKnowledgePodSummaries(env.store, "pod-set");
+      const knowledgePods = withSearchModelState(
+        deps,
+        env.store,
+        withRefusedPods(
+          env.store,
+          listValidatedKnowledgePodSummaries(env.store, "pod-set"),
+          ctx.correlationId,
+        ),
+      );
       return {
         status: 200,
         body: {
@@ -2980,6 +3186,9 @@ const INDEXING_START_REFUSED_OPERATION = defineActivityLogOperation({
         "capsule-not-found",
         "capsule-has-no-sources",
         "no-embedding-capable-model",
+        "search-model-change-open",
+        "embedding-preflight-failed",
+        "resume-job-unavailable",
         "job-already-running",
         "run-already-starting",
       ],
@@ -3122,11 +3331,14 @@ interface IndexingRouteLog {
   readonly correlationId: string;
 }
 
-function indexingRouteLog(capsuleId: KnowledgeCapsule["id"], jobId?: string): IndexingRouteLog {
+function indexingRouteLog(
+  capsuleId: KnowledgeCapsule["id"],
+  correlationId: string | undefined,
+): IndexingRouteLog {
   return {
     logger: getServerLogger(),
     capsuleIdDigest: capsuleLogDigest(capsuleId),
-    correlationId: correlationIdOrUnknown(jobId),
+    correlationId: correlationIdOrUnknown(correlationId),
   };
 }
 
@@ -3134,7 +3346,8 @@ function indexingLogWithCorrelation(
   log: IndexingRouteLog,
   correlationId: string | undefined,
 ): IndexingRouteLog {
-  return { ...log, correlationId: correlationIdOrUnknown(correlationId) };
+  // Without a job of its own the line keeps the request's id.
+  return correlationId === undefined ? log : { ...log, correlationId };
 }
 
 function closedIndexingErrorKind(errorKind: string): ActivityLogErrorKind {
@@ -3146,20 +3359,29 @@ function indexingFailureKind(error: unknown): string {
   return errorKind.length <= 64 ? errorKind : "unknown";
 }
 
-// The five ways the start route can say no. The status number cannot tell them apart — three of
-// them are 409 — so the reason is the field an operator actually reads, and it is a closed union
+// The ways the start and reindex routes can say no. The status number cannot tell them apart — most
+// of them are 409 — so the reason is the field an operator actually reads, and it is a closed union
 // so a new refusal path cannot be added without naming itself here.
 type IndexingStartRefusal =
   | "capsule-not-found"
   | "capsule-has-no-sources"
-  | "no-embedding-capable-model"
+  | ProcessingModelRefusal
+  | "resume-job-unavailable"
   | "job-already-running"
   | "run-already-starting";
 
+const UNAVAILABLE_MODEL_REFUSALS: ReadonlySet<IndexingStartRefusal> = new Set([
+  "no-embedding-capable-model",
+  "embedding-preflight-failed",
+]);
+const INVALID_START_REFUSALS: ReadonlySet<IndexingStartRefusal> = new Set([
+  "capsule-not-found",
+  "capsule-has-no-sources",
+]);
+
 function indexingStartRefusalErrorKind(reason: IndexingStartRefusal): ActivityLogErrorKind {
-  if (reason === "no-embedding-capable-model") return "unavailable";
-  if (reason === "job-already-running" || reason === "run-already-starting") return "conflict";
-  return "invalid-request";
+  if (UNAVAILABLE_MODEL_REFUSALS.has(reason)) return "unavailable";
+  return INVALID_START_REFUSALS.has(reason) ? "invalid-request" : "conflict";
 }
 
 // Warn, not info: a refused index is the operator's own click coming back rejected, and it must
@@ -3188,6 +3410,25 @@ function refuseIndexingStart(
   return response;
 }
 
+// The pod a start or reindex request names, or the logged refusal: it is gone, or has no source.
+function indexableCapsule(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  log: IndexingRouteLog,
+):
+  | { readonly capsule: KnowledgeCapsule; readonly refusal?: undefined }
+  | { readonly capsule?: undefined; readonly refusal: RouteResult } {
+  const capsule = getCapsule(store, capsuleId);
+  if (capsule === undefined) {
+    const response = notFound(`Capsule not found: ${capsuleId}`);
+    return { refusal: refuseIndexingStart(log, "capsule-not-found", response) };
+  }
+  if (capsule.sourceIds.length > 0) return { capsule };
+  return {
+    refusal: refuseIndexingStart(log, "capsule-has-no-sources", emptyCapsuleIndexingConflict()),
+  };
+}
+
 // ─── Detached indexing runs (2026-08 field review) ───────────────────────────
 // The start route used to await the WHOLE indexing job inside one HTTP POST — a multi-hour
 // pending response with zero bytes written. Any transport blip (laptop sleep, BFF restart,
@@ -3204,11 +3445,6 @@ const detachedIndexingRuns = new Map<string, Promise<void>>();
 export async function awaitDetachedCapsuleIndexing(capsuleId: string): Promise<void> {
   const pending = detachedIndexingRuns.get(capsuleId);
   if (pending !== undefined) await pending;
-}
-
-interface ResolvedIndexingProvider {
-  readonly capsule: KnowledgeCapsule;
-  readonly provider: ModelProviderConfig;
 }
 
 function reportDetachedIndexingFailure(
@@ -3255,7 +3491,7 @@ function reportDetachedIndexingFailure(
 
 function launchDetachedCapsuleIndexing(
   deps: UiHandlerDeps,
-  resolved: ResolvedIndexingProvider,
+  resolved: ResolvedCapsuleEmbeddingProvider,
   jobId: string | undefined,
   requestCorrelationId: string | undefined,
 ): void {
@@ -3298,6 +3534,7 @@ function launchDetachedCapsuleIndexing(
         provider: resolved.provider,
         mode: undefined,
         force: false,
+        replacement: resolved.replacement,
         ...(jobId !== undefined ? { jobId } : {}),
       });
     } catch (error) {
@@ -3313,7 +3550,7 @@ function launchDetachedCapsuleIndexing(
 function acceptDetachedIndexingStart(
   deps: UiHandlerDeps,
   store: ReturnType<typeof openKnowledgeStore>,
-  resolved: ResolvedIndexingProvider,
+  resolved: ResolvedCapsuleEmbeddingProvider,
   log: IndexingRouteLog,
   requestCorrelationId: string | undefined,
 ): RouteResult {
@@ -3322,7 +3559,7 @@ function acceptDetachedIndexingStart(
   // violation must answer this request as a 400 — detaching it would demote a refused
   // credential-directory walk to a buried diagnostic. The detached run repeats the
   // (idempotent) canonicalization harmlessly.
-  canonicalizeCapsuleSourceRoots(store, resolved.capsule);
+  canonicalizeCapsuleSourceRoots(store, resolved.capsule, requestCorrelationId);
   // Repository pods mint their job id inside their own refresh flow; the standard path
   // pins the id up front so the 202 names the job the caller can poll.
   const jobId =
@@ -3364,24 +3601,16 @@ export async function handleStartLocalKnowledgeCapsuleIndexing(
   return runHandler(async () => {
     const capsuleId = parseCapsuleId(ctx);
     await readJsonObject(ctx.req, ctx.correlationId);
-    const log = indexingRouteLog(capsuleId);
+    const log = indexingRouteLog(capsuleId, ctx.correlationId);
     const env = openStoreForDeps(deps);
     try {
-      const capsule = getCapsule(env.store, capsuleId);
-      if (capsule === undefined) {
-        const response = notFound(`Capsule not found: ${capsuleId}`);
-        return refuseIndexingStart(log, "capsule-not-found", response);
+      const { capsule, refusal } = indexableCapsule(env.store, capsuleId, log);
+      if (capsule === undefined) return refusal;
+      const model = await resolveProcessingModel(deps, env.store, capsule, "indexing");
+      if (!model.ok) {
+        return refuseIndexingStart(log, model.reason, conflict(model.message));
       }
-      if (capsule.sourceIds.length === 0) {
-        return refuseIndexingStart(log, "capsule-has-no-sources", emptyCapsuleIndexingConflict());
-      }
-      const resolved = await resolveIndexingProviderForCapsule(deps, env.store, capsule);
-      if (resolved === undefined) {
-        const response = conflict(
-          "No configured embedding-capable model matches this capsule. Update the Model Gateway configuration before indexing it.",
-        );
-        return refuseIndexingStart(log, "no-embedding-capable-model", response);
-      }
+      const { resolved } = model;
       // LK-003 (Epic #189): refuse to start a second concurrent indexer for the same
       // capsule — the orchestrator persists running jobs, so a duplicate POST would
       // race the in-flight one and corrupt vector counts. The in-memory launch map closes
@@ -3453,7 +3682,7 @@ async function cancelLocalKnowledgeCapsuleIndexing(
 ): Promise<RouteResult> {
   const capsuleId = parseCapsuleId(ctx);
   await readJsonObject(ctx.req, ctx.correlationId);
-  const log = indexingRouteLog(capsuleId);
+  const log = indexingRouteLog(capsuleId, ctx.correlationId);
   log.logger.info(
     activityLogEvent(
       INDEXING_CANCEL_REQUESTED_OPERATION,
@@ -3689,7 +3918,10 @@ export function typedFileAsFilesScope(scope: KnowledgeSourceScope): KnowledgeSou
 
 // The connect request after the guards: a typed file becomes a single-file scope and is named like
 // a picked one, from its scope, unless the person typed a name.
-function guardedConnectInput(input: ReturnType<typeof parseConnectSourceInput>): {
+function guardedConnectInput(
+  input: ReturnType<typeof parseConnectSourceInput>,
+  correlationId: string | undefined,
+): {
   readonly guarded: KnowledgeSourceScope;
   readonly displayName: string;
   readonly confirmBroadFolder: boolean;
@@ -3698,7 +3930,7 @@ function guardedConnectInput(input: ReturnType<typeof parseConnectSourceInput>):
   // A typed file path is named after its folder, unless the request named the source itself.
   const rename = typed !== input.scope && !input.displayNameExplicit;
   return {
-    guarded: guardConnectorSourcePath(typed),
+    guarded: guardConnectorSourcePath(typed, correlationId),
     displayName: rename ? derivedSourceDisplayName(typed) : input.displayName,
     confirmBroadFolder: input.confirmBroadFolder,
   };
@@ -3706,10 +3938,13 @@ function guardedConnectInput(input: ReturnType<typeof parseConnectSourceInput>):
 
 // Canonicalize (realpath) then refuse denied locations and non-directory roots BEFORE
 // touching the store. realpath resolves symlinks so a link into ~/.ssh cannot slip past.
-function guardConnectorSourcePath(scope: KnowledgeSourceScope): KnowledgeSourceScope {
+function guardConnectorSourcePath(
+  scope: KnowledgeSourceScope,
+  correlationId: string | undefined,
+): KnowledgeSourceScope {
   const canonical = canonicalizeScopeRoot(scope);
   const root = connectScopeRootPath(canonical);
-  if (isDenied(root)) {
+  if (recordedSourceDenial(canonical, correlationId) !== undefined) {
     throw new InvalidRequest("Source path is in a denied location and cannot be indexed.");
   }
   let stats: ReturnType<typeof statSync>;
@@ -3785,6 +4020,7 @@ export async function handleConnectLocalKnowledgeCapsule(
     const capsuleId = parseCapsuleId(ctx);
     const { guarded, displayName, confirmBroadFolder } = guardedConnectInput(
       parseConnectSourceInput(await readJsonObject(ctx.req, ctx.correlationId)),
+      ctx.correlationId,
     );
     const env = openStoreForDeps(deps);
     try {
@@ -3860,7 +4096,7 @@ export async function handleRebindLocalKnowledgeCapsuleSource(
       await readJsonObject(ctx.req, ctx.correlationId),
     );
     const guardedScopeInput = (source: KnowledgeSource): KnowledgeSourceScope =>
-      guardConnectorSourcePath(rebindScopeRoot(source.scope, rootPath));
+      guardConnectorSourcePath(rebindScopeRoot(source.scope, rootPath), ctx.correlationId);
     const env = openStoreForDeps(deps);
     try {
       const capsule = getCapsule(env.store, capsuleId);
@@ -3916,41 +4152,51 @@ export async function handleDeleteLocalKnowledgeCapsule(
   });
 }
 
+async function readReindexRequest(
+  ctx: RouteContext,
+  capsuleId: KnowledgeCapsule["id"],
+): Promise<CapsuleReindexRequest> {
+  const body = await readJsonObject(ctx.req, ctx.correlationId);
+  const request = validateCapsuleReindexRequest({ ...body, capsuleId });
+  if (!request.ok) throw new InvalidRequest(request.errors.join(" "));
+  return request.value;
+}
+
 export async function handleReindexLocalKnowledgeCapsule(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   return runHandler(async () => {
     const capsuleId = parseCapsuleId(ctx);
-    const body = await readJsonObject(ctx.req, ctx.correlationId);
-    const reindexRequest = validateCapsuleReindexRequest({ ...body, capsuleId });
-    if (!reindexRequest.ok) {
-      throw new InvalidRequest(reindexRequest.errors.join(" "));
-    }
-    const mode = reindexRequest.value.mode;
-    const force = isForceReindexMode(mode) || (reindexRequest.value.force ?? false);
+    const request = await readReindexRequest(ctx, capsuleId);
+    const { mode } = request;
+    const force = isForceReindexMode(mode) || (request.force ?? false);
+    const log = indexingRouteLog(capsuleId, ctx.correlationId);
     const env = openStoreForDeps(deps);
     try {
-      const capsule = getCapsule(env.store, capsuleId);
-      if (capsule === undefined) {
-        return notFound(`Capsule not found: ${capsuleId}`);
+      const { capsule, refusal } = indexableCapsule(env.store, capsuleId, log);
+      if (capsule === undefined) return refusal;
+      const preflight = reindexResumePreflight(env.store, capsule, request.resumeJobId);
+      if (!preflight.ok) {
+        return refuseIndexingStart(
+          indexingLogWithCorrelation(log, preflight.blockingJobId),
+          preflight.reason,
+          preflight.response,
+        );
       }
-      if (capsule.sourceIds.length === 0) {
-        return emptyCapsuleIndexingConflict();
+      // A forced run embeds everything again, so only it may move the pod to another model.
+      const provider: ReindexProviderResolution = await (force
+        ? resolveFullReindexModel(deps, env.store, capsule)
+        : resolveProcessingModel(deps, env.store, capsule, "refreshing"));
+      if (!provider.ok) {
+        return refuseIndexingStart(log, provider.reason, conflict(provider.message));
       }
-      const preflight = reindexResumePreflight(
-        env.store,
-        capsule,
-        reindexRequest.value.resumeJobId,
-      );
-      if (!preflight.ok) return preflight.response;
-      const provider = await resolveReindexProvider(deps, env.store, capsule, force);
-      if (!provider.ok) return conflict(provider.message);
       const { resolved } = provider;
       const terminal = await runCapsuleIndexingJob(deps, env.store, resolved.capsule, {
         provider: resolved.provider,
         mode,
         force,
+        replacement: resolved.replacement,
         ...(preflight.resumeJob !== undefined ? { resumeJob: preflight.resumeJob } : {}),
       });
       return indexingCompletionResponse(

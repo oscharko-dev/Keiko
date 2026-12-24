@@ -6,7 +6,7 @@
 // failed, the person only confirms what they picked. Cancel takes the focus, so Return never adds a
 // whole Desktop by accident. Used by Add documents and by Change folder alike.
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, type ReactNode, type RefObject } from "react";
 import type { LocalKnowledgeSourceConfirmation } from "@oscharko-dev/keiko-contracts";
 import { Icons } from "@/app/components/desktop/Icons";
 import { Button } from "@/app/components/desktop/widgets/shared/Button";
@@ -58,12 +58,49 @@ export interface BroadFolderConfirmProps {
   readonly busy: boolean;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
+  /** Where the keyboard goes on once the answered question is gone. */
+  readonly returnFocus: () => HTMLElement | null;
   readonly t: I18nTranslate;
 }
 
+/**
+ * The answered question disappears with the focused button in it. Without a new place the keyboard
+ * would start at the top of the page; anything that took focus meanwhile keeps it.
+ */
+function useReturnFocus({
+  confirmation,
+  busy,
+  returnFocus,
+}: BroadFolderConfirmProps): RefObject<boolean> {
+  const answered = useRef(false);
+  const focusReturn = useEffectEvent((): void => {
+    if (document.activeElement === null || document.activeElement === document.body) {
+      returnFocus()?.focus({ preventScroll: true });
+    }
+  });
+  useEffect(() => {
+    if (confirmation !== null || busy || !answered.current) return;
+    answered.current = false;
+    focusReturn();
+  }, [confirmation, busy]);
+  return answered;
+}
+
 export function BroadFolderConfirm(props: BroadFolderConfirmProps): ReactNode {
+  const answered = useReturnFocus(props);
   if (props.confirmation === null) return null;
-  return <BroadFolderQuestion {...props} confirmation={props.confirmation} />;
+  const answer = (act: () => void) => (): void => {
+    answered.current = true;
+    act();
+  };
+  return (
+    <BroadFolderQuestion
+      {...props}
+      confirmation={props.confirmation}
+      onConfirm={answer(props.onConfirm)}
+      onCancel={answer(props.onCancel)}
+    />
+  );
 }
 
 function BroadFolderQuestion(

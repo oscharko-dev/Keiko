@@ -17,6 +17,7 @@ import {
   discoverNpmLaneOpenCode,
   discoverNpmLaneRuntimeSupervisor,
   discoverNpmRuntimeWindowsGatewayHelper,
+  judgeNpmLaneRuntimePackage,
   npmLanePackageRoot,
   type DevLaneOpenCodeDiscovery,
 } from "./devLanePortableCodingRuntime.js";
@@ -69,13 +70,14 @@ vi.mock("node:fs", async (importOriginal) => {
 
 // A listed path reads as an I/O failure while its digest is taken (a permission error or a file
 // removed while it was judged); every other path is hashed for real.
-const unreadablePaths = vi.hoisted(() => new Set<string>());
+const unreadablePaths = vi.hoisted(() => new Map<string, string>());
 vi.mock("../file-sha256.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../file-sha256.js")>();
   return {
     ...actual,
     sha256FileSync: (path: string): string => {
-      if (unreadablePaths.has(path)) throw new Error("EACCES: permission denied");
+      const code = unreadablePaths.get(path);
+      if (code !== undefined) throw Object.assign(new Error(`${code}: read failed`), { code });
       return actual.sha256FileSync(path);
     },
   };
@@ -169,6 +171,7 @@ function discover(
 }
 
 afterEach(() => {
+  unreadablePaths.clear();
   realpathFailures.clear();
   statFailures.clear();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -252,7 +255,7 @@ describe("npm-lane OpenCode discovery", () => {
       });
       expect(discovery.outcome).toBe("activated");
       if (discovery.outcome !== "activated") continue;
-      expect(discovery.runtime.secureRead.artifact.nativeProtocol).toBe(expected);
+      expect(discovery.runtime.secureRead?.artifact.nativeProtocol).toBe(expected);
     }
   });
 
@@ -303,6 +306,37 @@ describe("npm-lane OpenCode discovery", () => {
     const helper = join(linked.runtimeRoot, "native", "keiko-secure-workspace-read");
     linkSync(helper, join(linked.runtimeRoot, "..", "second-name"));
     expect(discover(linked)).toEqual({ outcome: "refused", reason: "secure-read-helper-missing" });
+  });
+
+  it("admits a Mac Workbench without its reader, still requiring the approved OpenCode and evidence", () => {
+    const install = globalInstall();
+    const host = {
+      env: install.env,
+      platform: "darwin",
+      arch: "arm64",
+      npmLaneApprovals: { "macos-arm64": install.approval },
+      workbench: true,
+    } as const;
+    const reader = join(install.runtimeRoot, "native", "keiko-secure-workspace-read");
+    rmSync(reader);
+    const discovery = discoverNpmLaneOpenCode(host);
+    if (discovery.outcome !== "activated") throw new Error("expected-workbench-activation");
+    expect(discovery.runtime.secureRead).toBeUndefined();
+    expect(discovery.runtime.readerUnavailable).toBe("missing");
+    expect(discovery.runtime.windowsSupervisorUnavailable).toBeUndefined();
+    expect(discovery.runtime.qualification.backend).toBe("macos-app-sandbox");
+    const payload = join(install.runtimeRoot, "opencode-compatible", "payload");
+    write(join(payload, "evidence", "LICENSE"), "changed");
+    expect(discoverNpmLaneOpenCode(host)).toEqual({
+      outcome: "refused",
+      reason: "payload-tampered",
+    });
+    write(join(payload, "evidence", "LICENSE"), LICENSE);
+    rmSync(join(payload, "bin", "opencode"));
+    expect(discoverNpmLaneOpenCode(host)).toEqual({
+      outcome: "refused",
+      reason: "payload-missing",
+    });
   });
 
   it("refuses a native directory that carries anything beside the helper", () => {
@@ -883,7 +917,7 @@ describe("npm-lane OpenCode discovery on Windows", () => {
       write(join(nested, "runtime", "native", "keiko-secure-workspace-read.exe"), HELPER, 0o755);
       const unreadable = join(nested, "runtime", "native", "keiko-runtime-supervisor.exe");
       write(unreadable, SUPERVISOR, 0o755);
-      unreadablePaths.add(unreadable);
+      unreadablePaths.set(unreadable, "EACCES");
       try {
         expect(locate(install)).toEqual({
           outcome: "found",
@@ -984,6 +1018,197 @@ describe("npm-lane OpenCode discovery on Windows", () => {
     expect(discoverWindows(windowsInstall(null))).toEqual({
       outcome: "refused",
       reason: "payload-missing",
+    });
+  });
+
+  describe("Workbench discovery", () => {
+    function workbench(
+      install: GlobalInstall,
+      records: ServerDiagnosticRecord[] = [],
+    ): DevLaneOpenCodeDiscovery {
+      return discoverNpmLaneOpenCode({
+        env: install.env,
+        platform: "win32",
+        arch: "x64",
+        workbench: true,
+        diagnostics: { record: (record) => records.push(record) },
+        correlationId: "workbench-discovery",
+        npmLaneApprovals: { "windows-x64": install.approval },
+      });
+    }
+
+    it("keeps the approved sidecar when no native Keiko executable exists, never for publication", () => {
+      const install = windowsInstall(null);
+      rmSync(join(install.runtimeRoot, "native", "keiko-secure-workspace-read.exe"));
+      const discovery = workbench(install);
+      if (discovery.outcome !== "activated") throw new Error("expected-workbench-activation");
+      expect(discovery.runtime.sidecar.executableTreeSha256).toBe(
+        install.approval.executableTreeSha256,
+      );
+      expect(discovery.runtime.nativeHelperPath).toBeUndefined();
+      expect(discovery.runtime.nativeHelperSha256).toBeUndefined();
+      expect(discovery.runtime.secureRead).toBeUndefined();
+      expect(discovery.runtime.readerUnavailable).toBe("missing");
+      expect(discovery.runtime.windowsSupervisorUnavailable).toBe("missing");
+      expect(locateGateway(install)).toBeUndefined();
+      const judged = judgeNpmLaneRuntimePackage({
+        runtimeRoot: install.runtimeRoot,
+        target: "windows-x64",
+        compiled: install.approval,
+        log: { write: (): void => undefined },
+      });
+      expect(judged.discovery).toEqual({
+        outcome: "refused",
+        reason: "secure-read-helper-missing",
+      });
+    });
+
+    it("recognizes an absent native directory only after both pins and the complete payload verify", () => {
+      const install = windowsInstall(null);
+      rmSync(join(install.runtimeRoot, "native"), { recursive: true });
+      expect(workbench(install)).toMatchObject({
+        outcome: "activated",
+        runtime: { readerUnavailable: "missing", windowsSupervisorUnavailable: "missing" },
+      });
+      expect(discoverWindows(install).outcome).toBe("refused");
+      const supervisor = install.approval.runtimeSupervisor;
+      if (supervisor === undefined) throw new Error("expected supervisor pin");
+      for (const pin of [
+        { ...supervisor, sha256: "bad" },
+        { ...supervisor, sourceTreeSha256: "bad" },
+        { ...supervisor, sizeBytes: 0 },
+      ]) {
+        expect(
+          workbench({ ...install, approval: { ...install.approval, runtimeSupervisor: pin } }),
+        ).toEqual({ outcome: "refused", reason: "payload-unapproved" });
+      }
+      expect(
+        workbench({ ...install, approval: { ...install.approval, helperSourceCommit: "invalid" } }),
+      ).toEqual({ outcome: "refused", reason: "payload-unapproved" });
+      write(
+        join(install.runtimeRoot, "opencode-compatible", "payload", "bin", "opencode.exe"),
+        "different",
+      );
+      expect(workbench(install)).toEqual({ outcome: "refused", reason: "payload-tampered" });
+    });
+
+    it("refuses unknown supervisor failures and a wrong size even when the file cannot be hashed", () => {
+      const install = windowsInstall();
+      const path = join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe");
+      unreadablePaths.set(path, "EIO");
+      expect(workbench(install)).toEqual({ outcome: "refused", reason: "payload-tampered" });
+      unreadablePaths.set(path, "EACCES");
+      write(path, "short");
+      expect(workbench(install)).toEqual({ outcome: "refused", reason: "payload-tampered" });
+    });
+
+    it.each(["EACCES", "EPERM", "EBUSY"])(
+      "omits a supervisor denied with %s and records the operation",
+      (code) => {
+        const install = windowsInstall();
+        const records: ServerDiagnosticRecord[] = [];
+        unreadablePaths.set(
+          join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe"),
+          code,
+        );
+        const discovery = workbench(install, records);
+        if (discovery.outcome !== "activated") throw new Error("expected-workbench-activation");
+        expect(discovery.runtime.nativeHelperPath).toBeUndefined();
+        expect(windowsGatewayHelperPin(discovery.runtime)).toBeUndefined();
+        expect(discovery.runtime.windowsSupervisorUnavailable).toBe("policy-refused");
+        expect(discovery.runtime.readerUnavailable).toBeUndefined();
+        expect(discovery.runtime.secureRead?.artifact.sha256).toBe(install.approval.helperSha256);
+        expect(records).toMatchObject([
+          { operation: "coding.runtime.discover", correlationId: "workbench-discovery" },
+        ]);
+        expect(JSON.stringify(records)).not.toContain(install.runtimeRoot);
+        expect(discoverWindows(install).outcome).toBe("refused");
+      },
+    );
+
+    it("keeps the approved supervisor when only the reader is inaccessible, refusing I/O faults", () => {
+      const install = windowsInstall();
+      const reader = join(install.runtimeRoot, "native", "keiko-secure-workspace-read.exe");
+      unreadablePaths.set(reader, "EACCES");
+      const discovery = workbench(install);
+      if (discovery.outcome !== "activated") throw new Error("expected-workbench-activation");
+      expect(discovery.runtime.secureRead).toBeUndefined();
+      expect(discovery.runtime.readerUnavailable).toBe("policy-refused");
+      expect(discovery.runtime.windowsSupervisorUnavailable).toBeUndefined();
+      expect(discovery.runtime.nativeHelperSha256).toBe(sha256(SUPERVISOR));
+      unreadablePaths.set(reader, "EIO");
+      expect(workbench(install)).toEqual({ outcome: "refused", reason: "payload-tampered" });
+    });
+
+    it("refuses tampered or linked helpers, missing pins and foreign files even without a supervisor", () => {
+      expect(workbench(windowsInstall("supervisor-bin4ry"))).toEqual({
+        outcome: "refused",
+        reason: "payload-tampered",
+      });
+      const install = windowsInstall(null);
+      const { runtimeSupervisor: _pin, ...unpinned } = install.approval;
+      expect(workbench({ ...install, approval: unpinned })).toEqual({
+        outcome: "refused",
+        reason: "payload-unapproved",
+      });
+      const reader = join(install.runtimeRoot, "native", "keiko-secure-workspace-read.exe");
+      linkSync(reader, join(install.runtimeRoot, "second-name.exe"));
+      expect(workbench(install).outcome).toBe("refused");
+      rmSync(reader);
+      write(reader, "HELPER-BINARY");
+      expect(workbench(install)).toEqual({
+        outcome: "refused",
+        reason: "secure-read-helper-stale",
+      });
+      rmSync(reader);
+      write(join(install.runtimeRoot, "native", "unexpected.dll"), "other");
+      expect(workbench(install)).toEqual({
+        outcome: "refused",
+        reason: "native-helper-directory-untrusted",
+      });
+    });
+
+    function nearerCopyWithoutSupervisor(): GlobalInstall {
+      const install = windowsInstall();
+      const keikoRoot = dirname(dirname(dirname(install.env.KEIKO_CLI_BIN_PATH ?? "")));
+      const nested = join(keikoRoot, "node_modules", WINDOWS_PACKAGE);
+      write(join(nested, "package.json"), JSON.stringify({ name: WINDOWS_PACKAGE }));
+      const payload = join(nested, "runtime", "opencode-compatible", "payload");
+      write(join(payload, "bin", "opencode.exe"), EXECUTABLE, 0o755);
+      write(join(payload, "evidence", "LICENSE"), LICENSE);
+      write(join(payload, "evidence", "sbom.cdx.json"), SBOM);
+      write(join(nested, "runtime", "native", "keiko-secure-workspace-read.exe"), HELPER, 0o755);
+      return install;
+    }
+
+    it("requires a supervisor before ranking a Windows owner with an optional reader", () => {
+      const install = nearerCopyWithoutSupervisor();
+      rmSync(join(install.runtimeRoot, "native", "keiko-secure-workspace-read.exe"));
+      const discovery = discoverNpmLaneOpenCode({
+        env: install.env,
+        platform: "win32",
+        arch: "x64",
+        workbench: true,
+        requireWindowsSupervisor: true,
+        npmLaneApprovals: { "windows-x64": install.approval },
+      });
+      expect(discovery).toMatchObject({
+        outcome: "activated",
+        runtime: {
+          nativeHelperPath: join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe"),
+          readerUnavailable: "missing",
+        },
+      });
+    });
+
+    it("prefers an intact copy over an equally approved one missing its supervisor", () => {
+      const install = nearerCopyWithoutSupervisor();
+      expect(workbench(install)).toMatchObject({
+        outcome: "activated",
+        runtime: {
+          nativeHelperPath: join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe"),
+        },
+      });
     });
   });
 

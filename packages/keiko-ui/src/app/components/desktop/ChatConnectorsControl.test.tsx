@@ -9,6 +9,7 @@ import {
   type AtlassianConnectorMetadata,
 } from "@/lib/atlassian-connectors-api";
 import type { updateGroundingScopes } from "@/lib/chat-grounding-mutation";
+import { GITHUB_CONNECTORS_CHANGED_EVENT } from "@/lib/github-pods-api";
 import { ChatConnectorsControl } from "./ChatConnectorsControl";
 import type { McpServerChoice } from "./useMcpServerChoices";
 
@@ -184,6 +185,35 @@ describe("ChatConnectorsControl", () => {
     expect(within(menu).getByRole("switch", { name: "Review repository" })).toBeChecked();
   });
 
+  it("stores no GitHub Pod picked from a list that was withdrawn meanwhile", async () => {
+    const user = userEvent.setup();
+    const pod = {
+      id: "ce709380-30d3-4f4a-9c44-507157a34269",
+      displayName: "Review repository",
+      connectionCurrent: true,
+    } as GitHubPodView;
+    const listGitHub = vi.fn<() => Promise<readonly GitHubPodView[]>>().mockResolvedValue([pod]);
+    const persist = vi.fn<typeof updateGroundingScopes>();
+    render(
+      <ChatConnectorsControl
+        chat={CHAT}
+        onChatChanged={vi.fn()}
+        list={list}
+        listGitHub={listGitHub}
+        persist={persist}
+      />,
+    );
+    const row = await within(await open(user)).findByRole("switch", { name: "Review repository" });
+    listGitHub.mockReturnValue(new Promise(() => undefined));
+    mocks.canonical.mockResolvedValue(CHAT);
+    // Both in one step: the pick arrives before the menu could show that the list was withdrawn.
+    act(() => {
+      window.dispatchEvent(new Event(GITHUB_CONNECTORS_CHANGED_EVENT));
+      row.click();
+    });
+    expect(persist).not.toHaveBeenCalled();
+  });
+
   it("PATCHes the narrowed server selection and publishes the confirmed Chat", async () => {
     const user = userEvent.setup();
     const { persist, finish } = deferredPersist();
@@ -282,7 +312,7 @@ describe("ChatConnectorsControl", () => {
       expect.any(Function),
     );
     expect(toggle).not.toBeChecked();
-    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-disabled", "true");
     const confirmed = { ...bound, jiraAdministrationEnabled: true, updatedAt: 3 };
     await act(async () => finish(confirmed));
     expect(changed).toHaveBeenCalledWith(confirmed);
@@ -425,17 +455,21 @@ describe("ChatConnectorsControl", () => {
     );
     const panel = await open(user);
     await user.click(within(panel).getByRole("switch", { name: /build/ }));
-    for (const row of within(panel).getAllByRole("switch")) expect(row).toBeDisabled();
-    for (const radio of within(panel).getAllByRole("radio")) expect(radio).toBeDisabled();
+    for (const control of [
+      ...within(panel).getAllByRole("switch"),
+      ...within(panel).getAllByRole("radio"),
+    ])
+      expect(control).toHaveAttribute("aria-disabled", "true");
+    expect(within(panel).getByRole("switch", { name: /build/ })).toHaveFocus();
     await user.click(within(panel).getByRole("switch", { name: /wiki/ }));
     await user.click(within(panel).getByRole("switch", { name: /Lab Jira/ }));
     expect(persist).toHaveBeenCalledOnce();
-    expect(panel).toHaveAttribute("aria-busy", "true");
     await act(async () => {
       finish(CHAT);
     });
-    await waitFor(() => expect(within(panel).getByRole("switch", { name: /wiki/ })).toBeEnabled());
-    expect(panel).toHaveAttribute("aria-busy", "false");
+    const wiki = within(panel).getByRole("switch", { name: /wiki/ });
+    await waitFor(() => expect(wiki).not.toHaveAttribute("aria-disabled"));
+    expect(within(panel).getByRole("switch", { name: /Lab Jira/ })).toHaveFocus();
   });
 
   it("shows the alert, reports one body-free diagnostic and publishes nothing on failure", async () => {
@@ -658,12 +692,12 @@ describe("ChatConnectorsControl", () => {
     );
     const section = within(await open(user)).getByRole("region", { name: "Jira Pods" });
     const row = within(section).getByRole("switch", { name: /Lab Jira/ });
-    await waitFor(() => expect(row).toBeEnabled());
+    await waitFor(() => expect(row).not.toHaveAttribute("aria-disabled"));
 
     read.mockRejectedValueOnce(new Error("synthetic read failure"));
     mocks.canonical.mockResolvedValueOnce(CHAT);
     act(() => window.dispatchEvent(new Event(ATLASSIAN_CONNECTORS_CHANGED_EVENT)));
-    const retry = await within(section).findByRole("button", { name: "Load again" });
+    const retry = await within(section).findByRole("button", { name: "Jira Pods: Load again" });
     expect(row).toBeDisabled();
 
     let confirm!: (pods: readonly AtlassianConnectorMetadata[]) => void;
@@ -673,13 +707,15 @@ describe("ChatConnectorsControl", () => {
       }),
     );
     await user.click(retry);
-    expect(row).toBeDisabled();
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
     expect(row).toHaveTextContent("Checking…");
     await user.click(row);
     expect(persist).not.toHaveBeenCalled();
 
     await act(async () => confirm([POD]));
-    expect(row).toBeEnabled();
+    expect(row).not.toHaveAttribute("aria-disabled");
     await user.click(row);
     expect(persist).toHaveBeenCalledOnce();
     expect(persist.mock.calls[0]?.[1]).toEqual({

@@ -39,11 +39,14 @@ import {
 import { getCapsule } from "../capsule-lifecycle.js";
 import type { ComposedRetrievalScope } from "../composition.js";
 import { resolveCapsuleModelUsePolicy } from "../model-use-policy.js";
+import { knowledgeErrorKind, startKnowledgeLogTimer } from "../knowledge-log.js";
 import type { KnowledgeStore } from "../store.js";
 import type { StoreContentCipher } from "../store-content-cipher.js";
 
 import { shapeEmbeddingQuery } from "./embedding-query-shaping.js";
+import { readExactTermHolders, type ExactTermHolder } from "./exact-lexical-scan.js";
 import {
+  ftsPhrase,
   isExactTerm,
   lexicalGroupMatch,
   type LexicalGroupMatch,
@@ -52,7 +55,10 @@ import {
   lexicalQueryTermGroups,
   type LexicalQueryTermGroup,
 } from "./lexical-normalization.js";
+import { logKnowledgePodRanking, type RankingEffects } from "./ranking-activity-log.js";
+import { lexicalScope, type LexicalScope } from "./lexical-scope.js";
 import { decomposeChainedQuery } from "./query-decomposition.js";
+import { chunkFilterClause, chunkParams, sourceFilterClause, sourceParams } from "./scope-sql.js";
 import {
   RetrievalError,
   type RetrievalEmbeddingLaneDiagnostics,
@@ -62,6 +68,7 @@ import {
   type RetrievalDiagnostics,
   type RetrievalNoEvidenceReason,
   type RetrievalStrategy,
+  type SearchEmptyReason,
   type RetrievalVectorIndexDiagnostics,
 } from "./types.js";
 import {
@@ -78,6 +85,10 @@ import {
 
 const LEXICAL_RECALL_MAX_TERMS = 12;
 const LEXICAL_RECALL_MIN_TOKEN_LENGTH = 3;
+// A question that pastes a log can name a thousand identifiers. The exact-term read compares each
+// passage it reads with every one of them, and beyond about a thousand the database refuses the
+// condition, which would end the whole keyword lane, so only the first ones are looked up.
+const MAX_QUESTION_EXACT_TERMS = 64;
 const MAX_DECODED_VECTOR_CACHE_ENTRIES = 16;
 const DEFAULT_MAX_EXACT_VECTOR_SCAN_ROWS = 20_000;
 const GUIDED_DENSE_RERANK_MAX_ROWS = 1_000;
@@ -158,9 +169,12 @@ export interface SearchOptions {
   readonly queryTransformTimeoutMs?: number;
   readonly maxExactVectorScanRows?: number;
   readonly vectorIndex?: VectorIndexOptions;
-  // The central embedding model (#4821). When set, a pod indexed with any other model is refused
-  // as a whole, dense and keyword lanes alike, and reported as identity-incompatible.
-  readonly centralEmbeddingModel?: CentralEmbeddingModel;
+  // The central embedding model (#4821): a pod indexed with any other model is refused as a whole,
+  // dense and keyword lanes alike, and reported as identity-incompatible. Every caller states it.
+  // `undefined` says that no central model exists (none is configured and no index was built with
+  // one, or an offline evaluation): no pod can differ from it, so none is refused, and without a
+  // model that can embed the question the keyword lane still answers.
+  readonly centralEmbeddingModel: CentralEmbeddingModel | undefined;
   /** Request-private, validated query data; never persisted or emitted as activity evidence. */
   readonly observeQueryEmbedding?: (observation: {
     readonly identity: EmbeddingModelIdentity;
@@ -877,7 +891,7 @@ export interface LexicalCandidate {
   readonly lexicalPriority: number;
   // Share of the query's term groups this passage contains, in [0, 1] (#4798). Orders the keyword
   // lane and scales the candidate's weight in fusion, so one common word never counts like a
-  // passage that matches the whole question.
+  // passage that matches the whole question. Only a rare exact term lifts that scale.
   readonly coverage: number;
   // Share of the question's weight this passage holds, in [0, 1]. Unlike `coverage` it never
   // saturates, so it orders passages of equal coverage by how much of the question each holds,
@@ -920,7 +934,8 @@ const RRF_K = 60;
 // otherwise even half of rank 1 can promote dense rank 2 above dense rank 1 and make a weak lexical
 // coincidence override semantic relevance. Every lexical contribution is further scaled by the
 // candidate's term-group coverage (#4798): a strict AND match covers every group and keeps full
-// weight, a passage that shares one word of a long question contributes that share only.
+// weight, a passage that shares one word of a long question contributes that share only. A passage
+// with a rare exact term is the exception and always counts in full; see `lexicalFusionWeight`.
 const LEXICAL_OR_FALLBACK_RRF_WEIGHT = 0.5;
 const LEXICAL_CANDIDATE_LIMIT = 100;
 const QUERY_TRANSFORM_MAX_VARIANTS = 4;
@@ -1030,57 +1045,24 @@ interface ExactLexicalIndexCandidateRow extends LexicalIndexCandidateRow {
   readonly exact_text: string;
 }
 
-function sourceFilterClause(
-  sourceFilter: readonly KnowledgeSourceId[] | undefined,
-  qualifier: string,
-): string {
-  if (sourceFilter === undefined) return "";
-  if (sourceFilter.length === 0) return " AND 0";
-  return ` AND ${qualifier}source_id IN (SELECT CAST(value AS TEXT) FROM json_each(:source_filter_json))`;
-}
-
-function sourceParams(
-  sourceFilter: readonly KnowledgeSourceId[] | undefined,
-): Record<string, string> {
-  if (sourceFilter === undefined || sourceFilter.length === 0) return {};
-  return { source_filter_json: JSON.stringify(sourceFilter.map(String)) };
-}
-
-function chunkFilterClause(chunkFilter: readonly string[] | undefined, qualifier: string): string {
-  if (chunkFilter === undefined) return "";
-  if (chunkFilter.length === 0) return " AND 0";
-  return ` AND ${qualifier}chunk_id IN (SELECT CAST(value AS TEXT) FROM json_each(:chunk_filter_json))`;
-}
-
-function chunkParams(chunkFilter: readonly string[] | undefined): Record<string, string> {
-  if (chunkFilter === undefined || chunkFilter.length === 0) return {};
-  return { chunk_filter_json: JSON.stringify(chunkFilter) };
-}
-
-// The lexical rows of one capsule scope; with `matchQuery`, only those the keyword index matches.
+// The lexical rows of one capsule scope.
 function countLexicalRowsForCapsuleScope(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   sourceFilter: readonly KnowledgeSourceId[] | undefined,
   chunkFilter: readonly string[] | undefined,
-  matchQuery?: string,
 ): number {
-  const matched = matchQuery !== undefined;
   const row = store._internal.db
     .prepare(
       [
-        "SELECT COUNT(*) AS n",
-        matched
-          ? "FROM chunk_lexical_fts JOIN chunk_lexical_index AS li ON li.rowid = chunk_lexical_fts.rowid"
-          : "FROM chunk_lexical_index AS li",
-        `WHERE ${matched ? "chunk_lexical_fts MATCH :match AND " : ""}li.capsule_id = :capsule_id${sourceFilterClause(
+        "SELECT COUNT(*) AS n FROM chunk_lexical_index AS li",
+        `WHERE li.capsule_id = :capsule_id${sourceFilterClause(
           sourceFilter,
           "li.",
         )}${chunkFilterClause(chunkFilter, "li.")}`,
       ].join(" "),
     )
     .get({
-      ...(matched ? { match: matchQuery } : {}),
       capsule_id: String(capsuleId),
       ...sourceParams(sourceFilter),
       ...chunkParams(chunkFilter),
@@ -1106,12 +1088,8 @@ function lexicalFtsSql(
   ].join(" ");
 }
 
-function escapeFtsPhrase(value: string): string {
-  return `"${value.replaceAll('"', '""')}"`;
-}
-
 function ftsGroupQuery(group: LexicalQueryTermGroup): string {
-  const terms = group.terms.map(escapeFtsPhrase);
+  const terms = group.terms.map(ftsPhrase);
   if (terms.length === 1) return terms[0] ?? "";
   return `(${terms.join(" OR ")})`;
 }
@@ -1143,31 +1121,13 @@ function buildFtsOrFallbackQuery(profile: QueryProfile): string | undefined {
     .join(" OR ");
 }
 
-// How much of the query a passage's text covers; see `lexicalGroupCoverage`.
-type CoverageOf = (text: string) => LexicalGroupMatch;
+// How much of the query a passage covers; see `lexicalGroupMatch`. `heldExactTerms` are the exact
+// terms the passage was verified to hold.
+type CoverageOf = (text: string, heldExactTerms?: readonly string[]) => LexicalGroupMatch;
 
-// The keyword rows of every admitted capsule of the scope, or those matching `matchQuery`.
-function countLexicalRowsForScope(
-  store: KnowledgeStore,
-  capsules: readonly KnowledgeCapsule[],
-  scope: RetrievalScopeInput,
-  chunkFilter: readonly string[] | undefined,
-  matchQuery?: string,
-): number {
-  return capsules
-    .filter(isRawContentReleaseAllowed)
-    .reduce(
-      (total, capsule) =>
-        total +
-        countLexicalRowsForCapsuleScope(
-          store,
-          capsule.id,
-          sourceFilterForCapsule(scope.sourceFilter, capsule),
-          chunkFilter,
-          matchQuery,
-        ),
-      0,
-    );
+// The question's exact terms: its identifiers and the phrases it puts in quotes.
+function questionExactTerms(profile: QueryProfile): readonly string[] {
+  return uniqueStrings([...profile.exactTerms, ...profile.exactPhrases]);
 }
 
 // Each term group's specificity in the whole searched scope (#4797): coverage weighs a rare
@@ -1176,46 +1136,68 @@ function countLexicalRowsForScope(
 // of the scope, so coverages from different capsules compare on one scale, and they are counted
 // once per search, on first use: a strict match that covers every group never counts them. A group
 // query the index refuses fails the lexical pass like the keyword query itself would.
-function coverageForScope(
-  store: KnowledgeStore,
-  capsules: readonly KnowledgeCapsule[],
-  scope: RetrievalScopeInput,
-  chunkFilter: readonly string[] | undefined,
-  profile: QueryProfile,
-): CoverageOf {
+function coverageForScope(scope: LexicalScope, profile: QueryProfile): CoverageOf {
   const groups = coverageGroups(profile);
+  const exactGroups = exactTermGroups(profile, groups);
   let weights: LexicalCoverageWeights | undefined;
-  const scopeRows = (matchQuery?: string): number =>
-    countLexicalRowsForScope(store, capsules, scope, chunkFilter, matchQuery);
   const weigh = (): LexicalCoverageWeights => {
-    const rows = scopeRows();
+    const rows = scope.count();
     let absent = 0;
     const weighed = groups.map((group) => {
       const query = ftsGroupQuery(group);
       if (query.length === 0) return 1;
-      const held = scopeRows(query);
+      const held = scope.count(query);
       const weight = lexicalGroupWeight(held, rows);
       if (held === 0) absent += weight;
       return weight;
     });
     return { groups: weighed, identifying: lexicalGroupWeight(1, rows), absent };
   };
-  return (text): LexicalGroupMatch => {
-    weights ??= weigh();
-    return lexicalGroupMatch(text, groups, weights);
+  return (text, heldExactTerms = []): LexicalGroupMatch => {
+    if (weights === undefined) {
+      weights = weigh();
+      scope.activity.weightedGroups += groups.length;
+    }
+    const verified = new Set(heldExactTerms.flatMap((term) => exactGroups.get(term) ?? []));
+    const match = lexicalGroupMatch(text, groups, weights, verified);
+    scope.activity.weighedPassages += 1;
+    if (match.coverage > match.share) scope.activity.weightRaisedPassages += 1;
+    return match;
   };
 }
 
+function groupKey(group: LexicalQueryTermGroup): string {
+  return group.terms.join("\u0000");
+}
+
 // The question's term groups a passage's coverage is measured against: the keyword search's own
-// groups, plus every identifier the keyword group limit left out. The exact-term reader still
-// finds a passage by such an identifier, and that verified match must not count as no coverage.
+// groups, plus every identifier the keyword group limit left out and every word of a quoted phrase
+// that is too short for the keyword search. The exact-term reader still finds a passage by such a
+// term, and that verified match must not count as no coverage.
 function coverageGroups(profile: QueryProfile): readonly LexicalQueryTermGroup[] {
   const groups = profile.lexicalRecallTerms;
-  const known = new Set(groups.map((group) => group.terms.join("\u0000")));
-  const dropped = lexicalQueryTermGroups(profile.exactTerms).filter(
-    (group) => !known.has(group.terms.join("\u0000")),
-  );
+  const known = new Set(groups.map(groupKey));
+  const dropped = lexicalQueryTermGroups([
+    ...profile.exactTerms,
+    ...profile.exactPhrases.flatMap(tokenise).slice(0, MAX_QUESTION_EXACT_TERMS),
+  ]).filter((group) => !known.has(groupKey(group)));
   return dropped.length === 0 ? groups : [...groups, ...dropped];
+}
+
+// The positions of the term groups each exact term stands for. A passage verified to hold the term
+// holds these groups, also where its text splits into other tokens than the question does: "a.b"
+// is held by "a.b--c", which the token pattern reads as one longer token.
+function exactTermGroups(
+  profile: QueryProfile,
+  groups: readonly LexicalQueryTermGroup[],
+): ReadonlyMap<string, readonly number[]> {
+  const positions = new Map(groups.map((group, index) => [groupKey(group), index]));
+  const positionsOf = (terms: readonly string[]): readonly number[] =>
+    lexicalQueryTermGroups(terms).flatMap((group) => positions.get(groupKey(group)) ?? []);
+  return new Map([
+    ...profile.exactPhrases.map((phrase) => [phrase, positionsOf(tokenise(phrase))] as const),
+    ...profile.exactTerms.map((term) => [term, positionsOf([term])] as const),
+  ]);
 }
 
 function readFtsCandidatesForCapsule(
@@ -1239,155 +1221,62 @@ function readFtsCandidatesForCapsule(
     capsuleId: row.capsule_id as KnowledgeCapsuleId,
     bm25Score: row.bm25_score,
     lexicalPriority: 0,
-    ...keywordCoverage(row.exact_text, coverageOf),
-    // Overwritten by `collectLexicalCandidatesPass` with the actual per-pass fallback status.
+    ...keywordCoverage(coverageOf(row.exact_text)),
+    // Overwritten by `collectLexicalCandidates` with the actual per-pass fallback status.
     viaOrFallback: false,
     holdsRareExactTerm: false,
   }));
 }
 
 type LexicalCoverage = Pick<LexicalCandidate, "coverage" | "heldShare" | "holdsQuestion">;
-type LexicalRanking = LexicalCoverage & Pick<LexicalCandidate, "bm25Score">;
 
-function keywordCoverage(text: string, coverageOf: CoverageOf): LexicalCoverage {
-  const match = coverageOf(text);
-  return { ...match, holdsQuestion: match.coverage > 0 };
+function keywordCoverage(match: LexicalGroupMatch): LexicalCoverage {
+  const { coverage, heldShare } = match;
+  return { coverage, heldShare, holdsQuestion: coverage > 0 };
+}
+
+type ExactHoldersByPod = ReadonlyMap<string, readonly ExactTermHolder[]>;
+
+// The passages of the scope that hold an exact term of the question, by Knowledge Pod. Read at most
+// once per question leg: the strict pass and the OR recovery look for the same terms.
+function exactHoldersForScope(scope: LexicalScope, profile: QueryProfile): () => ExactHoldersByPod {
+  let byPod: Map<string, ExactTermHolder[]> | undefined;
+  return () => {
+    if (byPod !== undefined) return byPod;
+    const found = new Map<string, ExactTermHolder[]>();
+    const questionQueries = coverageGroups(profile).map(ftsGroupQuery);
+    const read = readExactTermHolders(
+      scope.passages,
+      questionExactTerms(profile),
+      questionQueries.filter((query) => query.length > 0),
+    );
+    scope.activity.exactTermPassages += read.holders.length;
+    scope.activity.exactReadsAtBound += read.readsAtBound;
+    for (const holder of read.holders) {
+      const pod = found.get(holder.capsuleId);
+      if (pod === undefined) found.set(holder.capsuleId, [holder]);
+      else pod.push(holder);
+    }
+    byPod = found;
+    return found;
+  };
 }
 
 /**
  * Exact-term hits rank by the share of the question they hold, after every keyword match of the
  * same coverage, never by length (#4781, #4798).
  */
-function exactRanking(text: string, coverageOf: CoverageOf): LexicalRanking {
-  return { bm25Score: 0, ...keywordCoverage(text, coverageOf) };
-}
-
-function exactLexicalSql(
-  sourceFilter: readonly KnowledgeSourceId[] | undefined,
-  chunkFilter: readonly string[] | undefined,
-  exactMatches: readonly string[],
-): string {
-  const matchExpressions = exactMatches.map(
-    (_, i) => `instr(lower(li.exact_text), :exact${String(i)}) > 0`,
-  );
-  const exactClause = matchExpressions.length === 0 ? "0" : matchExpressions.join(" OR ");
-  return [
-    "SELECT li.chunk_id AS chunk_id, li.capsule_id AS capsule_id, 0 AS bm25_score,",
-    "  li.exact_text AS exact_text",
-    "FROM chunk_lexical_index AS li",
-    `WHERE li.capsule_id = :capsule_id${sourceFilterClause(
-      sourceFilter,
-      "li.",
-    )}${chunkFilterClause(chunkFilter, "li.")} AND (${exactClause})`,
-    "ORDER BY li.chunk_id ASC",
-    "LIMIT :limit",
-  ].join(" ");
-}
-
-function exactCandidateScanLimit(limit: number): number {
-  return Math.min(500, Math.max(LEXICAL_CANDIDATE_LIMIT, limit * 4));
-}
-
-function isAlphanumeric(value: string | undefined): boolean {
-  return value !== undefined && /^[\p{L}\p{N}]$/u.test(value);
-}
-
-function isExactContinuation(value: string, index: number, neighborIndex: number): boolean {
-  const char = value[index];
-  if (char === undefined) return false;
-  if (/^[\p{L}\p{N}_]$/u.test(char)) return true;
-  if (char === "." || char === "-" || char === "/" || char === "#" || char === ":") {
-    return isAlphanumeric(value[neighborIndex]);
-  }
-  return false;
-}
-
-function hasExactBoundaries(value: string, start: number, term: string): boolean {
-  const end = start + term.length;
-  const before = start - 1;
-  const after = end;
-  return (
-    !isExactContinuation(value, before, before - 1) && !isExactContinuation(value, after, after + 1)
-  );
-}
-
-function holdsExactTerm(haystack: string, term: string): boolean {
-  let offset = haystack.indexOf(term);
-  while (offset >= 0) {
-    if (hasExactBoundaries(haystack, offset, term)) return true;
-    offset = haystack.indexOf(term, offset + 1);
-  }
-  return false;
-}
-
-/** The exact terms a passage holds on word boundaries; substring-only matches do not count. */
-function boundaryExactMatches(exactText: string, exactTerms: readonly string[]): readonly string[] {
-  const haystack = normaliseForSearch(exactText);
-  return exactTerms.filter((term) => holdsExactTerm(haystack, term));
-}
-
-/**
- * An exact term that at most this many passages hold names them, as an identifier does ("Where
- * is Q1FY24 mentioned?"). Terms more passages hold, such as a source name ("TechCrunch") or a date
- * ("October 6th"), describe the question but identify no passage (#4882).
- */
-const RARE_EXACT_TERM_MAX_PASSAGES = 3;
-
-// The question's exact terms that more passages hold than identify one: every term but the rare
-// ones, counted over the passages the exact scan verified on word boundaries. A term is common when
-// more than min(limit, RARE_EXACT_TERM_MAX_PASSAGES) passages hold it. Counts are per Knowledge Pod
-// and filtered scope and cover only the scan window, so a term whose substring hits mostly fail the
-// word-boundary check can count as rare. Exported for tests only.
-export function commonExactTerms(
-  held: readonly { readonly terms: readonly string[] }[],
-  limit: number,
-): ReadonlySet<string> {
-  const counts = new Map<string, number>();
-  for (const { terms } of held) {
-    for (const term of terms) counts.set(term, (counts.get(term) ?? 0) + 1);
-  }
-  const most = Math.min(limit, RARE_EXACT_TERM_MAX_PASSAGES);
-  return new Set([...counts].filter(([, count]) => count > most).map(([term]) => term));
-}
-
-function readExactLexicalCandidatesForCapsule(
-  store: KnowledgeStore,
-  capsuleId: KnowledgeCapsuleId,
-  sourceFilter: readonly KnowledgeSourceId[] | undefined,
-  chunkFilter: readonly string[] | undefined,
-  exactTerms: readonly string[],
-  limit: number,
-  coverageOf: CoverageOf,
-): readonly LexicalCandidate[] {
-  if (exactTerms.length === 0) return [];
-  const exactParams = Object.fromEntries(
-    exactTerms.map((term, i) => [`exact${String(i)}`, term.toLocaleLowerCase("und")]),
-  );
-  const rows = store._internal.db
-    .prepare(exactLexicalSql(sourceFilter, chunkFilter, exactTerms))
-    .all({
-      capsule_id: String(capsuleId),
-      limit: exactCandidateScanLimit(limit),
-      ...sourceParams(sourceFilter),
-      ...chunkParams(chunkFilter),
-      ...exactParams,
-    }) as unknown as readonly ExactLexicalIndexCandidateRow[];
-  const held = rows
-    .map((row) => ({ row, terms: boundaryExactMatches(row.exact_text, exactTerms) }))
-    .filter(({ terms }) => terms.length > 0);
-  const common = commonExactTerms(held, limit);
-  return held
-    .map(({ row, terms }): LexicalCandidate => ({
-      chunkId: row.chunk_id,
-      capsuleId: row.capsule_id as KnowledgeCapsuleId,
-      ...exactRanking(row.exact_text, coverageOf),
-      lexicalPriority: terms.length,
-      // Overwritten by `collectLexicalCandidatesPass` with the actual per-pass fallback status.
-      viaOrFallback: false,
-      holdsRareExactTerm: terms.some((term) => !common.has(term)),
-    }))
-    .sort(lexicalCandidateAsc)
-    .slice(0, limit);
+function exactCandidate(holder: ExactTermHolder, search: LexicalLeg): LexicalCandidate {
+  return {
+    chunkId: holder.chunkId,
+    capsuleId: holder.capsuleId as KnowledgeCapsuleId,
+    bm25Score: 0,
+    ...keywordCoverage(search.coverageOf(holder.exactText, holder.terms)),
+    lexicalPriority: holder.terms.length,
+    // Overwritten by `collectLexicalCandidates` with the actual per-pass fallback status.
+    viaOrFallback: false,
+    holdsRareExactTerm: holder.terms.some(search.scope.isRare),
+  };
 }
 
 interface LexicalCollection {
@@ -1452,25 +1341,22 @@ interface CapsuleLexicalScope {
   readonly chunkFilter: readonly string[] | undefined;
 }
 
+// One leg of the question (the question itself or a part of it) in the searched scope; shared by the
+// leg's strict pass and its OR recovery.
+interface LexicalLeg {
+  readonly scope: LexicalScope;
+  readonly coverageOf: CoverageOf;
+  readonly exactHolders: () => ExactHoldersByPod;
+}
+
 function mergeExactLexicalCandidates(
   byKey: Map<string, LexicalCandidate>,
-  store: KnowledgeStore,
   capsule: KnowledgeCapsule,
-  scope: CapsuleLexicalScope,
-  profile: QueryProfile,
-  limit: number,
-  coverageOf: CoverageOf,
+  leg: LexicalLeg,
 ): void {
-  for (const candidate of readExactLexicalCandidatesForCapsule(
-    store,
-    capsule.id,
-    scope.sourceFilter,
-    scope.chunkFilter,
-    uniqueStrings([...profile.exactTerms, ...profile.exactPhrases]),
-    limit,
-    coverageOf,
-  )) {
-    const key = `${String(candidate.capsuleId)}|${candidate.chunkId}`;
+  for (const holder of leg.exactHolders().get(String(capsule.id)) ?? []) {
+    const candidate = exactCandidate(holder, leg);
+    const key = candidateKey(candidate);
     const existing = byKey.get(key);
     const promoted =
       existing === undefined
@@ -1490,15 +1376,14 @@ function mergeExactLexicalCandidates(
 interface LexicalMatch {
   readonly query: string | undefined;
   readonly requiresAllGroups: boolean;
-  /** The question's coverage in this search's scope; shared by every pass of the search. */
-  readonly coverageOf: CoverageOf;
+  readonly leg: LexicalLeg;
 }
 
 // A strict AND match contains every term group by construction, so it covers the whole query
 // even where the index tokenizer and the query analysis split an identifier differently.
 function lexicalMatchCoverage(match: LexicalMatch): CoverageOf {
-  if (match.requiresAllGroups) return () => ({ coverage: 1, heldShare: 1 });
-  return match.coverageOf;
+  if (match.requiresAllGroups) return () => ({ coverage: 1, heldShare: 1, share: 1 });
+  return match.leg.coverageOf;
 }
 
 function readMatchedCandidates(
@@ -1533,13 +1418,12 @@ function readCapsuleCandidates(
   store: KnowledgeStore,
   capsule: KnowledgeCapsule,
   scope: CapsuleLexicalScope,
-  profile: QueryProfile,
   limit: number,
   match: LexicalMatch,
 ): readonly LexicalCandidate[] {
   const { sourceFilter, chunkFilter } = scope;
   const byKey = readMatchedCandidates(store, capsule.id, sourceFilter, chunkFilter, limit, match);
-  mergeExactLexicalCandidates(byKey, store, capsule, scope, profile, limit, match.coverageOf);
+  mergeExactLexicalCandidates(byKey, capsule, match.leg);
   return [...byKey.values()].sort(lexicalCandidateAsc).slice(0, limit);
 }
 
@@ -1548,7 +1432,6 @@ function collectLexicalCandidatesForCapsule(
   capsule: KnowledgeCapsule,
   sourceFilter: readonly KnowledgeSourceId[] | undefined,
   chunkFilter: readonly string[] | undefined,
-  profile: QueryProfile,
   limit: number,
   match: LexicalMatch,
 ): LexicalCapsuleCollection {
@@ -1566,14 +1449,7 @@ function collectLexicalCandidatesForCapsule(
     return { candidates: [], indexedRowCount, policyDenied: true };
   }
   return {
-    candidates: readCapsuleCandidates(
-      store,
-      capsule,
-      { sourceFilter, chunkFilter },
-      profile,
-      limit,
-      match,
-    ),
+    candidates: readCapsuleCandidates(store, capsule, { sourceFilter, chunkFilter }, limit, match),
     indexedRowCount,
     policyDenied: false,
   };
@@ -1586,8 +1462,13 @@ function collectLexicalCandidates(
   profile: QueryProfile,
   topK: number,
   chunkFilter: readonly string[] | undefined,
+  searched: LexicalScope,
 ): LexicalCollection {
-  const coverageOf = coverageForScope(store, capsules, scope, chunkFilter, profile);
+  const leg: LexicalLeg = {
+    scope: searched,
+    coverageOf: coverageForScope(searched, profile),
+    exactHolders: exactHoldersForScope(searched, profile),
+  };
   const strict = collectLexicalCandidatesPass(
     store,
     capsules,
@@ -1597,7 +1478,7 @@ function collectLexicalCandidates(
     {
       query: buildFtsMatchQuery(profile),
       requiresAllGroups: profile.strategy !== "broad",
-      coverageOf,
+      leg,
     },
     chunkFilter,
   );
@@ -1621,7 +1502,7 @@ function collectLexicalCandidates(
     scope,
     profile,
     topK,
-    { query: fallbackQuery, requiresAllGroups: false, coverageOf },
+    { query: fallbackQuery, requiresAllGroups: false, leg },
     chunkFilter,
   );
   return {
@@ -1654,7 +1535,6 @@ function collectLexicalCandidatesPass(
         capsule,
         sourceFilterForCapsule(scope.sourceFilter, capsule),
         chunkFilter,
-        profile,
         limit,
         match,
       );
@@ -1664,7 +1544,10 @@ function collectLexicalCandidatesPass(
       // scope are kept, never the first pods' (audit of #4831).
       out.push(...collected.candidates);
     }
-  } catch {
+  } catch (cause) {
+    const { activity } = match.leg.scope;
+    activity.failedPasses += 1;
+    activity.failureKind ??= knowledgeErrorKind(cause);
     return {
       candidates: [],
       indexedRowCount,
@@ -1704,7 +1587,7 @@ function lexicalCandidateAsc(a: LexicalCandidate, b: LexicalCandidate): number {
   const priority = b.lexicalPriority - a.lexicalPriority;
   if (priority !== 0) return priority;
   // Of two candidates with equal coverage and priority, a strict match ranks before a fallback
-  // one. Which copy of one chunk several legs found keeps its credit is `preferredCopy`'s rule.
+  // one. Which copy of one chunk several legs found is kept is `dedupeLexicalCandidates`'s rule.
   if (a.viaOrFallback !== b.viaOrFallback) return a.viaOrFallback ? 1 : -1;
   if (a.bm25Score !== b.bm25Score) return a.bm25Score - b.bm25Score;
   // Exact-term hits have no keyword score: the share of the question they hold orders them, and
@@ -1712,6 +1595,18 @@ function lexicalCandidateAsc(a: LexicalCandidate, b: LexicalCandidate): number {
   const held = b.heldShare - a.heldShare;
   if (held !== 0) return held;
   return a.chunkId.localeCompare(b.chunkId);
+}
+
+// Whether nothing before the held share orders two neighbours of the keyword lane.
+function settledByHeldShare(a: LexicalCandidate, b: LexicalCandidate): boolean {
+  const keys = (candidate: LexicalCandidate): string =>
+    JSON.stringify([
+      candidate.coverage,
+      candidate.lexicalPriority,
+      candidate.viaOrFallback,
+      candidate.bm25Score,
+    ]);
+  return a.heldShare !== b.heldShare && keys(a) === keys(b);
 }
 
 function provenanceRank(candidate: FusedCandidate): number {
@@ -1770,20 +1665,22 @@ function bestDenseRank(left: number | undefined, right: number | undefined): num
   return Math.min(left, right);
 }
 
-function lexicalFusionWeight(candidate: LexicalCandidate): number {
-  return candidate.viaOrFallback ? LEXICAL_OR_FALLBACK_RRF_WEIGHT : 1;
+// What the match itself is worth, by how much of the question it covers and how it was found; see
+// LEXICAL_OR_FALLBACK_RRF_WEIGHT.
+function lexicalMatchWeight(candidate: LexicalCandidate, denseHeld: boolean): number {
+  if (!candidate.viaOrFallback) return candidate.coverage;
+  return denseHeld ? 0 : LEXICAL_OR_FALLBACK_RRF_WEIGHT * candidate.coverage;
 }
 
-function lexicalFusionIncrement(
-  candidate: LexicalCandidate,
-  existing: FusedCandidate | undefined,
-  rank: number,
-): number {
-  if (candidate.viaOrFallback && existing?.denseRank !== undefined) return 0;
-  return lexicalFusionWeight(candidate) * candidate.coverage * rrf(rank);
+// What a keyword candidate's rank counts for in fusion. A verified term that only a few passages
+// hold identifies its passage, whatever else the question says ("Where is E410 mentioned?"), so
+// there the rank counts in full (#4842).
+function lexicalFusionWeight(candidate: LexicalCandidate, denseHeld: boolean): number {
+  return candidate.holdsRareExactTerm ? 1 : lexicalMatchWeight(candidate, denseHeld);
 }
 
-function fuseCandidates(
+/** Reciprocal-rank fusion of both lanes over every query variant. Exported for tests only. */
+export function fuseCandidates(
   denseCandidates: readonly DenseCandidate[],
   lexicalCandidates: readonly LexicalCandidate[],
   limit: number,
@@ -1792,7 +1689,7 @@ function fuseCandidates(
   for (const rankedDense of denseCandidateLanes(denseCandidates)) {
     rankedDense.forEach((candidate, index) => {
       const rank = index + 1;
-      const key = `${String(candidate.capsuleId)}|${candidate.chunkId}`;
+      const key = candidateKey(candidate);
       upsertFusedCandidate(
         byKey,
         key,
@@ -1806,12 +1703,12 @@ function fuseCandidates(
       );
     });
   }
-  const rankedLexical = [...dedupeLexicalCandidates(lexicalCandidates)].sort(lexicalCandidateAsc);
+  const rankedLexical = [...lexicalCandidates].sort(lexicalCandidateAsc);
   rankedLexical.forEach((candidate, index) => {
     const rank = index + 1;
-    const key = `${String(candidate.capsuleId)}|${candidate.chunkId}`;
+    const key = candidateKey(candidate);
     const existing = byKey.get(key);
-    const increment = lexicalFusionIncrement(candidate, existing, rank);
+    const increment = lexicalFusionWeight(candidate, existing?.denseRank !== undefined) * rrf(rank);
     // A keyword row that covers none of the question adds nothing and never enters on its own.
     if (increment === 0 && existing === undefined) return;
     upsertFusedCandidate(
@@ -1901,16 +1798,28 @@ function dedupeDenseCandidates(candidates: readonly DenseCandidate[]): readonly 
   return [...byKey.values()];
 }
 
-/** Exported for tests only. */
+/**
+ * One copy per passage: the one that adds most to it in fusion. `denseKeys` are the passages the
+ * dense lane holds, as `candidateKey` spells them. Exported for tests only.
+ */
 export function dedupeLexicalCandidates(
   candidates: readonly LexicalCandidate[],
+  denseKeys: ReadonlySet<string>,
 ): readonly LexicalCandidate[] {
   const byKey = new Map<string, LexicalCandidate>();
+  const rare = new Set(candidates.filter((copy) => copy.holdsRareExactTerm).map(candidateKey));
   for (const candidate of candidates) {
-    const key = `${String(candidate.capsuleId)}|${candidate.chunkId}`;
-    byKey.set(key, keepLexicalCopy(byKey.get(key), candidate, preferredCopy));
+    const key = candidateKey(candidate);
+    // A rare term counts in full whichever copy is kept, so there the better keyword rank decides.
+    const prefer = rare.has(key) ? lexicalCandidateAsc : preferredCopy(denseKeys.has(key));
+    byKey.set(key, keepLexicalCopy(byKey.get(key), candidate, prefer));
   }
   return [...byKey.values()];
+}
+
+/** Exported for tests only. */
+export function candidateKey(candidate: Pick<LexicalCandidate, "capsuleId" | "chunkId">): string {
+  return `${String(candidate.capsuleId)}|${candidate.chunkId}`;
 }
 
 /**
@@ -1930,13 +1839,16 @@ export function keepLexicalCopy(
   return winner.holdsRareExactTerm === rare ? winner : { ...winner, holdsRareExactTerm: rare };
 }
 
-// Which copy of one passage that several question legs found keeps its lexical credit: a copy a
-// strict pass matched always beats one only the OR fallback recovered, whatever their coverage,
-// because a fallback copy adds nothing to a passage the dense lane also found. Copies of the same
-// kind keep the ranking order.
-function preferredCopy(a: LexicalCandidate, b: LexicalCandidate): number {
-  if (a.viaOrFallback !== b.viaOrFallback) return a.viaOrFallback ? 1 : -1;
-  return lexicalCandidateAsc(a, b);
+// Which copy of one passage that several question legs found keeps its lexical credit: the one whose
+// match weighs more (a passage with a rare term keeps its best-ranked copy instead). A strict match of one part of the question that covers little of it no
+// longer hides a recovered match that covers all of another part (#4842), and a recovered copy still
+// never hides a strict one where the dense lane found the passage too, because there it adds
+// nothing. Copies of equal weight keep the one that ranks first in the keyword lane.
+function preferredCopy(denseHeld: boolean): (a: LexicalCandidate, b: LexicalCandidate) => number {
+  return (a, b) => {
+    const weight = lexicalMatchWeight(b, denseHeld) - lexicalMatchWeight(a, denseHeld);
+    return weight === 0 ? lexicalCandidateAsc(a, b) : weight;
+  };
 }
 
 function uniqueQueries(queries: readonly string[]): readonly string[] {
@@ -1999,7 +1911,10 @@ async function searchQueriesFor(
   return uniqueQueries([...baseQueries, ...variants]).slice(0, QUERY_TRANSFORM_MAX_VARIANTS);
 }
 
-function mergeLexicalCollections(collections: readonly LexicalCollection[]): LexicalCollection {
+function mergeLexicalCollections(
+  collections: readonly LexicalCollection[],
+  dense: readonly DenseCandidate[],
+): LexicalCollection {
   let indexedRowCount = 0;
   let queryError = false;
   let policyDenied = false;
@@ -2013,7 +1928,7 @@ function mergeLexicalCollections(collections: readonly LexicalCollection[]): Lex
     candidates.push(...collection.candidates);
   }
   return {
-    candidates: dedupeLexicalCandidates(candidates),
+    candidates: dedupeLexicalCandidates(candidates, new Set(dense.map(candidateKey))),
     indexedRowCount,
     queryError,
     policyDenied,
@@ -2558,23 +2473,15 @@ function prefetchQueryEmbeddings(inputs: {
 // Closed enumeration of the failure surfaces produced by the search. Lifted to a type
 // alias so `selectTopCandidates` can return either the surviving list or one of these
 // reasons without the loose RetrievalReference shape leaking.
-type EmptyReason =
-  | "no-vectors"
-  | "incompatible-embedding-identity"
-  | "dense-scan-too-large"
-  | "below-min-score"
-  | "embedding-failed"
-  | "policy-denied";
-
 type CandidateSelection =
   | { readonly ok: true; readonly top: readonly FusedCandidate[] }
-  | { readonly ok: false; readonly reason: EmptyReason };
+  | { readonly ok: false; readonly reason: SearchEmptyReason };
 
 // Why the admitted pods' own search failed, ahead of any refused pod: these name what to fix.
 function admittedSearchFailure(
   state: SearchState,
   lexicalPolicyDenied: boolean,
-): EmptyReason | undefined {
+): SearchEmptyReason | undefined {
   if (state.denseSkippedTooLarge) return "dense-scan-too-large";
   if (state.embeddingFailed) return "embedding-failed";
   if (state.embeddingPolicyDenied || lexicalPolicyDenied) return "policy-denied";
@@ -2713,8 +2620,9 @@ function retrievalDiagnostics(
     fusedCandidateBudget: budgets.fusedCandidateBudget,
     queryVariantCount,
     lexicalOrFallbackUsed: lexical.usedOrFallback,
-    lexicalPartialCoverageCount: lexical.candidates.filter((candidate) => candidate.coverage < 1)
-      .length,
+    lexicalPartialCoverageCount: lexical.candidates.filter(
+      ({ coverage }) => coverage > 0 && coverage < 1,
+    ).length,
     denseLeaderLiftCount: fused.filter((candidate) => candidate.denseLeaderLifted === true).length,
     denseIndex: denseIndexState(state),
     lexicalIndex: lexicalIndexState(lexical),
@@ -2768,6 +2676,7 @@ export async function searchVectorsForScope(
     };
   }
 
+  const elapsedMs = startKnowledgeLogTimer();
   const state = emptyState();
   const capsules = admitCentralEmbeddingPods(
     store,
@@ -2798,6 +2707,15 @@ export async function searchVectorsForScope(
     cache,
     preflightCache,
   });
+  // A pod whose policy denies the keyword lane is neither read nor counted.
+  const searched = lexicalScope(
+    store,
+    capsules.filter(isRawContentReleaseAllowed).map((capsule) => ({
+      capsuleId: capsule.id,
+      sourceFilter: sourceFilterForCapsule(scope.sourceFilter, capsule),
+    })),
+    options.chunkFilter,
+  );
   const lexicalCollections: LexicalCollection[] = [];
   for (const searchQuery of searchQueries) {
     const variantProfile = profileQuery(searchQuery, profile.strategy);
@@ -2808,6 +2726,7 @@ export async function searchVectorsForScope(
       variantProfile,
       options.topK,
       options.chunkFilter,
+      searched,
     );
     lexicalCollections.push(lexicalForQuery);
     for (const capsule of capsules) {
@@ -2826,7 +2745,7 @@ export async function searchVectorsForScope(
       });
     }
   }
-  const lexical = mergeLexicalCollections(lexicalCollections);
+  const lexical = mergeLexicalCollections(lexicalCollections, state.candidates);
   const fused = fuseCandidates(state.candidates, lexical.candidates, budgets.fusedCandidateBudget);
   const diagnostics = retrievalDiagnostics(
     state,
@@ -2837,13 +2756,44 @@ export async function searchVectorsForScope(
     searchQueries.length,
   );
   const selection = selectTopCandidates(state, fused, lexical.policyDenied);
+  const refs = selection.ok ? buildReferences(store, selection.top, options.topK, profile) : [];
+  logKnowledgePodRanking(store._internal.logSink, options.logContext, {
+    diagnostics,
+    activity: searched.activity,
+    durationMs: elapsedMs(),
+    admittedPodCount: state.admittedPodCount,
+    refusedPodCount: state.refusedCentralEmbeddingCapsuleIds.length,
+    returnedPassageCount: refs.length,
+    noEvidenceReason: selection.ok ? undefined : selection.reason,
+    ...rankingEffects(lexical.candidates, fused),
+  });
   if (!selection.ok) {
     return { references: [], noEvidenceReason: selection.reason, diagnostics };
   }
-  const refs = buildReferences(store, selection.top, options.topK, profile);
   return hasEmbeddingDegradation(state, lexical.policyDenied)
     ? { references: refs, embeddingDegraded: true, diagnostics }
     : { references: refs, diagnostics };
+}
+
+// What the ranking rules did to this search's candidates, in counts only.
+function rankingEffects(
+  lexical: readonly LexicalCandidate[],
+  fused: readonly FusedCandidate[],
+): RankingEffects {
+  const ranked = [...lexical].sort(lexicalCandidateAsc);
+  let withheld = 0;
+  for (let rank = 1; rank <= DENSE_LEADER_COUNT; rank += 1) {
+    // Only a passage with a rare exact term keeps a leader below its floor (`keepDenseLeaders`).
+    if (fused.findIndex((candidate) => candidate.denseRank === rank) > 2 * rank - 1) withheld += 1;
+  }
+  return {
+    lexicalZeroCoverageCount: lexical.filter(({ coverage }) => coverage === 0).length,
+    heldShareTieCount: ranked.filter((candidate, index) => {
+      const next = ranked[index + 1];
+      return next !== undefined && settledByHeldShare(candidate, next);
+    }).length,
+    denseLeaderLiftWithheldCount: withheld,
+  };
 }
 
 function admitCentralEmbeddingPods(
@@ -2972,7 +2922,7 @@ function buildReferences(
 
   const refs: RetrievalReference[] = [];
   for (const candidate of candidates) {
-    const key = `${String(candidate.capsuleId)}|${candidate.chunkId}`;
+    const key = candidateKey(candidate);
     const citation = citationByChunk.get(key);
     if (citation === undefined) continue; // Defensive: a missing citation means the chunk
     // row was deleted between the vectors read and the citations read. Drop the
@@ -3159,7 +3109,7 @@ function extractExactTerms(value: string): readonly string[] {
     const term = normaliseForSearch(raw);
     if (term.length > 0) out.push(term);
   }
-  return uniqueTokens(out);
+  return uniqueTokens(out).slice(0, MAX_QUESTION_EXACT_TERMS);
 }
 
 function extractExactPhrases(value: string): readonly string[] {
@@ -3171,7 +3121,7 @@ function extractExactPhrases(value: string): readonly string[] {
     const tokens = phrase.split(/\s+/u).filter((token) => token.length >= 2);
     if (tokens.length >= 2 || (tokens.length === 1 && phrase.length >= 3)) out.push(phrase);
   }
-  return uniqueTokens(out);
+  return uniqueTokens(out).slice(0, MAX_QUESTION_EXACT_TERMS);
 }
 
 function hasDigitAndLetter(value: string): boolean {

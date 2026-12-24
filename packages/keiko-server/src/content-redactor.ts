@@ -1,5 +1,6 @@
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
+import type { ExcerptRedactor } from "@oscharko-dev/keiko-local-knowledge";
 import { deepRedactStrings, redact, redactContent } from "@oscharko-dev/keiko-security";
 import type { Redactor, UiHandlerDeps } from "./deps.js";
 import { currentRedactionSecrets } from "./redaction-secrets.js";
@@ -24,7 +25,9 @@ export function deploymentContentPolicy(
 export function strictRedactor(deps: UiHandlerDeps): Redactor {
   if (deploymentContentPolicy(deps) === "redact") return deps.redactor;
   return (value: unknown): unknown =>
-    deepRedactStrings(value, (text) => redact(text, currentRedactionSecrets(deps)));
+    deepRedactStrings(value, (text) => redact(text, currentRedactionSecrets(deps)), {
+      keepFixedValues: true,
+    });
 }
 
 /** Projects private Chat content under the deployment policy, never diagnostics or evidence. */
@@ -32,7 +35,19 @@ export function currentContentRedactor(deps: UiHandlerDeps): Redactor {
   if (deploymentContentPolicy(deps) === "redact") return deps.redactor;
   const secrets = currentRedactionSecrets(deps);
   return (value: unknown): unknown =>
-    deepRedactStrings(value, (text) => redactContent(text, "preserve", secrets));
+    deepRedactStrings(value, (text) => redactContent(text, "preserve", secrets), {
+      keepFixedValues: true,
+    });
+}
+
+/** What masks a Pod passage for a provider: `redact`, with the deployment's secrets beside it. */
+export function excerptRedactor(
+  deps: UiHandlerDeps,
+  redact: (text: string) => string,
+): ExcerptRedactor {
+  return Object.assign((text: string): string => redact(text), {
+    secrets: currentRedactionSecrets(deps),
+  });
 }
 
 /**

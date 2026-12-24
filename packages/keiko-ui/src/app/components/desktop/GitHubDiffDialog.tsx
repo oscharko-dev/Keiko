@@ -1,22 +1,24 @@
 "use client";
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
-import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { copyTextToClipboard } from "@/lib/clipboard";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "./Icons";
-import { ViewerDialog, VIEWER_SCROLL_REGION, viewerActionClassName } from "./modals/ViewerDialog";
+import { ViewerDialog, VIEWER_SCROLL_REGION } from "./modals/ViewerDialog";
+import { ViewerFileJump } from "./modals/ViewerFileJump";
 import { parseUnifiedDiff } from "./widgets/cards/shared/diffParser";
 import { DiffFileSection } from "./widgets/cards/shared/diffView";
+import { CopyButton } from "./copy/CopyButton";
+import { fileDiff, patchText } from "./copy/patch-text";
 import styles from "./GitHubResults.module.css";
 
 const CheckIcon = Icons.check;
-const CopyIcon = Icons.copy;
 const DiffIcon = Icons.diff;
 
 export interface GitHubDiffSubject {
   /** The file the diff belongs to; a combined diff of a pull request has none. */
   readonly path: string | undefined;
   readonly repository: string | undefined;
+  /** What happened to the file, in GitHub's own word, such as `added` or `renamed`. */
+  readonly status?: string | undefined;
   readonly patch: string;
   /** The result holds only a part of this diff: GitHub's or Keiko's limit cut it. */
   readonly shortened: boolean;
@@ -29,28 +31,15 @@ interface DialogProps {
 
 // GitHub sends one file's patch as bare hunks. The shared diff view reads a whole unified diff,
 // so the file header it needs is put in front; a combined diff already carries its own.
-function unifiedDiff({ path, patch }: GitHubDiffSubject): string {
+function unifiedDiff({ path, patch, status }: GitHubDiffSubject): string {
   if (path === undefined || patch.startsWith("diff --git ")) return patch;
-  return `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${patch}`;
+  return fileDiff(path, patch, status);
 }
 
-type CopyState = "idle" | "copied" | "failed";
-
-function useCopy(text: string): { readonly state: CopyState; readonly copy: () => void } {
-  const [state, setState] = useState<CopyState>("idle");
-  const copy = (): void => {
-    // The shared helper falls back where the browser offers no clipboard API.
-    void copyTextToClipboard(text, { restoreFocus: true }).then(
-      () => {
-        setState("copied");
-      },
-      () => {
-        reportClientDiagnostic("GitHub diff copy failed.", { kind: "other" });
-        setState("failed");
-      },
-    );
-  };
-  return { state, copy };
+// A shortened diff is no whole patch, and the old name of a renamed or copied file is not part of
+// the result.
+function isWholePatch({ shortened, status }: GitHubDiffSubject): boolean {
+  return !shortened && status !== "renamed" && status !== "copied";
 }
 
 interface FileMode {
@@ -243,37 +232,18 @@ function FileList({ files, onJump }: FileJumpProps): ReactNode {
   );
 }
 
-// Choose before jumping so moving through native select options does not move focus into the diff.
-function CompactFileJump({ files, onJump }: FileJumpProps): ReactNode {
-  const t = useOptionalWidgetTranslate();
-  const choice = useRef<HTMLSelectElement>(null);
-  return (
-    <form
-      className={styles.cmpDiffFileJump}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (choice.current !== null) onJump(choice.current.selectedIndex);
-      }}
-    >
-      <label>
-        <span>{t("githubResults.diffFiles")}</span>
-        <select ref={choice}>
-          {files.map((file, index) => (
-            <option key={`${file.path}:${String(index)}`}>{file.path}</option>
-          ))}
-        </select>
-      </label>
-      <button type="submit">{t("githubResults.diffJumpToFile")}</button>
-    </form>
-  );
-}
-
 function DiffFileNavigation(props: FileJumpProps): ReactNode {
+  const t = useOptionalWidgetTranslate();
   if (props.files.length <= 1) return null;
   return (
     <>
       <FileList {...props} />
-      <CompactFileJump {...props} />
+      <ViewerFileJump
+        {...props}
+        className={styles.cmpDiffFileJump}
+        label={t("githubResults.diffFiles")}
+        submitLabel={t("githubResults.diffJumpToFile")}
+      />
     </>
   );
 }
@@ -398,17 +368,14 @@ function DiffBody({
 }
 
 // Where the diff comes from (the repository and, for one file, its folder) and, for one file, its
-// added and removed line counts; the outcome of a copy is said beside them.
+// added and removed line counts.
 function DiffMeta({
   subject,
   file,
-  copyState,
 }: {
   readonly subject: GitHubDiffSubject;
   readonly file: DiffFile | undefined;
-  readonly copyState: CopyState;
 }): ReactNode {
-  const t = useOptionalWidgetTranslate();
   const folder = subject.path === undefined ? "" : pathParts(subject.path).folder;
   const source = [subject.repository ?? "", folder].filter((part) => part !== "").join(" · ");
   return (
@@ -420,36 +387,7 @@ function DiffMeta({
           <span className="rv-stat del">−{file.removedLines}</span>
         </>
       )}
-      <output>{copyState === "idle" ? null : t(COPY_NOTICE[copyState])}</output>
     </>
-  );
-}
-
-const COPY_NOTICE = {
-  copied: "githubResults.diffCopied",
-  failed: "githubResults.diffCopyFailed",
-} as const;
-
-// Copy sits with the window's other actions; a cut result copies only the part it holds.
-function CopyAction({
-  shortened,
-  onCopy,
-}: {
-  readonly shortened: boolean;
-  readonly onCopy: () => void;
-}): ReactNode {
-  const t = useOptionalWidgetTranslate();
-  const label = t(shortened ? "githubResults.diffCopyShown" : "githubResults.diffCopy");
-  return (
-    <button
-      type="button"
-      className={viewerActionClassName}
-      onClick={onCopy}
-      title={label}
-      aria-label={label}
-    >
-      <CopyIcon size={15} />
-    </button>
   );
 }
 
@@ -481,18 +419,20 @@ export function GitHubDiffDialog({ subject, onClose }: DialogProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const diff = useMemo(() => parsedDiff(subject), [subject]);
   const [layout, setLayout] = useLayout();
-  const { state, copy } = useCopy(subject.patch);
   const title =
     subject.path === undefined ? t("githubResults.diffDialogTitle") : pathParts(subject.path).name;
   return (
     <ViewerDialog
       title={title}
       icon={<DiffIcon size={16} />}
-      meta={<DiffMeta subject={subject} file={soleFile(subject, diff)} copyState={state} />}
+      meta={<DiffMeta subject={subject} file={soleFile(subject, diff)} />}
       actions={
         <>
           {diff.raw ? null : <LayoutSwitch layout={layout} onChoose={setLayout} />}
-          <CopyAction shortened={subject.shortened} onCopy={copy} />
+          <CopyButton
+            what={isWholePatch(subject) ? "diff" : "shownDiff"}
+            text={patchText(unifiedDiff(subject))}
+          />
         </>
       }
       closeLabel={t("githubResults.diffDialogClose")}

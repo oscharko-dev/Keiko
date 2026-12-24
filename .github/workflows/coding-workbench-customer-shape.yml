@@ -107,9 +107,9 @@ jobs:
             Write-Output "Published npx CLI passed for $spec"
           } finally { Pop-Location }
   qualify:
-    name: Qualify staged Coding Workbench on macOS 15
+    name: Qualify staged Coding Workbench on macOS 26
     if: ${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     permissions:
       contents: read
@@ -151,9 +151,9 @@ jobs:
     # only a password-protected internal repository serves, in all three modes, through the real
     # Seatbelt boundary and the repository credential relay (ADR-0184). A wrong login never passes.
     # #4519: the whole acceptance task runs as a standard account the job creates.
-    name: Coding acceptance with a password-protected repository on macOS 15
+    name: Coding acceptance with a password-protected repository on macOS 26
     if: ${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     permissions:
       contents: read
@@ -230,7 +230,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             target: macos-arm64
             platform: darwin
             arch: arm64

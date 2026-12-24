@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <style>
       .sp-tiles {
         display: grid;
@@ -133,6 +134,8 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
+    <script src="marks.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -357,12 +360,7 @@
                   border-bottom: 1px solid var(--line-soft);
                 "
               >
-                <span
-                  class="ico"
-                  data-licon="terminal"
-                  data-size="18"
-                  style="color: var(--fg-dim)"
-                ></span>
+                <span data-mark="chat" data-size="18"></span>
                 <span style="font-size: 13.5px; font-weight: 650">Chat</span>
                 <span
                   style="
@@ -440,8 +438,8 @@
               <button class="c-rail-btn" aria-label="Search">
                 <span class="ico" data-licon="search" data-size="20"></span>
               </button>
-              <button class="c-rail-btn" aria-label="Layers">
-                <span class="ico" data-licon="layers" data-size="20"></span>
+              <button class="c-rail-btn" aria-label="Knowledge Pods">
+                <span data-mark="podSet" data-size="20"></span>
               </button>
               <button class="c-rail-btn" aria-label="Settings">
                 <span class="ico" data-licon="settings" data-size="20"></span>
@@ -456,13 +454,12 @@
                   ><span class="ico" data-licon="folder" data-size="17"></span>src
                 </button>
                 <button class="c-tree-row c-tree-indent" aria-current="true">
-                  <span class="ico" data-licon="files" data-size="16"></span>index.ts<span
-                    class="sz"
+                  <span data-file="index.ts" data-size="16"></span>index.ts<span class="sz"
                     >5.4 KB</span
                   >
                 </button>
                 <button class="c-tree-row c-tree-indent">
-                  <span class="ico" data-licon="files" data-size="16"></span>app.tsx<span class="sz"
+                  <span data-file="app.tsx" data-size="16"></span>app.tsx<span class="sz"
                     >12 KB</span
                   >
                 </button>
@@ -471,8 +468,7 @@
                   ><span class="ico" data-licon="folder" data-size="17"></span>packages
                 </button>
                 <button class="c-tree-row">
-                  <span class="ico" data-licon="files" data-size="16"></span>README.md<span
-                    class="sz"
+                  <span data-file="README.md" data-size="16"></span>README.md<span class="sz"
                     >29 KB</span
                   >
                 </button>
@@ -564,15 +560,15 @@
             blocked, busy and failed sends.
           </p>
           <p>
-            One composer for Chat and the Coding Workbench — a focusable card with the send action
-            as the only filled control. Both surfaces share the same card, type, bar and notices;
-            Chat may add controls, never a second look.
+            Chat and the Coding Workbench share one focusable composer card, with one line of input
+            at rest and a row for controls. The input grows as the draft grows. Both use the same
+            spacing, type, controls and notices. Send is the only filled control.
           </p>
         </div>
         <div class="card demo-card">
           <div class="c-composer" style="max-width: 620px">
             <textarea
-              rows="2"
+              rows="1"
               placeholder="Ask Keiko about your code…"
               aria-label="Ask Keiko about your code"
             ></textarea>
@@ -582,19 +578,7 @@
                   <span class="ico" data-licon="plus" data-size="18" aria-hidden="true"></span>
                 </button>
                 <button class="c-pill cmpModelChip" type="button" title="Local model">
-                  <svg
-                    class="ico"
-                    aria-hidden="true"
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.6"
-                    stroke-linejoin="round"
-                  >
-                    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                    <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                  <span class="ico" data-licon="model" data-size="14"></span
                   ><span class="cmp-name">Local model</span>
                 </button>
               </div>
@@ -666,10 +650,14 @@
               <td>Notices</td>
               <td>
                 Hints, warnings and errors (a model check, a skill that needs a connection, a
-                rejected attachment) go <b>under the input as a caption</b>, one per notice (it may
-                wrap) (<span class="cls">cmpComposerNotice</span>), never inside the bar. Each takes
-                its level from the <a href="messages.html#mapping">severity mapping</a>: only the
-                glyph carries the tone, a hint stays calm, and an error is announced with
+                rejected attachment) go <b>under the input</b>, one per notice, never inside the
+                bar. A short note that asks for nothing is a caption (<span class="cls"
+                  >cmpComposerNotice</span
+                >); a state that needs an action is a
+                <span class="cls">.c-msg--compact</span>
+                (<a href="messages.html#composer">messages, under the input</a>). Each takes its
+                level from the <a href="messages.html#mapping">severity mapping</a>: only the glyph
+                carries the tone, a hint stays calm, and an error is announced with
                 <span class="cls">role="alert"</span>.
               </td>
             </tr>
@@ -847,19 +835,7 @@
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
                   <span class="c-pill cmpModelChip"
-                    ><svg
-                      class="ico"
-                      aria-hidden="true"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="ico" data-licon="model" data-size="14"></span
                     ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed" data-level="fast"
@@ -945,19 +921,7 @@
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
                   <span class="c-pill cmpModelChip"
-                    ><svg
-                      class="ico"
-                      aria-hidden="true"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="ico" data-licon="model" data-size="14"></span
                     ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed" data-level="moderate"
@@ -1023,19 +987,7 @@
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
                   <span class="c-pill cmpModelChip"
-                    ><svg
-                      class="ico"
-                      aria-hidden="true"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="ico" data-licon="model" data-size="14"></span
                     ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed" data-level="slow"
@@ -1121,19 +1073,7 @@
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
                   <span class="c-pill cmpModelChip"
-                    ><svg
-                      class="ico"
-                      aria-hidden="true"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="ico" data-licon="model" data-size="14"></span
                     ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed"
@@ -1240,8 +1180,10 @@
                 <th scope="row" class="fgw">At rest</th>
                 <td>
                   While no answer runs, the dial is grey with the needle at the start. The details
-                  show the last answer's rate in this window, or “No answer measured yet”. The
-                  window keeps that rate in memory only and clears it when the model changes.
+                  show the last measured rate in this window. Until then they say “No answer
+                  measured yet” before any output, or “Output received. Too few samples to estimate
+                  speed.” for short or intermittent streams. The window keeps the reading in memory
+                  only and clears it when the model changes.
                 </td>
               </tr>
               <tr>

@@ -95,7 +95,6 @@ function client(
     readonly activeBefore?: ReturnType<typeof active> | null;
     readonly activeAfter?: ReturnType<typeof active> | null;
     readonly prior?: CodingWorkbenchRuntimeSnapshot;
-    readonly acknowledged?: CodingWorkbenchRuntimeSnapshot;
     readonly started?: CodingWorkbenchRuntimeSnapshot;
     readonly digests?: readonly string[];
     readonly predecessorRunId?: string | undefined;
@@ -104,7 +103,6 @@ function client(
   readonly subject: Parameters<typeof resumeExistingIssueWorkspace>[0];
   readonly bindIssue: ReturnType<typeof vi.fn>;
   readonly start: ReturnType<typeof vi.fn<() => Promise<CodingWorkbenchRuntimeSnapshot>>>;
-  readonly acknowledgeRecovery: ReturnType<typeof vi.fn>;
   readonly retry: ReturnType<typeof vi.fn<() => Promise<CodingWorkbenchRuntimeSnapshot>>>;
 } {
   const readActiveWorkspace = vi
@@ -125,14 +123,6 @@ function client(
   const start = vi
     .fn<() => Promise<CodingWorkbenchRuntimeSnapshot>>()
     .mockResolvedValue(valueOr(overrides.started, snapshot("run-new", "running")));
-  const acknowledgeRecovery = vi
-    .fn<() => Promise<CodingWorkbenchRuntimeSnapshot>>()
-    .mockResolvedValue(
-      valueOr(overrides.acknowledged, {
-        ...snapshot(PRIOR_RUN_ID, "recovery-required"),
-        recoveryAcknowledged: true,
-      }),
-    );
   const retry = vi
     .fn<() => Promise<CodingWorkbenchRuntimeSnapshot>>()
     .mockResolvedValue(valueOr(overrides.started, snapshot("run-new", "running")));
@@ -146,7 +136,6 @@ function client(
       qualifyModel: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
       bindIssue,
       start,
-      acknowledgeRecovery,
       retry,
       readPredecessorRunId: vi
         .fn<(runId: string) => string | undefined>()
@@ -154,7 +143,6 @@ function client(
     },
     bindIssue,
     start,
-    acknowledgeRecovery,
     retry,
   };
 }
@@ -187,7 +175,7 @@ describe("live qualification continuation", () => {
     },
   );
 
-  it("does not acknowledge or retry recovery when model qualification fails", async () => {
+  it("does not retry an interrupted run when model qualification fails", async () => {
     const fixture = client({ prior: snapshot(PRIOR_RUN_ID, "recovery-required") });
     const failure = new Error("tool-calling readiness refused");
     await expect(
@@ -198,7 +186,6 @@ describe("live qualification continuation", () => {
         "governed-assist",
       ),
     ).rejects.toBe(failure);
-    expect(fixture.acknowledgeRecovery).not.toHaveBeenCalled();
     expect(fixture.retry).not.toHaveBeenCalled();
     expect(fixture.start).not.toHaveBeenCalled();
   });
@@ -375,7 +362,7 @@ describe("live qualification continuation", () => {
     ).resolves.toMatchObject({ runId: "run-new" });
   });
 
-  it("acknowledges recovery and retries the same workspace with an exact predecessor", async () => {
+  it("retries an interrupted run in the same workspace with an exact predecessor", async () => {
     const resume = { ...RESUME, priorState: "recovery-required" as const };
     const fixture = client({
       prior: snapshot(PRIOR_RUN_ID, "recovery-required"),
@@ -386,7 +373,6 @@ describe("live qualification continuation", () => {
       resumeExistingIssueWorkspace(fixture.subject, resume, 1, "governed-assist"),
     ).resolves.toMatchObject({ runId: "run-new" });
 
-    expect(fixture.acknowledgeRecovery).toHaveBeenCalledOnce();
     expect(fixture.retry).toHaveBeenCalledOnce();
     expect(fixture.bindIssue).not.toHaveBeenCalled();
     expect(fixture.start).not.toHaveBeenCalled();
@@ -400,7 +386,7 @@ describe("live qualification continuation", () => {
     });
     await expect(
       resumeExistingIssueWorkspace(mutated.subject, resume, 1, "governed-assist"),
-    ).rejects.toThrow("recovery acknowledgement changed model-authored files");
+    ).rejects.toThrow("model qualification changed model-authored files");
     expect(mutated.retry).not.toHaveBeenCalled();
 
     const unlinked = client({
@@ -410,22 +396,6 @@ describe("live qualification continuation", () => {
     await expect(
       resumeExistingIssueWorkspace(unlinked.subject, resume, 1, "governed-assist"),
     ).rejects.toThrow("predecessor binding is unavailable");
-  });
-
-  it("retains the acknowledged recovery after a failed successor admission", async () => {
-    const resume = { ...RESUME, priorState: "recovery-required" as const };
-    const fixture = client({
-      prior: {
-        ...snapshot(PRIOR_RUN_ID, "recovery-required"),
-        recoveryAcknowledged: true,
-      },
-    });
-    fixture.acknowledgeRecovery.mockRejectedValue(new Error("already acknowledged"));
-    await expect(
-      resumeExistingIssueWorkspace(fixture.subject, resume, 1, "governed-assist"),
-    ).resolves.toMatchObject({ runId: "run-new" });
-    expect(fixture.acknowledgeRecovery).not.toHaveBeenCalled();
-    expect(fixture.retry).toHaveBeenCalledOnce();
   });
 });
 

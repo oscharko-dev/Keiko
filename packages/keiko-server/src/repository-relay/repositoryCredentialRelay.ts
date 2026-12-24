@@ -52,7 +52,9 @@ import {
   REPOSITORY_SECRET_MIN_CHARS,
   type RepositoryCredential,
   type RepositoryEcosystem,
+  type RepositoryRefusalReason,
 } from "./repositoryRelayTargets.js";
+import { unusableCredentialPhrase } from "./unusableCredential.js";
 
 /**
  * Repository credentials of a native coding run, kept out of the run (#4522). A run builds a Maven
@@ -106,6 +108,8 @@ export interface RepositoryRelayTarget {
   readonly upstreamBaseUrl: string;
   /** Absent for an anonymous repository, which the relay still serves for the run. */
   readonly credential?: RepositoryCredential | undefined;
+  /** The person's login exists and cannot be used: every request is refused with the reason. */
+  readonly unusableCredential?: RepositoryRefusalReason | undefined;
   /** Further secret values the relay must never let reach the run; held only by the relay. */
   readonly secrets: readonly string[];
   readonly signal?: AbortSignal | undefined;
@@ -478,6 +482,7 @@ const STATUS_OF: Readonly<Record<RepositoryRelayReason, number>> = {
   "url-own-origin": 400,
   "secret-invalid": 400,
   "secret-too-short": 400,
+  "credential-unusable": 401,
   "bindings-exhausted": 503,
   "run-aborted": 409,
   "own-origin-invalid": 400,
@@ -539,6 +544,13 @@ function admittedExchange(
       ? "binding-revoked"
       : "capability-invalid",
   );
+}
+
+function refuseUnusableLogin(target: RepositoryRelayBoundTarget): void {
+  const cause = target.unusableCredential;
+  if (cause === undefined) return;
+  const phrase = unusableCredentialPhrase(cause);
+  throw new RelayRefusal(STATUS_OF["credential-unusable"], "credential-unusable", phrase);
 }
 
 function requestMethod(request: IncomingMessage): RepositoryRelayMethod {
@@ -1039,7 +1051,8 @@ function sendRefusal(response: ServerResponse, error: RelayRefusal): void {
     response.end(REVOKED_BODY);
     return;
   }
-  response.writeHead(error.status, headers).end();
+  if (error.phrase === undefined) response.writeHead(error.status, headers).end();
+  else response.writeHead(error.status, error.phrase, headers).end();
 }
 
 type Settled = Pick<RepositoryRelayLine, "outcome" | "reason" | "error"> | undefined;
@@ -1088,6 +1101,7 @@ async function handleRequest(
   onSignal(bound.detach);
   const { stats } = admission.target;
   stats.requests += 1;
+  refuseUnusableLogin(admission.target);
   if (stats.requests > REPOSITORY_RELAY_BINDING_MAX_REQUESTS) throw refusal("budget-exhausted");
   const method = requestMethod(request);
   state.method = method;

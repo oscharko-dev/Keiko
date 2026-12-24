@@ -53,7 +53,7 @@ const FIXTURE_PROGRAM_TIMEOUT_MS = 2 * 60_000;
 const GATE_COMMAND = "npm run check:activity-log";
 // ADR-0178 reuse plus #4042 live-PR admission; no product-change filtering (matched exactly).
 const ACTIVITY_LOG_REUSE_GUARD =
-  "${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}";
+  "${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',core-quality,') }}";
 
 /**
  * The gate's hosting job header, anchored by its own `name:`. The guard line alone appears on all
@@ -542,7 +542,7 @@ describe.each([
         workflow: replaced(
           w.workflow,
           GATE_HOST_GUARDED,
-          `${GATE_HOST_HEADER}    if: \${{ !cancelled() && (needs.verified-tree.outputs.tree-verified != 'true' || github.event_name == 'push') }}\n`,
+          `${GATE_HOST_HEADER}    if: \${{ !cancelled() && (!contains(needs.verified-tree.outputs.proven-gates, ',core-quality,') || github.event_name == 'push') }}\n`,
         ),
       }),
       "ci-job-conditional",

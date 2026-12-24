@@ -44,7 +44,6 @@ export interface RuntimeFixtureState {
   revision: number;
   approvalDecisions: number;
   editorSnapshotRegistrations: number;
-  recoveryAcknowledged: boolean;
   streamConnections: number;
   readonly validationErrors: string[];
 }
@@ -288,9 +287,6 @@ export function snapshot(fixture: RuntimeFixtureState): CodingWorkbenchRuntimeSn
         }
       : {}),
     ...(state === "recovery-required" ? { failureCode: "recovery-required" } : {}),
-    ...(state === "recovery-required" && fixture.recoveryAcknowledged
-      ? { recoveryAcknowledged: true }
-      : {}),
   };
   expect(validateCodingWorkbenchRuntimeSnapshot(value).ok).toBe(true);
   return value;
@@ -372,7 +368,6 @@ export function createRuntimeFixture(options: LiveRuntimeFixtureOptions): Runtim
     revision: 1,
     approvalDecisions: 0,
     editorSnapshotRegistrations: 0,
-    recoveryAcknowledged: false,
     streamConnections: 0,
     validationErrors: [],
   };

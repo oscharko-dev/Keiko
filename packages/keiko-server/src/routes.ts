@@ -125,6 +125,7 @@ import {
   handleDeleteConversationAttachment,
   handleUploadConversationAttachment,
 } from "./conversation-attachment-routes.js";
+import { handleChatTurnImage } from "./chat-turn-image-route.js";
 import { handleCloneRepository } from "./gitRepositoryRoutes.js";
 import {
   handleListMemories,
@@ -192,6 +193,7 @@ import {
   handleWorkbenchStreamMultiplex,
   WORKBENCH_STREAM_MULTIPLEX_PATH,
 } from "./workbench-stream-multiplex.js";
+import { CHAT_TURN_PAGE_ROUTES } from "./chat-turn-page.js";
 import { BROWSER_APPROVAL_ROUTES } from "./coding-app-session/browserApprovalRoutes.js";
 import { handleGetUpdatePreflight, handlePostUpdatePreflightCheck } from "./update-preflight.js";
 import {
@@ -199,6 +201,7 @@ import {
   handleCreateUpdateSession,
   handleGetUpdateSession,
   handleRetryUpdateSession,
+  UPDATE_RESTART_ROUTES,
   handleVerifyUpdateRestart,
 } from "./update-session-routes.js";
 import {
@@ -481,6 +484,7 @@ import { handleDownloadSupportReport } from "./support-report-download.js";
 import { handleCreateSupportReport } from "./support-report-routes.js";
 import { handleClientDiagnosticIngest } from "./client-diagnostics-routes.js";
 import { handleGetCodingModelChoice, handlePutCodingModelChoice } from "./model-choice-handlers.js";
+import { createProtectionNoticeHandlers } from "./protection-notice.js";
 
 // A route handler returns the HTTP status and the JSON body to serialize, or STREAMING when it has
 // written directly to the ServerResponse (SSE) and the server must not write a JSON body.
@@ -587,6 +591,8 @@ function modelSpeedThresholds(ctx: RouteContext, deps: UiHandlerDeps): ModelSpee
   }
   return resolved.thresholds;
 }
+
+const protectionNotice = createProtectionNoticeHandlers();
 
 function health(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   const launchId = deps.env[KEIKO_UI_LAUNCH_ID_ENV];
@@ -916,6 +922,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/desktop/chat/attachments/delete",
     handler: handleDeleteConversationAttachment,
   },
+  { method: "GET", pattern: "/api/desktop/chat/images", handler: handleChatTurnImage },
   // Owner decision 2026-11-29: Chat and the Coding Workbench accept every format; this reads the
   // text of a file the browser cannot read itself.
   { method: "POST", pattern: "/api/desktop/chat/attachments/text", handler: handleAttachmentText },
@@ -1909,6 +1916,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     handler: handleLauncherBrowserOpen,
   },
   ...BROWSER_APPROVAL_ROUTES,
+  ...CHAT_TURN_PAGE_ROUTES,
   // #1989 coding-context intake: governed GitHub/Jira reads behind default-false connector
   // authorization, the server deployment ceiling, and connector-scope grants. Context stays
   // untrusted-labeled and evidence content-free; upstream failures answer as an opaque 502.
@@ -1950,6 +1958,18 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/coding-workbench/model-choice",
     handler: handlePutCodingModelChoice,
   },
+  // #4931: the notice about a run without its process guard is closed once per program start, for
+  // every window, task and browser tab together.
+  {
+    method: "GET",
+    pattern: "/api/coding-workbench/protection-notice",
+    handler: protectionNotice.read,
+  },
+  {
+    method: "PUT",
+    pattern: "/api/coding-workbench/protection-notice",
+    handler: protectionNotice.close,
+  },
   // #4443: an explicit saved text citation can resolve an ordinary Editor target.
   {
     method: "POST",
@@ -1959,6 +1979,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
   ...folderSelectionAttemptRoutes,
   ...githubConnectionRoutes,
   ...githubPodRoutes,
+  ...UPDATE_RESTART_ROUTES,
 ]);
 
 interface PreparedRoute {

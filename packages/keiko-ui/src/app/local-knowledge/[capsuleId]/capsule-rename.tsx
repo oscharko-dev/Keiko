@@ -14,6 +14,7 @@ import { renameCapsule, type RenameCapsulePatch } from "@/lib/local-knowledge-ap
 import { useLocalKnowledgeTranslate as useTranslate } from "../local-knowledge-i18n";
 import { formatError } from "../format-error";
 import podRowStyles from "../pod-row.module.css";
+import { PodErrorNotice } from "../pod-error-notice";
 
 // PascalCase names for the shared glyphs used as JSX components here.
 const { edit: EditIcon } = Icons;
@@ -110,11 +111,7 @@ function RenameFields({
           onChange={(event) => onDescriptionChange(event.target.value)}
         />
       </div>
-      {error !== null ? (
-        <div role="alert" aria-live="assertive" className="lk-alert">
-          {error}
-        </div>
-      ) : null}
+      {error !== null ? <PodErrorNotice failed="rename" message={error} /> : null}
       <div className="lkd-rename-actions">
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
           {t("common.cancel")}

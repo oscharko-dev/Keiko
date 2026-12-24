@@ -26,6 +26,7 @@ import {
   STREAMING,
   type ApiError,
   type RouteContext,
+  type RouteHandler,
 } from "./routes.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import {
@@ -40,7 +41,11 @@ import {
   type ServerLogSink,
 } from "@oscharko-dev/keiko-activity-log";
 import { redactRoutePath, ROUTE_TEMPLATE_REDACTOR_ID } from "./observability/route-template.js";
-import { CORRELATION_RESPONSE_HEADER, resolveCorrelationId } from "./correlation.js";
+import {
+  CORRELATION_RESPONSE_HEADER,
+  resolveCorrelationId,
+  UNKNOWN_CORRELATION_ID,
+} from "./correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { isVoiceDictationCapable, isVoiceRealtimeCapable } from "./read-handlers.js";
 import { createVoiceControlPlane } from "./voice-realtime.js";
@@ -49,6 +54,7 @@ import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { checkBffRouteAuthority } from "./bff-route-authority.js";
+import { carryChatTurn } from "./chat-turn-page.js";
 import { applyRequestReceiveDeadline, type RuntimeLoopbackListener } from "./runtime-loopback.js";
 
 configureActivityLogRouteRedactor(ROUTE_TEMPLATE_REDACTOR_ID, redactRoutePath);
@@ -356,11 +362,34 @@ async function runRoute(
     return;
   }
   const routeContext = "slot" in selection ? { ...ctx, workbenchSlot: selection.slot } : ctx;
-  const outcome = await match.definition.handler(routeContext, selection.deps);
-  if (outcome === STREAMING) {
+  const turn = carryChatTurn(routeContext, match.definition.pattern);
+  if (turn.kind === "refused") {
+    writeJson(req, res, turn.result.status, turn.result.body, turn.result.headers);
     return;
   }
-  writeJson(req, res, outcome.status, outcome.body, outcome.headers);
+  const { handler } = match.definition;
+  if (turn.kind === "direct") {
+    await answerRoute(handler, routeContext, selection.deps);
+    return;
+  }
+  try {
+    await answerRoute(handler, turn.ctx, selection.deps);
+  } catch (error) {
+    // The short request was already answered, so the failure reaches the reader on its page.
+    const failed = turn.ctx;
+    const correlationId = failed.correlationId ?? UNKNOWN_CORRELATION_ID;
+    reportTopLevelFailure(failed.req, failed.res, correlationId, handlerDeps, {}, error);
+  }
+}
+
+async function answerRoute(
+  handler: RouteHandler,
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<void> {
+  const outcome = await handler(ctx, deps);
+  if (outcome === STREAMING) return;
+  writeJson(ctx.req, ctx.res, outcome.status, outcome.body, outcome.headers);
 }
 
 // #4673: only the port's holder publishes the capability, once its listener is bound, and withdraws

@@ -27,6 +27,7 @@ import {
 import type { UiHandlerDeps } from "./deps.js";
 import { openStoreForDeps } from "./local-knowledge-grounded-qa.js";
 import type { PdfCitationPreviewAuthority } from "./local-knowledge-preview-service.js";
+import { refusesPodSource, sourceScopeDenial } from "./local-knowledge-source-access.js";
 
 export const MAX_PDF_PREVIEW_BYTES = 1024 * 1024 * 1024;
 export const MAX_PDF_PREVIEW_RANGE_BYTES = 4 * 1024 * 1024;
@@ -270,7 +271,10 @@ function verifySourcePath(
   documentPath: string,
 ): ReturnType<typeof containedRealPathInfo> | undefined {
   const root = sourceRoot(source.scope);
-  if (isDenied(root) || !allowsDocumentPath(source.scope, documentPath)) {
+  if (
+    sourceScopeDenial(source.scope) !== undefined ||
+    !allowsDocumentPath(source.scope, documentPath)
+  ) {
     return undefined;
   }
   const lexical = resolve(root, documentPath);
@@ -434,6 +438,11 @@ function resolveBlobSource(
   document: ExistingDocumentRow,
 ): PdfPreviewSourceResult | undefined {
   const citation = authority.citation;
+  const { capsuleId, sourceId } = citation.lineage;
+  // Before any stored byte: the retained copy of a refused source is not served either.
+  if (refusesPodSource(store, capsuleId, undefined, String(sourceId))) {
+    return { kind: "rejected", reason: "source-needs-rebind" };
+  }
   const blob = readPdfDocumentBlobByContentHash(
     store,
     citation.lineage.capsuleId,

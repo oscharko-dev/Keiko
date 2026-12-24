@@ -1,3 +1,4 @@
+import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,8 +171,7 @@ function discoveryPort(
     resolveRepositoryReadContext: () => ({
       runId: runtimeContext().runId,
       envelopeDigest: runtimeContext().envelopeDigest,
-      workspaceId: liveFacts.binding.workspaceId,
-      workspaceRootDigest: liveFacts.binding.workspaceRootDigest,
+      ...projectedWorkspace(liveFacts.binding),
       expiresAt: runtimeContext().authorityExpiresAt,
     }),
   }).repositoryDiscover;
@@ -525,6 +525,7 @@ describe("CodingToolAuthorityPort", () => {
         revalidateCapabilityForMutation: vi.fn(() => ({ ok: true as const, envelope })),
         resolveCapabilityForDelegation: vi.fn(() => ({ ok: true as const, envelope })),
       };
+      const original = new AbortController();
       const approvalProofVerifier = createCodingToolApprovalBridge();
       const port = createCodingToolAuthorityPort(authority, runtimeContext, {
         approvalProofVerifier,
@@ -552,6 +553,7 @@ describe("CodingToolAuthorityPort", () => {
           idempotencyKey: request.idempotencyKey,
           targetId: codingToolBranchApprovalTargetId("feature/x"),
           proof: approvalProof,
+          requestingSignal: original.signal,
           expiresAt: "2026-07-12T09:05:00.000Z",
           nowMs,
         }),
@@ -578,7 +580,11 @@ describe("CodingToolAuthorityPort", () => {
           approvalProof,
         }).ok,
       ).toBe(false);
-      expect(port.admit("capability", { ...request, approvalProof }).ok).toBe(true);
+      const admitted = port.admit("capability", { ...request, approvalProof });
+      if (!admitted.ok) throw new Error("Expected approved branch action");
+      expect(admitted.mutationGuard.check()).toBe(true);
+      original.abort();
+      expect(admitted.mutationGuard.check()).toBe(false);
       expect(port.admit("capability", { ...request, approvalProof }).ok).toBe(false);
     },
   );
@@ -1680,6 +1686,66 @@ describe("CodingToolAuthorityPort", () => {
     },
   );
 
+  it("refuses an approval that reaches its deadline during delegation", () => {
+    const envelope = restrictedEnvelope({
+      effectiveMode: "governed-assist",
+      actionClasses: codingRuntimeActionClassesForMode("governed-assist", undefined),
+      commandPolicy: codingRuntimeCommandPolicyForMode("governed-assist"),
+    });
+    let clock = runtimeContext().nowIso;
+    const expiresAt = "2026-07-12T10:00:00.000Z";
+    const authority = {
+      revalidateCapabilityForMutation: vi.fn(() => ({ ok: true as const, envelope })),
+      resolveCapabilityForDelegation: vi.fn(() => {
+        clock = expiresAt;
+        return { ok: true as const, envelope };
+      }),
+    };
+    const approvalProofVerifier = createCodingToolApprovalBridge();
+    const port = createCodingToolAuthorityPort(
+      authority,
+      () => ({ ...runtimeContext(), nowIso: clock }),
+      {
+        approvalProofVerifier,
+      },
+    );
+    const request = {
+      action: "verification",
+      actionId: "check-at-deadline",
+      idempotencyKey: "check-at-deadline",
+      verifierId: "test",
+    } as const;
+    const { runId } = runtimeContext();
+    const proof = {
+      approvalId: request.actionId,
+      approvalDigest: codingToolApprovalBindingDigest(runId, request),
+    };
+    const challenge = { runId, requestId: "check-approval", nowMs: Date.parse(clock) };
+    expect(
+      approvalProofVerifier.observePermission({
+        ...challenge,
+        action: request.action,
+        actionId: request.actionId,
+        idempotencyKey: request.idempotencyKey,
+        targetId: request.verifierId,
+        proof,
+        expiresAt,
+      }),
+    ).toBe(true);
+    expect(
+      approvalProofVerifier.activatePermission({
+        ...challenge,
+        expiresAtMs: Date.parse(expiresAt),
+        approvalAuthorityDigest: "c".repeat(64),
+      }),
+    ).toBe(true);
+    expect(port.admit("runtime-capability-secret", { ...request, approvalProof: proof })).toEqual({
+      ok: false,
+      reason: "action-not-authorized",
+    });
+    expect(authority.resolveCapabilityForDelegation).toHaveBeenCalledOnce();
+  });
+
   describe("search admission is read-class, exactly like read and discover (#3386 H1)", () => {
     const searchRequest = {
       action: "search" as const,
@@ -2056,8 +2122,7 @@ describe("CodingToolAuthorityPort", () => {
       const binding = {
         runId: context.runId,
         envelopeDigest: context.envelopeDigest,
-        workspaceId: liveFacts.binding.workspaceId,
-        workspaceRootDigest: liveFacts.binding.workspaceRootDigest,
+        ...projectedWorkspace(liveFacts.binding),
         expiresAt: context.authorityExpiresAt,
       };
       const usages: CodingWorkbenchRuntimeDelegationUsage[] = [];

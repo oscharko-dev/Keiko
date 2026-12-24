@@ -1301,7 +1301,7 @@ describe("op catalog drift", () => {
     });
   });
 
-  // PR #3394 regression: a stale regeneration dropped these 26 still-emitted operations while
+  // PR #3394 regression: a stale regeneration dropped these still-emitted operations while
   // leaving the catalog internally self-consistent. Pin the incident's complete vocabulary at the
   // production generator boundary so regenerating the JSON cannot silently bless the same loss.
   it("retains every operation lost by the issue-to-PR catalog regression", () => {
@@ -1310,7 +1310,6 @@ describe("op catalog drift", () => {
       expect.arrayContaining([
         "coding-runtime.description",
         "coding-runtime.operation.refused",
-        "coding-runtime.run.recovery-acknowledged",
         "coding-sidecar.gateway.readiness-insufficient",
         "coding-sidecar.gateway.rejected",
         "coding-sidecar.tool-facade.rejected",

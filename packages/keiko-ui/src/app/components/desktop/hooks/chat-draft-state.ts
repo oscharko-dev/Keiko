@@ -17,6 +17,8 @@ export interface DraftEntry {
   edited: boolean;
   editVersion: number;
   phase: DraftPhase;
+  /** When (`performance.now()`) the last read or save met a browser that is no longer connected. */
+  refusedAt?: number | undefined;
   pending: boolean;
   refreshQueued: boolean;
   readonly idleWaiters: Array<() => void>;

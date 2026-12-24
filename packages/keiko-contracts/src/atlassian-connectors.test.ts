@@ -977,6 +977,7 @@ describe("closed enums and guards", () => {
       "bounds-exceeded",
       "cancelled",
       "malformed-payload",
+      "indexing-failed",
     ]);
   });
 

@@ -73,11 +73,6 @@
       "count": 4
     }
   },
-  "src/app/components/desktop/LeftRail.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/ModelSelection.test.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
       "count": 1
@@ -85,11 +80,6 @@
   },
   "src/app/components/desktop/SafeMarkdown.test.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/SafeMarkdown.tsx": {
-    "complexity": {
       "count": 1
     }
   },
@@ -545,10 +535,10 @@
       "count": 3
     },
     "complexity": {
-      "count": 6
+      "count": 5
     },
     "max-lines-per-function": {
-      "count": 7
+      "count": 6
     }
   },
   "src/app/components/desktop/update/update-copy.ts": {
@@ -621,34 +611,10 @@
       "count": 3
     }
   },
-  "src/app/components/desktop/widgets/cards/BrowserWidget.tsx": {
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/widgets/cards/CommandsWidget.tsx": {
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 2
-    }
-  },
   "src/app/components/desktop/widgets/cards/ConnectorPickerWidget.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
       "count": 2
     },
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/widgets/cards/ContainerStatusWidget.tsx": {
     "complexity": {
       "count": 1
     },
@@ -818,7 +784,7 @@
   },
   "src/app/components/desktop/widgets/cards/FilesWidget.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 8
+      "count": 7
     },
     "complexity": {
       "count": 3
@@ -872,32 +838,6 @@
     },
     "max-lines-per-function": {
       "count": 5
-    }
-  },
-  "src/app/components/desktop/widgets/cards/ReviewWidget.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 2
-    },
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/widgets/cards/RuntimeHubWidget.test.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/widgets/cards/RuntimeHubWidget.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/widgets/cards/TerminalWidget.tsx": {
-    "max-lines-per-function": {
-      "count": 1
     }
   },
   "src/app/components/desktop/widgets/cards/debugSessionStore.ts": {
@@ -1195,7 +1135,7 @@
   },
   "src/app/components/desktop/widgets/index.test.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 34
+      "count": 24
     },
     "complexity": {
       "count": 1
@@ -1522,11 +1462,6 @@
       "count": 4
     }
   },
-  "src/app/components/desktop/windows/connectionUtils.test.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/windows/connectionUtils.ts": {
     "complexity": {
       "count": 1
@@ -1646,11 +1581,6 @@
       "count": 5
     }
   },
-  "src/app/local-knowledge/html-manual-pod-refresh.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/app/local-knowledge/manual-pod-job-progress.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
       "count": 1
@@ -1721,7 +1651,7 @@
   },
   "src/lib/coding-workbench-live-state.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/lib/coding-workbench-runtime-actions.ts": {

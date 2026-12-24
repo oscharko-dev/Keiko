@@ -15,6 +15,9 @@ function plan(): JiraReportFieldPlan {
     estimateFieldId: "timeoriginalestimate",
     alternateEstimateFieldId: undefined,
     estimateNotApplicableTypes: new Set(),
+    estimateScreens: { failed: false, types: new Set() },
+    estimateDelivery: new Map(),
+    estimateCarriers: new Set(),
     requirementIds: new Set(),
     requiredByType: new Map([
       ["11", Array.from({ length: 300 }, (_, index) => `customfield_${String(20000 + index)}`)],

@@ -35,6 +35,7 @@ import {
 } from "./crawl/index.js";
 import { KnowledgeStoreError } from "./errors.js";
 import { runIndexingJob, type IndexingEvent, type IndexingResult } from "./indexing/index.js";
+import { givenRunPorts } from "./indexing/run-ports.js";
 import { buildKnowledgePodSummary } from "./knowledge-pods.js";
 import {
   computeManualPageFingerprint,
@@ -192,11 +193,7 @@ function runManualIndexing(
     workspaceFs,
     embeddingAdapter: deps.embeddingAdapter,
     store: deps.store,
-    ...(deps.auditSink !== undefined ? { auditSink: deps.auditSink } : {}),
-    ...(deps.logSink !== undefined ? { logSink: deps.logSink } : {}),
-    ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
-    ...(deps.now !== undefined ? { now: deps.now } : {}),
-    ...(deps.idSource !== undefined ? { idSource: deps.idSource } : {}),
+    ...givenRunPorts(deps),
   });
   return drainIndexing(events, deps.onIndexEvent);
 }

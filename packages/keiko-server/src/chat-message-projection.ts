@@ -25,6 +25,8 @@ const CHAT_MESSAGES_PROJECTED = defineActivityLogOperation({
       values: ["hit", "reread-token", "reread-age", "reread-missing"],
     },
     capsuleCount: { type: "integer", dataClass: "count", required: false },
+    // Set when a reader asked for the page before the rows they have: whether more lies before it.
+    earlierRemaining: { type: "boolean", dataClass: "closed-enum", required: false },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -47,6 +49,7 @@ export function browserChatMessages(
   messages: readonly ChatMessage[],
   correlationId?: string,
   refresh?: ChatLifecycleRefresh,
+  earlierPage?: { readonly earlierRemaining: boolean },
 ): readonly ChatMessage[] {
   let omittedDocumentCount = 0;
   const projected = messages.map((message) => {
@@ -55,7 +58,7 @@ export function browserChatMessages(
     omittedDocumentCount += documentContext.length;
     return visible;
   });
-  if (omittedDocumentCount > 0 || refresh !== undefined)
+  if (omittedDocumentCount > 0 || refresh !== undefined || earlierPage !== undefined)
     processServerLogSink().write(
       activityLogEvent(
         CHAT_MESSAGES_PROJECTED,
@@ -66,6 +69,7 @@ export function browserChatMessages(
           ...(refresh === undefined
             ? {}
             : { stampMemo: refresh.stampMemo, capsuleCount: refresh.capsuleCount }),
+          ...earlierPage,
           completeness: "complete",
           loss: "none",
         },

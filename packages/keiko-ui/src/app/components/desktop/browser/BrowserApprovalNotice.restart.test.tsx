@@ -4,10 +4,15 @@ import { axe } from "jest-axe";
 import type { BrowserApprovalManagementResult } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import * as api from "@/lib/browser-approval-api";
 import * as restart from "@/lib/server-restart";
-import { codingAppSessionPairingSettled } from "@/lib/coding-app-session-client";
+import {
+  codingAppSessionPairingSettled,
+  notifyCodingAppSessionChanged,
+} from "@/lib/coding-app-session-client";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
+import { appSessionChangedAt } from "@/lib/app-session-state";
 import { openLauncherBrowser } from "@/lib/launcher-browser-client";
 import { BrowserApprovalNotice } from "./BrowserApprovalNotice";
+import { requestBrowserConnect } from "@/lib/browser-connect-request";
 
 vi.mock("@/lib/launcher-browser-client", () => ({ openLauncherBrowser: vi.fn() }));
 vi.mock("@/lib/browser-approval-api", () => ({
@@ -42,6 +47,7 @@ beforeEach(() => {
   vi.mocked(restart.sessionEndedByRestart).mockResolvedValue(false);
   vi.mocked(openLauncherBrowser).mockImplementation(async () => {
     active = true;
+    return "opened";
   });
   setClientDiagnosticWriter(() => undefined);
 });
@@ -53,7 +59,7 @@ afterEach(() => {
 });
 
 const RESTARTED_MESSAGE =
-  "Keiko was restarted, so this browser has to be connected again. One click on Connect browser does it. Your open chat and its draft are kept. A browser you remembered under Settings → Security → Browser approvals reconnects on its own.";
+  "Keiko was restarted, so this browser has to be connected again. One click on Connect browser does it. Your chats are kept. Text you have not sent stays in this window. A browser you remembered under Settings → Security → Browser approvals reconnects on its own.";
 
 describe("after Keiko restarted (#4370)", () => {
   it("says in plain words that Keiko was restarted, without error styling", async () => {
@@ -73,7 +79,7 @@ describe("after Keiko restarted (#4370)", () => {
     vi.mocked(restart.sessionEndedByRestart).mockResolvedValue(true);
     render(<BrowserApprovalNotice compact />);
     const visible = await screen.findByText(
-      "Keiko was restarted. Connect again; your chat and draft are kept.",
+      "Keiko was restarted. Connect again; your chats are kept.",
     );
     expect(visible).not.toHaveClass("visually-hidden");
     expect(screen.getByRole("button", { name: "Connect browser" })).toHaveAttribute(
@@ -83,10 +89,26 @@ describe("after Keiko restarted (#4370)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("keeps the ordinary compact message visually hidden when no restart was observed", async () => {
+  // messages.html#banners: a state of the whole application says one short line, with one action.
+  it("says one short line in the application banner, in the warning level", async () => {
     render(<BrowserApprovalNotice compact />);
-    const hidden = await screen.findByText("Keiko opens a connected window in this browser.");
-    expect(hidden).toHaveClass("visually-hidden");
+
+    const line = await screen.findByText(
+      "Connect this browser to save private drafts and use protected features.",
+    );
+    const banner = line.closest("aside");
+    expect(banner).toHaveAttribute("data-tone", "warn");
+    expect(banner).toHaveAccessibleName("Connect this browser");
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("connects the browser when a window asks for it", async () => {
+    render(<BrowserApprovalNotice compact />);
+    await screen.findByRole("button", { name: "Connect browser" });
+
+    act(() => requestBrowserConnect());
+
+    await waitFor(() => expect(openLauncherBrowser).toHaveBeenCalledOnce());
   });
 
   it("offers no way to remember the browser here and starts no approval by itself", async () => {
@@ -116,6 +138,30 @@ describe("after Keiko restarted (#4370)", () => {
     const { container } = render(<BrowserApprovalNotice />);
     await screen.findByText(/Keiko was restarted/u);
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("counts only a session it saw become live as one this window received, never a loss", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    active = true;
+    render(<BrowserApprovalNotice />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const before = appSessionChangedAt();
+    active = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+      notifyCodingAppSessionChanged();
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(screen.getByRole("button", { name: "Connect browser" })).toBeInTheDocument();
+    expect(appSessionChangedAt()).toBe(before);
+    active = true;
+    await act(async () => {
+      notifyCodingAppSessionChanged();
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(appSessionChangedAt()).toBeGreaterThan(before);
   });
 
   it("remembers the server instance only while the session is valid", async () => {

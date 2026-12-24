@@ -626,10 +626,25 @@ export interface WorkspaceInstance {
 }
 
 /** The folder selection authorized by a paired Workbench. */
-export interface FolderWorkspaceSelectionIntent {
+export interface FolderWorkspaceSelectionIntent extends OwnFolderChoice {
   readonly root: string;
   readonly requestedBy: string;
 }
+
+/**
+ * Every request that can bind the person's own folder (a Local checkout or an ordinary folder) says
+ * whether the person chose it for this Workbench. Only their own click sets it, never a default, a
+ * restored layout or a retry of one (#4931). Without it the server refuses with
+ * {@link PLACE_CHOICE_REQUIRED} where the Workbench last worked in a worktree.
+ */
+export interface OwnFolderChoice {
+  readonly placeChosen?: true | undefined;
+}
+
+export const PLACE_CHOICE_REQUIRED = "PLACE_CHOICE_REQUIRED";
+
+/** The folder selected as an ordinary folder holds a Git repository. */
+export const FOLDER_IS_REPOSITORY = "FOLDER_IS_REPOSITORY";
 
 /** The opaque, single-use server receipt must stay private to the selection client. */
 export interface FolderWorkspaceSelectionAttempt {
@@ -1749,7 +1764,6 @@ export function isWorkspaceRepairStrategyApplicable(input: {
 const WORKSPACE_RUN_HOLD_REASONS = [
   "run-starting",
   "run-executing",
-  "recovery-unacknowledged",
   "retained-undo",
   "runtime-slot-held",
 ] as const;
@@ -1774,7 +1788,7 @@ export interface WorkspaceReconciliationEntry {
   readonly recoveryHints: readonly WorkspaceRecoveryHint[];
   // an automatic (non-operator) repair is available.
   readonly repairable: boolean;
-  // A workspace recovery hint needs an operator, or Coding recovery awaits acknowledgement.
+  // A workspace recovery hint needs an operator.
   readonly operatorActionRequired: boolean;
   readonly lastVerifiedAt?: string;
   // Present only when the live pass observed a Coding hold at the write boundary.
@@ -1821,7 +1835,7 @@ function statusWhileHeld(
     status === "healthy" || (status === "drifted" && !driftMarkers.includes("branch-deleted"));
   if (!usable) return status;
   if (reason === "run-executing") return "run-owned";
-  return reason === "recovery-unacknowledged" ? "recovery-required" : "locked";
+  return "locked";
 }
 
 interface ReconciliationEntryInput {
@@ -1879,9 +1893,7 @@ export function deriveReconciliationEntry(
       heldObservation === undefined &&
       !settledByRun &&
       workspaceEntryRepairable({ status, recoveryHints }),
-    operatorActionRequired:
-      heldObservation?.reason === "recovery-unacknowledged" ||
-      (!settledByRun && workspaceEntryOperatorActionRequired(recoveryHints)),
+    operatorActionRequired: !settledByRun && workspaceEntryOperatorActionRequired(recoveryHints),
     ...(input.lastVerifiedAt !== undefined ? { lastVerifiedAt: input.lastVerifiedAt } : {}),
     ...(heldObservation === undefined ? {} : { runHold: heldObservation.reason }),
   };

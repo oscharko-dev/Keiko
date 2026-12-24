@@ -593,6 +593,9 @@
   flex: none;
   color: var(--ink-inverse);
 }
+[data-theme="light"] .ev-citem .kind {
+  color: var(--card);
+}
 .ev-citem .k-method {
   background: var(--ed-syn-function);
 }
@@ -1088,67 +1091,7 @@
   width: 14px;
   flex: none;
 }
-/* ---- file & folder icons — real Material Icon Theme / Atom Material Icons set (MIT) ---- */
-.ev-ft {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  display: inline-block;
-  font-size: 0;
-  line-height: 0;
-  color: transparent;
-  background: url(assets/file-icons/document.svg) center/contain no-repeat;
-}
-.ev-ft.ts {
-  background-image: url(assets/file-icons/typescript.svg);
-}
-.ev-ft.tsx {
-  background-image: url(assets/file-icons/react_ts.svg);
-}
-.ev-ft.js {
-  background-image: url(assets/file-icons/javascript.svg);
-}
-.ev-ft.jsx {
-  background-image: url(assets/file-icons/react.svg);
-}
-.ev-ft.json {
-  background-image: url(assets/file-icons/json.svg);
-}
-.ev-ft.md {
-  background-image: url(assets/file-icons/markdown.svg);
-}
-.ev-ft.css {
-  background-image: url(assets/file-icons/css.svg);
-}
-.ev-ft.html {
-  background-image: url(assets/file-icons/html.svg);
-}
-.ev-ft.yaml {
-  background-image: url(assets/file-icons/yaml.svg);
-}
-.ev-ft.cfg {
-  background-image: url(assets/file-icons/json.svg);
-}
-.ev-ft.lock {
-  background-image: url(assets/file-icons/lock.svg);
-}
-.ev-ft.env {
-  background-image: url(assets/file-icons/settings.svg);
-}
-/* real Material folder glyph, swapped in for the lift folder inside editor surfaces */
-.ev-tree [data-licon="folder"],
-.ev-crumb [data-licon="folder"],
-.ev-mi [data-licon="folder"] {
-  width: 16px;
-  height: 16px;
-  display: inline-block;
-  background: url(assets/file-icons/folder-base.svg) center/contain no-repeat;
-}
-.ev-tree [data-licon="folder"] > svg,
-.ev-crumb [data-licon="folder"] > svg,
-.ev-mi [data-licon="folder"] > svg {
-  display: none;
-}
+/* ---- file icons: file-types.js draws them, file-types.css colours them (files.html) ---- */
 
 /* ---- console / run output ---- */
 .ev-console {

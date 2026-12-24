@@ -7,7 +7,11 @@ import type { Dispatch, SetStateAction } from "react";
 import { describe, expect, it } from "vitest";
 import { makeMutations } from "../hooks/workspaceActions";
 import { duplicateWorkspaceClipboardWindows } from "../hooks/workspaceClipboard";
-import { MAX_WORKSPACE_WINDOWS, sanitizePersistedWorkspace } from "../hooks/workspace-persistence";
+import {
+  MAX_WORKSPACE_WINDOWS,
+  parsePersistedWindows,
+  sanitizePersistedWorkspace,
+} from "../hooks/workspace-persistence";
 import { COMMAND_TOOL_TYPES } from "../workspaceCommands";
 import {
   INTERFACE_HIDDEN_WINDOW_TYPES,
@@ -16,7 +20,7 @@ import {
   isWindowTypeOffered,
 } from "./interfaceOffer";
 import type { AppWindow } from "./types";
-import type { WindowType } from "./WindowsRegistry";
+import { WIN_TYPES, type WindowType } from "./WindowsRegistry";
 
 const HIDDEN: readonly WindowType[] = [
   "memoria",
@@ -116,5 +120,67 @@ describe("interface offer — hidden surfaces (#4846)", () => {
   it("lists no hidden window type as a palette tool", () => {
     for (const type of HIDDEN) expect(COMMAND_TOOL_TYPES).not.toContain(type);
     expect(COMMAND_TOOL_TYPES).toContain("governedGit");
+  });
+});
+
+const RETIRED = [
+  "terminal",
+  "runtime",
+  "review",
+  "project",
+  "plugins",
+  "browser",
+  "commands",
+  "containerStatus",
+  "governedMerge",
+  "automations",
+  "mobile",
+  "notifications",
+  "resources",
+];
+
+describe("retired window types (#4876, FU-1220-02.1)", () => {
+  const files = persistedWindow("files");
+  const stale = RETIRED.map((type) => ({ ...files, type, id: type }));
+
+  it("has no product registration or command palette entry", () => {
+    for (const type of RETIRED) {
+      expect(Object.hasOwn(WIN_TYPES, type), type).toBe(false);
+      expect(COMMAND_TOOL_TYPES, type).not.toContain(type);
+    }
+  });
+
+  it("silently restores the valid windows from a saved layout", () => {
+    expect(parsePersistedWindows(JSON.stringify([files, ...stale]))?.map((win) => win.id)).toEqual([
+      "files",
+    ]);
+  });
+
+  it("writes back the valid windows and their connections without retired entries", () => {
+    const chat = persistedWindow("chat");
+    const valid = { id: "files-chat", a: files.id, b: chat.id };
+    const workspace = sanitizePersistedWorkspace(
+      [files, chat, ...stale],
+      [valid, ...stale.map(({ id }) => ({ id: `chat-${id}`, a: chat.id, b: id }))],
+    );
+    expect(workspace.wins.map((win) => win.id)).toEqual(["files", "chat"]);
+    expect(workspace.conns).toEqual([valid]);
+  });
+
+  it("duplicates the valid windows from a mixed clipboard saved in a previous version", () => {
+    const result = duplicateWorkspaceClipboardWindows({
+      windowCapacity: MAX_WORKSPACE_WINDOWS,
+      wins: [],
+      payload: JSON.stringify({
+        kind: "keiko.workspace.windows",
+        version: 1,
+        windows: [files, ...stale].map(({ type, x, y, w, h, cfg }) => ({ type, x, y, w, h, cfg })),
+      }),
+      viewport: { x: 0, y: 0, w: 800, h: 600 },
+      zStart: 1,
+      nowMs: 1_000,
+      pasteOffsetPx: 32,
+    });
+    expect(result?.wins.map((win) => win.type)).toEqual(["files"]);
   });
 });

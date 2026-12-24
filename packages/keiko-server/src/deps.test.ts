@@ -189,7 +189,6 @@ function seedShutdownRecoveries(uiDbPath: string): void {
         patchByteCount: 0,
         modelRequestCount: 0,
       },
-      undefined,
       slot,
     );
   }
@@ -961,11 +960,11 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
   });
 
   it.each([
-    ["open", false, "refused"],
-    ["closed", true, "faulted"],
+    ["open", false],
+    ["closed", true],
   ] as const)(
-    "counts all restarted recoveries with the public store %s",
-    async (_label, closeFirst, runtimeShutdown) => {
+    "counts no run an earlier process left as active, with the public store %s",
+    async (_label, closeFirst) => {
       const records: ServerLogEvent[] = [];
       const options = {
         configPath: undefined,
@@ -985,16 +984,19 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
           state: "recovery-required",
         });
       }
-      if (closeFirst) {
-        deps.store.close();
-        await expect(deps.dispose?.()).rejects.toThrow();
-      } else {
-        await expect(deps.dispose?.()).resolves.toBeUndefined();
-      }
+      if (closeFirst) deps.store.close();
+      await expect(deps.dispose?.()).resolves.toBeUndefined();
       const shutdown = records.filter((event) => event.op === "server.runtime.shutdown");
       expect(shutdown).toMatchObject([
-        { extra: { state: "started", activeRunCount: 2 } },
-        { extra: { state: "completed", activeRunCount: 2, runtimeShutdown, cleanup: "completed" } },
+        { extra: { state: "started", activeRunCount: 0 } },
+        {
+          extra: {
+            state: "completed",
+            activeRunCount: 0,
+            runtimeShutdown: "ended",
+            cleanup: "completed",
+          },
+        },
       ]);
       expect(shutdown[0]?.correlationId).toBe(shutdown[1]?.correlationId);
     },
@@ -2351,7 +2353,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
         adapter,
         { capsuleIds: [capsuleId] },
         "encrypted heading citations",
-        { topK: 3 },
+        { topK: 3, centralEmbeddingModel: undefined },
       );
       expect(outcome.references.some((ref) => ref.citation.sectionPath?.[0] === heading)).toBe(
         true,

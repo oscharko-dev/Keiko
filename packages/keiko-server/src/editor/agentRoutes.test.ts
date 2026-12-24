@@ -1,3 +1,9 @@
+import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
+import { privateWorkspaceId } from "../coding-runtime/runtimeIdentifiers.js";
+import { createCodingRuntimeEditorMutationLeaseCoordinator } from "../coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
+import type { EditIdentity } from "../coding-runtime/runtimeEditIdentity.js";
+import { runtimeEditIdentity, runtimeEditSession } from "../coding-runtime/runtimeEditIdentity.js";
+import { createContainedNodeWorkspaceWriter } from "@oscharko-dev/keiko-tools/internal/writer";
 import { runNativeWorkspaceWrite } from "../coding-runtime/nativeWriteGate.js";
 import {
   expectActivityLogProof,
@@ -81,7 +87,7 @@ import { STREAMING, type RouteContext } from "../routes.js";
 import { SSE_HEARTBEAT_INTERVAL_MS } from "../sse.js";
 import { SSE_STALLED_READER_TIMEOUT_MS } from "../sse-write.js";
 import type { UiHandlerDeps } from "../deps.js";
-import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
+import type { ServerDiagnosticRecord, ServerDiagnosticSink } from "../diagnostics-log.js";
 import * as workspaceSearchRoutes from "./workspaceSearchRoutes.js";
 import * as languageRoutes from "./languageRoutes.js";
 import { EDITOR_AGENT_ACTION_TIMEOUT_MS, editorAgentRegistry } from "./agentSessionRegistry.js";
@@ -102,6 +108,8 @@ import {
   editorAgentAuthorityRegistry,
   editorAgentWorkspaceRootDigest,
 } from "./agentAuthorityRegistry.js";
+import { projectRuntimeAuthorityValue } from "../coding-runtime/runtimeAuthorityProjection.js";
+import { runtimeWorkspaceBindingFacts } from "../coding-runtime/codingRuntimeWorkspaceBinding.js";
 import { createCodingToolReadEditPorts } from "../coding-runtime/codingToolReadEditPorts.js";
 import { materializeReplacementChangeset } from "../coding-runtime/codingToolReplacementEdits.js";
 import { createMaterializedPatchRegistry } from "../coding-runtime/materializedPatchRegistry.js";
@@ -115,7 +123,7 @@ import {
 } from "../observability/index.js";
 import { inspectManagedGitdirIdentity } from "../task-workspace/gitdir-identity.js";
 import { deriveManagedWorktreePath } from "../task-workspace/naming.js";
-import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
+import type { WorkspaceLifecycleService, BoundWorkspaceView } from "../task-workspace/types.js";
 import {
   createOrdinaryWorkspaceRootAccess,
   grantedWorkspaceRootAccess,
@@ -528,10 +536,13 @@ async function registerChangesetSnapshot(
   activeFile: string,
   openFiles: readonly string[],
   dirtyFiles: readonly string[] = [],
+  sessionId = "session-1",
 ): Promise<ReturnType<typeof connectBridge>> {
   const content = readWorkspaceFile(root, activeFile);
   const stats = statSync(join(root, activeFile));
   await registerSnapshotOnly({
+    sessionId,
+    windowId: sessionId === "session-1" ? "window-1" : "window-2",
     workspaceRoot: root,
     activeFile,
     panes: [{ paneId: "pane-1", activeFile, openFiles }],
@@ -543,7 +554,7 @@ async function registerChangesetSnapshot(
     },
     activeFileContentHash: sha256(content),
   });
-  return connectBridge("session-1");
+  return connectBridge(sessionId);
 }
 
 async function postActionResult(
@@ -4530,6 +4541,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => requiresReview),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn((): boolean => true),
         complete: vi.fn((): boolean => true),
         reject: vi.fn((): boolean => true),
@@ -4567,56 +4579,179 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     },
   );
 
-  it("applies a leased runtime edit to its bound Local workspace after selection is cleared", () => {
-    const arranged = arrangeTwoFiles();
-    const authorityRef = { runId: "runtime-run-4682", envelopeDigest: HASH };
-    const action = { ...arranged.action, authorityRef };
+  interface LocalEditFixture {
+    readonly getActive: ReturnType<typeof vi.fn>;
+    readonly getBoundWorkspace: ReturnType<typeof vi.fn>;
+    readonly workspaceId: string;
+    readonly lease: NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
+    readonly diagnostics: ServerDiagnosticRecord[];
+    readonly apply: () => Promise<EditorAgentActionResult>;
+  }
+
+  function localEditBinding(
+    kind: string,
+    fault: string,
+    authorityRef: { runId: string },
+  ): Omit<LocalEditFixture, "diagnostics" | "apply" | "lease"> & {
+    readonly drift: () => void;
+    readonly get: NonNullable<UiHandlerDeps["codingRuntimeSnapshotStore"]>["get"];
+  } {
     const getActive = vi.fn(() => undefined);
-    const workspaceId = "workspace-for-run";
-    const getBoundWorkspace = vi.fn(() => ({
-      instance: { executionLocation: "local", repositoryRoot: workspaceRoot },
+    const workspaceId = kind + ":private-wb-1";
+    const bound = {
+      instance: { workspaceId, executionLocation: "local", repositoryRoot: workspaceRoot },
       binding: { workspaceId, activeRoot: workspaceRoot },
-    }));
-    const lease = {
-      matches: vi.fn(() => true),
-      requiresReview: vi.fn(() => false),
-      claim: vi.fn(() => true),
-      complete: vi.fn(() => true),
-      reject: vi.fn(() => true),
-      discard: vi.fn(() => true),
-    } satisfies NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
+    } as BoundWorkspaceView;
+    const getBoundWorkspace = vi.fn((id: string, runId: string) => {
+      if (fault === "lookup")
+        throw new Error(workspaceRoot, { cause: new TypeError("private cause") });
+      return id === workspaceId && runId === authorityRef.runId ? bound : undefined;
+    });
+    const durable = { runId: authorityRef.runId, ...runtimeWorkspaceBindingFacts(bound) };
+    const get = vi.fn((runId: string) => {
+      if (runId !== authorityRef.runId || fault === "absent") return undefined;
+      if (fault === "wrong-run") return { ...durable, runId: "other-run" };
+      if (fault === "root") return { ...durable, workspaceDigest: HASH };
+      if (fault === "binding") return { ...durable, bindingDigest: HASH };
+      return durable;
+    });
+    return {
+      getActive,
+      getBoundWorkspace,
+      workspaceId,
+      drift: (): void => {
+        Object.assign(bound.binding, { activeRoot: join(workspaceRoot, "other") });
+      },
+      get: get as unknown as NonNullable<UiHandlerDeps["codingRuntimeSnapshotStore"]>["get"],
+    };
+  }
 
-    const result = applyRuntimeChangeset(
-      {
-        action,
-        leaseRequest: {
-          authorityRef,
-          runId: authorityRef.runId,
-          envelopeDigest: authorityRef.envelopeDigest,
-          workspaceId,
-          workspaceRootDigest: editorAgentWorkspaceRootDigest(workspaceRoot),
-          actionId: action.actionId,
-          idempotencyKey: action.idempotencyKey,
-        },
-        workspaceRoot,
-        signal: new AbortController().signal,
-      },
-      {
-        ...runtimeMutationDeps(lease, (root) =>
-          grantedWorkspaceRootAccess(createOrdinaryWorkspaceRootAccess(root)),
-        ),
-        workspaceLifecycle: {
-          getActive,
-          getBoundWorkspace,
-        } as unknown as WorkspaceLifecycleService,
-      },
+  function boundLocalEdit(kind: string, fault: string): LocalEditFixture {
+    const { action: proposed } = arrangeTwoFiles();
+    const authorityRef = { runId: "runtime-run-4682", envelopeDigest: HASH };
+    const action = { ...proposed, authorityRef, sessionId: runtimeEditSession(authorityRef.runId) };
+    const { getActive, getBoundWorkspace, workspaceId, drift, get } = localEditBinding(
+      kind,
+      fault,
+      authorityRef,
     );
+    const diagnostics: ServerDiagnosticRecord[] = [];
+    const projected = projectRuntimeAuthorityValue(
+      "workspace",
+      privateWorkspaceId(fault === "foreign" ? "local:private-wb-2" : workspaceId),
+    );
+    const leaseRequest = runtimeEditIdentity(action, {
+      ...authorityRef,
+      workspaceId: projected,
+      workspaceRootDigest: editorAgentWorkspaceRootDigest(workspaceRoot),
+    });
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: { revokeRun: vi.fn() },
+      cancelPendingByAuthorityRun: () => 0,
+    });
+    expect(
+      coordinator.register({ ...leaseRequest, requiresReview: false, mutationGuard: () => true }),
+    ).toBe(true);
+    const lease = {
+      ...coordinator.lease,
+      claim: vi.fn((request: EditIdentity): boolean => {
+        if (fault === "claim")
+          throw new Error(workspaceRoot, { cause: new TypeError("private cause") });
+        const claimed = coordinator.lease.claim(request);
+        if (fault === "drift") drift();
+        return claimed;
+      }),
+    };
+    return {
+      getActive,
+      getBoundWorkspace,
+      workspaceId,
+      lease,
+      diagnostics,
+      apply: (): Promise<EditorAgentActionResult> =>
+        applyRuntimeChangeset(
+          {
+            action,
+            leaseRequest,
+            workspaceRoot,
+            signal: new AbortController().signal,
+          },
+          {
+            ...runtimeMutationDeps(lease, (root) =>
+              grantedWorkspaceRootAccess(createOrdinaryWorkspaceRootAccess(root)),
+            ),
+            diagnostics: {
+              record: (record: ServerDiagnosticRecord): void => void diagnostics.push(record),
+            },
+            codingRuntimeSnapshotStore: { get } as unknown as NonNullable<
+              UiHandlerDeps["codingRuntimeSnapshotStore"]
+            >,
+            workspaceLifecycle: {
+              getActive,
+              getBoundWorkspace,
+            } as unknown as WorkspaceLifecycleService,
+          },
+        ),
+    };
+  }
 
-    expect(result.status).toBe("succeeded");
-    expect(getBoundWorkspace).toHaveBeenCalledWith(workspaceId, authorityRef.runId);
-    expect(getActive).not.toHaveBeenCalled();
-    expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
-  });
+  it.each(["local", "folder"])(
+    "applies a projected lease to the run-bound %s workspace after selection clears",
+    async (kind) => {
+      const edit = boundLocalEdit(kind, "none");
+      expect((await edit.apply()).status).toBe("succeeded");
+      expect(edit.getBoundWorkspace).toHaveBeenCalledWith(edit.workspaceId, "runtime-run-4682");
+      expect(edit.getActive).not.toHaveBeenCalled();
+      expect(edit.lease.claim).toHaveBeenCalledOnce();
+      expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
+      expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B1\n");
+    },
+  );
+
+  it.each(["absent", "wrong-run", "binding", "root", "foreign", "drift", "lookup", "claim"])(
+    "denies a projected lease with %s and records its body-free cause",
+    async (fault) => {
+      const edit = boundLocalEdit("local", fault);
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      try {
+        expect((await edit.apply()).status).toBe("failed");
+        expect(edit.getActive).not.toHaveBeenCalled();
+        expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A0\n");
+        expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B0\n");
+        const lines = sink.events
+          .filter((e) => e.op === "editor.runtime-changeset.denied")
+          .map(formatActivityLogProofLine);
+        expect(lines).toHaveLength(1);
+        const reason =
+          fault === "claim"
+            ? "lease-claim-error"
+            : fault === "lookup"
+              ? "workspace-fs-error"
+              : "workspace-binding-unavailable";
+        expect(
+          expectActivityLogProof("editor.runtime-changeset.denied.reason", lines[0] ?? ""),
+        ).toMatchObject({
+          reason,
+          correlationId: "runtime-run-4682",
+          errorKind: fault === "lookup" || fault === "claim" ? "internal" : "conflict",
+        });
+        if (fault === "claim" || fault === "lookup") {
+          expect(edit.diagnostics).toContainEqual(
+            expect.objectContaining({
+              correlationId: "runtime-run-4682",
+              causeChain: ["TypeError"],
+            }),
+          );
+        }
+        const body = JSON.stringify([lines, edit.diagnostics]);
+        for (const value of [workspaceRoot, edit.workspaceId, "private cause", "src/a.txt"])
+          expect(body).not.toContain(value);
+      } finally {
+        resetServerLogger();
+      }
+    },
+  );
 
   // A Keiko-managed task worktree lives below the state directory's always-denied segment. The
   // boundary check answers "does the path leave the resolved root" through the port the managed
@@ -4737,6 +4872,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => true),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn((): boolean => true),
         complete: vi.fn((): boolean => true),
         reject: vi.fn((): boolean => true),
@@ -4760,6 +4896,41 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     }
   });
 
+  it.each(["withdrawn", "preflight", "occupied"] as const)(
+    "leaves local authority unbound after the %s refusal in another window",
+    async (reason) => {
+      const { action: edit } = arrangeTwoFiles();
+      const sessionId =
+        reason === "withdrawn" ? workbenchEditSessionId("different-run") : "session-2";
+      const files = ["src/a.txt", "src/b.txt"];
+      await registerChangesetSnapshot(workspaceRoot, "src/a.txt", files, [], sessionId);
+      await registerChangesetSnapshot(workspaceRoot, "src/a.txt", files);
+      expect(editorAgentRegistry.hasLiveBridge(sessionId)).toBe(true);
+      expect(editorAgentRegistry.hasLiveBridge("session-1")).toBe(true);
+      const authorityRef = agentAuthorityRef;
+      if (!authorityRef) throw new Error("Missing editor authority");
+      const proposed = { ...edit, sessionId, authorityRef };
+      if (reason === "preflight") writeWorkspaceFile(workspaceRoot, "src/a.txt", "unrelated\n");
+      if (reason === "occupied") {
+        const occupied = { ...proposed, actionId: "other", idempotencyKey: "other" };
+        expect(editorAgentRegistry.queueAction(occupied, occupied).kind).toBe("queued");
+      }
+      const admitted = await handleEditorAgentActions(context(proposed));
+      expect(admitted.status).toBe(reason === "withdrawn" ? 403 : 409);
+      expect(editorAgentRegistry.pendingCount(sessionId)).toBe(reason === "occupied" ? 1 : 0);
+      if (reason === "preflight") writeWorkspaceFile(workspaceRoot, "src/a.txt", "A0\n");
+      expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A0\n");
+      const local = { ...edit, authorityRef, actionId: "local-next", idempotencyKey: "local-next" };
+      expect((await handleEditorAgentActions(context(local))).status).toBe(202);
+      const foreign = { ...proposed, actionId: "foreign", idempotencyKey: "foreign" };
+      expect((await handleEditorAgentActions(context(foreign))).status).toBe(403);
+      expect(actionResultStatus((await postActionResult(local, "succeeded")).body)).toBe(
+        "succeeded",
+      );
+      expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
+    },
+  );
+
   it("keeps a local changeset with an authority reference on the established audit path", async () => {
     const arranged = arrangeTwoFiles();
     await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt", "src/b.txt"]);
@@ -4767,6 +4938,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     const runtimeMutationLease = {
       matches: vi.fn((): boolean => false),
       requiresReview: vi.fn((): boolean => true),
+      allowsEffect: vi.fn((): boolean => true),
       claim: vi.fn((): boolean => {
         throw new Error("a local editor action must not claim a runtime lease");
       }),
@@ -4792,6 +4964,8 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     );
 
     expect(actionResultStatus(committed.body)).toBe("succeeded");
+    expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
+    expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B1\n");
     expect(runtimeMutationLease.matches).toHaveBeenCalledTimes(2);
     expect(runtimeMutationLease.claim).not.toHaveBeenCalled();
     expect(auditRecords().at(-2)).toMatchObject({ targetPath: "src/a.txt" });
@@ -4828,6 +5002,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => true),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn(
           (
             _request: Parameters<NonNullable<UiHandlerDeps["runtimeMutationLease"]>["claim"]>[0],
@@ -4860,6 +5035,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       expect(runtimeMutationLease.complete).toHaveBeenCalledExactlyOnceWith(
         expect.any(Object),
         false,
+        { refused: "EDIT_LEASE_REFUSED" },
       );
       const leaseRequest = runtimeMutationLease.claim.mock.calls[0]?.[0];
       if (leaseRequest === undefined) throw new Error("expected runtime mutation lease request");
@@ -4883,6 +5059,156 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       expect(auditRecords().at(-1)).not.toHaveProperty("targetPathHash");
     },
   );
+
+  it("stops a reviewed patch when the runtime lease expires during commit", async () => {
+    const { action } = arrangeTwoFiles();
+    await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt", "src/b.txt"]);
+    registerTestAuthority(workspaceRoot);
+    const lease = {
+      matches: (): boolean => true,
+      requiresReview: (): boolean => true,
+      claim: vi.fn(() => true),
+      allowsEffect: vi.fn(() => readWorkspaceFile(workspaceRoot, "src/a.txt") === "A0\n"),
+      complete: vi.fn(() => true),
+      reject: vi.fn(() => true),
+      discard: vi.fn(() => true),
+    };
+    const deps = runtimeMutationDeps(lease);
+    expect((await handleEditorAgentActions(context(action), deps)).status).toBe(202);
+    const result = await postActionResult(action, "succeeded", action.sessionId, undefined, deps);
+    expect(actionResultStatus(result.body)).toBe("failed");
+    expect(lease.claim).toHaveBeenCalledOnce();
+    expect(lease.allowsEffect).toHaveReturnedWith(true);
+    expect(lease.allowsEffect).toHaveReturnedWith(false);
+    expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A0\n");
+    expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B0\n");
+  });
+
+  it("settles the reviewed lease successfully and records a locked original without its name", async () => {
+    const { action } = arrangeTwoFiles();
+    await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt", "src/b.txt"]);
+    registerTestAuthority(workspaceRoot);
+    const lease = {
+      matches: (): boolean => true,
+      requiresReview: (): boolean => true,
+      allowsEffect: (): boolean => true,
+      claim: vi.fn(() => true),
+      complete: vi.fn(() => true),
+      reject: vi.fn(() => true),
+      discard: vi.fn(() => true),
+    };
+    const store = createInMemoryUiStore();
+    store.createProject(workspaceRoot, "fixture");
+    const deps = { ...runtimeMutationDeps(lease), store };
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const writer = createContainedNodeWorkspaceWriter(workspaceRoot);
+    _setEditorAgentPatchWriterForTests({
+      ...writer,
+      writeFileUtf8(path, content, receipt): void {
+        if (receipt === undefined || !path.endsWith("b.txt")) {
+          writer.writeFileUtf8(path, content, receipt);
+          return;
+        }
+        writer.writeFileUtf8(path, content, {
+          ...receipt,
+          retain(change): void {
+            receipt.retain({
+              ...change,
+              renameFallback: true,
+              discard(): never {
+                throw new TypeError("PRIVATE_locked");
+              },
+            });
+          },
+        });
+      },
+    });
+    try {
+      expect((await handleEditorAgentActions(context(action), deps)).status).toBe(202);
+      const committed = await postActionResult(
+        action,
+        "succeeded",
+        action.sessionId,
+        undefined,
+        deps,
+      );
+      expect(actionResultStatus(committed.body)).toBe("succeeded");
+      expect(lease.complete).toHaveBeenCalledExactlyOnceWith(expect.any(Object), true);
+      expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
+      expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B1\n");
+      const event = sink.events.find((line) => line.op === "editor.agent.changeset-cleanup");
+      const line = formatActivityLogProofLine(event ?? {});
+      expect(
+        expectActivityLogProof("editor.agent.changeset-cleanup.emitted-line", line),
+      ).toMatchObject({
+        level: "warn",
+        errorKind: "internal",
+        correlationId: "run-2121",
+        pendingCount: 1,
+        recoveredCount: 0,
+        storeFailureCount: 0,
+        renameFallbackCount: 1,
+        causeChain: ["TypeError"],
+      });
+      for (const privateValue of [workspaceRoot, ".keiko-remove.", "b.txt", "PRIVATE_"])
+        expect(line).not.toContain(privateValue);
+    } finally {
+      resetServerLogger();
+      store.close();
+    }
+  });
+
+  it("preserves incomplete rollback on a claimed multi-file edit after review", async () => {
+    const arranged = arrangeTwoFiles();
+    await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt", "src/b.txt"]);
+    registerTestAuthority(workspaceRoot);
+    const writes: string[] = [];
+    _setEditorAgentPatchWriterForTests({
+      writeFileUtf8: (_path, content): void => {
+        writes.push(content);
+        if (content !== "A1\n") throw new Error("private write failure");
+      },
+      remove: vi.fn(),
+      rename: vi.fn(),
+      mkdirp: vi.fn(),
+    });
+    const lease = {
+      matches: (): boolean => true,
+      requiresReview: (): boolean => true,
+      allowsEffect: vi.fn((): boolean => true),
+      claim: vi.fn(() => true),
+      complete: vi.fn(() => true),
+      reject: vi.fn(() => true),
+      discard: vi.fn(() => true),
+    } satisfies NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
+    const diagnostics = { record: vi.fn<ServerDiagnosticSink["record"]>() };
+    const deps = { ...runtimeMutationDeps(lease), diagnostics };
+    const { action } = arranged;
+    expect((await handleEditorAgentActions(context(action), deps)).status).toBe(202);
+    const committed = await postActionResult(
+      action,
+      "succeeded",
+      action.sessionId,
+      undefined,
+      deps,
+    );
+    expect(actionResultStatus(committed.body)).toBe("failed");
+    expect(lease.claim).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual(["A1\n", "B1\n", "A0\n"]);
+    expect(lease.complete).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Object),
+      false,
+      "rollback-incomplete",
+    );
+    expect(JSON.stringify(committed.body)).not.toContain("private write failure");
+    // Why the first file could not be put back is a second fact beside the failed write.
+    expect(diagnostics.record.mock.calls.map(([event]) => event.source)).toEqual([
+      "editor.agent.restoreChangeset",
+      "editor.agent.commitChangeset",
+    ]);
+    expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain("private write failure");
+  });
 
   it("uses a true runtime mutation claim exactly once immediately before atomic apply", async () => {
     const arranged = arrangeTwoFiles();
@@ -4912,6 +5238,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     const runtimeMutationLease = {
       matches: vi.fn((): boolean => true),
       requiresReview: vi.fn((): boolean => true),
+      allowsEffect: vi.fn((): boolean => true),
       claim: vi.fn((): boolean => {
         order.push("claim");
         return true;
@@ -4961,6 +5288,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => true),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn((): boolean => true),
         complete: vi.fn((): boolean => true),
         reject: vi.fn((): boolean => true),
@@ -4974,7 +5302,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
         getBoundWorkspace: (id: string) =>
           id === workspaceId
             ? {
-                instance: { executionLocation: "local", repositoryRoot: activeRoot },
+                instance: { workspaceId, executionLocation: "local", repositoryRoot: activeRoot },
                 binding: { workspaceId, activeRoot },
               }
             : undefined,
@@ -4989,7 +5317,15 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
         ),
         workspaceLifecycle,
         codingRuntimeSnapshotStore: {
-          get: (runId: string) => (runId === "run-2121" ? { workspaceId } : undefined),
+          get: (runId: string) =>
+            runId === "run-2121"
+              ? {
+                  runId,
+                  workspaceId,
+                  bindingDigest: sha256(workspaceId),
+                  workspaceDigest: sha256(workspaceRoot),
+                }
+              : undefined,
         } as unknown as NonNullable<UiHandlerDeps["codingRuntimeSnapshotStore"]>,
       };
 
@@ -5036,6 +5372,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => true),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn((): boolean => true),
         complete: vi.fn((): boolean => true),
         reject: vi.fn((): boolean => true),
@@ -5107,6 +5444,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => true),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn((): boolean => true),
         complete: vi.fn((): boolean => true),
         reject: vi.fn((): boolean => true),
@@ -5129,6 +5467,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       expect(runtimeMutationLease.complete).toHaveBeenCalledExactlyOnceWith(
         expect.any(Object),
         false,
+        { refused: "EDIT_WORKSPACE_UNAVAILABLE" },
       );
       expect(Object.values(writer).every((effect) => effect.mock.calls.length === 0)).toBe(true);
       expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A0\n");

@@ -9,8 +9,14 @@
 // gate green (ADR-0002).
 
 import { privateKeyRegions } from "./redaction-private-key.js";
+import { redactPackageLogins } from "./redaction-package-credentials.js";
 import { maskNonCanonicalGitPathRecords } from "./redaction-diff.js";
 import type { AuditRedactionConfig } from "@oscharko-dev/keiko-contracts";
+import { FIXED_WIRE_VALUES } from "./fixed-wire-values.generated.js";
+import {
+  containsIssuerToken,
+  replaceIssuerTokens,
+} from "@oscharko-dev/keiko-contracts/runtime/issuer-token-shapes";
 import {
   createStreamingRedactor as createBlockRedactor,
   type StreamingRedactor,
@@ -24,7 +30,7 @@ import {
 } from "./redaction-code.js";
 
 import { REDACTION_PLACEHOLDER as REDACTED } from "./redaction-source-map.js";
-export const CODE_REDACTION_REVISION = 8;
+export const CODE_REDACTION_REVISION = 9;
 /** The exact text `redact` substitutes for a secret. Exported so a consumer that must recognise a
  * scrubbed value in otherwise structured output (a host path in a test runner's stack frame,
  * #3390) matches this one constant instead of restating it. */
@@ -192,6 +198,7 @@ const CREDENTIAL_CONTEXT_SOURCES: readonly string[] = Object.freeze([
 const UNANCHORED_ISSUER_TOKEN_PATTERNS: readonly RegExp[] = Object.freeze([
   /AKIA[0-9A-Z]{12,}/,
   /gh[pousr]_[A-Za-z0-9]{20,}/,
+  // Wider than the shared shape: refusing a name in a commit text costs a rewording, not content.
   /github_pat_\w{20,}/,
   /xox[baprs]-[A-Za-z0-9-]{10,}/,
 ]);
@@ -224,7 +231,9 @@ const CREDENTIAL_SHAPE_PATTERNS: readonly RegExp[] = Object.freeze([
  * structured payloads that may not carry headers at all keep their stricter substring guard.
  */
 export function containsCredentialShape(value: string): boolean {
-  return CREDENTIAL_SHAPE_PATTERNS.some((pattern) => pattern.test(value));
+  return (
+    containsIssuerToken(value) || CREDENTIAL_SHAPE_PATTERNS.some((pattern) => pattern.test(value))
+  );
 }
 
 export function isCredentialKeyName(value: string): boolean {
@@ -470,7 +479,10 @@ function redactUrlCredentials(input: string): string {
 }
 
 function redactIssuerTokens(input: string): string {
-  let output = input.replace(API_KEY_PATTERN, REDACTED);
+  let output = replaceIssuerTokens(
+    redactPackageLogins(input).replace(API_KEY_PATTERN, REDACTED),
+    REDACTED,
+  );
   for (const pattern of BUILTIN_PATTERNS) output = output.replace(pattern, REDACTED);
   return output;
 }
@@ -518,7 +530,8 @@ function redactAuthorizationValues(input: string): string {
 /**
  * The credential floor of authorized content (#4098, `KEIKO_CONTENT_REDACTION=off`): configured
  * secret literals, private key blocks, URL credentials, credential-shaped authorization values and
- * issuer-format tokens (`sk-`, `ghp_`, `AKIA`, Slack, Google, Stripe) and JWT-shaped bearer
+ * issuer-format tokens (`sk-`, `ghp_`, `AKIA`, Slack, Google, Stripe and the shared list in
+ * `issuer-token-shapes.ts`) and JWT-shaped bearer
  * tokens (three base64url segments, header and payload starting `eyJ`). It never masks personal
  * data, account numbers, configuration values or code, and it is not a diagnostic redactor:
  * logs, evidence and support artifacts keep `redact()`.
@@ -637,15 +650,32 @@ export function createAuditRedactor(
 // text is a no-op), so it is safe to apply at build time AND again as defense in depth at persist
 // time. This is what makes the audit builder truly redacted-by-construction even for embedded
 // summaries that the audit redactor would otherwise miss.
+export interface DeepRedactOptions {
+  /**
+   * For objects Keiko builds and then checks or stores: a mode, state, kind or name of Keiko's own
+   * stays as it is, so a configured key such as "local" cannot turn "local-only" into a value the
+   * reader refuses. Off by default: foreign data (tool results, connector data) has no fixed values.
+   */
+  readonly keepFixedValues?: boolean | undefined;
+}
+
+/** The configured secrets that are not themselves one of Keiko's fixed words. */
+export function distinctiveSecrets(secrets: readonly string[]): readonly string[] {
+  return secrets.filter((secret) => !FIXED_WIRE_VALUES.has(secret));
+}
+
 export function deepRedactStrings(
   value: unknown,
   redactString: (input: string) => string,
+  options: DeepRedactOptions = {},
 ): unknown {
   if (typeof value === "string") {
-    return redactString(value);
+    return options.keepFixedValues === true && FIXED_WIRE_VALUES.has(value)
+      ? value
+      : redactString(value);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => deepRedactStrings(item, redactString));
+    return value.map((item) => deepRedactStrings(item, redactString, options));
   }
   if (typeof value === "object" && value !== null) {
     // KEIKO-0188: use a null-prototype object so a `__proto__` key surviving from a JSON.parse
@@ -656,7 +686,7 @@ export function deepRedactStrings(
     // a prototype the attacker chose.
     const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const [key, child] of Object.entries(value)) {
-      out[key] = deepRedactStrings(child, redactString);
+      out[key] = deepRedactStrings(child, redactString, options);
     }
     return out;
   }

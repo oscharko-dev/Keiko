@@ -52,6 +52,8 @@ export interface BoundMavenRepository {
   readonly id: string;
   /** The normalised upstream URL, which names the settings elements this binding rewrites. */
   readonly url: string;
+  /** Mirrors only: the `mirrorOf` pattern, as written. */
+  readonly mirrorOf?: string;
   readonly relayId: string;
   readonly capability: string;
 }
@@ -114,6 +116,7 @@ function bindOne(
     ecosystem: repository.ecosystem,
     upstreamBaseUrl: repository.url,
     ...(repository.credential === undefined ? {} : { credential: repository.credential }),
+    ...(repository.unusable === undefined ? {} : { unusableCredential: repository.unusable }),
     secrets: [],
     ownOrigin: input.origin,
     ...(signal === undefined ? {} : { signal }),
@@ -161,11 +164,23 @@ function bindMaven(
       continue;
     }
     if (bound.some((entry) => entry.id === id)) continue;
-    const binding = bindOne(input, sources, repository);
-    if (binding === undefined) refusals.push("bind-refused");
-    else bound.push({ id, url: repository.url, ...binding });
+    const entry = boundMaven(input, sources, repository, id);
+    if (entry === undefined) refusals.push("bind-refused");
+    else bound.push(entry);
   }
   return bound;
+}
+
+function boundMaven(
+  input: NativeRepositoryRelayInput,
+  sources: RepositoryRelaySources,
+  repository: ResolvedRepository,
+  id: string,
+): BoundMavenRepository | undefined {
+  const binding = bindOne(input, sources, repository);
+  if (binding === undefined) return undefined;
+  const mirrorOf = repository.mirrorOf === undefined ? {} : { mirrorOf: repository.mirrorOf };
+  return { id, url: repository.url, ...mirrorOf, ...binding };
 }
 
 function npmKey(repository: ResolvedRepository): string {

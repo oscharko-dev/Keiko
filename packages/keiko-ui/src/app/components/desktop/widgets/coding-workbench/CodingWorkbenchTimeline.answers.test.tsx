@@ -23,6 +23,7 @@ import { useCodingWorkbenchModelTexts } from "@/lib/useCodingWorkbenchAnswers";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
 import { Timeline } from "./CodingWorkbenchTimeline";
+import { TranscriptSearch } from "./CodingWorkbenchTranscriptFind";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 vi.mock("@/lib/coding-app-session-channel-api", async (importOriginal) => {
@@ -136,14 +137,19 @@ function answerText(container: HTMLElement): string {
 }
 
 function copyButton(): HTMLElement {
-  return screen.getByRole("button", { name: "Copy answer as Markdown" });
+  return screen.getByRole("button", { name: "Copy answer" });
+}
+
+function foldedAnswerControl(): Promise<HTMLElement> {
+  return screen.findByRole("button", { name: /^Show all \(\d+ lines\)$/u });
 }
 
 // The copy's own status region, beside its button: the timeline has other status regions.
 function copyStatus(): HTMLElement {
-  const status = document.querySelector<HTMLElement>(".chat-msg-copy-wrap output");
-  if (status === null) throw new TypeError("expected the copy status region");
-  return status;
+  const status = document.querySelector<HTMLElement>('[data-copy="answer"]')?.parentElement;
+  const output = status?.querySelector<HTMLElement>("output") ?? null;
+  if (output === null) throw new TypeError("expected the copy status region");
+  return output;
 }
 
 let reports: { message: string; meta: ClientDiagnosticMeta | undefined }[] = [];
@@ -176,7 +182,9 @@ describe("CodingWorkbenchTimeline complete answers", () => {
   it("shows a 100+ KiB answer live, whole, unmarked, read page by page from where it ends", async () => {
     expect(LONG_ANSWER.length).toBeGreaterThan(100 * 1024);
     servePages(LONG_ANSWER);
-    const { container } = render(<LiveTimeline feed={feedOf(namedMessage(LONG_ANSWER, 16_000))} />);
+    const { container } = render(
+      <LiveTimeline feed={feedOf(namedMessage(LONG_ANSWER, 16_000))} generating />,
+    );
 
     await waitFor(() => {
       expect(answerText(container)).toContain("final-line-of-the-answer");
@@ -197,9 +205,21 @@ describe("CodingWorkbenchTimeline complete answers", () => {
     const answer = LONG_ANSWER.slice(0, 2_000).concat("\nfinal-line-of-the-answer");
     servePages(answer);
     const { container } = render(<LiveTimeline feed={feedOf(namedMessage(answer, 600))} />);
+    const expand = await foldedAnswerControl();
+    expect(expand).toHaveAttribute("aria-expanded", "false");
+    expect(answerText(container)).not.toContain("final-line-of-the-answer");
+    fireEvent.click(await screen.findByRole("button", { name: "Copy answer" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(answer);
+    });
+    fireEvent.click(expand);
     await waitFor(() => {
       expect(answerText(container)).toContain("final-line-of-the-answer");
     });
+    expect(screen.getByRole("button", { name: "Show fewer lines" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     expect(pageRequest).toHaveBeenCalled();
     expect(await axe(container)).toHaveNoViolations();
   });
@@ -211,21 +231,23 @@ describe("CodingWorkbenchTimeline complete answers", () => {
     expect(answerText(container)).toContain("Finding: the parser keeps every line.");
     expect(screen.getByText("Loading the rest…")).toBeInTheDocument();
     expect(container.querySelector(`.${styles.truncationMark}`)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Copy answer as Markdown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
   });
 
   it("reads on from where the held text ends while a streaming answer grows", async () => {
-    const first = LONG_ANSWER.slice(0, 40_000);
+    const prefix = LONG_ANSWER.slice(0, 40_000);
+    const first = `${prefix}\n\nfirst-stream-boundary\n\n`;
     servePages(first);
     const { container, rerender } = render(
-      <LiveTimeline feed={feedOf(namedMessage(first, 16_000))} />,
+      <LiveTimeline feed={feedOf(namedMessage(first, 16_000))} generating />,
     );
     await waitFor(() => {
-      expect(answerText(container)).toContain(first.slice(-20).trim());
+      expect(answerText(container)).toContain("first-stream-boundary");
     });
 
-    servePages(LONG_ANSWER);
-    rerender(<LiveTimeline feed={feedOf(namedMessage(LONG_ANSWER, 16_000))} />);
+    const complete = first + LONG_ANSWER.slice(prefix.length);
+    servePages(complete);
+    rerender(<LiveTimeline feed={feedOf(namedMessage(complete, 16_000))} generating />);
     await waitFor(() => {
       expect(answerText(container)).toContain("final-line-of-the-answer");
     });
@@ -242,7 +264,7 @@ describe("CodingWorkbenchTimeline complete answers", () => {
     });
     expect(answerText(container)).toContain("Finding:");
     // A prefix is never copied as if it were the model's whole answer.
-    expect(screen.queryByRole("button", { name: "Copy answer as Markdown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
     const report = reports.find(({ message }) => message.includes("rest of a long model text"));
     expect(report?.meta?.errorKind).toBe("unavailable");
     expect(JSON.stringify(report)).not.toContain("parser keeps");
@@ -254,11 +276,12 @@ describe("CodingWorkbenchTimeline complete answers", () => {
     servePages(kept, true);
     const { container } = render(<LiveTimeline feed={feedOf(namedMessage(kept, 16_000, true))} />);
 
+    fireEvent.click(await foldedAnswerControl());
     await waitFor(() => {
       expect(answerText(container)).toContain("kept-end");
     });
     expect(container.querySelectorAll(`.${styles.truncationMark}`)).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Copy answer as Markdown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
   });
 });
 
@@ -269,11 +292,12 @@ describe("CodingWorkbenchTimeline answer reading edge cases", () => {
     // The feed still names the answer as whole; only its pages already know the cut.
     const { container } = render(<LiveTimeline feed={feedOf(namedMessage(kept, 16_000))} />);
 
+    fireEvent.click(await foldedAnswerControl());
     await waitFor(() => {
       expect(answerText(container)).toContain("kept-end");
     });
     expect(container.querySelectorAll(`.${styles.truncationMark}`)).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Copy answer as Markdown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
   });
 
   it("marks a reasoning the memory bound cut to nothing without reading a page", () => {
@@ -346,10 +370,13 @@ describe("CodingWorkbenchTimeline answer copy", () => {
 
     fireEvent.click(copyButton());
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Copied" })).toHaveAttribute("data-copied", "true");
+      expect(screen.getByRole("button", { name: "Copied" })).toHaveAttribute(
+        "data-state",
+        "copied",
+      );
     });
     expect(writeText).toHaveBeenCalledWith(MARKDOWN);
-    expect(copyStatus()).toHaveTextContent("Answer copied as Markdown");
+    expect(copyStatus()).toHaveTextContent("Copied");
     const report = reports.find(({ message }) => message.includes("answer copied"));
     expect(report?.meta?.answerCopy).toEqual({
       outcome: "copied",
@@ -365,7 +392,7 @@ describe("CodingWorkbenchTimeline answer copy", () => {
     servePages(LONG_ANSWER);
     render(<LiveTimeline feed={feedOf(namedMessage(LONG_ANSWER, 16_000))} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Copy answer as Markdown" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy answer" }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledTimes(1);
     });
@@ -380,9 +407,9 @@ describe("CodingWorkbenchTimeline answer copy", () => {
       render(<LiveTimeline feed={feedWithAnswer(MARKDOWN)} />);
       fireEvent.click(copyButton());
       await waitFor(() => {
-        expect(copyStatus()).toHaveTextContent("Clipboard access failed.");
+        expect(copyStatus()).toHaveTextContent("Not copied. Select the text and copy it.");
       });
-      expect(copyButton()).toHaveAttribute("data-failed", "true");
+      expect(copyButton()).toHaveAttribute("data-state", "failed");
       const report = reports.find(({ message }) => message.includes("answer copy failed"));
       expect(report?.meta?.answerCopy?.outcome).toBe("failed");
       expect(report?.meta?.errorKind).toBe("unavailable");
@@ -393,10 +420,10 @@ describe("CodingWorkbenchTimeline answer copy", () => {
 
   it("offers no copy while the answer still streams, and one per finished answer", () => {
     const { rerender } = render(<LiveTimeline feed={feedWithAnswer(MARKDOWN)} generating />);
-    expect(screen.queryByRole("button", { name: "Copy answer as Markdown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
 
     rerender(<LiveTimeline feed={feedWithAnswer(MARKDOWN)} />);
-    expect(screen.getAllByRole("button", { name: "Copy answer as Markdown" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Copy answer" })).toHaveLength(1);
   });
 
   it("names the copy in German", async () => {
@@ -408,13 +435,74 @@ describe("CodingWorkbenchTimeline answer copy", () => {
       </I18nProvider>,
     );
 
-    const button = screen.getByRole("button", { name: "Antwort als Markdown kopieren" });
+    const button = screen.getByRole("button", { name: "Antwort kopieren" });
     await act(async () => {
       fireEvent.click(button);
       await Promise.resolve();
     });
     await waitFor(() => {
-      expect(copyStatus()).toHaveTextContent("Antwort als Markdown kopiert");
+      expect(copyStatus()).toHaveTextContent("Kopiert");
     });
+  });
+});
+
+// Review of #4923: an opened answer folded again once its row had left the page and come back, and a
+// search listed a folded answer without showing the line it had found.
+describe("a long answer the reader opens or searches", () => {
+  const LINES = [...Array.from({ length: 60 }, (_, index) => `line ${String(index)}`), "needle"];
+  const message: CodingSafeActivityMessage = {
+    messageId: MESSAGE_ID,
+    role: "assistant",
+    occurredAt: AT,
+    segments: [{ kind: "text", text: LINES.join("\n\n"), truncated: false }],
+    truncated: false,
+  };
+  const searched = (search: string, shown = message): ReactNode => (
+    <TranscriptSearch search={search}>
+      <LiveTimeline feed={feedOf(shown)} />
+    </TranscriptSearch>
+  );
+
+  it("stays open after its row was away", async () => {
+    const view = render(searched(""));
+    fireEvent.click(await foldedAnswerControl());
+    expect(answerText(view.container)).toContain("needle");
+
+    view.rerender(searched("no such text"));
+    await waitFor(() => expect(answerText(view.container)).toBe(""));
+    view.rerender(searched(""));
+    await waitFor(() => expect(answerText(view.container)).toContain("needle"));
+    expect(screen.getByRole("button", { name: "Show fewer lines" })).toBeVisible();
+  });
+
+  it("shows the whole answer while a search lists it, and folds it again afterwards", async () => {
+    const view = render(searched(""));
+    await foldedAnswerControl();
+    expect(answerText(view.container)).not.toContain("needle");
+
+    view.rerender(searched("NEEDLE"));
+    await waitFor(() => expect(answerText(view.container)).toContain("needle"));
+    expect(screen.queryByRole("button", { name: /lines/u })).toBeNull();
+
+    view.rerender(searched(""));
+    await foldedAnswerControl();
+    expect(answerText(view.container)).not.toContain("needle");
+  });
+
+  it("opens Keiko's own note while a search lists it", async () => {
+    const note: CodingSafeActivityMessage = {
+      ...message,
+      role: "user",
+      origin: "keiko",
+      segments: [{ kind: "text", text: "Rerun the failed check.", truncated: false }],
+    };
+    const view = render(searched("", note));
+    const details = (): Element | null =>
+      view.container.querySelector('[data-message-origin="keiko"] details');
+    expect(details()).not.toHaveAttribute("open");
+    view.rerender(searched("failed check", note));
+    await waitFor(() => expect(details()).toHaveAttribute("open"));
+    view.rerender(searched("", note));
+    await waitFor(() => expect(details()).not.toHaveAttribute("open"));
   });
 });

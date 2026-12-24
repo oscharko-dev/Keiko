@@ -219,6 +219,15 @@ describe("runVerifyCli", () => {
     expect(parsed.results[0]).toMatchObject({ kind: "build", status: "skipped" });
   });
 
+  it("never prints passed when one of the planned steps did not run", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const code = await runVerifyCli(["--dir", dir, "--only", "test,build"], c.io);
+    expect(code).toBe(0);
+    expect(c.out()).toContain("not fully checked");
+    expect(c.out()).not.toMatch(/Verification: passed/u);
+  });
+
   it("returns 2 on an invalid --only kind (usage error)", async () => {
     writePackage({ test: 'node -e "process.exit(0)"' });
     const c = makeIo();

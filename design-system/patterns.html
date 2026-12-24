@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <style>
       .canvas-demo {
         position: relative;
@@ -293,6 +294,8 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
+    <script src="marks.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -435,12 +438,7 @@
                 border-bottom: 1px solid var(--line-soft);
               "
             >
-              <span
-                class="ico"
-                data-licon="terminal"
-                data-size="17"
-                style="color: var(--fg-dim)"
-              ></span
+              <span data-mark="chat" data-size="17"></span
               ><span style="font-size: 13px; font-weight: 650">Chat</span>
             </div>
             <div style="padding: 14px; display: flex; flex-direction: column; gap: 11px">
@@ -562,7 +560,7 @@
             provider, credentials or chat model) is the step <em>Set up a model</em>. Configured
             models that nobody activated yet, and the capability reasons that only mean something
             after a check (no tool calling, not coding-capable, tool calling unverified, not ready),
-            are the step <em>Activate a model</em> while no model is activated and one waits for its
+            are the step <em>Activate a model</em> while no model was checked and one waits for its
             check. A Workbench without a repository adds <em>Choose a repository</em>, which opens
             the window's own picker. The <a href="messages.html#mapping">shared mapping</a> treats
             an inactive runtime or a model that needs a larger context as setup. A policy denial is
@@ -571,12 +569,13 @@
             checking.
           </p>
           <p>
-            The title and sentence are a polite status (<span class="cls">role="status"</span>),
-            never an alert; the actions sit beside it and are reached by keyboard. While a model
-            step is open, the Workbench status line says no "unavailable" (the readiness details
-            keep every technical fact), the model chip reads <em>Choose a model</em> or
-            <em>Activate a model</em>, and a model nobody activated keeps its in-place
-            <em>Activate</em> button as the hint's action.
+            The title and sentence are announced politely through the shell's always-mounted live
+            region (<span class="cls">AnnouncerContext</span>), never as an alert; the hint itself
+            is no live region, because one that mounts with its text may stay silent. The actions
+            sit beside it and are reached by keyboard. While a model step is open, the Workbench
+            status line says no "unavailable" (the readiness details keep every technical fact), the
+            model chip reads <em>Choose a model</em> or <em>Activate a model</em>, and a model
+            nobody activated keeps its in-place <em>Activate</em> button as the hint's action.
           </p>
         </div>
         <div class="card" style="padding: 24px; display: grid; gap: 16px">
@@ -604,8 +603,8 @@
                 border-radius: 999px;
                 color: var(--accent-text);
               "
-              >&#x2B21;</span
-            >
+              ><span class="ico" data-licon="model" data-size="16"></span
+            ></span>
             <div>
               <p style="margin: 0; color: var(--fg); font-weight: 600">
                 Activate a model to get started
@@ -685,6 +684,13 @@
             from the keyboard.
           </p>
           <p>
+            A short text, a list of keys or a question opens in the <b>compact</b> viewer (<span
+              class="cls"
+              >compact</span
+            >): the same window, at most 640 px wide and only as tall as what it says. A reading
+            window that holds one sentence looks broken.
+          </p>
+          <p>
             A multi-file diff has a file list beside the changes. When the reading area narrows,
             including at higher zoom, a labelled file selector and Go to file button sit above the
             changes. Both jump to the file and move focus to its section. A checkmark identifies the
@@ -706,7 +712,7 @@
             <div class="vw-backdrop">
               <div class="vw-win">
                 <div class="vw-head">
-                  <span class="ico" data-licon="code" data-size="16"></span>
+                  <span data-file="guide.ts" data-size="16"></span>
                   <div class="vw-title"><b>guide.ts</b><span>docs · 412 B</span></div>
                   <span class="vw-act"
                     ><span class="ico" data-licon="copy" data-size="14"></span
@@ -741,8 +747,21 @@
             <tr>
               <td>Window</td>
               <td>
-                Centred, up to 1180 × 920 px, never larger than the viewport less its margin. The
-                backdrop dims the workspace. The window never scrolls; its content does.
+                It floats: the dimmed workspace is visible on all four sides. One item gets up to
+                1180 × 920 px, an item with a list beside it up to 1360 × 920 px. The window never
+                scrolls; its content does.
+              </td>
+            </tr>
+            <tr>
+              <td>Space around it</td>
+              <td>
+                At least 32 px on every side (<span class="cls">--space-9</span>), at least 48 px
+                from 1600 px of width (<span class="cls">--space-10</span>), and 8 px (<span
+                  class="cls"
+                  >--space-4</span
+                >) only below 640 px of width or 480 px of height. The shared modal shell sets it
+                once, so it holds for every large dialog: the viewer, the skill library, first
+                setup, a repository, a pod.
               </td>
             </tr>
             <tr>
@@ -774,6 +793,7 @@
               <td>Dismissal</td>
               <td>
                 Close button, <span class="cls">Esc</span> and a click on the backdrop all close it.
+                Words a person typed and did not send are kept and stand there again on reopening.
                 Focus returns to the original control. If a Files refresh removes it, focus returns
                 to the current file row or the Files tree. If the root changes, focus returns to the
                 Files tree. Focus already moved to another control stays there.

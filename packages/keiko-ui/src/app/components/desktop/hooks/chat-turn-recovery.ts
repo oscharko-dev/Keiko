@@ -6,7 +6,7 @@ import { correlationIdOf } from "@/lib/client-error-summary";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { bffRequestErrorKind } from "@/lib/http";
 import type { Chat, ChatMessage } from "@/lib/types";
-import { restoredTurnSnapshot } from "./useRestoredToolTurn";
+import { restoredTurnSnapshot } from "./restored-turn-observation";
 
 /**
  * Optional enrichment for Stop, failed sends and large histories. The session reads and

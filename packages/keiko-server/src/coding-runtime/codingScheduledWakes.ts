@@ -79,7 +79,7 @@ export interface ScheduledWakeHost {
   readonly blocked: () => ScheduledWakeBlock | undefined;
   /** Whether the task is this operator's, with a verified workspace and a run to continue. */
   readonly taskAdmitted: (taskId: string) => boolean;
-  /** A prior run waiting for acknowledgement blocks a wake even in another Workbench. */
+  /** After an interrupted run a wake waits for the person's next message, in every Workbench. */
   readonly recoveryPending?: (taskId: string) => boolean;
   /** Whether the task is this operator's (any workspace). */
   readonly taskOwned: (taskId: string) => boolean;

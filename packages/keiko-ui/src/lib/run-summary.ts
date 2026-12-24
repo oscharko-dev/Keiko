@@ -221,7 +221,6 @@ export function formatRunSummary(
 // from a full RunReport, so the manifest-fallback path uses a static per-kind default instead.
 function formatManifestCompletedText(kind: ReturnType<typeof classifyKind>): string {
   if (kind === "bug") return formatBugCompleted();
-  if (kind === "verify") return "Verification passed.";
   if (kind === "explain") return "Plan generated.";
   if (kind === "unit-tests") return "Generated tests.";
   return "Completed.";

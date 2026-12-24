@@ -35,12 +35,17 @@ import { useSettingsTranslate as useTranslate, type SettingsMessageKey } from ".
 interface RoleSettingsReader {
   readonly settings: GatewayRetrievalSettings | null;
   readonly failed: boolean;
+  /** A repeated load is under way; the earlier failure stays until it is answered. */
+  readonly checking: boolean;
+  readonly retry: () => void;
   readonly publish: (settings: GatewayRetrievalSettings) => void;
 }
 
 export function useRoleSettings(generation: number): RoleSettingsReader {
   const [settings, setSettings] = useState<GatewayRetrievalSettings | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [checking, setChecking] = useState(false);
   useEffect(() => {
     const request = new AbortController();
     void getGatewayRetrievalSettings(request.signal).then(
@@ -48,16 +53,26 @@ export function useRoleSettings(generation: number): RoleSettingsReader {
         if (request.signal.aborted) return;
         setSettings(value);
         setFailed(false);
+        setChecking(false);
       },
       () => {
-        if (!request.signal.aborted) setFailed(true);
+        if (request.signal.aborted) return;
+        // The selection of an earlier configuration must not stand as the current one.
+        setSettings(null);
+        setFailed(true);
+        setChecking(false);
       },
     );
     return (): void => request.abort();
-  }, [generation]);
+  }, [generation, attempt]);
   return {
     settings,
     failed,
+    checking,
+    retry(): void {
+      setChecking(true);
+      setAttempt((count) => count + 1);
+    },
     publish(value): void {
       setSettings(value);
       resetModelRequestCache();

@@ -231,6 +231,7 @@ import {
   GITHUB_ISSUE_BINDING_ID_MAX_CHARS,
   isBoundedText,
   isRecordValue,
+  serverApiError,
 } from "./api-shared-primitives";
 import { withWorkbenchSlot } from "./workbench-slot";
 import { secureRandomId } from "./secure-random";
@@ -399,7 +400,7 @@ export async function bffFailure(res: Response, method = "GET", path?: string): 
   } catch {
     // parse failure — keep generic message, never log body
   }
-  const error = new ApiError(code, message, res.status);
+  const error = serverApiError(code, message, res.status);
   if (keptClone !== undefined) error.keptClone = keptClone;
   const correlationId = res.headers.get(CORRELATION_HEADER) ?? envelopeCorrelationId;
   if (correlationId !== undefined) error.correlationId = correlationId;
@@ -432,7 +433,7 @@ async function fetchBinary(path: string, init?: RequestInit): Promise<Uint8Array
     } catch {
       // parse failure — keep generic message, never log body
     }
-    throw new ApiError(code, message, res.status);
+    throw serverApiError(code, message, res.status);
   }
 
   return new Uint8Array(await res.arrayBuffer());
@@ -538,6 +539,11 @@ export async function startUpdateSession(input: UpdateSessionClaimRequest): Prom
 
 export async function cancelUpdateSession(): Promise<UpdateSession> {
   return fetchJson("/api/update/session", { method: "DELETE", cache: "no-store" });
+}
+
+/** Restarts Keiko itself; the prepared version is switched in during that restart. */
+export async function restartForUpdate(): Promise<UpdateSession> {
+  return fetchJson("/api/update/session/restart", { method: "POST", cache: "no-store" });
 }
 
 export async function verifyUpdateRestart(
@@ -1459,17 +1465,22 @@ export async function deleteChat(
   );
 }
 
-/** `limit` reads only the newest messages; without it the server's default page is read. */
+/**
+ * `limit` reads only the newest messages; without it the server's default page is read. `before`
+ * reads the page that ends just before that message.
+ */
 export async function fetchChatMessages(
   chatId: string,
   projectPath: string,
   signal?: AbortSignal,
   limit?: number,
+  before?: string,
 ): Promise<MessagesResponse> {
   const params = new URLSearchParams();
   params.set("chatId", chatId);
   params.set("projectPath", projectPath);
   if (limit !== undefined) params.set("limit", String(limit));
+  if (before !== undefined) params.set("before", before);
   return fetchJson(
     `/api/chats/messages?${params.toString()}`,
     signal === undefined ? undefined : { signal },
@@ -2066,6 +2077,7 @@ export async function fetchGitStructuredDiff(
     readonly scope: GitEditorDiffScope;
   },
   signal?: AbortSignal,
+  correlationId?: string,
 ): Promise<GitEditorDiffResponse> {
   const params = new URLSearchParams();
   params.set("root", input.root);
@@ -2073,7 +2085,12 @@ export async function fetchGitStructuredDiff(
   if (input.path !== undefined) params.set("path", input.path);
   const path = `/api/git/diff/structured?${params.toString()}`;
   const [value, contracts] = await Promise.all([
-    fetchJson<unknown>(path, signal === undefined ? undefined : { signal }),
+    fetchJson<unknown>(
+      path,
+      signal === undefined ? undefined : { signal },
+      undefined,
+      correlationId,
+    ),
     import("@oscharko-dev/keiko-contracts/git-editor"),
   ]);
   const result = contracts.parseGitEditorDiffResponse(value);
@@ -2151,13 +2168,16 @@ export async function fetchGitSummary(
   return api.fetchGitSummary(fetchJson, root, options);
 }
 
-export async function fetchGitHistory(input: {
-  readonly root: string;
-  readonly limit?: number;
-  readonly skip?: number;
-}): Promise<GitHistoryResponse> {
-  const api = await loadGitWorkbenchApi("git-history");
-  return api.fetchGitHistory(fetchJson, input);
+export async function fetchGitHistory(
+  input: {
+    readonly root: string;
+    readonly limit?: number;
+    readonly skip?: number;
+  },
+  options?: Pick<GitReadRequestOptions, "correlationId">,
+): Promise<GitHistoryResponse> {
+  const api = await loadGitWorkbenchApi("git-history", options?.correlationId);
+  return api.fetchGitHistory(fetchJson, input, options);
 }
 
 export async function fetchGitRemotes(

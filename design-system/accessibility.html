@@ -75,9 +75,9 @@
         font: 600 10.5px var(--font-mono);
         padding: 2px 8px;
         border-radius: 999px;
-        color: var(--accent-text);
-        border: 1px solid var(--accent-line);
-        background: var(--accent-dim);
+        color: var(--feedback-success);
+        border: 1px solid color-mix(in oklch, var(--feedback-success) 40%, transparent);
+        background: color-mix(in oklch, var(--feedback-success) 12%, transparent);
       }
       @media (max-width: 40rem) {
         .main .contrast-card {
@@ -91,7 +91,7 @@
         }
       }
       .pass.aaa {
-        color: var(--accent-text);
+        color: var(--feedback-success);
       }
       .tgt {
         display: grid;

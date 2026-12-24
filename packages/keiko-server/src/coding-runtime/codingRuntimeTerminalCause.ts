@@ -65,8 +65,8 @@ export interface CodingRuntimeTerminalFailure {
 }
 
 // The gateway reports `stream-incomplete` for an attempt that timed out, a connection that was
-// refused or dropped, and a stream that broke before the answer completed: the provider could not
-// be reached or stopped answering. It reports no other failure that way: a configuration or egress
+// refused or dropped, and a stream that broke before the answer completed or carried a damaged data
+// line: the provider could not be reached or gave no complete answer. It reports no other failure that way: a configuration or egress
 // refusal, an unknown model or a refused credential is `provider-failed` on every path.
 //
 // A ProviderError 5xx, 408 or 429, a RateLimitError and a CircuitOpenError are `provider-failed`
