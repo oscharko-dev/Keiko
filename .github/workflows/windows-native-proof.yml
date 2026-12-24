@@ -2,6 +2,9 @@ name: Windows native tool profile proof
 
 # The qualification suite of the real OpenCode runtime, on Windows x64 as a standard user.
 on:
+  push:
+    branches:
+      - claude/project-thread-1en94t
   workflow_dispatch: {}
 
 permissions: {}
