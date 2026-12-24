@@ -32,6 +32,7 @@ import {
 import { buildKnowledgePodSummary } from "./knowledge-pods.js";
 import { capsuleCanAnswer } from "./capsule-answerability.js";
 import { getCapsule, updateCapsuleEmbeddingModelIdentity } from "./capsule-lifecycle.js";
+import type { KnowledgeLogEvent } from "./knowledge-log.js";
 import { listCapsuleSources } from "./source-lifecycle.js";
 import { createDefaultParserRegistry } from "./parsers/index.js";
 import { runLocalKnowledgeRetrieval } from "./retrieval/_support.js";
@@ -893,6 +894,9 @@ describe("applyConnectorSyncRun — Jira incremental carry-forward (#2243)", () 
     expect(getCapsule(store, CAPSULE_ID)?.embeddingModelIdentity.embeddingSpaceFingerprint).toBe(
       "space-later",
     );
+    expect(
+      lines.filter((line) => line.op === "embedding.preflight.identity-settled"),
+    ).toMatchObject([{ correlationId: "run-removal" }]);
   });
 
   it("persists the approved JQL and advances the provider watermark only on applied runs", async () => {
