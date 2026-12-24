@@ -571,6 +571,7 @@ describe("UpdateSessionManager", () => {
         KEIKO_UI_PORT: "1990",
         KEIKO_UI_HOST: "127.0.0.1",
         KEIKO_STATE_DIR: "/tmp/keiko update state",
+        KEIKO_UI_LAUNCH_ID: "launch-1",
       },
       detector: () => supportedMode("npm"),
       beforeExecute: () => Promise.race([]),

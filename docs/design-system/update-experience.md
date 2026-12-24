@@ -66,7 +66,14 @@ Supported state variants:
 - Preparing/running progress.
 - Expected relaunch outage and bounded reconnect, retaining the last server-projected progress.
 - Recovery required, with a specific manual or remediation action rather than inferred success.
-- Restart required.
+- npm installation, target not read yet: opening the window reads what the new version changes, once,
+  as a calm progress state; a refusal names its reason and the manual way.
+- Restart required. The panel says what a restart ends and what stays before it offers `Restart
+Keiko`; the command for a terminal stays available beside it.
+- Restarting, then either "Keiko has restarted" for the window that stays behind, or, after one minute
+  with the old version still answering or three minutes without an answer, the command for a terminal.
+  While another Keiko of the same installation runs, the window says so instead, because only the
+  person can stop it; `keiko start` in a terminal also names its port.
 - Remediation pending/completed/deferred.
 - Failed, cancelled, and succeeded session outcomes.
 

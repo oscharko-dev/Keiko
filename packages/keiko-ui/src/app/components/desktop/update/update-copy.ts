@@ -13,22 +13,28 @@ import type {
 
 export type UpdateTone = "neutral" | "info" | "success" | "warning" | "danger";
 
+/** Whether an ended session speaks about another update than the one the report offers now. */
+function isOutdatedSession(session: UpdateSession, report: UpdatePreflightReport): boolean {
+  if (!report.updateAvailable) return false;
+  // The running version still needs this update, so an earlier finished one says nothing about now:
+  // the person went back to the old version, or cancelled before Keiko was restarted.
+  if (isReleaseImpactPending(report) && session.phase !== "failed") return true;
+  if (report.targetVersion !== undefined && session.targetVersion !== report.targetVersion)
+    return true;
+  if (report.candidate === undefined || session.candidateId === report.candidate.candidateId)
+    return false;
+  // A failure stays visible until the person checks again, however long the update had run.
+  return session.phase !== "failed" || report.checkedAt >= session.updatedAt;
+}
+
 export function sessionForDisplay(
   status: UpdateSessionStatus,
   report?: UpdatePreflightReport,
 ): UpdateSession | undefined {
-  const session = status.activeSession ?? status.lastSession;
-  if (session === undefined || report === undefined || status.activeSession !== undefined) {
-    return session;
-  }
-  if (
-    report.updateAvailable &&
-    ((report.targetVersion !== undefined && session.targetVersion !== report.targetVersion) ||
-      (report.candidate !== undefined && session.candidateId !== report.candidate.candidateId))
-  ) {
-    return undefined;
-  }
-  return session;
+  const last = status.lastSession;
+  if (status.activeSession !== undefined) return status.activeSession;
+  if (last === undefined || report === undefined) return last;
+  return isOutdatedSession(last, report) ? undefined : last;
 }
 
 export function isSessionInProgress(session: UpdateSession | undefined): boolean {
@@ -56,6 +62,31 @@ export function startupUpdateNoticeKind(report: UpdatePreflightReport): ClientUp
   return hasStartupUpdateSignal(report) ? "action-required" : "no-update-signal";
 }
 
+/** An npm update whose changes nobody has read yet: the next check reads them, nothing is wrong. */
+export function isReleaseImpactPending(report: UpdatePreflightReport): boolean {
+  return report.blockers.some((blocker) => blocker.code === "release-impact-not-loaded");
+}
+
+const PACKAGE_UPDATE_ISSUES = {
+  "package-manager-unavailable": "npmUnavailable",
+  "package-folder-not-writable": "folderNotWritable",
+  "package-disk-space-low": "diskSpaceLow",
+  "package-sign-in-required": "signInRequired",
+  "package-checksum-mismatch": "checksumMismatch",
+  "package-unreadable": "unreadable",
+  "package-download-failed": "downloadFailed",
+} as const;
+
+export type PackageUpdateIssue = (typeof PACKAGE_UPDATE_ISSUES)[keyof typeof PACKAGE_UPDATE_ISSUES];
+
+/** Why Keiko cannot fetch or install the new npm version itself. */
+export function packageUpdateIssue(report: UpdatePreflightReport): PackageUpdateIssue | undefined {
+  const issues: Readonly<Partial<Record<string, PackageUpdateIssue>>> = PACKAGE_UPDATE_ISSUES;
+  return report.blockers
+    .map((blocker) => issues[blocker.code])
+    .find((issue) => issue !== undefined);
+}
+
 export function isManualUpdatePath(
   report: UpdatePreflightReport,
   session: UpdateSessionStatus,
@@ -63,7 +94,7 @@ export function isManualUpdatePath(
   return (
     report.updateAvailable &&
     (report.manualUpdateRequired ||
-      !report.oneClickEligible ||
+      (!report.oneClickEligible && !isReleaseImpactPending(report)) ||
       session.installMode.status === "unsupported" ||
       !session.policy.enabled)
   );
@@ -224,6 +255,7 @@ export function statusTitle(
   t: I18nTranslate,
 ): string {
   if (session?.phase === "failed") return t("updates.status.failed");
+  if (session !== undefined && awaitsFollowUp(session)) return t("updates.status.success");
   if (session?.phase === "restart-required") return t("updates.status.restart");
   if (session?.phase === "succeeded") return t("updates.status.success");
   if (session?.phase === "preparing" || session?.phase === "running") {
@@ -264,13 +296,100 @@ export function featureStateLabel(state: UpdateRemediationFeatureState, t: I18nT
   return t("updates.featureState.manualReview");
 }
 
+/** The new version already runs; only a follow-up action keeps the update open. */
+export function awaitsFollowUp(session: UpdateSession): boolean {
+  return session.phase === "restart-required" && session.lifecycle.phase === "remediation-required";
+}
+
 export function sessionPhaseLabel(session: UpdateSession, t: I18nTranslate): string {
+  if (awaitsFollowUp(session)) return t("updates.phase.succeeded");
   if (session.phase === "preparing") return t("updates.phase.preparing");
   if (session.phase === "running") return t("updates.phase.running");
   if (session.phase === "restart-required") return t("updates.phase.restartRequired");
   if (session.phase === "succeeded") return t("updates.phase.succeeded");
   if (session.phase === "failed") return t("updates.phase.failed");
   return t("updates.phase.cancelled");
+}
+
+/** Keiko restarts itself only for a package update, and only where it knows its own command. */
+export function canRestartItself(session: UpdateSession): boolean {
+  return (
+    session.phase === "restart-required" &&
+    !awaitsFollowUp(session) &&
+    session.packageManager !== undefined &&
+    session.restartCommandPreview?.args[0] === "restart"
+  );
+}
+
+/** A Keiko started with `keiko ui` ends only in its own terminal. */
+export function runsInTerminal(session: UpdateSession): boolean {
+  return session.restartCommandPreview?.args[0] === "start";
+}
+
+export function restartRefusalText(
+  code: string | undefined,
+): "updates.restart.otherRunning" | "updates.restart.notStarted" {
+  return code === "UPDATE_RESTART_OTHER_RUNNING"
+    ? "updates.restart.otherRunning"
+    : "updates.restart.notStarted";
+}
+
+/** Only an npm update that Keiko installs itself keeps the current version to go back to. */
+export function returnsByItself(
+  report: UpdatePreflightReport,
+  status: UpdateSessionStatus,
+): boolean {
+  return report.oneClickEligible && status.installMode.packageManager === "npm";
+}
+
+const NPM_FAILURE_TEXTS = {
+  "non-zero-exit": "updates.package.failed.install",
+  "timed-out": "updates.package.failed.install",
+  "package-verification-failed": "updates.package.failed.verification",
+  "package-preparation-failed": "updates.package.failed.preparation",
+  "package-update-elsewhere": "updates.package.failed.elsewhere",
+  "package-activation-failed": "updates.package.failed.activation",
+  "package-files-in-use": "updates.package.failed.filesInUse",
+  "package-replaced-meanwhile": "updates.package.failed.replaced",
+} as const;
+
+function npmFailureText(session: UpdateSession, t: I18nTranslate): string {
+  const texts: Readonly<
+    Partial<Record<string, (typeof NPM_FAILURE_TEXTS)[keyof typeof NPM_FAILURE_TEXTS]>>
+  > = NPM_FAILURE_TEXTS;
+  const key = texts[session.failureReason] ?? "updates.package.failed.other";
+  return t(key, { version: session.targetVersion });
+}
+
+/** npm changes the running installation itself where Keiko does not know its folder layout. */
+export function replacesInPlace(session: UpdateSession): boolean {
+  return (
+    session.lifecycle.phase === "activating" ||
+    session.lifecycle.cancellationCutoff === "mutation-started"
+  );
+}
+
+function openNpmSessionMessage(session: UpdateSession, t: I18nTranslate): string {
+  if (awaitsFollowUp(session))
+    return t("updates.versionInstalled", { version: session.targetVersion });
+  if (session.phase === "restart-required") {
+    return session.lifecycle.phase === "handoff-pending"
+      ? t("updates.restart.ready", { version: session.targetVersion })
+      : session.message;
+  }
+  return session.lifecycle.phase === "staging"
+    ? t("updates.package.checking")
+    : t("updates.package.installing");
+}
+
+/** An npm update runs beside the running version; the other kinds keep the server's own words. */
+export function sessionMessage(session: UpdateSession, t: I18nTranslate): string {
+  if (session.packageManager !== "npm" || replacesInPlace(session)) return session.message;
+  if (session.phase === "failed") return npmFailureText(session, t);
+  if (session.phase === "cancelled") return t("updates.package.cancelled");
+  if (session.phase === "succeeded")
+    return t("updates.versionInstalled", { version: session.targetVersion });
+  return openNpmSessionMessage(session, t);
 }
 
 export function storeLabel(store: string): string {
