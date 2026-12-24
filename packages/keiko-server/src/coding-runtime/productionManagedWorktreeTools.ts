@@ -1937,7 +1937,7 @@ async function runVerificationCall(
   const editRevision = input.verificationRevision?.();
   const executed = input.verificationAdmitted?.();
   const target = run.checkTargets.governed(request);
-  const scope = governedCheckScope(target, editRevision, request.packageDir);
+  const scope = governedCheckScope(target, editRevision);
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
   if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
     if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, attempt.error.trustScope)) {
@@ -2151,6 +2151,19 @@ function failedVerificationAttempt(
     : { outcome: "threw", error };
 }
 
+function refusedAfterRun(
+  input: ProductionManagedWorktreeToolInput,
+  begun: Awaited<ReturnType<typeof beginCandidateVerification>>,
+  report: VerificationReport,
+  scope: VerificationCheckScope,
+  refused: RefusedAttempt,
+): RefusedAttempt {
+  // No proof without authority, but a red result of a run just paused is still owed.
+  const ticket = begun?.kind === "ticket" ? begun.ticket : undefined;
+  input.verifiedCommitService?.recordRefusedRun?.(ticket, report, scope);
+  return { ...refused, report };
+}
+
 /**
  * One whole attempt at the verification effect, extracted so it can be made a second time after an
  * operator's package-script trust decision. Extracting it rather than retrying `runToReport` alone
@@ -2181,7 +2194,7 @@ async function runVerificationAttempt(
     const begun = await beginCandidateVerification(input);
     const beforeRun = verificationLivenessRefusal(input, guard, signal);
     if (beforeRun !== undefined) return revoked(beforeRun);
-    const { report, failureOutput } = await input.verificationRunner.runToReport(
+    const ranToEnd = await input.verificationRunner.runToReport(
       verificationRunInput(
         input,
         request,
@@ -2191,12 +2204,12 @@ async function runVerificationAttempt(
       ),
       signal ?? new AbortController().signal,
     );
+    const { report, failureOutput } = ranToEnd;
+    // Where the runner ran it, which is not always the folder that was asked for.
+    const ran: VerificationCheckScope = { ...scope, packageDir: ranToEnd.packageDir };
     const afterRun = verificationLivenessRefusal(input, guard, signal);
     if (afterRun !== undefined) {
-      // No proof without authority, but a red result of a run just paused is still owed.
-      const ticket = begun?.kind === "ticket" ? begun.ticket : undefined;
-      input.verifiedCommitService?.recordRefusedRun?.(ticket, report, scope);
-      return { ...revoked(afterRun), report };
+      return refusedAfterRun(input, begun, report, ran, revoked(afterRun));
     }
     const commitProof = await completeCandidateVerification(
       input,
@@ -2204,7 +2217,7 @@ async function runVerificationAttempt(
       report,
       guard,
       signal,
-      scope,
+      ran,
     );
     return { outcome: "completed", report, failureOutput, commitProof };
   } catch (error) {
@@ -3386,13 +3399,11 @@ function recordSharedVerificationTarget(
 function governedCheckScope(
   target: string,
   editRevision: number | undefined,
-  packageDir: string | undefined,
 ): VerificationCheckScope & { readonly arrivedAtMs: () => number } {
   let landedAtMs: number | undefined;
   return {
     targetOf: (): string => target,
     editRevision,
-    packageDir: packageDir ?? ".",
     arrivedAtMs: (): number => (landedAtMs ??= checkOrderNowMs()),
   };
 }

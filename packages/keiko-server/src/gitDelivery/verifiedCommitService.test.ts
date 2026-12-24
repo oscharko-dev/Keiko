@@ -886,6 +886,16 @@ describe("verified Code-task commit service", () => {
   // F57 (runs 19–28): the pull request's check list comes from the run's verification history,
   // which the commit proof's evidence record carries. A verification of unstaged work cannot prove a
   // commit but is still a check the run ran, and beginVerification()'s own invalidate() must keep it.
+  it("carries the package a check ran in into the proof's evidence (#4931)", async () => {
+    service.observeVerification(report(), { packageDir: "packages/web" });
+    await verifiedProposal();
+    const verification = events.filter((event) => event.extra?.phase === "verification").at(-1);
+    const stored: unknown = JSON.parse(
+      evidence.get(String(verification?.extra?.verificationEvidenceId)) ?? "null",
+    );
+    expect(stored).toMatchObject({ checks: { records: [{ packageDir: "packages/web" }, {}] } });
+  });
+
   it("carries every verification of the run, unstaged ones included, in the proof's evidence", async () => {
     service.observeVerification(report());
     const proposalId = await verifiedProposal();

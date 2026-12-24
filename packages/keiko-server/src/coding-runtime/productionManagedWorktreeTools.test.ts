@@ -2927,7 +2927,6 @@ describe("production managed worktree tools", () => {
       targetOf: expect.any(Function) as unknown,
       editRevision: undefined,
       arrivedAtMs: expect.any(Function) as unknown,
-      packageDir: ".",
     });
   });
 

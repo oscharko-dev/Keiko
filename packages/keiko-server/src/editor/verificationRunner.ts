@@ -480,6 +480,8 @@ export interface VerificationRunStart {
 export interface VerificationRunOutcome {
   readonly report: VerificationReport;
   readonly failureOutput: readonly VerificationStepOutput[];
+  /** The package the run resolved to and ran in, "." for the project root. */
+  readonly packageDir?: string;
 }
 
 // At most this many step outputs are retained per run — one per planned step plus the bootstrap.
@@ -1029,7 +1031,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       // Settle its report before the Workbench offers to wait for the operator.
       if (entry.pendingTrust && !controller.signal.aborted) throw entry.pendingTrust;
       this.recordRunnerCompletion(workspace, entry.correlationId, execution);
-      return { report, failureOutput };
+      return { report, failureOutput, packageDir: plan.packageDir ?? "." };
     } catch (error) {
       this.recordRunnerFailure(workspace, entry.correlationId, error);
       if (!entry.terminalEmitted) {

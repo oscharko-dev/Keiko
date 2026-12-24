@@ -3285,6 +3285,17 @@ describe("VerificationRunnerManager — targeted project evidence", () => {
     expect(JSON.stringify(events)).not.toContain(workspaceRoot);
   });
 
+  // FU-1221-37.1: the check list names where the check ran, not the folder somebody asked for.
+  it("says which package a check ran in when none was asked for", async () => {
+    nestedProject();
+    const port = fakePort(report(["targeted-test"]));
+    const outcome = await makeManager({ execute: port.port }).runToReport(
+      input({ kinds: ["targeted-test"], targetPath: "packages/ui/src/a.test.ts" }),
+      new AbortController().signal,
+    );
+    expect(outcome.packageDir).toBe("packages/ui");
+  });
+
   it("distinguishes ordinary root tests from nested projects without inventing a root", async () => {
     const events: ServerLogEvent[] = [];
     const manager = makeManager({

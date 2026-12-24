@@ -126,11 +126,12 @@ const isInstallState = oneOf<VerificationDependencyState>([
 ]);
 const isLockfileState = oneOf<VerificationLockfileState>(["present", "created", "absent"]);
 const DIGEST = /^[a-f0-9]{64}$/u;
-// No space, pipe, backtick or bracket: the name lands in a Markdown table cell.
-const PACKAGE_DIR = /^[\w.@/-]{1,120}$/u;
+// The name lands in a code span of a Markdown table cell: no control or format character, nothing
+// that ends the cell or the span, opens a comment or names an issue.
+const PACKAGE_DIR = /^[^\p{C}\p{Zl}\p{Zp}|`<>#]{1,120}$/u;
 
 function namesFolder(value: unknown): value is string {
-  return typeof value === "string" && PACKAGE_DIR.test(value) && !value.includes("..");
+  return typeof value === "string" && PACKAGE_DIR.test(value) && !value.split("/").includes("..");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

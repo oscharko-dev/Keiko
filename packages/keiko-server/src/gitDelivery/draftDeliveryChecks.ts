@@ -1,7 +1,8 @@
 // The "Checks" section of the server-owned pull-request body (ADR-0086 D9, F57): the run's governed
 // verification history, read back from the commit proof's evidence record that the verified-commit
-// receipt binds, and rendered deterministically. It holds closed vocabulary, numbers and the
-// evidence id only, so no model, repository or command text can reach the pull request through it.
+// receipt binds, and rendered deterministically. It holds closed vocabulary, numbers, the evidence
+// id and the package folder a check ran in, so no model or command text can reach the pull request
+// through it.
 
 import type { DraftDeliveryRecord } from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
 import type { VerifiedCommitResult } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
@@ -454,7 +455,10 @@ export interface RenderedDraftDeliveryChecks {
   readonly rowCount: number;
 }
 
-/** The deterministic "Checks" section: every word is closed vocabulary, every value a number or id. */
+/**
+ * The deterministic "Checks" section: closed vocabulary, numbers, ids and the package folder, in the
+ * character set the record admits.
+ */
 export function renderDraftDeliveryChecks(
   checks: DraftDeliveryChecks,
 ): RenderedDraftDeliveryChecks {
