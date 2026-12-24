@@ -54,8 +54,9 @@ export interface KeikoSelectProps {
    */
   readonly busy?: boolean;
   /**
-   * An open menu stays open while `busy`: its rows are held until the wait is over. For a wait the
-   * person did not start, which must not take the list away from under them.
+   * An open menu stays open while `busy`: its rows are held until the wait is over. For a wait that
+   * passes by itself, which must not take the list away from under the person. `disabled` still
+   * closes the menu.
    */
   readonly stayOpenWhileBusy?: boolean;
   /** A polite line in the open menu that says what is being awaited. */
@@ -497,12 +498,29 @@ function KeikoSelectNoMatches({
   return <p className={styles.cmpMenuEmpty}>{search.emptyLabel}</p>;
 }
 
+// Mounted before it speaks: a region inserted together with its text is often not read.
+function KeikoSelectStatus({
+  announces,
+  status,
+}: {
+  readonly announces: boolean;
+  readonly status: string | undefined;
+}): ReactNode {
+  if (!announces && status === undefined) return null;
+  return (
+    <p aria-live="polite" className={status === undefined ? undefined : styles.cmpMenuEmpty}>
+      {status}
+    </p>
+  );
+}
+
 function KeikoSelectMenu({
   activeIndex,
   ariaLabel,
   flatOptions,
   held,
   status,
+  announces,
   menuClassName,
   menuCountLabel,
   menuId,
@@ -526,6 +544,7 @@ function KeikoSelectMenu({
   readonly flatOptions: readonly FlatOption[];
   readonly held: boolean;
   readonly status: string | undefined;
+  readonly announces: boolean;
   readonly menuClassName: string | undefined;
   readonly menuCountLabel: string | undefined;
   readonly menuId: string;
@@ -583,7 +602,7 @@ function KeikoSelectMenu({
         </div>
       ) : null}
       <KeikoSelectSearchField search={search} />
-      {status === undefined ? null : <output className={styles.cmpMenuEmpty}>{status}</output>}
+      <KeikoSelectStatus announces={announces} status={status} />
       <div
         className={`ksel-menu-scroll ${styles.cmpViewportMenuScroll}`}
         role="listbox"
@@ -691,16 +710,17 @@ export default function KeikoSelect({
     setSearchQuery("");
   }, []);
 
-  // A change the control waits for locks it: an open menu would still commit a choice, unless the
-  // menu holds its rows instead.
+  // A lock closes an open menu, which would still commit a choice; a wait the menu outlasts holds
+  // its rows instead.
   const held = busy && stayOpenWhileBusy;
+  const locks = disabled || (busy && !stayOpenWhileBusy);
   useEffect(() => {
-    if (!busy || stayOpenWhileBusy) return;
+    if (!locks) return;
     const focusInMenu = menuRef.current?.contains(document.activeElement) === true;
     closeMenu();
     // The menu unmounts with the focus inside it: the trigger keeps it, as on every close.
     if (focusInMenu) triggerRef.current?.focus();
-  }, [busy, closeMenu, stayOpenWhileBusy]);
+  }, [locks, closeMenu]);
 
   const openMenu = (preferredIndex?: number): void => {
     if (disabled || busy || flatOptions.length === 0) return;
@@ -977,6 +997,7 @@ export default function KeikoSelect({
         flatOptions={flatOptions}
         held={held}
         status={menuStatus}
+        announces={stayOpenWhileBusy}
         menuClassName={menuClassName}
         menuCountLabel={menuCountLabel}
         menuId={menuId}

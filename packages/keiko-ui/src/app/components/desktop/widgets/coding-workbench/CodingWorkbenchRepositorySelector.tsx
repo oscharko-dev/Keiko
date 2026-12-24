@@ -177,14 +177,14 @@ function repositoryOptions(
   return [{ ...own, ...unavailable }, ...registered];
 }
 
-// What the open list is waiting for: its own first read, or the workspace being bound.
+// What the open repository list is waiting for: its own first read, or a passing wait.
 function repositoryMenuStatus(
   catalog: CatalogState,
   busy: boolean,
   t: CodingWorkbenchTranslate,
 ): string | undefined {
   if (catalog.loading && !catalog.read) return t("codingWorkbench.repository.loading");
-  return busy ? t("codingWorkbench.repository.preparing") : undefined;
+  return busy ? t("codingWorkbench.repository.wait") : undefined;
 }
 
 // The trigger of a chip: the setup form's field, or the composer's compact chip that hugs its

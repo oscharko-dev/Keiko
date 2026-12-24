@@ -974,7 +974,7 @@ describe("the repository list while Keiko is still reading", () => {
 
     view.rerender(selector({ placement: "composer", onSelect, busy: true }));
     const other = await screen.findByRole("option", { name: /other/u });
-    expect(screen.getByText("Preparing the workspace…")).toBeVisible();
+    expect(screen.getByText("One moment…")).toBeVisible();
     expect(other).toHaveAttribute("aria-disabled", "true");
     await user.click(other);
     expect(onSelect).not.toHaveBeenCalled();
@@ -983,5 +983,38 @@ describe("the repository list while Keiko is still reading", () => {
     view.rerender(selector({ placement: "composer", onSelect }));
     await user.click(screen.getByRole("option", { name: /other/u }));
     expect(onSelect).toHaveBeenCalledWith("/repos/other");
+  });
+
+  it("closes the open list when the field is locked, also after a wait", async () => {
+    const user = userEvent.setup();
+    selectableRepositories.mockResolvedValue([project(ROOT), project("/repos/other")]);
+    listBranches.mockResolvedValue(branchList(["main"]));
+    const view = renderSelector({ placement: "composer" });
+    await user.click(screen.getByRole("combobox", { name: "Choose coding repository" }));
+    view.rerender(selector({ placement: "composer", busy: true }));
+    view.rerender(selector({ placement: "composer", locked: true }));
+
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("holds the rows against the keyboard and announces the wait in a region that was there", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    selectableRepositories.mockResolvedValue([project(ROOT), project("/repos/other")]);
+    listBranches.mockResolvedValue(branchList(["main"]));
+    const view = renderSelector({ placement: "composer", onSelect });
+    await user.click(screen.getByRole("combobox", { name: "Choose coding repository" }));
+    await screen.findByRole("option", { name: /other/u });
+    const region = screen
+      .getByRole("searchbox")
+      .closest(".ksel-menu")
+      ?.querySelector('[aria-live="polite"]');
+    expect(region).toBeEmptyDOMElement();
+
+    view.rerender(selector({ placement: "composer", onSelect, busy: true }));
+    expect(region).toHaveTextContent("One moment…");
+    await user.keyboard("other{Enter}");
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByRole("listbox")).toBeVisible();
   });
 });
