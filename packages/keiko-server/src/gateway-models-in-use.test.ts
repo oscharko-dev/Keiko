@@ -41,7 +41,11 @@ import {
   resolveNewCapsuleEmbeddingIdentity,
   selectEmbeddingModelId,
 } from "./local-knowledge-handlers.js";
-import { rememberChatModelChoice } from "./model-choice-handlers.js";
+import {
+  peekSavedChatModelChoice,
+  rememberChatModelChoice,
+  savedChatModelChoice,
+} from "./model-choice-handlers.js";
 import { handleModels } from "./read-handlers.js";
 import type { RouteContext } from "./routes.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -1310,4 +1314,19 @@ it("reads the saved choice at most once however often the model list is read", a
     handleModels({ url: new URL("http://127.0.0.1/api/models") } as RouteContext, deps);
   }
   expect(linesOf(sink, "gateway.model-choice.persistence")).toHaveLength(1);
+});
+
+it("reads the saved choice again when the configured models change after it was not found", async () => {
+  gatewayDouble();
+  const deps = composition();
+  deps.gatewayConfig?.set(selectedChatConfig([CHAT_A, CHAT_B]), true, "saved-b");
+  await activate(deps, CHAT_B);
+  rememberChatModelChoice(deps, CHAT_B, "saved-b");
+  const peek = (): string | undefined => peekSavedChatModelChoice(deps, "peek");
+  deps.gatewayConfig?.set(selectedChatConfig([CHAT_A]), true, "b-left");
+  // A turn-less read while the saved model is gone restores nothing.
+  expect(savedChatModelChoice(deps, "read-without-b")).toBeUndefined();
+  expect(peek()).toBeUndefined();
+  deps.gatewayConfig?.set(selectedChatConfig([CHAT_A, CHAT_B]), true, "b-back");
+  expect(peek()).toBe(CHAT_B);
 });
