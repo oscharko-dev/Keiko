@@ -39,6 +39,7 @@ function subject(
     readonly indexPaths?: number;
     readonly flags?: { readonly indexIncomplete?: true; readonly unsettled?: true };
     readonly unavailable?: "windows-sandbox";
+    readonly noted?: (runId: string, reason: "windows-sandbox") => void;
     readonly hold?: "held" | "stopped" | "fails";
   } = {},
 ): Subject {
@@ -56,6 +57,7 @@ function subject(
   });
   const window = new CodingRuntimeUndoWindow({
     canHold: (): boolean => input.canHold ?? true,
+    ...(input.noted === undefined ? {} : { noteUndoUnavailable: input.noted }),
     revertState: (_runId): Promise<CodingRuntimeRevertState | undefined> =>
       input.changed === "fails"
         ? Promise.reject(new Error(`diff failed ${SECRET}`))
@@ -106,10 +108,13 @@ describe("the post-completion undo window", () => {
     ]);
   });
 
-  it("holds a run whose Undo is withheld after a turn that changed files", async () => {
-    const { window } = subject({ changed: 0, unavailable: "windows-sandbox" });
+  it("does not hold a run whose Undo is withheld, and passes the reason on", async () => {
+    const noted = vi.fn();
+    const { window, order } = subject({ changed: 0, unavailable: "windows-sandbox", noted });
 
-    await expect(window.hold(RUN_ID)).resolves.toEqual({ stopped: true, held: true });
+    await expect(window.hold(RUN_ID)).resolves.toBeUndefined();
+    expect(order).toEqual([]);
+    expect(noted).toHaveBeenCalledExactlyOnceWith(RUN_ID, "windows-sandbox");
   });
 
   it("is bounded by thirty minutes unless the caller names another bound", () => {

@@ -4,6 +4,8 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
+import type { CodingWorkbenchRuntimeRevertUnavailable } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+
 import { correlationIdOrUnknown } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { CodingRuntimeHoldResult } from "./codingRuntimeManager.js";
@@ -94,6 +96,11 @@ export interface CodingRuntimeUndoWindowDeps {
   readonly canHold: () => boolean;
   /** What the run's newest turn changed, or the undo staged for it. */
   readonly revertState: (runId: string) => Promise<CodingRuntimeRevertState | undefined>;
+  /** Told when the run offers no Undo for a turn that changed files; the run is not held for it. */
+  readonly noteUndoUnavailable?: (
+    runId: string,
+    reason: CodingWorkbenchRuntimeRevertUnavailable,
+  ) => void;
   /** Ends the run's authority but keeps its runtime (`CodingRuntimeManager.hold`). */
   readonly hold: (
     runId: string,
@@ -160,7 +167,7 @@ export class CodingRuntimeUndoWindow {
 
   private async undoable(runId: string): Promise<boolean> {
     try {
-      const state = await this.deps.revertState(runId);
+      const state = await this.readRevertState(runId);
       return (
         state !== undefined &&
         (state.staged ||
@@ -169,15 +176,19 @@ export class CodingRuntimeUndoWindow {
           // An index record Keiko could not complete still offers Undo; an unsettled revert still
           // needs the run to be recoverable: the window stays held for both.
           state.indexIncomplete === true ||
-          state.unsettled === true ||
-          // Where Undo is withheld the run is held as elsewhere, so the window can say so.
-          state.unavailable !== undefined)
+          state.unsettled === true)
       );
     } catch (error) {
       // A turn whose changes cannot be read offers no undo; the run is stopped as before.
       recordUndoWindowHoldFailed(this.deps.activityLog, runId, error);
       return false;
     }
+  }
+
+  private async readRevertState(runId: string): Promise<CodingRuntimeRevertState | undefined> {
+    const state = await this.deps.revertState(runId);
+    if (state?.unavailable !== undefined) this.deps.noteUndoUnavailable?.(runId, state.unavailable);
+    return state;
   }
 
   /** The settled run whose runtime is held for undo, if any. */

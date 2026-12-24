@@ -15631,6 +15631,32 @@ describe("post-completion undo window", () => {
       .map((event) => event.extra);
   }
 
+  it.each(["succeeded", "failed"] as const)(
+    "settles a %s run that offers no Undo like any other and keeps saying so",
+    async (outcome) => {
+      const run = heldRun(0);
+      const withheld = {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "windows-sandbox",
+      } as const;
+      Object.assign(run.f.taskDispatcher, {
+        revertState: vi.fn(() => Promise.resolve(withheld)),
+      });
+      await run.f.orchestrator.start(start);
+      run.finish(outcome);
+      await settled(run, outcome);
+
+      expect(run.hold).not.toHaveBeenCalled();
+      expect(run.f.manager.stop).toHaveBeenCalledExactlyOnceWith("run-1", outcome);
+      expect(windowLines(run)).toEqual([]);
+      expect(run.f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+      await expect(run.f.orchestrator.revertState("run-1")).resolves.toEqual(withheld);
+    },
+  );
+
   it("stops a pending Undo hold on the first incomplete rollback", async () => {
     const run = heldRun();
     await run.f.orchestrator.start(start);

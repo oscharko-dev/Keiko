@@ -11453,6 +11453,22 @@ describe("turn revert (B3, S04)", () => {
     },
   );
 
+  it("says on a completed run that the sandbox offers no Undo, where Undo would be", () => {
+    revertHookMock.mockReturnValue({
+      revert: {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "windows-sandbox",
+      },
+    });
+    renderWorkbench(runningState("succeeded"));
+
+    expect(screen.getByText("Undo isn't available in the sandbox.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo last turn" })).not.toBeInTheDocument();
+  });
+
   it("offers Restore while an undo is staged and restores through the same action", async () => {
     const user = userEvent.setup();
     revertHookMock.mockReturnValue({ revert: { ...NEWEST, staged: true } });

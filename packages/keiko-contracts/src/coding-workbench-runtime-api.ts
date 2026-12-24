@@ -1224,8 +1224,9 @@ export interface CodingWorkbenchRuntimeRevertState {
   readonly unsettled?: boolean | undefined;
   /**
    * The run's newest settled turn changed files, and this run offers no Undo for them:
-   * `windows-sandbox` for a native run confined in Keiko's sandbox on Windows. The server decides it;
-   * absent while a turn runs, after a turn that changed nothing and on every other run.
+   * `windows-sandbox` for a native run confined in Keiko's sandbox on Windows. The server decides it
+   * and still says it after the run completed; absent while a turn runs, after a turn that changed
+   * nothing and on every other run.
    */
   readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }

@@ -265,8 +265,23 @@ installing or updating. A machine carrying the 1.5.x `KeikoRuntimeGateway` servi
 `keiko gateway-service uninstall` or a full `keiko uninstall` (2026-11-17, superseded 2026-11-19).
 
 A run with OpenCode's own tools confined this way offers no Undo (amended 2026-12-24). The server
-says so on the revert state (`unavailable: "windows-sandbox"`) once a settled turn changed files,
-holds that run like one that offers Undo, and refuses an Undo request as `nothing-to-undo`.
+says so on the revert state (`unavailable: "windows-sandbox"`) once a settled turn changed files and
+keeps saying so for the completed run. That run is not held: it settles and stops like any run without
+Undo. An Undo request is refused as `nothing-to-undo`.
+
+Measured (run 51508382945, unless another source is named):
+
+- In the sandbox, starting git with stdin `ignore` fails with `EPERM`.
+- In the sandbox, the git commands that do start end with access-denied.
+- Unconfined, all of these commands succeed.
+- OpenCode 2.5.1 treats a failing `rev-parse` as "no Git project" (read from its source).
+- Keiko 1.8.0 offers no Undo on Windows (read from its code).
+
+Inferred, not measured: the AppContainer cannot open the null device, which `ignore` needs.
+
+Decision (2026-12-24): a sandboxed run offers no Undo. Keiko does not patch OpenCode and keeps no
+Undo record of its own. Each OpenCode upgrade retests this
+([`docs/coding-runtime/opencode-upgrade.md`](../coding-runtime/opencode-upgrade.md)).
 
 ### D4 — macOS uses an entitled Endpoint Security System Extension
 

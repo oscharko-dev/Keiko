@@ -237,6 +237,10 @@ Run them in a clean checkout of the branch that carries the bump.
    performance check, so it passes only after that measurement.
 9. Prove the upgrade on the normal user path with a model, before and after: a Coding Workbench run
    through the UI on a clean state directory.
+10. Retest Undo in the Windows sandbox ([ADR-0163](../adr/ADR-0163-self-contained-release-qualified-coding-runtime.md)
+    D3). On Windows, confined as a run is, start git with stdin `ignore` and run the new version's
+    snapshot commands. If they all succeed, a sandboxed run can offer Undo again: that change goes in
+    its own pull request after the upgrade. Otherwise note the result in the upgrade issue.
 
 A digest-only upgrade stops here. An upgrade with a changed contract also changes its owning adapter
 (section 3), and any change to product runtime behaviour ships its own Activity Log evidence. No

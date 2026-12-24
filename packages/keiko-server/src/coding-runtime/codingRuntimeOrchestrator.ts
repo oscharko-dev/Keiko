@@ -65,6 +65,8 @@ import {
   CODING_WORKBENCH_RUNTIME_ORIGINS,
   DEFAULT_CODING_WORKBENCH_AGENT,
   isCodingWorkbenchBuiltInAgent,
+  CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
+  type CodingWorkbenchRuntimeRevertUnavailable,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import {
@@ -2707,6 +2709,8 @@ export class CodingRuntimeOrchestrator {
   readonly recordRollbackIncomplete: (runId: string) => void;
   /** Last accepted mode retained only for same-process post-terminal description work. */
   private readonly settledFacts: NonNullable<CodingRuntimeOrchestratorDeps["settledFacts"]>;
+  // Read while a run settles, moved into its settled facts when it is released.
+  private readonly undoUnavailable = new Map<string, CodingWorkbenchRuntimeRevertUnavailable>();
   private readonly approvals = new Map<string, ApprovalChallenge>();
   private readonly queuedApprovals = new Map<string, ApprovalChallenge[]>();
   private readonly approvalExpiryTimers = new Map<string, () => void>();
@@ -2823,6 +2827,9 @@ export class CodingRuntimeOrchestrator {
         deps.manager.hold !== undefined && deps.taskDispatcher.commitRevert !== undefined,
       revertState: async (runId): Promise<CodingRuntimeRevertState | undefined> =>
         deps.taskDispatcher.revertState?.(runId),
+      noteUndoUnavailable: (runId, reason): void => {
+        this.undoUnavailable.set(runId, reason);
+      },
       hold: async (runId, outcome): Promise<CodingRuntimeHoldResult> =>
         (await deps.manager.hold?.(runId, outcome)) ?? deps.manager.stop(runId, outcome),
       commitStagedRevert: async (runId): Promise<CodingRuntimeStagedRevertOutcome> =>
@@ -2841,6 +2848,15 @@ export class CodingRuntimeOrchestrator {
       windowMs: deps.undoWindowMs,
       activityLog: deps.activityLog,
     });
+  }
+
+  /** What a settled run that offers no Undo still says; its runtime has stopped like any other. */
+  private settledUndoUnavailable(runId: string): CodingRuntimeRevertState | undefined {
+    const unavailable = this.settledFacts.get(runId)?.undoUnavailable;
+    const state = this.deps.snapshots.get(runId)?.state;
+    if (unavailable === undefined || state === undefined) return undefined;
+    if (!CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES.includes(state)) return undefined;
+    return { staged: false, fileCount: 0, additions: 0, deletions: 0, unavailable };
   }
 
   /** The settled run whose runtime is held for undo, while its window is open (#3904 AC3). */
@@ -3304,7 +3320,8 @@ export class CodingRuntimeOrchestrator {
   }
 
   revertState(runId: string): Promise<CodingRuntimeRevertState | undefined> {
-    return this.operations.revertState(runId);
+    const settled = this.settledUndoUnavailable(runId);
+    return settled === undefined ? this.operations.revertState(runId) : Promise.resolve(settled);
   }
 
   /** Withdraws or promotes a pending message; see `CodingRuntimeOperationCoordinator.submitInboxAction`. */
@@ -8295,7 +8312,9 @@ export class CodingRuntimeOrchestrator {
         acceptedMode: this.activeEffectiveMode,
         identity: publicRunIdentity(this.runIdentity, next.runId),
         ...checks,
+        undoUnavailable: this.undoUnavailable.get(next.runId),
       });
+      this.undoUnavailable.delete(next.runId);
       this.activeRunId = undefined;
       this.settledRunId = next.runId;
       this.activeEffectiveMode = undefined;
