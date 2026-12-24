@@ -944,6 +944,15 @@ describe("portable assets stage helper", () => {
     ).toThrow("unsupported argument --unexpected");
   });
 
+  it("stages the commit it is given, not the one the event names", async () => {
+    const { stageRequest } = await import("../run-portable-assets-stage.mjs");
+    const [named, event] = ["a".repeat(40), "b".repeat(40)];
+    const argv = ["--target", "macos-arm64"];
+    const env = { GITHUB_SHA: event };
+    expect(stageRequest([...argv, "--commit-sha", named], env).commitSha).toBe(named);
+    expect(stageRequest(argv, env).commitSha).toBe(event);
+  });
+
   it("collects sidecar specs and derives approved stage arguments", async () => {
     const { collectSidecarSpecPaths, stageArgumentsForTarget } =
       await import("../run-portable-assets-stage.mjs");

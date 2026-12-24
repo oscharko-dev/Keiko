@@ -176,14 +176,20 @@ function stageLane(options) {
   return "unverified-staging";
 }
 
-export function runPortableAssetsStage(argv, env = process.env) {
+/** The options and the commit to stage: the named one, which a pull request's merge run needs. */
+export function stageRequest(argv, env) {
   const options = parseArgs(argv);
+  return { options, commitSha: options.commitSha ?? resolveCommitSha(env) };
+}
+
+export function runPortableAssetsStage(argv, env = process.env) {
+  const { options, commitSha } = stageRequest(argv, env);
   const approvals = loadPortableRuntimeApprovals(repoRoot);
   const packageVersion = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).version;
   const args = stageArgumentsForTarget(
     options,
     approvals,
-    options.commitSha ?? resolveCommitSha(env),
+    commitSha,
     packageVersion,
     workflowIdentity(env),
     env.APPLE_TEAM_ID,

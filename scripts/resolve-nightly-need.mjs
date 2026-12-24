@@ -44,6 +44,14 @@ async function runsOf(workflow, env, request) {
   return (await response.json()).workflow_runs;
 }
 
+function lineFor(proven, workflow, env) {
+  if (proven) {
+    return `${env.GITHUB_SHA} passed the last run of ${workflow}; nothing new to measure.`;
+  }
+  if (env.GITHUB_RUN_ATTEMPT !== "1") return `This is a repeated attempt of ${workflow}; it runs.`;
+  return `${workflow} has no settled green run of this commit; it runs.`;
+}
+
 /** The answer for this run; an unreadable list of runs means there is something to measure. */
 export async function needOf(workflow, env, request = globalThis.fetch) {
   try {
@@ -54,12 +62,7 @@ export async function needOf(workflow, env, request = globalThis.fetch) {
       runId: env.GITHUB_RUN_ID,
       attempt: env.GITHUB_RUN_ATTEMPT,
     });
-    return {
-      proven,
-      line: proven
-        ? `${env.GITHUB_SHA} passed the last run of ${workflow}; nothing new to measure.`
-        : `${workflow} has no settled green run of this commit; it runs.`,
-    };
+    return { proven, line: lineFor(proven, workflow, env) };
   } catch (error) {
     return {
       proven: false,

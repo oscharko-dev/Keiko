@@ -94,6 +94,15 @@ describe("resolve-nightly-need", () => {
     expect(request.mock.calls[1][1].headers).not.toHaveProperty("authorization");
   });
 
+  it("says why a repeated attempt runs, although the commit is proven", async () => {
+    const again = { ...env, GITHUB_RUN_ATTEMPT: "2" };
+    const request = answer({ workflow_runs: [run()] });
+    await expect(needOf("x.yml", again, request)).resolves.toEqual({
+      proven: false,
+      line: "This is a repeated attempt of x.yml; it runs.",
+    });
+  });
+
   it("runs when GitHub cannot be asked", async () => {
     for (const request of [answer({}, false), () => Promise.reject(new Error("offline"))]) {
       await expect(needOf("x.yml", env, request)).resolves.toMatchObject({ proven: false });
