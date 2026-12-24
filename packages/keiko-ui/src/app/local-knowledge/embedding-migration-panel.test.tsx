@@ -1215,16 +1215,16 @@ describe("EmbeddingMigrationPanel", () => {
     await user.click(within(all).getByRole("radio", { name: "Leave as is" }));
     fetchMock.mockResolvedValue(settled);
     await user.click(screen.getByRole("button", { name: "Start processing" }));
-    // The reload can move the notice to a new place in the panel: look it up again each time.
-    await waitFor(() => expect(screen.getByText(/already in use/)).toBeVisible());
+    // The dialog says the same sentence until the reload closes it: the panel's notice comes after.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText(/already in use/)).toBeVisible();
 
     fetchMock.mockResolvedValue(NEEDED);
     rerender(<EmbeddingMigrationPanel onPodsChanged={onPodsChanged} overviewRevision={1} />);
     expect(
       await screen.findByRole("button", { name: "Choose what happens to each pod" }),
     ).toBeVisible();
-    // The notice is dropped by an effect of that same status, one render later.
-    await waitFor(() => expect(screen.queryByText(/already in use/)).toBeNull());
+    expect(screen.queryByText(/already in use/)).toBeNull();
 
     fetchMock.mockResolvedValue(settled);
     rerender(<EmbeddingMigrationPanel onPodsChanged={onPodsChanged} overviewRevision={2} />);
