@@ -152137,6 +152137,13 @@
       "package": "keiko-server"
     },
     {
+      "op": "chat.regeneration.cut-record",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/chat-handlers.ts:5221",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
       "op": "chat.regeneration.rejected",
       "category": "unknown",
       "site": "packages/keiko-server/src/chat-activity.ts:168",
@@ -157647,6 +157654,7 @@
     "chat.grounded-tool-round.completed",
     "chat.memory.auto-maintenance",
     "chat.messages.projected",
+    "chat.regeneration.cut-record",
     "chat.regeneration.rejected",
     "chat.request.compatibility-retry",
     "chat.request.dispatch",

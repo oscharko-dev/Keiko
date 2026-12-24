@@ -5170,7 +5170,20 @@ function createKeptResponseVersion(
   // The version is written by now. A withdrawal that fails leaves it marked, which claims too
   // little and never too much, so the turn does not fail for it.
   if (kept.answer.cut === undefined) {
-    runPostCommitMemoryEffect(deps, kept.correlationId, "chat.regeneration.cut-record", mark);
+    try {
+      mark();
+    } catch (error) {
+      emitServerDiagnostic(
+        deps.diagnostics,
+        serverDiagnosticFromError({
+          correlationId: kept.correlationId,
+          operation: "chat.regeneration.cut-record",
+          source: "chat.regeneration.post-commit",
+          error,
+          redact: (message) => String(deps.redactor(message)),
+        }),
+      );
+    }
   }
   return version;
 }

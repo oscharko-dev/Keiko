@@ -5178,6 +5178,8 @@
     "chat.memory.auto-maintenance",
     "chat.memory.maintenance",
     "chat.memory.post-commit",
+    "chat.regeneration.cut-record",
+    "chat.regeneration.post-commit",
     "chat.regeneration.rejected",
     "chat.scope-update-conflict",
     "chat.send.rejected",
