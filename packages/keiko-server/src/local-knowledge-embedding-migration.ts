@@ -450,7 +450,7 @@ async function waitForPodsBeingIndexed(
   return busy.map((pod) => String(pod.capsuleId));
 }
 
-// Whether another process recorded a change of its own over this run's.
+// Whether this run's change is no longer the recorded one: another process replaced or ended it.
 function overtaken(store: KnowledgeStore, runId: string): boolean {
   return readEmbeddingMigrationTarget(store)?.runId !== runId;
 }
@@ -557,6 +557,8 @@ async function reembedAndCutOver(
     );
     if (!reachable) return "target-changed";
     if (signal.aborted) return undefined;
+    // An overtaken run waits for nothing and reopens no pod of the other change.
+    if (overtaken(store, runId)) break;
     // Waiting for an indexing run is no round of its own: what the run changed is counted below.
     const waitedFor = await waitForPodsBeingIndexed(store, signal, correlationId);
     for (const capsuleId of waitedFor) attempted.delete(capsuleId);
@@ -576,7 +578,7 @@ function publishChange(
   correlationId: string,
   runId: string,
 ): RunEndReason | undefined {
-  // Another process recorded a change of its own meanwhile: that one settles and publishes it.
+  // Another process replaced or ended this run's change: nothing here is this run's to publish.
   if (overtaken(store, runId)) {
     refuse(correlationId, "run-changed", { status: 409, body: {} });
     return undefined;
