@@ -20,7 +20,10 @@ import type {
 
 const MAX_PENDING_RECORDS = 64;
 const MAX_APPROVED_RECORDS = 64;
-const MAX_BINDING_RECORDS = 64;
+// The replay memory of a run: every ask it has shown stays known until it expires, also once it was
+// decided. It grants nothing, so it takes none of the places above and is sized for a whole run's
+// tool calls, far past what a run can ask within one hour.
+const MAX_BINDING_RECORDS = 10_000;
 const MAX_DECLINED_RECORDS = 64;
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/u;
 
@@ -183,6 +186,8 @@ export interface CodingToolApprovalBridge extends CodingToolApprovalProofVerifie
   readonly declineProposal?: (runId: string, proposalId: string) => void;
   /** Ends that run's wait for that id like a decline, without recording a person's "no". */
   readonly refuseProposal?: (runId: string, proposalId: string) => void;
+  /** Ends a tool ask that will not be approved. It keeps its place in the replay memory only. */
+  readonly forgetPermission?: (runId: string, requestId: string) => void;
   readonly observePermission: (input: CodingToolApprovalObservation) => boolean;
   readonly activatePermission: (input: CodingToolApprovalActivation) => boolean;
   readonly invalidateRun: (runId: string) => void;
@@ -255,6 +260,9 @@ export function createCodingToolApprovalBridge(
     },
     refuseProposal: (runId, proposalId): void => {
       recordDecline(refused, runId, proposalId);
+    },
+    forgetPermission: (runId, requestId): void => {
+      pending.delete(permissionKey(runId, requestId));
     },
     proposalDeclined: (runId, proposalId): boolean =>
       declined.has(permissionKey(runId, proposalId)),

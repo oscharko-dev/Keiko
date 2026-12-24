@@ -1339,7 +1339,12 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const approvals = this.deps.codingToolApprovals;
     const settle =
       request.cause === "queue-full" ? approvals?.refuseProposal : approvals?.declineProposal;
-    if (this.active?.context.runId !== request.runId || !isOwnedGitApproval(request)) return false;
+    if (this.active?.context.runId !== request.runId) return false;
+    if (!isOwnedGitApproval(request)) {
+      // The runtime is told "no" by the permission port; the bridge only has to let the ask go.
+      approvals?.forgetPermission?.(request.runId, request.requestId);
+      return false;
+    }
     if (settle === undefined) return false;
     settle(request.runId, request.requestId);
     return true;
