@@ -298,6 +298,18 @@ describe("document corpus lab: measured job process", () => {
   });
 });
 
+// The cell counts of every document table's lines, header and rows: one count when they are in step.
+function documentTableCells(markdown) {
+  const counts = new Set();
+  let inTable = false;
+  for (const line of markdown.split("\n")) {
+    if (line.startsWith("| Id |")) inTable = true;
+    else if (!line.startsWith("|")) inTable = false;
+    if (inTable) counts.add(line.split(" | ").length);
+  }
+  return [...counts];
+}
+
 function stubSpawn(byMode) {
   return async (spec) => byMode[spec.mode](spec);
 }
@@ -992,9 +1004,14 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
     expect(toMarkdown(result)).toContain(
       "All documents in one job: crash; differs from single jobs: not comparable",
     );
+    expect(documentTableCells(toMarkdown(result))).toHaveLength(1);
     // An all-documents job without an end, or a resumed run without one, is not comparable either.
     for (const [all, resumedStatus] of [
-      [indexedSingle(fixture.entries, { job: { status: "no-terminal-event" } }), "succeeded"],
+      // Without an end the job reached no document: nothing was measured against the single jobs.
+      [
+        indexedSingle(fixture.entries, { job: { status: "no-terminal-event" }, documents: {} }),
+        "succeeded",
+      ],
       [indexedSingle(fixture.entries), "no-terminal-event"],
     ]) {
       const noEnd = await runCorpus(
@@ -1015,7 +1032,28 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
         countsEqual: null,
         differsFromUninterrupted: null,
       });
+      expect(noEnd.allDocuments.differsFromSingle).toEqual(
+        resumedStatus === "succeeded" ? null : [],
+      );
     }
+    // A single job without an end measured nothing either: no difference is claimed for it.
+    const singleNoEnd = await runCorpus(
+      { documents: fixture.entries },
+      {
+        cacheDir: fixture.cacheDir,
+        runDir: join(fixture.cacheDir, "run-single-no-end"),
+        log: () => undefined,
+        spawn: stubSpawn({
+          single: indexedSingle(fixture.entries, {
+            job: { status: "no-terminal-event" },
+            documents: {},
+          }),
+          all: indexedSingle(fixture.entries),
+          "cancel-resume": cancelResumeStub(sameState(fixture, { settled: 1 })),
+        }),
+      },
+    );
+    expect(singleNoEnd.allDocuments.differsFromSingle).toEqual([]);
   });
 
   it("names a cancel ignored to the end and a cancel never sent as the product's findings", async () => {
@@ -1215,6 +1253,8 @@ describe("document corpus lab: after-job failures, attribution and partial resul
       "(not counted): crash; problems: crash; cancelled at unknown, the job left no result",
     );
     expect(toMarkdown(result)).toContain("observed before the failure");
+    // Header and rows of the document table stay in step.
+    expect(documentTableCells(toMarkdown(result))).toHaveLength(1);
     expect(toMarkdown(failedResult({ setup: {}, reason: "r" }))).not.toContain("observed before");
   });
 

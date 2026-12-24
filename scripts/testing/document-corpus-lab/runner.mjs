@@ -226,18 +226,23 @@ function projection(result, available) {
   return out;
 }
 
+// Only documents both sides measured are compared: a side without a key is not comparable.
 function differingIds(left, right) {
-  return Object.keys(left).filter((id) => left[id] !== right[id]);
+  return Object.keys(left).filter((id) => right[id] !== undefined && left[id] !== right[id]);
 }
 
+// A job that left a result and reached its end; any other measured nothing to compare with.
+function endedJob(job) {
+  return job.status === "completed" && job.result.job.status !== NO_END;
+}
+
+// The single jobs' outcomes; a document whose single job left no result or no end has no key, so
+// no difference is claimed for it (its job is a finding anyway).
 function singleKeys(records, available) {
   const out = {};
   for (const entry of available) {
     const { job } = records.get(entry.id);
-    out[entry.id] =
-      job.status === "completed"
-        ? outcomeKey(job.result.documents[fileNameFor(entry)])
-        : job.status;
+    if (endedJob(job)) out[entry.id] = outcomeKey(job.result.documents[fileNameFor(entry)]);
   }
   return out;
 }
@@ -253,6 +258,10 @@ async function runAllDocuments(ctx, available, records) {
   if (job.status !== "completed")
     return { status: job.status, problems: [job.status], differsFromSingle: null, job };
   const own = projection(job.result, available);
+  // Without an end the job did not reach every document, so no difference was measured either.
+  const differsFromSingle = endedJob(job)
+    ? differingIds(own, singleKeys(records, available))
+    : null;
   return {
     status: job.result.job.status,
     problems: [
@@ -260,7 +269,7 @@ async function runAllDocuments(ctx, available, records) {
       ...jobStatusProblems(job.result.job, expectedJobStatus(available)),
       ...uncancelledJobProblems(job.result.job),
     ],
-    differsFromSingle: differingIds(own, singleKeys(records, available)),
+    differsFromSingle,
     counts: job.result.counts,
     projection: own,
     job,

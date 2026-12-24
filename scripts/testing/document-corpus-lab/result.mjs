@@ -161,6 +161,12 @@ function describe(outcome) {
   return outcome.cause === undefined ? outcome.outcome : `${outcome.outcome} ${outcome.cause}`;
 }
 
+// The one header of every document table, in step with `documentLines`.
+const DOCUMENT_HEADER = [
+  "| Id | Address | Properties | Expected | Observed | Problems | Verdict |",
+  "| --- | --- | --- | --- | --- | --- | --- |",
+];
+
 function documentLines(documents) {
   return documents.map(
     (row) =>
@@ -238,8 +244,7 @@ function failedMarkdown(result) {
     ...jobLines,
     "## Documents observed before the failure (not counted)",
     "",
-    "| Id | Properties | Expected | Observed | Problems | Verdict |",
-    "| --- | --- | --- | --- | --- | --- |",
+    ...DOCUMENT_HEADER,
     ...documentLines(rows),
     "",
   ].join("\n");
@@ -278,8 +283,7 @@ export function toMarkdown(result) {
     "",
     `## Documents${counted}`,
     "",
-    "| Id | Address | Properties | Expected | Observed | Problems | Verdict |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    ...DOCUMENT_HEADER,
     ...documentLines(result.documents),
     "",
     `## Whole corpus${counted}`,
