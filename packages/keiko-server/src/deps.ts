@@ -6498,11 +6498,7 @@ function sharedCodingRuntimeServices(
   };
 }
 
-function codingRunWindowFields(
-  args: UiHandlerRuntimeAssemblyArgs,
-  shared: WorkbenchSlotSharedServices,
-  runProjection: CodingSafeActivityProjection | undefined,
-): Pick<
+type CodingRunWindowFields = Pick<
   UiHandlerRuntimeServices,
   | "codingRuntimeControlPlane"
   | "codingAppSessionChannel"
@@ -6514,7 +6510,13 @@ function codingRunWindowFields(
   | "workbenchSlots"
   | "primaryRunWindow"
   | "setActorSupport"
-> {
+>;
+
+function codingRunWindowFields(
+  args: UiHandlerRuntimeAssemblyArgs,
+  shared: WorkbenchSlotSharedServices,
+  runProjection: CodingSafeActivityProjection | undefined,
+): CodingRunWindowFields {
   const bootstrap = buildWorkbenchBootstrap(args, shared);
   const primary = buildWorkbenchWindow(args, bootstrap, shared, 0);
   const workbenchSlots = buildAdditionalWorkbenchViews(args, shared, bootstrap);
