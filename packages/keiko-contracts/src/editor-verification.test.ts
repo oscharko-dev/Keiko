@@ -228,13 +228,7 @@ describe("isEditorVerificationEvent", () => {
         status: "failed",
         durationMs: 5,
       },
-      // A report with no step proved nothing, so only a failed one is valid without results.
-      {
-        schemaVersion: V,
-        kind: "run-completed",
-        runId: "r",
-        report: { ...report(), overallStatus: "failed" },
-      },
+      { schemaVersion: V, kind: "run-completed", runId: "r", report: report() },
       { schemaVersion: V, kind: "run-cancelled", runId: "r" },
       { schemaVersion: V, kind: "run-failed", runId: "r", reason: "backend-unavailable" },
     ];

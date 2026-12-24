@@ -135,7 +135,13 @@ describe.skipIf(process.platform === "win32")("asking Podman itself (#4885)", ()
   }, 20_000);
 
   it("reads a missing client as not running", async () => {
+    // An empty PATH: a client the machine itself has installed must not answer for the missing one.
     const cwd = folder();
-    expect(await ask({ bin: cwd, cwd })).toBe("refused");
+    const answer = await CONTAINER_ENGINE_QUESTIONS.podman({
+      cwd,
+      processEnv: { PATH: cwd, HOME: "/home/person" },
+      platform: process.platform,
+    });
+    expect(answer).toBe("refused");
   });
 });
