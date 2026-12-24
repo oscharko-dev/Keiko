@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createOriginLocksFixture } from "../test-utils/origin-locks-fixture";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
 
@@ -1072,5 +1072,133 @@ describe("an admission whose callback keeps throwing", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(onAdmitted).toHaveBeenCalledTimes(2);
     [...held, queued].forEach((admission) => admission.release());
+  });
+});
+
+// #71: every tab of a browser shares the four slots, and a waiter in one document reached the
+// holders of the others only at their next five-second check.
+describe("a waiter in another document", () => {
+  const channels = new Set<{ onmessage: ((event: MessageEvent<unknown>) => void) | null }>();
+  const posted: unknown[] = [];
+  class SyncBroadcastChannel {
+    onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+    constructor() {
+      channels.add(this);
+    }
+    postMessage(data: unknown): void {
+      posted.push(data);
+      for (const other of channels) {
+        if (other !== this) other.onmessage?.(new MessageEvent("message", { data }));
+      }
+    }
+    close(): void {
+      channels.delete(this);
+    }
+  }
+  type Capacity = typeof import("./browser-stream-capacity");
+
+  // Each document of the browser runs its own copy of the module over the same locks.
+  async function twoDocuments(): Promise<readonly [Capacity, Capacity]> {
+    vi.resetModules();
+    const first = await import("./browser-stream-capacity");
+    vi.resetModules();
+    const second = await import("./browser-stream-capacity");
+    vi.useFakeTimers();
+    vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
+    vi.stubGlobal("BroadcastChannel", SyncBroadcastChannel);
+    posted.length = 0;
+    onTestFinished(() => {
+      first.resetBrowserStreamCapacityForTests();
+      second.resetBrowserStreamCapacityForTests();
+      channels.clear();
+    });
+    return [first, second];
+  }
+
+  it("is served by a shared-pool stream within half a second, and only one gives way", async () => {
+    const [other, own] = await twoDocuments();
+    const released = vi.fn();
+    const direct = other.admitDirectBrowserStream(vi.fn(), { nonReplayable: true });
+    const pool = Array.from({ length: 3 }, () =>
+      other.acquirePersistentBrowserStreamCapacity(vi.fn(), released),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    const admitted = vi.fn();
+    const waiter = own.admitDirectBrowserStream(admitted, { nonReplayable: true });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(admitted).toHaveBeenCalledOnce();
+    expect(released.mock.calls).toEqual([["expired"]]);
+    expect(posted).toEqual(["waiting"]);
+    [direct, waiter].forEach((admission) => {
+      admission.release();
+    });
+    pool.forEach((release) => {
+      release();
+    });
+  });
+
+  it("is served before the shared-pool streams that queued ahead of it", async () => {
+    const [other, own] = await twoDocuments();
+    const direct = other.admitDirectBrowserStream(vi.fn(), { nonReplayable: true });
+    const pool = Array.from({ length: 3 }, () =>
+      other.acquirePersistentBrowserStreamCapacity(vi.fn(), vi.fn()),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const opened = vi.fn();
+    const handedOn = vi.fn();
+    const queued = Array.from({ length: 3 }, () =>
+      own.acquirePersistentBrowserStreamCapacity(opened, handedOn),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    const admitted = vi.fn();
+    const waiter = own.admitDirectBrowserStream(admitted, { nonReplayable: true });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(admitted).toHaveBeenCalledOnce();
+    expect(opened).not.toHaveBeenCalled();
+    expect(handedOn.mock.calls).toEqual([["expired"]]);
+    [direct, waiter].forEach((admission) => {
+      admission.release();
+    });
+    [...pool, ...queued].forEach((release) => {
+      release();
+    });
+  });
+
+  it("is not announced to the others while its own document is hidden, but once it is visible", async () => {
+    const [other, own] = await twoDocuments();
+    const held = Array.from({ length: 4 }, () =>
+      other.admitDirectBrowserStream(vi.fn(), { priority: "background" }),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const admitted = vi.fn();
+    const waiter = own.admitDirectBrowserStream(admitted, { nonReplayable: true });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(posted).toEqual([]);
+    expect(admitted).not.toHaveBeenCalled();
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(admitted).toHaveBeenCalledOnce();
+    [...held, waiter].forEach((admission) => {
+      admission.release();
+    });
+  });
+
+  it("tells nobody when a shared-pool stream waits, so the pool keeps its five-second turns", async () => {
+    const [other, own] = await twoDocuments();
+    const released = vi.fn();
+    const pool = Array.from({ length: 3 }, () =>
+      other.acquirePersistentBrowserStreamCapacity(vi.fn(), released),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    const cancel = own.acquirePersistentBrowserStreamCapacity(vi.fn(), vi.fn());
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(posted).toEqual([]);
+    expect(released).not.toHaveBeenCalled();
+    cancel();
+    pool.forEach((release) => {
+      release();
+    });
   });
 });

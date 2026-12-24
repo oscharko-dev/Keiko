@@ -12,6 +12,7 @@ import { workspaceStorageArgs } from "./support/workspace-storage.js";
 
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 const PARALLEL_CHATS = 5;
+const PARALLEL_TABS = 4;
 const TURN_PAGE_PATH = "/api/desktop/chat/turns";
 const TURN_PATH = "/api/desktop/chat/stream";
 const projects: string[] = [];
@@ -125,7 +126,7 @@ test("five parallel answers share one connection and leave the page responsive @
   for (const chat of chats)
     await send(chat, "KEIKO_E2E_PACED delay=200 cps=60 chars=900 Summarize the release notes.");
   for (const chat of chats)
-    await expect(chat.getByText("Keiko waits.").first()).toBeVisible({ timeout: 15_000 });
+    await expect(chat.getByText("Keiko waits.").first()).toBeVisible({ timeout: 3_000 });
   await keepScreenshot(page, "five-parallel-answers");
 
   // Every answer is still open here. On connections of their own they left one of the six.
@@ -144,6 +145,34 @@ test("five parallel answers share one connection and leave the page responsive @
     });
   expect(requests.filter((path) => path === TURN_PATH)).toHaveLength(PARALLEL_CHATS);
   expect(requests.filter((path) => path === TURN_PAGE_PATH)).toHaveLength(1);
+});
+
+// #71: the tabs of a browser share its few connections, and every tab holds some of its own.
+test("four tabs answer at the same time, and none waits for another @smoke", async ({
+  page,
+  context,
+  request,
+}) => {
+  const projectPath = await createProject(request);
+  const created: OpenedChat[] = [];
+  for (let index = 1; index <= PARALLEL_TABS; index += 1)
+    created.push(await createChat(request, projectPath, `Tab ${String(index)}`));
+  // Every tab shows the same windows (#4667); each one asks in a chat of its own.
+  const chats: Locator[] = [];
+  for (let index = 0; index < PARALLEL_TABS; index += 1) {
+    const tab = index === 0 ? page : await context.newPage();
+    const own = (await openChats(tab, created))[index];
+    if (own === undefined) throw new Error("The conversation window did not open.");
+    await own.getByRole("textbox", { name: "Chat message" }).waitFor();
+    chats.push(own);
+  }
+  for (const chat of chats) {
+    await chat.page().bringToFront();
+    await send(chat, "KEIKO_E2E_PACED delay=200 cps=60 chars=2400 Summarize the release notes.");
+    // The other answers are still running for half a minute; the first word comes all the same.
+    await expect(chat.getByText("Keiko waits.").first()).toBeVisible({ timeout: 3_000 });
+  }
+  for (const chat of chats) await expect(chat.getByText("Receiving response")).toBeVisible();
 });
 
 test("a long conversation can be read back to its first message @smoke", async ({
