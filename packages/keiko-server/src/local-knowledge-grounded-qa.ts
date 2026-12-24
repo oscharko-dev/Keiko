@@ -1015,9 +1015,13 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     if (input.citationRepair !== true) this.lastAnswer = content;
     const original = this.mixedRepairOriginal(input);
     const returned = original === undefined ? content : this.validatedRepair(original, content);
-    const cut = response.finishReason === "length" && !isFollowUpSearchShaped(content);
+    // Only where a search is offered is a one-line search request no answer.
+    const request =
+      input.followUpSearchInstruction !== undefined && isFollowUpSearchShaped(content);
+    const cut = response.finishReason === "length" && !request;
     if (input.citationRepair !== true) this.answerCut = cut;
-    else this.repairCut = returned === original ? this.answerCut : cut;
+    // A repair on a tool turn only adds markers to the first answer: its text ends where that did.
+    else this.repairCut = original === undefined ? cut : this.answerCut;
     return returned;
   }
 

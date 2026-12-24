@@ -1540,6 +1540,16 @@ describe("weakly supported citations", () => {
     expect(answer.uncertainty.map((marker) => marker.kind)).toContain("incomplete-answer");
   });
 
+  it("keeps the cut mark when a mixed repair only adds markers to the cut answer", async () => {
+    const first = "The release checklist covers signing, notarization and upload";
+    const answer = await askWith(first, "cut-marked", undefined, undefined, {
+      finishReason: "length",
+      chatToolTurn: repairToolTurn([]),
+      repair: { content: `${first} [1]`, finishReason: "stop" },
+    });
+    expect(answer.uncertainty.map((marker) => marker.kind)).toContain("incomplete-answer");
+  });
+
   it("adds no caveat when the claim shares its wording with the cited excerpt", async () => {
     const answer = await askWith(
       "The release checklist covers signing, notarization and upload [1].",

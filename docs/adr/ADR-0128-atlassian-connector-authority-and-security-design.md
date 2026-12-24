@@ -2084,7 +2084,7 @@ answer through an `answer-cut` update that logs only the reason. The records liv
 `chat_answer_cuts`, created beside the numbered migrations: 1.9.0 refuses a tool transcript with a
 key it does not know, and with it the whole Chat, but opens a store that has a table it does not
 read. After such a downgrade the text is there without the mark. The Chat words the record under
-that exact text and offers Continue answer on the latest one, a copy, voice and a coding handoff
+that exact text and offers Continue answer while that answer is the Chat's last, a copy, voice and a coding handoff
 carry the note, the history sent to the model, recalled excerpts and the Git change description name
 the answer as cut off, neither the deterministic nor the model-written summary takes anything from
 it, and memory learning reads the person's words but not the unfinished text. A later run of the same turn that

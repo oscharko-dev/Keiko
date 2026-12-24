@@ -1,5 +1,8 @@
 import type { ChatMessage } from "./store/index.js";
-import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  chatCutAnswerReason,
+  chatTurnEndAnswerFingerprint,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import * as promptBudget from "./chat-prompt-budget.js";
 import {
   DEFAULT_PARALLEL_SESSION_LIMIT,
@@ -5205,6 +5208,27 @@ describe("desktop chat SSE streaming handler", () => {
           const { body } = outcome as { body: { messages: readonly ChatMessage[] } };
           expect(body.messages.flatMap((m) => m.toolTranscript?.cutAnswers ?? [])).toEqual(records);
         }
+      });
+
+      // A cut can split an emoji; the store keeps the lone half as U+FFFD.
+      it("still names an answer cut in the middle of a character", async () => {
+        const chatId = seedChat();
+        const response: NormalizedResponse = {
+          ...normalizedResponse("The total is \uD83D"),
+          finishReason: "length",
+        };
+        const model: ModelPort = {
+          call: () => Promise.resolve(response),
+          async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+            yield await Promise.resolve({ type: "done", response });
+          },
+        };
+        await handler(routeContext(turnInput(chatId), captureRes().res), deps(model));
+        const messages = store.listMessages(chatId);
+        const answer = messages.filter(({ role }) => role === "assistant").at(-1);
+        const records = messages.flatMap((message) => message.toolTranscript?.cutAnswers ?? []);
+        expect(answer?.content).toBe("The total is \uFFFD");
+        expect(chatCutAnswerReason(records, answer?.content ?? "")).toBe("length");
       });
 
       it("commits no cut answer whose record could not be written", async () => {

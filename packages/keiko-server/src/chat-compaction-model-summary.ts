@@ -988,11 +988,22 @@ function compactionSourceMessages(
   if (record.conversationCoverage === undefined) return input.historyPrefix;
   if (record.conversationCoverage.historyRevision !== deps.store.chatHistoryRevision(input.chatId))
     return [];
-  return (record.sourceSpans ?? []).slice(-128).flatMap((source) => {
+  const sampled = (record.sourceSpans ?? []).slice(-128).flatMap((source) => {
     if (source.kind !== "message") return [];
     const message = deps.store.findMessageById(source.stableId);
     return message?.chatId === input.chatId ? [message] : [];
   });
+  return sampled.filter(followsItsQuestion);
+}
+
+// A sample can start a block on an answer whose question, with the record that it was cut, is not in
+// it (#4885). Such an answer is left out rather than read as a finished one.
+function followsItsQuestion(
+  message: ChatMessage,
+  index: number,
+  sampled: readonly ChatMessage[],
+): boolean {
+  return message.role !== "assistant" || sampled[index - 1]?.role === "user";
 }
 
 function persistSummaryEnrichment(

@@ -3215,14 +3215,17 @@ export function keptChatAnswer(
   modelId: string,
 ): KeptChatAnswer {
   const cut = assistantAnswerCut(response, modelId);
-  const content = currentContentRedactor(deps)(response.content) as string;
+  // A cut can split a character: the store keeps the lone half as U+FFFD, so the answer is that
+  // text from here on, or a stored version would not match its own row.
+  const redacted = currentContentRedactor(deps)(response.content) as string;
+  const content = redacted.replace(/\p{Cs}/gu, "\uFFFD");
   assertUsableAssistantContent(content, modelId);
   return { content, cut };
 }
 
 /**
  * Stored BEFORE the answer: a cut answer that could not be marked is never committed, and a record
- * whose answer never follows only matters if a later turn writes that very text.
+ * whose answer never follows only matters if that very text is written after all.
  */
 export function markCutAnswer(
   deps: UiHandlerDeps,

@@ -7689,14 +7689,18 @@ describe("The note under an answer cut at the length limit", () => {
       makeMessage({ id: "a-cut", role: "assistant", content: PART, timestamp: 2, ...answer }),
     ];
   }
-  function renderChat(messages: ChatMessage[], start = vi.fn()): ReturnType<typeof vi.fn> {
+  function renderChat(
+    messages: ChatMessage[],
+    start = vi.fn(),
+    session: Partial<ChatSessionApi> = {},
+  ): ReturnType<typeof vi.fn> {
     window.localStorage.setItem(I18N_STORAGE_KEY, "en");
     const sendMessage = vi.fn().mockResolvedValue(undefined);
     render(
       <I18nProvider>
         <CodingTaskHandoffProvider value={start}>
           <ChatSessionProvider
-            value={makeSession({ activeChat: makeChat(), messages, sendMessage })}
+            value={makeSession({ activeChat: makeChat(), messages, sendMessage, ...session })}
           >
             <ChatWindow />
           </ChatSessionProvider>
@@ -7708,9 +7712,10 @@ describe("The note under an answer cut at the length limit", () => {
   async function renderCut(
     messages: ChatMessage[],
     start = vi.fn(),
+    session: Partial<ChatSessionApi> = {},
   ): Promise<ReturnType<typeof vi.fn>> {
     await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
-    const sendMessage = renderChat(messages, start);
+    const sendMessage = renderChat(messages, start, session);
     await screen.findByText(/one, two/u);
     return sendMessage;
   }
@@ -7733,6 +7738,12 @@ describe("The note under an answer cut at the length limit", () => {
       makeMessage({ id: "u-next", content: "Thanks", timestamp: 3 }),
       makeMessage({ id: "a-next", role: "assistant", content: "Gladly.", timestamp: 4 }),
     ]);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+  });
+
+  it("offers no continuation while a send is running", async () => {
+    await renderCut(turn(), vi.fn(), { sending: true });
     expect(await screen.findByText(title)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: continueName })).toBeNull();
   });

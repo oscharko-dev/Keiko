@@ -964,9 +964,9 @@ function isCutUpdate(update: ChatToolTranscriptUpdate): update is CutUpdate {
   return update.kind === "answer-cut" || update.kind === "answer-whole";
 }
 /**
- * A cut record lives beside the transcript. It does not count as a change of the Chat's history:
- * the answer it describes is written after it and counts, and counting both would throw away the
- * continuity checkpoint of an unchanged past.
+ * A cut record lives beside the transcript and does not count as a change of the Chat's history: it
+ * describes an answer that is only now written, so the continuity checkpoint of the unchanged past
+ * stays valid. Replacing an answer already counts through its own update.
  */
 function storeCutUpdate(db: DatabaseSync, id: string, update: CutUpdate): void {
   if (update.kind === "answer-cut") insertChatCutAnswer(db, id, update.cut);

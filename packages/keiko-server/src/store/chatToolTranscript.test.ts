@@ -528,6 +528,16 @@ describe("ordinary Chat structured tool transcript", () => {
       (entry) => entry.op === "chat.tool-transcript.marker-omitted",
     );
     expect(warned).toHaveLength(1);
+    // Another unreadable row is another finding.
+    db.prepare("INSERT INTO chat_answer_cuts (message_id, answer, reason) VALUES (?, ?, ?)").run(
+      id,
+      "5:0000000c",
+      "another-reason",
+    );
+    store.findMessageById(id);
+    expect(
+      logs.events.filter((entry) => entry.op === "chat.tool-transcript.marker-omitted"),
+    ).toHaveLength(2);
   });
 
   it("leaves the Chat's history revision alone, which the answer itself moves", () => {
