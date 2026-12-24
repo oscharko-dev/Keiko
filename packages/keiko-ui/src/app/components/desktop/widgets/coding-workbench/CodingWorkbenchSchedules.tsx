@@ -212,6 +212,16 @@ interface ScheduleView {
   readonly act: (scheduleId: string, action: CodingWorkbenchScheduleAction) => Promise<void>;
 }
 
+// A read that failed before a pairing says nothing about the channel the pairing opened.
+function useListFailure(redemptions: number): readonly [boolean, (failed: boolean) => void] {
+  const [failedUnder, setFailedUnder] = useState<number | undefined>(undefined);
+  const setFailed = useCallback(
+    (failed: boolean): void => setFailedUnder(failed ? redemptions : undefined),
+    [redemptions],
+  );
+  return [failedUnder === redemptions, setFailed];
+}
+
 function useTaskSchedules(
   taskId: string | undefined,
   runActive: boolean,
@@ -228,13 +238,7 @@ function useTaskSchedules(
     setRevision((current) => current + 1);
   }, []);
   const redemptions = useCodingAppSessionRedemptions();
-  // A read that failed before a pairing says nothing about the channel the pairing opened.
-  const [failedUnder, setFailedUnder] = useState<number | undefined>(undefined);
-  const setListFailed = useCallback(
-    (failed: boolean): void => setFailedUnder(failed ? redemptions : undefined),
-    [redemptions],
-  );
-  const listFailed = failedUnder === redemptions;
+  const [listFailed, setListFailed] = useListFailure(redemptions);
   const { followRun, runReads } = useFollowRun(onWakeMayHaveRun);
   const listed = useWakeFollow(followRun);
   const showSchedules = useCallback(
