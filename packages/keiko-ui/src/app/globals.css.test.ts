@@ -4202,8 +4202,12 @@ describe("Issue #1298 — input + navigation components (Design System 0.4.0)", 
 
   // ── 3. The canonical .c-* navigation primitives consume their component tokens exactly.
   it("ships the canonical .c-* navigation primitives consuming the nav component tokens", () => {
-    expect(cssBlock("\n.c-crumbs a,")).toContain("var(--breadcrumb-text)");
-    expect(cssBlock("\n.c-crumbs a:hover {")).toContain("var(--breadcrumb-surface-hover)");
+    expect(cssBlock("\n.c-crumbs > :is(a, button, span):not(:where(.ico)) {")).toContain(
+      "var(--breadcrumb-text)",
+    );
+    expect(cssBlock("\n.c-crumbs > :is(a, button):hover {")).toContain(
+      "var(--breadcrumb-surface-hover)",
+    );
     expect(cssBlock('\n.c-utab[aria-selected="true"]::after {')).toContain(
       "var(--tab-underline-indicator)",
     );
