@@ -259,15 +259,25 @@ complete substitute: SonarCloud's `shelldre:S7679` (bind a positional parameter 
 `shelldre:S7688` (`[[` over `[`) have no shellcheck equivalent, so review changed shell by hand
 against those two as well.
 
-**HTML coverage is limited.** The local runner selects SonarCloud's profile for JavaScript,
-TypeScript, CSS, JSON and YAML. It does not provide a verdict for SonarCloud's HTML rules (`Web:*`).
-For `design-system/*.html`, the pull request's hosted SonarCloud check supplies that verdict.
+**HTML has no proven verdict.** The local runner now selects SonarCloud's profile for HTML
+(`Web:*`) too, but its findings on `design-system/*.html` have not been compared with SonarCloud's.
+The pull request's hosted SonarCloud check supplies that verdict.
+
+**It cannot measure whole rule families.** SonarCloud's "Sonar way comprehensive" activates rules
+this server has no analyzer for: PowerShell, GitHub Actions, shell and Docker Compose. It also runs
+the taint analysis (`jssecurity` / `tssecurity`, for example `S8707`, a path built from a command
+line argument), more Docker, secrets and Python rules, and a newer JavaScript analyzer (`S7757` also
+reports a static value assigned in a constructor after other statements, which this server misses).
+PR #4923 passed this scan and SonarCloud then reported 27 findings. Two were Dockerfile rules the
+scan had not selected and now runs; the other 25 are of the kinds above. Every report therefore
+names what it did not measure. For a changed file of these kinds, only SonarCloud answers.
 
 **It is not the full analysis.** The complete verdict stays with SonarCloud on `dev` after
 integration ([`local-gates.md`](local-gates.md)). These things differ by construction:
 
 - the quality **profile** is SonarQube's built-in "Sonar way comprehensive", the one SonarCloud
-  applies to this project for JavaScript, TypeScript, CSS, JSON and YAML. A fresh SonarQube defaults
+  applies to this project. The runner selects it for JavaScript, TypeScript, CSS, JSON, YAML, Docker,
+  Python, HTML, XML, text and secrets. A fresh SonarQube defaults
   to the smaller "Sonar way core", which leaves `S9381` and `S9382` inactive, so `run-sonar.sh`
   selects comprehensive on every run and fails closed if the image lacks it. A built-in profile
   changes with its analyzer, so the pinned image's and SonarCloud's can differ: SonarCloud dropped
