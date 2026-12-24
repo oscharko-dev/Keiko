@@ -140,7 +140,10 @@ function readForListing(deps: ChoiceDeps, path: string, correlationId: string): 
   if (answered !== undefined && (answered.modelId !== undefined || answered.state === state))
     return answered.modelId;
   const read = readChoice(deps, "chat", configured, correlationId);
-  if (read === undefined || read.unread === true) return undefined;
+  if (read === undefined || read.unread) {
+    answeredForListing.delete(path);
+    return undefined;
+  }
   const modelId = read.modelId ?? undefined;
   answeredForListing.set(path, { modelId, state });
   return modelId;

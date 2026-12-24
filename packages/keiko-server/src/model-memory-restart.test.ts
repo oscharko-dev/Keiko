@@ -473,6 +473,22 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       expect(lines("gateway.model-choice.persistence").length).toBeLessThanOrEqual(1);
     });
 
+    it("follows its model and its file in a listing after the file was free", async () => {
+      const deps = await restart(await picked());
+      record(deps, B, false);
+      host.held = MODEL_CHOICE_FILES.chat;
+      await newChat(deps);
+      host.held = undefined;
+      const listed = (): string | undefined =>
+        withoutOwnerCheck(() => listedDefaultChatModelId(deps, "corr-poll"));
+      expect(listed()).toBe(A);
+      host.held = MODEL_CHOICE_FILES.chat;
+      record(deps, B, true);
+      expect(listed()).toBeUndefined();
+      host.held = undefined;
+      expect(listed()).toBe(B);
+    });
+
     it("is not named by a listing any more once a new Chat could not read it again", async () => {
       const deps = await restart(await picked());
       host.held = MODEL_CHOICE_FILES.chat;
