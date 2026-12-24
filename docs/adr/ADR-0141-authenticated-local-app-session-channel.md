@@ -467,7 +467,8 @@ challenge with that key and receives a new session under the same session identi
   extends a grant nor starts its count again. Of a gap longer than two observations (two minutes)
   only two minutes count, and the rest is recorded as `sleep-not-counted`: the computer slept, the
   process was suspended or stalled, or the clock was set forward. A long sleep therefore adds almost
-  nothing to the quiet time, and many short wake-ups add two minutes each at most.
+  nothing to the quiet time; a short wake-up adds the time awake and at most two minutes of the sleep
+  before it.
 - **A second absolute limit is deliberately not applied to the grant.** Work may go on for days.
 - **Sign-out, revocation and a restart end it at once.** Grants live in process memory and are listed
   under Settings → Security → Browser approvals, where they can be revoked. A browser that signs

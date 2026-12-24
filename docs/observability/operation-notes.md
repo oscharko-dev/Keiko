@@ -1769,7 +1769,7 @@ while another mutation is pending. Closed values and one duration only.
 `signed-out` or `replaced` (the browser received another session). `sleep-not-counted` (with
 `uncountedMs`) records a gap longer than two minutes between two observations of which only two
 minutes counted as quiet time: the computer slept, the process was suspended or stalled, or the clock
-was set forward. It carries the number of grants
+was set forward. Every line carries the number of grants
 held and no identity, key or cookie. A refused renewal is the `prove` action of
 `coding-app-session.browser-approval.state` with a state other than `active`.
 
