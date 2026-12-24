@@ -11,7 +11,10 @@ import {
   OPENCODE_RUNTIME_PROVIDER_ID,
   type OpenCodeContextGeometry,
 } from "./opencodeLaunchProfile.js";
-import type { CodingRuntimeRepositoryItemsAdmission } from "./codingRuntimeRepositoryItems.js";
+import {
+  NOTICEABLE_AGENT_NAME,
+  type CodingRuntimeRepositoryItemsAdmission,
+} from "./codingRuntimeRepositoryItems.js";
 
 /**
  * Per-agent models (#3903 AC1, owner decision 2026-10-25): as in standalone OpenCode, an agent may
@@ -19,8 +22,8 @@ import type { CodingRuntimeRepositoryItemsAdmission } from "./codingRuntimeRepos
  * subagent may use a smaller one. Every model is still one the Model Gateway serves: the one
  * gateway-bound provider declares the gateway's coding-capable models beside the run's own alias,
  * and an agent's `model` is honoured only when it names one of them. An override for any other
- * provider or model is refused and the agent keeps the run's model, so no model traffic leaves the
- * gateway; the person is told by name which agent runs on another model than it asks for. The
+ * provider or model is refused and the agent keeps the run's model, or the served one another
+ * setting gives it, so no model traffic leaves the gateway; the person is told by name which agent runs on another model than it asks for. The
  * gateway admits these models for the run's own capability and budgets.
  */
 export interface OpenCodeAgentModelBinding {
@@ -118,11 +121,12 @@ function agentExists(name: string, items: OpenCodeAdmittedAgents): boolean {
   );
 }
 
+// Told by the project agents notice, or switched off on purpose. The notice names only a noticeable
+// name and only its first ones; a withheld agent beyond that would otherwise be told nowhere.
 function toldElsewhere(name: string, items: OpenCodeAdmittedAgents): boolean {
-  return (
-    items.withheldAgents?.has(name) === true ||
-    items.refusedAgents?.some((refused) => refused.name === name) === true
-  );
+  const refusedAt = (items.refusedAgents ?? []).findIndex((refused) => refused.name === name);
+  if (refusedAt >= 0) return refusedAt < CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS;
+  return items.withheldAgents?.has(name) === true && NOTICEABLE_AGENT_NAME.test(name);
 }
 
 function admitSection(
@@ -133,7 +137,7 @@ function admitSection(
 ): void {
   for (const [name, entry] of Object.entries(plainRecord(section) ?? {})) {
     const model = plainRecord(entry)?.model;
-    if (model === undefined || model === null) continue;
+    if (model === undefined || model === null || model === "") continue;
     admitOverride(name, model, catalog, items, tally);
   }
 }

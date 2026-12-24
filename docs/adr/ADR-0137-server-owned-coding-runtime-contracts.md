@@ -2408,11 +2408,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   run's alias (`opencodeNativeAgentModels.ts`), the server-owned `agents` setting carries the
   `agents`/`agent` overrides of the user's global and the project's configuration that name one
   of them, an agent file keeps a `model` that names one, and every other model is refused
-  and counted. The agent then keeps the run's model, never silently: the run's one
+  and counted. The agent then keeps the run's model, or the served one another setting gives it, never silently: the run's one
   `native-agent-models-refused` event names each such agent, the model it asks for (left out when
   the text is no plain model name or looks like a credential) and the model it runs on, and the
   Workbench shows it as one calm notice with the next step. A setting for an agent the run does not
-  have is only counted. Standalone OpenCode has no such fallback. The gateway resolves such a request against that
+  have is only counted. Standalone OpenCode 2.5.1 fails such a subagent instead (`Model unavailable`, measured 2026-12-24). The gateway resolves such a request against that
   model's own profile (bounds, accounting, provider) under the run's capability and prompt budget;
   the run's own upstream id and any model it does not serve stay refused on the runtime lane.
   `coding-runtime.agent-models.bound` records the offered model, configured/refused override

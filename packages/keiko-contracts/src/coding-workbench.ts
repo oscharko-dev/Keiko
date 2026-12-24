@@ -315,7 +315,7 @@ export interface CodingWorkbenchReplacedAgentModel {
   readonly agent: string;
   /** The model the agent asks for; absent when its setting is no usable model name. */
   readonly wanted?: string | undefined;
-  /** The model it runs on; absent when that is the run's own model under an unusual name. */
+  /** The model it runs on; absent when Keiko knows that model under an unusual name. */
   readonly used?: string | undefined;
 }
 

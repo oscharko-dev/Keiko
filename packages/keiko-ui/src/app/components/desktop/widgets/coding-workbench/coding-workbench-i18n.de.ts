@@ -1974,7 +1974,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Diese Agenten laufen mit einem anderen Modell, weil Keiko kein aktives Coding-Modell mit dem gewünschten Namen hat: {agents}. Aktiviere das Modell in den Einstellungen oder gib dem Agenten eines, das Keiko hat, und starte dann eine neue Aufgabe.",
   "codingWorkbench.agentModels.item": "{agent} (gewünscht: {wanted}, benutzt: {used})",
   "codingWorkbench.agentModels.unreadableModel": "ein nicht lesbarer Modellname",
-  "codingWorkbench.agentModels.runModel": "das Modell der Aufgabe",
+  "codingWorkbench.agentModels.unusualModel": "ein anderes Modell",
   "codingWorkbench.event.agentModelsRefused":
     "{count} Agenten-Modelleinstellungen in der Konfiguration wurden nicht verwendet: Entweder ist ein Agentenname ungültig, oder es gibt den Agenten in diesem Lauf nicht.",
   "codingWorkbench.event.agentModelsRefused.one":

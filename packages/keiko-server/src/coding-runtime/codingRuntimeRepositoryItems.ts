@@ -279,7 +279,7 @@ interface Scan {
   readonly agentModel?: ((value: string) => string | undefined) | undefined;
 }
 
-const NOTICEABLE_NAME = /^[A-Za-z0-9][A-Za-z0-9._/:-]{0,79}$/u;
+export const NOTICEABLE_AGENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._/:-]{0,79}$/u;
 
 interface Candidate {
   readonly name: string;
@@ -476,7 +476,7 @@ async function barByShadowed(
 // Only a name in the notice's closed alphabet is ever shown to the person. A reserved name keeps
 // Keiko's own agent, whatever else the definition asks for.
 function noteRefusedAgent(scan: Scan, name: string, reason: RepositoryItemRefusalReason): void {
-  if (!NOTICEABLE_NAME.test(name)) return;
+  if (!NOTICEABLE_AGENT_NAME.test(name)) return;
   const nameRefusal = repositoryItemNameRefusal(name);
   scan.refusedAgents.push({ name, reason: nameRefusal ?? reason });
 }

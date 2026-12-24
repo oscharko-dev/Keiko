@@ -37,17 +37,17 @@ describe("the agent models notice", () => {
 
   it.each([undefined, "run-2"])("says nothing of another run's agents (%s)", (runId) => {
     render(<CodingRunAgentModelsNotice runId={runId} events={[event([REVIEWER])]} />);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
   it("says nothing when no agent of the run got another model", () => {
     render(<CodingRunAgentModelsNotice runId="run-1" events={[event([])]} />);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
   it.each([
-    ["en", "bench (asks for an unreadable model name, runs on the task's model)"],
-    ["de", "bench (gewünscht: ein nicht lesbarer Modellname, benutzt: das Modell der Aufgabe)"],
+    ["en", "bench (asks for an unreadable model name, runs on another model)"],
+    ["de", "bench (gewünscht: ein nicht lesbarer Modellname, benutzt: ein anderes Modell)"],
   ] as const)("lists several agents and says in %s what it cannot name", (language, text) => {
     const translate: CodingWorkbenchTranslate = (key, values) =>
       translateCodingWorkbench(language, key, values);

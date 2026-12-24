@@ -2,14 +2,8 @@
 import type { ReactNode } from "react";
 import type { CodingWorkbenchRefusedProjectAgent } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchRuntimeSseEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import { Icons } from "../../Icons";
-import { InlineMessage } from "../shared/InlineMessage";
-import {
-  useCodingWorkbenchTranslate,
-  type CodingWorkbenchTranslate,
-} from "./coding-workbench-i18n";
-
-const InfoIcon = Icons.info;
+import { CodingRunAgentNotice } from "./CodingRunAgentNotice";
+import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 
 const REASONS = ["restriction", "reserved-name", "invalid-name", "limit", "unreadable"] as const;
 
@@ -28,31 +22,15 @@ export function refusedProjectAgentsText(
 }
 
 /** The one calm notice for the displayed run: nothing failed, the run goes on without them. */
-export function CodingRunProjectAgentsNotice({
-  runId,
-  events,
-}: {
+export function CodingRunProjectAgentsNotice(props: {
   readonly runId: string | undefined;
   readonly events: readonly CodingWorkbenchRuntimeSseEvent[];
 }): ReactNode {
-  const t = useCodingWorkbenchTranslate();
-  const fact = events.findLast(
-    (event) =>
-      runId !== undefined &&
-      event.runId === runId &&
-      event.kind === "runtime-event" &&
-      event.eventKind === "native-project-agents-refused",
-  );
-  const agents = fact?.kind === "runtime-event" ? (fact.refusedProjectAgents ?? []) : [];
-  const text = refusedProjectAgentsText(agents, t);
-  return text.length === 0 ? null : (
-    <InlineMessage
-      tone="info"
-      compact
-      announce
-      icon={<InfoIcon size={18} />}
-      title={t("codingWorkbench.event.native-project-agents-refused")}
-      body={text}
+  return (
+    <CodingRunAgentNotice
+      {...props}
+      eventKind="native-project-agents-refused"
+      textOf={(fact, t) => refusedProjectAgentsText(fact.refusedProjectAgents ?? [], t)}
     />
   );
 }

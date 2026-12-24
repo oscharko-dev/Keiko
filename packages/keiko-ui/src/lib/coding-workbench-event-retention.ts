@@ -29,7 +29,13 @@ const TERMINAL_STATES = new Set<CodingWorkbenchRuntimeStateName>([
   "taken-over",
 ] as const);
 
-/** Approval, terminal, and recovery containment facts outlive ordinary observations when bounded. */
+// Told once per run and shown for as long as the run is: a long run must not push them out.
+const ONCE_PER_RUN_FACTS: ReadonlySet<string> = new Set([
+  "native-project-agents-refused",
+  "native-agent-models-refused",
+]);
+
+/** Approval, terminal, recovery and once-per-run facts outlive ordinary observations when bounded. */
 export function isPinnedCodingWorkbenchRuntimeEvent(
   event: CodingWorkbenchRuntimeSseEvent,
 ): boolean {
@@ -37,7 +43,9 @@ export function isPinnedCodingWorkbenchRuntimeEvent(
   if (TERMINAL_STATES.has(event.state)) return true;
   return (
     event.kind === "runtime-event" &&
-    (event.eventKind === "permission-requested" || event.eventKind === "failure-redacted")
+    (event.eventKind === "permission-requested" ||
+      event.eventKind === "failure-redacted" ||
+      ONCE_PER_RUN_FACTS.has(event.eventKind))
   );
 }
 

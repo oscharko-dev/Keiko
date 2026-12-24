@@ -4378,6 +4378,50 @@ describe("CodingWorkbenchWindow", () => {
     expect(scrollTop.value).toBe(1720);
   });
 
+  it("tells the person which agents this run replaced a model for, and which it does not offer", () => {
+    const fact = {
+      schemaVersion: "1" as const,
+      occurredAt: "2026-07-13T12:09:00.000Z",
+      kind: "runtime-event" as const,
+      runId: "run-1",
+      state: "running" as const,
+      revision: 2,
+    };
+    const running = liveState({
+      run: {
+        status: "ready",
+        error: null,
+        value: snapshot({ state: "running", runId: "run-1", revision: 2 }),
+      },
+      events: [
+        {
+          ...fact,
+          cursor: "run-1:1",
+          sequence: 1,
+          eventKind: "native-agent-models-refused",
+          refusedAgentModelCount: 0,
+          replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
+        },
+        {
+          ...fact,
+          cursor: "run-1:2",
+          sequence: 2,
+          eventKind: "native-project-agents-refused",
+          refusedProjectAgents: [{ name: "guarded", reason: "restriction" }],
+        },
+      ],
+    });
+    runtimeHookMock.mockReturnValue({ state: running, actions: actions() });
+    render(<CodingWorkbenchWindow selectedRoot={undefined} />);
+
+    expect(screen.getByRole("region", { name: "Agent model settings not used" })).toHaveTextContent(
+      "reviewer (asks for lab/gone, runs on gemma-large)",
+    );
+    expect(screen.getByRole("region", { name: "Project agents not offered" })).toHaveTextContent(
+      "guarded",
+    );
+  });
+
   // Seen in the 1.5.9 release walk (#4491): a Full access run created its own task branch, but the
   // branch control kept the branch the run began on, because the workspace was not read again.
   it("reads the workspace again once a run settles, so the branch control shows its task branch", () => {

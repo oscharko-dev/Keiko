@@ -8537,6 +8537,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "replace-root",
   "replace-token",
   "replaced",
+  "replacedAgentModels",
   "replacement-create-failed",
   "replacement-read-failed",
   "replacement-start-failed",

@@ -826,6 +826,11 @@ describe("repository item admission", () => {
         ".opencode/agents/gone.md": agent("lab/gone"),
         ".opencode/agents/odd.md": agent("[a, b]"),
         ".opencode/agents/plain.md": AGENT,
+        // No value is no wish: these keep the run's model without a notice.
+        ".opencode/agents/none-a.md": agent("null"),
+        ".opencode/agents/none-b.md": agent("~ # unset"),
+        ".opencode/agents/none-c.md": agent('""'),
+        ".opencode/agents/none-d.md": agent(""),
         "opencode.json": JSON.stringify({ agent: { bench: { mode: "subagent", model: "x/y" } } }),
       });
       const { port } = portFor(workspace, {
@@ -834,7 +839,17 @@ describe("repository item admission", () => {
 
       const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
 
-      expect([...admission.agents].sort()).toEqual(["bench", "gone", "odd", "own", "plain"]);
+      expect([...admission.agents].sort()).toEqual([
+        "bench",
+        "gone",
+        "none-a",
+        "none-b",
+        "none-c",
+        "none-d",
+        "odd",
+        "own",
+        "plain",
+      ]);
       expect(Object.fromEntries(admission.agentModels)).toEqual({
         own: { routed: "keiko-runtime/small" },
         gone: { wanted: "lab/gone" },

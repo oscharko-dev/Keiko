@@ -27,6 +27,6 @@ describe("the project agents notice", () => {
 
   it.each([undefined, "run-2"])("says nothing of another run's agents (%s)", (runId) => {
     render(<CodingRunProjectAgentsNotice runId={runId} events={[EVENT]} />);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 });

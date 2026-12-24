@@ -1896,7 +1896,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "These agents run on another model because Keiko has no active coding model of the name they ask for: {agents}. Activate the model in Settings, or give the agent one that Keiko has, then start a new task.",
   "codingWorkbench.agentModels.item": "{agent} (asks for {wanted}, runs on {used})",
   "codingWorkbench.agentModels.unreadableModel": "an unreadable model name",
-  "codingWorkbench.agentModels.runModel": "the task's model",
+  "codingWorkbench.agentModels.unusualModel": "another model",
   "codingWorkbench.event.agentModelsRefused":
     "{count} agent model settings in the configuration were not used: either an agent name is invalid, or this run does not have the agent.",
   "codingWorkbench.event.agentModelsRefused.one":

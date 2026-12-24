@@ -3692,6 +3692,7 @@
     "keiko-ui/app/components/desktop/widgets/chatReferenceFingerprint",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingHistoryPanel",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingRunAgentModelsNotice",
+    "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingRunAgentNotice",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingRunContextNotice",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingRunProjectAgentsNotice",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingTaskForkNotice",

@@ -384,7 +384,7 @@ function descriptionReader(kind: RepositoryItemKind): (value: string) => Step<st
 /**
  * An agent's own `model`, kept only as the gateway-bound model it names (#3903 AC1): the copy then
  * routes the agent through the Model Gateway. A model the gateway does not serve is dropped, the
- * agent keeps the run's model, and the outcome names the wish so that the person is told.
+ * agent keeps the run's model or the one a configuration document gives it, and the outcome names the wish so that the person is told.
  */
 function agentModelField(
   entries: readonly FrontmatterEntry[],
@@ -394,12 +394,17 @@ function agentModelField(
   return ok(routed === undefined ? undefined : (["model", JSON.stringify(routed)] as const));
 }
 
+// YAML spells "no value" as nothing, `~` or `null`; an empty text asks for no model either.
+const NO_MODEL = /^(?:~|null|Null|NULL|""|'')?$/u;
+
 function repositoryAgentModel(
   entries: readonly FrontmatterEntry[],
   context: RepositoryItemContext,
 ): RepositoryAgentModel | undefined {
   const entry = entryNamed(entries, "model");
   if (entry === undefined || context.agentModel === undefined) return undefined;
+  if (entry.continuation.length === 0 && NO_MODEL.test(stripInlineComment(entry.value)))
+    return undefined;
   const scalar = scalarOf(entry);
   if (!scalar.ok) return {};
   const routed = context.agentModel(scalar.value);

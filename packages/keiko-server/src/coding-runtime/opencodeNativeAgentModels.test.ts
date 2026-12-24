@@ -133,3 +133,34 @@ it("gives no model to a built-in agent whose name a definition withholds", () =>
   );
   expect(binding.agents).toEqual({});
 });
+
+describe("a model setting for an agent the run does not have", () => {
+  const catalog = { runModelId: "main", models: {} };
+  const setting = (name: string): Readonly<Record<string, unknown>> => ({
+    agent: { [name]: { model: "lab/gone" } },
+  });
+  const unused = (name: string, items: OpenCodeAdmittedAgents): number =>
+    openCodeAgentModelBinding([setting(name)], catalog, items).refused.unusedCount;
+
+  it("is left to the project agents notice when that one names the agent, or it is switched off", () => {
+    const refusedAgents = [{ name: "guarded", reason: "restriction-unrepresentable" }] as const;
+    expect(unused("guarded", { refusedAgents, withheldAgents: new Set(["guarded"]) })).toBe(0);
+    expect(unused("off", { withheldAgents: new Set(["off"]) })).toBe(0);
+  });
+
+  it("is counted when no notice can name the agent", () => {
+    expect(unused("My Agent", { withheldAgents: new Set(["My Agent"]) })).toBe(1);
+    const refusedAgents = Array.from({ length: 33 }, (_, index) => ({
+      name: `agent-${String(index)}`,
+      reason: "limit-exceeded" as const,
+    }));
+    expect(unused("agent-31", { refusedAgents })).toBe(0);
+    expect(unused("agent-32", { refusedAgents })).toBe(1);
+  });
+
+  it("is no setting when its model is empty", () => {
+    const binding = openCodeAgentModelBinding([{ agent: { general: { model: "" } } }], catalog);
+    expect(binding.refusedCount).toBe(0);
+    expect(binding.refused.replaced).toEqual([]);
+  });
+});

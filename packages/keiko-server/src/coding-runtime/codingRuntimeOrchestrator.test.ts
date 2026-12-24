@@ -51,7 +51,7 @@ import {
 } from "./codingRuntimeSnapshotStore.js";
 import { noteWindowsStartCheckUnanswered } from "./windowsProgramProbe.js";
 import { MAX_QUEUED_APPROVALS_PER_RUN, type CodingRuntimeManager } from "./codingRuntimeManager.js";
-import type { CodingRuntimeEventHubInput } from "./codingRuntimeEventHub.js";
+import { CodingRuntimeEventHub, type CodingRuntimeEventHubInput } from "./codingRuntimeEventHub.js";
 import { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import type { CodingRuntimeQuestionPort } from "./codingRuntimeQuestionPort.js";
 import {
@@ -9417,6 +9417,35 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
         activeSubagentCount: 1,
       }),
     );
+  });
+
+  it.each([
+    {
+      kind: "native-agent-models-refused",
+      refusedAgentModelCount: 0,
+      replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
+    },
+    {
+      kind: "native-project-agents-refused",
+      refusedProjectAgents: [{ name: "guarded", reason: "restriction" }],
+    },
+  ] as const)("brings the names of $kind to the browser's stream", async ({ kind, ...facts }) => {
+    const f = await runningFixture();
+    f.eventHub.publish.mockClear();
+
+    await f.orchestrator.ingest({
+      schemaVersion: "1",
+      eventId: `event-${kind}`,
+      runId: "run-1",
+      occurredAt: "2026-01-01T00:00:03.000Z",
+      kind,
+      ...facts,
+    });
+
+    const published = f.eventHub.publish.mock.calls.map(([event]) => event);
+    expect(published.map((event) => new CodingRuntimeEventHub().publish(event))).toMatchObject([
+      { ok: true, event: { eventKind: kind, ...facts } },
+    ]);
   });
 
   it("still terminates a paused run on a redacted runtime failure", async () => {
