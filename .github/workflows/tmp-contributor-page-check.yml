@@ -7,20 +7,6 @@ permissions:
   contents: read
   issues: read
 jobs:
-  watcher:
-    name: watcher through cmd.exe
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26.13.1"
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: node tmp-page-check/watch-test.mjs
   commands:
     name: page commands as a standard user
     runs-on: windows-latest
@@ -31,6 +17,14 @@ jobs:
           persist-credentials: false
       - shell: powershell
         run: .\tmp-page-check\install-node-msi.ps1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: contrib
+          path: contrib
+          persist-credentials: false
+      - name: the pinned build tools, installed as administrator
+        shell: pwsh
+        run: .\contrib\scripts\install-windows-runtime-toolchain.ps1
       - shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
