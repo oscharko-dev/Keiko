@@ -1,10 +1,17 @@
+import {
+  CODING_WORKBENCH_AGENT_MODEL_NAME,
+  CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
+import type { CodingWorkbenchReplacedAgentModel } from "@oscharko-dev/keiko-contracts";
 import { isCodingWorkbenchMentionName } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { containsCredentialShape } from "@oscharko-dev/keiko-security";
 
 import {
   OPENCODE_RUNTIME_MODEL_ALIAS,
   OPENCODE_RUNTIME_PROVIDER_ID,
   type OpenCodeContextGeometry,
 } from "./opencodeLaunchProfile.js";
+import type { CodingRuntimeRepositoryItemsAdmission } from "./codingRuntimeRepositoryItems.js";
 
 /**
  * Per-agent models (#3903 AC1, owner decision 2026-10-25): as in standalone OpenCode, an agent may
@@ -13,7 +20,8 @@ import {
  * gateway-bound provider declares the gateway's coding-capable models beside the run's own alias,
  * and an agent's `model` is honoured only when it names one of them. An override for any other
  * provider or model is refused and the agent keeps the run's model, so no model traffic leaves the
- * gateway. The gateway admits these models for the run's own capability and budgets.
+ * gateway; the person is told by name which agent runs on another model than it asks for. The
+ * gateway admits these models for the run's own capability and budgets.
  */
 export interface OpenCodeAgentModelBinding {
   /** The further gateway models the provider declares, by gateway model id, with their geometry. */
@@ -23,6 +31,15 @@ export interface OpenCodeAgentModelBinding {
   /** Configured overrides honoured, and those refused (another provider, an unknown model). */
   readonly admittedCount: number;
   readonly refusedCount: number;
+  /** What the person is told about the refused ones. */
+  readonly refused: OpenCodeRefusedAgentModels;
+}
+
+export interface OpenCodeRefusedAgentModels {
+  /** The run's agents that work on another model than the one they ask for, by name. */
+  readonly replaced: readonly CodingWorkbenchReplacedAgentModel[];
+  /** Settings for an agent this run does not have and no other notice names. */
+  readonly unusedCount: number;
 }
 
 export interface OpenCodeAgentModelCatalog {
@@ -75,40 +92,113 @@ function plainRecord(value: unknown): Readonly<Record<string, unknown>> | undefi
 
 interface Tally {
   readonly agents: Record<string, { readonly model: string }>;
+  /** The latest setting of an agent that no gateway model serves: the text it names, if any. */
+  readonly unserved: Map<string, string | undefined>;
   admitted: number;
   refused: number;
+  unused: number;
 }
 
-/** The project's agents this run admitted, and the names one of its definitions withholds. */
-interface PresentAgents {
-  readonly present: ReadonlySet<string>;
-  readonly withheld: ReadonlySet<string>;
-}
+/** The admission's word on the project's agents; one the run knows nothing of has none. */
+export type OpenCodeAdmittedAgents = Partial<
+  Pick<
+    CodingRuntimeRepositoryItemsAdmission,
+    "agents" | "withheldAgents" | "refusedAgents" | "agentModels"
+  >
+>;
 
 // An override alone defines a bare agent in the runtime, so a name may only get one when the agent
 // is there anyway: a built-in one, or a project agent this run admitted. A refused agent would
 // otherwise come back without its prompt, its mode and its restrictions.
+function agentExists(name: string, items: OpenCodeAdmittedAgents): boolean {
+  return (
+    isCodingWorkbenchMentionName(name) &&
+    items.withheldAgents?.has(name) !== true &&
+    (RUNTIME_AGENTS.has(name) || items.agents?.has(name) === true)
+  );
+}
+
+function toldElsewhere(name: string, items: OpenCodeAdmittedAgents): boolean {
+  return (
+    items.withheldAgents?.has(name) === true ||
+    items.refusedAgents?.some((refused) => refused.name === name) === true
+  );
+}
+
 function admitSection(
   section: unknown,
   catalog: OpenCodeAgentModelCatalog,
-  { present, withheld }: PresentAgents,
+  items: OpenCodeAdmittedAgents,
   tally: Tally,
 ): void {
   for (const [name, entry] of Object.entries(plainRecord(section) ?? {})) {
     const model = plainRecord(entry)?.model;
-    if (typeof model !== "string") continue;
-    const exists =
-      isCodingWorkbenchMentionName(name) &&
-      !withheld.has(name) &&
-      (RUNTIME_AGENTS.has(name) || present.has(name));
-    const routed = exists ? gatewayAgentModel(model, catalog) : undefined;
-    if (routed === undefined) {
-      tally.refused += 1;
-      continue;
-    }
-    tally.agents[name] = { model: routed };
-    tally.admitted += 1;
+    if (model === undefined || model === null) continue;
+    admitOverride(name, model, catalog, items, tally);
   }
+}
+
+function admitOverride(
+  name: string,
+  model: unknown,
+  catalog: OpenCodeAgentModelCatalog,
+  items: OpenCodeAdmittedAgents,
+  tally: Tally,
+): void {
+  if (!agentExists(name, items)) {
+    tally.refused += 1;
+    if (!toldElsewhere(name, items)) tally.unused += 1;
+    return;
+  }
+  const wanted = typeof model === "string" ? model : undefined;
+  const routed = wanted === undefined ? undefined : gatewayAgentModel(wanted, catalog);
+  if (routed === undefined) {
+    tally.refused += 1;
+    tally.unserved.set(name, wanted);
+    return;
+  }
+  tally.unserved.delete(name);
+  tally.agents[name] = { model: routed };
+  tally.admitted += 1;
+}
+
+// The wish is repository text: it is told only when it reads as a model name and as no credential.
+function tellableModel(value: string | undefined): string | undefined {
+  return value !== undefined &&
+    CODING_WORKBENCH_AGENT_MODEL_NAME.test(value) &&
+    !containsCredentialShape(value)
+    ? value
+    : undefined;
+}
+
+function gatewayModelId(routed: string | undefined, catalog: OpenCodeAgentModelCatalog): string {
+  return routed === undefined || routed === RUNTIME_MODEL
+    ? catalog.runModelId
+    : routed.slice(PROVIDER_PREFIX.length);
+}
+
+// An agent's own file counts like a setting, unless a configuration document gives it a model.
+function replacedModels(
+  catalog: OpenCodeAgentModelCatalog,
+  items: OpenCodeAdmittedAgents,
+  { agents, unserved }: Tally,
+): readonly CodingWorkbenchReplacedAgentModel[] {
+  const wishes = new Map(unserved);
+  for (const [name, { routed, wanted }] of items.agentModels ?? [])
+    if (routed === undefined && !wishes.has(name) && !Object.hasOwn(agents, name))
+      wishes.set(name, wanted);
+  return [...wishes]
+    .slice(0, CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS)
+    .map(([agent, wish]): CodingWorkbenchReplacedAgentModel => {
+      const wanted = tellableModel(wish);
+      const routed = agents[agent]?.model ?? items.agentModels?.get(agent)?.routed;
+      const used = tellableModel(gatewayModelId(routed, catalog));
+      return {
+        agent,
+        ...(wanted === undefined ? {} : { wanted }),
+        ...(used === undefined ? {} : { used }),
+      };
+    });
 }
 
 /**
@@ -119,17 +209,19 @@ function admitSection(
 export function openCodeAgentModelBinding(
   documents: readonly Readonly<Record<string, unknown>>[],
   catalog: OpenCodeAgentModelCatalog,
-  present: ReadonlySet<string>,
-  withheld: ReadonlySet<string> = new Set(),
+  items: OpenCodeAdmittedAgents = {},
 ): OpenCodeAgentModelBinding {
-  const tally: Tally = { agents: {}, admitted: 0, refused: 0 };
+  const tally: Tally = { agents: {}, unserved: new Map(), admitted: 0, refused: 0, unused: 0 };
   for (const document of documents)
-    for (const section of AGENT_SECTIONS)
-      admitSection(document[section], catalog, { present, withheld }, tally);
+    for (const section of AGENT_SECTIONS) admitSection(document[section], catalog, items, tally);
   return {
     models: catalog.models,
     agents: tally.agents,
     admittedCount: tally.admitted,
     refusedCount: tally.refused,
+    refused: {
+      replaced: replacedModels(catalog, items, tally),
+      unusedCount: tally.unused,
+    },
   };
 }

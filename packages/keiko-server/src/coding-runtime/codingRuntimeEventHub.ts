@@ -58,6 +58,10 @@ export type CodingRuntimeEventHubInput =
         CodingWorkbenchRuntimeSseEvent,
         { kind: "runtime-event" }
       >["refusedProjectAgents"];
+      readonly replacedAgentModels?: Extract<
+        CodingWorkbenchRuntimeSseEvent,
+        { kind: "runtime-event" }
+      >["replacedAgentModels"];
       readonly verificationSummary?: Extract<
         CodingWorkbenchRuntimeSseEvent,
         { kind: "runtime-event" }
@@ -537,6 +541,7 @@ function isExactInput(value: unknown): value is CodingRuntimeEventHubInput {
           "startingMcpServerCount",
           "refusedAgentModelCount",
           "refusedProjectAgents",
+          "replacedAgentModels",
           "eventKind",
           "failureCode",
           "kind",

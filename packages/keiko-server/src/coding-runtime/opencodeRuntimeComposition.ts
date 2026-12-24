@@ -39,6 +39,7 @@ import {
   openCodeAgentModelBinding,
   type OpenCodeAgentModelBinding,
   type OpenCodeAgentModelCatalog,
+  type OpenCodeRefusedAgentModels,
 } from "./opencodeNativeAgentModels.js";
 import {
   DEFAULT_SANDBOX_POLICY,
@@ -871,8 +872,8 @@ export interface OpenCodeRuntimeCompositionInput {
         readonly clear: () => void;
         /** The run's active subagent count while its own session is idle (U-52). */
         readonly observeSubagents?: ((count: number) => void) | undefined;
-        /** How many repository agent model settings the run refused, told once armed (U-53). */
-        readonly observeAgentModels?: ((refusedCount: number) => void) | undefined;
+        /** The agent model settings the run did not use, told once armed (U-53). */
+        readonly observeAgentModels?: ((refused: OpenCodeRefusedAgentModels) => void) | undefined;
         /** The project's agents the run does not offer, told once armed. */
         readonly observeProjectAgents?:
           ((refused: readonly CodingWorkbenchRefusedProjectAgent[]) => void) | undefined;
@@ -1109,7 +1110,7 @@ interface PreparedRun {
   readonly runRoot: string;
   readonly workspaceRoot: string;
   /** How many per-agent model settings of the repository this run did not use (U-53). */
-  refusedAgentModels?: number | undefined;
+  refusedAgentModels?: OpenCodeRefusedAgentModels | undefined;
   refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
   /**
    * The run's effective autonomy mode: the launch environment's, narrowed when the operator resumes
@@ -2877,7 +2878,7 @@ function preparedFacts(
   items: CodingRuntimeRepositoryItemsAdmission | undefined,
 ): {
   readonly media: PromptMediaInputs | undefined;
-  readonly refusedAgentModels?: number;
+  readonly refusedAgentModels?: OpenCodeRefusedAgentModels;
   readonly refusedProjectAgents: readonly CodingWorkbenchRefusedProjectAgent[];
   readonly windowsMapped: boolean;
   readonly windowsShell: boolean;
@@ -2887,7 +2888,7 @@ function preparedFacts(
     windowsMapped: isWindowsMappedWorkbench(input.toolProfile ?? "direct", input.portable.target),
     windowsShell: windowsShellBinding(input) !== undefined,
     media: promptMedia(input),
-    ...(agentModels === undefined ? {} : { refusedAgentModels: agentModels.refusedCount }),
+    ...(agentModels === undefined ? {} : { refusedAgentModels: agentModels.refused }),
   };
 }
 
@@ -3319,12 +3320,7 @@ function nativeAgentModels(
   const catalog = input.agentModelCatalog?.();
   return catalog === undefined
     ? undefined
-    : openCodeAgentModelBinding(
-        documents ?? [],
-        catalog,
-        items?.agents ?? new Set(),
-        items?.withheldAgents,
-      );
+    : openCodeAgentModelBinding(documents ?? [], catalog, items);
 }
 
 const AGENT_MODELS_BOUND_OPERATION = defineActivityLogOperation({
@@ -3340,6 +3336,8 @@ const AGENT_MODELS_BOUND_OPERATION = defineActivityLogOperation({
     offeredModelCount: { type: "integer", dataClass: "count", required: true },
     configuredAgentCount: { type: "integer", dataClass: "count", required: true },
     refusedAgentCount: { type: "integer", dataClass: "count", required: true },
+    // The run's agents that work on another model than the one they ask for, files included.
+    replacedAgentCount: { type: "integer", dataClass: "count", required: true },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -3365,6 +3363,7 @@ function recordAgentModelsBound(
         offeredModelCount: Object.keys(binding.models).length,
         configuredAgentCount: binding.admittedCount,
         refusedAgentCount: binding.refusedCount,
+        replacedAgentCount: binding.refused.replaced.length,
       },
     ),
   );
@@ -3459,7 +3458,7 @@ function persistPreparedRun(
     readonly windowsMapped?: boolean | undefined;
     readonly windowsShell?: boolean | undefined;
     readonly media?: PromptMediaInputs | undefined;
-    readonly refusedAgentModels?: number | undefined;
+    readonly refusedAgentModels?: OpenCodeRefusedAgentModels | undefined;
     readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
   } = {},
 ): void {
@@ -3965,13 +3964,15 @@ async function closeFailedHandshakeAdapter(
   }
 }
 
-// The person is told, once the run is armed, how many repository agent models it did not use (U-53).
+// The person is told, once the run is armed, which agents run on another model (U-53).
 function announceRefusedAgentModels(
   input: OpenCodeRuntimeCompositionInput,
   run: PreparedRun,
 ): void {
-  const refused = run.refusedAgentModels ?? 0;
-  if (refused > 0) input.safeActivity?.observeAgentModels?.(refused);
+  const refused = run.refusedAgentModels;
+  if (refused === undefined) return;
+  if (refused.replaced.length > 0 || refused.unusedCount > 0)
+    input.safeActivity?.observeAgentModels?.(refused);
 }
 
 const NOTICE_REASONS: Readonly<

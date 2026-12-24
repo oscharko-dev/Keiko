@@ -3021,16 +3021,21 @@ describe("production native retry projection", () => {
     }
   });
 
-  it("publishes the refused agent model count once, as a valid body-free runtime event (U-53)", async () => {
+  it("publishes the replaced agent models once, as a valid runtime event (U-53)", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-native-agent-models-"));
     try {
       const f = retryActivityFixture(root);
-      f.activity.observeAgentModels?.(2);
+      const replaced = [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }];
+      f.activity.observeAgentModels?.({ replaced, unusedCount: 2 });
       expect(f.events).toEqual([]);
       f.activity.arm();
-      f.activity.observeAgentModels?.(2);
+      f.activity.observeAgentModels?.({ replaced, unusedCount: 2 });
       expect(f.events).toMatchObject([
-        { kind: "native-agent-models-refused", refusedAgentModelCount: 2 },
+        {
+          kind: "native-agent-models-refused",
+          refusedAgentModelCount: 2,
+          replacedAgentModels: replaced,
+        },
       ]);
       expect(f.events.every((event) => validateCodingWorkbenchRuntimeEvent(event).ok)).toBe(true);
       await f.dispose();

@@ -34,6 +34,7 @@ export interface AuxiliaryEventFacts {
   readonly startingMcpServerCount?: CodingWorkbenchRuntimeEvent["startingMcpServerCount"];
   readonly refusedAgentModelCount?: CodingWorkbenchRuntimeEvent["refusedAgentModelCount"];
   readonly refusedProjectAgents?: CodingWorkbenchRuntimeEvent["refusedProjectAgents"];
+  readonly replacedAgentModels?: CodingWorkbenchRuntimeEvent["replacedAgentModels"];
 }
 
 /** Keep the admission facts server-side. Only forwardedAuxiliaryEventFacts goes on the wire. */
@@ -59,6 +60,7 @@ const FORWARDED_AUXILIARY_FACTS: readonly (keyof AuxiliaryEventFacts)[] = [
   "startingMcpServerCount",
   "refusedAgentModelCount",
   "refusedProjectAgents",
+  "replacedAgentModels",
   "auxiliaryOutcome",
   "contentTrust",
   "verificationSummary",

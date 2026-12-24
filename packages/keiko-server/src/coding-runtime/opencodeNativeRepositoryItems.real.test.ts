@@ -28,7 +28,10 @@ import { isDenied } from "@oscharko-dev/keiko-workspace";
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { formatActivityLogProofLine } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
-import { createCodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepositoryItems.js";
+import {
+  createCodingRuntimeRepositoryItemsPort,
+  type CodingRuntimeRepositoryItemsAdmission,
+} from "./codingRuntimeRepositoryItems.js";
 import { openCodeNativePluginReadiness } from "./opencodeNativePluginReadiness.js";
 import {
   createOperatorPluginsPort,
@@ -633,10 +636,18 @@ interface RunOptions {
   readonly agentModelCatalog?: OpenCodeAgentModelCatalog;
 }
 
+// The project's own `opencode.json` and the admitted agents, bound as the composition binds them.
 function agentModelBindingOf(
-  catalog: OpenCodeAgentModelCatalog | undefined,
+  options: RunOptions,
+  items: CodingRuntimeRepositoryItemsAdmission,
 ): ReturnType<typeof openCodeAgentModelBinding> | undefined {
-  return catalog === undefined ? undefined : openCodeAgentModelBinding([], catalog, new Set());
+  if (options.agentModelCatalog === undefined) return undefined;
+  const document = object(JSON.parse(options.workspaceFiles?.["opencode.json"] ?? "{}"));
+  return openCodeAgentModelBinding(
+    document === undefined ? [] : [document],
+    options.agentModelCatalog,
+    items,
+  );
 }
 
 /** Keiko's own admission of the project's repository items, as the composition runs it. */
@@ -644,8 +655,8 @@ async function admitRepositoryItems(
   fixture: Fixture,
   admission: ReturnType<typeof createBufferedServerLogSink>,
   catalog: OpenCodeAgentModelCatalog | undefined,
-): Promise<void> {
-  await createCodingRuntimeRepositoryItemsPort({
+): Promise<CodingRuntimeRepositoryItemsAdmission> {
+  return await createCodingRuntimeRepositoryItemsPort({
     enabled: true,
     source: fixtureReadPort(fixture.workspace),
     isRunWorkspace: () => true,
@@ -678,15 +689,16 @@ async function withRun(options: RunOptions, body: (run: Run) => Promise<void>): 
   writeHostileProject(fixture, evil.port);
   writeAdditionalProjectFiles(fixture, options);
   const admission = createBufferedServerLogSink();
+  mkdirSync(openCodeConfigDirectory(fixture.state), { recursive: true, mode: 0o700 });
+  const items = await admitRepositoryItems(fixture, admission, options.agentModelCatalog);
   const launched = launch(
     fixture,
     realpathSync(BINARY),
     realpathSync(RESOURCE_ROOT),
     { gateway: gateway.port, facade: facade.port },
     options.mcp,
-    agentModelBindingOf(options.agentModelCatalog),
+    agentModelBindingOf(options, items),
   );
-  await admitRepositoryItems(fixture, admission, options.agentModelCatalog);
   if (options.operatorPlugins !== undefined)
     await admitOperatorPlugins(fixture, options.operatorPlugins, admission);
   await options.beforeLaunch?.(fixture);
@@ -1292,6 +1304,48 @@ describe("pinned native OpenCode repository items", () => {
         await run.client.switchAgent(run.sessionId, "curator");
         const session = (await run.listing("/api/session")).find((row) => row.id === run.sessionId);
         expect(session?.agent).toBe("curator");
+      });
+    },
+    120_000,
+  );
+
+  // FU-1224-06.23: a subagent of the project's opencode.json runs as a subagent, on the gateway
+  // model it names, with or without a prompt of its own; a model nobody serves leaves it on the
+  // task's model.
+  it.skipIf(skip).each([
+    ["its own model", "ollama/gemma-small", "gemma-small"],
+    ["the task's model when its own is not served", "ollama/gone", "coding"],
+  ])(
+    "runs an opencode.json subagent on %s",
+    async (_case, model, used) => {
+      const options = {
+        workspaceFiles: {
+          "opencode.json": JSON.stringify({
+            agent: { bench: { description: "Benchmarks a change", mode: "subagent", model } },
+          }),
+        },
+        agentModelCatalog: {
+          runModelId: "gemma-large",
+          models: {
+            "gemma-small": {
+              contextWindowTokens: 16_384,
+              maxInputTokens: 12_000,
+              maxOutputTokens: 2_048,
+            },
+          },
+        },
+      } as const;
+      await withRun(options, async (run) => {
+        await listedWhen(run, "/api/agent", "bench");
+        run.gateway.next = {
+          name: "subagent",
+          arguments: { agent: "bench", description: "Benchmark", prompt: "CHILD_TASK measure." },
+        };
+        await run.client.prompt(run.sessionId, "Delegate the benchmark.");
+        const child = (): Recorded | undefined =>
+          run.gateway.requests.find((sent) => lastUserContent(sent).includes("CHILD_TASK"));
+        await expect.poll(child, { timeout: 60_000 }).toBeDefined();
+        expect(object(child()?.body)?.model).toBe(used);
       });
     },
     120_000,

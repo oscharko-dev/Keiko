@@ -1,5 +1,6 @@
 "use client";
 
+import { CodingRunAgentModelsNotice } from "./CodingRunAgentModelsNotice";
 import { CodingRunProjectAgentsNotice } from "./CodingRunProjectAgentsNotice";
 import { requestCodingAppSessionReinspection } from "@/lib/coding-app-session-client";
 
@@ -4435,6 +4436,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                   runId={state.run.value?.runId}
                   events={state.events}
                 />
+                <CodingRunAgentModelsNotice runId={state.run.value?.runId} events={state.events} />
                 <CodingWorkbenchRunMemories
                   runId={runMemoriesRunId(state.run.value?.runId, history.detail?.task)}
                   refresh={runMemoriesRefreshSignal(state.run.value?.state, activity.feed)}

@@ -150,7 +150,11 @@ import {
   readGlobalConfigDocuments,
   readProjectConfigDocuments,
 } from "./opencodeConfigDocuments.js";
-import { gatewayAgentModel, type OpenCodeAgentModelCatalog } from "./opencodeNativeAgentModels.js";
+import {
+  gatewayAgentModel,
+  type OpenCodeAgentModelCatalog,
+  type OpenCodeRefusedAgentModels,
+} from "./opencodeNativeAgentModels.js";
 import type { OutboundHttpEgressConfig } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import type {
   NativeWorkspaceSource,
@@ -2195,13 +2199,13 @@ function startingMcpObserver(
   };
 }
 
-// How many per-agent model settings of the repository the run refused (U-53): a count alone, once.
+// The per-agent model settings the run did not use (U-53): replaced models by name, the rest as a count.
 function agentModelsObserver(
   runId: string,
   isArmed: () => boolean,
   onRuntimeEvent: ProductionRuntimeBackendInput["onRuntimeEvent"],
-): (refusedCount: number) => void {
-  return (refusedCount) => {
+): (refused: OpenCodeRefusedAgentModels) => void {
+  return ({ replaced, unusedCount }) => {
     if (!isArmed()) return;
     onRuntimeEvent({
       schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
@@ -2209,7 +2213,8 @@ function agentModelsObserver(
       runId,
       occurredAt: new Date().toISOString(),
       kind: "native-agent-models-refused",
-      refusedAgentModelCount: refusedCount,
+      refusedAgentModelCount: unusedCount,
+      replacedAgentModels: replaced,
     });
   };
 }
@@ -2220,7 +2225,7 @@ function agentNoticeObservers(
   isArmed: () => boolean,
   onRuntimeEvent: ProductionRuntimeBackendInput["onRuntimeEvent"],
 ): {
-  readonly observeAgentModels: (refusedCount: number) => void;
+  readonly observeAgentModels: (refused: OpenCodeRefusedAgentModels) => void;
   readonly observeProjectAgents: (refused: readonly CodingWorkbenchRefusedProjectAgent[]) => void;
 } {
   return {

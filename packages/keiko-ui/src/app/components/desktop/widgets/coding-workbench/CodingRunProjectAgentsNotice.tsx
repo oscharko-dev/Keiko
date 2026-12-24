@@ -2,11 +2,14 @@
 import type { ReactNode } from "react";
 import type { CodingWorkbenchRefusedProjectAgent } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchRuntimeSseEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import { CodingRunContextNotice } from "./CodingRunContextNotice";
+import { Icons } from "../../Icons";
+import { InlineMessage } from "../shared/InlineMessage";
 import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+
+const InfoIcon = Icons.info;
 
 const REASONS = ["restriction", "reserved-name", "invalid-name", "limit", "unreadable"] as const;
 
@@ -41,6 +44,15 @@ export function CodingRunProjectAgentsNotice({
       event.eventKind === "native-project-agents-refused",
   );
   const agents = fact?.kind === "runtime-event" ? (fact.refusedProjectAgents ?? []) : [];
-  const text = agents.length === 0 ? undefined : refusedProjectAgentsText(agents, t);
-  return <CodingRunContextNotice text={text} />;
+  const text = refusedProjectAgentsText(agents, t);
+  return text.length === 0 ? null : (
+    <InlineMessage
+      tone="info"
+      compact
+      announce
+      icon={<InfoIcon size={18} />}
+      title={t("codingWorkbench.event.native-project-agents-refused")}
+      body={text}
+    />
+  );
 }

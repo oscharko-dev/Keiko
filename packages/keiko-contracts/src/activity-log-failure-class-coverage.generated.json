@@ -13304,6 +13304,12 @@
               "required": true
             },
             {
+              "name": "replacedAgentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",

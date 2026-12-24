@@ -2407,12 +2407,16 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   serves: the one gateway-bound provider declares the gateway's coding-capable models beside the
   run's alias (`opencodeNativeAgentModels.ts`), the server-owned `agents` setting carries the
   `agents`/`agent` overrides of the user's global and the project's configuration that name one
-  of them, an agent file keeps a `model` that names one, and every other model is refused and
-  counted (the agent keeps the run's model). The gateway resolves such a request against that
+  of them, an agent file keeps a `model` that names one, and every other model is refused
+  and counted. The agent then keeps the run's model, never silently: the run's one
+  `native-agent-models-refused` event names each such agent, the model it asks for (left out when
+  the text is no plain model name or looks like a credential) and the model it runs on, and the
+  Workbench shows it as one calm notice with the next step. A setting for an agent the run does not
+  have is only counted. Standalone OpenCode has no such fallback. The gateway resolves such a request against that
   model's own profile (bounds, accounting, provider) under the run's capability and prompt budget;
   the run's own upstream id and any model it does not serve stay refused on the runtime lane.
-  `coding-runtime.agent-models.bound` records the offered model and configured/refused override
-  counts. The browser learns what it may
+  `coding-runtime.agent-models.bound` records the offered model, configured/refused override
+  and replaced-model agent counts, never a name. The browser learns what it may
   offer from the readiness read it already performs before a start: `selectableAgents` (always
   carrying `build`) is computed from the composed tool profile through `openCodeSelectableAgents`,
   and the contract validator refuses an absent, duplicated, unknown or `build`-less list. The

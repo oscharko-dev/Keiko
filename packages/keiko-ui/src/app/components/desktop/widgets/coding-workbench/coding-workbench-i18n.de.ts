@@ -1970,10 +1970,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "In diesem Lauf nicht angeboten: {names}. Ein Lauf übernimmt nur eine begrenzte Anzahl und Größe von Projekt-Agenten. Entferne die, die du nicht brauchst.",
   "codingWorkbench.projectAgents.unreadable":
     "In diesem Lauf nicht angeboten: {names}. Keiko konnte die Definition des Agenten nicht lesen. Prüfe seine Einstellungen im Projekt und starte dann eine neue Aufgabe.",
+  "codingWorkbench.agentModels.replaced":
+    "Diese Agenten laufen mit einem anderen Modell, weil Keiko kein aktives Coding-Modell mit dem gewünschten Namen hat: {agents}. Aktiviere das Modell in den Einstellungen oder gib dem Agenten eines, das Keiko hat, und starte dann eine neue Aufgabe.",
+  "codingWorkbench.agentModels.item": "{agent} (gewünscht: {wanted}, benutzt: {used})",
+  "codingWorkbench.agentModels.unreadableModel": "ein nicht lesbarer Modellname",
+  "codingWorkbench.agentModels.runModel": "das Modell der Aufgabe",
   "codingWorkbench.event.agentModelsRefused":
-    "{count} Agenten-Modelleinstellungen in der Konfiguration wurden nicht verwendet: Entweder ist ein Agentenname ungültig, oder eine Einstellung nennt ein Modell, das das Keiko-Gateway nicht bereitstellt. Diese Agenten behalten das Modell, das eine andere Einstellung oder der Lauf ihnen gibt. Auch eine Einstellung für einen Agenten, den es in diesem Lauf nicht gibt, wird nicht verwendet.",
+    "{count} Agenten-Modelleinstellungen in der Konfiguration wurden nicht verwendet: Entweder ist ein Agentenname ungültig, oder es gibt den Agenten in diesem Lauf nicht.",
   "codingWorkbench.event.agentModelsRefused.one":
-    "1 Agenten-Modelleinstellung in der Konfiguration wurde nicht verwendet: Entweder ist der Agentenname ungültig, oder die Einstellung nennt ein Modell, das das Keiko-Gateway nicht bereitstellt. Dieser Agent behält das Modell, das eine andere Einstellung oder der Lauf ihm gibt. Auch eine Einstellung für einen Agenten, den es in diesem Lauf nicht gibt, wird nicht verwendet.",
+    "1 Agenten-Modelleinstellung in der Konfiguration wurde nicht verwendet: Entweder ist der Agentenname ungültig, oder es gibt den Agenten in diesem Lauf nicht.",
   "codingWorkbench.event.model-gateway-retrying": "Modell-Gateway nicht erreichbar, neuer Versuch",
   "codingWorkbench.event.model-gateway-recovered": "Modell-Gateway antwortet wieder",
   "codingWorkbench.event.model-gateway-retry-stopped": "Wiederholung beim Modell-Gateway beendet",

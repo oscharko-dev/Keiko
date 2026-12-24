@@ -4068,6 +4068,53 @@ received &quot;1.0 s&quot;</pre>
             </div>
           </div>
         </div>
+        <h3 id="agent-notices" style="margin-top: 28px">
+          When an agent is not what the project asks for
+        </h3>
+        <p style="max-width: 66ch">
+          Once per run, above the steps, without a button: which agent, which model it asks for,
+          which one it runs on, and the next step. The run goes on, so the level is info. No notice
+          of its own per agent and none per call.
+        </p>
+        <div class="wf-spec-stack" style="display: grid; gap: 12px; max-width: 640px">
+          <div class="c-msg c-msg--info c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="info" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Agenten-Modelleinstellungen nicht verwendet">
+                Agent model settings not used
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Diese Agenten laufen mit einem anderen Modell, weil Keiko kein aktives Coding-Modell mit dem gewünschten Namen hat: reviewer (gewünscht: lab/gemma-small, benutzt: gemma-large). Aktiviere das Modell in den Einstellungen oder gib dem Agenten eines, das Keiko hat, und starte dann eine neue Aufgabe."
+              >
+                These agents run on another model because Keiko has no active coding model of the
+                name they ask for: reviewer (asks for lab/gemma-small, runs on gemma-large).
+                Activate the model in Settings, or give the agent one that Keiko has, then start a
+                new task.
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--info c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="info" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Projekt-Agenten nicht angeboten">
+                Project agents not offered
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="In diesem Lauf nicht angeboten: guarded. Der Projekt-Agent legt eigene Berechtigungs- oder Werkzeugregeln fest, die Keiko nicht umsetzen kann. Entferne diese Einstellungen beim Agenten, um ihn zu nutzen; dann bestimmt der Modus des Laufs, was er darf."
+              >
+                Not offered in this run: guarded. The project's agent sets its own permission or
+                tool rules, which Keiko cannot apply. To use it, remove those settings from the
+                agent; the run's mode then decides what it may do.
+              </div>
+            </div>
+          </div>
+        </div>
         <h3 style="margin-top: 28px">Every reason, one text</h3>
         <table class="wf-tbl">
           <thead>

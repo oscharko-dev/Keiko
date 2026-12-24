@@ -975,6 +975,7 @@ export type {
   CodingWorkbenchRuntimeHealth,
   CodingWorkbenchProjectAgentRefusal,
   CodingWorkbenchRefusedProjectAgent,
+  CodingWorkbenchReplacedAgentModel,
   CodingWorkbenchRuntimeSource,
   CodingWorkbenchSidecarGatewayProjection,
   CodingWorkbenchSidecarGatewayResult,

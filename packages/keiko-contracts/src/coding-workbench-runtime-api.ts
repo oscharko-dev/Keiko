@@ -18,6 +18,7 @@ import {
   type CodingWorkbenchVerificationSummary,
   type CodingWorkbenchNativeRetry,
   type CodingWorkbenchRefusedProjectAgent,
+  type CodingWorkbenchReplacedAgentModel,
 } from "./coding-workbench.js";
 import { validateCodingWorkbenchPermissionRequest } from "./coding-workbench-validation.js";
 import {
@@ -1937,10 +1938,12 @@ export type CodingWorkbenchRuntimeSseEvent =
       readonly activeSubagentCount?: number | undefined;
       /** Required only on native-mcp-starting-changed: selected MCP servers still starting. */
       readonly startingMcpServerCount?: number | undefined;
-      /** Required only on native-agent-models-refused (U-53): repository agent models not used. */
+      /** Required only on native-agent-models-refused (U-53): settings for agents the run lacks. */
       readonly refusedAgentModelCount?: number | undefined;
       /** Required only on native-project-agents-refused: project agents the run does not offer. */
       readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
+      /** Required only on native-agent-models-refused: agents that run on another model. */
+      readonly replacedAgentModels?: readonly CodingWorkbenchReplacedAgentModel[] | undefined;
     };
 
 // The text of a request. A slash command takes its arguments from it, and a command such as

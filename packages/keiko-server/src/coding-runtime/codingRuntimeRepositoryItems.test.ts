@@ -515,7 +515,12 @@ describe("repository item admission", () => {
 
       await expect(
         port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() }),
-      ).resolves.toEqual({ agents: new Set(), refusedAgents: [], withheldAgents: new Set() });
+      ).resolves.toEqual({
+        agents: new Set(),
+        refusedAgents: [],
+        withheldAgents: new Set(),
+        agentModels: new Map(),
+      });
 
       const { event, persisted } = expectAdmissionLine(records);
       expect(event.level).toBe("warn");
@@ -813,6 +818,31 @@ describe("repository item admission", () => {
       expect([...admission.withheldAgents]).toEqual(["general"]);
     });
 
+    it("says of each admitted agent which model it names and whether it got it", async () => {
+      const agent = (model: string): string =>
+        `---\ndescription: Works\nmode: subagent\nmodel: ${model}\n---\nWork.\n`;
+      const workspace = fakeWorkspace({
+        ".opencode/agents/own.md": agent("lab/small"),
+        ".opencode/agents/gone.md": agent("lab/gone"),
+        ".opencode/agents/odd.md": agent("[a, b]"),
+        ".opencode/agents/plain.md": AGENT,
+        "opencode.json": JSON.stringify({ agent: { bench: { mode: "subagent", model: "x/y" } } }),
+      });
+      const { port } = portFor(workspace, {
+        agentModel: (value) => (value === "lab/small" ? "keiko-runtime/small" : undefined),
+      });
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+      expect([...admission.agents].sort()).toEqual(["bench", "gone", "odd", "own", "plain"]);
+      expect(Object.fromEntries(admission.agentModels)).toEqual({
+        own: { routed: "keiko-runtime/small" },
+        gone: { wanted: "lab/gone" },
+        odd: {},
+        bench: { wanted: "x/y" },
+      });
+    });
+
     it("names the agents over the limit", async () => {
       const names = Array.from({ length: 18 }, (_, index) => `a${String(index + 10)}`);
       const workspace = fakeWorkspace(
@@ -1058,7 +1088,12 @@ describe("repository item admission", () => {
 
       await expect(
         port.admitForRun({ runId: RUN_ID, discoveryRoot: join(root, "occupied", "discovery") }),
-      ).resolves.toEqual({ agents: new Set(), refusedAgents: [], withheldAgents: new Set() });
+      ).resolves.toEqual({
+        agents: new Set(),
+        refusedAgents: [],
+        withheldAgents: new Set(),
+        agentModels: new Map(),
+      });
 
       const { event, persisted } = expectAdmissionLine(records);
       expect(event.errorKind).toBe("write-failed");

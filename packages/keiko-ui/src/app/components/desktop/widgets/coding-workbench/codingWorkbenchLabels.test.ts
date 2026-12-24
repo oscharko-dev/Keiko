@@ -2165,47 +2165,46 @@ describe("a project agent the run does not offer", () => {
   });
 });
 
-// U-53: a per-agent model the repository named but the gateway does not serve is refused; the
-// person is told, with a count and never a model name, in the run's details.
+// U-53: the person is told by name which agent runs on another model than it asks for, and with a
+// count how many settings name an agent the run does not have.
 describe("a refused repository agent model fact (U-53)", () => {
   const fact = (count: number): CodingWorkbenchRuntimeSseEvent =>
-    runtimeEvent({ eventKind: "native-agent-models-refused", refusedAgentModelCount: count });
+    runtimeEvent({
+      eventKind: "native-agent-models-refused",
+      refusedAgentModelCount: count,
+      replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
+    });
 
   it.each([
+    ["en", 0, "reviewer (asks for lab/gone, runs on gemma-large)"],
     ["en", 1, "1 agent model setting in the configuration was not used"],
     ["en", 2, "2 agent model settings in the configuration were not used"],
+    ["de", 0, "reviewer (gewünscht: lab/gone, benutzt: gemma-large)"],
     ["de", 1, "1 Agenten-Modelleinstellung in der Konfiguration wurde nicht verwendet"],
     ["de", 2, "2 Agenten-Modelleinstellungen in der Konfiguration wurden nicht verwendet"],
-  ] as const)("says in %s how many were not used (%i)", (language, count, text) => {
+  ] as const)("says in %s what was not used (%i)", (language, count, text) => {
     const translate: CodingWorkbenchTranslate = (key, values) =>
       translateCodingWorkbench(language, key, values);
     const detail = eventDetail(fact(count), translate);
     expect(detail).toContain(text);
-    expect(detail).toMatch(/[Gg]ateway/u);
-    // The count merges the global and the repository configuration, and a refused override leaves
-    // an earlier admitted model in place: the line names neither a source nor a fixed fallback.
-    expect(detail).not.toMatch(/repository|Repository/u);
-    expect(detail).not.toMatch(/run's model|Modell des Laufs/u);
+    expect(detail).toContain("lab/gone");
+    if (count === 0) expect(detail).not.toMatch(/setting|einstellung /u);
     expect(eventTitle(fact(count), translate)).not.toContain("codingWorkbench.");
   });
 
-  // The event carries only a count: an agent name that fails the name check is refused before its
-  // model is looked up, so the notice must not claim the model is the cause (#4573 thread).
+  // The count carries no name: an agent name that fails the name check and an agent the run does not
+  // have are both possible, so the sentence must not claim one of them (#4573 thread).
   it.each([
-    ["en", "name is invalid, or", "names a model that Keiko's gateway does not serve"],
-    [
-      "de",
-      "Agentenname ungültig, oder",
-      "nennt ein Modell, das das Keiko-Gateway nicht bereitstellt",
-    ],
+    ["en", "name is invalid, or", "this run does not have the agent"],
+    ["de", "Agentenname ungültig, oder", "gibt den Agenten in diesem Lauf nicht"],
   ] as const)(
-    "names the invalid agent name as a cause in %s, not only the model",
-    (language, nameCause, modelCause) => {
+    "names both causes of an unused setting in %s",
+    (language, nameCause, absentCause) => {
       const translate: CodingWorkbenchTranslate = (key, values) =>
         translateCodingWorkbench(language, key, values);
       for (const count of [1, 3]) {
         expect(eventDetail(fact(count), translate)).toContain(nameCause);
-        expect(eventDetail(fact(count), translate)).toContain(modelCause);
+        expect(eventDetail(fact(count), translate)).toContain(absentCause);
       }
     },
   );

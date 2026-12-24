@@ -11,6 +11,7 @@ import { correlationIdOrUnknown } from "../correlation.js";
 import {
   REPOSITORY_ITEM_REFUSAL_REASONS,
   repositoryAgentWithholding,
+  type RepositoryAgentModel,
   repositoryItemNameRefusal,
   sanitizeRepositoryItem,
   type RepositoryItemKind,
@@ -217,12 +218,15 @@ export interface CodingRuntimeRepositoryItemsAdmission {
   readonly refusedAgents: readonly RefusedRepositoryAgent[];
   /** Names a definition restricts or switches off: not even a built-in agent gets a model. */
   readonly withheldAgents: ReadonlySet<string>;
+  /** The model each admitted agent names itself: the routed one, or the wish nobody serves. */
+  readonly agentModels: ReadonlyMap<string, RepositoryAgentModel>;
 }
 
 const NOTHING_ADMITTED: CodingRuntimeRepositoryItemsAdmission = Object.freeze({
   agents: new Set<string>(),
   refusedAgents: [],
   withheldAgents: new Set<string>(),
+  agentModels: new Map<string, RepositoryAgentModel>(),
 });
 
 export interface CodingRuntimeRepositoryItemsInput {
@@ -267,6 +271,7 @@ interface Scan {
   /** Agents an entry restricts in a way no copy can carry: no other definition may stand in. */
   readonly barred: Set<string>;
   readonly refusedAgents: RefusedRepositoryAgent[];
+  readonly agentModels: Map<string, RepositoryAgentModel>;
   /** Agents a definition switches off: no other definition may stand in, and nothing is told. */
   readonly disabled: Set<string>;
   /** Markdown definitions another one of the same name replaces. */
@@ -357,6 +362,7 @@ function admissionOf({
   refusedAgents,
   barred,
   disabled,
+  agentModels,
 }: Scan): CodingRuntimeRepositoryItemsAdmission {
   const agents = new Set(
     files.filter(({ kind }) => kind === "agent").map(({ relativePath }) => agentName(relativePath)),
@@ -369,6 +375,7 @@ function admissionOf({
       ({ name }) => !agents.has(name) && !disabled.has(name),
     ),
     withheldAgents: new Set([...barred, ...disabled]),
+    agentModels,
   };
 }
 
@@ -408,6 +415,7 @@ async function scanWorkspace(
     subagents: new Set(),
     barred: new Set(),
     refusedAgents: [],
+    agentModels: new Map(),
     disabled: new Set(),
     shadowed: [],
     ...(input.agentModel === undefined ? {} : { agentModel: input.agentModel }),
@@ -757,6 +765,7 @@ async function admitCandidate(
   scan.tally.strippedOther += outcome.strippedOtherKeyCount;
   // A command naming an agent of mode `all` would switch the session to it.
   if (outcome.mode === "subagent") scan.subagents.add(candidate.name);
+  if (outcome.model !== undefined) scan.agentModels.set(candidate.name, outcome.model);
 }
 
 // The definition to admit: none when it cannot be read, or when it switches its agent off.

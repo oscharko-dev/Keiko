@@ -2928,6 +2928,7 @@ describe("the refused agent model count fact (U-53)", () => {
     revision: 4,
     eventKind: "native-agent-models-refused",
     refusedAgentModelCount: 2,
+    replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
   };
 
   it("admits a positive count on its own kind only", () => {
@@ -2943,6 +2944,42 @@ describe("the refused agent model count fact (U-53)", () => {
     expect(
       validateCodingWorkbenchRuntimeSseEvent({ ...fact, eventKind: "runtime-health" }).ok,
     ).toBe(false);
+  });
+});
+
+describe("the replaced agent models fact", () => {
+  const fact = {
+    schemaVersion: "1",
+    cursor: "run-1:3",
+    sequence: 3,
+    occurredAt: "2026-12-24T05:00:00.000Z",
+    kind: "runtime-event",
+    runId: "run-1",
+    state: "running",
+    revision: 4,
+    eventKind: "native-agent-models-refused",
+    refusedAgentModelCount: 0,
+  };
+  const ok = (replacedAgentModels: unknown): boolean =>
+    validateCodingWorkbenchRuntimeSseEvent({ ...fact, replacedAgentModels }).ok;
+
+  it("admits named agents with an optional wish and used model, and an empty list", () => {
+    expect(ok([])).toBe(true);
+    expect(ok([{ agent: "reviewer" }, { agent: "bench", wanted: "a/b:c", used: "d" }])).toBe(true);
+  });
+
+  it.each([
+    [undefined],
+    ["reviewer"],
+    [[null]],
+    [[{ wanted: "a" }]],
+    [[{ agent: "two words" }]],
+    [[{ agent: "x", wanted: "line\nbreak" }]],
+    [[{ agent: "x", used: "a".repeat(129) }]],
+    [[{ agent: "x", note: "more" }]],
+    [Array.from({ length: 33 }, () => ({ agent: "x" }))],
+  ])("refuses %j", (value) => {
+    expect(ok(value)).toBe(false);
   });
 });
 

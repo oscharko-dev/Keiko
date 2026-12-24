@@ -168,7 +168,10 @@ const OAUTH_SERVER: McpServerDefinition = {
 import { NATIVE_SESSION_LOCATION_MAX } from "./opencodeNativeSessionTree.js";
 import type { NativeWorktreeProvisionPort } from "./opencodeNativeWorktree.js";
 import type { NativeRepositoryRelayInput } from "./nativeRepositoryRelayBinding.js";
-import type { OpenCodeAgentModelCatalog } from "./opencodeNativeAgentModels.js";
+import type {
+  OpenCodeAgentModelCatalog,
+  OpenCodeRefusedAgentModels,
+} from "./opencodeNativeAgentModels.js";
 import { createProductionAcceptedInitializationAuthority } from "./productionCodingRuntimeResolver.js";
 import {
   catalogRuntimeFixture,
@@ -521,7 +524,7 @@ interface OpenCodeRuntimeCompositionModule {
         readonly occurredAt: string;
       }) => void;
       readonly clear: () => void;
-      readonly observeAgentModels?: (refusedCount: number) => void;
+      readonly observeAgentModels?: (refused: OpenCodeRefusedAgentModels) => void;
       readonly observeProjectAgents?: NonNullable<
         OpenCodeRuntimeCompositionInput["safeActivity"]
       >["observeProjectAgents"];
@@ -6761,6 +6764,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
               agents: new Set<string>(),
               refusedAgents: [],
               withheldAgents: new Set<string>(),
+              agentModels: new Map(),
             });
           },
         },
@@ -6799,6 +6803,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
               { name: "odd", reason: "value-invalid" },
             ],
             withheldAgents: new Set<string>(),
+            agentModels: new Map(),
           }),
       };
       const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
@@ -7479,7 +7484,13 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       },
       configDocuments: () =>
         Promise.resolve([
-          { agents: { explore: { model: "gemma-small" }, general: { model: "openai/gpt-x" } } },
+          {
+            agents: {
+              explore: { model: "gemma-small" },
+              general: { model: "openai/gpt-x" },
+              absent: { model: "gemma-small" },
+            },
+          },
         ]),
       agentModelCatalog: () => ({
         runModelId: "gemma-large",
@@ -7514,11 +7525,15 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         correlationId: FIXTURE_RUN_ID,
         offeredModelCount: 1,
         configuredAgentCount: 1,
-        refusedAgentCount: 1,
+        refusedAgentCount: 2,
+        replacedAgentCount: 1,
       });
-      expect(JSON.stringify(bound)).not.toContain("gemma-small");
-      // U-53: the one refused override reaches the run's observer as a count, once.
-      expect(observeAgentModels).toHaveBeenCalledExactlyOnceWith(1);
+      expect(JSON.stringify(bound)).not.toMatch(/gemma|gpt-x|general/u);
+      // U-53: the run's observer learns once which agent runs on another model than it asks for.
+      expect(observeAgentModels).toHaveBeenCalledExactlyOnceWith({
+        replaced: [{ agent: "general", wanted: "openai/gpt-x", used: "gemma-large" }],
+        unusedCount: 1,
+      });
     } finally {
       await fixture.stop();
     }

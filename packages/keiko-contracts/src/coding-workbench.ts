@@ -282,6 +282,14 @@ export interface CodingWorkbenchRefusedProjectAgent {
   readonly reason: CodingWorkbenchProjectAgentRefusal;
 }
 
+function isProjectAgentName(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= CODING_WORKBENCH_PROJECT_AGENT_NAME_MAX_CHARS &&
+    /^[A-Za-z0-9][A-Za-z0-9._/:-]*$/u.test(value)
+  );
+}
+
 export function isCodingWorkbenchRefusedProjectAgents(
   value: unknown,
 ): value is readonly CodingWorkbenchRefusedProjectAgent[] {
@@ -292,10 +300,45 @@ export function isCodingWorkbenchRefusedProjectAgents(
     const { name, reason, ...rest } = entry as Record<string, unknown>;
     return (
       Object.keys(rest).length === 0 &&
-      typeof name === "string" &&
-      name.length <= CODING_WORKBENCH_PROJECT_AGENT_NAME_MAX_CHARS &&
-      /^[A-Za-z0-9][A-Za-z0-9._/:-]*$/u.test(name) &&
+      isProjectAgentName(name) &&
       (CODING_WORKBENCH_PROJECT_AGENT_REFUSALS as readonly unknown[]).includes(reason)
+    );
+  });
+}
+
+/** The characters of a model name an agent asks for or runs on; a longer or odd one is not told. */
+export const CODING_WORKBENCH_AGENT_MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@+#-]{0,127}$/u;
+
+/** An agent of the run that asks for a model Keiko does not have, and the one it runs on instead. */
+export interface CodingWorkbenchReplacedAgentModel {
+  /** A validated mention name. */
+  readonly agent: string;
+  /** The model the agent asks for; absent when its setting is no usable model name. */
+  readonly wanted?: string | undefined;
+  /** The model it runs on; absent when that is the run's own model under an unusual name. */
+  readonly used?: string | undefined;
+}
+
+function isOptionalModelName(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (typeof value === "string" && CODING_WORKBENCH_AGENT_MODEL_NAME.test(value))
+  );
+}
+
+export function isCodingWorkbenchReplacedAgentModels(
+  value: unknown,
+): value is readonly CodingWorkbenchReplacedAgentModel[] {
+  if (!Array.isArray(value) || value.length > CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS)
+    return false;
+  return value.every((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null) return false;
+    const { agent, wanted, used, ...rest } = entry as Record<string, unknown>;
+    return (
+      Object.keys(rest).length === 0 &&
+      isProjectAgentName(agent) &&
+      isOptionalModelName(wanted) &&
+      isOptionalModelName(used)
     );
   });
 }
@@ -840,6 +883,11 @@ function nativeRetryDataRecord(value: unknown): value is Record<string, unknown>
 interface CodingWorkbenchProjectAgentFacts {
   /** Required only on native-project-agents-refused: the project's agents this run does not offer. */
   readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
+  /**
+   * Required only on native-agent-models-refused: the run's agents that ask for a model the Model
+   * Gateway does not serve, each with the model it runs on instead. May be empty.
+   */
+  readonly replacedAgentModels?: readonly CodingWorkbenchReplacedAgentModel[] | undefined;
 }
 
 export interface CodingWorkbenchRuntimeEvent extends CodingWorkbenchProjectAgentFacts {
@@ -863,8 +911,7 @@ export interface CodingWorkbenchRuntimeEvent extends CodingWorkbenchProjectAgent
   readonly startingMcpServerCount?: number | undefined;
   /**
    * Required only on native-agent-models-refused (U-53): how many per-agent model settings of the
-   * repository the run did not use because the Model Gateway does not serve the model. A count,
-   * never a model or agent name (the repository file is untrusted).
+   * configuration name an agent this run does not have. A count, never a name.
    */
   readonly refusedAgentModelCount?: number | undefined;
   readonly runtimeSource?: CodingWorkbenchRuntimeSource | undefined;

@@ -1,3 +1,4 @@
+import { replacedAgentModelsText } from "./CodingRunAgentModelsNotice";
 import { refusedProjectAgentsText } from "./CodingRunProjectAgentsNotice";
 import { openUnprotectedQuestion } from "@/lib/unprotected-choice";
 import { gatewayVerificationContradictsReadiness } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
@@ -595,14 +596,21 @@ export function eventTitle(
     : runStateLabel(event.state, t);
 }
 
-// U-53: how many repository agent models the run did not use, as a count with the reason.
+// U-53: the agents that run on another model, by name, and how many settings name no agent of the run.
 function eventAgentModelsDetail(
   event: CodingWorkbenchRuntimeSseEvent,
   t: CodingWorkbenchTranslate,
 ): string {
   if (event.kind !== "runtime-event" || event.eventKind !== "native-agent-models-refused")
     return "";
-  const count = event.refusedAgentModelCount ?? 0;
+  const replaced = replacedAgentModelsText(event.replacedAgentModels ?? [], t);
+  return [replaced, unusedAgentModelsText(event.refusedAgentModelCount ?? 0, t)]
+    .filter((part) => part.length > 0)
+    .join(" ");
+}
+
+function unusedAgentModelsText(count: number, t: CodingWorkbenchTranslate): string {
+  if (count === 0) return "";
   return count === 1
     ? t("codingWorkbench.event.agentModelsRefused.one")
     : t("codingWorkbench.event.agentModelsRefused", { count });

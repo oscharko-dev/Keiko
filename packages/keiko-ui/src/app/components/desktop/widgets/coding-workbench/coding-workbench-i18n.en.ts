@@ -1892,10 +1892,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Not offered in this run: {names}. A run takes only a limited number and size of project agents. Remove ones you do not need.",
   "codingWorkbench.projectAgents.unreadable":
     "Not offered in this run: {names}. Keiko could not read the agent's definition. Check its settings in the project, then start a new task.",
+  "codingWorkbench.agentModels.replaced":
+    "These agents run on another model because Keiko has no active coding model of the name they ask for: {agents}. Activate the model in Settings, or give the agent one that Keiko has, then start a new task.",
+  "codingWorkbench.agentModels.item": "{agent} (asks for {wanted}, runs on {used})",
+  "codingWorkbench.agentModels.unreadableModel": "an unreadable model name",
+  "codingWorkbench.agentModels.runModel": "the task's model",
   "codingWorkbench.event.agentModelsRefused":
-    "{count} agent model settings in the configuration were not used: either an agent name is invalid, or a setting names a model that Keiko's gateway does not serve. Those agents keep the model another setting or the run gives them. A setting for an agent this run does not have is not used either.",
+    "{count} agent model settings in the configuration were not used: either an agent name is invalid, or this run does not have the agent.",
   "codingWorkbench.event.agentModelsRefused.one":
-    "1 agent model setting in the configuration was not used: either the agent name is invalid, or the setting names a model that Keiko's gateway does not serve. That agent keeps the model another setting or the run gives it. A setting for an agent this run does not have is not used either.",
+    "1 agent model setting in the configuration was not used: either the agent name is invalid, or this run does not have the agent.",
   "codingWorkbench.event.model-gateway-retrying": "Model gateway unavailable, retrying",
   "codingWorkbench.event.model-gateway-recovered": "Model gateway answered again",
   "codingWorkbench.event.model-gateway-retry-stopped": "Model gateway retry stopped",
