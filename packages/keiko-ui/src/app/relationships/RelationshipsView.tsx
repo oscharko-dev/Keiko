@@ -212,7 +212,8 @@ export function RelationshipsView(): ReactNode {
         <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
           <div
             style={{
-              flex: "0 0 280px",
+              // Half at most, so a narrow window leaves the inspector room for its text.
+              flex: "0 0 min(280px, 50%)",
               borderRight: "1px solid var(--line)",
               overflowY: "auto",
             }}
@@ -230,7 +231,7 @@ export function RelationshipsView(): ReactNode {
             />
           </div>
 
-          <div style={{ flex: 1, overflowY: "auto" }}>
+          <div style={{ flex: 1, minWidth: 0, overflowY: "auto", overflowWrap: "anywhere" }}>
             {showHealth ? (
               <RelationshipHealthPanel
                 onSelectRelationship={(id) => {

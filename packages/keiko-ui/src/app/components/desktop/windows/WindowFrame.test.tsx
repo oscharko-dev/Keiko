@@ -239,6 +239,22 @@ describe("WindowFrame content zoom controls", () => {
     },
   );
 
+  it("keeps a header title that no longer fits readable as its tooltip", () => {
+    render(
+      <WindowFrame
+        win={appWindow({ type: "files", w: 250 })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api()}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    const title = localizedWindowTitle(enTranslate, "files");
+    expect(screen.getByTitle(title)).toHaveClass("win-title");
+  });
+
   it("minimizes through the minimize window control", async () => {
     const minimize = vi.fn();
     const close = vi.fn();
