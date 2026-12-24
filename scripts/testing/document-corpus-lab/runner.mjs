@@ -415,24 +415,24 @@ async function runCancelResume(ctx, available, uninterrupted) {
 }
 
 // The resumed state against the uninterrupted all-documents job: status, pod counts, and every
-// document's outcome and cause.
+// document's outcome and cause. A side without a result (an all-documents job that crashed, hung or
+// hit the memory limit) or without pod counts (a failed pod summary, that job's named finding) leaves
+// the field null, not comparable, never a difference nobody measured; such a state is never the same.
 function resumedState(result, available, uninterrupted) {
   const { resumed, counts } = result;
+  const ran = uninterrupted.projection !== undefined;
+  const bothCounts = counts !== null && uninterrupted.counts != null;
   const fields = {
-    statusEqual: resumed.job.status === uninterrupted.status,
-    countsEqual:
-      // A pod summary that failed after a job leaves its counts null: that job's named finding.
-      counts !== null &&
-      uninterrupted.counts !== null &&
-      uninterrupted.counts !== undefined &&
-      sameCounts(counts, uninterrupted.counts),
-    differsFromUninterrupted:
-      uninterrupted.projection === undefined
-        ? []
-        : differingIds(projection(result, available), uninterrupted.projection),
+    statusEqual: ran ? resumed.job.status === uninterrupted.status : null,
+    countsEqual: bothCounts ? sameCounts(counts, uninterrupted.counts) : null,
+    differsFromUninterrupted: ran
+      ? differingIds(projection(result, available), uninterrupted.projection)
+      : null,
   };
   const same =
-    fields.statusEqual && fields.countsEqual && fields.differsFromUninterrupted.length === 0;
+    fields.statusEqual === true &&
+    fields.countsEqual === true &&
+    fields.differsFromUninterrupted.length === 0;
   return { fields, same };
 }
 

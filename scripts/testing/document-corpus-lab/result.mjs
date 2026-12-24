@@ -65,6 +65,7 @@ function batchFindings(allDocuments, cancelResume) {
   if (cancelResume.statusEqual === false || cancelResume.countsEqual === false) {
     findings.push("cancel-resume-state-differs");
   }
+  if (notComparable(cancelResume)) findings.push("cancel-resume-not-comparable");
   if ((cancelResume.differsFromUninterrupted ?? []).length > 0)
     findings.push("cancel-resume-document-differs");
   return findings;
@@ -183,17 +184,28 @@ function cancelPointText(at) {
   return `${where}, then ${late} started after the cancel`;
 }
 
-function wholeCorpusLines({ allDocuments, cancelResume }) {
-  const resumedSame =
+// A resumed state with a side that has no result or no pod counts (see resumedState).
+function notComparable(cancelResume) {
+  return [cancelResume.statusEqual, cancelResume.countsEqual].includes(null);
+}
+
+function resumedSameText(cancelResume) {
+  if (notComparable(cancelResume)) return "not comparable";
+  return String(
     cancelResume.statusEqual === true &&
-    cancelResume.countsEqual === true &&
-    (cancelResume.differsFromUninterrupted ?? []).length === 0;
+      cancelResume.countsEqual === true &&
+      (cancelResume.differsFromUninterrupted ?? []).length === 0,
+  );
+}
+
+function wholeCorpusLines({ allDocuments, cancelResume }) {
+  const resumedSame = resumedSameText(cancelResume);
   const where = cancelPointText(cancelResume.cancelledAt);
   const problems = cancelResume.problems ?? [];
   const named = problems.length > 0 ? ` (${problems.join(", ")})` : "";
   return [
     `- All documents in one job: ${allDocuments.status}; differs from single jobs: ${(allDocuments.differsFromSingle ?? []).join(", ") || "none"}`,
-    `- Cancelled in the middle and resumed: ${cancelResume.status}${named}; settled when the cancelled run ended: ${where}; same state as uninterrupted: ${String(resumedSame)}`,
+    `- Cancelled in the middle and resumed: ${cancelResume.status}${named}; settled when the cancelled run ended: ${where}; same state as uninterrupted: ${resumedSame}`,
   ];
 }
 

@@ -394,6 +394,7 @@ describe("document corpus lab: result", () => {
       { all: { differsFromSingle: ["a"] } },
       { all: { problems: ["job-left-running"] } },
       { cancel: { countsEqual: false } },
+      { cancel: { countsEqual: null } },
       { cancel: { differsFromUninterrupted: ["a"] } },
       { cancel: { problems: ["escaped-throw"] } },
     ]) {

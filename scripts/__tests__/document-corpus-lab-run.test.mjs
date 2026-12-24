@@ -942,7 +942,44 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
       },
     );
     expect(run.allDocuments.problems).toContain("after-job-error:pod-summary:Error");
-    expect(run.cancelResume.countsEqual).toBe(false);
+    // Counts nobody could read are not comparable, never a difference.
+    expect(run.cancelResume.countsEqual).toBeNull();
+    expect(run.cancelResume.statusEqual).toBe(true);
+  });
+
+  it("leaves the resumed state not comparable when the all-documents job has no result", async () => {
+    const fixture = twoEntryCache("no-baseline");
+    const run = await runCorpus(
+      { documents: fixture.entries },
+      {
+        cacheDir: fixture.cacheDir,
+        runDir: join(fixture.cacheDir, "run-no-baseline"),
+        log: () => undefined,
+        spawn: stubSpawn({
+          single: indexedSingle(fixture.entries),
+          all: () => ({ status: "crash" }),
+          "cancel-resume": cancelResumeStub(sameState(fixture, { settled: 1 })),
+        }),
+      },
+    );
+    expect(run.allDocuments.problems).toEqual(["crash"]);
+    expect(run.cancelResume).toMatchObject({
+      status: "succeeded",
+      problems: [],
+      statusEqual: null,
+      countsEqual: null,
+      differsFromUninterrupted: null,
+    });
+    const result = buildResult({
+      corpus: { digest: "x", documents: fixture.entries },
+      run,
+      setup: { summary: "s" },
+    });
+    expect(result.batchFindings).toEqual([
+      "all-documents-invariant",
+      "cancel-resume-not-comparable",
+    ]);
+    expect(toMarkdown(result)).toContain("same state as uninterrupted: not comparable");
   });
 
   it("names a cancel ignored to the end and a cancel never sent as the product's findings", async () => {
