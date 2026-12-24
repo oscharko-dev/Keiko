@@ -1555,7 +1555,11 @@ export interface UiHandlerDeps
     ((holds: (instance: WorkspaceInstance) => boolean) => boolean) | undefined;
   readonly workbenchCheckoutInUse?: WorkbenchCheckoutUse | undefined;
   readonly workbenchWorkspaceHold?:
-    | ((workspaceId: string, managedWorktreePath?: string) => WorkspaceSelectionBlock | undefined)
+    | ((
+        workspaceId: string,
+        managedWorktreePath?: string,
+        options?: { readonly ignoreUndoWindow?: boolean },
+      ) => WorkspaceSelectionBlock | undefined)
     | undefined;
   /** Repository guards can also identify a restored run through Coding History. */
   readonly codingRepositoryInUse?:
@@ -5860,7 +5864,8 @@ function codingRuntimeRunGuards(
     },
     workbenchWorkspaceInUse: (holds): boolean =>
       matchingWorkspaceHold(input, { matchesInstance: holds }) !== undefined,
-    workbenchWorkspaceHold: (workspaceId, path) => managedWorkspaceHold(input, workspaceId, path),
+    workbenchWorkspaceHold: (workspaceId, path, options) =>
+      managedWorkspaceHold(input, workspaceId, path, options),
     workbenchCheckoutInUse: matchesCheckout,
     codingRepositoryInUse: repositoryRunGuard(holdingRuns, services, deps),
   };
@@ -5942,6 +5947,8 @@ interface WorkspaceHoldTarget {
   readonly matchesUnbound?: ((run: CodingRuntimeSnapshot) => boolean) | undefined;
   readonly exceptRunId?: string | undefined;
   readonly liveWorkspaceId?: string | undefined;
+  /** A settled run's Undo window holds no workspace against being opened or verified (#3904). */
+  readonly ignoreUndoWindow?: boolean | undefined;
 }
 
 const WORKSPACE_HOLD_PRIORITY = {
@@ -5949,6 +5956,10 @@ const WORKSPACE_HOLD_PRIORITY = {
   "runtime-slot-held": 1,
   "run-starting": 2,
 } as const satisfies Record<WorkspaceSelectionBlock["cause"], number>;
+
+function isUndoWindow(block: WorkspaceSelectionBlock): boolean {
+  return block.undoWindowOpen === true || block.undoWindowClosing === true;
+}
 
 function exactWorkspaceBlock(
   block: WorkspaceSelectionBlock,
@@ -5977,11 +5988,13 @@ function admissionHold(
 
 function matchingWorkspaceHold(
   input: WorkspaceRunHolds,
-  { matchesInstance, matchesUnbound, exceptRunId, liveWorkspaceId }: WorkspaceHoldTarget,
+  target: WorkspaceHoldTarget,
 ): WorkspaceSelectionBlock | undefined {
+  const { matchesInstance, matchesUnbound, exceptRunId, liveWorkspaceId } = target;
   let hold = admissionHold(input.admission, matchesInstance, exceptRunId);
   for (const { record, block } of input.checkoutHolds()) {
     if (record.runId === exceptRunId) continue;
+    if (target.ignoreUndoWindow === true && isUndoWindow(block)) continue;
     const instance = input.boundInstance(record);
     const matches = instance === undefined ? matchesUnbound?.(record) : matchesInstance(instance);
     if (matches !== true) continue;
@@ -5999,6 +6012,7 @@ function managedWorkspaceHold(
   input: WorkspaceRunHolds,
   workspaceId: string,
   root: string | undefined,
+  options: { readonly ignoreUndoWindow?: boolean } = {},
 ): WorkspaceSelectionBlock | undefined {
   const checkout = root === undefined ? undefined : checkoutHoldTarget(root, undefined, input);
   return matchingWorkspaceHold(input, {
@@ -6006,6 +6020,7 @@ function managedWorkspaceHold(
       instance.workspaceId === workspaceId || checkout?.matchesInstance(instance) === true,
     matchesUnbound: checkout?.matchesUnbound,
     liveWorkspaceId: workspaceId,
+    ignoreUndoWindow: options.ignoreUndoWindow,
   });
 }
 

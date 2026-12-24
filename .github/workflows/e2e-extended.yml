@@ -173,6 +173,9 @@ jobs:
         run: node scripts/install-playwright.mjs chromium
       - name: Run test:e2e:code-task:opencode-tracer
         run: npm run test:e2e:code-task:opencode-tracer
+      - name: Run test:e2e:coding-send-after-undo
+        if: ${{ !cancelled() }}
+        run: npm run test:e2e:coding-send-after-undo
       - name: Run test:e2e:code-task:authority
         if: ${{ !cancelled() }}
         run: npm run test:e2e:code-task:authority

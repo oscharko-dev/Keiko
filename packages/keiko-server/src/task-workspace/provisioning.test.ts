@@ -1505,10 +1505,52 @@ describe("the write guard on a provision that reuses an existing row", () => {
       "RUN_ACTIVE",
     );
     expect(admit).toHaveBeenCalledWith({
-      kind: "workspace-transition",
+      kind: "workspace-binding",
       workspaceId: created.instance.workspaceId,
     });
     expect(store.getById(created.instance.workspaceId)).toEqual(before);
+  });
+
+  it("asks for a write when the reuse may rebuild the worktree", async () => {
+    const service = makeService();
+    const request = {
+      repositoryRequestPath: repoRoot,
+      taskId: "guarded-repair",
+      baseBranch: "main",
+      requestedBy: "u",
+    };
+    const created = await service.provision(request);
+    const admit = vi.fn((): never => {
+      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+    });
+    await rejectsWithCode(
+      () => service.provision({ ...request, operatorApprovedRepair: true, admit }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledWith({
+      kind: "workspace-transition",
+      workspaceId: created.instance.workspaceId,
+    });
+  });
+
+  it("asks for a write when the reused workspace is not healthy", async () => {
+    const service = makeService();
+    const request = {
+      repositoryRequestPath: repoRoot,
+      taskId: "guarded-unhealthy",
+      baseBranch: "main",
+      requestedBy: "u",
+    };
+    const created = await service.provision(request);
+    store.upsert({ ...created.instance, health: "degraded" });
+    const admit = vi.fn((): never => {
+      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+    });
+    await rejectsWithCode(() => service.provision({ ...request, admit }), "RUN_ACTIVE");
+    expect(admit).toHaveBeenCalledWith({
+      kind: "workspace-transition",
+      workspaceId: created.instance.workspaceId,
+    });
   });
 
   it("checks again after the provisionability check before the row moves to provisioning", async () => {

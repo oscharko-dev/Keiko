@@ -38,6 +38,7 @@ import { createCodingRuntimeEvidenceAggregator } from "../../../packages/keiko-s
 import { createCodingRuntimeEditorMutationLeaseBroker } from "../../../packages/keiko-server/src/coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
 import {
   createScriptedOpenCodeHarness,
+  type ScriptedTurnFileDiff,
   scriptedFunctionalPortable,
   type ScriptedOpenCodeHarness,
 } from "../../../packages/keiko-server/src/coding-runtime/opencodeFunctionalHarness/_support.js";
@@ -164,6 +165,11 @@ export interface CodingRuntimeJourneyServerConfig {
   readonly includeQuestion: boolean;
   /** Hold after the real verification tool completes so the journey can prove cancellation. */
   readonly holdAfterVerification?: boolean;
+  /**
+   * As a macOS native run: every turn only answers and reports a changed file, so the settled run
+   * keeps its Undo window open.
+   */
+  readonly undoableTurn?: boolean;
   /**
    * Wires the scripted governed verification tool to the SAME real, persisted
    * `WorkspaceScriptTrustService` decision the Editor's own trust routes read (ADR-0147 D3),
@@ -569,6 +575,7 @@ function scriptedResolver(
     verifiedCommit,
     createSupervisor: scripted.createSupervisor,
     resolveManagedModelProfile: scriptedManagedModelProfile,
+    ...(config.undoableTurn === true ? { toolProfile: "native" as const } : {}),
     ...(commit === undefined
       ? {}
       : {
@@ -706,6 +713,21 @@ function deferredJourneyCommit(
   });
 }
 
+function journeyHarness(
+  config: CodingRuntimeJourneyServerConfig,
+  commit: CodingIssueCommitFixture | undefined,
+): ScriptedOpenCodeHarness {
+  const turnDiff: readonly ScriptedTurnFileDiff[] = [
+    { file: config.targetRelativePath, status: "modified", additions: 1, deletions: 1 },
+  ];
+  return createScriptedOpenCodeHarness({
+    generatedTools: config.commit === true,
+    pluginVersion: "v2",
+    ...(config.undoableTurn === true ? { turnDiff } : {}),
+    ...(commit === undefined ? {} : { observePhase: commit.observeToolPhase.bind(commit) }),
+  });
+}
+
 function scriptedComposition(
   config: CodingRuntimeJourneyServerConfig,
   stateDir: string,
@@ -717,14 +739,10 @@ function scriptedComposition(
     mkdirSync(join(bffStateRoot, dir), { recursive: true, mode: 0o700 });
   }
   writeJourneyGatewayConfig(config, bffStateRoot);
-  const script = journeyScript(config, stateDir);
+  const script = compositionScript(config, stateDir);
   const holder: { deps?: UiHandlerDeps } = {};
   const commit = commitFixtureFor(config, stateDir, services, holder);
-  const scripted = createScriptedOpenCodeHarness({
-    generatedTools: config.commit === true,
-    pluginVersion: "v2",
-    ...(commit === undefined ? {} : { observePhase: commit.observeToolPhase.bind(commit) }),
-  });
+  const scripted = journeyHarness(config, commit);
   const runtimeMutationLeaseBroker = createCodingRuntimeEditorMutationLeaseBroker();
   // Every prompt proves its live pre-PR lineage through the production snapshot owner, including
   // read/edit-only journeys. Omitting delivery controls must not omit that budget dependency.
@@ -802,6 +820,15 @@ function pairingSecretEnvironment(secret: string | undefined): NodeJS.ProcessEnv
   return secret === undefined || secret.length === 0
     ? {}
     : { [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: secret };
+}
+
+function compositionScript(
+  config: CodingRuntimeJourneyServerConfig,
+  stateDir: string,
+): ScriptState {
+  if (config.undoableTurn !== true) return journeyScript(config, stateDir);
+  const { originalContent: old, editedContent: next } = config;
+  return { mode: "answer", calls: 0, old, next };
 }
 
 function journeyScript(config: CodingRuntimeJourneyServerConfig, stateDir: string): ScriptState {

@@ -720,6 +720,11 @@ describe("external change surfaced as explicit recoverable state (AC2)", () => {
       undefined,
       admit,
     );
+    // A verification is a binding: a settled run's Undo window does not hold it (#3904).
+    expect(admit).toHaveBeenCalledWith({
+      kind: "workspace-binding",
+      workspaceId: used.workspaceId,
+    });
     expect(store.getById(used.workspaceId)).toEqual(before);
     expect(report.entries.find((e) => e.workspaceId === used.workspaceId)).toMatchObject({
       status: "run-owned",

@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { ScriptedGovernedTools, type ScriptedToolPhase } from "./_governedTools.js";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
@@ -11,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { OPENCODE_NATIVE_REQUIRED_PLUGINS } from "../opencodeNativePluginReadiness.js";
 import type { AddressInfo, Socket } from "node:net";
 import { dirname, join, relative, resolve } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
@@ -413,11 +415,38 @@ interface ScriptedModelTurnInput {
   readonly toolFacadeFetch?: typeof globalThis.fetch;
 }
 
+/** Every generated plugin a native run waits for, reported as the pinned producer lists it. */
+function activeNativePlugins(directory: string): readonly Record<string, unknown>[] {
+  return OPENCODE_NATIVE_REQUIRED_PLUGINS.map(({ id, file }) => ({
+    id,
+    source: { type: "local", path: join(directory, file) },
+    state: { status: "active" },
+  }));
+}
+
+/** The tables Keiko's scheduler lease needs from the runtime's own database. */
+function createSchedulerDatabase(path: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const database = new DatabaseSync(path);
+  try {
+    database.exec(
+      "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT, time_created INTEGER, time_updated INTEGER)",
+    );
+    database.exec(
+      "CREATE TABLE IF NOT EXISTS automation (id TEXT PRIMARY KEY, session_id TEXT, name TEXT, status TEXT, run_count INTEGER, trigger TEXT, action TEXT, state TEXT, event_position TEXT, last_output TEXT)",
+    );
+  } finally {
+    database.close();
+  }
+}
+
 class FakeOpenCodeChild {
   private readonly governedTools: ScriptedGovernedTools | undefined;
   private readonly scriptedModelTurn: ScriptedModelTurnInput["modelTurn"] | undefined;
   private readonly gatewayToolsOverride: readonly FunctionalGatewayTool[] | undefined;
   private readonly password: string;
+  private readonly pluginsDirectory: string;
+  private readonly databasePath: string | undefined;
   private readonly gatewayUrl: string;
   private readonly gatewayCapability: string;
   private readonly toolFacadeUrl: string;
@@ -443,6 +472,8 @@ class FakeOpenCodeChild {
   private turnController: AbortController | undefined;
   private closed = false;
   private closing: Promise<void> | undefined;
+  /** What `session.diff` reports for the newest turn; none means the runtime offers no Undo. */
+  public turnDiff: readonly ScriptedTurnFileDiff[] = [];
 
   public constructor(
     env: Readonly<Record<string, string>>,
@@ -469,6 +500,8 @@ class FakeOpenCodeChild {
       : undefined;
     this.scriptedModelTurn = scriptedModel?.modelTurn;
     this.password = requiredEnv(env, "OPENCODE_SERVER_PASSWORD");
+    this.pluginsDirectory = join(env.OPENCODE_CONFIG_DIR ?? "", "plugins");
+    this.databasePath = env.OPENCODE_DB;
     this.gatewayUrl = requiredEnv(env, "KEIKO_MODEL_GATEWAY_URL");
     this.gatewayCapability = requiredEnv(env, "KEIKO_MODEL_GATEWAY_CAPABILITY");
     this.toolFacadeUrl = requiredEnv(env, "KEIKO_TOOL_FACADE_URL");
@@ -491,6 +524,10 @@ class FakeOpenCodeChild {
   }
 
   public listen(): Promise<number> {
+    // A runtime that records turns has its scheduler database before a session is bound to it.
+    if (this.turnDiff.length > 0 && this.databasePath !== undefined) {
+      createSchedulerDatabase(this.databasePath);
+    }
     return new Promise((resolvePort, reject) => {
       this.server.once("error", reject);
       this.server.listen(0, "127.0.0.1", () => {
@@ -555,6 +592,8 @@ class FakeOpenCodeChild {
       json(response, { version: OPENCODE_PINNED_VERSION });
     } else if (method === "GET" && path === "/openapi.json") {
       json(response, FUNCTIONAL_OPENCODE_OPENAPI);
+    } else if (method === "GET" && path === "/api/plugin") {
+      json(response, { data: activeNativePlugins(this.pluginsDirectory) });
     } else if (method === "GET" && path === "/api/event") {
       this.openEvents(response);
     } else if (method === "POST" && path === "/api/session") {
@@ -569,6 +608,8 @@ class FakeOpenCodeChild {
       json(response, { data: [...this.questions.values()].map((pending) => pending.row) });
     } else if (method === "GET" && path === `/api/session/${FAKE_SESSION_ID}/message`) {
       json(response, { data: this.v2Messages().slice().reverse() });
+    } else if (this.turnDiff.length > 0 && path === `/api/session/${FAKE_SESSION_ID}/diff`) {
+      json(response, { data: this.turnDiff });
     } else if (this.routeTurnLists(method, path, response)) {
       return;
     } else if (this.routePermission(method, path, body, response)) {
@@ -1291,6 +1332,7 @@ class ScriptedChildBackend implements RuntimeProcessBackend {
     private readonly generatedTools: boolean,
     private readonly observePhase?: (event: ScriptedToolPhase) => void,
     private readonly pluginVersion: "v1" | "v2" = "v1",
+    private readonly turnDiff: readonly ScriptedTurnFileDiff[] = [],
   ) {}
 
   public spawnOwnedTree(request: RuntimeSupervisorLaunchRequest): RuntimeProcessTree {
@@ -1304,6 +1346,7 @@ class ScriptedChildBackend implements RuntimeProcessBackend {
       undefined,
       this.pluginVersion,
     );
+    child.turnDiff = this.turnDiff;
     this.children.push(child);
     const tree: ScriptedTree = {
       treeId: request.recoveryHandle,
@@ -1367,6 +1410,13 @@ function settleScripted(tree: ScriptedTree): void {
   tree.exits.clear();
 }
 
+export interface ScriptedTurnFileDiff {
+  readonly file: string;
+  readonly status: "added" | "deleted" | "modified";
+  readonly additions: number;
+  readonly deletions: number;
+}
+
 export interface ScriptedOpenCodeHarness {
   readonly createSupervisor: NonNullable<ProductionOpenCodeBackendInput["createSupervisor"]>;
   readonly children: readonly FakeOpenCodeChild[];
@@ -1379,6 +1429,8 @@ export function createScriptedOpenCodeHarness(
     readonly generatedTools?: boolean;
     readonly observePhase?: (event: ScriptedToolPhase) => void;
     readonly pluginVersion?: "v1" | "v2";
+    /** The files the scripted turn changed, so its settled run offers Undo (#3904). */
+    readonly turnDiff?: readonly ScriptedTurnFileDiff[];
   } = {},
 ): ScriptedOpenCodeHarness {
   const children: FakeOpenCodeChild[] = [];
@@ -1396,6 +1448,7 @@ export function createScriptedOpenCodeHarness(
           options.generatedTools === true,
           options.observePhase,
           options.pluginVersion,
+          options.turnDiff,
         ),
         qualifications: [portable.qualification],
         planSandbox: (request) =>
