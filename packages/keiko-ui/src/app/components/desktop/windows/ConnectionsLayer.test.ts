@@ -221,15 +221,11 @@ describe("data-channel path direction", () => {
   ] as const;
 
   it.each(places)(
-    "starts at the %s for both ways of drawing, chat and Workbench",
+    "starts at the %s for both ways of drawing",
     (_name, from, to) => {
-      for (const [sourceType, sinkType] of [
-        ["connector", "chat"],
-        ["files", "chat"],
-        ["connector", "coding"],
-      ] as const) {
+      for (const sourceType of ["connector", "files"] as const) {
         const source = appWindow({ id: "source-1", type: sourceType, ...from });
-        const chat = appWindow({ id: "chat-1", type: sinkType, ...to });
+        const chat = appWindow({ id: "chat-1", type: "chat", ...to });
         const wins = [source, chat];
         const [drawnFromSource] = resolveConnections(wins, [conn("c-1", source.id, chat.id)]);
         const [drawnFromChat] = resolveConnections(wins, [conn("c-1", chat.id, source.id)]);

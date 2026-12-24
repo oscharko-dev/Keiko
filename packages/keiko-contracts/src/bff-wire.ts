@@ -1661,6 +1661,30 @@ export interface DesktopChatModelStatusView {
   readonly state: "retrying" | "waiting";
 }
 
+/**
+ * One delivery from a connected source into an open buffered Chat request: the search of that
+ * source returned `passages`. A file source is named by its connected root and paths, a knowledge
+ * source by its pod or pod set. The window animates the connection it belongs to.
+ */
+export type DesktopChatSourceRef =
+  | {
+      readonly kind: "folder";
+      readonly root: string;
+      readonly relativePaths: readonly string[];
+    }
+  | { readonly kind: "capsule" | "capsule-set"; readonly id: string };
+
+export interface DesktopChatSourceDelivery {
+  /** Counts up per request, so a reader takes every delivery once. */
+  readonly sequence: number;
+  readonly source: DesktopChatSourceRef;
+  readonly passages: number;
+}
+
+export interface DesktopChatSourceDeliveryView {
+  readonly deliveries: readonly DesktopChatSourceDelivery[];
+}
+
 export interface DesktopChatStreamModelStatusEvent {
   readonly event: "model-status";
   readonly data: { readonly state: DesktopChatModelStatusState };

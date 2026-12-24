@@ -5097,6 +5097,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
         "search.connected-context.metadata-unavailable",
         "search.connected-context.selection-details",
         "search.connected-context.source-details",
+        "search.grounded.source-delivered",
         "search.symbol-line.unavailable",
       ],
       end: [
@@ -5119,6 +5120,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "search.connected-context.selection-details",
       "search.connected-context.source-details",
       "search.connected-context.started",
+      "search.grounded.source-delivered",
       "search.symbol-line.unavailable",
     ],
     requiredLossOperations: [],
@@ -5134,6 +5136,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "search.connected-context.selection-details",
       "search.connected-context.source-details",
       "search.connected-context.started",
+      "search.grounded.source-delivered",
       "search.symbol-line.unavailable",
     ],
     requiredReplayProofIds: [],
@@ -5148,6 +5151,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "search.connected-context.selection-details",
       "search.connected-context.source-details",
       "search.connected-context.started",
+      "search.grounded.source-delivered",
       "search.symbol-line.unavailable",
     ],
     requiredEvidenceClasses: [

@@ -1,4 +1,5 @@
 import { correlationIdOrUnknown } from "./correlation.js";
+import { knowledgeSourceRef, reportKnowledgeDelivery } from "./chat-source-delivery.js";
 import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
 import {
   type GatewayCallRequest,
@@ -3337,6 +3338,12 @@ function scopedGroundedPorts(
   };
 }
 
+// One search covers the Chat's single knowledge connection, so its delivery is that source's.
+function reportSelectedDelivery(deps: UiHandlerDeps, chat: Chat, passages: number): void {
+  const scope = chat.localKnowledgeScope;
+  if (scope !== undefined) reportKnowledgeDelivery(deps, knowledgeSourceRef(scope), passages);
+}
+
 async function runScopedGroundedAnswer(
   chat: Chat,
   input: AskInput,
@@ -3361,6 +3368,7 @@ async function runScopedGroundedAnswer(
       answerGenerator: generator,
       observeRetrieval: (retrieval): void => {
         recordKnowledgeRetrieval(env.store, selected.capsules, retrieval);
+        reportSelectedDelivery(deps, chat, retrieval.references.length);
       },
       ...promptOnlyFollowUpSearch(deps, limits),
       signal,

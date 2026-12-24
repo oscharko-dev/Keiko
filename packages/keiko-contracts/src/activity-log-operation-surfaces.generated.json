@@ -751,6 +751,7 @@
   "search.connected-context.source-details": "memory-knowledge",
   "search.connected-context.started": "memory-knowledge",
   "search.entailment.judged": "memory-knowledge",
+  "search.grounded.source-delivered": "memory-knowledge",
   "search.index-invalidated-for-capsule": "memory-knowledge",
   "search.knowledge-pod.ranked": "memory-knowledge",
   "search.native-runtime-resolved": "memory-knowledge",

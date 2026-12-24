@@ -40,6 +40,7 @@ import {
 } from "./content-redactor.js";
 import { withChatOutageWindow } from "./chat-model-wait.js";
 import { bufferedChatRequestDeps } from "./chat-buffered-model-status.js";
+import { folderDeliveryObserver, withSourceDeliveryRequest } from "./chat-source-delivery.js";
 import { promptFitRedactor } from "./grounded-prompt-redactor.js";
 import {
   parseExpectedSkillSelectionRevision,
@@ -2134,6 +2135,7 @@ function runDefaultGroundedExploration(
     ...(contextPackReranker === undefined ? {} : { contextPackReranker }),
     repoSemanticSearchProviderFor: semanticLease.providerFor,
     diagnostics: deps.diagnostics,
+    onRetrieved: folderDeliveryObserver(deps),
     ...(entailmentStage === undefined ? {} : { entailmentStage }),
     // ADR-0055 D1/D5 (PR4-W1): thread the provisioned profile so the diagnostics observer fires
     // on the assembled pack. exactOptionalPropertyTypes — omit the key entirely when absent so
@@ -4167,7 +4169,7 @@ export async function handleGroundedAsk(
 ): Promise<RouteResult> {
   // Every grounded answer resolves its model through `modelPortFactory`, so the window's status
   // key reaches the synthesis and repair calls of every grounded path (Codex review #4).
-  const deps = bufferedChatRequestDeps(ctx, requestDeps);
+  const deps = withSourceDeliveryRequest(bufferedChatRequestDeps(ctx, requestDeps), ctx);
   const cancellation = createChatApprovalRequest(ctx, deps, "grounded request cancelled");
   try {
     const prepared = await prepareGroundedAsk(ctx, deps, cancellation.signal);

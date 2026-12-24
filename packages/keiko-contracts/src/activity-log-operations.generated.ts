@@ -56808,6 +56808,48 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "search.grounded.source-delivered",
+    category: "search",
+    owner: "keiko-server",
+    emitter: "chat-source-delivery.recordSourceDelivery",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      sourceKind: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["folder", "capsule", "capsule-set"],
+      },
+      passages: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      sequence: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["connected-context-retrieval"],
+    proofIds: ["search.grounded.source-delivered.line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "search.index-invalidated-for-capsule",
     category: "search",
     owner: "keiko-local-knowledge",

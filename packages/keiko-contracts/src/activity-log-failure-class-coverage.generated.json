@@ -24586,6 +24586,7 @@
           "search.connected-context.metadata-unavailable",
           "search.connected-context.selection-details",
           "search.connected-context.source-details",
+          "search.grounded.source-delivered",
           "search.symbol-line.unavailable"
         ],
         "end": [
@@ -24642,6 +24643,10 @@
           "mode": "correlation"
         },
         {
+          "op": "search.grounded.source-delivered",
+          "mode": "correlation"
+        },
+        {
           "op": "search.symbol-line.unavailable",
           "mode": "correlation"
         }
@@ -24658,6 +24663,7 @@
         "search.connected-context.selection-details",
         "search.connected-context.source-details",
         "search.connected-context.started",
+        "search.grounded.source-delivered",
         "search.symbol-line.unavailable"
       ],
       "replayReferences": [],
@@ -26825,6 +26831,42 @@
             "causeChain": false
           },
           "proofIds": ["search.connected-context.started.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "search.grounded.source-delivered",
+          "owner": "keiko-server",
+          "category": "search",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "passages",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "sequence",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "sourceKind",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["search.grounded.source-delivered.line"],
           "replayReferences": [],
           "missingObligations": []
         },

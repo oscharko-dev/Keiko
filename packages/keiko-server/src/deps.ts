@@ -6,6 +6,7 @@ import {
   installKnowledgeChatCatalogRuntime,
   type KnowledgeChatCatalogRuntime,
 } from "./knowledge-chat-catalog.js";
+import type { SourceDeliveryReporter } from "./chat-source-delivery.js";
 import {
   installConnectedFolderChatCatalogRuntime,
   type ConnectedFolderChatCatalogRuntime,
@@ -1312,6 +1313,8 @@ export interface UiHandlerDeps
   readonly jiraReportChecker?: JiraReportComplianceChecker;
   /** Accepted Chat turn scope reused by grounded preparation, tools and answer repair. */
   readonly chatToolTurn?: ChatToolTurnPort;
+  /** Set for a buffered grounded request whose window follows what each source delivers. */
+  readonly sourceDelivery?: SourceDeliveryReporter | undefined;
   readonly mcpChatCatalog?: McpChatCatalogRuntime;
   /** Projection of the existing Memory admission for the productive grounded phase only. */
   readonly groundedMemoryContextAvailable?: boolean;

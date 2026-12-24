@@ -1260,6 +1260,8 @@ export interface OrchestratorDeps {
   /** The Chat tool turn the answer came from; a sent change makes the answer a report. */
   readonly toolTurn?: { readonly reportsToolAction: boolean } | undefined;
   readonly answerer: GroundedAnswerer;
+  /** Told once a search returned its pack, before any answer is written. */
+  readonly onRetrieved?: ((pack: ConnectedContextPack) => void) | undefined;
   readonly nowMs?: () => number;
   readonly signal?: AbortSignal | undefined;
   // Activity evidence for the retrieval-only operation. Production resolves the shared process
@@ -12946,6 +12948,7 @@ export async function retrieveConnectedContextPack(
       rejectedExplicitPaths: new Set(),
     });
     activity.completed(execution);
+    deps.onRetrieved?.(execution.output.pack);
     return execution.output;
   } catch (error) {
     // A queued iterator return may be waiting on an OS read that JavaScript cannot interrupt.
