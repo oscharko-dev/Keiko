@@ -103,7 +103,7 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
         defaults: withheldChatChoices.get(deps.uiDbPath)?.defaults ?? new Set(),
       });
     else withheldChatChoices.delete(deps.uiDbPath);
-    choiceFoundByListing.delete(deps.uiDbPath);
+    answeredForListing.delete(deps.uiDbPath);
     savedChatChoices.set(deps.uiDbPath, saved);
     readAgainst.set(deps.uiDbPath, chatModelsState(deps, configured));
   }
@@ -122,7 +122,7 @@ export function peekSavedChatModelChoice(
 ): string | undefined {
   const path = deps.uiDbPath;
   if (path === undefined) return savedChatModelChoice(deps, correlationId);
-  const known = savedChatChoices.get(path) ?? choiceFoundByListing.get(path);
+  const known = savedChatChoices.get(path);
   if (known !== undefined) return known;
   if (withheldChatChoices.get(path)?.unread === true)
     return readForListing(deps, path, correlationId);
@@ -134,14 +134,24 @@ export function peekSavedChatModelChoice(
 // While another program held the file, only a listing looks again. It answers the listing alone: the
 // guard over the choice (`withheldChatChoices`) follows new Chats and turns, never a poll.
 function readForListing(deps: ChoiceDeps, path: string, correlationId: string): string | undefined {
-  const read = readChoice(deps, "chat", configuredModelIds(deps, "chat"), correlationId);
-  const found = read?.modelId ?? undefined;
-  if (found !== undefined) choiceFoundByListing.set(path, found);
-  return found;
+  const configured = configuredModelIds(deps, "chat");
+  const state = chatModelsState(deps, configured);
+  const answered = answeredForListing.get(path);
+  if (answered !== undefined && (answered.modelId !== undefined || answered.state === state))
+    return answered.modelId;
+  const read = readChoice(deps, "chat", configured, correlationId);
+  if (read === undefined || read.unread === true) return undefined;
+  const modelId = read.modelId ?? undefined;
+  answeredForListing.set(path, { modelId, state });
+  return modelId;
 }
 
-// The choice a listing found once the file was free again, until the next read or save.
-const choiceFoundByListing = new Map<string, string>();
+// What a listing read once the file was free again, "no model" included, and the models it was read
+// against. A new Chat's own read removes it; a saved choice goes before it.
+const answeredForListing = new Map<
+  string,
+  { readonly modelId: string | undefined; readonly state: string }
+>();
 // The chat model this process last saved per file: a turn with the same model writes nothing.
 const savedChatChoices = new Map<string, string | undefined>();
 // The configured chat models and their readiness the last read was answered against, per file.
@@ -167,7 +177,7 @@ function standsInForWithheldChoice(path: string, modelId: string): boolean {
 /** True while the person's stored choice exists but could not be read: a listing names no model then. */
 export function chatModelChoiceUnread(deps: ChoiceDeps): boolean {
   const path = deps.uiDbPath;
-  if (path === undefined || choiceFoundByListing.has(path)) return false;
+  if (path === undefined || answeredForListing.has(path)) return false;
   return withheldChatChoices.get(path)?.unread === true;
 }
 

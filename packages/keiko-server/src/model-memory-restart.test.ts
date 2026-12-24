@@ -461,6 +461,29 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
     });
 
+    it("leaves a listing with the default once its freed file names no model", async () => {
+      const deps = await restart(await picked());
+      host.held = MODEL_CHOICE_FILES.chat;
+      await newChat(deps);
+      host.held = undefined;
+      rmSync(join(dir, MODEL_CHOICE_FILES.chat));
+      sink.events.length = 0;
+      expect(listedDefaultChatModelId(deps, "corr-poll")).toBe(A);
+      expect(listedDefaultChatModelId(deps, "corr-poll")).toBe(A);
+      expect(lines("gateway.model-choice.persistence").length).toBeLessThanOrEqual(1);
+    });
+
+    it("is not named by a listing any more once a new Chat could not read it again", async () => {
+      const deps = await restart(await picked());
+      host.held = MODEL_CHOICE_FILES.chat;
+      await newChat(deps);
+      host.held = undefined;
+      expect(listedDefaultChatModelId(deps, "corr-poll")).toBe(B);
+      host.held = MODEL_CHOICE_FILES.chat;
+      expect((await newChat(deps)).selectedModel).toBe(A);
+      expect(listedDefaultChatModelId(deps, "corr-poll")).toBeUndefined();
+    });
+
     it("is replaced by a real switch in a Chat started after a listing read its file again", async () => {
       const deps = await restart(await picked());
       host.held = MODEL_CHOICE_FILES.chat;
