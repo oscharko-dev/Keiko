@@ -1295,8 +1295,8 @@ describe("verified Code-task commit service", () => {
       await verify(redReport({ kind: "test" }));
       const tests = await open();
       const linting = await open();
-      await service.completeVerification(tests, passingTests());
       await service.completeVerification(linting, lint());
+      await service.completeVerification(tests, passingTests());
 
       const id = (await service.propose("feat: x"))?.verificationEvidenceId ?? "";
 

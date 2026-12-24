@@ -721,6 +721,41 @@ interface VerifiedCommitCheckout {
   readonly claimHeld: boolean;
 }
 
+type VerifiedCommitLogContext = Pick<
+  VerifiedCommitRunContext,
+  "runId" | "correlationId" | "readSession"
+>;
+
+function logVerifiedCommit(
+  activityLog: NonNullable<VerifiedCommitServiceOptions["execution"]>["activityLog"],
+  context: VerifiedCommitLogContext,
+  phase: VerifiedCommitActivityPhase,
+  extra: VerifiedCommitActivityFields,
+  failed: boolean,
+): void {
+  (activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      VERIFIED_COMMIT_OPERATION,
+      {
+        correlationId: context.correlationId,
+        ...(failed
+          ? {
+              level: "warn",
+              errorKind: gitDeliveryActivityErrorKind(extra.failureKind ?? "internal"),
+            }
+          : {}),
+      },
+      {
+        phase,
+        runId: context.runId,
+        // What the commit call cost, on the line that settles it.
+        ...(phase === "result" ? commitCost(context.readSession) : {}),
+        ...extra,
+      },
+    ),
+  );
+}
+
 // The evidence of one verification, from what is known now. A run that reported passed reads failed
 // while checks are red on its state; either way the red ones are named.
 function verificationEvidence(
@@ -860,8 +895,8 @@ class VerifiedCommitController implements VerifiedCommitService {
     this.arrive(report, scope, state, candidate.stagedTreeDigest);
     const context = this.context();
     if (before === undefined || context === undefined || !contextMatches(context, before.context)) {
-      const unread = await this.releaseOvertaken(context, identity, report, scope, state, guard);
-      this.recordDiscardedTicket(identity, state, unread);
+      const logged = await this.releaseOvertaken(context, identity, report, scope, state, guard);
+      if (!logged) this.recordDiscardedTicket(identity, state);
       return false;
     }
     const after = await this.factsAfterRun(context, guard);
@@ -895,17 +930,25 @@ class VerifiedCommitController implements VerifiedCommitService {
     scope: VerificationCheckScope,
     state: CheckState,
     guard: { readonly check: () => boolean; readonly signal?: AbortSignal | undefined } | undefined,
-  ): Promise<VerifiedCommitActivityFields | undefined> {
-    if (context?.runId !== identity.runId || report.overallStatus !== "passed") return undefined;
+  ): Promise<boolean> {
+    if (context?.runId !== identity.runId || report.overallStatus !== "passed") return false;
     try {
       const after = await this.factsAfterRun(context, guard);
-      if (after === undefined) return undefined;
+      if (after === undefined) return false;
       const before = { ...identity, context };
       if (verificationVerdict(context, before, after, report, this.now()).passed)
         this.openFailures.recordPassed(report, scope, state);
-      return undefined;
+      return false;
     } catch (error) {
-      return verifiedCommitErrorFields(error);
+      const fields = this.discardedFields(identity, state);
+      logVerifiedCommit(
+        this.options.execution?.activityLog,
+        identity,
+        "verification-discarded",
+        { ...verifiedCommitErrorFields(error), ...fields },
+        true,
+      );
+      return true;
     }
   }
 
@@ -1014,23 +1057,20 @@ class VerifiedCommitController implements VerifiedCommitService {
     });
   }
 
-  private recordDiscardedTicket(
+  private recordDiscardedTicket(identity: IssuedTicketIdentity, state: CheckState): void {
+    this.log(identity, "verification-discarded", this.discardedFields(identity, state));
+  }
+
+  private discardedFields(
     identity: IssuedTicketIdentity,
     state: CheckState,
-    unread?: VerifiedCommitActivityFields,
-  ): void {
-    this.log(
-      identity,
-      "verification-discarded",
-      {
-        ...unread,
-        openFailedCheckCount: this.openOn(state).length,
-        reason: "verification-stale",
-        verificationGeneration: identity.verificationGeneration,
-        currentGeneration: this.generation,
-      },
-      unread !== undefined,
-    );
+  ): VerifiedCommitActivityFields {
+    return {
+      openFailedCheckCount: this.openOn(state).length,
+      reason: "verification-stale",
+      verificationGeneration: identity.verificationGeneration,
+      currentGeneration: this.generation,
+    };
   }
 
   public observeVerification(report: VerificationReport, scope: VerificationCheckScope = {}): void {
@@ -1745,32 +1785,12 @@ class VerifiedCommitController implements VerifiedCommitService {
   }
 
   private log(
-    context: Pick<VerifiedCommitRunContext, "runId" | "correlationId" | "readSession">,
+    context: VerifiedCommitLogContext,
     phase: VerifiedCommitActivityPhase,
     extra: VerifiedCommitActivityFields,
     failed = false,
   ): void {
-    (this.options.execution?.activityLog ?? processServerLogSink()).write(
-      activityLogEvent(
-        VERIFIED_COMMIT_OPERATION,
-        {
-          correlationId: context.correlationId,
-          ...(failed
-            ? {
-                level: "warn",
-                errorKind: gitDeliveryActivityErrorKind(extra.failureKind ?? "internal"),
-              }
-            : {}),
-        },
-        {
-          phase,
-          runId: context.runId,
-          // What the commit call cost, on the line that settles it.
-          ...(phase === "result" ? commitCost(context.readSession) : {}),
-          ...extra,
-        },
-      ),
-    );
+    logVerifiedCommit(this.options.execution?.activityLog, context, phase, extra, failed);
   }
 
   private withdrawProposals(): void {

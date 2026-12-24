@@ -179,7 +179,7 @@ describe("formatRunSummaryFromManifest", () => {
   it("completed outcome with verify kind", () => {
     const r = formatRunSummaryFromManifest({ run: { outcome: "completed" } }, VERIFY_KIND);
     expect(r.workflowStatus).toBe("completed");
-    expect(r.shortResult).toBe("Verification completed.");
+    expect(r.shortResult).toBe("Completed.");
   });
 
   it("cancelled outcome", () => {
@@ -212,7 +212,7 @@ describe("a verify run summarised from its manifest", () => {
   it("is never summarised as passed: the manifest carries no verdict", () => {
     const manifest = { run: { outcome: "completed" } };
     expect(formatRunSummaryFromManifest(manifest, { taskType: "verify" }).shortResult).toBe(
-      "Verification completed.",
+      "Completed.",
     );
   });
 });
