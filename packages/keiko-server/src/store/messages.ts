@@ -1,4 +1,4 @@
-import { CHAT_CUT_ANSWERS_COLUMN, parseChatCutAnswers } from "./chatCutAnswers.js";
+import { CHAT_CUT_ANSWERS_COLUMN } from "./chatCutAnswers.js";
 import type { CutQuestion } from "./types.js";
 import { decodeStoredDocumentContext, encodeStoredDocumentContext } from "./chatDocumentContext.js";
 import { projectChatToolMutationHistory } from "./chatToolMutationProjection.js";
@@ -504,7 +504,7 @@ export function listCutQuestions(
   const rows = db.prepare(SQL_LIST_CUT_QUESTIONS).all(chatId, beforeId, chatId);
   return (rows as unknown as Pick<MessageRow, "id" | "cut_answers_json">[]).map((row) => ({
     id: row.id,
-    cutAnswers: parseChatCutAnswers(row.cut_answers_json).records,
+    cutAnswers: withChatCutAnswers(row.cut_answers_json, undefined)?.cutAnswers ?? [],
   }));
 }
 

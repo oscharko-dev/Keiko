@@ -540,6 +540,31 @@ describe("ordinary Chat structured tool transcript", () => {
     ).toHaveLength(2);
   });
 
+  // The reading of a page asks only for the records, and must not lose an unreadable one unseen.
+  it("says once that it skipped a cut row when it reads a question for a page", () => {
+    const { store, db, id, chatId, logs } = fixture();
+    db.prepare("INSERT INTO chat_answer_cuts (message_id, answer, reason) VALUES (?, ?, ?)").run(
+      id,
+      "6:0000000d",
+      "a-newer-reason",
+    );
+    const later = store.createMessage({
+      chatId,
+      role: "assistant",
+      content: "Later",
+      timestamp: 2000,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    });
+    expect(store.listCutQuestions(chatId, later.id)).toEqual([{ id, cutAnswers: [] }]);
+    expect(
+      logs.events.filter((entry) => entry.op === "chat.tool-transcript.marker-omitted"),
+    ).toHaveLength(1);
+  });
+
   it("leaves the Chat's history revision alone, which the answer itself moves", () => {
     const { store, db, id } = fixture();
     const revision = (): unknown => db.prepare("SELECT history_revision AS n FROM chats").get()?.n;

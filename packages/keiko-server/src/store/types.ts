@@ -183,13 +183,13 @@ export interface ChatHistoryPage extends ChatsResponse {
   readonly nextCursor?: string;
 }
 
-/** One page of a conversation, oldest row first. */
-/** A question and the records that answers of it are unfinished, without its content. */
+/** A question and the records saying that answers of it are unfinished, without its content. */
 export interface CutQuestion {
   readonly id: string;
   readonly cutAnswers: readonly ChatCutAnswer[];
 }
 
+/** One page of a conversation, oldest row first. */
 export interface ChatMessagePage {
   readonly messages: readonly ChatMessage[];
   /** The oldest row of this page, present while the conversation goes back further. */
