@@ -2630,14 +2630,14 @@
           "title": "observeVoiceReadinessRefusal",
           "entry": "installedVoiceReadinessRefusal",
           "labId": "LAB-0427",
-          "sha256": "235dcce6799aaad131629389b475b547e8a287632f0503a07b9b8e45cfc17c1f"
+          "sha256": "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf"
         },
         "negative": {
           "path": "scripts/testing/release-lab/chat/grounded-evidence.mjs",
           "title": "rejectHealthyVoiceAdmission",
           "entry": "installedVoiceReadinessRefusal",
           "labId": "LAB-0427",
-          "sha256": "235dcce6799aaad131629389b475b547e8a287632f0503a07b9b8e45cfc17c1f"
+          "sha256": "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf"
         },
         "breaks": "A spoken turn after model deactivation must retain the original turn across three readiness refusals, suspend visibly and deliver once on an explicit Retry after activation. An active model reliably delivering the recording must fail the refusal verifier.",
         "pathKind": "browser",
@@ -5515,14 +5515,14 @@
           "path": "scripts/testing/release-lab/chat/grounded-evidence.mjs",
           "entry": "installedGroundedLogicalSynthesisCeiling",
           "title": "proveGroundedLogicalSynthesisCeiling",
-          "sha256": "235dcce6799aaad131629389b475b547e8a287632f0503a07b9b8e45cfc17c1f",
+          "sha256": "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf",
           "labId": "LAB-0432"
         },
         "negative": {
           "path": "scripts/testing/release-lab/chat/grounded-evidence.mjs",
           "entry": "installedGroundedLogicalSynthesisCeiling",
           "title": "rejectGroundedLogicalSynthesisCeiling",
-          "sha256": "235dcce6799aaad131629389b475b547e8a287632f0503a07b9b8e45cfc17c1f",
+          "sha256": "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf",
           "labId": "LAB-0432"
         },
         "pathKind": "browser",
@@ -5570,14 +5570,14 @@
           "title": "verifyLocalizedOverflow",
           "entry": "installedContextOverflowNotices",
           "labId": "LAB-0411",
-          "sha256": "235dcce6799aaad131629389b475b547e8a287632f0503a07b9b8e45cfc17c1f"
+          "sha256": "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf"
         },
         "negative": {
           "path": "scripts/testing/release-lab/chat/grounded-evidence.mjs",
           "title": "verifyCompatibilityNoticeControl",
           "entry": "installedContextOverflowNotices",
           "labId": "LAB-0411",
-          "sha256": "235dcce6799aaad131629389b475b547e8a287632f0503a07b9b8e45cfc17c1f"
+          "sha256": "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf"
         },
         "pathKind": "browser",
         "mocks": [
@@ -6279,14 +6279,14 @@
           "title": "copyDisplayedAnswer",
           "entry": "answerClipboard",
           "labId": "LAB-0201",
-          "sha256": "235dcce6799aaad131629389b475b547e8a287632f0503a07b9b8e45cfc17c1f"
+          "sha256": "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf"
         },
         "negative": {
           "path": "scripts/testing/release-lab/chat/grounded-evidence.mjs",
           "title": "assertAnswerCopy",
           "entry": "answerClipboard",
           "labId": "LAB-0201",
-          "sha256": "235dcce6799aaad131629389b475b547e8a287632f0503a07b9b8e45cfc17c1f"
+          "sha256": "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf"
         },
         "breaks": "Use installed ordinary and grounded answers and a real clipboard. A denied copy, seeded leaked body, or incorrect marker count must change the result.",
         "pathKind": "browser",
@@ -6311,14 +6311,14 @@
           "title": "assertSpeechPreparation",
           "entry": "speechPreparation",
           "labId": "LAB-0425",
-          "sha256": "235dcce6799aaad131629389b475b547e8a287632f0503a07b9b8e45cfc17c1f"
+          "sha256": "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf"
         },
         "negative": {
           "path": "scripts/testing/release-lab/chat/grounded-evidence.mjs",
           "title": "rejectSpeechPreparationMutations",
           "entry": "speechPreparation",
           "labId": "LAB-0425",
-          "sha256": "235dcce6799aaad131629389b475b547e8a287632f0503a07b9b8e45cfc17c1f"
+          "sha256": "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf"
         },
         "pathKind": "browser",
         "breaks": "Remove the joined request correlation, change a marker count, send the wrong text, or put answer material in Activity Log evidence.",
