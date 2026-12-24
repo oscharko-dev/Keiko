@@ -98,8 +98,19 @@ interface Stored {
 }
 
 function send(response: ServerResponse, status: number, body: string | Buffer): void {
-  response.writeHead(status, { "content-length": Buffer.byteLength(body) });
+  response.writeHead(status, {
+    "content-length": Buffer.byteLength(body),
+    "content-type": typeof body === "string" ? "application/json" : "application/octet-stream",
+  });
   response.end(body);
+}
+
+/** The package and version an archive path names, `<name>/-/<version>.tgz`. */
+function archiveOf(path: string): { name: string; version: string } | undefined {
+  const at = path.lastIndexOf("/-/");
+  if (at < 1 || !path.endsWith(".tgz")) return undefined;
+  const version = path.slice(at + 3, -".tgz".length);
+  return version === "" ? undefined : { name: path.slice(0, at), version };
 }
 
 export class TestRegistry {
@@ -171,10 +182,10 @@ export class TestRegistry {
     const authorized =
       this.token === undefined || request.headers.authorization === `Bearer ${this.token}`;
     this.requests.push({ path, authorized });
-    const archive = /^(.+)\/-\/(.+)\.tgz$/u.exec(path);
+    const archive = archiveOf(path);
     if (!authorized) send(response, 401, "{}");
-    else if (archive === null) this.sendMetadata(response, path);
-    else this.sendArchive(response, this.packages.get(archive[1] ?? "")?.get(archive[2] ?? ""));
+    else if (archive === undefined) this.sendMetadata(response, path);
+    else this.sendArchive(response, this.packages.get(archive.name)?.get(archive.version));
   }
 
   private sendArchive(response: ServerResponse, stored: Stored | undefined): void {

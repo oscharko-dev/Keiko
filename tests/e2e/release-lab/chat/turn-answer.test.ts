@@ -102,7 +102,8 @@ async function route(ctx: RouteContext): Promise<void> {
   }
   const turn = carriage.kind === "carried" ? carriage.ctx : ctx;
   turn.req.resume();
-  plays[String(ctx.req.headers["x-play"])]?.(turn);
+  const name = String(ctx.req.headers["x-play"]);
+  if (Object.hasOwn(plays, name)) plays[name]?.(turn);
 }
 
 beforeEach(async () => {

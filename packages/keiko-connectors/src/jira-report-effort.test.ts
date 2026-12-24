@@ -287,6 +287,11 @@ describe("the CSV a German spreadsheet opens", () => {
       '\uFEFFkey;estimate;summary\r\nREP-1;1,5;"a, b; ""c""\r\nv1.2"\r\n',
     );
     expect(jiraReportSpreadsheetCsv("\uFEFFsummary\r\nx;y\r\n")).toBe('\uFEFFsummary\r\n"x;y"\r\n');
+    // A very long quoted cell, as a description can be, is one cell like any other.
+    const long = `"${"!".repeat(20_000_000)}"`;
+    expect(jiraReportSpreadsheetCsv(`summary,estimate\r\n${long},1.5\r\n`)).toBe(
+      `summary;estimate\r\n${long};1,5\r\n`,
+    );
   });
 });
 

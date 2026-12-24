@@ -10,7 +10,8 @@ export function driverModuleSource(drivers) {
   const entries = sources.map((source) => {
     if (typeof source !== "string" || !/^(?:\.\.\/[a-z-]+\/|\.\/)[a-z-]+\.mjs$/u.test(source))
       throw new Error("unsupported installed driver module path");
-    const literal = JSON.stringify(source);
+    // The pattern above leaves no quote and no backslash, so the path needs no escaping.
+    const literal = `"${source}"`;
     return `  ${literal}: () => import(${literal}),`;
   });
   return [
