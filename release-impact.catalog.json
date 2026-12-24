@@ -6268,6 +6268,83 @@
         "reviewedAt": "2026-12-23",
         "rationale": "On 2026-12-23 the repository owner chose on a decision card to record this 1.8.1 entry as approved by the release owner. The release policy derives a patch: dev holds no feature merge since v1.8.0."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-24-keiko-1.8.2-offered-undo-blocks-no-next-message",
+      "packageVersion": "1.8.2",
+      "releaseTag": "v1.8.2",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18",
+        "1.5.19",
+        "1.6.0",
+        "1.7.0",
+        "1.7.1",
+        "1.7.2",
+        "1.8.0",
+        "1.8.1"
+      ],
+      "releaseNoteCategory": "fixes",
+      "releaseNotePriority": "high",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "On macOS, an offered Undo of a settled coding run no longer greys out the next message or keeps the task from opening.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [],
+      "stateImpact": [],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Fixed: Coding Workbench on macOS: after a coding run that can be undone, you can send the next message in the same window again, and the task opens again in another window. Before, \"Start coding run\" stayed greyed, or the task did not open, for up to 30 minutes. Sending the next message ends the offered Undo."
+      ],
+      "review": {
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#3904#8024251929",
+        "humanApproved": true,
+        "reviewer": "release-owner",
+        "status": "reviewed",
+        "reviewedAt": "2026-12-24",
+        "rationale": "On 2026-12-24 the repository owner chose on a decision card to record this 1.8.2 entry as approved by the release owner. The release policy derives a patch: dev holds no feature merge since v1.8.1."
+      }
     }
   ]
 }

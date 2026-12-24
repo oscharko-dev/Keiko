@@ -5,6 +5,15 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.8.2
+
+### Fixed
+
+- Coding Workbench on macOS: after a coding run that can be undone, you can send the next message
+  in the same window again, and the task opens again in another window. Before, "Start coding run"
+  stayed greyed, or the task did not open, for up to 30 minutes. Sending the next message ends the
+  offered Undo.
+
 ## 1.8.1
 
 ### Fixed
