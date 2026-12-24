@@ -1,6 +1,6 @@
 // The two files that remember a person's models, over real server compositions: what a restart does
 // when Windows has no answer about their owner, and when another program holds one of them.
-import { listedDefaultChatModelId } from "./chat-default-model.js";
+import { defaultChatModelId, listedDefaultChatModelId } from "./chat-default-model.js";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
@@ -424,6 +424,18 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
       host.held = undefined;
       expect((await newChat(deps)).selectedModel).toBe(B);
+    });
+
+    it("is not replaced by the default while its model is not activated", async () => {
+      const deps = await restart(await picked());
+      record(deps, B, false);
+      const before = bytes(MODEL_CHOICE_FILES.chat);
+      const chat = await newChat(deps);
+      expect(withoutOwnerCheck(() => defaultChatModelId(deps, "corr-chat"))).toBe(A);
+      expect(listedDefaultChatModelId(deps, "corr-poll")).toBe(A);
+      const turn = { chatId: chat.id, content: "Hello", modelId: A };
+      commitChatAfterTurn(deps, chat, turn as Parameters<typeof commitChatAfterTurn>[2], A);
+      expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
     });
 
     it("is not guessed by a listing while another program holds its file", async () => {

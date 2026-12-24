@@ -2179,9 +2179,10 @@ left the configuration resolves to no choice and the elected default stands unti
 `not-configured`, `not-activated`, `unreadable`, `unread`, `failed`), body-free. `ownerCheck`
 appears when the file was read although the owner check of Windows had no answer (as for
 `gateway.activation.persistence`); only then must the model be activated, else the outcome is
-`not-activated`. `unread` means that another program held the file: it stays as it is, the
-Workbench route answers 503 instead of "no choice", and until it is read again in this process a Chat turn with the default that
-stood in for the choice does not replace it; a failed file read or write also leaves a
+`not-activated`. `unread` means that another program held the file: it stays as it is, and until it is read again
+the model list names no model for a new Chat. After either of the two the Workbench route answers
+503 instead of "no choice", and a Chat turn with the default that stood in for the choice does not
+replace it; a failed file read or write also leaves a
 redacted operator diagnostic.
 
 ## Chat scope, context selection and gateway admission

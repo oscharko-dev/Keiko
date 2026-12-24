@@ -4168,9 +4168,12 @@ describe("runIndexingJob — the error a run keeps", () => {
     }
   });
 
-  it("names the search model when a source was only walked up to its limit before", async () => {
+  it.each([
+    ["before", "a/deeper/text.txt", ["DISCOVERY_FAILED:LIMIT_REACHED", "EMBEDDING_ADAPTER_FAILED"]],
+    ["after", "z/deeper/text.txt", ["EMBEDDING_ADAPTER_FAILED", "DISCOVERY_FAILED:LIMIT_REACHED"]],
+  ])("names the search model when a walk reached its limit %s that", async (_, deep, codes) => {
     const fixture = buildFixture({
-      "a/deeper/text.txt": "Text below the depth limit.",
+      [deep]: "Text below the depth limit.",
       "b.txt": "The model refuses this text.",
       "c.txt": "Readable text with enough words to be embedded.",
       "d.txt": "More readable text with enough words to be embedded.",
@@ -4180,6 +4183,8 @@ describe("runIndexingJob — the error a run keeps", () => {
         runIndexingJob(
           buildOptions(fixture, {
             idSource: () => "job-limited-walk",
+            // One document per request, so a failure is known before the walk goes on.
+            batchSize: 1,
             discoveryOptions: { maxFiles: 100, maxDepth: 1 },
             embeddingAdapter: scriptedAdapter({
               responder: ({ input }) =>
@@ -4196,10 +4201,8 @@ describe("runIndexingJob — the error a run keeps", () => {
           }),
         ),
       );
-      expect(events.filter((event) => event.kind === "document-failed")).toMatchObject([
-        { error: { code: "DISCOVERY_FAILED:LIMIT_REACHED" } },
-        { relativePath: "b.txt", error: { code: "EMBEDDING_ADAPTER_FAILED" } },
-      ]);
+      const failures = events.filter((event) => event.kind === "document-failed");
+      expect(failures.map((event) => event.error.code)).toEqual(codes);
       const row = selectJobById(fixture.store._internal.db, "job-limited-walk");
       expect(row?.last_error_code).toBe("EMBEDDING_ADAPTER_FAILED");
     } finally {

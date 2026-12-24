@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActivityLogSink } from "@oscharko-dev/keiko-server";
 import {
   expectActivityLogProof,
@@ -70,6 +70,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -448,6 +449,29 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     expect(code).toBe(3);
     expect(c.err()).toContain("the DETAIL column says why");
     expect(c.err()).not.toContain("keiko-runtime-supervisor.exe");
+  });
+
+  it.each([
+    ["failed", true],
+    ["passed", true],
+    ["denied", false],
+    ["cancelled", false],
+  ])("names the private copy when a check in it is %s: %s", async (status, named) => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const verification = await import("@oscharko-dev/keiko-verification");
+    const result = { kind: "test", status, command: "npm", args: [], outputSummary: "" };
+    const report = {
+      overallStatus: status,
+      results: [{ ...result, exitCode: 1, durationMs: 1 }],
+      counts: { passed: status === "passed" ? 1 : 0, denied: status === "denied" ? 1 : 0 },
+      startedAtMs: 0,
+      finishedAtMs: 1,
+    };
+    vi.spyOn(verification, "runVerification").mockResolvedValue(report as never);
+    const c = makeIo();
+    const scope = scopeThat((workspace, run) => run({ stepWorkspace: () => workspace }));
+    await runVerifyCli(["--dir", dir], c.io, scope);
+    expect(c.err().includes("private copy")).toBe(named);
   });
 
   it("logs where a step scope failed, without its message", async () => {

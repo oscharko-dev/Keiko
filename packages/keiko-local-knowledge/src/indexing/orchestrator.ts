@@ -2106,18 +2106,20 @@ const SEARCH_MODEL_ERROR_CODES: ReadonlySet<string> = new Set([
   "EMBEDDING_GATEWAY_UNAVAILABLE",
 ]);
 
+// How much an error says about why documents are missing: a walk that stopped at a limit names no
+// failure, a failing search model blames no file, every other error names one.
+function errorRank({ code }: IndexingJobError): number {
+  if (code === "DISCOVERY_FAILED:LIMIT_REACHED") return 0;
+  return SEARCH_MODEL_ERROR_CODES.has(code) ? 1 : 2;
+}
+
 // A run keeps one error for all its documents, and a pod page reads from it whether a file is at
-// fault. A later failure of the search model must not overwrite a file's; a source that was walked
-// only up to a limit names no file.
+// fault. So a later error never replaces one that says more, in whatever order they arrive.
 function documentRunError(
   previous: IndexingJobError | undefined,
   next: IndexingJobError,
 ): IndexingJobError {
-  if (previous === undefined || !SEARCH_MODEL_ERROR_CODES.has(next.code)) return next;
-  const namesNoFile =
-    SEARCH_MODEL_ERROR_CODES.has(previous.code) ||
-    previous.code === "DISCOVERY_FAILED:LIMIT_REACHED";
-  return namesNoFile ? next : previous;
+  return previous !== undefined && errorRank(previous) > errorRank(next) ? previous : next;
 }
 
 function appendDocumentFailure(
@@ -3093,7 +3095,7 @@ function scopeErrorEvent(
     code: `DISCOVERY_FAILED:${error.code}`,
     message: error.message,
   };
-  state.lastError = err;
+  state.lastError = documentRunError(state.lastError, err);
   return {
     kind: "document-failed",
     jobId: state.jobId,
