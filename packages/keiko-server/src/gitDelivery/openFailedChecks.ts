@@ -36,10 +36,15 @@ interface OpenFailure extends CheckState {
   readonly target: string;
   readonly kind: VerificationKind;
   readonly wholeRun: string | undefined;
+  /** Other candidates of the same revision the check has passed on since: not held there. */
+  readonly answered: readonly VerifiedCommitFacts[];
 }
 
-// A bound for memory alone: far above what the distinct checks of the states of one server reach.
-const MAX_OPEN_FAILURES = 512;
+// A bound for memory. Reaching it drops a red check, and from then on the dropped kind counts as
+// red everywhere until a restart: capacity never counts as a passing run.
+export const MAX_OPEN_FAILURES = 4096;
+// Forgetting an answered candidate only holds it again.
+const MAX_ANSWERED = 16;
 
 // The same staged candidate on the same head and base; untracked files outside it are not compared.
 export function sameCommitCandidate(a: VerifiedCommitFacts, b: VerifiedCommitFacts): boolean {
@@ -62,14 +67,15 @@ function ranRed(result: VerificationResult): boolean {
   );
 }
 
-function sameState(failure: OpenFailure, state: CheckState): boolean {
-  if (
+function onSameCandidate(failure: OpenFailure, state: CheckState): boolean {
+  return (
     failure.candidate !== undefined &&
     state.candidate !== undefined &&
     sameCommitCandidate(failure.candidate, state.candidate)
-  ) {
-    return true;
-  }
+  );
+}
+
+function inSameRevision(failure: OpenFailure, state: CheckState): boolean {
   return (
     failure.runId === state.runId &&
     failure.editRevision !== undefined &&
@@ -77,43 +83,86 @@ function sameState(failure: OpenFailure, state: CheckState): boolean {
   );
 }
 
+function answeredOn(failure: OpenFailure, state: CheckState): boolean {
+  const { candidate } = state;
+  return (
+    candidate !== undefined &&
+    failure.answered.some((other) => sameCommitCandidate(other, candidate))
+  );
+}
+
+function sameState(failure: OpenFailure, state: CheckState): boolean {
+  if (onSameCandidate(failure, state)) return true;
+  return inSameRevision(failure, state) && !answeredOn(failure, state);
+}
+
+// What a new red entry takes the place of: the same check in the same run and revision, on the
+// same candidate. Another candidate, run or revision keeps its own, which may still hold there.
+function replaces(state: CheckState, failure: OpenFailure): boolean {
+  if (!inSameRevision(failure, state)) return false;
+  if (failure.candidate === undefined) return state.candidate === undefined;
+  return onSameCandidate(failure, state);
+}
+
+// A record without a candidate is matched by its revision alone, and a run's revision only rises.
+function outdated(state: CheckState, failure: OpenFailure): boolean {
+  return (
+    failure.candidate === undefined &&
+    failure.runId === state.runId &&
+    failure.editRevision !== undefined &&
+    state.editRevision !== undefined &&
+    failure.editRevision < state.editRevision
+  );
+}
+
 // Releasing is stricter than holding: a failure of a staged candidate is released only on that
-// candidate, so a pass on other files never counts for it, whatever the edit revision says.
-function releasableIn(failure: OpenFailure, state: CheckState): boolean {
-  if (failure.candidate === undefined) return sameState(failure, state);
-  return state.candidate !== undefined && sameCommitCandidate(failure.candidate, state.candidate);
+// candidate. A pass on another candidate of the same revision answers it for that one alone.
+function afterPass(failure: OpenFailure, state: CheckState): OpenFailure | undefined {
+  if (failure.candidate === undefined) return sameState(failure, state) ? undefined : failure;
+  if (onSameCandidate(failure, state)) return undefined;
+  if (state.candidate === undefined || !inSameRevision(failure, state)) return failure;
+  const answered = [...failure.answered, state.candidate].slice(-MAX_ANSWERED);
+  return { ...failure, answered };
 }
 
 export class OpenFailedChecks {
   private failures: readonly OpenFailure[] = [];
+  private readonly dropped = new Set<VerificationKind>();
 
   /** Holds every check of the report that ran red, whether or not the report counts as proof. */
   recordRed(report: VerificationReport, scope: VerificationCheckScope, state: CheckState): void {
     for (const result of report.results.filter(ranRed)) {
       const target = scope.targetOf?.(result.kind) ?? result.kind;
-      this.failures = [
-        ...this.failures.filter(
-          (failure) => failure.target !== target || !sameState(failure, state),
-        ),
-        {
-          ...state,
-          target,
-          kind: result.kind,
-          wholeRun: scope.wholeRunOf?.(result.kind),
-        },
-      ].slice(-MAX_OPEN_FAILURES);
+      const failure = {
+        ...state,
+        target,
+        kind: result.kind,
+        wholeRun: scope.wholeRunOf?.(result.kind),
+        answered: [],
+      };
+      this.hold(failure, state);
     }
+  }
+
+  private hold(added: OpenFailure, state: CheckState): void {
+    const kept = this.failures.filter(
+      (failure) =>
+        !outdated(state, failure) && (failure.target !== added.target || !replaces(state, failure)),
+    );
+    const next = [...kept, added];
+    const excess = Math.max(0, next.length - MAX_OPEN_FAILURES);
+    for (const { kind } of next.slice(0, excess)) this.dropped.add(kind);
+    this.failures = next.slice(excess);
   }
 
   /** Releases what the passing checks of a report answer. Only for a report measured as passed. */
   recordPassed(report: VerificationReport, scope: VerificationCheckScope, state: CheckState): void {
     for (const result of report.results.filter(({ status }) => status === "passed")) {
       const target = scope.targetOf?.(result.kind) ?? result.kind;
-      this.failures = this.failures.filter(
-        (failure) =>
-          !releasableIn(failure, state) ||
-          (failure.target !== target && failure.wholeRun !== target),
-      );
+      this.failures = this.failures.flatMap((failure) => {
+        if (failure.target !== target && failure.wholeRun !== target) return [failure];
+        return afterPass(failure, state) ?? [];
+      });
     }
   }
 
@@ -124,6 +173,6 @@ export class OpenFailedChecks {
         .filter((failure) => sameState(failure, state))
         .map(({ target, kind }) => [target, kind]),
     );
-    return [...byTarget.values()];
+    return [...byTarget.values(), ...this.dropped];
   }
 }

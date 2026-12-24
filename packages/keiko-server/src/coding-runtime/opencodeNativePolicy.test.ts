@@ -2058,6 +2058,9 @@ describe("which whole run releases a red shell line", () => {
     ["npm run test:unit -- typo", "npm run test:unit"],
     ["npx vitest run ./src/typo.test.ts 2>&1", "npx vitest run"],
     ["cd packages/a && npx jest src/a.test.js", "cd packages/a && npx jest"],
+    ["npm t -- typo", "npm t"],
+    ["npm run-script test -- typo", "npm run-script test"],
+    ["npx vitest run src/typo.test.ts 2>&1", "npx vitest run 2>&1"],
   ])("releases %s by %s", (line, call) => {
     expect(whole(line)).toBe(openCodeNativeCheckDigest(call, "."));
   });

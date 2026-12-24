@@ -2865,8 +2865,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   A red result counts even when a later check had voided
   its ticket. While a check is open the passing verification is failing evidence: Ask for approval
   and Supervised workspace refuse with `earlier-check-failed` and name the checks, and Full access
-  commits and records the failure. The server keeps the open checks in memory for all its runs, so
-  a restart forgets them together with the proof.
+  commits and records the failure, and never with evidence that still says passed. The server keeps
+  the open checks in memory for all its runs, so a restart forgets them together with the proof.
+  A pass on another candidate of the same revision lifts a red check for that candidate only. Past
+  its bound the server counts the kinds it had to drop as red until a restart. A release before
+  1.8.1 cannot read a stored `earlier-check-failed` receipt; Keiko offers no downgrade (ADR-0121).
   The governed verifications of one run execute one at a time (#3907 AC3, lab lane T6 on the
   task-branch build): every candidate ticket voids the tickets issued before it, so Gemma's
   parallel typecheck, lint and test calls refused one another as `candidate-not-staged` on a fully

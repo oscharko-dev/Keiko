@@ -394,6 +394,10 @@ interface VerificationProof extends VerificationTicket {
   readonly unproven: boolean;
   /** The checks still red on the candidate while the latest verification passed. */
   readonly heldBy?: readonly VerificationKind[];
+  /** Set while the stored evidence says passed: what a later red result has to correct. */
+  readonly passedEvidence?: Readonly<Record<string, unknown>> | undefined;
+  /** The bound evidence was rewritten as failed after the proof was adopted. */
+  readonly corrected?: boolean;
 }
 
 // Why a completed verification cannot prove the candidate, or undefined when it does. The cause is
@@ -711,6 +715,34 @@ interface VerifiedCommitCheckout {
   readonly claimHeld: boolean;
 }
 
+function verificationEvidence(
+  context: VerifiedCommitRunContext,
+  facts: VerifiedCommitFacts,
+  report: VerificationReport,
+  history: VerificationCheckHistory,
+): Readonly<Record<string, unknown>> {
+  return {
+    schemaVersion: "1",
+    runId: context.runId,
+    workspaceDigest: context.workspaceDigest,
+    candidate: facts,
+    startedAtMs: report.startedAtMs,
+    durationMs: report.durationMs,
+    status: report.overallStatus,
+    commands: report.results.map((result) => ({
+      kind: result.kind,
+      status: result.status,
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+      truncated: result.truncated,
+      outputDigest: sha256Hex(result.outputSummary),
+      commandDigest: sha256Hex(canonicalise([result.command, result.args])),
+    })),
+    // The run's verification history up to this proof, for the pull request's check list (F57).
+    checks: history,
+  };
+}
+
 // A green verification of a candidate on which an earlier check is still red is evidence of a
 // failure, not a proof: Full access commits it as it commits any red candidate (#3907). The proof
 // is judged where it is read, so a red result that arrives after it holds it too.
@@ -882,13 +914,23 @@ class VerifiedCommitController implements VerifiedCommitService {
     const { rejection, passed, failed, unproven } = measured;
     const history = this.recordCheck(context.runId, report, before.facts.stagedTreeDigest);
     const status = open > 0 && report.overallStatus === "passed" ? "failed" : report.overallStatus;
-    const evidenceId = this.recordVerificationEvidence(
+    const evidence = verificationEvidence(
       context,
       before.facts,
       { ...report, overallStatus: status },
       history,
     );
-    this.proof = { ...before, editRevision, passed, failed, unproven, evidenceId };
+    const evidenceId = this.storeEvidence(evidence);
+    const passedEvidence = status === "passed" ? evidence : undefined;
+    this.proof = {
+      ...before,
+      editRevision,
+      passed,
+      failed,
+      unproven,
+      evidenceId,
+      passedEvidence,
+    };
     const reason = rejection ?? (open > 0 ? "verification-failed" : undefined);
     this.log(context, "verification", {
       passed: passed && open === 0,
@@ -952,32 +994,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     return history;
   }
 
-  private recordVerificationEvidence(
-    context: VerifiedCommitRunContext,
-    facts: VerifiedCommitFacts,
-    report: VerificationReport,
-    history: VerificationCheckHistory,
-  ): string {
-    const evidence = {
-      schemaVersion: "1",
-      runId: context.runId,
-      workspaceDigest: context.workspaceDigest,
-      candidate: facts,
-      startedAtMs: report.startedAtMs,
-      durationMs: report.durationMs,
-      status: report.overallStatus,
-      commands: report.results.map((result) => ({
-        kind: result.kind,
-        status: result.status,
-        exitCode: result.exitCode,
-        durationMs: result.durationMs,
-        truncated: result.truncated,
-        outputDigest: sha256Hex(result.outputSummary),
-        commandDigest: sha256Hex(canonicalise([result.command, result.args])),
-      })),
-      // The run's verification history up to this proof, for the pull request's check list (F57).
-      checks: history,
-    };
+  private storeEvidence(evidence: Readonly<Record<string, unknown>>): string {
     const evidenceId = `verification-${sha256Hex(canonicalise(evidence)).slice(0, 40)}`;
     this.options.mutationDeps.evidenceStore.put(evidenceId, JSON.stringify(evidence));
     return evidenceId;
@@ -990,8 +1007,8 @@ class VerifiedCommitController implements VerifiedCommitService {
     const context = this.context();
     if (context === undefined) return undefined;
     const facts = await this.facts(context);
-    const binding = this.binding(context, facts, message);
     const verification = this.standingProof();
+    const binding = this.binding(context, facts, message, verification);
     // Two different facts, two words (#3390): no verification of this workspace at all, or a
     // latest verification that did not pass (it failed, or executed nothing). Rehearsal run-16's
     // model read "verification-missing" after a verification it had just watched succeed and gave
@@ -1085,10 +1102,13 @@ class VerifiedCommitController implements VerifiedCommitService {
     const proof = this.proof;
     if (proof === undefined) return undefined;
     const { context, facts: candidate, editRevision } = proof;
-    return heldByOpenFailures(
-      proof,
-      this.openFailures.open({ runId: context.runId, candidate, editRevision }),
-    );
+    const open = this.openFailures.open({ runId: context.runId, candidate, editRevision });
+    const held = heldByOpenFailures(proof, open);
+    if (open.length === 0 || proof.passedEvidence === undefined) return held;
+    // The red result arrived after the evidence was stored as passed: what is bound says failed,
+    // for a proof and for an unproven candidate alike.
+    const evidenceId = this.storeEvidence({ ...proof.passedEvidence, status: "failed" });
+    return { ...held, evidenceId, corrected: true };
   }
 
   /** The untracked paths a Full-access commit leaves outside, once its verification ran (#3907). */
@@ -1160,6 +1180,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     context: VerifiedCommitRunContext,
     facts: VerifiedCommitFacts,
     message: string,
+    proof: VerificationProof | undefined = this.proof,
   ): VerifiedCommitBinding {
     return {
       proposalId: mintProposalId("commit"),
@@ -1171,7 +1192,7 @@ class VerifiedCommitController implements VerifiedCommitService {
       baseSha: verifiedBaseObjectId(facts),
       parentSha: verifiedHeadObjectId(facts),
       stagedTreeDigest: facts.stagedTreeDigest,
-      verificationEvidenceId: this.proof?.evidenceId ?? "verification-unavailable",
+      verificationEvidenceId: proof?.evidenceId ?? "verification-unavailable",
       messageDigest: verifiedCommitMessageDigest(message),
       ...(context.issueBindingDigest === undefined
         ? {}
@@ -1423,7 +1444,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     { context, binding, verificationFailed }: VerifiedCommitProposal,
     claim: GitDeliveryApprovalRequirement,
   ): VerifiedCommitResult | undefined {
-    if (this.fullAccess()) return undefined;
+    if (this.fullAccess()) return this.refusedForOldEvidence(context, binding);
     if (!claim.required) return this.record(context, binding, "blocked", "approval-invalid");
     // A red result can still arrive after the proposal, from a check a later one had overtaken.
     const held = this.standingProof();
@@ -1431,6 +1452,18 @@ class VerifiedCommitController implements VerifiedCommitService {
     return verificationFailed === true
       ? this.record(context, binding, "verification-failed", "verification-failed")
       : undefined;
+  }
+
+  // Full access commits a red candidate, but never with evidence that still says passed: a new
+  // proposal binds the failing one.
+  private refusedForOldEvidence(
+    context: VerifiedCommitRunContext,
+    binding: VerifiedCommitBinding,
+  ): VerifiedCommitResult | undefined {
+    const standing = this.standingProof();
+    if (standing?.corrected !== true || standing.evidenceId === binding.verificationEvidenceId)
+      return undefined;
+    return this.record(context, binding, "drift", "verification-stale");
   }
 
   private proposalIsCurrent({ context, binding }: VerifiedCommitProposal): boolean {

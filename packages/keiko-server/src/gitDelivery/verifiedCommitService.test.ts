@@ -1112,10 +1112,94 @@ describe("verified Code-task commit service", () => {
       await service.completeVerification(tests, redReport({ kind: "test" }));
 
       expect(service.heldByEarlierFailure?.()).toBe(true);
-      const executed = await service.execute(proposalId, undefined, { check: () => true });
-      expect(executed?.status).not.toBe("succeeded");
+      const head = git(["rev-parse", "HEAD"]);
+      const approval = await claim(proposalId);
+      expect(await service.execute(proposalId, approval, { check: () => true })).toMatchObject({
+        reason: "earlier-check-failed",
+      });
+      expect(git(["rev-parse", "HEAD"])).toBe(head);
       expect((await service.propose("feat: x"))?.reason).toBe("earlier-check-failed");
     });
+
+    const passingTests = (): VerificationReport => {
+      const green = report();
+      return {
+        ...green,
+        results: green.results.map((r): VerificationResult => ({ ...r, kind: "test" })),
+      };
+    };
+
+    function stage(content: string): void {
+      writeFileSync(join(root, "code.js"), content);
+      git(["add", "code.js"]);
+    }
+
+    it("keeps one candidate's red check when another candidate fails the same one", async () => {
+      const original = readFileSync(join(root, "code.js"), "utf8");
+      await verify(redReport({ kind: "test" }), { editRevision: 2 });
+      stage(`${original}// documented\n`);
+      await verify(redReport({ kind: "test" }), { editRevision: 2 });
+
+      expect(await verify(passingTests(), { editRevision: 2 })).toBe(true);
+      stage(original);
+
+      expect(await verify(lint(), { editRevision: 2 })).toBe(false);
+    });
+
+    it("lifts a revision's red check on the candidate the same check passes on", async () => {
+      const original = readFileSync(join(root, "code.js"), "utf8");
+      await verify(redReport({ kind: "test" }), { editRevision: 2 });
+      stage(`${original}// documented\n`);
+
+      expect(await verify(passingTests(), { editRevision: 2 })).toBe(true);
+    });
+
+    it("binds a proposal to failing evidence when the red result arrives last", async () => {
+      service = fullAccess();
+      const tests = await open();
+      await verify(lint());
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+
+      const id = (await service.propose("feat: x"))?.verificationEvidenceId ?? "";
+
+      expect(JSON.parse(evidence.get(id) ?? "{}")).toMatchObject({ status: "failed" });
+    });
+
+    it("does not commit a Full-access proposal whose evidence still says passed", async () => {
+      service = fullAccess();
+      const tests = await open();
+      await verify(lint());
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+      const head = git(["rev-parse", "HEAD"]);
+
+      const executed = await service.execute(proposalId, undefined, { check: () => true });
+
+      expect(executed).toMatchObject({ status: "drift", reason: "verification-stale" });
+      expect(git(["rev-parse", "HEAD"])).toBe(head);
+    });
+
+    it.each(["before", "after"])(
+      "never binds passed evidence beside untracked files (red %s the proposal)",
+      async (order) => {
+        service = fullAccess();
+        writeFileSync(join(root, "extra.txt"), "untracked\n");
+        const tests = await open();
+        await verify(lint());
+        const early = order === "after" ? await service.propose("feat: x") : undefined;
+        await service.completeVerification(tests, redReport({ kind: "test" }));
+        const proposal = early ?? (await service.propose("feat: x"));
+
+        if (early !== undefined) {
+          expect(
+            await service.execute(proposal?.proposalId ?? "", undefined, { check: () => true }),
+          ).toMatchObject({ status: "drift", reason: "verification-stale" });
+          return;
+        }
+        const id = proposal?.verificationEvidenceId ?? "";
+        expect(JSON.parse(evidence.get(id) ?? "{}")).toMatchObject({ status: "failed" });
+      },
+    );
 
     it("releases a line that named a file by the whole run of the same call only", async () => {
       await verify(redReport({ kind: "test" }), {

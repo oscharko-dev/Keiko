@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "961f5c69ae2e581cc6c7a2eed3f5400cd800649a1ebea4786475194b1a2eadb4",
+    "catalogDigest": "e0dacd15c0b0c9a9f3d2b0096707f1f3e7041aac663679ea0cc4c643623a5a8c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -15571,8 +15571,8 @@
         "failureClasses": ["coding-runtime-native-policy"],
         "proofIds": ["coding-runtime.native-policy.decided.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3037",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3285"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3039",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3287"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -39157,7 +39157,7 @@
         "proofIds": ["git.verified-commit.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:148",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:1631"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:1664"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -149243,7 +149243,7 @@
     {
       "op": "coding-runtime.native-policy.decided",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3040",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3042",
       "package": "keiko-server"
     },
     {

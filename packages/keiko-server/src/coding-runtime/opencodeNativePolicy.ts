@@ -470,7 +470,7 @@ export function openCodeNativeVerificationScope(command: string, windows = false
 const NARROWABLE_CALLS: readonly RegExp[] = [
   /^(?:node --test|npx (?:vitest run|jest|mocha|playwright test))(?= )/u,
   /^(?:python3? -m )?pytest(?= )/u,
-  /^npm (?:test|run test(?::[\w-]+)?)(?= -- )/u,
+  /^npm (?:test|t|run(?:-script)? test(?::[\w-]+)?)(?= -- )/u,
 ];
 const CI_PREFIX = /^CI=(?:1|true) /u;
 const FILE_NAMES = /^(?: (?:\.\/)?\w[\w./-]*)+$/u;
@@ -508,9 +508,11 @@ export function openCodeNativeWholeRunDigest(
   return checkScopeDigest?.split("~")[1];
 }
 
+// `2>&1` only merges the output streams, so a line with it is the same check as without it.
 function lineDigest(command: string, workdir: string, windows: boolean): string {
+  const scope = openCodeNativeVerificationScope(command.replace(/ 2>&1$/u, ""), windows);
   return createHash("sha256")
-    .update(JSON.stringify([workdir, openCodeNativeVerificationScope(command, windows)]), "utf8")
+    .update(JSON.stringify([workdir, scope]), "utf8")
     .digest("hex");
 }
 

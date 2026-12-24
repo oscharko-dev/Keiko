@@ -207,3 +207,23 @@ describe("formatRunSummaryFromManifest", () => {
     expect(r.workflowStatus).toBe("completed");
   });
 });
+
+describe("a verification that left a step out", () => {
+  const verify = { taskType: "verify" };
+  const incomplete = "Verification incomplete: not every check ran.";
+
+  it.each([
+    { status: "completed", overallStatus: "skipped" },
+    { status: "completed", verificationSummary: { overallStatus: "skipped", results: [{}] } },
+  ])("is never summarised as passed from a report", (report) => {
+    expect(formatRunSummary(report, verify).shortResult).toBe(incomplete);
+  });
+
+  it("is never summarised as passed from the manifest", () => {
+    const manifest = {
+      run: { outcome: "completed" },
+      verification: { overallStatus: "skipped" },
+    };
+    expect(formatRunSummaryFromManifest(manifest, verify).shortResult).toBe(incomplete);
+  });
+});
