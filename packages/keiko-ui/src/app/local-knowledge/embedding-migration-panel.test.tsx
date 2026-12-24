@@ -1074,4 +1074,177 @@ describe("EmbeddingMigrationPanel", () => {
     expect(screen.queryByText(/failed for/)).toBeNull();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
+
+  const RUN = { id: "run-1", target: { modelId: TARGET.modelId } };
+  const FAILED_PODS = NEEDED.pods.map((pod) => ({
+    ...pod,
+    choice: "reindex" as const,
+    state: "failed" as const,
+    errorCode: "other",
+  }));
+  const ALL_LOCAL: EmbeddingMigrationStatusResponse = {
+    ...NEEDED,
+    active: { modelId: TARGET.modelId },
+    needed: false,
+    pods: NEEDED.pods.map((pod) => ({
+      ...pod,
+      reindexRequired: true,
+      externalEmbeddingsDenied: true,
+    })),
+  };
+
+  it("keeps an unfinished change with failed pods amber and lists no pod", async () => {
+    fetchMock.mockResolvedValue({ ...NEEDED, needed: false, run: RUN, pods: FAILED_PODS });
+    const { container } = render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(await screen.findByText(/A change to qwen3-embedding-8b did not finish/)).toBeVisible();
+    expect(container.querySelector("section")).toHaveAttribute("data-tone", "warn");
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+
+  it("offers to discard a change after it failed", async () => {
+    fetchMock.mockResolvedValue({ ...NEEDED, run: RUN, pods: FAILED_PODS });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Discard this change" })).toBeEnabled();
+  });
+
+  it("says in words when discarding failed and gives the button back", async () => {
+    fetchMock.mockResolvedValue({ ...NEEDED, needed: false, run: RUN });
+    cancelMock.mockRejectedValue(new Error("offline"));
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const discard = await screen.findByRole("button", { name: "Discard this change" });
+
+    await userEvent.setup().click(discard);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The change could not be discarded. Try again.",
+    );
+    expect(screen.getByRole("button", { name: "Discard this change" })).toBeEnabled();
+  });
+
+  it("says that an interrupted repair did not finish", async () => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      active: { modelId: TARGET.modelId },
+      needed: false,
+      pods: [
+        NEEDED.pods[0]!,
+        { ...FAILED_PODS[1]!, reindexRequired: true, errorCode: "interrupted" },
+      ],
+    });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(
+      await screen.findByText(/^Processing with qwen3-embedding-8b did not finish\./),
+    ).toBeVisible();
+  });
+
+  it("summarizes no progress to a screen reader while the model is still checked", async () => {
+    fetchMock.mockResolvedValue({ ...NEEDED, running: true, starting: true, run: RUN });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    await screen.findByText("Checking qwen3-embedding-8b before processing starts.");
+    expect(screen.queryByText(/pods ready/)).toBeNull();
+  });
+
+  it("keeps a local-only pod's own choice when one is set for all pods", async () => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      pods: [{ ...NEEDED.pods[0]!, externalEmbeddingsDenied: true }, NEEDED.pods[1]!],
+    });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const alpha = screen.getByRole("group", { name: "Alpha · 3 documents" });
+    await user.click(within(alpha).getByRole("radio", { name: "Leave as is" }));
+    const all = screen.getByRole("group", { name: "For all pods" });
+    await user.click(within(all).getByRole("radio", { name: "Process again" }));
+
+    expect(within(alpha).getByRole("radio", { name: "Leave as is" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Start processing" })).toBeEnabled();
+  });
+
+  it("words the deletion warning for one document and sums the documents of several pods", async () => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      pods: [{ ...NEEDED.pods[0]!, documentCount: 1 }, NEEDED.pods[1]!],
+    });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const alpha = screen.getByRole("group", { name: "Alpha · 1 document" });
+    await user.click(within(alpha).getByRole("radio", { name: "Delete" }));
+    expect(screen.getByText(/^Pods to delete: Alpha \(1 document\)\./)).toBeVisible();
+
+    const beta = screen.getByRole("group", { name: "Beta · 2 documents" });
+    await user.click(within(beta).getByRole("radio", { name: "Delete" }));
+    expect(screen.getByText(/^Pods to delete: Alpha, Beta \(3 documents\)\./)).toBeVisible();
+  });
+
+  it.each([
+    ["NO_EMBEDDING_MODEL", "No search model is configured. Choose one in Settings › Models."],
+    [
+      "MIGRATION_CHOICES_INCOMPLETE",
+      "The choices no longer fit the pods. Check them and start again.",
+    ],
+    ["MIGRATION_CANCELLED", "The change was stopped before it started."],
+    [
+      "MIGRATION_TARGET_CHANGED",
+      "The search model changed since you chose. Check the change again.",
+    ],
+  ])("says the refusal %s in the interface's words", async (code, text) => {
+    fetchMock.mockResolvedValue(NEEDED);
+    startMock.mockRejectedValue(new ApiError(code, "server wording", 409));
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const all = screen.getByRole("group", { name: "For all pods" });
+    await user.click(within(all).getByRole("radio", { name: "Leave as is" }));
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
+
+    const alert = await within(screen.getByRole("dialog")).findByRole("alert");
+    expect(alert).toHaveTextContent(text);
+  });
+
+  it("does not bring back a refusal notice that stopped being true", async () => {
+    const onPodsChanged = vi.fn();
+    const settled = { ...NEEDED, needed: false, pods: [] };
+    fetchMock.mockResolvedValue(NEEDED);
+    startMock.mockRejectedValue(new ApiError("MIGRATION_NOT_NEEDED", "not needed", 409));
+    const { rerender } = render(<EmbeddingMigrationPanel onPodsChanged={onPodsChanged} />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const all = screen.getByRole("group", { name: "For all pods" });
+    await user.click(within(all).getByRole("radio", { name: "Leave as is" }));
+    fetchMock.mockResolvedValue(settled);
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
+    expect(await screen.findByText(/already in use/)).toBeVisible();
+
+    fetchMock.mockResolvedValue(NEEDED);
+    rerender(<EmbeddingMigrationPanel onPodsChanged={onPodsChanged} overviewRevision={1} />);
+    expect(
+      await screen.findByRole("button", { name: "Choose what happens to each pod" }),
+    ).toBeVisible();
+    expect(screen.queryByText(/already in use/)).toBeNull();
+
+    fetchMock.mockResolvedValue(settled);
+    rerender(<EmbeddingMigrationPanel onPodsChanged={onPodsChanged} overviewRevision={2} />);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Choose what happens to each pod" })).toBeNull(),
+    );
+    expect(screen.queryByText(/already in use/)).toBeNull();
+  });
+
+  it("offers to apply, not to process, when a repair only has local-only pods", async () => {
+    fetchMock.mockResolvedValue(ALL_LOCAL);
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    await openDialog();
+    expect(screen.getByRole("button", { name: "Apply choices" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Start processing" })).toBeNull();
+  });
+
+  it("points to no setting when only local-only pods are left and no model is configured", async () => {
+    const { target: _target, ...unconfigured } = ALL_LOCAL;
+    fetchMock.mockResolvedValue(unconfigured);
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(await screen.findByText(/keep their content on this computer/)).toBeVisible();
+    expect(screen.queryByText(/Choose one in Settings/)).toBeNull();
+  });
 });

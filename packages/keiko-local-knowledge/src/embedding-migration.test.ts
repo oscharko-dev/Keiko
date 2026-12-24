@@ -1,7 +1,7 @@
 // Changing the central embedding model (#4821): the target model is embedded into a shadow table
 // while the old vectors keep answering, and one transaction moves every ready pod at once.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
   EmbeddingModelIdentity,
@@ -749,5 +749,76 @@ describe("central embedding-model migration (#4821)", () => {
 
     expect(reopenChangedPods(store, { finalRound: false })).toBe(1);
     expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
+  });
+
+  // Without the write lock from the start, the other connection's write lands between this one's
+  // read and its first write, which then ends with a raw database error.
+  it("takes the write lock before it reads, so no other connection overtakes it", async () => {
+    const store = await twoPodStoreWithMigration();
+    const other = secondConnection(store);
+    cleanups.unshift(() => {
+      other.close();
+    });
+    other._internal.db.exec("PRAGMA busy_timeout = 0");
+    const db = store._internal.db;
+    const exec = db.exec.bind(db);
+    const otherWrites: string[] = [];
+    const spy = vi.spyOn(db, "exec").mockImplementation((sql) => {
+      if (sql === "DELETE FROM vectors_shadow") {
+        try {
+          writeMeta(other._internal.db, "test:other-writer", {});
+          otherWrites.push("written");
+        } catch {
+          otherWrites.push("refused");
+        }
+      }
+      exec(sql);
+    });
+    cleanups.unshift(() => {
+      spy.mockRestore();
+    });
+
+    expect(() => cancelEmbeddingMigration(store)).not.toThrow();
+    expect(otherWrites).toEqual(["refused"]);
+  });
+
+  it("leaves a failed pod pending on a retry, with the passages it had finished", async () => {
+    const store = await twoPodStore();
+    const choices = [{ capsuleId: POD_A, choice: "reindex" as const }];
+    startEmbeddingMigration(store, TARGET, choices);
+    let requests = 0;
+    const failingSecond = adapterFor(TARGET, () =>
+      (requests += 1) > 1 ? { ok: false, kind: "unsupported-model" } : undefined,
+    );
+    const failed = await reembedPodIntoShadow(
+      store,
+      POD_A,
+      options(failingSecond, { batchSize: 1 }),
+    );
+    expect(failed).toMatchObject({ state: "failed", embeddedCount: 1 });
+
+    startEmbeddingMigration(store, TARGET, choices);
+
+    const [pod] = listEmbeddingMigrationPods(store);
+    expect(pod).toMatchObject({ state: "pending", chunkCount: 2, embeddedCount: 1 });
+    expect(pod?.errorCode).toBeUndefined();
+  });
+
+  it("writes no pod record when an overtaken run's embedding throws", async () => {
+    const store = await twoPodStore();
+    const choices = [{ capsuleId: POD_A, choice: "reindex" as const }];
+    startEmbeddingMigration(store, TARGET, choices, "run-old");
+    const overtaken = adapterFor(TARGET, () => {
+      startEmbeddingMigration(store, TARGET, choices, "run-new");
+      throw new TypeError("embedding transport exploded");
+    });
+
+    await expect(
+      reembedPodIntoShadow(store, POD_A, options(overtaken, { runId: "run-old" })),
+    ).resolves.toBeUndefined();
+
+    const [pod] = listEmbeddingMigrationPods(store);
+    expect(pod).toMatchObject({ state: "pending" });
+    expect(pod?.errorCode).toBeUndefined();
   });
 });
