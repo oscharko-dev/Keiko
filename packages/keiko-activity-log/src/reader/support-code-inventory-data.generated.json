@@ -1866,6 +1866,7 @@
     "keiko-server/coding-runtime/codingKnowledgePodMcp",
     "keiko-server/coding-runtime/codingMemoryRecallMcp",
     "keiko-server/coding-runtime/codingRepositorySearchHandler",
+    "keiko-server/coding-runtime/codingRunActiveClock",
     "keiko-server/coding-runtime/codingRunAdmission",
     "keiko-server/coding-runtime/codingRunAdmissionWindow",
     "keiko-server/coding-runtime/codingRunCeilings",

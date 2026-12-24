@@ -911,6 +911,7 @@ export interface OpenCodeRuntimeCompositionInput {
    * loop in the adapter (#3873); absent keeps the adapter's default backstop.
    */
   readonly maxTurnWaitMs?: number | undefined;
+  readonly turnPausedMs?: (() => number) | undefined;
   /** The run correlation every governed tool result's model-facing rendering is recorded under. */
   readonly toolResultCorrelationId?: string | undefined;
   readonly onRuntimeEvent?: ((event: CodingWorkbenchRuntimeEvent) => void) | undefined;
@@ -3740,6 +3741,7 @@ function createHandshakeRuntimeAdapter(
   return createOpenCodeRuntimeAdapter({
     correlationId: request.runId,
     maxTurnWaitMs: input.maxTurnWaitMs,
+    turnPausedMs: input.turnPausedMs,
     contextGeometry: input.contextGeometry,
     ...(input.activityLog === undefined ? {} : { activityLog: input.activityLog }),
     ...(input.diagnostics === undefined ? {} : { diagnostics: input.diagnostics }),

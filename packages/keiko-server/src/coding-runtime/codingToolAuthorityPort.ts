@@ -624,6 +624,25 @@ function budgetObservedAuthority(
   };
 }
 
+// The context's expiry is a copy made at minting; a pause moves it.
+function activeTimeContext(
+  authority: object,
+  context: CodingToolAuthorityContextProvider,
+): CodingToolAuthorityContextProvider {
+  const clocked = authority as Partial<Pick<CodingRuntimeAuthorityService, "activeExpiresAt">>;
+  if (clocked.activeExpiresAt === undefined) return context;
+  const active = clocked.activeExpiresAt.bind(authority);
+  return () => {
+    const current = context();
+    if (current.runId === undefined || current.authorityExpiresAt === undefined) return current;
+    const nowMs = Date.parse(current.nowIso);
+    return {
+      ...current,
+      authorityExpiresAt: active(current.runId, current.authorityExpiresAt, nowMs),
+    };
+  };
+}
+
 function observedDelegate(
   ports: CodingToolGovernedPorts,
   { ciRepairBudget, observeEditOutcome }: RuntimeCodingToolFacadeOptions,
@@ -641,6 +660,7 @@ export function createRuntimeCodingToolFacade(
   options: RuntimeCodingToolFacadeOptions = {},
 ): CodingToolFacade {
   const configuration = { ...options };
+  context = activeTimeContext(authority, context);
   authority = budgetObservedAuthority(authority, configuration.observeEditOutcome);
   const activityLog = configuration.catalogActivityLog ?? processServerLogSink();
   const nativeOptions = withInvocationContext(configuration, context);

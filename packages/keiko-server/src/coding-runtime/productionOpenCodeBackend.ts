@@ -933,6 +933,7 @@ function composeOpenCodeRun(
     // #3873: one submitted task's whole agent loop is bounded by the run's own envelope duration,
     // never by a fixed turn wall shorter than the envelope the operator configured.
     maxTurnWaitMs: run.context.budget.maxRuntimeMs,
+    ...(run.pausedMs === undefined ? {} : { turnPausedMs: run.pausedMs }),
   });
 }
 

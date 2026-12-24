@@ -235,6 +235,8 @@ export interface ProductionRuntimeBackendInput {
   readonly canSpawnRuntime?: CodingRuntimeManagerDeps["canSpawnRuntime"];
   readonly resolveWorkspaceRootAccess: () => WorkspaceRootAccess | undefined;
   readonly contextUsage?: CodingRuntimeContextUsageRegistry | undefined;
+  /** The time this run has been paused so far (FU-1214-13.1). */
+  readonly pausedMs?: (() => number) | undefined;
 }
 
 export interface QualifiedProductionRuntimeRun {
@@ -1795,6 +1797,32 @@ function verificationPreviewFor(
   };
 }
 
+// The run's verification preview, and the time it has been paused (FU-1214-13.1).
+function runFacts(
+  input: Parameters<typeof verificationPreviewFor>[0],
+  context: CodingRuntimeTrustedContext,
+  authority: CodingRuntimeAuthorityService,
+  minted: MintedRuntime,
+): ReturnType<typeof verificationPreviewFor> & { readonly pausedMs: () => number } {
+  return {
+    ...verificationPreviewFor(input, context),
+    pausedMs: () => authority.pausedMs(minted.authorityRef.runId),
+  };
+}
+
+function modeOptions(
+  authority: CodingRuntimeAuthorityService,
+  minted: MintedRuntime,
+): {
+  readonly effectiveMode: MintedRuntime["effectiveMode"];
+  readonly effectiveModeNow: () => ReturnType<CodingRuntimeAuthorityService["effectiveMode"]>;
+} {
+  return {
+    effectiveMode: minted.effectiveMode,
+    effectiveModeNow: () => authority.effectiveMode(),
+  };
+}
+
 function createBackendRun({
   input,
   request,
@@ -1817,7 +1845,7 @@ function createBackendRun({
     minted,
     toolFacade,
     codingToolApprovals,
-    ...verificationPreviewFor(input, context),
+    ...runFacts(input, context, authority, minted),
     authorityLifecycle: authorityLifecycle({
       authority,
       controller,
@@ -2014,8 +2042,9 @@ function runtimeGitFacadeOptions({
 // The run's adapter and, for a plain folder, the workspace kind that makes repository tools refuse.
 function runIdentityOptions(
   context: CodingRuntimeTrustedContext,
-): Pick<ProductionManagedWorktreeToolInput, "adapterKind" | "workspaceKind"> {
+): Pick<ProductionManagedWorktreeToolInput, "adapterKind" | "workspaceKind" | "taskId"> {
   return {
+    taskId: context.taskId,
     adapterKind: adapterKind(context),
     ...(context.workspaceKind === "folder" ? { workspaceKind: "folder" as const } : {}),
   };
@@ -2053,7 +2082,6 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     authority,
     ...(options.ciRepairBudget === undefined ? {} : { ciRepairBudget: options.ciRepairBudget }),
     authorityRef: minted.authorityRef,
-    taskId: context.taskId,
     // The child agent talks to the gateway directly, so it needs the resolved PROVIDER model id —
     // never the run's launch-profile identifier, which the gateway cannot resolve.
     ...childModel,
@@ -2062,9 +2090,10 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     resolveWorkspaceRootAccess,
     ...(options.researchOptions ??
       managedResearchOptions(input, context, minted, research, onRuntimeEvent)),
-    authorityExpiresAt: context.expiresAt,
-    effectiveMode: minted.effectiveMode,
-    effectiveModeNow: () => authority.effectiveMode(),
+    get authorityExpiresAt(): string {
+      return authority.activeExpiresAt(minted.authorityRef.runId, context.expiresAt);
+    },
+    ...modeOptions(authority, minted),
     admitModelCall: managedModelCallAdmission(options),
     deploymentCeiling: context.deploymentCeiling,
     liveFacts: () => productionRuntimeAuthorityFacts(input.workspaceAuthority, context),
@@ -2387,7 +2416,9 @@ function runtimeJiraInputAuthority(
     taskId: context.taskId,
     principalDigest: sha256Hex(context.operatorId),
     authority: Object.freeze({ ...minted.authorityRef }),
-    expiresAt: Date.parse(envelope.authority.expiresAt),
+    expiresAt: Date.parse(
+      authority.activeExpiresAt(envelope.authority.runId, envelope.authority.expiresAt),
+    ),
   });
 }
 

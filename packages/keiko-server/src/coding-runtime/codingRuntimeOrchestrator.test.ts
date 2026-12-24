@@ -1007,6 +1007,8 @@ function fakeSafeActivityProjection(): CodingSafeActivityProjection {
     recordDrops: vi.fn(),
     purge: vi.fn(),
     purgeAll: vi.fn(),
+    pauseExpiry: vi.fn(),
+    resumeExpiry: vi.fn(),
     markUnavailable: vi.fn(),
     interrupt: vi.fn(),
     currentContent: vi.fn(() => null),

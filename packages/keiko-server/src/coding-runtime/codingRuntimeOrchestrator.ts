@@ -7773,6 +7773,18 @@ export class CodingRuntimeOrchestrator {
     return this.transitionWith(current, state, facts, cause);
   }
 
+  // A paused run's live feed is kept: its retention stops with the run's clock (FU-1214-13.1).
+  private holdRetention(
+    current: CodingRuntimeSnapshot,
+    state: CodingWorkbenchRuntimeStateName,
+  ): void {
+    const paused = current.state === "paused";
+    if (paused === (state === "paused")) return;
+    const projection = this.deps.safeActivityProjection;
+    if (paused) projection?.resumeExpiry(current.runId);
+    else projection?.pauseExpiry(current.runId);
+  }
+
   private transitionWith(
     current: CodingRuntimeSnapshot,
     state: CodingWorkbenchRuntimeStateName,
@@ -7783,6 +7795,7 @@ export class CodingRuntimeOrchestrator {
       return this.fail("invalid-intent");
     }
     if (this.isSuperseded(current)) return this.fail("invalid-intent");
+    this.holdRetention(current, state);
     const next = this.writeTransition(current, state, facts);
     const published = this.publishTransition(next);
     this.recordTransitionEvidence(next, state, facts.failureCode);

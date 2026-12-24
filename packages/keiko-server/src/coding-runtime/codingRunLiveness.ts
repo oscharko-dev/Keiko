@@ -52,11 +52,13 @@ export class CodingRunLivenessWatches {
     };
     // A timer may fire a little early (#4698 lab audit): until the limit has passed on the run's
     // own clock it is armed again for the rest, so the work always ends at the limit.
-    const atDeadline = (deadlineMs: number): void => {
-      const remainingMs = deadlineMs - state.now();
+    // The limit is read each time: a pause moves it.
+    const atDeadline = (): void => {
+      if (state.deadlineMs === undefined) return;
+      const remainingMs = state.deadlineMs - state.now();
       if (remainingMs > 0) {
         timer = setTimeout(() => {
-          atDeadline(deadlineMs);
+          atDeadline();
         }, remainingMs);
         timer.unref();
         return;
@@ -73,7 +75,7 @@ export class CodingRunLivenessWatches {
     };
     this.#checks.add(check);
     check();
-    if (!ended.signal.aborted && state.deadlineMs !== undefined) atDeadline(state.deadlineMs);
+    if (!ended.signal.aborted) atDeadline();
     return {
       admits: () => !ended.signal.aborted && state.admits(),
       signal: ended.signal,

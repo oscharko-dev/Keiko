@@ -239,7 +239,11 @@ export class CodingRunPauseGate {
     // it never resumes, whatever the run does next.
     const superseded = (): boolean => entry <= this.#supersededBelow;
     const own: CodingRunPauseState = {
-      ...state,
+      now: state.now,
+      // Read through, never copied: a pause moves the deadline while the call waits.
+      get deadlineMs(): number | undefined {
+        return state.deadlineMs;
+      },
       holds: () => !superseded() && state.holds(),
       resumed: () => !superseded() && state.resumed(),
     };
@@ -476,8 +480,9 @@ export class CodingRunPauseGate {
   private heldUntilWoken(
     holds: () => boolean,
     signal: AbortSignal,
-    { deadlineMs, now }: CodingRunPauseState,
+    state: CodingRunPauseState,
   ): Promise<void> {
+    const { now } = state;
     return new Promise<void>((resolve) => {
       const timer: { deadline?: NodeJS.Timeout } = {};
       const release = (): void => {
@@ -491,9 +496,20 @@ export class CodingRunPauseGate {
       };
       // The run's deadline ends the hold outright (a timer may fire a moment early); a run without
       // a recorded deadline is still held no longer than the longest run may live.
-      const endsAtMs = deadlineMs ?? now() + CODING_RUN_PAUSE_HOLD_MAX_MS;
-      timer.deadline = setTimeout(release, Math.max(0, endsAtMs - now()));
-      timer.deadline.unref();
+      const unrecordedEndMs = now() + CODING_RUN_PAUSE_HOLD_MAX_MS;
+      const arm = (): void => {
+        // Read each time: a pause moves the deadline, and the timer then waits for the rest.
+        const endsAtMs = state.deadlineMs ?? unrecordedEndMs;
+        timer.deadline = setTimeout(
+          () => {
+            if ((state.deadlineMs ?? unrecordedEndMs) > now()) arm();
+            else release();
+          },
+          Math.max(0, endsAtMs - now()),
+        );
+        timer.deadline.unref();
+      };
+      arm();
       this.#waiters.add(wake);
       signal.addEventListener("abort", wake, { once: true });
     });
