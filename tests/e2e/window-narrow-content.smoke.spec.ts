@@ -1,7 +1,7 @@
 // Window content at the narrowest sizes the workspace allows (#4894).
 //
 // Two windows lost part of their text there: the Relationships inspector kept 80px beside a fixed
-// 280px list and had to be scrolled sideways, and the Workspace Trust heading broke a German word in
+// 280px list, so the panes now stack in a narrow window, and the Workspace Trust heading broke a German word in
 // the middle. Only a real layout shows either, so this journey renders both windows at their minimum
 // width with the longest shipped copy (German) and measures them.
 //
@@ -28,20 +28,77 @@ async function openSeededWindow(page: Page, type: string, width: number): Promis
   return frame;
 }
 
-test("narrow Relationships window @smoke — neither pane is cut off sideways", async ({ page }) => {
-  const frame = await openSeededWindow(page, "relationships", 360);
-  await expect(frame.getByRole("button", { name: "Neue Relationship erstellen" })).toBeVisible();
-  await expect(frame.getByText(/eine Beziehung aus der Liste/u)).toBeVisible();
+const ENDPOINT_ID = "0123456789abcdef0123456789";
+const RELATIONSHIP = {
+  id: `rel-${ENDPOINT_ID}`,
+  type: "reads-context",
+  lifecycle: "active",
+  source: { kind: "chat", id: `chat-${ENDPOINT_ID}` },
+  target: { kind: "knowledge-capsule", id: `capsule-${ENDPOINT_ID}` },
+  schemaVersion: "1",
+  workspaceId: "e2e",
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
+  etag: 1,
+};
 
-  const cutOff = await frame.evaluate((node) =>
-    [...node.querySelectorAll("div")]
+// One stored relationship, so the list has a row and the inspector has something to show. Only the
+// API is stubbed; the window renders its real panes.
+async function stubRelationships(page: Page): Promise<void> {
+  await page.route("**/api/relationships**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/relationships") {
+      await route.fulfill({ json: { entries: [RELATIONSHIP], truncated: false } });
+    } else if (path === `/api/relationships/${RELATIONSHIP.id}`) {
+      await route.fulfill({ json: { relationship: RELATIONSHIP } });
+    } else if (path.endsWith("/dependencies")) {
+      const report = { rootRelationshipId: RELATIONSHIP.id, depthReached: 1, truncated: false };
+      await route.fulfill({ json: { report: { ...report, relationships: [], endpoints: [] } } });
+    } else if (path.endsWith("/explain")) {
+      await route.fulfill({ json: { decision: { allowed: true, reasons: [] }, lifecycle: [] } });
+    } else {
+      await route.fulfill({ status: 404, json: {} });
+    }
+  });
+}
+
+/** What a person cannot read without scrolling sideways, or reads broken in the middle of a word. */
+async function unreadable(frame: Locator): Promise<readonly string[]> {
+  return frame.evaluate((node) => {
+    const found = [...node.querySelectorAll("div")]
       .filter((div) => /auto|scroll/u.test(getComputedStyle(div).overflowX))
       .filter((div) => div.scrollWidth > div.clientWidth + 1)
-      .map((div) => `${String(div.scrollWidth)} of ${String(div.clientWidth)}`),
-  );
+      .map((div) => `sideways ${String(div.scrollWidth)} of ${String(div.clientWidth)}`);
+    const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let text = texts.nextNode(); text !== null; text = texts.nextNode()) {
+      // Hyphenated words and ids may wrap; a plain word must stay on one line.
+      for (const match of (text.textContent ?? "").matchAll(/(?<!\S)\p{L}+(?!\S)/gu)) {
+        const range = document.createRange();
+        range.setStart(text, match.index);
+        range.setEnd(text, match.index + match[0].length);
+        const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+        if (lines.size > 1) found.push(`broken word ${match[0]}`);
+      }
+    }
+    return found;
+  });
+}
 
-  expect(cutOff).toEqual([]);
-});
+for (const width of [360, 700]) {
+  test(`Relationships window at ${String(width)}px @smoke — list and inspector stay readable`, async ({
+    page,
+  }) => {
+    await stubRelationships(page);
+    const frame = await openSeededWindow(page, "relationships", width);
+    await expect(frame.getByText(/eine Beziehung aus der Liste/u)).toBeVisible();
+    expect(await unreadable(frame)).toEqual([]);
+
+    await frame.locator(".rel-row").first().click();
+    await expect(frame.getByText("Kardinalität")).toBeVisible();
+
+    expect(await unreadable(frame)).toEqual([]);
+  });
+}
 
 test("narrow Workspace Trust window @smoke — the heading keeps its word whole", async ({
   page,

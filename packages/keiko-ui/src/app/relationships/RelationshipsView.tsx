@@ -35,6 +35,7 @@ import { useRelationshipActivityStream } from "../components/desktop/widgets/pan
 import { RelationshipHealthPanel } from "../components/desktop/widgets/panels/RelationshipHealthPanel";
 import { RelationshipCreateDialog } from "../components/desktop/modals/RelationshipCreateDialog";
 
+import styles from "./RelationshipsView.module.css";
 import type { ApiRelationship } from "./api";
 
 const EMPTY_FILTERS: RelationshipFilters = {};
@@ -166,6 +167,7 @@ export function RelationshipsView(): ReactNode {
 
       <div
         ref={rootRef}
+        className={styles.cmpView}
         style={{
           display: "flex",
           flexDirection: "column",
@@ -208,16 +210,9 @@ export function RelationshipsView(): ReactNode {
           </button>
         </header>
 
-        {/* Two-column body */}
-        <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-          <div
-            style={{
-              // Half at most, so a narrow window leaves the inspector room for its text.
-              flex: "0 0 min(280px, 50%)",
-              borderRight: "1px solid var(--line)",
-              overflowY: "auto",
-            }}
-          >
+        {/* Two-column body; a narrow window stacks the two panes. */}
+        <div className={styles.cmpPanes}>
+          <div className={styles.cmpListPane}>
             <RelationshipListPanel
               filters={filters}
               selectedId={selectedId}
@@ -231,7 +226,7 @@ export function RelationshipsView(): ReactNode {
             />
           </div>
 
-          <div style={{ flex: 1, minWidth: 0, overflowY: "auto", overflowWrap: "anywhere" }}>
+          <div className={styles.cmpDetailPane}>
             {showHealth ? (
               <RelationshipHealthPanel
                 onSelectRelationship={(id) => {
