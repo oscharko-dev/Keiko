@@ -50,6 +50,17 @@ function privateKeyScope(
   return { start: open === undefined ? before : Math.min(before, open), completedThrough };
 }
 
+// A publication boundary never falls inside a key block, a closed one included: the lines after it
+// would be redacted without the header that hides them.
+function outsideKeyBlock(text: string, boundary: number): number {
+  const block = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gu;
+  for (const match of text.matchAll(block)) {
+    if (match.index >= boundary) break;
+    if (boundary < match.index + match[0].length) return match.index;
+  }
+  return boundary;
+}
+
 function literalPrefixStart(text: string, before: number, literals: readonly string[]): number {
   let end = before;
   const prefix = text.slice(0, before);
@@ -148,10 +159,13 @@ class BlockRedactor implements StreamingRedactor {
       (line) =>
         (completedMarkdownLabel(line) || !yamlPublicationNeedsContext(line)) &&
         this.redactText(line) === line,
-      (line) => this.releaseProse && completedProseLine(line) && this.redactText(line) === line,
+      // A blank line holds nothing back: the line after it is judged for itself.
+      (line) =>
+        this.releaseProse &&
+        (line.trim() === "" || (completedProseLine(line) && this.redactText(line) === line)),
     );
     this.waitingForTerminal ||= context.retainUntilTerminal || start < code.end;
-    return start;
+    return outsideKeyBlock(pending, start);
   }
 
   finish(): string {

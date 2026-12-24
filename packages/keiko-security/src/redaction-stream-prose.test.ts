@@ -77,7 +77,7 @@ describe("stream redaction releases finished prose lines", () => {
   // Strict redaction can bind a value from later text to an earlier labelled line, so it keeps the
   // whole answer behind such a line, as before.
   it.each([
-    "Hinweis: Sonnenblume\npassword: \"Sonnenblume\"\n",
+    'Hinweis: Sonnenblume\npassword: "Sonnenblume"\n',
     "Hinweis: ok\nAdmin userPassword: Sonnenblume\ntags:\n- a\n",
     "Passwort: Sonnenblume\n\ntoken:\n  - Sonnenblume\n",
   ])("strict redaction shows nothing of %j before its whole text is known", (text) => {
@@ -87,5 +87,20 @@ describe("stream redaction releases finished prose lines", () => {
       expect(early + stream.finish(), `split ${at.toString()}`).toBe(redact(text));
       expect(early).not.toContain("Sonnenblume");
     }
+  });
+
+  it("never publishes a line from inside a private-key block behind a prose line", () => {
+    const begin = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
+    const end = ["-----END ", "PRIVATE KEY-----"].join("");
+    const text = `Hinweis: bitte lesen.\n${begin}\nProc-Type: 4,ENCRYPTED\npassword: inside-the-block\n${end}\n`;
+    for (let at = 0; at <= text.length; at += 1) {
+      const stream = floorStream();
+      const shown = stream.push(text.slice(0, at)) + stream.push(text.slice(at)) + stream.finish();
+      expect(shown, `split ${at.toString()}`).toBe(floor(text));
+    }
+  });
+
+  it("leaves strict publication of blank lines as it was", () => {
+    expect(createStreamingRedactor(redact).push("\r\n[\n")).toBe("");
   });
 });
