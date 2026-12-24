@@ -74,6 +74,32 @@ describe("closed verified commit receipt", () => {
   ])("rejects a contradictory or malformed receipt %j", (change) => {
     expect(isVerifiedCommitResult({ ...receipt, ...change })).toBe(false);
   });
+  it("takes the package of a red check only beside that check, in a bounded name", () => {
+    const held = {
+      ...receipt,
+      status: "verification-failed",
+      reason: "earlier-check-failed",
+      failedChecks: ["test"],
+    };
+    const named = (failedCheckPackages: unknown): boolean =>
+      isVerifiedCommitResult({ ...held, failedCheckPackages });
+    expect(named([{ kind: "test", packageDir: "packages/web" }])).toBe(true);
+    for (const wrong of [
+      [],
+      [{ kind: "lint", packageDir: "." }],
+      [{ kind: "test", packageDir: "" }],
+      [{ kind: "test", packageDir: "a\nb" }],
+      [{ kind: "test", packageDir: ".", extra: 1 }],
+    ])
+      expect(named(wrong)).toBe(false);
+    expect(
+      isVerifiedCommitResult({
+        ...receipt,
+        failedCheckPackages: [{ kind: "test", packageDir: "." }],
+      }),
+    ).toBe(false);
+  });
+
   it("names the red checks on the one reason that holds a commit on them, and only there", () => {
     const held = {
       ...receipt,

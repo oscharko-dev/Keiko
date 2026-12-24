@@ -1385,6 +1385,38 @@ describe("verified Code-task commit service", () => {
       });
     });
 
+    // FU-1221-37.1: the same kind of check of two packages: the refusal says which one is red.
+    it("names the package whose red check holds the commit", async () => {
+      await verify(redReport({ kind: "test" }), {
+        targetOf: () => "tests-package-web",
+        packageDir: "packages/web",
+      });
+      await verify(lint(), { packageDir: "packages/api" });
+
+      expect(await service.propose("feat: x")).toMatchObject({
+        reason: "earlier-check-failed",
+        failedChecks: ["test"],
+        failedCheckPackages: [{ kind: "test", packageDir: "packages/web" }],
+      });
+    });
+
+    // A folder name the receipt cannot carry must not cost the person the refusal itself.
+    it.each([`packages/${"n".repeat(130)}`, "packages/a\tb"])(
+      "refuses for the red check also when its folder cannot be named (%#)",
+      async (packageDir) => {
+        await verify(redReport({ kind: "test" }), { targetOf: () => "tests-odd", packageDir });
+        await verify(lint());
+
+        const refused = await service.propose("feat: x");
+
+        expect(refused).toMatchObject({
+          reason: "earlier-check-failed",
+          failedChecks: ["test"],
+        });
+        expect(refused).not.toHaveProperty("failedCheckPackages");
+      },
+    );
+
     it("writes a line for a red result it holds for a caller that lost its authority", async () => {
       const tests = await open();
 

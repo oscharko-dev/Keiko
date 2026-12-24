@@ -21,10 +21,12 @@ import type {
   GitDeliveryApprovalClaim,
   GitDeliveryApprovalRequirement,
 } from "@oscharko-dev/keiko-contracts";
+import { isVerifiedCommitCheckFolder } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 import type {
   VerifiedCommitBinding,
   VerifiedCommitReason,
   VerifiedCommitResult,
+  VerifiedCommitCheckPackage,
   VerifiedCommitStatus,
 } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 import {
@@ -400,6 +402,8 @@ interface VerificationProof extends VerificationTicket {
 interface StandingVerification {
   readonly proof: VerificationProof;
   readonly open: readonly VerificationKind[];
+  /** Where those checks ran, for the refusal to say. */
+  readonly packages: readonly VerifiedCommitCheckPackage[];
   readonly passed: boolean;
   readonly evidenceId: string;
   /** The red checks the evidence names, one identity each. */
@@ -701,7 +705,7 @@ interface VerifiedCommitRecordExtras {
   readonly headSha?: string | undefined;
   readonly details?: Pick<
     VerifiedCommitResult,
-    "blockReason" | "preflightFindings" | "violations" | "failedChecks"
+    "blockReason" | "preflightFindings" | "violations" | "failedChecks" | "failedCheckPackages"
   >;
   readonly activity?: Pick<
     VerifiedCommitActivityFields,
@@ -1013,6 +1017,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     return {
       proof,
       open,
+      packages: this.openFailures.openPackages({ runId: context.runId, candidate, editRevision }),
       passed: proof.passed && open.length === 0,
       evidenceId,
       namedTargets: this.openFailures.openTargets({
@@ -1153,20 +1158,29 @@ class VerifiedCommitController implements VerifiedCommitService {
   private recordRefusedProof(
     context: VerifiedCommitRunContext,
     binding: VerifiedCommitBinding,
-    { proof, open }: StandingVerification,
+    { proof, open, packages }: StandingVerification,
   ): VerifiedCommitResult {
     if (!proof.passed || open.length === 0)
       return this.record(context, binding, "verification-failed", "verification-failed");
-    return this.recordHeld(context, binding, open);
+    return this.recordHeld(context, binding, open, packages);
   }
 
   private recordHeld(
     context: VerifiedCommitRunContext,
     binding: VerifiedCommitBinding,
     failedChecks: readonly VerificationKind[],
+    packages: readonly VerifiedCommitCheckPackage[],
   ): VerifiedCommitResult {
+    // Only what the receipt can carry beside these checks: it must never cost the refusal itself.
+    const named = packages.filter(
+      ({ kind, packageDir }) =>
+        failedChecks.includes(kind) && isVerifiedCommitCheckFolder(packageDir),
+    );
     return this.record(context, binding, "verification-failed", "earlier-check-failed", {
-      details: { failedChecks },
+      details: {
+        failedChecks,
+        ...(named.length === 0 ? {} : { failedCheckPackages: named }),
+      },
     });
   }
 
@@ -1593,7 +1607,8 @@ class VerifiedCommitController implements VerifiedCommitService {
   private refusedForRed(proposal: VerifiedCommitProposal): VerifiedCommitResult | undefined {
     const open = this.stoppingChecks(proposal);
     if (open === undefined) return undefined;
-    return this.recordHeld(proposal.context, proposal.binding, open);
+    const packages = this.openFailures.openPackages(proposal.checked);
+    return this.recordHeld(proposal.context, proposal.binding, open, packages);
   }
 
   private proposalIsCurrent({ context, binding }: VerifiedCommitProposal): boolean {
@@ -1663,7 +1678,12 @@ class VerifiedCommitController implements VerifiedCommitService {
         context.correlationId,
       );
       if (stopped !== undefined && result.outcome.status !== "succeeded")
-        return this.recordHeld(context, binding, stopped);
+        return this.recordHeld(
+          context,
+          binding,
+          stopped,
+          this.openFailures.openPackages(proposal.checked),
+        );
       return this.recordKernelResult(context, binding, result);
     } catch (error) {
       this.log(context, "execute", { state: "failed", ...verifiedCommitErrorFields(error) }, true);

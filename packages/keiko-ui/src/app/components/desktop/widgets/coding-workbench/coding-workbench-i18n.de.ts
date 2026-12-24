@@ -1520,6 +1520,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.title": "Commit-Ergebnis",
   "codingWorkbench.commitResult.head": "Erstellter Commit",
   "codingWorkbench.commitResult.findings": "Git-Prüfungen",
+  "codingWorkbench.commitResult.redCheck.projectRoot": "Projektwurzel",
   "codingWorkbench.commitResult.redCheck.title":
     "Fehlgeschlagen und seither nicht bestanden: {checks}",
   "codingWorkbench.commitResult.status.succeeded": "Commit erstellt",

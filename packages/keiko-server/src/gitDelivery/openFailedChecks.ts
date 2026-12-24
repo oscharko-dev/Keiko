@@ -40,6 +40,8 @@ export interface CheckState {
 interface OpenFailure extends CheckState {
   readonly target: string;
   readonly kind: VerificationKind;
+  /** The package folder the red check ran in, when known. */
+  readonly packageDir: string | undefined;
   /** When the red result arrived; only a run that started later can answer it. */
   readonly arrivedAtMs: number;
   /** Other candidates of the same revision the check has passed on since: not held there. */
@@ -152,6 +154,7 @@ export class OpenFailedChecks {
         ...state,
         target,
         kind: result.kind,
+        packageDir: scope.packageDir,
         arrivedAtMs,
         answered: [],
       };
@@ -187,6 +190,16 @@ export class OpenFailedChecks {
   /** The kinds of the checks still red for this state, one entry per check. */
   open(state: CheckState): readonly VerificationKind[] {
     return [...this.openByTarget(state).values(), ...this.dropped];
+  }
+
+  /** The package folders of the checks still red for this state, each kind and folder once. */
+  openPackages(state: CheckState): readonly { kind: VerificationKind; packageDir: string }[] {
+    const named = this.failures
+      .filter((failure) => sameState(failure, state))
+      .flatMap(({ kind, packageDir }) =>
+        packageDir === undefined ? [] : [[`${kind} ${packageDir}`, { kind, packageDir }] as const],
+      );
+    return [...new Map(named).values()];
   }
 
   /** Which checks are still red for this state: the identities behind `open`. */
