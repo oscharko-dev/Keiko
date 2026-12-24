@@ -98,6 +98,11 @@ model migration, which the interface has sent since #4888. Component and editor 
 zero gated differences, all 108 running-app and 14 editor reference captures completed, and the seven
 accessibility modes reported zero serious or critical and zero unresolved incomplete findings.
 
+The four producers ran again on 2026-12-23 (Linux x64, Node 26.13.1) after the design system's style
+sheets and pages changed for the packages joined after 1.8.0. Component and editor fidelity passed
+with zero gated differences, all running-app and editor reference captures completed, and the
+accessibility modes reported zero serious or critical and zero unresolved incomplete findings.
+
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |
