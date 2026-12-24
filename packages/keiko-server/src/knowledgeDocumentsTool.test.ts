@@ -1,3 +1,4 @@
+import { bindSourceDeliveryReporter } from "./chat-source-delivery-store.js";
 import {
   deriveRequirementInventory,
   REQUIREMENT_DOCUMENT_SCOPE_LENGTH,
@@ -2261,5 +2262,46 @@ describe("a follow-up search reads the Pods as the first answer does (#4885)", (
 
     expect(result).toMatchObject({ outcome: "failed", reason: "source-changed" });
     expect(asked).toEqual([]);
+  });
+});
+
+describe("what the model reads moves the source's connection", () => {
+  function reads(correlationId: string): { source: unknown; passages: number }[] {
+    const seen: { source: unknown; passages: number }[] = [];
+    bindSourceDeliveryReporter(correlationId, (source, passages) =>
+      seen.push({ source, passages }),
+    );
+    return seen;
+  }
+
+  it("reports a read window and a search for the Pod it came from, and no inventory", async () => {
+    const f = await fixture();
+    const override = { correlationId: "delivery-documents" };
+    const args = await documentArgs(f);
+    const seen = reads("delivery-documents");
+    const pod = { kind: "capsule", id: f.capsuleIds[0] };
+
+    await call(f, "knowledge.documents", { view: "inventory" }, override);
+    expect(seen).toEqual([]);
+    await call(f, "knowledge.documents", { view: "read", ...args }, override);
+    expect(seen).toEqual([{ source: pod, passages: 1 }]);
+    await call(f, "knowledge.requirements", {}, override);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]?.source).toEqual(pod);
+    expect(seen[1]?.passages).toBeGreaterThan(0);
+  });
+
+  it("reports nothing for a refused read", async () => {
+    const f = await fixture();
+    const seen = reads("delivery-refused");
+
+    await call(
+      f,
+      "knowledge.documents",
+      { view: "read", documentScope: "nope", revisionDigest: "0".repeat(64) },
+      { correlationId: "delivery-refused" },
+    );
+
+    expect(seen).toEqual([]);
   });
 });

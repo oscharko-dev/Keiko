@@ -8,7 +8,11 @@ import type {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ConnectedContextPack } from "@oscharko-dev/keiko-contracts/connected-context";
 import { chatModelStatusKey } from "./chat-buffered-model-status.js";
-import { keepSourceDelivery } from "./chat-source-delivery-store.js";
+import {
+  bindSourceDeliveryReporter,
+  keepSourceDelivery,
+  type SourceDeliveryReporter,
+} from "./chat-source-delivery-store.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { getServerLogger } from "./observability/index.js";
@@ -46,7 +50,7 @@ const SOURCE_DELIVERED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-export type SourceDeliveryReporter = (source: DesktopChatSourceRef, passages: number) => void;
+export type { SourceDeliveryReporter };
 
 /** Reports a connected folder's or file selection's pack; a pack without excerpts delivered nothing. */
 export function folderDeliveryObserver(
@@ -109,5 +113,7 @@ export function withSourceDeliveryRequest(
   const sourceDelivery: SourceDeliveryReporter = (source, passages): void => {
     recordSourceDelivery(deps.store, statusKey, ctx.correlationId, source, passages);
   };
+  if (ctx.correlationId !== undefined)
+    bindSourceDeliveryReporter(ctx.correlationId, sourceDelivery);
   return bindDepsRoot({ ...deps, sourceDelivery }, deps);
 }

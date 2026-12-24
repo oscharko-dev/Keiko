@@ -50,3 +50,25 @@ export function readSourceDeliveries(
 ): readonly DesktopChatSourceDelivery[] {
   return [...(requestsByOwner.get(owner)?.get(statusKey)?.deliveries ?? [])];
 }
+
+export type SourceDeliveryReporter = (source: DesktopChatSourceRef, passages: number) => void;
+
+// A tool the model calls during the answer knows only its turn's correlation id, and its provider
+// may have been composed before the request. The request binds its reporter under that id.
+const reportersByCorrelation = new Map<string, SourceDeliveryReporter>();
+
+export function bindSourceDeliveryReporter(
+  correlationId: string,
+  reporter: SourceDeliveryReporter,
+): void {
+  const oldest = reportersByCorrelation.keys().next().value;
+  if (reportersByCorrelation.size >= MAX_REQUESTS && oldest !== undefined)
+    reportersByCorrelation.delete(oldest);
+  reportersByCorrelation.set(correlationId, reporter);
+}
+
+export function sourceDeliveryReporter(
+  correlationId: string | undefined,
+): SourceDeliveryReporter | undefined {
+  return correlationId === undefined ? undefined : reportersByCorrelation.get(correlationId);
+}

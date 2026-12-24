@@ -19,9 +19,7 @@ import type { UiHandlerDeps } from "./deps.js";
 import type { RouteContext } from "./routes.js";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
-import {
-  APP_SESSION_COOKIE_NAME,
-} from "./coding-app-session/sessionCookie.js";
+import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
 import {
   createFakeSessionPairingPort,
   fakePairingRequestBody,

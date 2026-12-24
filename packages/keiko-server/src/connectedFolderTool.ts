@@ -1,3 +1,4 @@
+import { sourceDeliveryReporter } from "./chat-source-delivery-store.js";
 import {
   CONNECTED_FOLDER_SEARCH_MODES,
   CONNECTED_FOLDER_TOOL_LIMITS,
@@ -438,6 +439,19 @@ function deadlineAtMs(context: ConnectedFolderToolContext): number | undefined {
   return Number.isFinite(deadline) ? deadline : undefined;
 }
 
+function reportFolderRead(
+  correlationId: string | undefined,
+  scope: SearchScope,
+  passages: number,
+): void {
+  if (passages === 0) return;
+  const { workspace, relativePaths } = scope;
+  sourceDeliveryReporter(correlationId)?.(
+    { kind: "folder", root: workspace.root, relativePaths },
+    passages,
+  );
+}
+
 async function run(
   deps: ToolDeps,
   session: ConnectedFolderToolSession,
@@ -476,6 +490,7 @@ async function run(
     const atom = atoms.get(excerpt);
     if (atom !== undefined) session.recordWindow(windowOf(excerpt, atom));
   }
+  reportFolderRead(context.correlationId, session.scope, projection.excerpts.length);
   return projection;
 }
 

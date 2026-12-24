@@ -1784,6 +1784,7 @@
     "keiko-server/chat-prompt-compaction",
     "keiko-server/chat-scope-update-log",
     "keiko-server/chat-source-delivery",
+    "keiko-server/chat-source-delivery-knowledge",
     "keiko-server/chat-source-delivery-store",
     "keiko-server/chat-stream-handlers",
     "keiko-server/chat-stream-queue",

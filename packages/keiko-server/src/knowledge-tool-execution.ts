@@ -1,3 +1,4 @@
+import { reportKnowledgeToolDelivery } from "./chat-source-delivery-knowledge.js";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { knowledgeStaleSourceReason } from "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage";
@@ -203,6 +204,9 @@ export async function executeKnowledgeTool(
         operation,
         read,
       );
+      // An inventory lists names; no document text flows with it.
+      if (operation !== "inventory")
+        reportKnowledgeToolDelivery(deps, session.store, context, result.data);
     }
   } catch (error) {
     emitServerDiagnostic(deps.diagnostics, knowledgeToolDiagnostic(context, error));
