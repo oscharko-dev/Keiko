@@ -38,7 +38,7 @@ import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { McpServerDefinition, VerificationKind } from "@oscharko-dev/keiko-contracts";
 import { isGatewayNativeToolAdvertisement } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import {
@@ -63,7 +63,10 @@ import {
   fixtureRuntimeCommand,
   fixtureSearchPath,
 } from "./opencodeRealRuntimeFixture/_support.js";
-import { windowsUnguardedProcessHost } from "./windowsUnguardedRuntime.js";
+import {
+  windowsUnguardedProcessHost,
+  WindowsUnguardedRuntimeTree,
+} from "./windowsUnguardedRuntime.js";
 import { createOpenCodeV2ApprovalRequests } from "./opencodeV2ApprovalRequests.js";
 import {
   createAndEchoV2Session,
@@ -1069,6 +1072,12 @@ async function withProcessMarker(body: (marker: string) => Promise<void>): Promi
 
 const liveCount = (marker: string): number => processesCarrying(marker).length;
 
+/** Ends what a case left alive on purpose: a live process holds its folder open on Windows. */
+async function endMarked(marker: string): Promise<void> {
+  for (const entry of processesCarrying(marker)) killProcess(entry.pid);
+  await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(0);
+}
+
 /**
  * A loopback HTTP server that records its port in the workspace, the shape of a dev server. macOS
  * ships the Ruby it runs on; the kernel proofs in `runtime-gateway.test.ts` rely on it as well.
@@ -1093,6 +1102,17 @@ const LEAVE_BEHIND_SCRIPT = [
   'const { spawn } = require("node:child_process");',
   'const idle = ["-e", "setTimeout(Function.prototype,120000)", process.argv[2]];',
   'spawn(process.execPath, idle, { detached: true, stdio: "ignore" }).unref();',
+  "",
+].join("\n");
+
+/** A root that starts the script above with the marker it is sent, and lives on until it is ended. */
+const REAP_ROOT_SCRIPT = [
+  'const { spawn } = require("node:child_process");',
+  'process.stdin.once("data", (marker) => {',
+  '  const args = ["leave-behind.cjs", String(marker).trim()];',
+  '  spawn(process.execPath, args, { stdio: "ignore" });',
+  "});",
+  "setInterval(Function.prototype, 60000);",
   "",
 ].join("\n");
 
@@ -1151,13 +1171,6 @@ async function stopRuntimeTree(
     host.releaseProcessTable?.();
   }
   await stopChild(child);
-}
-
-/** Whether no process of `orphans` still hangs off a live parent outside the dead runtime's tree. */
-function orphanedFrom(orphans: readonly ProcessEntry[], runtimePid: number | undefined): boolean {
-  // macOS hands an orphan to launchd; Windows keeps the dead parent's id.
-  if (!WINDOWS) return orphans.every((entry) => entry.ppid === 1);
-  return orphans.every((entry) => descendsFrom(entry.pid, runtimePid));
 }
 
 /** Whether a chain of parents leads from `pid` to `root`, through the shells in between. */
@@ -3876,19 +3889,25 @@ describe("pinned native OpenCode shell processes (T13)", () => {
   // The control shows what only Keiko's native supervisor can cover: a runtime that is killed
   // instead of stopped leaves its background job running as an orphan of launchd. The supervisor
   // reaps such a process by its kernel resource coalition (`native/runtime-supervisor`), which a test
-  // without the launchd job cannot reproduce.
+  // without the launchd job cannot reproduce. On Windows the background job ends with the runtime
+  // (ADR-0043 D21), and the case is pinned to that.
   it.skipIf(skip)(
-    "control: a runtime killed without its supervisor leaves the background job as an orphan",
+    WINDOWS
+      ? "control: a runtime killed without its supervisor leaves no background job"
+      : "control: a runtime killed without its supervisor leaves the background job as an orphan",
     async () => {
       await withProcessMarker(async (marker) => {
         await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
           await scriptedTurn(run, shell(idleCommand(120, marker), { background: true }));
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBeGreaterThan(0);
           await stopChild(run.child, "SIGKILL");
+          if (WINDOWS) {
+            await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(0);
+            return;
+          }
           const orphans = processesCarrying(marker);
           expect(orphans.length).toBeGreaterThan(0);
-          expect(orphanedFrom(orphans, run.child.pid)).toBe(true);
-          // Ended here: a live orphan holds the workspace open, which Windows cannot remove.
+          expect(orphans.every((entry) => entry.ppid === 1)).toBe(true);
           for (const orphan of orphans) killProcess(orphan.pid);
         });
       });
@@ -3962,10 +3981,11 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     120_000,
   );
 
-  // A program that started another and ended is what a person's machine meets; a stop that follows
-  // live parents does not see what it left behind.
+  // A program that started another and ended is what a person's machine meets. Without the
+  // supervisor, a stop that follows live parents does not reach what it left behind (ADR-0043 D21).
+  // This pins the unsupervised tree only; under the supervisor nothing may survive.
   it.skipIf(skip || !WINDOWS)(
-    "reaps a process whose parent ended before the runtime is stopped",
+    "an unsupervised stop does not reach a process whose parent ended before it",
     async () => {
       await withProcessMarker(async (marker) => {
         const files = { ...PRODUCTION_LAUNCH.files, "leave-behind.cjs": LEAVE_BEHIND_SCRIPT };
@@ -3973,8 +3993,63 @@ describe("pinned native OpenCode shell processes (T13)", () => {
           await scriptedTurn(run, shell(windowsNode(`leave-behind.cjs ${marker}`)));
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(1);
           await stopRuntimeTree(run.child);
-          await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(0);
+          expect(liveCount(marker)).toBe(1);
+          await endMarked(marker);
         });
+      });
+    },
+    120_000,
+  );
+
+  // The product's own reap of such a tree: what it reports must agree with what is left.
+  it.skipIf(skip || !WINDOWS)(
+    "an unsupervised reap does not report a complete end while such a process is alive",
+    async () => {
+      await withProcessMarker(async (marker) => {
+        const folder = realpathSync(mkdtempSync(join(tmpdir(), "keiko-qual-reap-")));
+        try {
+          writeFileSync(join(folder, "leave-behind.cjs"), LEAVE_BEHIND_SCRIPT);
+          writeFileSync(join(folder, "root.cjs"), REAP_ROOT_SCRIPT);
+          const log = createBufferedServerLogSink();
+          const identified = vi.fn();
+          const tree = WindowsUnguardedRuntimeTree.start(
+            {
+              runId: RUN_ID,
+              executable: process.execPath,
+              args: ["root.cjs"],
+              cwd: folder,
+              env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" },
+              onRootIdentity: (root) => {
+                if (root.createdAt !== undefined) identified();
+              },
+            },
+            windowsUnguardedProcessHost(),
+            log,
+          );
+          try {
+            // Started right after one process list, so that its parent is gone before the next.
+            await vi.waitFor(
+              () => {
+                expect(identified).toHaveBeenCalled();
+              },
+              { timeout: 40_000 },
+            );
+            tree.stdin.write(`${marker}\n`);
+            await expect.poll(() => liveCount(marker), { timeout: 8_000 }).toBe(1);
+          } finally {
+            await tree.reconcile();
+          }
+          const reaped = log.events.filter(
+            (event) => event.op === "runtime.process-guard.unguarded-reap",
+          );
+          expect({ left: liveCount(marker), outcome: reaped.at(-1)?.extra?.outcome }).toEqual({
+            left: 1,
+            outcome: "root-only",
+          });
+        } finally {
+          await endMarked(marker);
+          rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+        }
       });
     },
     120_000,
