@@ -18,8 +18,12 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { fileNameFor } from "../testing/document-corpus-lab/corpus.mjs";
 import {
+  COMPOSED_EXPORTS,
   LAB_IO_EXIT,
   afterJob,
+  indexingOptions,
+  loadProduct,
+  missingExports,
   NETWORK_REFUSED_MESSAGE,
   labEmbeddingAdapter,
   labStoreOptions,
@@ -1419,7 +1423,7 @@ describe("document corpus lab: who a throw belongs to", () => {
         },
       },
       testing: { scriptedAdapter: () => ({ request: async () => ({ ok: true, value: {} }) }) },
-      contracts: { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY: {} },
+      largeDocument: { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY: {} },
       workspace: { nodeWorkspaceFs: {} },
     };
   }
@@ -1433,6 +1437,32 @@ describe("document corpus lab: who a throw belongs to", () => {
     const run = await runOnce(fakeProduct([], new RangeError("x")), {}, options);
     expect(run.escaped).toBe("RangeError");
     expect(run.job.status).toBe("no-terminal-event");
+  });
+
+  it("composes the server's large-document policy and refuses a product without a composed export", async () => {
+    const product = await loadProduct();
+    const { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } =
+      await import("@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document");
+    expect(DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY.largeFileThresholdBytes).toBe(64 * 1024 * 1024);
+    const composed = indexingOptions(
+      product,
+      {},
+      {
+        signal: new globalThis.AbortController().signal,
+        onActivity: () => undefined,
+        onEmbeddingRequest: () => undefined,
+        resume: false,
+        extractionCapabilities: { ocr: "unavailable" },
+      },
+    );
+    expect(composed.largeDocumentPolicy).toBe(DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY);
+    expect(missingExports(product)).toEqual([]);
+    // A value read from an entry that exports it as a type only is missing, and named.
+    const contractsRoot = await import("@oscharko-dev/keiko-contracts");
+    expect(missingExports({ ...product, largeDocument: contractsRoot })).toEqual([
+      "largeDocument.DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY",
+    ]);
+    expect(missingExports({})).toHaveLength(Object.values(COMPOSED_EXPORTS).flat().length);
   });
 
   it("names a thrown value the lab cannot inspect unreadable, as the job's finding", async () => {

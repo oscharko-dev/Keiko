@@ -80,16 +80,54 @@ export function refuseNetwork(target = globalThis) {
   };
 }
 
-/** Loads the product modules the job composes, through their public exports only. */
+// Every export the job composes, by module. A package root may export a name as a type only, so a
+// value read from the wrong entry would be `undefined` and the job would silently leave the server's
+// setup: each one is checked before any job runs.
+export const COMPOSED_EXPORTS = Object.freeze({
+  lk: [
+    "addSourceToCapsule",
+    "buildKnowledgePodSummary",
+    "createCapsule",
+    "createDefaultParserRegistry",
+    "createProgressivePdfExtractor",
+    "discoverExtractionCapabilities",
+    "findResumableJob",
+    "getCapsule",
+    "nullOcrAdapter",
+    "openKnowledgeStore",
+    "runIndexingJob",
+  ],
+  testing: ["scriptedAdapter"],
+  largeDocument: ["DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY"],
+  policy: ["standardPodModelUsePolicy"],
+  workspace: ["nodeWorkspaceFs"],
+});
+
+/** The composed exports a loaded product lacks, as `<module>.<name>`; empty when all are there. */
+export function missingExports(product) {
+  return Object.entries(COMPOSED_EXPORTS).flatMap(([module, names]) =>
+    names
+      .filter((name) => product[module]?.[name] === undefined)
+      .map((name) => `${module}.${name}`),
+  );
+}
+
+/**
+ * Loads the product modules the job composes, through their public exports only, from the same
+ * entries the server imports them from. A missing export is the lab's failure, before any job runs.
+ */
 export async function loadProduct() {
-  const [lk, testing, contracts, policy, workspace] = await Promise.all([
+  const [lk, testing, largeDocument, policy, workspace] = await Promise.all([
     import("@oscharko-dev/keiko-local-knowledge"),
     import("@oscharko-dev/keiko-local-knowledge/testing"),
-    import("@oscharko-dev/keiko-contracts"),
+    import("@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document"),
     import("@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy"),
     import("@oscharko-dev/keiko-workspace/internal/fs"),
   ]);
-  return { lk, testing, contracts, policy, workspace };
+  const product = { lk, testing, largeDocument, policy, workspace };
+  const missing = missingExports(product);
+  if (missing.length > 0) throw new Error(`product exports missing: ${missing.join(", ")}`);
+  return product;
 }
 
 function capsuleInput(product) {
@@ -154,9 +192,10 @@ export function labEmbeddingAdapter(testing, onRequest = () => undefined) {
   };
 }
 
-function indexingOptions(product, store, options) {
+/** The options of one `runIndexingJob`, composed like the server's `buildIndexingOptions`. */
+export function indexingOptions(product, store, options) {
   const { signal, onActivity, onEmbeddingRequest, resume, extractionCapabilities } = options;
-  const { lk, testing, contracts, workspace } = product;
+  const { lk, testing, largeDocument, workspace } = product;
   const ocr = lk.nullOcrAdapter;
   return {
     capsuleId: CAPSULE_ID,
@@ -166,7 +205,7 @@ function indexingOptions(product, store, options) {
     logSink: { write: () => onActivity() },
     store,
     force: false,
-    largeDocumentPolicy: contracts.DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
+    largeDocumentPolicy: largeDocument.DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
     extractionCapabilities,
     progressiveExtractors: [
       lk.createProgressivePdfExtractor({
