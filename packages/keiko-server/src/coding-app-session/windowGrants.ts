@@ -20,7 +20,8 @@ import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 export const WINDOW_GRANT_QUIET_LIMIT_MS = 12 * 60 * 60 * 1_000;
 /** How often running work is observed; far below the quiet limit. */
 export const WINDOW_GRANT_WORK_SAMPLE_MS = 60 * 1_000;
-// A longer gap between two observations means the process did not run: the computer slept.
+// A longer gap between two observations is no quiet time: the computer slept, the process stood still
+// or the clock was set forward.
 const WINDOW_GRANT_LONGEST_COUNTED_GAP_MS = 2 * WINDOW_GRANT_WORK_SAMPLE_MS;
 /** How long a browser keeps the renewal cookie; the grant itself decides whether it still counts. */
 export const WINDOW_RENEWAL_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;

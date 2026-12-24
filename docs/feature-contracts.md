@@ -697,10 +697,10 @@ prior reasoning is omitted. A qualified provider can explicitly select `reasonin
 `current-turn` restores only assistants after the latest user message. The gateway restores only
 completed responses from bounded, session- and provider-bound transient state, independently of
 `codingReasoningDisplay`; `reasoningHistoryField` selects `reasoning_content` (default) or `reasoning`.
-Where required state is missing (a restart, an ended turn idle for 30 minutes, another scope) or
-ambiguous, the steps up to the gap go on as one marked user message without reasoning (state
+Where required state is missing (a restart, an ended turn idle for 30 minutes, another scope, the
+size limit reached) or ambiguous, the steps up to the gap go on as one marked user message without reasoning (state
 `folded`); images and files stay with it. The reasoning of the turn that is still running does not
-expire while the turn waits. Same-generation context refinements
+expire while the turn waits, for at most 24 hours. Same-generation context refinements
 share state; a configuration generation change starts independent state. Full-history providers use a fresh
 native Coding session and the existing history replay instead of resuming/forking incomplete
 protocol state. `gateway.reasoning-history` records only closed state and counts; reasoning never
