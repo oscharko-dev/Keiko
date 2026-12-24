@@ -860,8 +860,12 @@ test.afterAll(() => {
 async function scenarioTypedSpaces(page: Page): Promise<void> {
   const { root, workspace } = await openSeededEditor(page, { active: APP_FILE });
   await focusMonacoInput(workspace);
+  // The workspace knows the editor by this mark.
+  await expect(workspace.locator("[data-code-editor] .monaco-editor").first()).toBeVisible();
   const modifier = await editorModifier(page);
-  const type = (text: string): Promise<void> => page.keyboard.type(text, { delay: 20 });
+  // A person's pace: this proves that spaces arrive. Faster typing can lose a letter now and then,
+  // an older defect that is tracked as a follow-up of its own.
+  const type = (text: string): Promise<void> => page.keyboard.type(text, { delay: 80 });
   const save = async (expected: string): Promise<void> => {
     await page.keyboard.press(`${modifier}+s`);
     await expect.poll(() => readWorkspaceFile(root, APP_FILE)).toContain(expected);

@@ -146,10 +146,5 @@ export default function EditorDiffSurface(props: EditorDiffSurfaceProps): ReactE
 
   const loadState = resolveLoadState(runtime, languagesReady, props.loadState);
 
-  // The same mark as the code editor's: no workspace key acts inside either.
-  return (
-    <div data-code-editor="" style={{ display: "contents" }}>
-      <KeikoDiffEditor {...props} loadState={loadState} />
-    </div>
-  );
+  return <KeikoDiffEditor {...props} loadState={loadState} />;
 }
