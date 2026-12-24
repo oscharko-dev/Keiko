@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { changesBetween, gitOf, mergedState, stateIn } from "./git.mjs";
+import { writeRun } from "./measure.mjs";
 import { isRecord, recordProblems, reportProblems } from "./rules.mjs";
 
 export const NOTE = "The record proves that a review was recorded, not that it was good.";
@@ -134,8 +135,10 @@ export function reviewProblems({ cwd, base, env = process.env }) {
   }
   problems.push(
     ...unreadPaths(git, records, pushed).map(([p]) => `${p}: what is pushed was not read`),
+    ...mergeProblems(folder, records, base),
   );
-  return [...problems, ...mergeProblems(folder, records, base)];
+  writeRun({ cwd, git, env, base, pushed, records, problems });
+  return problems;
 }
 
 function isContributor(git, contributors) {

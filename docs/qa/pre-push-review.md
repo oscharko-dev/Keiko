@@ -8,7 +8,26 @@ open pull request is [`reviewer-auditor.md`](reviewer-auditor.md).
 defects that a reviewer of the whole change misses. Defects that an external review still raises after the push are
 the source for better questions here.
 
-## 1. For the author who starts the review
+## Version and measurement
+
+**`keiko-prepush-reviewer`, version 4.** Every reader, the second reader and the verifier are Claude Sonnet 5.6
+(`claude-sonnet-5-6`) at its default effort, also where a part carries security or data risk. In the blind test of
+2026-12-22 on 33 known findings, Sonnet readers found 20, and Sonnet with a second Opus reader on the code 24.
+
+This page is the whole definition: cutting (section 1), prompts (sections 2 to 4), input and output (The record).
+It is frozen. A change is a new version with its reason here and in `scripts/lib/review-record/measure.mjs`.
+
+| Version | Reason                                                                                              |
+| ------- | --------------------------------------------------------------------------------------------------- |
+| 1 to 3  | Before this page was versioned: whole-change briefs, then small parts.                              |
+| 4       | Enforced by the record; one model; every `await` answered line by line after two findings got past. |
+
+Each `plan` stamps the version and the page's digest into the round. Each `check` that finds a record writes one
+run file to `.git/keiko-review-runs/<head>.json` (`KEIKO_REVIEW_RUNS` names another folder): size and kind of the
+change, the parts with tokens and minutes, the findings with class and severity, confirmed or refuted, and an empty
+list `escaped` for what CodeRabbit, CI, a test day or a customer finds later. Each such finding is one entry there:
+`source`, `file`, `line`, `severity`, `class`, and `judged`, which an independent reader sets to `known` (our
+readers had it), `missed` or `wrong`. Ten runs on one version come before the next change to it.
 
 1. **Cut the whole diff into small parts,** so that every changed file is in one part. Keep files together that call
    each other. A single larger file is a part of its own.
@@ -23,7 +42,7 @@ the source for better questions here.
    the author's cause (step 7) and, as base, the last reviewed head.
    If no part has the documents role, one reviewer takes it for sentences elsewhere that the change makes untrue.
    If production code, scripts or workflows change and no part has the tests role, one reviewer takes it for them.
-3. **Add a second reviewer for code parts with security or data risk,** preferably on another model.
+3. **Add a second reviewer for code parts with security or data risk,** also of the version's model.
 4. **Verify** (section 4): one fresh reviewer per about 25 findings or open suspicions, at least one if either exists.
 5. **Fix before the push** what `AGENTS.md` §11 names: hard blockers, and every confirmed defect the change
    introduces, whatever its severity, including a text or test it makes wrong. Every other finding the verifier did not
@@ -61,9 +80,12 @@ the tree it describes.
    else from its state on `dev`.
 2. Fill in `record.json`: `author`, one `reader` per part, never used twice and never the author (nor may the
    author be a verifier or check a merge), and `risk` (`true` or `false`) for a part with code. `true` demands `secondReader` and `secondReport`.
+   Each part names `tokens` and `minutes` as the reader's run reports them.
 3. Each reader writes the report the part names, with a ledger line naming each file of the part by its full
    repository path.
-4. Enter every finding of the round under `findings`: `part`, `summary` and `status`, `confirmed` or `refuted`.
+4. Enter every finding of the round under `findings`: `part`, `summary`, `severity` (`high`, `medium`, `low`),
+   `class` (`order`, `failure-state`, `identity`, `input`, `approval`, `sibling-path`, `lost-signal`, `unbounded`,
+   `text`, `test`, `other`) and `status`, `confirmed` or `refuted`.
    A refuted one has a `reason`. A confirmed one has `cause`, `proof` and `fix`, the path of the file that fixes
    it. Where the finding's round read that file, what is pushed has to differ from it. Else a later round of the same
    record has to read a change of it, or the file is one the record read and `dev` has again. An imported finding that
@@ -125,7 +147,11 @@ says what you tried. For every call, condition, assignment and returned value in
 1. **It fails.** This call throws, rejects, returns its failure value or is cut off, here and not somewhere else.
    Open the callee and see how it really reports that. Which lines above already had an effect? What stays open,
    locked, half written, still shown? Which reason, status and log line result, and are they true?
-2. **It happens twice or at the same time.** Two calls, two windows, two processes, a retry, a reload, a restart in
+2. **It happens twice or at the same time.** Answer this one as a table: one line for **every** `await` and every
+   callback that runs later in the changed code, naming what was read before it and is used after it, what can change
+   that meanwhile, and the line that checks it again. An order must not rest on equal timestamps or on arrival: say
+   what happens when two times are equal or two answers arrive the other way round. Try to break the assumption with
+   a probe; that a cure does what it intends, or "the sequential case is fine", is not an answer. Two calls, two windows, two processes, a retry, a reload, a restart in
    between. What was read before an `await` and is used after it? Whose answer wins? What is remembered in memory
    only and what in the store?
 3. **It belongs to someone else.** Another project, account, connection, path spelling, session or task with the

@@ -13,6 +13,7 @@ import {
   unreadPaths,
 } from "./check.mjs";
 import { changesBetween, gitOf, linesBetween, stateIn } from "./git.mjs";
+import { definitionOf } from "./measure.mjs";
 import { isObject, isRecord, kindOf, LIMITS, reportPath, ROLES, SMALL_CHANGE } from "./rules.mjs";
 
 /** Cuts the files of one role into parts no larger than its limit. */
@@ -55,7 +56,8 @@ function skeleton(id, to, part) {
   const code = part.roles.includes("code") && Object.keys(part.files).length > 0;
   // A name of its own, so that a report from another clone never lands on this one.
   const report = `reports/${to.slice(0, 12)}-${token()}-${id}.md`;
-  return { id, reader: "", report, ...(code ? { risk: null } : {}), ...part };
+  const cost = { tokens: null, minutes: null };
+  return { id, reader: "", report, ...(code ? { risk: null } : {}), ...cost, ...part };
 }
 
 /**
@@ -77,11 +79,12 @@ function filesToRead({ git, records, base, last }) {
   });
 }
 
-function newRound({ number, to, base, files }) {
+function newRound({ number, to, base, files, definition }) {
   const read = files.filter(({ path }) => kindOf(path) !== "generated");
   const generated = files.filter(({ path }) => kindOf(path) === "generated");
   const parts = read.length === 0 ? partsFor([]) : partsFor(read);
   return {
+    definition,
     to,
     base,
     verifier: "",
@@ -119,7 +122,9 @@ export function plan({ cwd, env = process.env }) {
   const files = filesToRead({ git, records: found, base, last });
   if (files.length > 0) {
     const to = git.text("rev-parse", "HEAD");
-    record.rounds.push(newRound({ number: record.rounds.length + 1, to, base, files }));
+    const number = record.rounds.length + 1;
+    const definition = definitionOf(cwd);
+    record.rounds.push(newRound({ number, to, base, files, definition }));
   }
   const all = [...found.filter(({ name }) => name !== OWN), { name: OWN, record }];
   const planned = record.mergeChecks.some((check) => check?.base === base);

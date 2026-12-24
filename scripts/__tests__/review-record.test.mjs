@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -8,13 +9,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { judgeReview, recordFolder, reviewProblems } from "../lib/review-record/check.mjs";
 import { gitOf } from "../lib/review-record/git.mjs";
+import { DEFINITION } from "../lib/review-record/measure.mjs";
 import { exportRecords, importRecords, plan } from "../lib/review-record/prepare.mjs";
 import { kindOf, LIMITS, SMALL_CHANGE } from "../lib/review-record/rules.mjs";
 import { main } from "../review-record.mjs";
@@ -71,6 +73,8 @@ function fill(record = read()) {
     for (const part of round.parts) {
       if (part.risk === null) part.risk = false;
       if (part.reader === "") part.reader = `reader-${String((readers += 1))}`;
+      part.tokens ??= 1000;
+      part.minutes ??= 2;
       write(part.report, `ledger\n${Object.keys(part.files).join("\n")}\n`, folder());
     }
   }
@@ -313,6 +317,8 @@ describe("parts and their size", () => {
 describe("findings", () => {
   const finding = (extra) => ({
     part: "r1p1",
+    severity: "low",
+    class: "other",
     summary: "wrong at the limit",
     status: "confirmed",
     ...extra,
@@ -486,7 +492,14 @@ describe("npm run review:record", () => {
 });
 
 describe("what the first review found", () => {
-  const refuted = { part: "r1p1", summary: "s", status: "refuted", reason: "guarded" };
+  const refuted = {
+    part: "r1p1",
+    severity: "low",
+    class: "other",
+    summary: "s",
+    status: "refuted",
+    reason: "guarded",
+  };
 
   it("refuses the author as verifier and as the reader of a merge", () => {
     reviewed();
@@ -595,6 +608,8 @@ describe("what the first review found", () => {
       record.rounds[0].findings = [
         {
           part: "r1p1",
+          severity: "low",
+          class: "other",
           summary: "s",
           status: "confirmed",
           fix: "src/a.mjs",
@@ -616,7 +631,15 @@ describe("what the first review found", () => {
     review();
     after((record) => {
       record.rounds[0].findings = [
-        { part: "r1p1", summary: "s", status: "confirmed", cause: "c", proof: "p" },
+        {
+          part: "r1p1",
+          severity: "low",
+          class: "other",
+          summary: "s",
+          status: "confirmed",
+          cause: "c",
+          proof: "p",
+        },
       ];
       record.rounds[0].findings[0].fix = "package-lock.json";
       record.rounds[0].verifier = "verifier";
@@ -659,7 +682,9 @@ describe("records that come from another clone", () => {
   const imported = (source) => importRecords({ cwd: root, source, env: {} });
   const raise = () =>
     after((record) => {
-      record.rounds[0].findings = [{ part: "r1p1", summary: "s", status: "confirmed" }];
+      record.rounds[0].findings = [
+        { part: "r1p1", severity: "low", class: "other", summary: "s", status: "confirmed" },
+      ];
       record.rounds[0].verifier = "verifier";
     });
 
@@ -693,6 +718,8 @@ describe("records that come from another clone", () => {
       record.rounds[0].findings = [
         {
           part: "r1p1",
+          severity: "low",
+          class: "other",
           summary: "s",
           status: "confirmed",
           fix: "src/a.mjs",
@@ -718,7 +745,15 @@ describe("records that come from another clone", () => {
 
 describe("what the second review found", () => {
   const confirmed = (fix) => (record) => {
-    const finding = { part: "r1p1", summary: "s", status: "confirmed", cause: "c", proof: "p" };
+    const finding = {
+      part: "r1p1",
+      severity: "low",
+      class: "other",
+      summary: "s",
+      status: "confirmed",
+      cause: "c",
+      proof: "p",
+    };
     record.rounds[0].findings = [{ ...finding, fix }];
     record.rounds[0].verifier = "verifier";
   };
@@ -792,7 +827,15 @@ describe("what the second review found", () => {
 
 describe("what the third review found", () => {
   const confirmed = (fix) => (record) => {
-    const finding = { part: "r1p1", summary: "s", status: "confirmed", cause: "c", proof: "p" };
+    const finding = {
+      part: "r1p1",
+      severity: "low",
+      class: "other",
+      summary: "s",
+      status: "confirmed",
+      cause: "c",
+      proof: "p",
+    };
     record.rounds[0].findings = [{ ...finding, fix }];
     record.rounds[0].verifier = "verifier";
   };
@@ -808,7 +851,14 @@ describe("what the third review found", () => {
     commit({ "src/a.mjs": lines(21) });
     review();
     const found = after((record) => {
-      const finding = { part: "r2p1", summary: "s", status: "confirmed", cause: "c" };
+      const finding = {
+        part: "r2p1",
+        severity: "low",
+        class: "other",
+        summary: "s",
+        status: "confirmed",
+        cause: "c",
+      };
       record.rounds[1].findings = [{ ...finding, proof: "p", fix: "src/b.mjs" }];
       record.rounds[1].verifier = "verifier";
     });
@@ -829,7 +879,14 @@ describe("what the fifth review found", () => {
     commit({ "src/a.mjs": lines(22) });
     review();
     after((record) => {
-      const finding = { part: "r2p1", summary: "s", status: "confirmed", cause: "c" };
+      const finding = {
+        part: "r2p1",
+        severity: "low",
+        class: "other",
+        summary: "s",
+        status: "confirmed",
+        cause: "c",
+      };
       record.rounds[1].findings = [{ ...finding, proof: "p", fix: "src/a.mjs" }];
       record.rounds[1].verifier = "verifier";
     });
@@ -846,12 +903,71 @@ describe("what the sixth review found", () => {
     commit({ "src/b.mjs": "b\n" });
     review();
     after((record) => {
-      const finding = { part: "r2p1", summary: "s", status: "confirmed", cause: "c" };
+      const finding = {
+        part: "r2p1",
+        severity: "low",
+        class: "other",
+        summary: "s",
+        status: "confirmed",
+        cause: "c",
+      };
       record.rounds[1].findings = [{ ...finding, proof: "p", fix: "src/a.mjs" }];
       record.rounds[1].verifier = "verifier";
     });
     expect(problems().join()).toMatch(/names no file that changed after it/u);
     commit({ "src/a.mjs": lines(20) });
     expect(problems()).toEqual([]);
+  });
+});
+
+describe("the runs a later look is made of", () => {
+  const file = () => {
+    const name = `${git("rev-parse", "HEAD").slice(0, 12)}.json`;
+    return join(root, ".git", "keiko-review-runs", name);
+  };
+  const run = () => JSON.parse(readFileSync(file(), "utf8"));
+
+  it("is written by the check itself, complete or not, and keeps what escaped", () => {
+    commit({ "src/a.mjs": lines(21), "docs/a.md": "more\n" });
+    plan({ cwd: root, env: {} });
+    problems();
+    expect(run()).toMatchObject({ complete: false, escaped: [] });
+    fill();
+    writeFileSync(file(), JSON.stringify({ ...run(), escaped: [{ by: "CodeRabbit" }] }));
+    expect(problems()).toEqual([]);
+    expect(run()).toMatchObject({
+      complete: true,
+      definition: { id: "keiko-prepush-reviewer", version: 4, model: "claude-sonnet-5-6" },
+      size: { code: { files: 1, lines: 1 }, documents: { files: 1 } },
+      escaped: [{ by: "CodeRabbit" }],
+    });
+    expect(run().records[0].rounds[0].parts[0]).toMatchObject({ tokens: 1000, minutes: 2 });
+  });
+
+  it.each([
+    ["tokens", (_record, part) => delete part.tokens, /does not name its tokens/u],
+    ["minutes", (_record, part) => (part.minutes = 0), /does not name its minutes/u],
+  ])("is red for a part without %s", (_name, edit, expected) => {
+    reviewed();
+    expect(after(edit)).toMatch(expected);
+  });
+
+  it.each(["severity", "class"])("is red for a finding without a %s", (key) => {
+    reviewed();
+    const finding = { part: "r1p1", summary: "s", status: "refuted", reason: "r" };
+    const named = Object.entries({ severity: "low", class: "other" });
+    Object.assign(finding, Object.fromEntries(named.filter(([name]) => name !== key)));
+    expect(after((record) => (record.rounds[0].findings = [finding]))).toMatch(
+      new RegExp(`needs a ${key} out of`, "u"),
+    );
+  });
+
+  it("changes the version whenever the page of the procedure changes", () => {
+    const page = resolve(import.meta.dirname, "..", "..", DEFINITION.page);
+    const digest = createHash("sha256").update(readFileSync(page)).digest("hex");
+    expect({ version: DEFINITION.version, digest }).toEqual({
+      version: 4,
+      digest: "995d3962516918de44e2fb9df3b7f0b2cd2ea7c430fbf9103f00e82e7cb83816",
+    });
   });
 });

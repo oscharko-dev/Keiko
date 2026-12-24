@@ -7,6 +7,21 @@ import { join, normalize, sep } from "node:path";
 import { linesBetween } from "./git.mjs";
 
 export const ROLES = Object.freeze(["code", "documents", "tests"]);
+const SEVERITIES = Object.freeze(["high", "medium", "low"]);
+/** The defect classes the runs are compared by. */
+const CLASSES = Object.freeze([
+  "order",
+  "failure-state",
+  "identity",
+  "input",
+  "approval",
+  "sibling-path",
+  "lost-signal",
+  "unbounded",
+  "text",
+  "test",
+  "other",
+]);
 /** The most changed lines of one part with more than one file, per role. */
 export const LIMITS = Object.freeze({ code: 400, documents: 200, tests: 700 });
 /** A change up to this size may have one reader with every role. */
@@ -99,6 +114,8 @@ function sizeProblems(git, part, roundLines) {
   return [`is too large: ${String(lines)} changed lines, ${roles[0]} allows ${String(limit)}`];
 }
 
+const isAmount = (value) => typeof value === "number" && value > 0;
+
 function partProblems({ git, folder, roundLines }, part) {
   const files = Object.keys(part.files);
   const problems = [...fileRoleProblems(part), ...sizeProblems(git, part, roundLines)];
@@ -108,6 +125,10 @@ function partProblems({ git, folder, roundLines }, part) {
   }
   if (roles.includes("code") && files.length > 0 && typeof part.risk !== "boolean") {
     problems.push('does not say whether it carries security or data risk ("risk")');
+  }
+  for (const key of ["tokens", "minutes"]) {
+    if (!isAmount(part[key]))
+      problems.push(`does not name its ${key}, as the reader's run reports them`);
   }
   for (const [reader, report] of readersOf(part)) {
     if (!filled(reader)) problems.push("has no reader");
@@ -187,6 +208,10 @@ function findingProblems(context, round, finding) {
   const problems = [];
   if (!filled(finding.summary)) problems.push("has no summary");
   if (!round.parts.some((part) => part.id === finding.part)) problems.push("names no part");
+  if (!SEVERITIES.includes(finding.severity)) {
+    problems.push(`needs a severity out of ${SEVERITIES.join(", ")}`);
+  }
+  if (!CLASSES.includes(finding.class)) problems.push(`needs a class out of ${CLASSES.join(", ")}`);
   if (finding.status === "confirmed") problems.push(...confirmedProblems(context, round, finding));
   else if (finding.status !== "refuted") problems.push("is neither confirmed nor refuted");
   else if (!filled(finding.reason)) problems.push("is refuted without a reason");
