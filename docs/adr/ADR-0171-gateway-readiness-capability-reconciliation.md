@@ -184,6 +184,10 @@ whose proof expired between visits. Both cases require a fresh check before Star
 The person can select a ready alternative. Other expired entries stay out of the picker.
 A saved choice under renewal waits for the existing check. Once a window adopts a model,
 selecting a different one in a peer changes the preference for future windows only.
+A model the person chose (a pick, the saved choice or the model of a run) that the gateway no longer
+lists is never replaced. Nothing is selected, Start waits, and the setup hint asks for another model
+while other coding models are offered. The choice returns by itself once the model is listed again.
+Only a default the window elected itself gives way to another default.
 During an explicit check the Workbench shows progress for the selected model and keeps the
 draft. A passive source refresh alone does not announce a tool check.
 The press is recorded as `client.coding-workbench.interaction`

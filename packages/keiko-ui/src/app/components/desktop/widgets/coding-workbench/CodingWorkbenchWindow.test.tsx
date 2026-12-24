@@ -10820,12 +10820,12 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       });
       observeCatalog([MODEL_A], "origin-fallback-123");
       view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
-      expect(liveActions.adoptModel).toHaveBeenLastCalledWith(MODEL_A.id);
+      expect(liveActions.adoptModel).toHaveBeenLastCalledWith(null);
       runtimeHookMock.mockReturnValue({
-        state: liveState({ selectedModelId: MODEL_A.id }),
+        state: liveState({ selectedModelId: null }),
         actions: liveActions,
       });
-      observeCatalog([MODEL_B], "origin-reelected-123");
+      observeCatalog([MODEL_A, MODEL_B], "origin-reelected-123");
       view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
       expect(liveActions.adoptModel).toHaveBeenLastCalledWith(MODEL_B.id);
       runtimeHookMock.mockReturnValue({
@@ -10885,15 +10885,113 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
     });
 
-    it("falls back to the current default when the saved model is no longer offered", async () => {
-      await serverChoice("retired-model");
-      chatCatalogMock.models = [MODEL_A, MODEL_B];
-      const liveActions = renderWorkbench(liveState());
+    // The person's choice is never replaced silently: a removed model asks for another one.
+    describe("when the chosen model is gone from the gateway", () => {
+      const HINT = "Choose another model to continue";
+      const adoptedModels = (liveActions: CodingWorkbenchRuntimeActions): readonly unknown[] =>
+        vi.mocked(liveActions.adoptModel).mock.calls.map(([modelId]) => modelId);
 
-      expect(liveActions.adoptModel).toHaveBeenCalledWith("model-a");
-      // The retired choice stays on the server: the model may be configured again later.
-      expect(codingModelServer.writes).toEqual([]);
-      expect(codingModelServer.choice).toBe("retired-model");
+      it("selects nothing for a removed saved model, asks, and opens the model picker", async () => {
+        await serverChoice("retired-model");
+        chatCatalogMock.models = [MODEL_A, MODEL_B];
+        const liveActions = renderWorkbench(liveState({ canStart: false }));
+
+        expect(adoptedModels(liveActions)).toEqual([]);
+        const hint = screen.getByTestId("coding-workbench-setup-hint");
+        expect(hint).toHaveTextContent(HINT);
+        expect(within(hint).queryByRole("alert")).not.toBeInTheDocument();
+        const user = userEvent.setup();
+        await user.click(within(hint).getByRole("button", { name: "Choose a model" }));
+        await user.click(screen.getByRole("option", { name: "model-b" }));
+        expect(liveActions.setSelectedModel).toHaveBeenCalledWith("model-b");
+      });
+
+      it("keeps the removed choice on the server and takes it again once it is listed", async () => {
+        await serverChoice("model-b");
+        chatCatalogMock.models = [MODEL_A];
+        const liveActions = actions();
+        runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(adoptedModels(liveActions)).toEqual([]);
+        chatCatalogMock.models = [MODEL_A, MODEL_B];
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(adoptedModels(liveActions)).toEqual(["model-b"]);
+        expect(codingModelServer.writes).toEqual([]);
+        expect(codingModelServer.choice).toBe("model-b");
+      });
+
+      // As in the running window: what is adopted becomes the selection.
+      const selectingActions = (selectedModelId: string | null): CodingWorkbenchRuntimeActions => {
+        const liveActions = actions();
+        const show = (modelId: string | null): void => {
+          runtimeHookMock.mockReturnValue({
+            state: liveState({ selectedModelId: modelId }),
+            actions: liveActions,
+          });
+        };
+        vi.mocked(liveActions.adoptModel).mockImplementation(show);
+        show(selectedModelId);
+        return liveActions;
+      };
+
+      it("asks in a window that uses the removed model, whatever another window saved", async () => {
+        await serverChoice("model-a");
+        chatCatalogMock.models = [MODEL_A, MODEL_B];
+        const liveActions = selectingActions("model-b");
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        chatCatalogMock.models = [MODEL_A];
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(adoptedModels(liveActions)).toEqual([null]);
+        expect(screen.getByText(HINT)).toBeInTheDocument();
+        chatCatalogMock.models = [MODEL_A, MODEL_B];
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(adoptedModels(liveActions)).toEqual([null, "model-b"]);
+      });
+
+      it("replaces a default nobody chose without asking", () => {
+        chatCatalogMock.models = [MODEL_A];
+        const liveActions = selectingActions(null);
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        chatCatalogMock.models = [MODEL_B];
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(adoptedModels(liveActions)).toEqual(["model-a", "model-b"]);
+        expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+      });
+
+      it("does not ask while a run works on its own model", () => {
+        chatCatalogMock.models = [MODEL_A];
+        renderWorkbench(
+          liveState({
+            selectedModelId: "model-b",
+            run: {
+              status: "ready",
+              value: snapshot({ state: "running", runId: "run-1" }),
+              error: null,
+            },
+          }),
+        );
+        expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+      });
+
+      it("records the removed choice as refused, never as a fallback", async () => {
+        const writer = vi.fn();
+        setClientDiagnosticWriter(writer);
+        await serverChoice("retired-model");
+        publishCatalog([MODEL_A]);
+        renderWorkbench(liveState());
+        const outcomes = writer.mock.calls
+          .map(([, meta]) => meta?.stageReport?.modelCatalog)
+          .filter((catalog) => catalog?.selectionProvenance !== undefined);
+        resetClientDiagnosticWriter();
+        expect(outcomes).toEqual([
+          expect.objectContaining({
+            outcome: "refused",
+            selectionProvenance: "human",
+            selectionDigest: sha256Hex("retired-model"),
+          }),
+        ]);
+      });
     });
 
     it("saves an explicit choice from the composer but never the elected default", async () => {
@@ -10912,7 +11010,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     });
   });
 
-  it("still falls back once the refreshed catalog genuinely no longer offers the selected model", () => {
+  it("lets go of the selected model once the refreshed catalog genuinely no longer offers it", () => {
     chatCatalogMock.models = [MODEL_A, MODEL_B];
     const liveActions = actions();
     const state = liveState({ selectedModelId: "model-b", reasoningEffort: "high" });
@@ -10922,7 +11020,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     chatCatalogMock.models = [MODEL_A];
     view.rerender(<CodingWorkbenchWindow selectedRoot={undefined} />);
 
-    expect(liveActions.adoptModel).toHaveBeenCalledWith("model-a");
+    expect(liveActions.adoptModel).toHaveBeenCalledWith(null);
+    expect(liveActions.adoptModel).not.toHaveBeenCalledWith("model-a");
   });
 
   // A catalog that answers with models but no coding-capable one is conclusive: the stale choice

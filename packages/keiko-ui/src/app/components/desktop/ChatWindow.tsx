@@ -3033,7 +3033,9 @@ function NoModelAlert({
 }): ReactNode {
   const t = useTranslate();
   const { modelCatalogRead } = useChatSessionCatalog();
-  const step = modelSetupStep(chatModelSetup(modelCatalogRead?.capabilities));
+  const setup = modelSetupStep(chatModelSetup(modelCatalogRead?.capabilities));
+  // A removed choice is the composer's own sentence in Chat, so only two steps are left here.
+  const step = setup === null || setup === "activate-model" ? setup : "choose-model";
   useEffect(() => {
     // Body-free: the closed step name only.
     if (step !== null) reportClientDiagnostic(`[keiko] chat setup hint: ${step}`);

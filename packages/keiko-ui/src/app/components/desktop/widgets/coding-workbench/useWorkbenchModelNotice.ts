@@ -1,7 +1,15 @@
-import type { CodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
+import {
+  codingWorkbenchVisibleIdentity,
+  type CodingWorkbenchRuntimeState,
+} from "@/lib/coding-workbench-live-state";
 import type { ChatSessionCatalog } from "../../context/ChatSessionContext";
 import { useModelActivation, type ModelActivation } from "@/lib/useModelActivation";
-import { catalogVerdicts, classifySetup, type SetupCondition } from "@/lib/setup-condition";
+import {
+  catalogVerdicts,
+  CHOSEN_MODEL_REMOVED_BLOCKER,
+  classifySetup,
+  type SetupCondition,
+} from "@/lib/setup-condition";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { useSavedCodingModel } from "./codingModelPreference";
 import { visibleWorkbenchNotice, type WorkbenchAlertNotice } from "./codingWorkbenchLabels";
@@ -39,6 +47,20 @@ function awaitsSavedChoice(state: CodingWorkbenchRuntimeState, savedLoaded: bool
   );
 }
 
+// A working run keeps its own model, and its composer offers no other: nothing to choose yet.
+function asksForAnotherModel(state: CodingWorkbenchRuntimeState, choiceRemoved: boolean): boolean {
+  return choiceRemoved && codingWorkbenchVisibleIdentity(state).source === "selection";
+}
+
+function modelBlocker(
+  state: CodingWorkbenchRuntimeState,
+  choiceRemoved: boolean,
+  choiceUnknown: boolean,
+): string | null {
+  if (choiceRemoved) return CHOSEN_MODEL_REMOVED_BLOCKER;
+  return choiceUnknown ? null : sourceBlocker(state);
+}
+
 /**
  * The Workbench's alert and its in-place model activation (U-12, #4491): which sentence the alert
  * carries ("not activated yet" or "did not pass its readiness check") and the person's own
@@ -51,6 +73,8 @@ export function useWorkbenchModelNotice(input: {
   readonly t: CodingWorkbenchTranslate;
   readonly setupVisible: boolean;
   readonly authorityError: string | null;
+  /** The model the person chose is gone from the gateway's list (`useCodingModelSelection`). */
+  readonly chosenModelRemoved: boolean;
   /** The branch the checkout moved to outside Keiko since the window last read it (U-39). */
   readonly checkoutBranchChangedTo?: string | null;
 }): WorkbenchModelNotice {
@@ -64,9 +88,10 @@ export function useWorkbenchModelNotice(input: {
     savedModelId: saved.modelId,
     activation: modelActivation.state,
   });
-  const modelReadiness = unknown ? null : readiness;
+  const removed = asksForAnotherModel(state, input.chosenModelRemoved);
+  const modelReadiness = unknown || removed ? null : readiness;
   const setup = classifySetup({
-    modelBlocker: unknown ? null : sourceBlocker(state),
+    modelBlocker: modelBlocker(state, removed, unknown),
     modelReadiness: modelReadiness?.kind ?? null,
     catalog: catalogVerdicts(input.catalog?.modelCatalogRead?.capabilities),
     repositoryBound: !input.setupVisible,

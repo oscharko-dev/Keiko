@@ -8,7 +8,7 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 // #3873 live review: after a run with "gemma-4-31b-it" the composer fell back to the first offered
 // model ("gpt-5.4") on the next visit. Only an explicit human choice is saved, never the default the
 // Workbench elects by itself, and a saved choice is honoured only while the gateway still offers
-// it; otherwise the current default stands.
+// it; a removed one is never replaced by the default (`chosenCodingModel.ts`).
 //
 // #4849 (owner decision 2026-12-18): the choice lives on the server
 // (`/api/coding-workbench/model-choice`), so another browser, another port or a cleared profile
@@ -212,7 +212,7 @@ export function rememberCodingModel(modelId: string | null): void {
   void saveChoice(accepted);
 }
 
-/** The saved model while the gateway still offers it; otherwise nothing, and the default stands. */
+/** The saved model while the gateway still offers it; otherwise nothing. */
 export function offeredSavedCodingModel(
   models: readonly ModelCapability[],
   saved: string | null = savedCodingModel(),

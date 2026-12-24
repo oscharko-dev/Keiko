@@ -1230,13 +1230,18 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setupHint.activate-model.title": "Activate a model to get started",
   "codingWorkbench.setupHint.activate-model.body":
     "Your models are set up. Activate one in Settings > Models, then Keiko can start.",
+  "codingWorkbench.setupHint.choose-another-model.title": "Choose another model to continue",
+  "codingWorkbench.setupHint.choose-another-model.body":
+    "The model you chose is no longer available. Pick another one for the next task.",
   "codingWorkbench.setupHint.choose-repository.title": "Choose where Keiko works",
   "codingWorkbench.setupHint.choose-repository.body":
     "Pick the repository or folder Keiko should work in.",
   "codingWorkbench.setupHint.action.choose-model": "Set up a model",
   "codingWorkbench.setupHint.action.activate-model": "Activate a model",
+  "codingWorkbench.setupHint.action.choose-another-model": "Choose a model",
   "codingWorkbench.setupHint.action.choose-repository": "Choose a repository",
   "codingWorkbench.composer.model.setup.choose-model": "Choose a model",
+  "codingWorkbench.composer.model.setup.choose-another-model": "Choose a model",
   "codingWorkbench.composer.model.setup.activate-model": "Activate a model",
   "codingWorkbench.modelActivation.settings": "Details in Settings > Models",
   "codingWorkbench.toolCheck.action": "Check tool calling",

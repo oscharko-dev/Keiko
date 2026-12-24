@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   catalogVerdicts,
   chatModelBlocker,
+  CHOSEN_MODEL_REMOVED_BLOCKER,
   classifySetup,
   modelSetupStep,
   NO_READY_MODEL_BLOCKER,
@@ -135,6 +136,20 @@ describe("classifySetup (#4848)", () => {
     expect(
       classifySetup(facts({ modelBlocker: "deployment-policy-disabled", repositoryBound: false })),
     ).toEqual({ kind: "failure" });
+  });
+
+  it("asks for another model when the chosen one is gone, whatever the source says of another", () => {
+    const condition = classifySetup({
+      modelBlocker: CHOSEN_MODEL_REMOVED_BLOCKER,
+      modelReadiness: "check-failed",
+      catalog: null,
+      repositoryBound: false,
+    });
+    expect(condition).toEqual({
+      kind: "setup-needed",
+      steps: ["choose-another-model", "choose-repository"],
+    });
+    expect(modelSetupStep(condition)).toBe("choose-another-model");
   });
 });
 

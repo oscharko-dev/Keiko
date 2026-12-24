@@ -15,13 +15,15 @@ import type { WorkbenchModelReadiness } from "./codingWorkbenchModelReadiness";
 // #4848: a Workbench that only waits to be set up says what comes next, calmly. A model nobody
 // activated yet keeps its in-place activation (U-12) as the hint's action; any other model step
 // opens Settings > Models; a missing repository opens the window's own repository picker. A
-// repository alone needs no hint: the setup card below already is that step.
+// repository alone needs no hint: the setup card below already is that step. A chosen model that is
+// gone opens the composer's own model picker: the person chooses, never Keiko.
 
 interface HintInput {
   readonly readiness: WorkbenchModelReadiness | null;
   readonly activation: ModelActivation;
   readonly onOpenSettings: (() => void) | undefined;
   readonly onChooseRepository: () => void;
+  readonly onChooseModel: () => void;
   readonly modelContextTooSmall: boolean;
 }
 
@@ -41,6 +43,10 @@ function stepAction(
   if (step === "choose-repository") {
     const label = t("codingWorkbench.setupHint.action.choose-repository");
     return { label, onSelect: input.onChooseRepository, primary };
+  }
+  if (step === "choose-another-model") {
+    const label = t("codingWorkbench.setupHint.action.choose-another-model");
+    return { label, onSelect: input.onChooseModel, primary };
   }
   const model = inPlaceModel(input, step);
   if (model !== null) {
@@ -66,12 +72,9 @@ function hintActions(
     .filter((action): action is SetupHintAction => action !== null);
 }
 
-/** Focuses and opens the window's repository picker. */
-export function openRepositoryPicker(
-  scope: RefObject<HTMLElement | null>,
-  t: CodingWorkbenchTranslate,
-): void {
-  const label = JSON.stringify(t("codingWorkbench.repository.choose"));
+/** Focuses and opens one of the window's own pickers, found by its accessible name. */
+export function openWorkbenchPicker(scope: RefObject<HTMLElement | null>, name: string): void {
+  const label = JSON.stringify(name);
   const picker = scope.current?.querySelector<HTMLElement>(`[aria-label=${label}]`);
   picker?.focus();
   picker?.click();

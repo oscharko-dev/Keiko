@@ -561,12 +561,15 @@
             models that nobody activated yet, and the capability reasons that only mean something
             after a check (no tool calling, not coding-capable, tool calling unverified, not ready),
             are the step <em>Activate a model</em> while no model was checked and one waits for its
-            check. A Workbench without a repository adds <em>Choose a repository</em>, which opens
-            the window's own picker. The <a href="messages.html#mapping">shared mapping</a> treats
-            an inactive runtime or a model that needs a larger context as setup. A policy denial is
-            information. Use amber for a pending decision. A check or catalogue read that actually
-            failed gets an error and a recovery action. Keep unknown readiness neutral while
-            checking.
+            check. A model the person chose for the Workbench and the gateway no longer lists is the
+            step <em>Choose a model</em>: Keiko never puts another one in its place, the hint opens
+            the composer's own model picker, and Start waits for the pick. It stays silent while a
+            run works, because its model is fixed. A Workbench without a repository adds
+            <em>Choose a repository</em>, which opens the window's own picker. The
+            <a href="messages.html#mapping">shared mapping</a> treats an inactive runtime or a model
+            that needs a larger context as setup. A policy denial is information. Use amber for a
+            pending decision. A check or catalogue read that actually failed gets an error and a
+            recovery action. Keep unknown readiness neutral while checking.
           </p>
           <p>
             The title and sentence are announced politely through the shell's always-mounted live
@@ -654,6 +657,17 @@
                 <td>activate-model</td>
                 <td>Activate a model to get started · Activate a model</td>
                 <td>Aktiviere ein Modell, um loszulegen · Modell aktivieren</td>
+              </tr>
+              <tr>
+                <td>choose-another-model</td>
+                <td>
+                  Choose another model to continue · The model you chose is no longer available.
+                  Pick another one for the next task. · Choose a model
+                </td>
+                <td>
+                  Wähle ein anderes Modell, um fortzufahren · Das Modell, das du gewählt hast, ist
+                  nicht mehr verfügbar. Wähle ein anderes für die nächste Aufgabe. · Modell wählen
+                </td>
               </tr>
               <tr>
                 <td>choose-repository</td>

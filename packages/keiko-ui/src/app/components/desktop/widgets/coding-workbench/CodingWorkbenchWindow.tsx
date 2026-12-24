@@ -353,7 +353,8 @@ import {
   type WorkbenchModelReadiness,
 } from "./codingWorkbenchModelReadiness";
 import { useWorkbenchModelNotice } from "./useWorkbenchModelNotice";
-import { CodingWorkbenchSetupHint, openRepositoryPicker } from "./CodingWorkbenchSetupHint";
+import { useChosenCodingModel, type ChosenCodingModel } from "./chosenCodingModel";
+import { CodingWorkbenchSetupHint, openWorkbenchPicker } from "./CodingWorkbenchSetupHint";
 import { WorkbenchModelSetupStepContext } from "./workbenchSetupStep";
 import { modelSetupStep, type SetupCondition } from "@/lib/setup-condition";
 import type { ModelActivation } from "@/lib/useModelActivation";
@@ -1812,8 +1813,9 @@ export function CodingWorkbenchWindow({
     catalogInconclusive(chatCatalog, catalogSettled),
     pendingCodingModelIds(chatCatalog),
     saved,
+    configuredCatalogModels(chatCatalog),
   );
-  useWorkbenchCatalogEvidence(state, chatCatalog, modelSelection.human, heldId);
+  useWorkbenchCatalogEvidence(state, chatCatalog, modelSelection, heldId);
   const { research, skills } = useRunChannels(state.run.value);
   // Run attribution is answered from the run's OWN workspace for its whole life, never from the
   // live pointer (#3381 review) — see `useCodingWorkbenchRunWorkspace`.
@@ -1908,6 +1910,7 @@ export function CodingWorkbenchWindow({
       t,
       setupVisible: repositoryRoot === null && !runIsActive,
       authorityError: authority.errorMessage,
+      chosenModelRemoved: modelSelection.removedChoice !== undefined,
     });
   const taskBranchMove = movedTaskBranch(history.detail, {
     repositoryRoot,
@@ -2268,6 +2271,13 @@ function useCodingModelOffers(
   return { models: options.includes(choice) ? options : [...options, choice], heldId: choice.id };
 }
 
+interface CodingModelSelection {
+  readonly human: boolean;
+  /** Nothing is selected in its place: the person picks another model (`chosen-model-removed`). */
+  readonly removedChoice: string | undefined;
+  readonly onChange: (modelId: string | null) => void;
+}
+
 function useCodingModelSelection(
   state: CodingWorkbenchRuntimeState,
   actions: CodingWorkbenchRuntimeActions,
@@ -2275,58 +2285,57 @@ function useCodingModelSelection(
   catalogEmpty: boolean,
   pendingModelIds: readonly string[] | undefined,
   saved: SavedCodingModelState,
-): { readonly human: boolean; readonly onChange: (modelId: string | null) => void } {
+  configured: readonly ModelCapability[],
+): CodingModelSelection {
   const [humanSelectedId, setHumanSelectedId] = useState<string | null>(null);
   const selectionPending =
     state.selectedModelId !== null &&
     pendingModelIds?.includes(state.selectedModelId) === true &&
     !models.some((model) => model.id === state.selectedModelId);
   const catalogUnavailable = catalogEmpty || selectionPending;
+  // #4849: nothing is elected before the server said which model the person chose last.
+  const settled = !catalogUnavailable && saved.loaded;
   const selected = models.find((model) => model.id === state.selectedModelId);
+  const choice = useChosenCodingModel({
+    selectedId: state.selectedModelId,
+    savedId: saved.modelId,
+    configured,
+    offered: models,
+    settled,
+  });
+  const { remembered, adopted } = choice;
+  const next = codingModelToHold(selected?.id, models, choice);
   useEffect(() => {
-    if (state.runtimePreference !== "managed-gateway" || catalogUnavailable) return;
-    // #4849: nothing is elected before the server said which model the person chose last.
-    if (!saved.loaded) return;
-    const next = codingModelToHold(selected?.id, models, saved.modelId);
-    if (next !== state.selectedModelId) {
-      setHumanSelectedId(null);
-      // The window's own choice, not a person's pick: it is read with `check=use` (#4351).
-      actions.adoptModel(next);
-    }
-  }, [
-    actions,
-    catalogUnavailable,
-    models,
-    saved.loaded,
-    saved.modelId,
-    selected?.id,
-    state.runtimePreference,
-    state.selectedModelId,
-  ]);
+    if (state.runtimePreference !== "managed-gateway" || !settled) return;
+    if (next === state.selectedModelId) return;
+    setHumanSelectedId(null);
+    adopted(next, next !== remembered);
+    // The window's own choice, not a person's pick: it is read with `check=use` (#4351).
+    actions.adoptModel(next);
+  }, [actions, adopted, next, remembered, settled, state.runtimePreference, state.selectedModelId]);
   useCodingReasoningEffortSelection(state, actions, selected, catalogUnavailable);
   return {
     human: state.selectedModelId !== null && humanSelectedId === state.selectedModelId,
+    removedChoice: choice.removed,
     onChange: (modelId): void => {
       setHumanSelectedId(modelId);
+      choice.picked();
       actions.setSelectedModel(modelId);
       rememberCodingModel(modelId);
     },
   };
 }
 
-// #3873: the held model, else the operator's saved choice while the gateway still offers it, else
-// the default.
+// #3873: the held model, else the person's choice while the gateway still offers it, else the
+// default. A choice that is gone is never replaced: the person picks another model.
 function codingModelToHold(
   selectedId: string | undefined,
   models: readonly ModelCapability[],
-  saved: string | null,
+  choice: ChosenCodingModel,
 ): string | null {
-  return (
-    selectedId ??
-    offeredSavedCodingModel(models, saved)?.id ??
-    electedCodingDefault(models)?.id ??
-    null
-  );
+  const kept = selectedId ?? offeredSavedCodingModel(models, choice.remembered)?.id;
+  if (kept !== undefined) return kept;
+  return choice.removed === undefined ? (electedCodingDefault(models)?.id ?? null) : null;
 }
 
 function useCodingReasoningEffortSelection(
@@ -2442,26 +2451,22 @@ function reportWorkbenchCatalogDecision(
 function useWorkbenchCatalogEvidence(
   state: CodingWorkbenchRuntimeState,
   catalog: ChatSessionCatalog | null,
-  human: boolean,
+  selection: Pick<CodingModelSelection, "human" | "removedChoice">,
   heldId: string | undefined,
 ): void {
+  // A removed choice stays the person's selection in the evidence: refused, never a fallback.
+  const human = selection.human || selection.removedChoice !== undefined;
+  const selectedId = state.selectedModelId ?? selection.removedChoice ?? null;
   const previous = useRef<WorkbenchCatalogEvidenceState | undefined>(undefined);
   const deadline = nextToolProofDeadline(configuredCatalogModels(catalog));
   useEvidenceClock(deadline);
   useEffect(() => {
     const read = catalog?.modelCatalogRead;
     if (state.runtimePreference !== "managed-gateway" || read === undefined) return;
-    const snapshot = workbenchCatalogEvidenceSnapshot(state.selectedModelId, read, human, heldId);
+    const snapshot = workbenchCatalogEvidenceSnapshot(selectedId, read, human, heldId);
     reportWorkbenchCatalogDecision(previous.current, snapshot, read.correlationId);
     previous.current = snapshot.next;
-  }, [
-    catalog?.modelCatalogRead,
-    deadline,
-    human,
-    heldId,
-    state.runtimePreference,
-    state.selectedModelId,
-  ]);
+  }, [catalog?.modelCatalogRead, deadline, human, heldId, selectedId, state.runtimePreference]);
 }
 
 // Owner decision 2026-12-12: a further Workbench opens beside this one and never waits on this one's
@@ -3055,7 +3060,7 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
                 <WorkbenchNotices
                   columns={columns}
                   setupStep={setupStep}
-                  onChooseRepository={() => openRepositoryPicker(shell, t)}
+                  openPicker={(name) => openWorkbenchPicker(shell, name)}
                 />
               }
               onReviewChanges={reviewChanges}
@@ -3127,11 +3132,11 @@ function WorkbenchFrameBody({
 function WorkbenchNotices({
   columns,
   setupStep,
-  onChooseRepository,
+  openPicker,
 }: {
   readonly columns: Omit<WorkbenchContentProps, "alert" | "workbenchLabel">;
   readonly setupStep: ReturnType<typeof modelSetupStep>;
-  readonly onChooseRepository: () => void;
+  readonly openPicker: (name: string) => void;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const { state } = columns;
@@ -3142,7 +3147,8 @@ function WorkbenchNotices({
         readiness={columns.modelReadiness}
         activation={columns.modelActivation}
         onOpenSettings={columns.onOpenSettings}
-        onChooseRepository={onChooseRepository}
+        onChooseRepository={() => openPicker(t("codingWorkbench.repository.choose"))}
+        onChooseModel={() => openPicker(t("codingWorkbench.composer.model.label"))}
         modelContextTooSmall={
           state.source.value?.unavailableReason === "model-context-window-insufficient"
         }
