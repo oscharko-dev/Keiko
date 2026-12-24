@@ -292,6 +292,17 @@ describe("Knowledge M2 closeout proof evaluators", () => {
     );
   });
 
+  it("names importers with forward slashes when the scan ran on Windows", () => {
+    const scanned = rerankerImportProofFromEntries([
+      {
+        path: FACADE.replaceAll("/", "\\"),
+        source: 'import { requestLiteLLMRerank } from "@oscharko-dev/keiko-model-gateway";',
+      },
+    ]);
+    expect(scanned.importers).toEqual([FACADE]);
+    expect(evaluateFacadeProof({ ...facadeInput(), ...scanned }).ok).toBe(true);
+  });
+
   it("counts only real transport importers, never a prose mention", () => {
     const entries = [
       {

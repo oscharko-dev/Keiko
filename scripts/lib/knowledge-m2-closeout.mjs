@@ -1027,7 +1027,8 @@ export function rerankerImportProofFromEntries(entries) {
     /import\s*\{[^}]*\brequestLiteLLMRerank\b[^}]*\}\s*from\s*["']@oscharko-dev\/keiko-model-gateway["']/su;
   const importers = entries
     .filter((entry) => transportImport.test(entry.source))
-    .map((entry) => entry.path)
+    // The scan yields "\\" on Windows; the facade path and the evidence hash use "/".
+    .map((entry) => entry.path.replaceAll("\\", "/"))
     .sort();
   return { importers };
 }
