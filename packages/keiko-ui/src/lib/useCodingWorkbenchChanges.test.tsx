@@ -474,6 +474,28 @@ describe("useCodingWorkbenchChanges", () => {
     ]);
   });
 
+  it("does not carry a timed-out diff to the next file chosen", async () => {
+    const stub = client();
+    stub.getDiff.mockResolvedValueOnce({
+      ...diffFixture(),
+      available: false,
+      state: "unavailable",
+      reason: "timeout",
+      diff: "",
+    });
+    const view = renderHook(() => useCodingWorkbenchChanges({ ...baseInput(), client: stub }));
+    await flush();
+    expect(view.result.current.diffTimedOut).toBe(true);
+
+    // The next file's read is still on its way.
+    stub.getDiff.mockReturnValueOnce(new Promise(() => undefined));
+    const next = view.result.current.files[1]?.path ?? "";
+    act(() => view.result.current.selectPath(next));
+
+    expect(view.result.current.selectedPath).toBe(next);
+    expect(view.result.current.diffTimedOut).toBe(false);
+  });
+
   // #3635: a transient diff-read failure left the panel `status` "ready" (files and history both
   // succeeded), so the whole-panel `retry` control never renders, and reselecting the already
   // selected file is a no-op (`selectPath` short-circuits on an unchanged path). `retryDiff` is the
