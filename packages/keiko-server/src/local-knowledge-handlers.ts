@@ -1941,8 +1941,8 @@ interface RunCapsuleIndexingJobOptions {
   readonly force: boolean;
   readonly replacement?: PodModelReplacement | undefined;
   readonly resumeJob?: IndexingJobRecord | undefined;
-  // The request that started the run: a repository pod that waits for an earlier refresh logs
-  // its wait under this id.
+  // The reindex request's id, or the detached launch's: a repository pod that waits for an earlier
+  // refresh logs its wait under it.
   readonly correlationId?: string | undefined;
   // Pre-generated job id so the detached start route can answer 202 with the id its job WILL
   // persist (the orchestrator's first idSource() call becomes the job id). Standard path only —

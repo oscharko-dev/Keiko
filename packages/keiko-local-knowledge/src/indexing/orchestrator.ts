@@ -4367,14 +4367,14 @@ function finalize(state: RunState, status: IndexingResult["status"]): IndexingRe
   return result;
 }
 
-// Closes the row of a run that ends with a throw. When the store refuses that too, the log still
-// says how the run ended, and the first error stays the one the caller gets; the row is settled when
-// the store is opened again.
+// Closes the row of a run that threw outside `runToTerminal`. When the store refuses that too, the
+// finished line names why the row stayed open, the caller still gets the first error, and the row is
+// settled when the store is opened again.
 function closeFailedJob(state: RunState, error: unknown): void {
   try {
     closeOpenJob(state, { error });
-  } catch {
-    state.lastError = unexpectedJobFailure(error);
+  } catch (closeError) {
+    state.lastError = { ...unexpectedJobFailure(error), code: knowledgeErrorKind(closeError) };
     logJobFinished(state, buildResult(state, "failed", state.now()));
   }
 }

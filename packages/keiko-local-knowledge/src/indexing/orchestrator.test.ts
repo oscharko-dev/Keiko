@@ -2843,7 +2843,10 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
       await expect(failing).rejects.toThrow("audit store is busy");
 
       expect(lines.filter((line) => line.op === "indexing.job.finished")).toMatchObject([
-        { correlationId: "job-not-closed", extra: { jobStatus: "failed" } },
+        {
+          correlationId: "job-not-closed",
+          extra: { jobStatus: "failed", failureKind: "ERR_SQLITE_ERROR" },
+        },
       ]);
     } finally {
       fixture.cleanup();
