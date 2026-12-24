@@ -151,11 +151,16 @@ describe("renderMarkdownReport", () => {
       assembleReport(
         parts({
           status: "completed",
-          verificationSummary: { ...auditSummary, counts: { ...auditSummary.counts, skipped: 1 } },
+          verificationSummary: {
+            ...auditSummary,
+            overallStatus: "skipped",
+            counts: { ...auditSummary.counts, skipped: 1 },
+          },
           verificationSkipReason: undefined,
         }),
       ),
     );
-    expect(md).toContain("Status: passed, 1 check did not run");
+    expect(md).toContain("Status: not fully checked");
+    expect(md).not.toContain("Status: passed");
   });
 });
