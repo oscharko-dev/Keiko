@@ -336,6 +336,8 @@ posix("the signer's git", () => {
     ].join("\n");
     const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
       encoding: "utf8",
+      // A developer's own setting that hides the advice would hide the failure too.
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
     });
     expect(run.status).toBe(0);
     expect(run.stderr).not.toMatch(/graft/iu);
