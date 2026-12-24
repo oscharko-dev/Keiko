@@ -1,10 +1,10 @@
 // The rules one record has to meet on its own: parts, readers, reports and findings
 // (docs/qa/pre-push-review.md). Every function returns the problems it sees as sentences.
 
-import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join, normalize, sep } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join, normalize, sep } from "node:path";
 
-import { linesBetween } from "./git.mjs";
+import { linesBetween, stateIn } from "./git.mjs";
 
 export const ROLES = Object.freeze(["code", "documents", "tests"]);
 /** The most changed lines of one part with more than one file, per role. */
@@ -15,7 +15,10 @@ export const SMALL_CHANGE = 400;
 const GENERATED = [/(?:^|\/)(?:package-lock|npm-shrinkwrap)\.json$/u, /\.generated\.[a-z]+$/u];
 const TEST = [/\.(?:test|spec)\.[cm]?[jt]sx?$/u, /(?:^|\/)(?:tests|__tests__|__fixtures__)\//u];
 const DOCUMENT = [/\.mdx?$/u, /^design-system\//u, /^docs\/.*\.(?:html|svg|png|jpg)$/u];
-const HAND_MADE = /(?:baseline|suppressions|allowlist|register)[^/]*$/u;
+// Data files only: a program with such a word in its name is code.
+const HAND_MADE = /(?:baseline|suppressions|allowlist|register)[^/]*\.(?:json|txt|ya?ml|tsv|csv)$/u;
+const COMMIT = /^[0-9a-f]{40,64}$/u;
+const STATE = /^(?:0|(?:100644|100755|120000|160000):[0-9a-f]{40,64})$/u;
 
 /** What kind of file a path is; "generated" files are proven by their generator, not read. */
 export function kindOf(path) {
@@ -29,17 +32,27 @@ export const isObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const listOf = (value) => (Array.isArray(value) ? value : []);
 
-/** A report inside the record's folder that names every file its reader was given. */
+/** A report path of a record: below `reports/`, wherever it was written. */
+export function reportPath(report) {
+  const path = filled(report) ? normalize(report) : "";
+  return path.startsWith(`reports${sep}`) ? path : undefined;
+}
+
+/** Whether a ledger names exactly this file, not a longer path or name that contains it. */
+function names(text, file) {
+  const literal = file.replaceAll(/[$()*+.?[\\\]^{|}]/gu, "\\$&");
+  return new RegExp(`(?<![\\w./-])${literal}(?![\\w/-]|\\.\\w)`, "u").test(text);
+}
+
+/** A written report of the record's folder that names every file its reader was given. */
 export function reportProblems(folder, report, files) {
   if (!filled(report)) return ["has no report"];
-  const path = normalize(report);
-  if (isAbsolute(path) || path === ".." || path.startsWith(`..${sep}`)) {
-    return [`has a report outside the record's folder: ${report}`];
-  }
+  const path = reportPath(report);
+  if (path === undefined) return [`has a report outside reports/: ${report}`];
   const full = join(folder, path);
-  const text = existsSync(full) ? readFileSync(full, "utf8") : "";
+  const text = existsSync(full) && statSync(full).isFile() ? readFileSync(full, "utf8") : "";
   if (text.trim() === "") return [`has no written report at ${report}`];
-  const unnamed = files.filter((file) => !text.includes(file));
+  const unnamed = files.filter((file) => !names(text, file));
   return unnamed.map((file) => `has a report without a ledger line naming ${file}`);
 }
 
@@ -108,8 +121,10 @@ function partProblems({ git, folder, roundLines }, part) {
 function readerProblems(record) {
   const readers = record.rounds.flatMap((round) => round.parts.flatMap(readersOf));
   const names = readers.map(([reader]) => reader).filter(filled);
-  const repeated = [...new Set(names.filter((name, index) => names.indexOf(name) !== index))];
-  const problems = repeated.map((name) => `reader ${name} took more than one part`);
+  const twice = (list) => [...new Set(list.filter((item, index) => list.indexOf(item) !== index))];
+  const problems = twice(names).map((name) => `reader ${name} took more than one part`);
+  const reports = readers.map(([, report]) => report).filter(filled);
+  problems.push(...twice(reports).map((path) => `${path} is the report of two readers`));
   if (!filled(record.author)) problems.push('the record does not name its "author"');
   if (names.includes(record.author)) problems.push("the author is named as a reader");
   return problems;
@@ -124,31 +139,52 @@ function roleProblems(round) {
   if (files.some((path) => kindOf(path) === "code") && !roles.has("tests")) {
     problems.push("code changed and no reader has the tests role");
   }
+  for (const path of Object.keys(round.generated ?? {})) {
+    if (kindOf(path) !== "generated") problems.push(`${path} is not a generated file; read it`);
+  }
   const twice = files.filter((path, index) => files.indexOf(path) !== index);
   return [...problems, ...twice.map((path) => `${path} is in more than one part`)];
 }
 
-/** The fix is a change a later round read, and the pushed file did not go back to before it. */
-function fixProblem({ later, head }, finding) {
+const filesOf = (round) => [...round.parts.map((part) => part.files), round.generated ?? {}];
+
+/** What the file was when the finding was raised: as its round read it, else as that round's head. */
+function raisedState(git, round, path) {
+  const read = filesOf(round).find((files) => files[path] !== undefined);
+  if (read !== undefined) return read[path][1];
+  const known = git.run(["cat-file", "-e", `${round.to}^{commit}`]).status === 0;
+  return known ? stateIn(git, round.to, path) : undefined;
+}
+
+/**
+ * The fix is a change that another round read, and what is pushed did not go back to the state the
+ * finding was raised on, also not as a merge with what `dev` brought since.
+ */
+function fixProblem({ git, rounds, head, merged }, round, finding) {
   if (!filled(finding.fix)) return "names no file that fixes it";
-  const read = later.flatMap((round) =>
-    round.parts.flatMap((part) => (part.files[finding.fix] ? [part.files[finding.fix]] : [])),
-  );
-  const fixes = read.filter(([before, after]) => before !== after);
-  if (fixes.length === 0) return `has no later round that read the fix in ${finding.fix}`;
-  if (fixes.some(([before]) => before === head(finding.fix))) {
+  const raised = raisedState(git, round, finding.fix);
+  if (raised === undefined) return `was raised on a commit this clone lacks: ${String(round.to)}`;
+  const read = rounds
+    .filter((other) => other !== round)
+    .flatMap(filesOf)
+    .flatMap((files) => (files[finding.fix] === undefined ? [] : [files[finding.fix]]));
+  if (!read.some(([before, after]) => before !== after && after !== raised)) {
+    return `has no later round that read the fix in ${finding.fix}`;
+  }
+  const now = head(finding.fix);
+  if (now === raised || now === merged(finding.fix, raised, round.base)) {
     return `has its fix in ${finding.fix} taken back`;
   }
   return undefined;
 }
 
-function confirmedProblems(context, finding) {
+function confirmedProblems(context, round, finding) {
   if (finding.preExisting === true) {
     return filled(finding.followUp) ? [] : ["was there before and names no follow-up"];
   }
   const missing = ["cause", "proof"].filter((key) => !filled(finding[key]));
   const problems = missing.map((key) => `names no ${key}`);
-  const fix = fixProblem(context, finding);
+  const fix = fixProblem(context, round, finding);
   return fix === undefined ? problems : [...problems, fix];
 }
 
@@ -158,51 +194,60 @@ function findingProblems(context, round, finding) {
   const problems = [];
   if (!filled(finding.summary)) problems.push("has no summary");
   if (!round.parts.some((part) => part.id === finding.part)) problems.push("names no part");
-  if (finding.status === "confirmed") problems.push(...confirmedProblems(context, finding));
+  if (finding.status === "confirmed") problems.push(...confirmedProblems(context, round, finding));
   else if (finding.status !== "refuted") problems.push("is neither confirmed nor refuted");
   else if (!filled(finding.reason)) problems.push("is refuted without a reason");
   return problems.map((problem) => `${label} ${problem}`);
 }
 
-function findingsOfRound(context, round, later) {
+function findingsOfRound(context, record, round) {
   if (!Array.isArray(round.findings)) return ['has no list "findings"'];
   if (round.findings.length === 0) return [];
   const readers = round.parts.flatMap(readersOf).map(([reader]) => reader);
-  const problems = round.findings.flatMap((finding) =>
-    findingProblems({ ...context, later }, round, finding),
-  );
-  if (!filled(round.verifier) || readers.includes(round.verifier)) {
-    problems.push("has findings and no verifier who was not one of its readers");
+  const problems = round.findings.flatMap((finding) => findingProblems(context, round, finding));
+  if (!filled(round.verifier) || [...readers, record.author].includes(round.verifier)) {
+    problems.push("has findings and no verifier who was neither one of its readers nor the author");
   }
   return problems;
 }
 
 const isStates = (states) =>
-  Array.isArray(states) && states.length === 3 && states.every((state) => filled(state));
-const isPart = (part) =>
-  isObject(part) && isObject(part.files) && Object.values(part.files).every(isStates);
+  Array.isArray(states) &&
+  states.length === 3 &&
+  states.every((state) => typeof state === "string" && STATE.test(state));
+const isFiles = (files) => isObject(files) && Object.values(files).every(isStates);
+const isPart = (part) => isObject(part) && isFiles(part.files);
 const isRound = (round) =>
   isObject(round) &&
-  filled(round.base) &&
+  [round.base, round.to].every((commit) => COMMIT.test(String(commit))) &&
   Array.isArray(round.parts) &&
   round.parts.every(isPart) &&
-  Object.values(round.generated ?? {}).every(isStates);
+  isFiles(round.generated ?? {});
 
 /** Whether the rest of the rules can read the record at all. */
 export function isRecord(record) {
-  return isObject(record) && Array.isArray(record.rounds) && record.rounds.every(isRound);
+  return (
+    isObject(record) &&
+    /^[0-9a-f]{16}$/u.test(String(record.id)) &&
+    Array.isArray(record.rounds) &&
+    record.rounds.every(isRound) &&
+    Array.isArray(record.mergeChecks ?? [])
+  );
 }
 
-/** The problems of one record; `head` gives the pushed state of a path. */
-export function recordProblems({ git, folder, head }, record) {
+/**
+ * The problems of one record. `rounds` are those of all records, so that a fix read elsewhere
+ * counts; `head` gives the pushed state of a path, `merged` what a clean merge makes of one.
+ */
+export function recordProblems(context, record) {
+  const { git } = context;
   const rounds = record.rounds.flatMap((round, index) => {
     const parts = round.parts.map((part) => countedLines(git, part) ?? part.lines);
     const roundLines = parts.reduce((sum, lines) => sum + (Number(lines) || 0), 0);
-    const context = { git, folder, head, roundLines };
     const problems = [
-      ...round.parts.flatMap((part) => partProblems(context, part)),
+      ...round.parts.flatMap((part) => partProblems({ ...context, roundLines }, part)),
       ...roleProblems(round),
-      ...findingsOfRound(context, round, record.rounds.slice(index + 1)),
+      ...findingsOfRound(context, record, round),
     ];
     return problems.map((problem) => `round ${String(index + 1)}: ${problem}`);
   });

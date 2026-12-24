@@ -8,13 +8,18 @@ import { join } from "node:path";
 
 import { resolveHostExecutable } from "../host-executable.mjs";
 
-export const ABSENT = "0";
+const ABSENT = "0";
+/** Variables a hook sets, which would point Git at another repository than `cwd`. */
+const REDIRECTS = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|NAMESPACE)$/u;
 
 /** Runs Git in `cwd`; `text` and `values` throw when Git fails, so that nothing is read as empty. */
 export function gitOf(cwd) {
   const executable = resolveHostExecutable("git", { workspaceRoot: cwd });
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !REDIRECTS.test(name)),
+  );
   const run = (args, options = {}) =>
-    spawnSync(executable, args, { cwd, maxBuffer: 2 ** 28, ...options });
+    spawnSync(executable, args, { cwd, env, maxBuffer: 2 ** 28, ...options });
   const text = (...args) => {
     const result = run(args, { encoding: "utf8" });
     if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
@@ -43,18 +48,9 @@ export function changesBetween(git, before, after) {
 export function stateIn(git, revision, path) {
   const [entry] = git.values("ls-tree", "-z", "--full-tree", revision, "--", `:(literal)${path}`);
   if (entry === undefined) return ABSENT;
-  const [mode, , blob] = entry.split("\t", 1)[0].split(" ");
-  return `${mode}:${blob}`;
-}
-
-/** The tree Git merges by itself from `ours` and `theirs`, with conflict markers where it cannot. */
-export function mergedTree(git, ours, theirs) {
-  const result = git.run(["merge-tree", "--write-tree", ours, theirs], { encoding: "utf8" });
-  // 1 says that there are conflicts; the tree is written all the same.
-  if (result.status !== 0 && result.status !== 1) {
-    throw new Error(`git merge-tree failed (Git 2.38 or later is needed): ${result.stderr}`);
-  }
-  return result.stdout.split("\n", 1)[0];
+  const [mode, type, blob] = entry.split("\t", 1)[0].split(" ");
+  // A folder at the path means that the file is gone.
+  return type === "tree" ? ABSENT : `${mode}:${blob}`;
 }
 
 const partsOf = (state) => (state === ABSENT ? [ABSENT, ABSENT] : state.split(":"));
@@ -104,12 +100,16 @@ export function mergedState(git, origin, ours, theirs) {
 
 /** Added plus deleted lines between two states; undefined when this clone lacks one of them. */
 export function linesBetween(git, before, after) {
+  // A submodule names a commit of another repository; it has no lines here.
+  if ([before, after].some((state) => state.startsWith("160000:"))) return 0;
   const blobs = [before, after].map((state) => {
     if (state !== ABSENT) return partsOf(state)[1];
     return String(git.run(["hash-object", "-w", "--stdin"], { input: "" }).stdout).trim();
   });
   if (blobs[0] === blobs[1]) return 0;
-  const result = git.run(["diff", "--numstat", "--no-textconv", ...blobs], { encoding: "utf8" });
+  // Named options: the count must be the same in every clone, whatever its settings say.
+  const how = ["--numstat", "--no-textconv", "--no-ext-diff", "--diff-algorithm=myers"];
+  const result = git.run(["diff", ...how, "--end-of-options", ...blobs], { encoding: "utf8" });
   if (result.status !== 0) return undefined;
   const [added, deleted] = result.stdout.split("\t");
   // A binary file has no lines.

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The quick check before a push (docs/qa/local-ci.md): the repository checks of the pull request's Linux
-// jobs that need no container, the record of the local review, its secret scan, the tests that only read the repository, and the tests
-// of every package the change reaches, in this checkout.
+// jobs that need no container, the record of the local review, the pull request's secret scan, the
+// tests that only read the repository, and the tests of every package the change reaches, in this
+// checkout.
 //
 //   npm run check:before-push              # build once, then every quick check
 //   npm run check:before-push -- --list    # what runs and what does not, without running it

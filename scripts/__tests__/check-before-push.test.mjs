@@ -320,13 +320,17 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
 
   it("is red without a review record, and only hints for a contributor", async () => {
     checkout();
+    const dev = git("rev-parse", "HEAD");
+    writeFileSync(join(root, "generated.txt"), "new\n");
+    git("add", ".");
+    commitSigned();
     const missing = "  there is no review record";
     judgeReview.mockReturnValueOnce({ code: 1, output: missing, ms: 0 });
     expect(await main([], root)).toBe(1);
     expect(printed).toContain("✘ the record of the local review");
     expect(printed).toContain(missing);
     expect(printed).toContain("not that it was good");
-    expect(judgeReview).toHaveBeenLastCalledWith({ cwd: root, base: git("rev-parse", "HEAD") });
+    expect(judgeReview).toHaveBeenLastCalledWith({ cwd: root, base: dev });
 
     judgeReview.mockReturnValueOnce({ code: 0, hint: "Hint: no record", output: "", ms: 0 });
     expect(await main([], root)).toBe(0);

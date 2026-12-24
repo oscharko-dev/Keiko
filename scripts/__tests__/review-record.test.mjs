@@ -102,10 +102,11 @@ function after(edit) {
 
 /** `dev` gets a commit of its own, which the branch then merges. */
 function devMoves(files) {
+  const branch = git("symbolic-ref", "--short", "HEAD");
   git("switch", "--quiet", "dev");
   commit(files, "dev");
   git("update-ref", "refs/remotes/origin/dev", "HEAD");
-  git("switch", "--quiet", "work");
+  git("switch", "--quiet", branch);
 }
 
 beforeEach(() => {
@@ -166,13 +167,11 @@ describe("red: the record is missing or stale", () => {
     expect(problems()).toEqual([]);
   });
 
-  it("when a later round starts after a commit nobody read", () => {
+  it("when the round that read an earlier step is gone", () => {
     reviewed();
     commit({ "src/a.mjs": lines(22) });
-    const skipped = commit({ "src/b.mjs": "b\n" });
-    commit({ "src/a.mjs": lines(23) });
-    plan({ cwd: root, from: skipped, env: {} });
-    fill();
+    review();
+    after((record) => record.rounds.shift());
     expect(problems()).toContain("src/a.mjs: what is pushed was not read");
   });
 
@@ -237,7 +236,7 @@ describe("red: the record is incomplete", () => {
   it("a report that does not name each file, or lies outside the folder", () => {
     write(read().rounds[0].parts[0].report, "looks good\n", folder());
     expect(problems().join()).toMatch(/without a ledger line naming src\/a\.mjs/u);
-    expect(after((_record, part) => (part.report = "../x.md"))).toMatch(/outside the record's/u);
+    expect(after((_record, part) => (part.report = "../x.md"))).toMatch(/outside reports/u);
   });
 
   it("the same reader for two parts", () => {
@@ -436,16 +435,19 @@ describe("a record that travels with a bundle", () => {
     expect(there(other)).toContain("src/a.mjs: what is pushed was not read");
   });
 
-  it("refuses a report path that leaves the folder, and writes nothing", () => {
+  it("writes no report outside the folder, whatever the export says", () => {
     reviewed();
     const file = join(root, ".git", "export.json");
     exportRecords({ cwd: root, target: file, env: {} });
     const data = JSON.parse(readFileSync(file, "utf8"));
-    data.reports["reports/../../../escaped.md"] = "x";
+    const escaping = "reports/../../../escaped.md";
+    data.reports[escaping] = "x";
+    data.records[0].rounds[0].parts[0].report = escaping;
     writeFileSync(file, JSON.stringify(data));
     const other = clone();
-    expect(() => importRecords({ cwd: other, source: file, env: {} })).toThrow(/below reports/u);
-    expect(existsSync(folder(other))).toBe(false);
+    importRecords({ cwd: other, source: file, env: {} });
+    expect(existsSync(join(folder(other), escaping))).toBe(false);
+    expect(there(other).join()).toMatch(/outside reports/u);
   });
 
   it("refuses to export nothing and to import something else", () => {
@@ -479,5 +481,220 @@ describe("npm run review:record", () => {
     expect(main(["plan", "--wrong"], root)).toBe(2);
     expect(main(["export"], root)).toBe(2);
     expect(main(["other", "x"], root)).toBe(2);
+  });
+});
+
+describe("what the first review found", () => {
+  const refuted = { part: "r1p1", summary: "s", status: "refuted", reason: "guarded" };
+
+  it("refuses the author as verifier and as the reader of a merge", () => {
+    reviewed();
+    const found = after((record) => {
+      record.rounds[0].findings = [refuted];
+      record.rounds[0].verifier = record.author;
+    });
+    expect(found).toMatch(/nor the author|neither one of its readers nor the author/u);
+    after((record) => (record.rounds[0].findings = []));
+    devMoves({ "src/new.mjs": "dev\n" });
+    git("merge", "--quiet", "--no-edit", "dev");
+    review();
+    expect(after((record) => (record.mergeChecks[0].reader = record.author))).toMatch(
+      /read by the author/u,
+    );
+  });
+
+  it("wants the merge check for the dev that is merged now, with its report", () => {
+    reviewed();
+    devMoves({ "src/new.mjs": "dev\n" });
+    git("merge", "--quiet", "--no-edit", "dev");
+    review();
+    expect(problems()).toEqual([]);
+    write(read().mergeChecks[0].report, "", folder());
+    expect(problems().join()).toMatch(/merge check has no written report/u);
+    review();
+    devMoves({ "src/newer.mjs": "dev\n" });
+    git("merge", "--quiet", "--no-edit", "dev");
+    expect(problems().join()).toMatch(/no merge check for dev/u);
+  });
+
+  it("does not let a ledger line for a longer path stand for a file", () => {
+    commit({ "a.mjs": "x\n" });
+    review();
+    const [part] = read().rounds[0].parts;
+    write(part.report, "read packages/a.mjs and a.mjsx\n", folder());
+    expect(problems().join()).toMatch(/without a ledger line naming a\.mjs/u);
+    write(part.report, "read a.mjs.\n", folder());
+    expect(problems()).toEqual([]);
+    mkdirSync(join(folder(), "reports", "folder"));
+    expect(after((_record, first) => (first.report = "reports/folder"))).toMatch(/no written/u);
+  });
+
+  it("does not count code that stands under generated, or code in a tests part", () => {
+    commit({ "src/evil.mjs": "x\n", "scripts/check-baseline.mjs": "y\n" });
+    review();
+    const found = after((record, part) => {
+      record.rounds[0].generated["src/evil.mjs"] = part.files["src/evil.mjs"];
+      delete part.files["src/evil.mjs"];
+      part.roles = ["documents", "tests"];
+    });
+    expect(found).toMatch(/src\/evil\.mjs is not a generated file/u);
+    expect(found).toMatch(/holds the code file scripts\/check-baseline\.mjs/u);
+  });
+
+  it("reads no record whose states could become options of Git", () => {
+    reviewed();
+    const target = join(root, "victim");
+    writeFileSync(target, "kept\n");
+    after((_record, part) => (part.files["src/a.mjs"][1] = `100644:--output=${target}`));
+    expect(problems()).toContain("record.json is not a readable review record");
+    expect(readFileSync(target, "utf8")).toBe("kept\n");
+  });
+
+  it.each([
+    ["dev renamed a file the branch changed", () => git("mv", "src/a.mjs", "src/moved.mjs")],
+    ["dev removed a file the branch keeps", () => git("rm", "--quiet", "src/a.mjs")],
+  ])("offers a way out when %s", (_name, move) => {
+    commit({ "src/a.mjs": lines(20).replace("line 1\n", "ours\n") });
+    review();
+    git("switch", "--quiet", "dev");
+    move();
+    git("commit", "--quiet", "-m", "dev");
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    git("switch", "--quiet", "work");
+    try {
+      git("merge", "--quiet", "--no-edit", "dev");
+    } catch {
+      git("add", "-A");
+      git("commit", "--quiet", "--no-edit");
+    }
+    review();
+    expect(problems()).toEqual([]);
+  });
+
+  it("asks for nothing again after a reworded commit or a step back", () => {
+    reviewed();
+    git("commit", "--quiet", "--amend", "-m", "reworded");
+    expect(plan({ cwd: root, env: {} })).toMatchObject({ files: 0, merge: false });
+    commit({ "src/a.mjs": lines(22) });
+    review();
+    git("reset", "--quiet", "--hard", "HEAD~1");
+    expect(plan({ cwd: root, env: {} })).toMatchObject({ files: 0 });
+  });
+
+  it("judges a file that became a folder", () => {
+    commit({ "src/a.mjs": undefined });
+    commit({ "src/a.mjs/b.mjs": "b\n" });
+    review();
+    expect(problems()).toEqual([]);
+  });
+
+  it("accepts a fix that was extended, taken back and read at every step", () => {
+    reviewed();
+    after((record) => {
+      record.rounds[0].findings = [
+        {
+          part: "r1p1",
+          summary: "s",
+          status: "confirmed",
+          fix: "src/a.mjs",
+          cause: "c",
+          proof: "p",
+        },
+      ];
+      record.rounds[0].verifier = "verifier";
+    });
+    for (const count of [22, 23, 22]) {
+      commit({ "src/a.mjs": lines(count) });
+      review();
+    }
+    expect(problems()).toEqual([]);
+  });
+
+  it("takes a fix in a lockfile", () => {
+    commit({ "package-lock.json": "1\n", "src/a.mjs": lines(21) });
+    review();
+    after((record) => {
+      record.rounds[0].findings = [
+        { part: "r1p1", summary: "s", status: "confirmed", cause: "c", proof: "p" },
+      ];
+      record.rounds[0].findings[0].fix = "package-lock.json";
+      record.rounds[0].verifier = "verifier";
+    });
+    commit({ "package-lock.json": "2\n" });
+    review();
+    expect(problems()).toEqual([]);
+  });
+
+  it("answers in a sentence where Git or a file fails", () => {
+    commit({ "src/a.mjs": lines(21) });
+    expect(main(["export", join(root, "x.json")], root)).toBe(2);
+    expect(main(["import", join(root, "missing.json")], root)).toBe(2);
+    git("update-ref", "-d", "refs/remotes/origin/dev");
+    expect(main(["check"], root)).toBe(2);
+    expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/^The command failed: /u));
+    const judged = judgeReview({ cwd: root, base: "nothing", env: {}, contributors: [] });
+    expect(judged.output).toMatch(/cannot be judged/u);
+  });
+
+  it("keeps to its own repository inside a hook", () => {
+    vi.stubEnv("GIT_DIR", join(root, "elsewhere"));
+    expect(folder()).toBe(join(root, ".git", "keiko-review", "work"));
+  });
+
+  it("knows the listed contributor without being told, and honours another folder", () => {
+    commit({ "src/a.mjs": lines(21) });
+    git("config", "user.email", "144935017+HendrikD2005@users.noreply.github.com");
+    expect(judgeReview({ cwd: root, base: base(), env: {} }).code).toBe(0);
+    expect(recordFolder(gitOf(root), { KEIKO_REVIEW_DIR: "/x" })).toBe("/x");
+  });
+});
+
+describe("records that come from another clone", () => {
+  it("replace their earlier copy and never a further one", () => {
+    commit({ "src/a.mjs": lines(21) });
+    plan({ cwd: root, env: {} });
+    const unfinished = join(root, ".git", "unfinished.json");
+    exportRecords({ cwd: root, target: unfinished, env: {} });
+    fill();
+    const finished = join(root, ".git", "finished.json");
+    exportRecords({ cwd: root, target: finished, env: {} });
+    git("switch", "--quiet", "-c", "other");
+    for (const source of [unfinished, finished]) importRecords({ cwd: root, source, env: {} });
+    expect(problems()).toEqual([]);
+    commit({ "src/a.mjs": lines(22) });
+    git("switch", "--quiet", "work");
+    git("merge", "--quiet", "--ff-only", "other");
+    review();
+    exportRecords({ cwd: root, target: finished, env: {} });
+    importRecords({ cwd: root, source: finished, env: {} });
+    expect(() => importRecords({ cwd: root, source: unfinished, env: {} })).toThrow(/more rounds/u);
+  });
+
+  it("are read together: a fix and a merge check of this clone count for them", () => {
+    reviewed();
+    after((record) => {
+      record.rounds[0].findings = [
+        {
+          part: "r1p1",
+          summary: "s",
+          status: "confirmed",
+          fix: "src/a.mjs",
+          cause: "c",
+          proof: "p",
+        },
+      ];
+      record.rounds[0].verifier = "verifier";
+    });
+    const file = join(root, ".git", "export.json");
+    exportRecords({ cwd: root, target: file, env: {} });
+    git("switch", "--quiet", "-c", "joined");
+    importRecords({ cwd: root, source: file, env: {} });
+    commit({ "src/a.mjs": lines(22) });
+    devMoves({ "src/new.mjs": "dev\n" });
+    git("switch", "--quiet", "joined");
+    git("merge", "--quiet", "--no-edit", "dev");
+    plan({ cwd: root, env: {} });
+    fill();
+    expect(problems()).toEqual([]);
   });
 });

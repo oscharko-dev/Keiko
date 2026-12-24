@@ -10,7 +10,7 @@ import { isRecord, recordProblems, reportProblems } from "./rules.mjs";
 export const NOTE = "The record proves that a review was recorded, not that it was good.";
 
 /** A contributor whose work the maintainers review before it reaches `dev`: a hint, never red. */
-export const CONTRIBUTORS = Object.freeze(["144935017+HendrikD2005@users.noreply.github.com"]);
+const CONTRIBUTORS = Object.freeze(["144935017+HendrikD2005@users.noreply.github.com"]);
 
 /** The folder of this branch's records: inside `.git`, so that it never changes what it describes. */
 export function recordFolder(git, env = process.env) {
@@ -35,7 +35,7 @@ export function readRecords(folder) {
 }
 
 /** Path → the recorded changes `[from, to, base]` of every round. */
-function readChanges(records) {
+export function readChanges(records) {
   const changes = new Map();
   const parts = records.flatMap(({ record }) =>
     record.rounds.flatMap((round) => [
@@ -73,18 +73,37 @@ export function isReviewed(git, steps, { base, head }) {
 }
 
 /** `dev` moved under a round: one reader has to have checked the change against the merged tree. */
+export function mergeCheckNeeded(records, base) {
+  return records.some(({ record }) => record.rounds.some((round) => round.base !== base));
+}
+
 function mergeProblems(folder, records, base) {
-  const rounds = records.flatMap(({ record }) => record.rounds);
-  if (rounds.every((round) => round.base === base)) return [];
-  const checks = records.flatMap(({ record }) => record.mergeChecks ?? []);
-  const found = checks.filter((check) => check?.base === base);
-  if (found.length === 0) {
+  if (!mergeCheckNeeded(records, base)) return [];
+  const problems = records.flatMap(({ name, record }) =>
+    (record.mergeChecks ?? [])
+      .filter((check) => check?.base === base)
+      .map(({ reader, report }) =>
+        [
+          ...(typeof reader === "string" && reader.trim() ? [] : ["has no reader"]),
+          ...(reader === record.author ? ["was read by the author"] : []),
+          ...reportProblems(folder, report, []),
+        ].map((problem) => `${name}: the merge check ${problem}`),
+      ),
+  );
+  if (problems.length === 0) {
     return [`dev moved after a round: no merge check for dev at ${base.slice(0, 12)}`];
   }
-  return found.flatMap(({ reader, report }) => [
-    ...(typeof reader === "string" && reader.trim() ? [] : ["the merge check has no reader"]),
-    ...reportProblems(folder, report, []).map((problem) => `the merge check ${problem}`),
-  ]);
+  // One complete check is enough; an imported one that nobody finished does not spoil it.
+  return problems.some((list) => list.length === 0) ? [] : problems.flat();
+}
+
+/** The paths whose pushed content no recorded step leads to. */
+export function unreadPaths(git, records, pushed) {
+  const changes = readChanges(records);
+  return [...pushed].filter(
+    ([path, [before, after]]) =>
+      !isReviewed(git, changes.get(path) ?? [], { base: before, head: after }),
+  );
 }
 
 /** Every problem that keeps the record from covering `base`..HEAD; empty when nothing does. */
@@ -97,19 +116,21 @@ export function reviewProblems({ cwd, base, env = process.env }) {
   if (found.length === 0) return [`there is no review record in ${folder}`];
   const broken = found.filter(({ record }) => record === undefined);
   const records = found.filter(({ record }) => record !== undefined);
-  const head = (path) => stateIn(git, "HEAD", path);
+  const context = {
+    git,
+    folder,
+    rounds: records.flatMap(({ record }) => record.rounds),
+    head: (path) => stateIn(git, "HEAD", path),
+    merged: (path, state, under) =>
+      mergedState(git, stateIn(git, under, path), state, stateIn(git, base, path)),
+  };
   const problems = broken.map(({ name }) => `${name} is not a readable review record`);
   for (const { name, record } of records) {
-    const own = recordProblems({ git, folder, head }, record);
-    problems.push(...own.map((problem) => `${name}: ${problem}`));
+    problems.push(...recordProblems(context, record).map((problem) => `${name}: ${problem}`));
   }
-  const changes = readChanges(records);
-  for (const [path, [before, after]] of pushed) {
-    const steps = changes.get(path) ?? [];
-    if (!isReviewed(git, steps, { base: before, head: after })) {
-      problems.push(`${path}: what is pushed was not read`);
-    }
-  }
+  problems.push(
+    ...unreadPaths(git, records, pushed).map(([p]) => `${p}: what is pushed was not read`),
+  );
   return [...problems, ...mergeProblems(folder, records, base)];
 }
 
@@ -118,10 +139,19 @@ function isContributor(git, contributors) {
   return email.status === 0 && contributors.includes(email.stdout.trim());
 }
 
+/** A check that cannot run says so in a sentence; it is never green. */
+function safely(judge) {
+  try {
+    return judge();
+  } catch (error) {
+    return [`the review record cannot be judged: ${String(error.message)}`];
+  }
+}
+
 /** The result of the check, in the shape the quick check reports. */
 export function judgeReview({ cwd, base, env = process.env, contributors = CONTRIBUTORS }) {
   const started = Date.now();
-  const problems = reviewProblems({ cwd, base, env });
+  const problems = safely(() => reviewProblems({ cwd, base, env }));
   const hint = problems.length > 0 && isContributor(gitOf(cwd), contributors);
   const lines = problems.slice(0, 20).map((problem) => `  ${problem}`);
   if (problems.length > 20) lines.push(`  and ${String(problems.length - 20)} more`);
