@@ -172,14 +172,15 @@ async function runPodSession(context, session, projectPath, chat) {
   return "120-turns-completed";
 }
 
-function recordPodAnswer(result, answers, turn) {
+// A Pod answer carries no evidence run of its own; `noEvidence` says whether the Pod was read.
+export function recordPodAnswer(result, answers, turn) {
   const answerId = result.json.assistantMessageId;
   if (
     result.status !== 200 ||
     typeof answerId !== "string" ||
     answers.has(answerId) ||
     !result.json.content?.includes("Cobalt") ||
-    typeof result.json.evidenceRunId !== "string"
+    result.json.noEvidence !== false
   ) {
     throw new Error(
       `the installed Pod did not complete distinct grounded turn ${turn} (HTTP ${result.status})`,
