@@ -16,7 +16,7 @@ Workbench lists its coding models, and every attempt to start a run shows:
 
 `GET /api/coding-workbench/runtime/readiness` answers `runtimeAvailable: false` with
 `runtimeUnavailableReason: "npm-runtime-package-missing"` on a computer that has an approved
-runtime package (macOS, Windows) and `"platform-unqualified"` elsewhere. With a runtime package the
+runtime package (macOS, Windows x64) and `"platform-unqualified"` elsewhere. With a runtime package the
 Workbench then says that Keiko was installed with npm and names the desktop package for this
 computer. Elsewhere it says that the Coding Workbench runs on Windows (x64)
 and macOS.
