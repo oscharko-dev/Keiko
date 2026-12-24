@@ -4203,7 +4203,9 @@ describe("private OpenCode run control", () => {
       const text = (path: string): string =>
         readFileSync(new URL(`../../../../${path}`, import.meta.url), "utf8").replace(/\s+/gu, " ");
       const trust = text("docs/trust/what-leaves-your-machine.md");
-      expect(trust).toContain("Approved project checks can also run under your account");
+      expect(trust).toContain(
+        "Keiko asks you before a run or its project checks work under your account",
+      );
       expect(trust).not.toMatch(/Windows Workbench offers no general shell/iu);
       expect(text("docs/security-and-audit-boundaries.md")).toContain(
         "Switch to Build to edit files or request project checks",
