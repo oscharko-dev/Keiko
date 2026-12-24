@@ -10834,12 +10834,17 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {
       start: ["runtime.confinement.spawned"],
-      state: ["runtime.confinement.job-reconciled", "runtime.confinement.stale-grants-swept"],
+      state: [
+        "coding-runtime.launch.phase-settled",
+        "runtime.confinement.job-reconciled",
+        "runtime.confinement.stale-grants-swept",
+      ],
       end: ["runtime.confinement.tree-reaped"],
       failure: ["runtime.confinement.failed"],
       loss: [],
     },
     requiredCausalOperations: [
+      "coding-runtime.launch.phase-settled",
       "runtime.confinement.failed",
       "runtime.confinement.job-reconciled",
       "runtime.confinement.spawned",
@@ -10848,6 +10853,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
+      "coding-runtime.launch.phase-settled",
       "runtime.confinement.failed",
       "runtime.confinement.job-reconciled",
       "runtime.confinement.spawned",
@@ -10856,6 +10862,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
+      "coding-runtime.launch.phase-settled",
       "runtime.confinement.job-reconciled",
       "runtime.confinement.spawned",
       "runtime.confinement.stale-grants-swept",
@@ -10866,6 +10873,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "completeness-state",
       "count",
       "digest",
+      "duration",
       "error-kind",
       "loss-state",
       "opaque-id",

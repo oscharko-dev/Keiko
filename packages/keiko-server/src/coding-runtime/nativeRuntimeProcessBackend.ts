@@ -94,6 +94,7 @@ import {
   type WindowsLaunchVerdict,
   type MacosProcessGuardUnavailable,
 } from "./nativeRuntimeProcessTree.js";
+import { recordLaunchPhase } from "./codingRuntimeActivityOperations.js";
 import {
   prepareRuntimeGatewayProcessSandbox,
   recordRuntimeGatewayConfinementSpawned,
@@ -975,12 +976,14 @@ async function prepareWindowsSupervisor(
   const { helperPath, expectedHelperSha256, windowsSupervisorUnavailable } = options;
   if (windowsSupervisorUnavailable) return { unavailable: windowsSupervisorUnavailable };
   if (!expectedHelperSha256) return { copy: undefined };
+  const startedAt = Date.now();
   try {
     const copy = await prepareVerifiedHelperExecutionCopy(
       helperPath ?? invalidRequest(),
       expectedHelperSha256,
       { signal, correlationId },
     );
+    recordLaunchPhase(options.activityLog, correlationId, "supervisor-preparation", startedAt);
     return { copy };
   } catch (error) {
     signal.throwIfAborted();

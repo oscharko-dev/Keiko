@@ -29,6 +29,7 @@ import {
   createNativeRuntimeProcessBackend,
   type NativeRuntimeHelperProcess,
 } from "./nativeRuntimeProcessBackend.js";
+import { recordLaunchPhase } from "./codingRuntimeActivityOperations.js";
 import { recordWindowsGatewayConfinementSpawned } from "./runtimeGatewayProcessSandbox.js";
 import {
   encodeLaunchPacket,
@@ -594,5 +595,21 @@ describe("recordWindowsGatewayConfinementSpawned", () => {
     expect(record("C:\\keiko\\payload")).toMatchObject({
       windowsWorktreeAccess: "capability-read",
     });
+  });
+});
+
+describe("recordLaunchPhase", () => {
+  // Each step between the run's policy and its confined process has a duration.
+  it("records the step and how long it took, correlated to the run", () => {
+    const log = createBufferedServerLogSink();
+
+    recordLaunchPhase(log, "run-4931", "payload-attestation", Date.now() - 25);
+
+    const line = expectActivityLogProof(
+      "coding-runtime.launch.phase-settled.emitted-line",
+      formatActivityLogProofLine(log.events[0] ?? {}),
+    );
+    expect(line).toMatchObject({ correlationId: "run-4931", phase: "payload-attestation" });
+    expect(line.durationMs).toBeGreaterThanOrEqual(25);
   });
 });

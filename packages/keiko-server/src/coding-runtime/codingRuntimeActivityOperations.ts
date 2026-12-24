@@ -1,4 +1,8 @@
-import { defineActivityLogOperation } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 export const CODING_RUNTIME_TOOL_RESULT_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -375,6 +379,46 @@ export const RUNTIME_CONFINEMENT_SPAWNED_OPERATION = defineActivityLogOperation(
 // entries crashed supervisors left on its granted directories; since #4495 it also removes the
 // per-run profiles of runs whose supervisor is gone. Counts only; recorded when a sweep removed or
 // failed to remove something (ADR-0043 D18).
+// The time between a run's policy and its confined process was not accounted for.
+export const RUNTIME_LAUNCH_PHASE_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.launch.phase-settled",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.codingRuntimeActivityOperations.recordLaunchPhase",
+  fields: {
+    phase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["payload-attestation", "supervisor-preparation", "tree-spawn"],
+    },
+    durationMs: { type: "integer", dataClass: "duration", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["runtime-confinement"],
+  proofIds: ["coding-runtime.launch.phase-settled.emitted-line"],
+  releaseImpact: "patch",
+});
+
+export function recordLaunchPhase(
+  sink: ServerLogSink,
+  runId: string,
+  phase: "payload-attestation" | "supervisor-preparation" | "tree-spawn",
+  startedAtMs: number,
+): void {
+  sink.write(
+    activityLogEvent(
+      RUNTIME_LAUNCH_PHASE_OPERATION,
+      { correlationId: runId },
+      { phase, durationMs: Math.max(0, Date.now() - startedAtMs) },
+    ),
+  );
+}
+
 export const RUNTIME_CONFINEMENT_STALE_GRANTS_SWEPT_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
