@@ -261,14 +261,11 @@ function isDisabled(element) {
   return element.matches(":disabled") || element.closest('[aria-disabled="true"]') !== null;
 }
 
-/** Drawn at all: not hidden by display, visibility, opacity or content-visibility. */
-function isDrawn(element) {
-  const options = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
-  return typeof element.checkVisibility !== "function" || element.checkVisibility(options);
-}
-
 function isVisible(element) {
-  if (!element.isConnected || isInert(element) || !isDrawn(element)) return false;
+  if (!element.isConnected || isInert(element)) return false;
+  const options = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
+  if (typeof element.checkVisibility === "function" && !element.checkVisibility(options))
+    return false;
   const rect = element.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0;
 }
@@ -277,9 +274,15 @@ function isFocusable(element) {
   return element.matches(FOCUSABLE) && !isDisabled(element) && !isInert(element);
 }
 
-/** In the Tab order: focusable and not taken out of it with a negative tabindex. */
+/** Rendered, so it can take focus; a transparent control (opacity 0) can. */
+function isRendered(element) {
+  const options = { visibilityProperty: true };
+  return typeof element.checkVisibility !== "function" || element.checkVisibility(options);
+}
+
+/** In the Tab order: focusable, rendered and not taken out of it with a negative tabindex. */
 function tabReachable(element) {
-  return isFocusable(element) && element.tabIndex >= 0;
+  return isFocusable(element) && element.tabIndex >= 0 && isRendered(element);
 }
 
 /**
@@ -543,13 +546,15 @@ function pageTakesBody() {
 function clipAncestors(element) {
   const out = [];
   let inner = element;
+  let above = inTopLayer(element);
   let node = element.parentElement;
-  while (node !== null && node !== document.documentElement && !inTopLayer(inner)) {
+  while (node !== null && node !== document.documentElement && !above) {
     const style = getComputedStyle(node);
     if (!leavesBox(inner, style)) {
       if (clipsContent(node, style)) out.push(node);
       inner = node;
     }
+    above = inTopLayer(node);
     node = node.parentElement;
   }
   return out;
@@ -564,10 +569,16 @@ function visibleBox(element) {
   let bottom = Math.min(box.bottom, window.innerHeight);
   for (const ancestor of clipAncestors(element)) {
     const clip = ancestor.getBoundingClientRect();
-    left = Math.max(left, clip.left);
-    top = Math.max(top, clip.top);
-    right = Math.min(right, clip.right);
-    bottom = Math.min(bottom, clip.bottom);
+    const { overflowX, overflowY } = getComputedStyle(ancestor);
+    // `overflow: clip` can cut in one direction only.
+    if (overflowX !== "visible") {
+      left = Math.max(left, clip.left);
+      right = Math.min(right, clip.right);
+    }
+    if (overflowY !== "visible") {
+      top = Math.max(top, clip.top);
+      bottom = Math.min(bottom, clip.bottom);
+    }
   }
   return { left, top, width: right - left, height: bottom - top };
 }
@@ -604,13 +615,16 @@ function topIsOwn(element, x, y) {
   return false;
 }
 
+/** Clipped to nothing with everything in it. */
+function clippedAway(style) {
+  const clipped = /^rect\(0(?:px)?,? 0(?:px)?,? 0(?:px)?,? 0(?:px)?\)$/u.test(style.clip);
+  return clipped || /^inset\((?:50|100)%\)$/u.test(style.clipPath);
+}
+
 /** Clipped to nothing or drawn at one pixel: the visually-hidden pattern of a stand-in control. */
 function visuallyHidden(element) {
-  const style = getComputedStyle(element);
   const rect = element.getBoundingClientRect();
-  const clipped = /^rect\(0(?:px)?,? 0(?:px)?,? 0(?:px)?,? 0(?:px)?\)$/u.test(style.clip);
-  const insetAll = /^inset\((?:50|100)%\)$/u.test(style.clipPath);
-  return clipped || insetAll || rect.width * rect.height <= 1;
+  return clippedAway(getComputedStyle(element)) || rect.width * rect.height <= 1;
 }
 
 function isControl(element) {
@@ -627,6 +641,11 @@ export function nearestShift(start, end, from, to) {
   if (before < 0 && after < 0) return Math.max(before, after);
   if (before > 0 && after > 0) return Math.min(before, after);
   return 0;
+}
+
+/** How far to scroll so that a box from `start` to `end` lies in the middle of `from` to `to`. */
+export function centreShift(start, end, from, to) {
+  return (start + end - from - to) / 2;
 }
 
 function pageScroller() {
@@ -668,23 +687,23 @@ function scrollPort(node) {
 }
 
 /** Brings the element into view as a person would: only boxes a person can scroll move. */
-function scrollIntoReach(element) {
+function scrollIntoReach(element, shift) {
   for (let node = element.parentElement; node !== null; node = node.parentElement) {
     const sideways = scrollsByHand(node, "overflowX");
     const upright = scrollsByHand(node, "overflowY");
     if (!sideways && !upright) continue;
     const port = scrollPort(node);
     const box = element.getBoundingClientRect();
-    const left = sideways ? nearestShift(box.left, box.right, port.left, port.right) : 0;
-    const top = upright ? nearestShift(box.top, box.bottom, port.top, port.bottom) : 0;
+    const left = sideways ? shift(box.left, box.right, port.left, port.right) : 0;
+    const top = upright ? shift(box.top, box.bottom, port.top, port.bottom) : 0;
     if (left !== 0 || top !== 0) {
       node.scrollBy({ left: left / port.scale, top: top / port.scale, behavior: "instant" });
     }
   }
 }
 
-function reachable(element) {
-  scrollIntoReach(element);
+/** Whether the element shows where it is now: not cut off, and not covered at its centre. */
+function shows(element) {
   const box = visibleBox(element);
   return (
     box.width >= 1 &&
@@ -693,30 +712,76 @@ function reachable(element) {
   );
 }
 
-/** Whether a rectangle reaches past a scroll port sideways, by more than a CSS pixel as drawn. */
+/**
+ * Whether a person can bring the element into view: at the edge it comes from, or in the middle of its
+ * boxes, where no bar that sticks to an edge covers it.
+ */
+function reachable(element) {
+  return [nearestShift, centreShift].some((shift) => {
+    scrollIntoReach(element, shift);
+    return shows(element);
+  });
+}
+
+/** Whether a box can scroll further to its left and to its right from where it is. */
+function sidewaysRoom(box) {
+  const at = box.scrollLeft;
+  const moves = (left) => {
+    box.scrollBy({ left, behavior: "instant" });
+    const moved = Math.abs(box.scrollLeft - at) >= 1;
+    box.scrollTo({ left: at, behavior: "instant" });
+    return moved;
+  };
+  return { roomLeft: moves(-box.scrollWidth), roomRight: moves(box.scrollWidth) };
+}
+
+/** Whether a rectangle reaches past a side a box can scroll to, by more than a CSS pixel as drawn. */
 function pastSides(rect, port) {
-  return rect.right > port.right + port.scale || rect.left < port.left - port.scale;
+  if (rect.width * rect.height <= 1) return false;
+  return (
+    (port.roomRight && rect.right > port.right + port.scale) ||
+    (port.roomLeft && rect.left < port.left - port.scale)
+  );
 }
 
 function textPastSides(node, port) {
   if (node.textContent.trim() === "") return false;
+  if (getComputedStyle(node.parentElement).visibility !== "visible") return false;
   const range = document.createRange();
   range.selectNodeContents(node);
   return [...range.getClientRects()].some((rect) => pastSides(rect, port));
 }
 
+/** Whether an element of a scroll box shows nothing in it, whatever it contains. */
+function drawsNothingIn(box, element, style) {
+  if (style.display === "none" || Number(style.opacity) === 0 || clippedAway(style)) return true;
+  // A popup placed against something outside the box does not scroll with it.
+  const positioned = style.position === "absolute" || style.position === "fixed";
+  return positioned && !clipAncestors(element).includes(box);
+}
+
 /**
  * Whether drawn text or a drawn element of a scroll box reaches past its sides. Content of an inner
  * box that clips or scrolls on its own does not count for the outer one, nor does the visually-hidden
- * pattern; a box that scrolls only for something undrawn (a hidden tooltip) shows nothing past its sides.
+ * pattern; a box that scrolls only for something undrawn (a hidden tooltip) shows nothing past its
+ * sides. A wrapper without a size, a box or visibility of its own can still hold drawn content.
  */
-function showsPastSides(box, port) {
-  return [...box.childNodes].some((child) => {
+function showsPastSides(box, port, parent = box) {
+  return [...parent.childNodes].some((child) => {
     if (child.nodeType === Node.TEXT_NODE) return textPastSides(child, port);
-    if (!(child instanceof Element) || !isDrawn(child) || visuallyHidden(child)) return false;
-    if (pastSides(child.getBoundingClientRect(), port)) return true;
-    return getComputedStyle(child).overflowX === "visible" && showsPastSides(child, port);
+    if (!(child instanceof Element)) return false;
+    const style = getComputedStyle(child);
+    if (drawsNothingIn(box, child, style)) return false;
+    if (style.visibility === "visible" && pastSides(child.getBoundingClientRect(), port))
+      return true;
+    return style.overflowX === "visible" && showsPastSides(box, port, child);
   });
+}
+
+/** Whether a scroll box shows its content past its sides; a text field's own text is no child node. */
+function showsContent(box) {
+  if (box.tagName === "TEXTAREA") return true;
+  return showsPastSides(box, { ...scrollPort(box), ...sidewaysRoom(box) });
 }
 
 /** Every visible box of the surface, the surface itself included, that scrolls horizontally. */
@@ -732,14 +797,14 @@ function scrollersX(root) {
       ...describe(element),
       twoD:
         element.closest(TWO_D_SELECTOR) !== null || element.querySelector(TWO_D_SELECTOR) !== null,
-      showsContent: showsPastSides(element, scrollPort(element)),
+      showsContent: showsContent(element),
     }));
 }
 
 function scrollFacts(root) {
   const page = pageScroller();
   return {
-    pageScrollsX: page.scrollWidth > page.clientWidth + 1,
+    pageScrollsX: page.scrollWidth > page.clientWidth + 1 && scrollsByHand(page, "overflowX"),
     scrollersX: scrollersX(root),
     twoD: root.querySelector(TWO_D_SELECTOR) !== null,
   };
@@ -760,6 +825,12 @@ function scrollPositions() {
   const saved = boxes.map((element) => [element, element.scrollLeft, element.scrollTop]);
   const page = [window.scrollX, window.scrollY];
   return () => {
+    // A box that began to overflow in between was at its start.
+    const known = new Set(boxes);
+    for (const element of document.querySelectorAll("*")) {
+      if (!known.has(element) && (element.scrollLeft !== 0 || element.scrollTop !== 0))
+        element.scrollTo({ left: 0, top: 0, behavior: "instant" });
+    }
     for (const [element, left, top] of saved) element.scrollTo({ left, top, behavior: "instant" });
     window.scrollTo({ left: page[0], top: page[1], behavior: "instant" });
   };
@@ -792,6 +863,8 @@ function layoutFacts(root) {
   const laidOut = [];
   const hidden = [];
   const lost = [];
+  // Before the controls are scrolled into view: the report frames each box where it is drawn.
+  const scrolling = scrollFacts(root);
   for (const element of root.querySelectorAll(TARGET_SELECTOR)) {
     if (!isControl(element) && !isVisible(element)) continue;
     if (!isVisible(element)) {
@@ -805,7 +878,7 @@ function layoutFacts(root) {
     laidOut,
     hidden,
     lost,
-    ...scrollFacts(root),
+    ...scrolling,
     scale: drawnScale(root),
     root: describe(root),
   };
@@ -950,6 +1023,7 @@ const EXPORTED = {
 
 const HELPERS = [
   pointerOnlyName,
+  isRendered,
   tabReachable,
   scrollPositions,
   layoutFacts,
@@ -967,7 +1041,6 @@ const HELPERS = [
   anchor,
   nearestClassed,
   isInert,
-  isDrawn,
   isDisabled,
   insideControl,
   holdsControl,
@@ -994,17 +1067,23 @@ const HELPERS = [
   colourAlpha,
   paints,
   topIsOwn,
+  clippedAway,
   visuallyHidden,
   isControl,
   nearestShift,
+  centreShift,
   pageScroller,
   scrollsByHand,
   scrollPort,
   scrollIntoReach,
+  shows,
   reachable,
+  sidewaysRoom,
   pastSides,
   textPastSides,
+  drawsNothingIn,
   showsPastSides,
+  showsContent,
   scrollersX,
   scrollFacts,
   drawnScale,

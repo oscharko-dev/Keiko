@@ -172,6 +172,76 @@
         white-space: nowrap;
         opacity: 0;
       }
+      /* A tray that scrolls only for what nobody sees; the badge drawn beside it does not scroll in it. */
+      .tray {
+        width: 120px;
+        height: 60px;
+        overflow-y: auto;
+      }
+      .tray-tip {
+        position: relative;
+        left: 100px;
+        white-space: nowrap;
+        visibility: hidden;
+      }
+      .tray-ghost {
+        width: 400px;
+        opacity: 0;
+      }
+      .tray-gone {
+        width: 400px;
+        clip-path: inset(50%);
+      }
+      .badge {
+        position: absolute;
+        margin-left: 140px;
+      }
+      /* A bar that sticks to the lower edge of a scroll box on a small viewport: a person scrolls the
+         control clear of it. The box scrolls smoothly, which must not cut the way short. */
+      .form {
+        width: 240px;
+        height: 160px;
+        overflow-y: auto;
+      }
+      .form p {
+        height: 200px;
+        margin: 0;
+      }
+      .form-bar {
+        height: 60px;
+        background: #ddd;
+      }
+      /* `overflow: clip` in one direction cuts nothing off in the other. An open popover is drawn above
+         the page: the clipping, transformed box around it cuts nothing. */
+      .ribbon {
+        margin-bottom: 48px;
+      }
+      @media (max-width: 700px) {
+        .form {
+          scroll-behavior: smooth;
+        }
+        .form-bar {
+          position: sticky;
+          bottom: 0;
+        }
+        .ribbon {
+          height: 8px;
+          overflow-x: clip;
+        }
+        .ribbon button {
+          margin-top: 16px;
+        }
+        .cage {
+          height: 0;
+          overflow: hidden;
+          transform: translateX(0);
+        }
+      }
+      .floating-action {
+        position: fixed;
+        top: 8px;
+        right: 8px;
+      }
       /* A control parked outside its box, as a skip link is: focus scrolls the box to it, and the
          control beside it must not count as lost afterwards. */
       .parking {
@@ -282,6 +352,20 @@
       </div>
       <div class="frame"><button type="button" class="escaped">Outside the frame</button></div>
       <div class="menu" role="group" aria-label="Menu"><button type="button">Entry</button></div>
+      <div class="tray">
+        <button type="button">Tray</button>
+        <div class="tray-tip">A long tooltip that stays hidden</div>
+        <div class="tray-ghost">A long tooltip that is transparent</div>
+        <div class="tray-gone">A long text for screen readers</div>
+        <span class="badge">Badge</span>
+      </div>
+      <div class="form" role="group" aria-label="Form">
+        <p>Text above the control</p>
+        <button type="button">Above the bar</button>
+        <p>Text below the control</p>
+        <div class="form-bar"></div>
+      </div>
+      <div class="ribbon"><button type="button">Below the ribbon</button></div>
       <div class="parking">
         <button type="button">In the box</button>
         <button type="button" class="parked">Parked</button>
@@ -315,13 +399,16 @@
         panel.className = "panel";
         panel.setAttribute("role", "dialog");
         panel.setAttribute("aria-label", "Panel");
-        panel.innerHTML = '<p>Panel</p><button type="button">Panel action</button>';
+        panel.innerHTML =
+          '<p>Panel</p><button type="button">Panel action</button>' +
+          '<div class="cage"><div popover="manual"><button type="button" class="floating-action">Floating action</button></div></div>';
         panel.addEventListener("keydown", (event) => {
           if (event.key !== "Escape") return;
           panel.remove();
           panelOpener.focus();
         });
         document.body.append(panel);
+        panel.querySelector("[popover]").showPopover();
         panel.querySelector("button").focus();
       });
       const opener = document.querySelector(".opener");

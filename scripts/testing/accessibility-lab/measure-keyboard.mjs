@@ -270,7 +270,8 @@ async function judgeWalkEnd(ctx, walk) {
 
 /**
  * The Tab walk of one surface. `visible` adds the pixel comparison for focus visibility; `reverse`
- * the Shift+Tab comparison. Every scroll position is put back afterwards.
+ * the Shift+Tab comparison. Every scroll position is put back afterwards (a document replaced during
+ * the walk has none).
  */
 export async function measureWalk(ctx, { visible = true, reverse = true } = {}) {
   await installPageLibrary(ctx.page);
@@ -279,7 +280,7 @@ export async function measureWalk(ctx, { visible = true, reverse = true } = {}) 
   try {
     return await walkSurface(ctx, { visible, reverse });
   } finally {
-    await ctx.page.evaluate(() => window.__a11yLab.restoreScroll());
+    await ctx.page.evaluate(() => window.__a11yLab?.restoreScroll());
   }
 }
 
@@ -425,6 +426,20 @@ async function judgeFocusAfterEscape(ctx, { fromBody }) {
   }
 }
 
+/** The review item of a dialog the keyboard step did not open; each reason has its own key. */
+function notOpened(opener, opened) {
+  const review = { measurement: "focus-return", criterion: "2.4.3", outcome: "review" };
+  if (opened !== "unfocused") {
+    const detail = "The dialog did not open with Enter on its focused opener.";
+    return { ...review, element: opener, detail };
+  }
+  return {
+    ...review,
+    element: { ...opener, anchor: `${opener.anchor}#unfocused` },
+    detail: "The opener does not take keyboard focus, so the bench did not press Enter.",
+  };
+}
+
 /**
  * Focus return (2.4.3): opens a dialog with the keyboard, closes it with Escape and finds where focus
  * went. Focus on the page body is a finding; Escape that does not close it, a dialog that does not
@@ -438,16 +453,7 @@ export async function measureFocusReturn(open, surface, condition, makeCtx) {
     // A missing opener throws and becomes a bench error; only "nothing opened" is a review item.
     const opened = await performStep(page, last, { keyboard: true });
     if (opened === undefined || opened === "menu" || opened === "unfocused") {
-      await ctx.record({
-        measurement: "focus-return",
-        criterion: "2.4.3",
-        outcome: "review",
-        element: openerElement(surface, last),
-        detail:
-          opened === "unfocused"
-            ? "The opener does not take keyboard focus, so the bench did not press Enter."
-            : "The dialog did not open with Enter on its focused opener.",
-      });
+      await ctx.record(notOpened(openerElement(surface, last), opened));
       return;
     }
     // Enter must bring up the same surface discovery recorded, or nothing is judged under its key.

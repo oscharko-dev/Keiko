@@ -29,52 +29,62 @@ export async function measureTargetSize(ctx) {
   }
 }
 
+/** Every control of the facts with its state; those that a person cannot reach come first. */
+function controlStates(facts) {
+  const lost = facts.lost.map((element) => ({ element, state: "lost" }));
+  const hidden = facts.hidden.map((element) => ({ element, state: "hidden" }));
+  const left = facts.lost.map(identityOf);
+  const reached = facts.laidOut.filter((element) => {
+    const at = left.indexOf(identityOf(element));
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+  return [...lost, ...hidden, ...reached.map((element) => ({ element, state: "reached" }))];
+}
+
 /**
- * What 100 % showed, by signature: the names of the controls it reached and of those it did not (lost
- * or hidden). A control hidden or lost at a zoom level counts only when 100 % reached it: a skip link
- * parked off screen is no zoom defect. Look-alike controls (row actions) share a signature, so each one
- * is kept: one that was out of reach at 100 % does not take the others out of the zoom checks.
+ * What 100 % showed: every control with its state (reached, lost or hidden). A control lost or hidden
+ * at a zoom level counts only when 100 % reached it: a skip link parked off screen is no zoom defect.
  */
 export function inventoryOf(facts) {
-  const inventory = new Map();
-  const entryOf = (element) => {
-    const signature = signatureOf(element);
-    if (!inventory.has(signature)) inventory.set(signature, { reached: [], missed: [] });
-    return inventory.get(signature);
-  };
-  for (const element of facts.laidOut) entryOf(element).reached.push(element.label);
-  for (const element of facts.lost) {
-    const entry = entryOf(element);
-    take(entry.reached, element.label);
-    entry.missed.push(element.label);
-  }
-  for (const element of facts.hidden) entryOf(element).missed.push(element.label);
-  return inventory;
+  return controlStates(facts).map(({ element, state }) => ({
+    signature: signatureOf(element),
+    label: element.label,
+    state,
+  }));
 }
 
-/** Takes one occurrence of a name off a list; answers whether it was there. */
-function take(names, name) {
-  const at = names.indexOf(name);
-  if (at >= 0) names.splice(at, 1);
-  return at >= 0;
-}
+/** How a control finds itself again in the inventory among its look-alikes, the surest way first. */
+const SAME_CONTROL = Object.freeze([
+  (was, now) => was.label === now.element.label && was.state === now.state,
+  (was, now) => was.label === now.element.label,
+  // A name can change in between ("2 min ago").
+  (was, now) => was.state === now.state,
+  () => true,
+]);
 
 /**
- * The elements that 100 % reached and a zoom level does not. As many look-alikes as 100 % missed are
- * left out: first those with the same name, then one with a name 100 % did not show (a name that
- * changed in between).
+ * The controls that 100 % reached and a zoom level does not. Look-alike controls (row actions) share a
+ * signature, so each control is paired with one of the inventory: one that was out of reach at 100 %
+ * stands for itself and for no other. A control without a counterpart exists only at the zoom level.
  */
-function newlyMissed(elements, inventory) {
-  const missed = new Map([...inventory].map(([key, entry]) => [key, [...entry.missed]]));
-  const wasMissed = (element) => take(missed.get(signatureOf(element)) ?? [], element.label);
-  return elements
-    .filter((element) => (inventory.get(signatureOf(element))?.reached.length ?? 0) > 0)
-    .filter((element) => !wasMissed(element))
-    .filter((element) => {
-      const signature = signatureOf(element);
-      const known = inventory.get(signature).reached.includes(element.label);
-      return known || missed.get(signature).pop() === undefined;
-    });
+function newlyMissed(facts, inventory) {
+  const open = [...inventory];
+  const now = controlStates(facts);
+  const before = new Map();
+  for (const same of SAME_CONTROL) {
+    for (const control of now) {
+      if (before.has(control)) continue;
+      const signature = signatureOf(control.element);
+      const at = open.findIndex((was) => was.signature === signature && same(was, control));
+      if (at >= 0) before.set(control, open.splice(at, 1)[0].state);
+    }
+  }
+  const missed = (state) =>
+    now
+      .filter((control) => control.state === state && before.get(control) === "reached")
+      .map((control) => control.element);
+  return { lost: missed("lost"), hidden: missed("hidden") };
 }
 
 /** The inventory of the surface as it is open now, at 100 %. */
@@ -97,6 +107,10 @@ export function signatureOf(element) {
   ].join("|");
 }
 
+function identityOf(element) {
+  return `${signatureOf(element)}|${element.label}`;
+}
+
 function examples(elements) {
   const names = [
     ...new Set(elements.map((element) => element.label).filter((label) => label !== "")),
@@ -113,8 +127,7 @@ const PAGE_ELEMENT = Object.freeze({
   label: "Workspace page",
 });
 
-function lostObservation(facts, zoom, inventory) {
-  const lost = newlyMissed(facts.lost, inventory);
+function lostObservation(facts, zoom, lost) {
   if (lost.length === 0) return [];
   return [
     {
@@ -125,14 +138,13 @@ function lostObservation(facts, zoom, inventory) {
   ];
 }
 
-function hiddenObservation(facts, zoom, inventory) {
-  const vanished = newlyMissed(facts.hidden, inventory);
+function hiddenObservation(facts, zoom, vanished) {
   if (vanished.length === 0) return [];
   return [
     {
       outcome: "review",
       element: { ...facts.root, anchor: `${facts.root.anchor}#hidden` },
-      detail: `${String(vanished.length)} controls shown at 100 % are hidden at ${String(zoom)} %${examples(vanished)}; is there an equivalent?`,
+      detail: `${vanished.length === 1 ? "1 control shown at 100 % is" : `${String(vanished.length)} controls shown at 100 % are`} hidden at ${String(zoom)} %${examples(vanished)}; is there an equivalent?`,
     },
   ];
 }
@@ -175,7 +187,7 @@ function scrollerDetail(box) {
   }
   return box.showsContent
     ? "This box scrolls horizontally at 320 CSS pixels."
-    : "This box scrolls horizontally at 320 CSS pixels, but nothing drawn reaches past its sides; does a hidden part (a tooltip?) widen it?";
+    : "This box scrolls horizontally at 320 CSS pixels, but the bench found no text or element that reaches past its sides; does something hidden or generated (a tooltip?) widen it?";
 }
 
 function scrollerObservation(box) {
@@ -190,9 +202,10 @@ function scrollerObservation(box) {
 export function layoutObservations(facts, zoom, inventory) {
   const measurement = zoom === 400 ? "reflow" : "resize-text";
   const criterion = zoom === 400 ? "1.4.10" : "1.4.4";
+  const missed = newlyMissed(facts, inventory);
   return [
-    ...lostObservation(facts, zoom, inventory),
-    ...hiddenObservation(facts, zoom, inventory),
+    ...lostObservation(facts, zoom, missed.lost),
+    ...hiddenObservation(facts, zoom, missed.hidden),
     ...scrollObservations(facts, zoom),
     ...scaleObservation(facts, zoom),
   ].map((observation) => ({ measurement, criterion, ...observation }));

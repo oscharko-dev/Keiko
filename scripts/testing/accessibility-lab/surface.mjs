@@ -185,8 +185,15 @@ async function pressShortcut(page) {
  * can be its default button, so it is pressed only when the opener took the focus; answers whether.
  */
 async function pressEnterOn(page, locator) {
-  await locator.focus({ timeout: OPEN_TIMEOUT_MS });
-  const focused = await locator.evaluate((element) => element === document.activeElement);
+  // One look-up for both: an opener that changes its name on focus is not found a second time.
+  const focused = await locator.evaluate(
+    (element) => {
+      element.focus();
+      return element === document.activeElement;
+    },
+    undefined,
+    { timeout: OPEN_TIMEOUT_MS },
+  );
   if (focused) await page.keyboard.press("Enter");
   return focused;
 }

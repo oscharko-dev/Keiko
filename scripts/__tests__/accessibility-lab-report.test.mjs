@@ -3,7 +3,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CONTRAST_MODES,
   LANGUAGES,
@@ -31,6 +31,7 @@ import { targetElement } from "../testing/accessibility-lab/measure-axe.mjs";
 import {
   leftModal,
   measureFocusReturn,
+  measureWalk,
   visibilityVerdict,
 } from "../testing/accessibility-lab/measure-keyboard.mjs";
 import {
@@ -184,9 +185,14 @@ describe("accessibility lab keyboard opener", () => {
 
   /** A page whose opener does or does not take focus; every key press is recorded. */
   function fakePage(takesFocus) {
+    const element = {
+      focus: vi.fn(() => {
+        if (takesFocus) globalThis.document.activeElement = element;
+      }),
+    };
     const opener = {
-      focus: vi.fn(async () => undefined),
-      evaluate: vi.fn(async () => takesFocus),
+      evaluate: async (inPage) => inPage(element),
+      click: vi.fn(async () => undefined),
     };
     const press = vi.fn(async () => undefined);
     const page = {
@@ -195,8 +201,19 @@ describe("accessibility lab keyboard opener", () => {
       keyboard: { press },
       waitForFunction: async () => ({ jsonValue: async () => "dialog" }),
     };
-    return { page, opener, press };
+    return { page, element, opener, press };
   }
+
+  // The default button of the open dialog holds the focus.
+  beforeEach(() => vi.stubGlobal("document", { activeElement: { name: "default button" } }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("clicks unless the step is to use the keyboard", async () => {
+    const { page, opener, press } = fakePage(true);
+    await expect(performStep(page, step)).resolves.toBe("dialog");
+    expect(opener.click).toHaveBeenCalledOnce();
+    expect(press).not.toHaveBeenCalled();
+  });
 
   it("presses Enter only when the opener holds the focus", async () => {
     const focused = fakePage(true);
@@ -204,7 +221,7 @@ describe("accessibility lab keyboard opener", () => {
     expect(focused.press.mock.calls).toEqual([["Enter"]]);
     const elsewhere = fakePage(false);
     await expect(performStep(elsewhere.page, step, { keyboard: true })).resolves.toBe("unfocused");
-    expect(elsewhere.opener.focus).toHaveBeenCalledOnce();
+    expect(elsewhere.element.focus).toHaveBeenCalledOnce();
     expect(elsewhere.press).not.toHaveBeenCalled();
   });
 
@@ -224,12 +241,37 @@ describe("accessibility lab keyboard opener", () => {
         expect.objectContaining({
           measurement: "focus-return",
           outcome: "review",
+          element: expect.objectContaining({ anchor: "window:files>dialog:x#unfocused" }),
           detail: "The opener does not take keyboard focus, so the bench did not press Enter.",
         }),
       ],
     ]);
     expect(press).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("accessibility lab Tab walk", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("puts the scroll positions back when the walk fails, and keeps its error", async () => {
+    const lab = { keepScroll: vi.fn(), restoreScroll: vi.fn() };
+    vi.stubGlobal("window", { __a11yLab: lab });
+    const page = (replaced) => ({
+      mouse: { move: async () => undefined },
+      evaluate: async (inPage, argument) => {
+        if (argument === undefined) return inPage();
+        // The walk's first own step.
+        if (replaced) delete globalThis.window.__a11yLab;
+        throw new Error("the walk failed");
+      },
+    });
+    await expect(measureWalk({ page: page(false) })).rejects.toThrow("the walk failed");
+    expect(lab.keepScroll).toHaveBeenCalledOnce();
+    expect(lab.restoreScroll).toHaveBeenCalledOnce();
+    // A document replaced during the walk has no positions to put back.
+    await expect(measureWalk({ page: page(true) })).rejects.toThrow("the walk failed");
+    expect(lab.restoreScroll).toHaveBeenCalledOnce();
   });
 });
 

@@ -3,13 +3,9 @@
 // 2.5.8 spacing geometry, motion properties), the assembled page script, and the pure verdicts of
 // the layout, motion and negative-control measurements. jsdom has no layout, so everything that
 // reads real geometry is proven by the negative control in a real browser instead.
-/* global document, window, Element, Range */
+/* global document, window, Element, Range, getComputedStyle */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  inventoryOf,
-  layoutObservations,
-  signatureOf,
-} from "../testing/accessibility-lab/measure-layout.mjs";
+import { inventoryOf, layoutObservations } from "../testing/accessibility-lab/measure-layout.mjs";
 import {
   MOTION_THRESHOLD_MS,
   motionObservations,
@@ -20,6 +16,7 @@ import {
   acceptsPointer,
   accessibleName,
   anchor,
+  centreShift,
   colourAlpha,
   circleHitsRect,
   implicitRole,
@@ -285,109 +282,340 @@ describe("accessibility lab scrolling by hand", () => {
     expect(nearestShift(-50, 150, 0, 100)).toBe(0);
   });
 
-  /** A box whose content is wider than it is; jsdom has no layout, so the sizes are given. */
-  function sized(element, { client, scroll }) {
-    Object.defineProperties(element, {
-      clientWidth: { value: client, configurable: true },
-      scrollWidth: { value: scroll, configurable: true },
-    });
-  }
-
-  it("finds every visible box that scrolls horizontally, with the 2-D exemption per box", () => {
-    const restore = Element.prototype.getBoundingClientRect;
-    Element.prototype.getBoundingClientRect = () => ({ ...rect(0, 0, 20, 20), x: 0, y: 0 });
-    // jsdom implements none of these; the scroll positions themselves are the negative control's part.
-    document.elementsFromPoint = () => [];
-    Element.prototype.scrollTo = () => undefined;
-    Range.prototype.getClientRects = () => [rect(0, 0, 900, 20)];
-    const pageScroll = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
-    try {
-      document.body.innerHTML = `<section id="root" class="window">
-        <div class="body-box" style="overflow: auto"><div>A long row</div></div>
-        <div class="table-box" style="overflow: scroll"><table></table></div>
-        <div role="grid"><div class="grid-box" style="overflow-x: auto"></div></div>
-        <div class="cut-box" style="overflow: hidden"></div>
-        <div class="menu-box" style="overflow: auto"><div style="overflow: hidden">A long row</div></div>
-        <div class="fitting-box" style="overflow: auto"></div>
-      </section>`;
-      for (const box of document.querySelectorAll('[class$="-box"]')) {
-        sized(box, { client: 300, scroll: box.className === "fitting-box" ? 300 : 900 });
-      }
-      new Function(PAGE_LIBRARY_SOURCE)();
-      const facts = window.__a11yLab.layout(document.getElementById("root"));
-      expect(
-        facts.scrollersX.map((box) => [box.classes.join("."), box.twoD, box.showsContent]),
-      ).toEqual([
-        ["body-box", false, true],
-        ["table-box", true, false],
-        ["grid-box", true, false],
-        // Its long text is cut by the inner box, so nothing drawn reaches past its own sides.
-        ["menu-box", false, false],
-      ]);
-      sized(document.getElementById("root"), { client: 300, scroll: 900 });
-      document.getElementById("root").style.overflowX = "auto";
-      const own = window.__a11yLab.layout(document.getElementById("root")).scrollersX[0];
-      expect(own.classes).toEqual(["window"]);
-    } finally {
-      Element.prototype.getBoundingClientRect = restore;
-      delete document.elementsFromPoint;
-      delete Element.prototype.scrollTo;
-      delete Range.prototype.getClientRects;
-      pageScroll.mockRestore();
-    }
+  it("moves a box to the middle of its scroll port", () => {
+    expect(centreShift(40, 60, 0, 100)).toBe(0);
+    expect(centreShift(150, 170, 0, 100)).toBe(110);
+    expect(centreShift(-30, -10, 0, 100)).toBe(-70);
   });
 });
 
-describe("accessibility lab scrolling only where a person can", () => {
-  const PLACES = {
-    BODY: rect(0, 0, 800, 600),
-    "auto-box": rect(0, 0, 100, 100),
-    "cut-box": rect(0, 0, 100, 300),
+/** Three numbers or more from a `data-*` attribute of a test element. */
+const numbers = (element, name) => element.getAttribute(name)?.split(",").map(Number);
+
+function ancestors(element) {
+  const parent = element.parentElement;
+  return parent === null ? [] : [parent, ...ancestors(parent)];
+}
+
+/**
+ * jsdom has no layout, so the test pages give it: `data-rect` (left, top, width, height),
+ * `data-client` and `data-scroll` (inner and content width). Scrolling moves the scroll position within
+ * that range and is recorded; every point of the page shows the element named by `data-top`.
+ */
+function installLayout() {
+  const proto = Element.prototype;
+  const kept = ["getBoundingClientRect", "matches", "clientWidth", "scrollWidth"].map((name) => [
+    name,
+    Object.getOwnPropertyDescriptor(proto, name),
+  ]);
+  const moves = [];
+  const size = (name) => ({
+    configurable: true,
+    get() {
+      return numbers(this, name)?.[0] ?? 0;
+    },
+  });
+  const native = proto.matches;
+  Object.defineProperties(proto, {
+    clientWidth: size("data-client"),
+    scrollWidth: size("data-scroll"),
+    matches: {
+      configurable: true,
+      value(selector) {
+        const layer = [":modal", ":popover-open"].includes(selector);
+        return layer ? this.hasAttribute("data-above") : native.call(this, selector);
+      },
+    },
+  });
+  const move = (box, left) => {
+    const room = Math.max(0, box.scrollWidth - box.clientWidth);
+    box.scrollLeft = Math.min(Math.max(0, left), room);
   };
-  const original = Element.prototype.getBoundingClientRect;
-  let scrolled;
+  proto.getBoundingClientRect = function place() {
+    const [left, top, width, height] = numbers(this, "data-rect") ?? [0, 0, 20, 20];
+    return { ...rect(left, top, width, height), x: left, y: top };
+  };
+  proto.scrollBy = function scrollBy(options) {
+    moves.push({ box: this.className || this.tagName, ...options });
+    move(this, this.scrollLeft + options.left);
+  };
+  proto.scrollTo = function scrollTo(options) {
+    move(this, options.left);
+  };
+  proto.checkVisibility = function checkVisibility(options = {}) {
+    if (getComputedStyle(this).display === "contents") return false;
+    for (const node of [this, ...ancestors(this)]) {
+      const style = getComputedStyle(node);
+      if (style.display === "none") return false;
+      if (options.opacityProperty && style.opacity === "0") return false;
+      if (options.visibilityProperty && style.visibility === "hidden") return false;
+    }
+    return true;
+  };
+  Range.prototype.getClientRects = function getClientRects() {
+    const [left, width] = numbers(this.startContainer.parentElement, "data-text") ?? [0, 900];
+    return [rect(left, 0, width, 20)];
+  };
+  document.elementsFromPoint = () => [...document.querySelectorAll("[data-top]")];
+  vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+  return {
+    moves,
+    remove() {
+      for (const [name, descriptor] of kept) Object.defineProperty(proto, name, descriptor);
+      delete proto.scrollBy;
+      delete proto.scrollTo;
+      delete proto.checkVisibility;
+      delete Range.prototype.getClientRects;
+      delete document.elementsFromPoint;
+      vi.restoreAllMocks();
+      document.documentElement.removeAttribute("style");
+      document.documentElement.removeAttribute("data-client");
+      document.documentElement.removeAttribute("data-scroll");
+      document.body.removeAttribute("style");
+    },
+  };
+}
+
+describe("accessibility lab layout facts", () => {
+  let layout;
 
   beforeEach(() => {
-    scrolled = [];
-    // The control lies below every box and the page, so each one a person can scroll must move.
-    Element.prototype.getBoundingClientRect = function place() {
-      return { x: 0, y: 0, ...(PLACES[this.className || this.tagName] ?? rect(0, 2000, 20, 20)) };
-    };
-    Element.prototype.scrollBy = function record() {
-      scrolled.push(this.className || this.tagName);
-    };
-    Element.prototype.scrollTo = () => undefined;
-    document.elementsFromPoint = () => [];
-    vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
-    document.body.innerHTML = `<div class="auto-box" style="overflow: auto">
-      <div class="cut-box" style="overflow: hidden"><button>Below</button></div>
-    </div>`;
+    layout = installLayout();
     new Function(PAGE_LIBRARY_SOURCE)();
   });
 
-  afterEach(() => {
-    Element.prototype.getBoundingClientRect = original;
-    delete Element.prototype.scrollBy;
-    delete Element.prototype.scrollTo;
-    delete document.elementsFromPoint;
-    vi.restoreAllMocks();
-    document.documentElement.removeAttribute("style");
-    document.body.removeAttribute("style");
+  afterEach(() => layout.remove());
+
+  /** The layout facts of the surface with this content. */
+  function factsOf(markup, rootStyle = "") {
+    document.body.innerHTML = `<section id="root" class="window" style="${rootStyle}">${markup}</section>`;
+    return window.__a11yLab.layout(document.getElementById("root"));
+  }
+
+  const scrollers = (markup, rootStyle) =>
+    factsOf(markup, rootStyle).scrollersX.map((box) => [
+      box.classes.join("."),
+      box.twoD,
+      box.showsContent,
+    ]);
+
+  it("finds every visible box that scrolls horizontally, with the 2-D exemption per box", () => {
+    const wide = 'data-client="300" data-scroll="900"';
+    const boxes = `
+      <div class="body-box" style="overflow: auto" ${wide}><div>A long row</div></div>
+      <div class="table-box" style="overflow: scroll" ${wide}><table></table></div>
+      <div role="grid"><div class="grid-box" style="overflow-x: auto" ${wide}></div></div>
+      <div class="cut-box" style="overflow: hidden" ${wide}></div>
+      <div class="closed-box" style="overflow: auto; opacity: 0" ${wide}>A long row</div>
+      <div class="fitting-box" style="overflow: auto" data-client="300" data-scroll="301"></div>
+      <div class="wider-box" style="overflow: auto" data-client="300" data-scroll="302"></div>`;
+    expect(scrollers(boxes)).toEqual([
+      ["body-box", false, true],
+      ["table-box", true, false],
+      ["grid-box", true, false],
+      ["wider-box", false, false],
+    ]);
+    document.body.innerHTML = `<section id="root" class="window" style="overflow-x: auto" ${wide}></section>`;
+    const own = window.__a11yLab.layout(document.getElementById("root")).scrollersX;
+    expect(own.map((box) => box.classes)).toEqual([["window"]]);
   });
 
   it.each([
-    ["visible", "visible", ["auto-box", "HTML"]],
-    ["visible", "auto", ["auto-box", "HTML"]],
-    ["visible", "hidden", ["auto-box"]],
-    ["hidden", "visible", ["auto-box"]],
-    ["hidden", "auto", ["auto-box", "BODY"]],
-    ["clip", "visible", ["auto-box"]],
-    ["auto", "hidden", ["auto-box", "HTML"]],
-  ])("root element %s, body %s: moves %j", (html, body, expected) => {
+    ["text", "A long row", true],
+    ["blank text", "  ", false],
+    ["text that ends at the edge", '<p data-text="0,301">Row</p>', false],
+    ["an element", '<p data-rect="0,0,900,20"></p>', true],
+    ["an element beside its start", '<p data-rect="-90,0,120,20"></p>', false],
+    ["a transparent tooltip", '<p style="opacity: 0">A long row</p>', false],
+    ["a hidden tooltip", '<p style="visibility: hidden">A long row</p>', false],
+    ["a tooltip that is not laid out", '<p style="display: none">A long row</p>', false],
+    ["text for screen readers", '<p style="clip-path: inset(50%)">A long row</p>', false],
+    ["an inner box that cuts it", '<p style="overflow: hidden">A long row</p>', false],
+    ["a wrapper without a box", '<p style="display: contents"><b>A long row</b></p>', true],
+    ["a wrapper without a size", '<p data-rect="0,0,0,0"><b>A long row</b></p>', true],
+    [
+      "a visible part of a hidden wrapper",
+      '<p style="visibility: hidden"><b style="visibility: visible">A long row</b></p>',
+      true,
+    ],
+    [
+      "a badge placed outside",
+      '<b style="position: absolute" data-rect="310,0,90,9">New</b>',
+      false,
+    ],
+  ])("scrolling horizontally for %s shows content past its sides: %s", (_name, content, shown) => {
+    const box = `<div class="box" style="overflow: auto" data-rect="0,0,300,50" data-client="300" data-scroll="900">${content}</div>`;
+    expect(scrollers(box)).toEqual([["box", false, shown]]);
+  });
+
+  it("counts the text of a scrolling text field, and content before a box scrolled to its end", () => {
+    const field =
+      '<textarea class="field" style="overflow: auto" data-client="9" data-scroll="99">';
+    expect(scrollers(`${field}</textarea>`)).toEqual([["field", false, true]]);
+    document.body.innerHTML = `<section id="root"><div class="end" style="overflow: auto"
+      data-rect="0,0,300,50" data-client="300" data-scroll="900"><p data-text="-600,900">Row</p></div></section>`;
+    document.querySelector(".end").scrollLeft = 600;
+    const facts = window.__a11yLab.layout(document.getElementById("root"));
+    expect(facts.scrollersX.map((box) => box.showsContent)).toEqual([true]);
+    expect(document.querySelector(".end").scrollLeft).toBe(600);
+  });
+
+  it("calls the page scrolling only where a person can scroll it", () => {
+    document.documentElement.setAttribute("data-client", "320");
+    document.documentElement.setAttribute("data-scroll", "900");
+    expect(factsOf("").pageScrollsX).toBe(true);
+    document.body.style.overflow = "hidden";
+    expect(factsOf("").pageScrollsX).toBe(false);
+  });
+
+  const PAGE = ["HTML", 500, 2000];
+  const BOX = ["box", 400, 1900];
+  it.each([
+    ["visible", "visible", "overflow: auto", [BOX, PAGE]],
+    ["visible", "auto", "overflow: auto", [BOX, PAGE]],
+    ["visible", "hidden", "overflow: auto", [BOX]],
+    ["hidden", "visible", "overflow: auto", [BOX]],
+    ["hidden", "auto", "overflow: auto", [BOX, ["BODY", 500, 2000]]],
+    ["clip", "visible", "overflow: auto", [BOX]],
+    ["auto", "hidden", "overflow: auto", [BOX, PAGE]],
+    ["hidden", "hidden", "overflow-x: hidden; overflow-y: auto", [["box", 0, 1900]]],
+    ["hidden", "hidden", "overflow-x: auto; overflow-y: hidden", [["box", 400, 0]]],
+    ["hidden", "hidden", "overflow: hidden", []],
+  ])("root element %s, body %s, box with %s: moves %j", (html, body, own, expected) => {
     document.documentElement.style.overflow = html;
     document.body.style.overflow = body;
+    // The control lies right of and below every box and the page, so each one a person can scroll moves:
+    // first to the nearest edge, then to the middle, because the control never comes into view here.
+    // The port of a box starts at its rectangle and has no height, as jsdom reports none.
+    const control = '<button data-rect="500,2000,1,1">Far</button>';
+    document.body.innerHTML = `<div class="box" style="${own}" data-rect="100,100,0,0">${control}</div>`;
+    document.body.setAttribute("data-rect", "0,0,0,0");
+    layout.moves.length = 0;
     window.__a11yLab.layout(document.body);
-    expect(scrolled).toEqual(expected);
+    const reach = layout.moves.map(({ box, left, top }) => [box, left, top]);
+    const middle = (shift) => (shift === 0 ? 0 : shift + 0.5);
+    const centred = expected.map(([box, left, top]) => [box, middle(left), middle(top)]);
+    expect(reach).toEqual([...expected, ...centred]);
+    expect(layout.moves.every((move) => move.behavior === "instant")).toBe(true);
+  });
+
+  const CLIP = 'data-rect="0,0,100,100"';
+  const FAR = 'data-rect="500,10,20,20" data-top';
+  const inBox = (box, control) =>
+    `<div style="overflow: hidden; ${box}" ${CLIP}><button style="${control}" ${FAR}>Far</button></div>`;
+  it.each([
+    ["a control in its box", inBox("", ""), 1],
+    ["an absolute control in a box that does not contain it", inBox("", "position: absolute"), 0],
+    [
+      "an absolute control in a positioned box",
+      inBox("position: relative", "position: absolute"),
+      1,
+    ],
+    ["a fixed control in a positioned box", inBox("position: relative", "position: fixed"), 0],
+    ...[
+      "transform: translateX(0)",
+      "translate: 1px",
+      "rotate: 1deg",
+      "scale: 1",
+      "perspective: 1px",
+      "filter: blur(0)",
+      "backdrop-filter: blur(0)",
+      "contain: paint",
+      "contain: strict",
+      "will-change: transform",
+    ].map((effect) => [
+      `a fixed control in a box with ${effect}`,
+      inBox(effect, "position: fixed"),
+      1,
+    ]),
+    [
+      "a fixed control in a box that contains sizes only",
+      inBox("contain: size", "position: fixed"),
+      0,
+    ],
+    [
+      "a control in a wrapper that leaves the box",
+      `<div style="overflow: hidden" ${CLIP}><p style="position: absolute"><button ${FAR}>Far</button></p></div>`,
+      0,
+    ],
+    [
+      "a control in an open popover",
+      `<div style="overflow: hidden" ${CLIP}><p popover data-above><button ${FAR}>Far</button></p></div>`,
+      0,
+    ],
+    [
+      "a control in a closed popover",
+      `<div style="overflow: hidden" ${CLIP}><p popover style="display: block; position: static"><button ${FAR}>Far</button></p></div>`,
+      1,
+    ],
+    [
+      "a fixed control in a modal dialog in a transformed box",
+      `<div style="overflow: hidden; transform: scale(1)" ${CLIP}><dialog open data-above><button style="position: fixed" ${FAR}>Far</button></dialog></div>`,
+      0,
+    ],
+    [
+      "a control in a dialog that is not modal",
+      `<div style="overflow: hidden" ${CLIP}><dialog open style="position: static"><button ${FAR}>Far</button></dialog></div>`,
+      1,
+    ],
+    [
+      "a control below a box that cuts sideways only",
+      '<div style="overflow-x: clip" data-rect="0,0,900,5"><button data-rect="50,40,20,20" data-top>Below</button></div>',
+      0,
+    ],
+    [
+      "a control below a box that cuts both ways",
+      '<div style="overflow: clip" data-rect="0,0,900,5"><button data-rect="50,40,20,20" data-top>Below</button></div>',
+      1,
+    ],
+  ])("cuts off %s: %s lost", (_name, markup, lost) => {
+    expect(factsOf(markup).lost).toHaveLength(lost);
+  });
+
+  it("lets the page, not the body, cut off what a short body hides", () => {
+    const lostWith = (html) => {
+      document.documentElement.style.overflow = html;
+      document.body.style.overflow = "hidden";
+      document.body.setAttribute("data-rect", "0,0,100,5");
+      return factsOf(`<button ${FAR}>Far</button>`).lost.length;
+    };
+    expect(lostWith("visible")).toBe(0);
+    expect(lostWith("clip")).toBe(1);
+    document.body.removeAttribute("data-rect");
+  });
+
+  it("puts every scroll position back, also of a box that began to overflow in between", () => {
+    document.body.innerHTML = `<div class="old" data-client="100" data-scroll="900"></div>
+      <div class="grown" data-client="100" data-scroll="100"></div>`;
+    const [old, grown] = document.body.children;
+    old.scrollLeft = 40;
+    window.__a11yLab.keepScroll();
+    old.scrollLeft = 300;
+    grown.setAttribute("data-scroll", "900");
+    grown.scrollLeft = 200;
+    window.__a11yLab.restoreScroll();
+    expect([old.scrollLeft, grown.scrollLeft]).toEqual([40, 0]);
+    // Restored once: a second call leaves later scrolling alone.
+    old.scrollLeft = 300;
+    window.__a11yLab.restoreScroll();
+    expect(old.scrollLeft).toBe(300);
+  });
+
+  it("does not take a control that is not rendered for one that Tab reaches", () => {
+    document.body.innerHTML = `<div id="root">
+      <div aria-label="Drop zone" style="cursor: pointer">Drop <input type="file" style="display: none" /></div>
+      <div aria-label="Card" style="cursor: pointer">Open <button style="visibility: hidden">Pin</button></div>
+      <div aria-label="Import" style="cursor: pointer">Open <input type="file" style="opacity: 0" /></div>
+      <label style="cursor: pointer"><input type="checkbox" style="display: none" /> Notify me</label>
+      <label style="cursor: pointer"><input type="checkbox" style="opacity: 0" /> Remind me</label>
+    </div>`;
+    const found = window.__a11yLab.pointerOnly(document.getElementById("root"));
+    expect(found.map((element) => [element.label, element.holdsControl])).toEqual([
+      ["Drop zone", false],
+      ["Card", false],
+      ["Import", true],
+      ["Notify me", false],
+    ]);
   });
 });
 
@@ -509,9 +737,9 @@ describe("accessibility lab layout verdicts", () => {
   });
 
   it("reviews a surface the workspace draws smaller at a zoom level", () => {
-    expect(layoutObservations(facts({ scale: 1 }), 200, new Map())).toEqual([]);
-    expect(layoutObservations(facts({ scale: 0.995 }), 400, new Map())).toEqual([]);
-    const out = layoutObservations(facts({ scale: 0.3 }), 400, new Map());
+    expect(layoutObservations(facts({ scale: 1 }), 200, [])).toEqual([]);
+    expect(layoutObservations(facts({ scale: 0.995 }), 400, [])).toEqual([]);
+    const out = layoutObservations(facts({ scale: 0.3 }), 400, []);
     expect(out).toEqual([
       expect.objectContaining({ measurement: "reflow", criterion: "1.4.10", outcome: "review" }),
     ]);
@@ -536,7 +764,9 @@ describe("accessibility lab layout verdicts", () => {
         outcome: "review",
       }),
     ]);
-    expect(out[0].detail).toContain("1 controls");
+    expect(out[0].detail).toBe(
+      '1 control shown at 100 % is hidden at 200 % (for example "Shown"); is there an equivalent?',
+    );
   });
 
   it("keeps looking at look-alike controls after one of them was already lost at 100 %", () => {
@@ -581,12 +811,78 @@ describe("accessibility lab layout verdicts", () => {
     expect(detailsAt(all, [row("Open C (2 min ago)")])).toEqual([]);
   });
 
-  it("keeps controls apart by signature and drops one that 100 % never reached", () => {
+  it("keeps controls apart by signature and drops those that 100 % never reached", () => {
     const never = control("Skip", ["skip"]);
     const inventory = inventoryOf(facts({ laidOut: [control("A"), never], lost: [never] }));
-    expect([...inventory.keys()]).toEqual([signatureOf(control("A")), signatureOf(never)]);
-    const everything = facts({ laidOut: [control("A"), never], lost: [never], hidden: [never] });
+    const everything = facts({
+      laidOut: [control("A"), never, never],
+      lost: [never, never],
+      hidden: [never, never],
+    });
     expect(layoutObservations(everything, 400, inventory)).toEqual([]);
+  });
+
+  it("does not check a control that exists only at a zoom level", () => {
+    const shown = control("Send", ["send"]);
+    const inventory = inventoryOf(facts({ laidOut: [shown] }));
+    const other = control("More", ["more"]);
+    const twin = control("Send later", ["send"]);
+    for (const added of [other, twin]) {
+      const lost = facts({ laidOut: [shown, added], lost: [added] });
+      expect(layoutObservations(lost, 400, inventory)).toEqual([]);
+      const hidden = facts({ laidOut: [shown], hidden: [added] });
+      expect(layoutObservations(hidden, 400, inventory)).toEqual([]);
+    }
+  });
+
+  describe("with look-alikes both lost and hidden", () => {
+    const row = (label) => control(label, ["row-action"]);
+    const rows = (reached, lost, hidden) =>
+      facts({
+        laidOut: [...reached, ...lost].map(row),
+        lost: lost.map(row),
+        hidden: hidden.map(row),
+      });
+    const compare = (before, after) =>
+      layoutObservations(rows(...after), 200, inventoryOf(rows(...before))).map((entry) => [
+        entry.element.anchor,
+        entry.detail.replace(/ cannot.*| shown.*/u, ""),
+      ]);
+    const D = "Delete";
+
+    it.each([
+      ["still hidden", [["A"], [], ["B"]], [["A"], [], ["B"]], []],
+      [
+        "hidden ones excuse no lost one",
+        [[D], [], [D, D]],
+        [[], [D], [D, D]],
+        [["#lost", "1 of 1 controls"]],
+      ],
+      [
+        "a lost one excuses no hidden one",
+        [[D, D], [D], []],
+        [[D], [D], [D]],
+        [["#hidden", "1 control"]],
+      ],
+      [
+        "a hidden one excuses no renamed one",
+        [["A 1 min"], [], ["B"]],
+        [[], ["A 2 min"], ["B"]],
+        [["#lost", "1 of 1 controls"]],
+      ],
+      ["hidden at 100 % and lost now", [[D], [], [D]], [[D], [D], []], []],
+      [
+        "both reached ones gone",
+        [["A", "B"], ["C"], ["E"]],
+        [[], ["A", "C"], ["B", "E"]],
+        [
+          ["#lost", "1 of 2 controls"],
+          ["#hidden", "1 control"],
+        ],
+      ],
+    ])("%s", (_name, before, after, expected) => {
+      expect(compare(before, after)).toEqual(expected);
+    });
   });
 
   it("reports page and inner scrolling at 400 % only, sparing two-dimensional content per box", () => {
@@ -598,9 +894,9 @@ describe("accessibility lab layout verdicts", () => {
       showsContent,
     });
     const wide = facts({ pageScrollsX: true, scrollersX: [box("log", false), box("grid", true)] });
-    expect(layoutObservations(wide, 200, new Map())).toEqual([]);
+    expect(layoutObservations(wide, 200, [])).toEqual([]);
     const at400 = (overrides) =>
-      layoutObservations(facts(overrides), 400, new Map()).map((entry) => [
+      layoutObservations(facts(overrides), 400, []).map((entry) => [
         entry.element.classes.join("."),
         entry.element.anchor,
         entry.outcome,
@@ -627,7 +923,8 @@ describe("accessibility lab layout verdicts", () => {
 const ANCHORS = {
   "fixed-width": "page-scroll-x",
   "inner-scroller": "#scroll-x",
-  "unfocusable-opener": "control-planted>guarded>detail",
+  "wrapped-scroller": "#scroll-x",
+  "unfocusable-opener": "control-planted>guarded>detail#unfocused",
 };
 
 describe("accessibility lab negative control verdict", () => {
@@ -653,7 +950,9 @@ describe("accessibility lab negative control verdict", () => {
         "planted-target-a",
         "planted-motion",
         "planted-card",
+        "planted-drop",
         "planted-scroller",
+        "planted-wrapped-scroller",
       ],
       anchor: ANCHORS[entry.id] ?? "#lost",
     },
@@ -700,10 +999,11 @@ describe("accessibility lab negative control verdict", () => {
   });
 
   it("does not let the loss on one planted surface stand in for the loss on another", () => {
-    const all = PLANTED.map((entry) => finding(entry));
-    for (const suffix of ["cut-panel", "rows-panel"]) {
-      const surface = `control-planted>${suffix}`;
-      const without = all.filter((entry) => entry.surface !== surface);
+    for (const suffix of ["", ">cut-panel", ">rows-panel"]) {
+      const surface = `control-planted${suffix}`;
+      const without = PLANTED.filter((entry) => entry.surface !== surface).map((entry) =>
+        finding(entry),
+      );
       const planted = PLANTED.filter((entry) => entry.surface === surface).map((entry) => entry.id);
       expect(planted).toHaveLength(2);
       expect(evaluateControl(without).missed).toEqual(planted);

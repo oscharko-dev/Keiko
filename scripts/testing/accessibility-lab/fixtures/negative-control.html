@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <title>Accessibility lab negative control</title>
-    <!-- The planted defects of the accessibility lab (#4958), at least one per measurement. Each
-         planted element carries a `planted-*` class the control evaluation matches. The clean twin is
+    <!-- The planted defects of the accessibility lab (#4958), at least one per measurement. The
+         control evaluation names each one by its class, its anchor or its surface. The clean twin is
          clean.html. -->
     <style>
       body {
@@ -53,8 +53,17 @@
         max-width: 280px;
         border: 1px solid #444;
       }
-      .planted-scroller {
+      .planted-drop {
+        cursor: pointer;
+        max-width: 280px;
+        border: 1px dashed #444;
+      }
+      .planted-scroller,
+      .planted-wrapped-scroller {
         overflow: auto;
+      }
+      .no-box {
+        display: contents;
       }
       .long-row {
         width: 900px;
@@ -96,7 +105,7 @@
         position: absolute;
         left: 900px;
       }
-      /* Look-alike row actions, the first one out of reach at 100 % already. */
+      /* Look-alike row actions: at 100 % the first one is out of reach and the last two are hidden. */
       .rows {
         position: relative;
         width: calc(100vw - 80px);
@@ -112,6 +121,9 @@
       }
       .planted-row-action:nth-child(2) {
         left: 900px;
+      }
+      .planted-row-action:nth-child(n + 4) {
+        visibility: hidden;
       }
       .tiny {
         width: 16px;
@@ -189,6 +201,10 @@
       <div class="planted-card" onclick="this.dataset.clicked = 'yes'">
         Clickable card <button type="button">Card action</button>
       </div>
+      <!-- A control that is not rendered takes no focus, so it does not serve the keyboard. -->
+      <div class="planted-drop" onclick="this.querySelector('input').click()">
+        Drop a file <input type="file" hidden aria-label="File" />
+      </div>
       <button type="button" class="planted-ring">No focus indicator</button>
       <button type="button" class="planted-opener">Open broken dialog</button>
       <p><button type="button" class="planted-panel-opener">Open panel</button></p>
@@ -203,6 +219,10 @@
       <div class="planted-motion"></div>
       <div class="planted-wide"></div>
       <div class="planted-scroller"><div class="long-row">A long row in an inner box</div></div>
+      <!-- A wrapper without a box of its own still holds drawn content. -->
+      <div class="planted-wrapped-scroller">
+        <div class="no-box"><div class="long-row">A long row in a wrapper</div></div>
+      </div>
       <div class="clip">
         <button type="button" class="planted-clipped">Clipped when zoomed</button>
       </div>
@@ -236,11 +256,11 @@
           '<div class="cut-box"><button type="button" class="planted-cut">Cut off when zoomed</button></div>',
         );
       });
-      // One of three look-alike actions is out of reach at 100 %; zoom takes the other two as well.
+      // Of five look-alike actions 100 % reaches two; zoom takes these two as well.
       document.querySelector(".planted-rows-opener").addEventListener("click", () => {
         openPanel(
           "Rows panel",
-          `<div class="rows">${'<button type="button" class="planted-row-action">Row action</button>'.repeat(3)}</div>`,
+          `<div class="rows">${'<button type="button" class="planted-row-action">Row action</button>'.repeat(5)}</div>`,
         );
       });
       // Its opener cannot take focus while its default button holds it: Enter would press that.

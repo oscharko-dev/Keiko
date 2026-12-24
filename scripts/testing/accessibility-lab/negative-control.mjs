@@ -23,6 +23,12 @@ function lostWhenZoomed(id, surface) {
   ];
 }
 
+/** A box inside the page that scrolls horizontally at 400 %. */
+function innerScroller(id, name) {
+  const match = (finding) => hasClass(name)(finding) && hasAnchor("#scroll-x")(finding);
+  return { id, measurement: "reflow", criterion: "1.4.10", match };
+}
+
 /**
  * The planted defects: measurement, criterion and how the finding names the planted element. Where the
  * bench may only ask a person, `outcome` is "review"; `surface` is set where one surface must not stand
@@ -61,6 +67,12 @@ export const PLANTED = Object.freeze([
     criterion: "2.1.1",
     outcome: "review",
     match: hasClass("planted-card"),
+  },
+  {
+    id: "container-of-unrendered-control",
+    measurement: "keyboard-reach",
+    criterion: "2.1.1",
+    match: hasClass("planted-drop"),
   },
   { id: "keyboard-trap", measurement: "keyboard-trap", criterion: "2.1.2", match: () => true },
   {
@@ -104,18 +116,13 @@ export const PLANTED = Object.freeze([
     measurement: "focus-return",
     criterion: "2.4.3",
     outcome: "review",
-    match: hasAnchor("control-planted>guarded>detail"),
+    match: hasAnchor("control-planted>guarded>detail#unfocused"),
   },
   ...lostWhenZoomed("clipped", "control-planted"),
   ...lostWhenZoomed("hidden-overflow", "control-planted>cut-panel"),
   ...lostWhenZoomed("look-alike-controls", "control-planted>rows-panel"),
-  {
-    id: "inner-scroller",
-    measurement: "reflow",
-    criterion: "1.4.10",
-    match: (finding) =>
-      finding.classes.includes("planted-scroller") && finding.anchor.endsWith("#scroll-x"),
-  },
+  innerScroller("inner-scroller", "planted-scroller"),
+  innerScroller("wrapped-scroller", "planted-wrapped-scroller"),
   {
     id: "fixed-width",
     measurement: "reflow",
