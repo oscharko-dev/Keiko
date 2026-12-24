@@ -32,6 +32,7 @@ import { FULL_ACCESS, pairCustomerProduct, prepareWorkbench } from "./customer-w
 const TASK_MS = 480_000;
 const SEND_MS = 60_000;
 const SETTLE_MS = 2_500;
+const BUTTON_WAIT_MS = 15_000;
 // A medium project: modules with a state each, their tests, and a second branch.
 const MODULES = 64;
 // How long the person is away in the middle of the day, when the machine that runs the lab does not say.
@@ -224,9 +225,13 @@ const proposalOf = (result) => gitRecord(result ?? {})?.proposalId;
 function summarise(result) {
   if (result === undefined) return "unreadable";
   const record = gitRecord(result);
-  const status = result.status ?? record?.status ?? record?.phase;
+  // Keiko's envelope says "completed" also when the step inside was refused, so both are kept.
+  const states = [result.status, record?.status ?? record?.phase].filter(
+    (state) => typeof state === "string",
+  );
   const reason = result.reason ?? record?.reason;
-  const said = typeof status === "string" ? status : "answered";
+  const proposed = record?.proposalId === undefined ? "" : "+proposal";
+  const said = states.length > 0 ? `${states.join("/")}${proposed}` : "answered";
   return `${said}${typeof reason === "string" ? `:${reason}` : ""}`.slice(0, 80);
 }
 
@@ -287,6 +292,25 @@ async function offered(window) {
 const SUPPORT =
   /support report|problem report|error report|fehlerbericht|create report|copy report/iu;
 
+// The send button follows the typed text after a moment; a person waits for it.
+async function clickSend(window, names) {
+  const deadline = Date.now() + BUTTON_WAIT_MS;
+  do {
+    for (const name of names) {
+      const button = window.getByRole("button", { name }).first();
+      if (
+        (await button.isVisible().catch(() => false)) &&
+        (await button.isEnabled().catch(() => false))
+      ) {
+        await button.click({ timeout: SEND_MS });
+        return String(name);
+      }
+    }
+    await sleep(500);
+  } while (Date.now() < deadline);
+  return undefined;
+}
+
 /**
  * The person types the next message into the composer of the same window and sends it. The answer
  * is the request the window made and what the server said to it.
@@ -301,18 +325,7 @@ export async function sendInWindow(page, window, text) {
   );
   sent.catch(() => undefined);
   const names = [/^Start coding run$/u, /^Send( message)?$/u, /^Send follow-up/u, /^Continue/u];
-  let clicked;
-  for (const name of names) {
-    const button = window.getByRole("button", { name }).first();
-    if (
-      (await button.isVisible().catch(() => false)) &&
-      (await button.isEnabled().catch(() => false))
-    ) {
-      clicked = String(name);
-      await button.click({ timeout: SEND_MS });
-      break;
-    }
-  }
+  const clicked = await clickSend(window, names);
   if (clicked === undefined) return { sent: false, buttons: await offered(window) };
   try {
     const response = await sent;

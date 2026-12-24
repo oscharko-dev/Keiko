@@ -912,19 +912,21 @@ jobs:
       - name: Restore stock Windows sandbox prerequisites
         shell: pwsh
         run: ./scripts/restore-hosted-windows-container-access.ps1
-      - name: Work a day in the Workbench as a standard account
-        shell: powershell
+      - name: Dry run of the two halves of the restart day
+        shell: pwsh
         env:
-          CANDIDATE_SHA256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
-          KEIKO_CUSTOMER_BUILD_COMMIT: ${{ needs.stage-customer-candidate.outputs.commit }}
+          KEIKO_CHAIN_CANARY: C:\\Windows\\System32\\whoami.exe
+          KEIKO_CHAIN_ID: dry
+          KEIKO_DAY_BREAK_MINUTES: "35"
+          KEIKO_CUSTOMER_PICTURES: ${{ runner.temp }}/pictures
         run: |
-          $params = @{ OutputPath = (Join-Path $env:RUNNER_TEMP 'workbench-day'); WorkbenchDay = $true; Version = '1.8.0' }
-          New-Item -ItemType Directory -Path $params.OutputPath -Force | Out-Null
-          if ($env:CANDIDATE_SHA256) {
-            $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'
-            $params.Sha256 = $env:CANDIDATE_SHA256
-          }
-          ./scripts/testing/release-lab/customer-applocker.ps1 @params
+          $results = Join-Path $env:RUNNER_TEMP 'pictures'
+          New-Item -ItemType Directory -Path $results -Force | Out-Null
+          node scripts/testing/release-lab/windows-day-chain.mjs plain before $results npm 1.8.0 2>&1 | Tee-Object (Join-Path $results 'before.log')
+          # What the restart of the computer does: every program of the day ends.
+          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*keiko-day-dry*' -or $_.Name -in 'opencode.exe', 'keiko-runtime-supervisor.exe', 'msedge.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          node scripts/testing/release-lab/windows-day-chain.mjs plain after $results npm 1.8.0 2>&1 | Tee-Object (Join-Path $results 'after.log')
+          Get-Content (Join-Path $results '*.count')
       - name: Retain what the window showed
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
