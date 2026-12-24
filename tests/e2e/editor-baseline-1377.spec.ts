@@ -874,7 +874,9 @@ async function scenarioTypedSpaces(page: Page): Promise<void> {
   await page.keyboard.press(`${modifier}+z`);
   await type(" six seven");
   await save(" six seven");
-  await page.keyboard.press(`${modifier}+h`);
+  // Monaco asks the user agent, and WebKit's says Macintosh, where replace has its own chord.
+  await page.keyboard.press(modifier === "Meta" ? "Meta+Alt+f" : "Control+h");
+  await expect(workspace.locator(".find-widget.replaceToggled")).toBeVisible();
   await type("one two");
   await page.keyboard.press("Tab");
   await type("eight nine");
