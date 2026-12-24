@@ -2748,6 +2748,7 @@ export class CodingRuntimeOrchestrator {
       settleTask: this.queueTaskSettlement.bind(this),
       repauseAfterRefusedReplacement: this.repauseAfterRefusedReplacement.bind(this),
       held: (): CodingRuntimeSnapshot | undefined => this.heldSnapshot(),
+      startingRunId: (): string | undefined => this.starting?.runId,
       questionPort: deps.questionPort,
       manager: deps.manager,
       // [P1] review 3941746512: this seam was never wired, so every question/follow-up transport

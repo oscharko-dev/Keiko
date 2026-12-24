@@ -99,6 +99,8 @@ interface RuntimeOperationCoordinatorDeps {
    * undo and restore, and the counts behind them, are admitted for it.
    */
   readonly held?: (() => CodingRuntimeSnapshot | undefined) | undefined;
+  /** The run whose start has not finished yet: it has sent no turn that could be undone. */
+  readonly startingRunId?: (() => string | undefined) | undefined;
   readonly questionPort: CodingRuntimeQuestionPort;
   readonly manager: CodingRuntimeManager;
   readonly activityLog?: ServerLogSink | undefined;
@@ -820,7 +822,9 @@ export class CodingRuntimeOperationCoordinator {
 
   /** The counts the Workbench shows beside the undo control; absent when no undo is available. */
   public revertState(runId: string): Promise<CodingRuntimeRevertState | undefined> {
-    if (this.revertTarget(runId) === undefined) return Promise.resolve(undefined);
+    if (this.deps.startingRunId?.() === runId || this.revertTarget(runId) === undefined) {
+      return Promise.resolve(undefined);
+    }
     return (
       this.deps.taskDispatcher.revertState?.(runId, () => this.runEnded(runId)) ??
       Promise.resolve(undefined)

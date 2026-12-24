@@ -108,6 +108,7 @@ function coordinator(input: {
   readonly activityLog?: ServerLogSink;
   readonly current?: () => CodingRuntimeSnapshot | undefined;
   readonly held?: () => CodingRuntimeSnapshot | undefined;
+  readonly startingRunId?: () => string | undefined;
   // Overridable so a test can drive a PAUSED current snapshot through a controllable resume
   // outcome; every other fixture leaves this at its always-succeeding default, which a running
   // snapshot never even reaches (submitFollowUp only consults it while paused).
@@ -141,6 +142,7 @@ function coordinator(input: {
     taskDispatcher: input.taskDispatcher ?? dispatcher(),
     settleTask: input.settleTask ?? vi.fn(),
     held: input.held,
+    startingRunId: input.startingRunId,
     questionPort: input.port ?? questionPort(),
     manager: manager(
       input.stop ?? vi.fn(() => Promise.resolve({ ok: true as const, status: "stopped" as const })),
@@ -1841,6 +1843,19 @@ describe("CodingRuntimeOperationCoordinator turn revert", () => {
         await expect(subject.revertState("run-1")).resolves.toBeUndefined();
       }
       expect(revertState).toHaveBeenCalledTimes(2);
+    });
+
+    // A run still being started has sent no turn: the runtime has nothing to report a diff of.
+    it("asks for no counts of a run that is still starting", async () => {
+      const revertState = vi.fn(() => Promise.resolve(state));
+      const subject = coordinator({
+        taskDispatcher: dispatcher({ revertState }),
+        startingRunId: () => "run-1",
+      });
+
+      await expect(subject.revertState("run-1")).resolves.toBeUndefined();
+
+      expect(revertState).not.toHaveBeenCalled();
     });
 
     // An approval the model asks for during the read leaves the run alive: a failed read is then a
