@@ -27,7 +27,7 @@ import { CLONE, Guest, leaseAddress, macAddress } from "../lib/mac-proof/guest.m
 import { jobPlan } from "../lib/mac-proof/job.mjs";
 import { pinnedParser } from "../lib/mac-proof/yaml.mjs";
 import { main as runProof, publicAddress, stepScript, running } from "../run-mac-proof.mjs";
-import { publish, signText } from "../sign-mac-proof.mjs";
+import { publish, pushRefs, signText, storeCommit } from "../sign-mac-proof.mjs";
 import {
   inspect,
   definitionDigest,
@@ -38,6 +38,7 @@ import {
   REGISTER_PATH,
   WORKFLOW_PATH,
   guardedChange,
+  releasesVersion,
 } from "../verify-mac-proof.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
@@ -301,6 +302,19 @@ posix("a proof that answers", () => {
   });
 });
 
+posix("several refs in one push", () => {
+  it("are all taken or none", () => {
+    // A lock left in the repository refuses exactly one of the two refs.
+    const locked = join(root, "origin.git", "refs", "mac-proofs", "no", "b.lock");
+    mkdirSync(dirname(locked), { recursive: true });
+    writeFileSync(locked, "");
+    const stored = storeCommit(work, { x: "x" }, "two refs");
+    const refs = { "refs/mac-proofs/yes/a": stored, "refs/mac-proofs/no/b": stored };
+    expect(() => pushRefs(work, refs)).toThrow();
+    expect(git(work, "ls-remote", "origin", "refs/mac-proofs/*")).toBe("");
+  });
+});
+
 posix("what covers nothing", () => {
   it("no proof, a proof of another tree, and one copied to the ref of this tree", () => {
     const first = pullRequest();
@@ -456,6 +470,29 @@ posix("a release", () => {
     const { code } = await prove(release());
     expect(code).toBe(0);
     expect(proofRefs()).not.toBe("");
+  });
+});
+
+posix("the version of a change", () => {
+  const versioned = (version) => {
+    commit("package.json", JSON.stringify({ version }));
+    return git(work, "rev-parse", "HEAD");
+  };
+
+  it("counts as another one when it cannot be read", () => {
+    expect(releasesVersion("HEAD", "HEAD", work)).toBe(true);
+  });
+
+  it.each([
+    ["the commit", "HEAD"],
+    ["the package.json blob", "HEAD:package.json"],
+  ])("is read as stored, although git replace hides %s", (_name, object) => {
+    const base = versioned("1.0.0");
+    const head = versioned("1.1.0");
+    const before = object.replace("HEAD", base);
+    git(work, "replace", git(work, "rev-parse", object), git(work, "rev-parse", before));
+    expect(git(work, "show", `${head}:package.json`)).toContain("1.0.0");
+    expect(releasesVersion(base, head, work)).toBe(true);
   });
 });
 

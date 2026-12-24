@@ -84,8 +84,9 @@ function attestedMergeCommits({ runGh, repository, listPath, number, runId, runA
     .map((certificate) => certificate.sourceRepositoryDigest);
 }
 
-// The merge commit's first parent is the base the workflow file came from: it must be code that is
-// already part of the released commit, never a branch somebody prepared.
+// A pull_request run takes its workflow file from the merge commit, so that commit has to merge the
+// released head into code that is already part of the released commit: its first parent is never a
+// branch somebody prepared.
 function mergesHeadIntoReleasedCode({ runGh, repository, mergeSha, headSha, releasedSha }) {
   if (!COMMIT_SHA.test(String(mergeSha))) return false;
   const commit = readFound(runGh, `repos/${repository}/commits/${mergeSha}`, "the merge commit");

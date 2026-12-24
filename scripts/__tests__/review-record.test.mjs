@@ -435,6 +435,41 @@ describe("findings", () => {
     expect(problems()).toEqual([]);
   });
 
+  it("is red for a fix named like a property every object has", () => {
+    expect(add({ ...fixed, fix: "constructor" })).toMatch(/no file that changed after it/u);
+  });
+
+  it("refuses a verifier who read a part, however the name is written", () => {
+    add(finding({ status: "refuted", reason: "guarded" }));
+    const reader = read().rounds[0].parts[0].reader;
+    const found = after((record) => (record.rounds[0].verifier = `${reader} `));
+    expect(found).toMatch(/no verifier/u);
+  });
+
+  it("refuses the reader of an earlier round as the verifier of a later one", () => {
+    const earlier = read().rounds[0].parts[0].reader;
+    commit({ "src/a.mjs": lines(22) });
+    review();
+    const found = after((record) => {
+      record.rounds[1].findings = [finding({ part: "r2p1", status: "refuted", reason: "x" })];
+      record.rounds[1].verifier = earlier;
+    });
+    expect(found).toMatch(/round 2: has findings and no verifier/u);
+    expect(after((record) => (record.rounds[1].verifier = "verifier"))).toBe("");
+  });
+
+  it("is red when a fix that only a later round read is taken back", () => {
+    add({ ...fixed, fix: "docs/a.md" });
+    commit({ "docs/a.md": "fixed\n" });
+    review();
+    expect(problems()).toEqual([]);
+    commit({ "docs/a.md": "text\n" });
+    review();
+    expect(problems()).toEqual([
+      expect.stringMatching(/as it was before the change a later round read/u),
+    ]);
+  });
+
   it("takes a change of a file its round did not read, once a later round read it", () => {
     expect(add({ ...fixed, fix: "src/b.mjs" })).toMatch(/no file that changed after it/u);
     commit({ "src/b.mjs": "b\n" });
@@ -456,6 +491,16 @@ describe("findings", () => {
     commit({ "src/a.mjs": lines(21) });
     review();
     expect(problems().join()).toMatch(/not fixed, or taken back/u);
+  });
+});
+
+describe("one person, however the name is written", () => {
+  it.each([
+    ["the reader", (record, part) => (part.reader = `${record.author} `)],
+    ["the author", (record, part) => (record.author = `${part.reader} `)],
+  ])("is red when %s carries a trailing space", (_name, edit) => {
+    reviewed();
+    expect(after(edit)).toContain("the author is named as a reader");
   });
 });
 

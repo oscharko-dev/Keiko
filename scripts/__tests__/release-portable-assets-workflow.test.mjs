@@ -335,6 +335,14 @@ describe("portable release-trust workflow", () => {
     }
   });
 
+  it("never stages a GITHUB_SHA that is not a commit named in full", () => {
+    for (const named of ["abc1234", "HEAD", "A".repeat(40), `${"a".repeat(40)}0`]) {
+      const { commitSha } = stageRequest(["--target", "macos-arm64"], { GITHUB_SHA: named });
+      expect(commitSha, named).not.toBe(named);
+      expect(commitSha, named).toMatch(/^[a-f0-9]{40}$/u);
+    }
+  });
+
   it("keeps the Linux-only isolation action out of the Windows and macOS matrix", () => {
     // The action installs Debian packages and writes a Linux sysctl. Adding it to the three-target
     // matrix would fail on windows-latest and macos-*, so absence there is part of the contract,

@@ -195,10 +195,29 @@ describe("resolving the release pull request's build", () => {
       /missing, expired/u,
     ],
     ["an artifact without an id", (d) => (d.artifacts[0].id = "1"), /missing, expired/u],
+    ["an artifact named twice", (d) => d.artifacts.push(artifact(ARTIFACTS[0], 8)), /missing/u],
+    ["a run without an id", (d) => delete d.runs[0].id, /no build run/u],
+    ["a successful run not completed", (d) => (d.runs[0].status = "queued"), /did not succeed/u],
   ])("builds on the tag instead for %s", (_label, change, reason) => {
     const result = resolveWith(change);
     expect(result.found).toBe(false);
     expect(result.reason).toMatch(reason);
+  });
+
+  it.each([
+    ["repository", { repository: "oscharko-dev/Keiko/../x" }],
+    ["commit", { sha: "main" }],
+  ])("reads nothing for a malformed %s", (_label, options) => {
+    const asked = [];
+    const runGh = (args) => {
+      asked.push(args);
+      return ghOf(facts())(args);
+    };
+    expect(resolveWith(unchanged, { runGh, ...options })).toEqual({
+      found: false,
+      reason: "the repository or the commit is malformed",
+    });
+    expect(asked).toEqual([]);
   });
 
   it("judges a run list one short of a full page", () => {
@@ -259,7 +278,10 @@ describe("the publisher binding the build its manifests name", () => {
   });
 
   it("refuses manifests that name no run", () => {
-    expect(named(unchanged, null).found).toBe(false);
+    expect(named(unchanged, null)).toEqual({
+      found: false,
+      reason: "the manifests name no build run",
+    });
   });
 });
 
@@ -476,6 +498,15 @@ describe("which pull request builds release files", () => {
     expect(prebuildOwed({ ...release, headVersion: "1.7.2" })).toBe(false);
     expect(prebuildOwed({ ...release, headVersion: "1.9.0-beta.1" })).toBe(false);
     expect(prebuildOwed({ ...release, headRepository: "x/Keiko" })).toBe(false);
+    expect(prebuildOwed({ ...release, baseVersion: "1.8.0-beta.1" })).toBe(false);
+  });
+
+  it("fails the plan when git cannot show a version", () => {
+    const env = { GITHUB_EVENT_NAME: "pull_request", KEIKO_BASE_SHA: RELEASED };
+    const runGit = () => ({ status: 128, stdout: "" });
+    expect(() => releasePrebuildPlan({ env, runGit })).toThrow(
+      `package.json of ${RELEASED} could not be read`,
+    );
   });
 
   it("answers the pull request and the tag with step outputs", () => {
