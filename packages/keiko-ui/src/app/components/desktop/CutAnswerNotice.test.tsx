@@ -2,11 +2,21 @@ import { fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { ContinueAnswerProvider, CutAnswerNotice, useCutAnswerText } from "./CutAnswerNotice";
+import {
+  ContinueAnswerProvider,
+  CutAnswerNotice,
+  joinAnswerNotes,
+  useCutAnswerText,
+} from "./CutAnswerNotice";
 
 const CUT = [{ reason: "length", answer: chatTurnEndAnswerFingerprint("The first half") }] as const;
 
 describe("CutAnswerNotice", () => {
+  it("states both notes of an answer, so a copy loses neither", () => {
+    expect(joinAnswerNotes("Claim.", undefined, "Cut.")).toBe("Claim.\n\nCut.");
+    expect(joinAnswerNotes(undefined)).toBeUndefined();
+  });
+
   it("words only the exact text that was cut", () => {
     const { result, rerender } = renderHook(({ text }) => useCutAnswerText(CUT, text), {
       initialProps: { text: "The first half" },

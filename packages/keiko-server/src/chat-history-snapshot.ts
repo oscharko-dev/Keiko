@@ -1,3 +1,5 @@
+import type { ChatCutAnswer } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { cutAnswerIds } from "./chat-cut-answers.js";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import {
   loadChatContinuityCheckpoint,
@@ -209,7 +211,7 @@ function historyUnitVisitor(
       !unit.some((message) => message.id === currentUserMessageId) &&
       shouldRestoreCheckpoint(state, checkpoint, profile)
     ) {
-      const afterBoundary = unit.slice(boundary + 1);
+      const afterBoundary = rowsAfterCheckpoint(unit, boundary);
       if (afterBoundary.length > 0)
         consumeHistoryUnit(state, afterBoundary, currentUserMessageId, profile, redactionSecrets);
       restoreCheckpoint(state, checkpoint);
@@ -219,6 +221,20 @@ function historyUnitVisitor(
     consumeHistoryUnit(state, unit, currentUserMessageId, profile, redactionSecrets);
     return undefined;
   };
+}
+
+// The question of a cut answer holds its record (#4885). Where the checkpoint ends between the two,
+// the whole turn stays, so that the answer is not read as finished.
+function rowsAfterCheckpoint(
+  unit: readonly ChatMessage[],
+  boundary: number,
+): readonly ChatMessage[] {
+  const after = unit.slice(boundary + 1);
+  const records = (user: ChatMessage): readonly ChatCutAnswer[] | undefined =>
+    user.toolTranscript?.cutAnswers;
+  const marked = cutAnswerIds(unit, records);
+  const still = cutAnswerIds(after, records);
+  return after.some((row) => marked.has(row.id) && !still.has(row.id)) ? unit : after;
 }
 
 function initialCheckpointDisposition(

@@ -7730,6 +7730,18 @@ describe("The note under an answer cut at the length limit", () => {
       text: catalog["chat.answerCut.continuePrompt"],
       withoutAttachments: true,
     });
+    // The pressed button leaves with the send; the keyboard goes on in the composer.
+    expect(screen.getByRole("textbox")).toHaveFocus();
+  });
+
+  it("offers no continuation where sources are connected", async () => {
+    await renderCut(turn(), vi.fn(), {
+      activeChat: makeChat({
+        connectedScope: { kind: "files", relativePaths: ["src/a.ts"], connectedAtMs: 1 },
+      }),
+    });
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
   });
 
   it("offers no continuation once the conversation went on", async () => {
@@ -7758,6 +7770,7 @@ describe("The note under an answer cut at the length limit", () => {
     });
     await renderCut([...turn(), summary]);
     expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: continueName })).toBeInTheDocument();
   });
 
   it("offers no continuation on an earlier version, and again on the current one", async () => {
@@ -7780,6 +7793,28 @@ describe("The note under an answer cut at the length limit", () => {
     expect(screen.queryByRole("button", { name: continueName })).toBeNull();
     fireEvent.change(select, { target: { value: "2" } });
     expect(screen.getByRole("button", { name: continueName })).toBeInTheDocument();
+  });
+
+  it("marks only the version that was cut, also when it is not the current one", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat(
+      turn({
+        content: "four, five",
+        responseVersion: 2,
+        responseVersions: [
+          { version: 1, content: PART, timestamp: 2 },
+          { version: 2, content: "four, five", timestamp: 3, supersedesVersion: 1 },
+        ],
+      }),
+    );
+    const select = await screen.findByRole("combobox", {
+      name: catalog["chat.regenerate.versionSelector"] ?? "",
+    });
+    expect(screen.queryByText(title)).toBeNull();
+    fireEvent.change(select, { target: { value: "1" } });
+    expect(screen.getByText(title)).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "2" } });
+    expect(screen.queryByText(title)).toBeNull();
   });
 
   // Two turns of one chat can overlap: both questions are stored before the cut answer.

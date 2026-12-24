@@ -6789,6 +6789,38 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     ]);
   });
 
+  // #4885: the person's turn holds the record that a regenerated answer was cut.
+  it("takes over the turn's cut record that a regeneration returns", async () => {
+    const { result } = await setupUngroundedAttachmentSession();
+    const question = message({ id: "u", role: "user", content: "Count." });
+    vi.mocked(sendDesktopChat).mockResolvedValue({
+      chat: chat({ selectedModel: "chat-attachments" }),
+      messages: [question, message({ id: "a", role: "assistant", content: "one, two" })],
+    });
+    act(() => result.current.setDraft("Count."));
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    const toolTranscript = {
+      schemaVersion: 1 as const,
+      exchanges: [],
+      cutAnswers: [{ reason: "length" as const, answer: "fingerprint" }],
+    };
+    vi.mocked(regenerateDesktopChat).mockResolvedValue({
+      chat: chat({ selectedModel: "chat-attachments" }),
+      messages: [
+        message({ id: "a", role: "assistant", content: "three" }),
+        { ...question, toolTranscript },
+      ],
+    });
+    await act(async () => {
+      await result.current.regenerateMessage("a");
+    });
+    expect(result.current.messages.find(({ id }) => id === "u")?.toolTranscript).toEqual(
+      toolTranscript,
+    );
+  });
+
   // FU-1219-16.1: the note said "included" for every document that was sent, also for one the server
   // had to leave out of the prompt. Only its receipt decides.
   it.each([false, true])(

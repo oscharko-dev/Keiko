@@ -6881,7 +6881,14 @@ export function ChatWindow({
           scrollable-region-focusable); role="log" keeps the implicit polite
           live-region semantics the previous aria-live="polite" provided.
           C090 — onScroll tracks whether the reader is near the bottom. */}
-          <ContinueAnswerProvider send={sendMessage}>
+          <ContinueAnswerProvider
+            send={
+              hasGroundingScope(activeChat) || (linkedGitChangeComparisons?.length ?? 0) > 0
+                ? undefined
+                : sendMessage
+            }
+            composerRef={composerInputRef}
+          >
             <ChatWindowLog
               regionRef={logRegionRef}
               stickRef={stickRef}

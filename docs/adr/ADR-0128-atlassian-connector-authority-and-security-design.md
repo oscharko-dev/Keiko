@@ -2084,8 +2084,9 @@ answer through an `answer-cut` update that logs only the reason. The records liv
 `chat_answer_cuts`, created beside the numbered migrations: 1.9.0 refuses a tool transcript with a
 key it does not know, and with it the whole Chat, but opens a store that has a table it does not
 read. After such a downgrade the text is there without the mark. The Chat words the record under
-that exact text and offers Continue answer while that answer is the Chat's last. A copy, voice and a coding handoff
-carry the note, the history sent to the model, recalled excerpts and the Git change description name
+that exact text and offers Continue answer while that answer is the Chat's last, its current version is
+shown and no folder, Pod or Git comparison is connected. A copy, voice and a coding handoff carry the
+note, the history sent to the model, recalled excerpts and the Git change description name
 the answer as cut off, neither the deterministic nor the model-written summary takes anything from
 it, and memory learning reads the person's words but not the unfinished text. A later run of the same turn that
 finishes the very same text withdraws the record (`answer-whole`). A cut answer gets no correction
@@ -2093,7 +2094,7 @@ round: a claimed effect in it is only marked. After settled tool calls the turn 
 their receipts (#4355), now with the true reason `output-exhausted`, and a cut correction round
 leaves the finished answer standing. A cut with no text is `GATEWAY_OUTPUT_EXHAUSTED`. Answers
 grounded in connected folders and Knowledge Pods carry no record; they state the cut as the
-`incomplete-answer` marker of their uncertainty list.
+`incomplete-answer` marker of their uncertainty list, which later turns read like a record.
 
 **Customer-defined issue templates (#4177, 2026-10-31).** A project lead defines what each issue
 type must look like and where in the workflow that applies; Keiko enforces it deterministically

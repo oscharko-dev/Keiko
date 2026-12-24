@@ -163,3 +163,24 @@ it("leads a cut answer with its note, so a later size cap cannot drop it (#4885)
   expect(noted[0]).toBe(rows[0]);
   expect(noted[1]?.content).toBe(`${CUT_ANSWER_NOTE}\none two`);
 });
+
+// #4885: a grounded answer keeps no record; its own marker says that it was cut.
+it("reads a grounded answer with the incomplete-answer marker as cut", () => {
+  const groundedAnswer = {
+    uncertainty: [{ kind: "incomplete-answer", claim: "cut", impactedAtomIds: [], emittedAtMs: 1 }],
+  } as unknown as ChatMessage["groundedAnswer"];
+  const rows = [{ id: "a1", role: "assistant", content: "one two", groundedAnswer }];
+  expect([...cutAnswerIds(rows, () => undefined)]).toEqual(["a1"]);
+});
+
+it("lets a record mark one answer only, so a later identical answer stays finished (#4885)", () => {
+  const rows = [
+    { id: "u1", role: "user", content: "a" },
+    { id: "a1", role: "assistant", content: "one two" },
+    { id: "u2", role: "user", content: "b" },
+    { id: "a2", role: "assistant", content: "one two" },
+  ];
+  const records = [{ reason: "length" as const, answer: chatTurnEndAnswerFingerprint("one two") }];
+  const cut = cutAnswerIds(rows, (user) => (user.id === "u1" ? records : undefined));
+  expect([...cut]).toEqual(["a1"]);
+});

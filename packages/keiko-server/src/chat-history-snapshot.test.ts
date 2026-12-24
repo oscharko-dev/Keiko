@@ -9,6 +9,7 @@ import {
   deriveContextProfile,
 } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { createInMemoryUiStore, type ChatMessage, type UiStore } from "./store/index.js";
+import { usableGatewayMessages } from "./conversation-gateway.js";
 import { captureChatHistory, checkpointFitsProfile } from "./chat-history-snapshot.js";
 import { rehydrateChatHistory } from "./chat-history-rehydration.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
@@ -852,5 +853,29 @@ describe("history of an answer cut at the length limit", () => {
     const history = captureChatHistory(store, chatId, current.id, profile(200), []);
     expect(JSON.stringify(history.earlierCompaction)).toContain("What now");
     expect(JSON.stringify(history.earlierCompaction)).not.toContain("drop table");
+  });
+
+  it("keeps the note where a restored checkpoint ends on the cut answer's question", () => {
+    const { store, chatId, add } = cutTurn();
+    const question = store.listMessages(chatId)[0];
+    if (question === undefined) throw new TypeError("Missing question");
+    const current = add("user", "Continue.");
+    const checkpoint = {
+      schemaVersion: CONTEXT_ENGINEERING_SCHEMA_VERSION,
+      laneId: "history-summary" as const,
+      reason: "manual maintenance",
+      itemsBefore: 1,
+      itemsAfter: 1,
+      tokensBefore: 100,
+      tokensAfter: 20,
+      conversationCoverage: {
+        version: 1 as const,
+        throughMessageId: question.id,
+        historyRevision: store.chatHistoryRevision(chatId),
+        contextWindowTokens: 4096,
+      },
+    };
+    const snapshot = captureChatHistory(store, chatId, current.id, profile(4096), [], checkpoint);
+    expect(JSON.stringify(usableGatewayMessages(snapshot.history))).toContain("is not complete");
   });
 });

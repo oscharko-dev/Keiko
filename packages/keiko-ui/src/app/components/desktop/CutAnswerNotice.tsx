@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode, type RefObject } from "react";
 import { chatCutAnswerReason, type ChatCutAnswer } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "./Icons";
@@ -12,19 +12,31 @@ const InfoIcon = Icons.info;
 /** How the window asks the model to go on; provided once around the conversation. */
 const ContinueAnswerContext = createContext<((prompt: string) => void) | undefined>(undefined);
 
-/** Continue answer is Keiko's own message: the composer's staged files stay for the person's. */
+/**
+ * Continue answer is Keiko's own message: the composer's staged files stay for the person's. Without
+ * `send` the action is not offered. The pressed button leaves the page with the send, so the focus
+ * goes to the composer.
+ */
 export function ContinueAnswerProvider({
   send,
+  composerRef,
   children,
 }: {
-  readonly send: (message: { readonly text: string; readonly withoutAttachments: true }) => unknown;
+  readonly send:
+    | ((message: { readonly text: string; readonly withoutAttachments: true }) => unknown)
+    | undefined;
+  readonly composerRef?: RefObject<{ focus: () => void } | null>;
   readonly children: ReactNode;
 }): ReactNode {
-  const onContinue = useCallback(
-    (text: string) => {
-      void send({ text, withoutAttachments: true });
-    },
-    [send],
+  const onContinue = useMemo(
+    () =>
+      send === undefined
+        ? undefined
+        : (text: string): void => {
+            void send({ text, withoutAttachments: true });
+            composerRef?.current?.focus();
+          },
+    [send, composerRef],
   );
   return (
     <ContinueAnswerContext.Provider value={onContinue}>{children}</ContinueAnswerContext.Provider>

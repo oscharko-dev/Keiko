@@ -5261,11 +5261,44 @@ describe("desktop chat SSE streaming handler", () => {
         "withdraws the record of a text finished later",
         async () => {
           const chatId = seedChat();
-          const input = turnInput(chatId);
-          const [user] = store.listMessages(chatId);
+          // The reply returns the person's turn too; its attached text must not travel with it.
+          const row = { chatId, runId: undefined, workflowId: undefined, taskType: undefined };
+          const rest = { ...row, workflowStatus: undefined, shortResult: undefined };
+          const user = store.createMessage({
+            ...rest,
+            role: "user",
+            content: "sum the file",
+            timestamp: 1,
+            documentContext: [
+              {
+                id: "d1",
+                displayName: "a.txt",
+                mimeType: "text/plain",
+                sizeBytes: 1,
+                extractedBytes: 1,
+                text: "x",
+                truncated: false,
+                truncationMarker: undefined,
+              },
+            ],
+          });
+          const earlier = store.createMessage({
+            ...rest,
+            role: "assistant",
+            content: "original answer",
+            timestamp: 2,
+          });
+          const input = makeReq({
+            chatId,
+            projectPath: projectDir,
+            content: "compute the total",
+            assistantMessageId: earlier.id,
+            modelId: CHAT_MODEL,
+            clientTurnId: "plain-completion-check",
+          });
           const answer = chatTurnEndAnswerFingerprint("The total is 12");
           store.updateChatToolTranscript(
-            user?.id ?? "",
+            user.id,
             { kind: "answer-cut", cut: { reason: "length", answer } },
             "earlier",
           );
@@ -5277,9 +5310,11 @@ describe("desktop chat SSE streaming handler", () => {
             },
           };
           const outcome = await handler(routeContext(input, captureRes().res), deps(model));
-          expect(store.findMessageById(user?.id ?? "")?.toolTranscript?.cutAnswers).toBeUndefined();
+          expect(store.findMessageById(user.id)?.toolTranscript?.cutAnswers).toBeUndefined();
           const { body } = outcome as { body: { messages: readonly ChatMessage[] } };
-          expect(body.messages.map(({ id }) => id)).toContain(user?.id);
+          expect(body.messages.some((m) => m.documentContext !== undefined)).toBe(false);
+          expect(body.messages.map(({ id }) => id)).toContain(user.id);
+          expect(body.messages.some((m) => m.documentContext !== undefined)).toBe(false);
         },
       );
 
