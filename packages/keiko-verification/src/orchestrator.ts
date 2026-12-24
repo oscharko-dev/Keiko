@@ -18,6 +18,7 @@ import {
   DEFAULT_COMMAND_RULES,
   DEFAULT_SANDBOX_POLICY,
   runCommand,
+  servedHostBackends,
   type CommandRule,
   type CommandResult,
   type NetworkPolicy,
@@ -74,6 +75,9 @@ import { buildAppliedLimits, type BreachedDimension } from "./limits.js";
 import { detectPackageManager } from "./package-dir.js";
 import { nodeResourceMonitor, type ResourceMonitor } from "./monitor.js";
 import { isPlannedMavenStep, MAVEN_EXECUTABLE, MAVEN_STEP_ENVIRONMENT } from "./maven.js";
+import { isPlannedPythonStep, PYTHON_EXECUTABLE, PYTHON_TEST_PROGRAM } from "./python.js";
+import { fetchPythonPackages, type PythonPackageSource } from "./python-fetch.js";
+import { fetchMavenPackages } from "./maven-fetch.js";
 import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX, NATIVE_SHELL_SKIP_PREFIX } from "./plan.js";
 import type {
   VerificationKind,
@@ -128,8 +132,13 @@ export interface VerificationDeps {
     | undefined;
   // #4496: the workspace the steps run in, when it is not `workspace` itself: a private copy that
   // leaves credential-named entries out. Asked for at each step, after the dependency bootstrap
-  // installed into `workspace`, so the first step's request makes the copy and the others share it.
+  // installed into `workspace`.
   readonly stepWorkspace?: (() => WorkspaceInfo) | undefined;
+  // Makes `stepWorkspace` ready (#4842): awaited before each admitted step, so the first one makes
+  // the copy, after the bootstrap, and a run without an admitted step never makes one. The approved
+  // scripts are proved against the copy, so it is there first. It rejects when the run's signal ends
+  // it, and the step is then cancelled.
+  readonly prepareStepWorkspace?: ((signal?: AbortSignal) => Promise<void>) | undefined;
   // Egress-enforcement policy for `network:"none"` steps. Default is "enforce-or-fail-closed": a
   // no-network verification step does not execute unless the caller attests an enforcing backend.
   readonly networkEnforcement?: NetworkEnforcementMode | undefined;
@@ -144,6 +153,9 @@ export interface VerificationDeps {
   // #4878: receives each macOS step's descendant sweep, so the server records that every process
   // the step started was proven ended (RunCommandDeps deps-level seam, keiko-tools exec.ts).
   readonly onDescendantsSwept?: RunCommandDeps["onDescendantsSwept"];
+  // Told of an installed Docker or Podman that does not answer and is therefore not used (#4947),
+  // when the run asked itself because its caller pinned no backends.
+  readonly onContainerEnginePassedOver?: ((engine: "docker" | "podman") => void) | undefined;
   readonly onDependencyBootstrapFailure?: DependencyBootstrapDeps["onFailure"];
   // Original cause of a refused final targeted-project guard, before it becomes a failed report.
   // The server owns redacted diagnostics; this port carries neither routine output nor a body.
@@ -162,6 +174,8 @@ export interface VerificationDeps {
   // #4877: the npm registry the dependency install reads from, resolved by the composing server from
   // the person's and administrator's npm configuration; npm's public registry when absent.
   readonly dependencyRegistry?: DependencyBootstrapDeps["registry"];
+  /** How a Python step's fetch reaches its packages (#4931). */
+  readonly pythonSource?: PythonPackageSource | undefined;
   // The bounded, redacted output of a step that did not pass (and of a failed dependency
   // bootstrap), handed over as it happens and never written into the report: the report is
   // persisted as body-free evidence, while the caller may forward the excerpt to the actor that
@@ -239,6 +253,13 @@ export const VERIFICATION_COMMAND_RULES: readonly CommandRule[] = Object.freeze(
       "--file",
       "--define",
     ]),
+  },
+  // A Python project's tests (#4931): the constant program that puts the fetched packages first and
+  // runs pytest, nothing else (isPlannedPythonStep).
+  {
+    executable: PYTHON_EXECUTABLE,
+    allowedSubcommands: Object.freeze([PYTHON_TEST_PROGRAM]),
+    requiredLeadingFlags: Object.freeze(["-B", "-c"]),
   },
   ...DEFAULT_COMMAND_RULES,
 ]);
@@ -590,6 +611,7 @@ function isValidVerificationStep(step: VerificationStep): boolean {
     return true;
   }
   if (step.command === MAVEN_EXECUTABLE) return isPlannedMavenStep(step);
+  if (step.command === PYTHON_EXECUTABLE) return isPlannedPythonStep(step);
   return step.kind === "targeted-test" ? isValidTargetedStep(step) : isValidScriptStep(step);
 }
 
@@ -1038,10 +1060,52 @@ function otherManagerTreeMissing(
   return !fs.exists(join(root, "node_modules")) && !fs.exists(join(root, ".pnp.cjs"));
 }
 
+// A Python or Maven plan fetches its packages; every other plan installs with npm where it needs to.
+// Whichever ran, one that did not succeed hands its redacted output tail to the caller's seam
+// exactly like a failed step does.
+async function dependenciesFor(
+  plan: VerificationPlan,
+  host: StepHost,
+): Promise<DependencyBootstrapOutcome | undefined> {
+  const outcome = await preparedDependencies(plan, host);
+  if (outcome?.excerpt !== undefined) {
+    const { excerpt } = outcome;
+    host.deps.onStepOutput?.({ step: "dependencies", scriptName: undefined, excerpt });
+  }
+  return outcome;
+}
+
+function preparedDependencies(
+  plan: VerificationPlan,
+  host: StepHost,
+): Promise<DependencyBootstrapOutcome | undefined> {
+  const planned = (command: string): boolean =>
+    plan.steps.some((step) => step.command === command && step.skipReason === undefined);
+  const python = planned(PYTHON_EXECUTABLE);
+  if ((!python && !planned(MAVEN_EXECUTABLE)) || !someStepCanRun(plan, host.deps)) {
+    return bootstrapDependencies(plan, host);
+  }
+  const { deps } = host;
+  const fetch = {
+    workspace: deps.workspace,
+    fs: deps.fs ?? nodeWorkspaceFs,
+    spawn: host.baseSpawn,
+    processEnv: deps.processEnv ?? process.env,
+    now: deps.now ?? Date.now,
+    signal: deps.signal,
+    resolveExecutable: deps.resolveExecutable,
+    platform: deps.platform,
+    onTerminated: deps.onTerminated,
+    onFailure: deps.onDependencyBootstrapFailure,
+  };
+  return python
+    ? fetchPythonPackages({ ...fetch, source: deps.pythonSource })
+    : fetchMavenPackages(fetch);
+}
+
 // ADR-0043 D17: decide about, and if needed install, the workspace's dependencies before the first
 // script step. Nothing is done for a plan without a consumer, or when the caller left the bootstrap
-// off; a bootstrap that did not succeed hands its redacted output tail to the caller's seam exactly
-// like a failed step does.
+// off.
 async function bootstrapDependencies(
   plan: VerificationPlan,
   host: StepHost,
@@ -1069,7 +1133,7 @@ async function bootstrapDependencies(
     bootstrap.registry,
   );
   if (bootstrapPlan.kind === "none") return undefined;
-  const outcome = await runDependencyBootstrap(bootstrapPlan, {
+  return runDependencyBootstrap(bootstrapPlan, {
     ...bootstrap,
     windowsHostAfterProbe: (error) => {
       if (!selectWorkbenchHost(host, error) || !someStepCanRun(plan, host.deps)) return undefined;
@@ -1079,10 +1143,6 @@ async function bootstrapDependencies(
       };
     },
   });
-  if (outcome.excerpt !== undefined) {
-    deps.onStepOutput?.({ step: "dependencies", scriptName: undefined, excerpt: outcome.excerpt });
-  }
-  return outcome;
 }
 
 // A nested npm package installs into its own folder, still behind the same workspace boundary.
@@ -1369,6 +1429,16 @@ function narrowerWorkbenchStep(
   );
 }
 
+// Whether the workspace of the steps is ready; false when the run was cancelled meanwhile.
+async function stepWorkspacePrepared(deps: VerificationDeps): Promise<boolean> {
+  try {
+    await deps.prepareStepWorkspace?.(deps.signal);
+  } catch (error) {
+    if (deps.signal?.aborted !== true) throw error;
+  }
+  return deps.signal?.aborted !== true;
+}
+
 // One admitted step: bind the approved script bytes where the host runs them itself, refuse a step
 // whose scripts are not the approved ones, run it, prove the scripts again once it ended (a nested
 // package-manager call may have read a changed file) and report its output.
@@ -1385,6 +1455,19 @@ async function executeStep(
       `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}network egress isolation required but no enforcing sandbox backend is available on this host; refusing to execute untrusted code`,
     );
   }
+  // Awaited only when a copy has to be made, so every other step keeps its scheduling.
+  if (input.prepareStepWorkspace !== undefined && !(await stepWorkspacePrepared(input)))
+    return cancelledResult(step);
+  return executePreparedStep(step, host, resolution.network, deadline);
+}
+
+async function executePreparedStep(
+  step: VerificationStep,
+  host: StepHost,
+  network: NetworkPolicy,
+  deadline: number | undefined,
+): Promise<VerificationResult> {
+  const input = host.deps;
   const deps = workbenchStepDeps(input);
   if (deps === undefined) return missingStepCopy(step, input);
   const bound = bindStep(step, deps);
@@ -1393,7 +1476,7 @@ async function executeStep(
   const boundRun = bound?.kind === "bound" ? bound : undefined;
   const { baseSpawn, monitor } = host;
   const started = globalThis.performance.now();
-  const run = await runStep(step, deps, baseSpawn, monitor, resolution.network, boundRun, deadline);
+  const run = await runStep(step, deps, baseSpawn, monitor, network, boundRun, deadline);
   const narrowed = narrowerWorkbenchStep(step, host, run, started);
   if (narrowed !== undefined) return narrowed;
   if (selectWorkbenchHost(host, run.error, run.abortReason)) {
@@ -1401,7 +1484,7 @@ async function executeStep(
     return executeStep(step, host, started + step.limits.wallTimeMs);
   }
   const settled = settleStep(step, deps, run, monitor, boundRun !== undefined);
-  return explainScriptRefusal(settled, step, { ...host, deps }, run, started, resolution.network);
+  return explainScriptRefusal(settled, step, { ...host, deps }, run, started, network);
 }
 
 const SCRIPT_PROBE_TIMEOUT_MS = 30_000;
@@ -1548,7 +1631,34 @@ function validWorkbenchHost(deps: VerificationDeps): boolean {
   );
 }
 
-export async function runVerification(
+// A caller that pinned no backends (`keiko verify`, a workflow) gets the host's, without a Docker or
+// Podman that is installed and does not answer (#4947).
+function servedBackendsFor(deps: VerificationDeps): ReturnType<typeof servedHostBackends> {
+  if (deps.sandboxAvailability !== undefined) return undefined;
+  return servedHostBackends({
+    cwd: deps.workspace.root,
+    processEnv: deps.processEnv ?? process.env,
+    platform: deps.platform ?? process.platform,
+    windowsAppContainer: deps.windowsStepSupervisor !== undefined,
+    onTerminated: deps.onTerminated,
+  });
+}
+
+export function runVerification(
+  plan: VerificationPlan,
+  deps: VerificationDeps,
+): Promise<VerificationReport> {
+  // Awaited only when a container engine has to be asked, for the reason the bootstrap gives below.
+  const served = servedBackendsFor(deps);
+  if (served === undefined) return runVerificationOn(plan, deps);
+  return served.then(({ availability: sandboxAvailability, engines }) => {
+    for (const { engine, answer } of engines)
+      if (answer !== "answered") deps.onContainerEnginePassedOver?.(engine);
+    return runVerificationOn(plan, { ...deps, sandboxAvailability });
+  });
+}
+
+async function runVerificationOn(
   plan: VerificationPlan,
   deps: VerificationDeps,
 ): Promise<VerificationReport> {
@@ -1568,9 +1678,7 @@ export async function runVerification(
   // Awaited only when enabled: the default path keeps the exact scheduling it always had, so a
   // caller that aborts or advances timers right after starting a run sees no extra tick.
   const bootstrap =
-    (deps.dependencyBootstrap ?? "off") === "auto"
-      ? await bootstrapDependencies(plan, host)
-      : undefined;
+    (deps.dependencyBootstrap ?? "off") === "auto" ? await dependenciesFor(plan, host) : undefined;
   if (bootstrap !== undefined && stepsLackDependencies(bootstrap, host.deps)) {
     const results = dependenciesUnavailableResults(plan, bootstrap);
     return finishReport(workspaceRoot, results, false, startedAtMs, now, bootstrap.summary);

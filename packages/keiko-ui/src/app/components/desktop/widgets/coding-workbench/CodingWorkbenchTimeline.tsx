@@ -55,8 +55,9 @@ import {
 } from "@/lib/coding-workbench-interaction";
 import { useLocale, type Locale } from "@/lib/i18n";
 import { isActivityLogCorrelationId } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { AnswerCopyButton, type AnswerCopyButtonLabels } from "../../AnswerCopyButton";
-import { SupportReportButton } from "../../SupportReportButton";
+import { CopyButton } from "../../copy/CopyButton";
+import { CodingWorkbenchRunReport } from "./CodingWorkbenchRunReport";
+import { unrunCheckSentences } from "./CodingWorkbenchTurnLines";
 import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
 import { SafeMarkdownBoundary } from "../../SafeMarkdown";
 import {
@@ -79,7 +80,7 @@ import {
   runStartingMcpServers,
   settledRunState,
   verificationCounts,
-  verificationDidNotStart,
+  runEndedUnchecked,
 } from "./codingWorkbenchRunFacts";
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
 import {
@@ -92,6 +93,7 @@ import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { Icons } from "../../Icons";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import { workbenchNoticeMarks } from "./codingWorkbenchNotice";
+import { CodingWorkbenchSentFiles } from "./CodingWorkbenchSentFiles";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useSecondClock } from "./useSecondClock";
 import { useReportModelSpeed } from "../../model-speed/ModelSpeedReadingContext";
@@ -281,6 +283,8 @@ export interface CodingWorkbenchTimelineProps {
   readonly awaitingApprovalCallId?: string | undefined;
   /** The run is paused for the repository's build-file trust decision (`workspace-script-trust`). */
   readonly pausedForTrust?: boolean | undefined;
+  /** What the result card below already states, so no row says it a second time. */
+  readonly inCard?: OutcomeInCard | undefined;
 }
 
 // The call a pending approval holds back reaches the tool rows through a context for the same reason.
@@ -433,6 +437,7 @@ function useTimelineView(
     readonly activity: UseCodingWorkbenchSafeActivityResult;
     readonly generating: boolean;
     readonly active: boolean;
+    readonly inCard: OutcomeInCard;
   },
   showEvents: boolean,
 ): {
@@ -446,7 +451,7 @@ function useTimelineView(
   const allItems = useTimelineItems(run.events, run.activity, run.generating, run.active);
   const query = useDeferredValue(useContext(TranscriptQuery));
   const modelTexts = useModelTextsView(run.activity);
-  const shown = useShownItems(allItems, showEvents);
+  const shown = useShownItems(allItems, showEvents, run.inCard);
   const items = useMemo(
     () =>
       query === ""
@@ -492,12 +497,13 @@ export function Timeline({
   modelHeld = false,
   hideFirstStepWait,
   technical,
+  inCard = NOTHING_IN_CARD,
 }: CodingWorkbenchTimelineProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const titleRef = useTitleRef(focusRef);
   const [showEvents, setShowEvents] = useState(false);
   const { allItems, items, timeline, attention, modelTexts, toolDetails } = useTimelineView(
-    { events, activity, generating, active },
+    { events, activity, generating, active, inCard },
     showEvents,
   );
   if (!active && allItems.length + questions.questions.length === 0 && !attention) return null;
@@ -522,9 +528,8 @@ export function Timeline({
         <QuestionSummary questions={questions} />
         <TimelineMessages items={items} timeline={timeline} t={t} />
         <RunModelProgress
-          {...{ activity, events, t }}
+          {...{ activity, events, t, hideWait: hideFirstStepWait }}
           generating={generating && !modelHeld}
-          hideWait={hideFirstStepWait}
         />
       </WorkbenchSection>
     </TimelineContexts>
@@ -782,20 +787,47 @@ function StartingMcpWait({
   );
 }
 
-// The rows shown: routine events stay behind the run details toggle, attention events never do.
+interface OutcomeInCard {
+  /** The run whose end the card states. */
+  readonly runId: string | undefined;
+  /** When the request began whose checks it states; the checks before it keep their rows. */
+  readonly checksSince?: number | undefined;
+}
+
+const NOTHING_IN_CARD: OutcomeInCard = { runId: undefined };
+
+// The rows shown: routine events stay behind the run details toggle. An event that asks for
+// attention is always shown, unless it is the run's end and the result card already states it.
 function useShownItems(
   allItems: readonly TimelineItem[],
   showEvents: boolean,
+  { runId, checksSince }: OutcomeInCard,
 ): readonly TimelineItem[] {
   return useMemo(
     () =>
       groupCompletedTools(
         allItems.filter(
-          (item) => showEvents || item.kind !== "event" || itemTone(item) === "attention",
+          (item) =>
+            showEvents ||
+            item.kind !== "event" ||
+            (itemTone(item) === "attention" && !tellsEndOf(item, { runId, checksSince })),
         ),
       ),
-    [allItems, showEvents],
+    [allItems, showEvents, runId, checksSince],
   );
+}
+
+function tellsEndOf(
+  { event, turnFailureProgress }: Extract<TimelineItem, { kind: "event" }>,
+  { runId, checksSince = 0 }: OutcomeInCard,
+): boolean {
+  if (event.runId !== runId) return false;
+  // The call of a red check stays in view with its own state; its summary would say it again.
+  const summary =
+    event.kind === "runtime-event" &&
+    event.verificationSummary !== undefined &&
+    Date.parse(event.occurredAt) >= checksSince;
+  return event.kind === "status" || turnFailureProgress === "terminal" || summary;
 }
 
 function TimelineHeading({
@@ -1738,36 +1770,10 @@ function MessageRow({
           <div className={styles.messageText}>
             <MessageContent message={item.message} runId={item.runId} live={item.live} t={t} />
           </div>
-          <SentFilesNote message={item.message} t={t} />
+          <CodingWorkbenchSentFiles message={item.message} runId={item.runId} />
         </article>
       )}
     </li>
-  );
-}
-
-// The images and PDFs a person sent with a prompt, named under it as the chat names its sent files
-// (`SentImagesNote`); a plain labelled note, since the log already announces the new row.
-function SentFilesNote({
-  message,
-  t,
-}: {
-  readonly message: CodingSafeActivityMessage;
-  readonly t: CodingWorkbenchTranslate;
-}): ReactNode {
-  const attachments = message.attachments ?? [];
-  if (attachments.length === 0) return null;
-  const label = t("codingWorkbench.activity.attachments");
-  return (
-    <div role="note" className="sent-docs-note" aria-label={label}>
-      <span className="sent-docs-note-label">{label}</span>
-      <ul className="sent-docs-note-list">
-        {attachments.map((attachment, index) => (
-          <li key={`${String(index)}:${attachment.name}`} className="sent-docs-note-item">
-            {attachment.name}
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }
 
@@ -2119,7 +2125,7 @@ function AssistantAnswer({
       />
       {fold.foldable ? <AnswerFoldControl fold={fold} runId={runId} t={t} /> : null}
       <OutputLimitNote message={message} t={t} />
-      {live ? null : <AnswerActions shown={shown} runId={runId} t={t} />}
+      {live ? null : <AnswerActions shown={shown} runId={runId} />}
     </>
   );
 }
@@ -2127,11 +2133,9 @@ function AssistantAnswer({
 function AnswerActions({
   shown,
   runId,
-  t,
 }: {
   readonly shown: ShownAnswer;
   readonly runId: string;
-  readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   if (shown.source.trim().length === 0) return null;
   return (
@@ -2140,7 +2144,6 @@ function AnswerActions({
         text={shown.source}
         partial={shown.state !== "whole"}
         runId={runId}
-        t={t}
       />
     </div>
   );
@@ -2223,30 +2226,21 @@ function WorkbenchAnswerCopyButton({
   text,
   partial,
   runId,
-  t,
 }: {
   readonly text: string;
   /** A cut, failed or still loading answer is never copied as if it were the model's full text. */
   readonly partial: boolean;
   readonly runId: string;
-  readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  const labels = useMemo<AnswerCopyButtonLabels>(
-    () => ({
-      copy: t("codingWorkbench.activity.copy.answer"),
-      copied: t("codingWorkbench.activity.copy.copied"),
-      copiedStatus: t("codingWorkbench.activity.copy.copiedStatus"),
-      failedStatus: t("codingWorkbench.activity.copy.failedStatus"),
-    }),
-    [t],
-  );
   const onOutcome = useCallback(
     (error?: unknown) => {
       reportWorkbenchAnswerCopy(runId, error);
     },
     [runId],
   );
-  return <AnswerCopyButton text={text} labels={labels} onOutcome={onOutcome} partial={partial} />;
+  // A prefix is never offered as if it were the answer.
+  if (partial) return null;
+  return <CopyButton what="answer" place="row" text={text} onOutcome={onOutcome} />;
 }
 
 function reportWorkbenchAnswerCopy(runId: string, error?: unknown): void {
@@ -2319,8 +2313,7 @@ function useStepRow(props: ToolRowProps): ToolRowLayout &
   const layout = useToolRowLayout(props);
   const { item } = props;
   const deferred = isFileChangeTool(item.tool);
-  const automatic =
-    opensWithFailure(layout.origin) || OPEN_WITH_REASON_STATES.has(layout.shownState);
+  const automatic = opensWithFailure(layout.origin) || opensToReason(item.tool, layout.shownState);
   const fileAutoOpen = deferred && automatic;
   const [disclosure, setDisclosure] = useState({ automatic: fileAutoOpen, open: fileAutoOpen });
   if (disclosure.automatic !== fileAutoOpen)
@@ -2373,7 +2366,8 @@ function StepRow(props: ToolRowProps): ReactNode {
         {showBody ? (
           <ToolRowBody
             tool={tool}
-            reading={detail?.status === "reading"}
+            runId={item.runId}
+            detail={detail}
             origin={origin}
             state={shownState}
             t={t}
@@ -2590,7 +2584,7 @@ function CommandBody({
   return (
     <div className={styles.cmpCmdBody}>
       <CommandWhy tool={tool} origin={origin} state={state} t={t} />
-      <CommandDetailStatus tool={tool} runId={runId} detail={detail} t={t} />
+      <ToolDetailReadStatus kind="command" tool={tool} runId={runId} detail={detail} t={t} />
       {detail === undefined || detail.status === "read" ? (
         <>
           <CommandError text={tool.presentation?.errorText} t={t} />
@@ -2635,12 +2629,27 @@ function CommandWhy({ tool, origin, state, t }: CommandFactsProps): ReactNode {
   );
 }
 
-function CommandDetailStatus({
+const DETAIL_READ_KEYS = {
+  command: {
+    gone: "codingWorkbench.activity.commandRow.unavailable",
+    failed: "codingWorkbench.activity.commandRow.readFailed",
+  },
+  step: {
+    gone: "codingWorkbench.activity.stepRow.unavailable",
+    failed: "codingWorkbench.activity.stepRow.readFailed",
+  },
+} as const;
+
+// A shed text that is gone or could not be read says so on its row, and a failed read can be asked
+// again. One line for command rows and every other step (#4884).
+function ToolDetailReadStatus({
+  kind,
   tool,
   runId,
   detail,
   t,
 }: {
+  readonly kind: keyof typeof DETAIL_READ_KEYS;
   readonly tool: CodingSafeActivityTool;
   readonly runId: string;
   readonly detail: CodingWorkbenchToolDetailState | undefined;
@@ -2648,14 +2657,12 @@ function CommandDetailStatus({
 }): ReactNode {
   const { retry } = useContext(ToolDetailsContext);
   if (detail?.status === "gone") {
-    return (
-      <p className={styles.cmpToolHint}>{t("codingWorkbench.activity.commandRow.unavailable")}</p>
-    );
+    return <p className={styles.cmpToolHint}>{t(DETAIL_READ_KEYS[kind].gone)}</p>;
   }
   if (detail?.status !== "failed") return null;
   return (
     <p className={styles.cmpToolHint}>
-      {t("codingWorkbench.activity.commandRow.readFailed")}{" "}
+      {t(DETAIL_READ_KEYS[kind].failed)}{" "}
       <button
         type="button"
         className={styles.cmpCmdRetry}
@@ -2692,14 +2699,16 @@ function ToolRowTitle({
 // An opened row: a failure's plain explanation and duration first, then the call's own text.
 function ToolRowBody({
   tool,
-  reading,
+  runId,
+  detail,
   origin,
   state,
   t,
 }: {
   readonly tool: CodingSafeActivityTool;
-  /** The row's shed texts are being read: it shows them once they arrive, no notice before. */
-  readonly reading: boolean;
+  readonly runId: string;
+  /** How reading the row's shed texts stands: they show once they arrive, no notice before. */
+  readonly detail: CodingWorkbenchToolDetailState | undefined;
   readonly origin: CodingSafeActivityToolFailureOrigin | undefined;
   readonly state: ShownToolState;
   readonly t: CodingWorkbenchTranslate;
@@ -2714,7 +2723,10 @@ function ToolRowBody({
           <ToolRowDuration tool={tool} t={t} />
         </>
       )}
-      {reading ? null : <ToolTextDetail tool={tool} t={t} />}
+      <ToolDetailReadStatus kind="step" tool={tool} runId={runId} detail={detail} t={t} />
+      {detail === undefined || detail.status === "read" ? (
+        <ToolTextDetail tool={tool} t={t} />
+      ) : null}
       <ToolPresentationDetails tool={tool} t={t} />
     </>
   );
@@ -2916,20 +2928,30 @@ const UNRUN_VERIFICATION_OUTCOMES: ReadonlySet<CodingSafeActivityVerificationOut
   "dependencies-unavailable",
 ]);
 
-// The cards that open to the reason they ended as they did, rather than staying a one-line row.
+// The cards that open to the reason they ended as they did. A check that did not run, and a commit,
+// push or pull request that did not happen, stay one line with their state: the result card says why,
+// once. No card speaks of the other Git steps, so those open.
 const OPEN_WITH_REASON_STATES: ReadonlySet<ShownToolState> = new Set([
   "failed",
   "denied",
   "exited",
-  "waiting-for-trust",
-  "no-runnable-steps",
-  "not-run",
-  "isolation-unavailable",
-  "scripts-refused",
-  "dependencies-unavailable",
-  "not-done",
   "waiting-for-approval",
 ]);
+
+const STEPS_OF_THE_RESULT_CARD: ReadonlySet<string> = new Set([
+  "keiko_git_commit",
+  "keiko_git_push",
+  "keiko_pull_request",
+  "keiko_git_execute",
+]);
+
+function opensToReason(tool: CodingSafeActivityTool, state: ShownToolState): boolean {
+  if (OPEN_WITH_REASON_STATES.has(state)) return true;
+  // An execute that redeems a stage or unstage names that step.
+  const inCard =
+    STEPS_OF_THE_RESULT_CARD.has(tool.tool) && tool.presentation?.gitAction === undefined;
+  return state === "not-done" && !inCard;
+}
 
 function unfinishedGitState(
   outcome: CodingSafeActivityGitOutcome | undefined,
@@ -3008,6 +3030,8 @@ function failedToolState(tool: CodingSafeActivityTool): ShownToolState {
   const exitCode = tool.presentation?.exitCode;
   if (exitCode !== undefined && exitCode !== 0) return "exited";
   const outcome = tool.presentation?.verificationOutcome;
+  // The call is over, so nothing waits any more: the check did not run for want of that decision.
+  if (outcome === "waiting-for-trust") return "not-run";
   return isUnrunVerificationOutcome(outcome) ? outcome : tool.state;
 }
 
@@ -3042,15 +3066,21 @@ function ToolOutcome({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const verificationOutcome = tool.presentation?.verificationOutcome;
-  if (verificationOutcome !== undefined) {
-    return (
-      <p className={styles.cmpToolOutcome}>
-        {t(`codingWorkbench.activity.verification.${verificationOutcome}`)}
-      </p>
-    );
-  }
-  const sentence = toolOutcomeSentence(tool, state, t);
+  const sentence =
+    verificationOutcome === undefined
+      ? toolOutcomeSentence(tool, state, t)
+      : verificationOutcomeSentence(verificationOutcome, t);
   return sentence === undefined ? null : <p className={styles.cmpToolOutcome}>{sentence}</p>;
+}
+
+// Why a check did not run reads word for word as in the result card.
+function verificationOutcomeSentence(
+  outcome: CodingSafeActivityVerificationOutcome,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (!isUnrunVerificationOutcome(outcome))
+    return t(`codingWorkbench.activity.verification.${outcome}`);
+  return unrunCheckSentences(outcome, t);
 }
 
 // The sentence follows the badge the row shows, never the raw outcome: a proposal taken up by a later
@@ -3312,21 +3342,16 @@ function EventRow({
   );
 }
 
-/**
- * A run that settled `failed` offers the existing user-initiated error report. The server uses the
- * run id as the run's Activity Log correlation id, so the report selects that run's lines; an id
- * that is not a valid correlation id falls back to the most recent registered failure.
- */
+/** A run that settled `failed` offers the existing user-initiated error report. */
 function RunFailureReport({
   event,
 }: {
   readonly event: CodingWorkbenchRuntimeSseEvent;
 }): ReactNode {
   if (!eventOffersErrorReport(event)) return null;
-  const correlationId = isActivityLogCorrelationId(event.runId) ? event.runId : undefined;
   return (
     <p className={styles.timelineDetail} data-run-failure-report="">
-      <SupportReportButton correlationId={correlationId} errorKey={`coding-run-${event.runId}`} />
+      <CodingWorkbenchRunReport runId={event.runId} />
     </p>
   );
 }
@@ -3439,7 +3464,7 @@ function eventTone(event: CodingWorkbenchRuntimeSseEvent): "attention" | "routin
 
 function eventAttentionSeverity(event: CodingWorkbenchRuntimeSseEvent): "warning" | "error" {
   // #4878: a governed check that did not start remains an actionable verification gap.
-  if (event.kind === "status" && verificationDidNotStart(event)) return "warning";
+  if (event.kind === "status" && runEndedUnchecked(event)) return "warning";
   const summary = event.kind === "runtime-event" ? event.verificationSummary : undefined;
   return summary !== undefined && verificationCounts(summary).failed === 0 ? "warning" : "error";
 }

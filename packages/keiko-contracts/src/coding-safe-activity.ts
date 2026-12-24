@@ -28,6 +28,18 @@ export const CODING_SAFE_ACTIVITY_ATTACHMENT_KINDS = ["image", "document"] as co
 export const CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE = 16;
 /** The longest attached file name the feed carries; a longer one is shortened. */
 export const CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS = 120;
+/** The picture formats a sent picture may be read back in: the ones a run's model accepts. */
+export const CODING_SAFE_ACTIVITY_PICTURE_MIMES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+] as const;
+/**
+ * The largest base64 text of one sent picture. A run's prompts carry at most 1 MiB of files
+ * together (`CODING_WORKBENCH_PROMPT_RUN_FILES_MAX_BYTES`), so this admits every picture sent.
+ */
+export const CODING_SAFE_ACTIVITY_MAX_PICTURE_BASE64_CHARS = 4 * Math.ceil((1_024 * 1_024) / 3);
 export const CODING_SAFE_ACTIVITY_TOOL_STATES = [
   "pending",
   "running",
@@ -589,6 +601,23 @@ export interface CodingSafeActivityToolDetail extends CodingSafeActivityToolDeta
   readonly callId: string;
 }
 
+export type CodingSafeActivityPictureMime = (typeof CODING_SAFE_ACTIVITY_PICTURE_MIMES)[number];
+
+/**
+ * A picture a person sent with a message, read through the authenticated app-session channel. The
+ * feed names it (`attachments[index]`); its bytes are held beside the feed while the feed lists the
+ * message, so the history can show it.
+ */
+export interface CodingSafeActivitySentPicture {
+  readonly schemaVersion: typeof CODING_SAFE_ACTIVITY_CONTRACT_VERSION;
+  readonly runId: string;
+  readonly messageId: string;
+  /** The picture's place in the message's `attachments`. */
+  readonly index: number;
+  readonly mime: CodingSafeActivityPictureMime;
+  readonly base64: string;
+}
+
 export interface CodingSafeActivityTool {
   readonly callId: string;
   /** Closed-adapter safe label only; raw arguments/results and provider data are absent. */
@@ -1053,6 +1082,59 @@ export function validateCodingSafeActivityAnswerPage(
     errors.push("answerPage.part is invalid");
   validateAnswerPageText(value, errors);
   if (typeof value.truncated !== "boolean") errors.push("answerPage.truncated must be a boolean");
+  return result(value, errors);
+}
+
+const SENT_PICTURE_KEYS = [
+  "schemaVersion",
+  "runId",
+  "messageId",
+  "index",
+  "mime",
+  "base64",
+] as const;
+
+/** Whether `value` is the place of a file in a message's bounded attachment list. */
+export function isCodingSafeActivityAttachmentIndex(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value < CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE
+  );
+}
+
+/** Whether `value` is a non-empty, bounded and strictly padded base64 text of a sent picture. */
+export function isCodingSafeActivityPictureBase64(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= CODING_SAFE_ACTIVITY_MAX_PICTURE_BASE64_CHARS &&
+    value.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]+={0,2}$/u.test(value)
+  );
+}
+
+/** Validates one sent picture: exact keys, safe ids, a listed format and bounded base64 bytes. */
+export function validateCodingSafeActivitySentPicture(
+  value: unknown,
+): CodingWorkbenchValidationResult<CodingSafeActivitySentPicture> {
+  if (!isRecord(value)) return invalid("safe activity sent picture must be an object");
+  const errors = exactKeys(value, SENT_PICTURE_KEYS, "sentPicture");
+  if (value.schemaVersion !== CODING_SAFE_ACTIVITY_CONTRACT_VERSION) {
+    errors.push("sentPicture.schemaVersion is invalid");
+  }
+  validateSafeId(value.runId, "sentPicture.runId", errors, 128);
+  validateSafeId(value.messageId, "sentPicture.messageId", errors, 128);
+  if (!isCodingSafeActivityAttachmentIndex(value.index)) {
+    errors.push("sentPicture.index is invalid");
+  }
+  if (!isOneOf(value.mime, CODING_SAFE_ACTIVITY_PICTURE_MIMES)) {
+    errors.push("sentPicture.mime is invalid");
+  }
+  if (!isCodingSafeActivityPictureBase64(value.base64)) {
+    errors.push("sentPicture.base64 is invalid");
+  }
   return result(value, errors);
 }
 

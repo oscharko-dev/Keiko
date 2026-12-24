@@ -23,31 +23,6 @@
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
     <style>
-      .sev-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 13px;
-      }
-      .sev-table th {
-        text-align: left;
-        font-family: var(--font-mono);
-        font-size: 10px;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: var(--fg-faint);
-        font-weight: 500;
-        padding: 0 14px 12px;
-        border-bottom: 1px solid var(--line);
-      }
-      .sev-table td {
-        padding: 14px;
-        border-bottom: 1px solid var(--line-soft);
-        vertical-align: middle;
-        color: var(--fg-muted);
-      }
-      .sev-table tr:last-child td {
-        border-bottom: 0;
-      }
       .sev-name {
         display: inline-flex;
         align-items: center;
@@ -269,6 +244,29 @@
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+      .mock-comp .ph.typed {
+        color: var(--fg);
+      }
+      .mock .c-banner {
+        font-size: 12.5px;
+      }
+      .mock-app {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--border-default);
+        font-size: 13px;
+      }
+      .mock-app .c-banner {
+        flex: 1;
+        min-width: 0;
+      }
+      .sub-h {
+        margin: 28px 0 6px;
+        font: 600 15px var(--font-ui);
+        color: var(--fg);
+      }
       .mock-comp .send {
         flex: none;
         width: 26px;
@@ -278,6 +276,28 @@
         display: grid;
         place-items: center;
         color: var(--fg-faint);
+      }
+      /* What the person can pass on: the code and the support ID. */
+      .c-msg-ref {
+        display: block;
+        color: var(--fg-faint);
+        font: 11px/1.6 var(--font-mono);
+      }
+      .c-msg-copy {
+        display: inline-grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+        color: var(--fg-muted);
+        cursor: pointer;
+      }
+      .c-msg-copy:hover {
+        background: var(--button-ghost-surface-hover);
+        color: var(--fg);
       }
       .mock-cap {
         margin-top: 8px;
@@ -318,48 +338,6 @@
           grid-template-columns: 1fr;
         }
       }
-      @media (max-width: 46rem), (min-width: 901px) and (max-width: 1110px) {
-        .map-table,
-        .map-table tbody,
-        .map-table tr {
-          display: block;
-        }
-        .map-table thead {
-          position: absolute;
-          inline-size: 1px;
-          block-size: 1px;
-          overflow: hidden;
-          clip-path: inset(50%);
-        }
-        .map-table tbody tr {
-          border-bottom: 1px solid var(--border-default);
-          padding-block: var(--space-4);
-        }
-        .map-table tbody td {
-          display: block;
-          width: auto;
-          border: 0;
-          padding: var(--space-2) 0;
-        }
-        .map-table tbody td::before {
-          display: block;
-          font-size: var(--text-label);
-          font-weight: var(--weight-semibold);
-          color: var(--text-secondary);
-        }
-        .map-table td:first-child::before {
-          content: "State" / "";
-        }
-        .map-table td:nth-child(2)::before {
-          content: "Level" / "";
-        }
-        .map-table td:nth-child(3)::before {
-          content: "Tone" / "";
-        }
-        .map-table td:nth-child(4)::before {
-          content: "Example" / "";
-        }
-      }
     </style>
   </head>
   <body class="ds">
@@ -367,6 +345,8 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="marks.js"></script>
+    <script src="specimen.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -436,7 +416,7 @@
                 <td>
                   <span class="sev-name"
                     ><span class="sev-ic h"
-                      ><span class="ico" data-licon="llm" data-size="20"></span></span
+                      ><span class="ico" data-licon="model" data-size="20"></span></span
                     >Hint</span
                   >
                 </td>
@@ -516,7 +496,8 @@
                   <span class="sev-swatch" style="--sev-c: var(--feedback-danger)"><i></i>Red</span>
                 </td>
                 <td class="ex">
-                  A run or a save failed, a connection dropped mid-answer, a check could not start.
+                  A run, a check or a save failed, the coding service ended or a run reached its
+                  limit, a connection dropped mid-answer.
                 </td>
               </tr>
               <tr>
@@ -526,7 +507,8 @@
                   <span class="sev-swatch" style="--sev-c: var(--feedback-danger)"><i></i>Red</span>
                 </td>
                 <td class="ex">
-                  A write stopped halfway, unsaved changes would be discarded, a delete is final.
+                  The old version of a file is gone, unsaved changes would be discarded, a delete is
+                  final.
                 </td>
               </tr>
               <tr>
@@ -536,7 +518,8 @@
                   <span class="sev-swatch" style="--sev-c: var(--feedback-danger)"><i></i>Red</span>
                 </td>
                 <td class="ex">
-                  A secret in output, a failed integrity check, a certificate Keiko can't trust.
+                  A secret in output, a failed integrity check, a certificate that fails on a
+                  connection that carries data.
                 </td>
               </tr>
               <tr>
@@ -548,8 +531,22 @@
                   >
                 </td>
                 <td class="ex">
-                  An approval to give, a merge conflict, a limit near, the context almost full, a
-                  worktree that is gone and needs a new place to work.
+                  An approval to give, a change that may already have been made, a merge conflict, a
+                  check that could not start, the context almost full, a worktree that is gone and
+                  needs a new place to work.
+                </td>
+              </tr>
+              <tr>
+                <td>Interrupted: Keiko itself was closed or ended while a run worked</td>
+                <td>Warning</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-warning)"
+                    ><i></i>Amber</span
+                  >
+                </td>
+                <td class="ex">
+                  Keiko was closed or crashed; the run goes on with Continue. Also when the file it
+                  was writing may be incomplete.
                 </td>
               </tr>
               <tr>
@@ -573,6 +570,17 @@
                 <td class="ex">
                   No model active, no model that can use tools, no folder chosen, a connection not
                   configured, the development runtime off.
+                </td>
+              </tr>
+              <tr>
+                <td>A read ran out of time</td>
+                <td>Hint</td>
+                <td>
+                  <span class="sev-swatch calm"><i></i>Calm</span>
+                </td>
+                <td class="ex">
+                  Git took too long to answer and Keiko stopped waiting. Nothing changed; say it and
+                  offer to read again.
                 </td>
               </tr>
               <tr>
@@ -605,7 +613,20 @@
                   <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
                 </td>
                 <td class="ex">
-                  Indexing, a slow model still answering, a run you stopped. Progress, not alarm.
+                  Indexing, a slow model still answering, a run you stopped. Progress, not alarm. In
+                  the headline of a run, what simply works has the breathing dot instead of a sign.
+                </td>
+              </tr>
+              <tr>
+                <td>Still working, but it may need your word</td>
+                <td>Info</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
+                </td>
+                <td class="ex">
+                  The same check failed for the third time, no plan step finished for ten minutes.
+                  Only from <a href="coding-workbench-run.html#hints">counted events</a>, once per
+                  cause, closable; the run goes on.
                 </td>
               </tr>
               <tr>
@@ -627,7 +648,10 @@
                     ><i></i>Green</span
                   >
                 </td>
-                <td class="ex">Checks passed, connected, saved, ready to go.</td>
+                <td class="ex">
+                  Checks passed, connected, saved, ready to go. What only ended, without a check
+                  that passed, has a grey check.
+                </td>
               </tr>
             </tbody>
           </table>
@@ -656,6 +680,14 @@
             <a href="components.html#speed">speed gauge</a> uses the traffic-light scale — green
             fast, amber moderate, red slow — as a quiet dial that never speaks up; a slow model is
             never shown as an error message.
+          </div>
+        </div>
+        <div class="note" style="margin-top: 16px">
+          <span class="tag" style="color: var(--fg-faint)">Removed lines</span>
+          <div>
+            The second named exception to "red only for failures": a removed line in a diff and its
+            count are a quiet red (<span class="cls">--change-removed</span>), always with a minus
+            sign. Every reader of diffs knows it, and it asks for nothing.
           </div>
         </div>
         <div class="note" style="margin-top: 16px">
@@ -713,10 +745,33 @@
                 <span class="ico" data-licon="close" data-size="16"></span>
               </button>
             </div>
-            <div class="c-msg c-msg--hint">
+            <div class="c-msg c-msg--warn">
               <span class="c-msg-ico"
-                ><span class="ico" data-licon="plug" data-size="24"></span
+                ><span class="ico" data-licon="alert" data-size="26"></span
               ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Sign-in to the package source expired or wrong</div>
+                <div class="c-msg-tx">
+                  Renew your credentials or ask IT to do it. Your files and task are safe.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm c-btn--primary">Try again</button>
+                </div>
+                <details class="c-msg-details">
+                  <summary>
+                    <span class="ico" data-licon="chevron" data-size="14"></span>Technical details
+                  </summary>
+                  <dl>
+                    <dt>Cause</dt>
+                    <dd>login-rejected</dd>
+                    <dt>Status</dt>
+                    <dd>HTTP 401</dd>
+                  </dl>
+                </details>
+              </div>
+            </div>
+            <div class="c-msg c-msg--hint">
+              <span class="c-msg-ico"><span data-mark="github" data-size="24"></span></span>
               <div class="c-msg-bd">
                 <div class="c-msg-tt">Connect GitHub to see pull requests here</div>
                 <div class="c-msg-tx">
@@ -751,6 +806,11 @@
             </output>
           </div>
           <p class="muted-cap" style="margin-top: 18px">
+            Technical details for IT fold away under <span class="cls">.c-msg-details</span>, a
+            native disclosure that starts closed. A package source that refuses a login, a right or
+            its certificate is a warning, not an error: nothing was downloaded and nothing is lost.
+          </p>
+          <p class="muted-cap" style="margin-top: 18px">
             <span class="cls">.c-msg</span> +
             <span class="cls">.c-msg-ico / -tt / -tx / -act / -close</span> ·
             <span class="cls">.c-msg--compact</span> inside a window · card
@@ -778,7 +838,7 @@
               <tr>
                 <th scope="row" class="fgw">Icon</th>
                 <td>
-                  The glyph of what needs setting up — <span class="cls">llm</span> for a model,
+                  The glyph of what needs setting up — <span class="cls">model</span> for a model,
                   <span class="cls">folder</span> for a folder, <span class="cls">plug</span> for a
                   connection, <span class="cls">terminal</span> for a runtime — in
                   <span class="cls">--feedback-hint</span>. Never a status shape.
@@ -824,9 +884,9 @@
                 <th scope="row" class="fgw">Place</th>
                 <td>
                   At the top of the window's content, above the empty state, as a
-                  <span class="cls">.c-msg--compact</span>. The composer keeps its own short notices
-                  under the input; while a hint blocks sending, send is disabled and the model chip
-                  names the same next step.
+                  <span class="cls">.c-msg--compact</span>. What the composer itself has to say
+                  stands <a href="#composer">under its input</a>; while a hint blocks sending, send
+                  is disabled and the model chip names the same next step.
                 </td>
               </tr>
               <tr>
@@ -991,7 +1051,7 @@
               <div class="mock-bd">
                 <div class="c-msg c-msg--hint c-msg--compact">
                   <span class="c-msg-ico"
-                    ><span class="ico" data-licon="llm" data-size="18"></span
+                    ><span class="ico" data-licon="model" data-size="18"></span
                   ></span>
                   <div class="c-msg-bd">
                     <div class="c-msg-tt" data-copy="hint.model.tt">Activate a model to chat</div>
@@ -1009,7 +1069,7 @@
                 <div class="mock-comp">
                   <span class="ph" data-copy="chat.ph">Ask Keiko…</span
                   ><span class="chip"
-                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span class="ico" data-licon="model" data-size="13"></span
                     ><span data-copy="chip.activate">Activate model</span></span
                   ><span class="send"
                     ><span class="ico" data-licon="send" data-size="13"></span
@@ -1023,14 +1083,14 @@
           <figure class="mock-fig">
             <div class="mock" lang="en" id="mock-wb-tools">
               <div class="mock-hd">
-                <span class="ico" data-licon="terminal" data-size="15"></span
+                <span data-mark="workbench" data-size="15"></span
                 ><span data-copy="win.wb">Coding Workbench</span
                 ><span class="st" data-copy="st.idle">Ready</span>
               </div>
               <div class="mock-bd">
                 <div class="c-msg c-msg--hint c-msg--compact">
                   <span class="c-msg-ico"
-                    ><span class="ico" data-licon="llm" data-size="18"></span
+                    ><span class="ico" data-licon="model" data-size="18"></span
                   ></span>
                   <div class="c-msg-bd">
                     <div class="c-msg-tt" data-copy="hint.tools.tt">
@@ -1053,7 +1113,7 @@
                   <span class="ph" data-copy="wb.ph"
                     >Ask Keiko to check something in this project…</span
                   ><span class="chip"
-                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span class="ico" data-licon="model" data-size="13"></span
                     ><span data-copy="chip.coding">Choose coding model</span></span
                   ><span class="send"
                     ><span class="ico" data-licon="send" data-size="13"></span
@@ -1069,7 +1129,7 @@
           <figure class="mock-fig">
             <div class="mock" lang="en" id="mock-wb-dev">
               <div class="mock-hd">
-                <span class="ico" data-licon="terminal" data-size="15"></span
+                <span data-mark="workbench" data-size="15"></span
                 ><span data-copy="win.wb">Coding Workbench</span
                 ><span class="st" data-copy="st.idle">Ready</span>
               </div>
@@ -1092,7 +1152,7 @@
                   <span class="ph" data-copy="wb.ph"
                     >Ask Keiko to check something in this project…</span
                   ><span class="chip"
-                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span class="ico" data-licon="model" data-size="13"></span
                     ><span data-copy="chip.model">Model</span></span
                   ><span class="send"
                     ><span class="ico" data-licon="send" data-size="13"></span
@@ -1129,7 +1189,7 @@
                 <div class="mock-comp">
                   <span class="ph" data-copy="chat.ph">Ask Keiko…</span
                   ><span class="chip"
-                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span class="ico" data-licon="model" data-size="13"></span
                     ><span data-copy="chip.model">Model</span></span
                   ><span class="send"
                     ><span class="ico" data-licon="send" data-size="13"></span
@@ -1143,7 +1203,7 @@
           <figure class="mock-fig">
             <div class="mock" lang="en" id="mock-wb-notice">
               <div class="mock-hd">
-                <span class="ico" data-licon="terminal" data-size="15"></span
+                <span data-mark="workbench" data-size="15"></span
                 ><span data-copy="win.wb">Coding Workbench</span
                 ><span class="st" data-copy="st.run">Running</span>
               </div>
@@ -1178,7 +1238,7 @@
                   <span class="ph" data-copy="wb.ph"
                     >Ask Keiko to check something in this project…</span
                   ><span class="chip"
-                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span class="ico" data-licon="model" data-size="13"></span
                     ><span data-copy="chip.model">Model</span></span
                   ><span class="send"
                     ><span class="ico" data-licon="send" data-size="13"></span
@@ -1194,11 +1254,21 @@
           <figure class="mock-fig">
             <div class="mock" lang="en" id="mock-wb-warn">
               <div class="mock-hd">
-                <span class="ico" data-licon="terminal" data-size="15"></span
+                <span data-mark="workbench" data-size="15"></span
                 ><span data-copy="win.wb">Coding Workbench</span
                 ><span class="st" data-copy="st.run">Running</span>
               </div>
               <div class="mock-bd">
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="model" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
                 <div class="c-msg c-msg--warn c-msg--compact">
                   <span class="c-msg-ico"
                     ><span class="ico" data-licon="alert" data-size="18"></span
@@ -1206,20 +1276,10 @@
                   <div class="c-msg-bd">
                     <div class="c-msg-tt" data-copy="warn.ctx.tt">Context almost full</div>
                     <div class="c-msg-tx" data-copy="warn.ctx.tx">
-                      Keiko will summarize the oldest steps of this run to keep going. The summary
+                      Keiko will summarize the oldest actions of this run to keep going. The summary
                       appears in the transcript.
                     </div>
                   </div>
-                </div>
-                <div class="mock-comp">
-                  <span class="ph" data-copy="wb.ph"
-                    >Ask Keiko to check something in this project…</span
-                  ><span class="chip"
-                    ><span class="ico" data-licon="llm" data-size="13"></span
-                    ><span data-copy="chip.model">Model</span></span
-                  ><span class="send"
-                    ><span class="ico" data-licon="send" data-size="13"></span
-                  ></span>
                 </div>
               </div>
             </div>
@@ -1231,8 +1291,8 @@
           <figure class="mock-fig">
             <div class="mock" lang="en" id="mock-wb-error">
               <div class="mock-hd">
-                <span class="ico" data-licon="terminal" data-size="15"></span
-                ><span data-copy="win.wb">Coding Workbench</span
+                <span class="ico" data-licon="compose" data-size="15"></span
+                ><span data-copy="win.chat">Chat</span
                 ><span class="st" data-copy="st.failed">Failed</span>
               </div>
               <div class="mock-bd">
@@ -1241,10 +1301,9 @@
                     ><span class="ico" data-licon="error" data-size="18"></span
                   ></span>
                   <div class="c-msg-bd">
-                    <div class="c-msg-tt" data-copy="err.run.tt">Run failed</div>
+                    <div class="c-msg-tt" data-copy="err.run.tt">Answer not finished</div>
                     <div class="c-msg-tx" data-copy="err.run.tx">
-                      The model connection dropped after step 3 of 5. Changes made so far stay in
-                      your workspace.
+                      The model connection dropped. What has arrived stays in the chat.
                     </div>
                     <div class="c-msg-act">
                       <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.retry">
@@ -1256,10 +1315,9 @@
                   </div>
                 </div>
                 <div class="mock-comp">
-                  <span class="ph" data-copy="wb.ph"
-                    >Ask Keiko to check something in this project…</span
+                  <span class="ph" data-copy="chat.typed">Summarise the release notes</span
                   ><span class="chip"
-                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span class="ico" data-licon="model" data-size="13"></span
                     ><span data-copy="chip.model">Model</span></span
                   ><span class="send"
                     ><span class="ico" data-licon="send" data-size="13"></span
@@ -1269,6 +1327,248 @@
             </div>
             <figcaption class="mock-cap">
               <b>Error</b> · something failed. The only level that tints its card.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-chat-error">
+              <div class="mock-hd">
+                <span class="ico" data-licon="compose" data-size="15"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--danger c-msg--compact" role="alert">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="error" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="err.send.tt">The model did not answer</div>
+                    <div class="c-msg-tx">
+                      <span data-copy="err.send.tx"
+                        >Your message is still here. Send it again in a moment.</span
+                      ><span class="c-msg-ref">GATEWAY_TIMEOUT</span
+                      ><span class="c-msg-ref" data-copy="err.send.id">Support ID: 7f3c-21ab</span>
+                    </div>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm" data-copy="act.report">
+                        Create error report</button
+                      ><button
+                        class="c-msg-copy"
+                        title="Copy"
+                        aria-label="Copy error text"
+                        data-copy-label="act.copyError"
+                      >
+                        <span class="ico" data-licon="copy" data-size="15"></span>
+                      </button>
+                    </div>
+                  </div>
+                  <button
+                    class="c-msg-close"
+                    aria-label="Dismiss error"
+                    data-copy-label="act.dismiss"
+                  >
+                    <span class="ico" data-licon="close" data-size="16"></span>
+                  </button>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="chat.ph">Ask Keiko…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="model" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Error</b> · with a code and a support ID. Each stands on its own line under the
+              sentence, and the last button <a href="files.html#copy">copies</a> all of the text.
+            </figcaption>
+          </figure>
+        </div>
+
+        <h3 class="sub-h" id="composer">Under the input, and after a restart</h3>
+        <p class="muted-cap">
+          A state that asks the person for something stands under the composer's input as a
+          <span class="cls">.c-msg--compact</span> of its level, with its action on the card. One
+          notice per state. A state of the whole application stands in the application header as a
+          <span class="cls">.c-banner</span> (<a href="#banners">banners</a>). When both show, they
+          say different things: the banner names what happened, the notice what this draft needs, so
+          an empty composer shows one only after something asked of it was refused. A short note
+          that asks for nothing stays the caption under the input (<a
+            href="components.html#composer"
+            >composer</a
+          >). The same rule applies to the Coding Workbench composer. A state of the run itself,
+          such as "the same check failed for the third time", stands in the
+          <a href="coding-workbench-run.html#principle">headline of the run</a> with the icon of its
+          level, a second line with the fact, at most one action, two when it failed or was
+          interrupted, and nowhere else.
+        </p>
+        <div class="mock-grid">
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-restart">
+              <div class="mock-app">
+                <b>Keiko</b>
+                <div class="c-banner c-banner--warn c-banner--in-header">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="17"></span
+                  ></span>
+                  <span class="gw" data-copy="banner.restart"
+                    >Keiko was restarted. Connect again; your chats are kept.</span
+                  >
+                  <button class="c-btn c-btn--sm" data-copy="act.connect">Connect browser</button>
+                </div>
+              </div>
+              <div class="mock-hd">
+                <span class="ico" data-licon="compose" data-size="15"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="mock-bd">
+                <div class="mock-empty" data-copy="chat.history">
+                  Earlier messages stay readable.
+                </div>
+                <div class="mock-comp">
+                  <span class="ph typed" data-copy="chat.typed">Summarise the release notes</span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+                <output class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="warn.browser.tt">
+                      Connect the browser to send
+                    </div>
+                    <div class="c-msg-tx" data-copy="warn.browser.tx">
+                      Your draft stays in this window.
+                    </div>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.connect">
+                        Connect browser
+                      </button>
+                    </div>
+                  </div>
+                </output>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Warning</b> · blocked until you act. The banner says what happened to Keiko, the
+              notice says what this draft needs.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-save-failed">
+              <div class="mock-hd">
+                <span class="ico" data-licon="compose" data-size="15"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="mock-bd">
+                <div class="mock-empty" data-copy="chat.history">
+                  Earlier messages stay readable.
+                </div>
+                <div class="mock-comp">
+                  <span class="ph typed" data-copy="chat.typed">Summarise the release notes</span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+                <div class="c-msg c-msg--danger c-msg--compact" role="alert">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="error" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="err.draft.tt">Draft not saved</div>
+                    <div class="c-msg-tx" data-copy="err.draft.tx">
+                      This draft could not be saved. Keep this window open and retry.
+                    </div>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.resave">
+                        Retry draft save
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap"><b>Error</b> · a save failed.</figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-conflict">
+              <div class="mock-hd">
+                <span class="ico" data-licon="compose" data-size="15"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="mock-bd">
+                <div class="mock-empty" data-copy="chat.history">
+                  Earlier messages stay readable.
+                </div>
+                <div class="mock-comp">
+                  <span class="ph typed" data-copy="chat.typed">Summarise the release notes</span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+                <div class="c-msg c-msg--warn c-msg--compact" role="alert">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="warn.draft.tt">Choose which draft to keep</div>
+                    <div class="c-msg-tx" data-copy="warn.draft.tx">
+                      Another window changed the saved draft. Keep this draft to replace it, or use
+                      the saved draft to replace this text.
+                    </div>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.keep">
+                        Keep this draft
+                      </button>
+                      <button class="c-btn c-btn--sm c-btn--ghost" data-copy="act.useSaved">
+                        Use saved draft
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap"><b>Warning</b> · waiting on you.</figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-sources">
+              <div class="mock-hd">
+                <span class="ico" data-licon="compose" data-size="15"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="mock-bd">
+                <div class="mock-empty" data-copy="chat.history">
+                  Earlier messages stay readable.
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="chat.ph">Ask Keiko…</span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+                <output class="c-msg c-msg--info c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="info" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="info.sources.tt">
+                      Updating connected sources
+                    </div>
+                    <div class="c-msg-tx" data-copy="info.sources.tx">Your draft is preserved.</div>
+                  </div>
+                </output>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Info</b> · running. A failed update is an error, with the same card.
             </figcaption>
           </figure>
         </div>
@@ -1281,7 +1581,12 @@
           <p>
             System-level state that affects the whole surface, pinned to the top of a window.
             Full-width, one line, dismissible only if non-blocking. Same rule as inline messages:
-            neutral unless something failed. <span class="cls">.c-banner--*</span>.
+            neutral unless something failed. <span class="cls">.c-banner--*</span>. A state of the
+            whole application, such as a browser that has to be connected again, stands in the free
+            middle of the application header as one line in the header's height: it often arrives
+            late, and nothing on the canvas may move under the pointer when it does. Where the
+            header has no room for the line, the banner keeps its level mark and its action; the
+            line stays for assistive technology and is the action's tooltip.
           </p>
         </div>
         <div class="card demo-card">
@@ -1601,12 +1906,36 @@
             "act.close": "Hinweis schließen",
             "warn.ctx.tt": "Kontext fast voll",
             "warn.ctx.tx":
-              "Keiko fasst die ältesten Schritte dieses Laufs zusammen, um weiterzuarbeiten. Die Zusammenfassung steht im Verlauf.",
-            "err.run.tt": "Lauf fehlgeschlagen",
+              "Keiko fasst die ältesten Aktionen dieses Laufs zusammen, um weiterzuarbeiten. Die Zusammenfassung steht im Verlauf.",
+            "err.run.tt": "Antwort nicht fertig",
             "err.run.tx":
-              "Die Modellverbindung ist nach Schritt 3 von 5 abgebrochen. Bisherige Änderungen bleiben in deinem Workspace.",
+              "Die Verbindung zum Modell ist abgebrochen. Was schon da ist, bleibt im Chat.",
             "act.retry": "Erneut versuchen",
             "act.details": "Details",
+            "err.send.tt": "Das Modell hat nicht geantwortet",
+            "err.send.tx": "Deine Nachricht steht noch hier. Sende sie gleich noch einmal.",
+            "err.send.id": "Support-ID: 7f3c-21ab",
+            "act.report": "Fehlerbericht erstellen",
+            "act.copyError": "Fehlertext kopieren",
+            "act.dismiss": "Fehler ausblenden",
+            "chat.history": "Frühere Nachrichten bleiben lesbar.",
+            "chat.typed": "Fasse die Release-Notizen zusammen",
+            "banner.restart":
+              "Keiko wurde neu gestartet. Verbinde erneut; deine Chats bleiben erhalten.",
+            "act.connect": "Browser verbinden",
+            "warn.browser.tt": "Browser verbinden, um zu senden",
+            "warn.browser.tx": "Dein Entwurf bleibt in diesem Fenster.",
+            "err.draft.tt": "Entwurf nicht gespeichert",
+            "err.draft.tx":
+              "Dieser Entwurf konnte nicht gespeichert werden. Lass dieses Fenster geöffnet und versuche es erneut.",
+            "act.resave": "Erneut speichern",
+            "warn.draft.tt": "Wähle, welchen Entwurf du behältst",
+            "warn.draft.tx":
+              "Ein anderes Fenster hat den gespeicherten Entwurf geändert. Behalte diesen Entwurf, um ihn zu ersetzen, oder ersetze diesen Text durch den gespeicherten Entwurf.",
+            "act.keep": "Diesen Entwurf behalten",
+            "act.useSaved": "Gespeicherten Entwurf verwenden",
+            "info.sources.tt": "Verbundene Quellen werden aktualisiert",
+            "info.sources.tx": "Dein Entwurf bleibt erhalten.",
           },
         };
         var nodes = Array.prototype.slice.call(document.querySelectorAll("[data-copy]"));

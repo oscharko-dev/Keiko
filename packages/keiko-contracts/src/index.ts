@@ -1635,6 +1635,8 @@ export type {
   CodingSafeActivityMessageRole,
   CodingSafeActivityPlan,
   CodingSafeActivityAnswerPage,
+  CodingSafeActivityPictureMime,
+  CodingSafeActivitySentPicture,
   CodingSafeActivityToolDetail,
   CodingSafeActivityFullAnswer,
   CodingSafeActivityTextDelta,
@@ -1679,6 +1681,7 @@ export type {
 export type {
   CodingAppSessionAcknowledgement,
   CodingAppSessionAnswerResponse,
+  CodingAppSessionSentPictureResponse,
   CodingAppSessionToolDetailResponse,
   CodingAppSessionChannelContent,
   CodingAppSessionChannelSnapshot,
@@ -2529,6 +2532,7 @@ export type {
   VerificationReport,
   VerificationDependencyRefusalReason,
   VerificationDependencyState,
+  VerificationDependencyOutcome,
   VerificationDependencySummary,
   VerificationLockfileState,
   ScriptCatalog,
@@ -2744,6 +2748,7 @@ export type {
   GroundedAnswerContextSummary,
   GroundedAnswerRankingSummary,
   ConversationDocumentContextWire,
+  ConversationDocumentDeliveryWire,
   ConversationAttachmentDescriptorWire,
   ConversationMemoryRequestWire,
   ConversationMemoryCaptureSurfaceWire,
@@ -3357,15 +3362,19 @@ export type {
   LocalKnowledgeSourceConfirmationResponse,
 } from "./local-knowledge-pods.js";
 // Runtime values live at "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration".
-export {
-  type EmbeddingMigrationModel,
-  type EmbeddingMigrationPodRequest,
-  type EmbeddingMigrationPodStatus,
-  type EmbeddingMigrationRequestChoice,
-  type EmbeddingMigrationStartRequest,
-  type EmbeddingMigrationStartValidation,
-  type EmbeddingMigrationStatusResponse,
-  type EmbeddingMigrationWirePodState,
+export type {
+  EmbeddingMigrationCancelRequest,
+  EmbeddingMigrationCancelValidation,
+  EmbeddingMigrationModel,
+  EmbeddingMigrationPodRequest,
+  EmbeddingMigrationPodStatus,
+  EmbeddingMigrationRequestChoice,
+  EmbeddingMigrationStartRequest,
+  EmbeddingMigrationStartValidation,
+  EmbeddingMigrationRun,
+  EmbeddingMigrationStatusResponse,
+  EmbeddingMigrationTargetModel,
+  EmbeddingMigrationWirePodState,
 } from "./local-knowledge-embedding-migration.js";
 export type {
   KNOWLEDGE_POD_SET_READINESS_REASON_CODES,
@@ -5333,3 +5342,5 @@ export type {
   ManagedMcpLogPort,
   ManagedMcpFailure,
 } from "./managed-mcp.js";
+
+export type { PackageSourceCause } from "./package-source-notice.js";

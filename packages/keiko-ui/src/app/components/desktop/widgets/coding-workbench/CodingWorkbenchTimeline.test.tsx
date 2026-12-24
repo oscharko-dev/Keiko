@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   AvailableCodingSafeActivityFeed,
@@ -427,7 +427,8 @@ describe("CodingWorkbenchTimeline", () => {
 
   // #3579: a verification waiting on the operator's package-script decision, a repository with
   // nothing for the verifier to run and a run whose steps never executed are not failed checks. The
-  // card says so in words and in its badge; only a check that ran and went red keeps "Failed".
+  // row says so in its badge and stays one line, because the result card gives the reason; opened, it
+  // holds that same reason. Only a check that ran and went red keeps "Failed" and opens by itself.
   it("shows why a verification did not run instead of a red failed badge", () => {
     const { container } = render(
       <Timeline
@@ -443,65 +444,59 @@ describe("CodingWorkbenchTimeline", () => {
       return found;
     };
 
-    const trust = card("waiting-for-trust");
-    expect(trust.open).toBe(true);
-    expect(trust.querySelector('[data-state="waiting-for-trust"]')).toHaveTextContent(
-      "Waiting for approval",
+    // The run is over: the row does not wait for a decision that nobody can give any more.
+    const [trust, skipped] = container.querySelectorAll<HTMLDetailsElement>(
+      '[data-tool-state="not-run"]',
     );
-    expect(trust).toHaveTextContent("you have not yet trusted this repository's build files");
-    expect(trust).toHaveTextContent("Trust this repository's build files");
+    if (trust === undefined || skipped === undefined) throw new Error("Expected two unrun checks");
+    expect(trust.open).toBe(false);
+    expect(trust.querySelector('[data-state="not-run"]')).toHaveTextContent("Not run");
+    expect(trust).toHaveTextContent("You have not allowed this project's build files yet.");
+    expect(trust).toHaveTextContent("Keiko asks once more when the check starts");
 
     const empty = card("no-runnable-steps");
-    expect(empty.open).toBe(true);
+    expect(empty.open).toBe(false);
     expect(empty.querySelector('[data-state="no-runnable-steps"]')).toHaveTextContent(
       "Nothing to run",
     );
-    expect(empty).toHaveTextContent("found nothing it can run for this request");
+    expect(empty).toHaveTextContent("Keiko found none for this change.");
     // Target-scoped, never repository-wide (lab T37): the repository may well define a test script.
     expect(empty).not.toHaveTextContent("this repository defines no script");
 
-    const skipped = card("not-run");
-    expect(skipped.open).toBe(true);
+    expect(skipped.open).toBe(false);
     expect(skipped.querySelector('[data-state="not-run"]')).toHaveTextContent("Not run");
-    expect(skipped).toHaveTextContent("a step was skipped, denied or cancelled");
+    expect(skipped).toHaveTextContent("A step was skipped, denied or stopped.");
 
     // Keiko 1.5.3 (Windows, no Docker or Podman): the cause and the way out in one plain sentence,
     // never "Failed", never "denied by policy".
     const noIsolation = card("isolation-unavailable");
-    expect(noIsolation.open).toBe(true);
+    expect(noIsolation.open).toBe(false);
     expect(noIsolation.querySelector('[data-state="isolation-unavailable"]')).toHaveTextContent(
       "Cannot run here",
     );
     // #4878: a protected check can be refused at launch even with intact helper files.
-    expect(noIsolation).toHaveTextContent("Keiko could not start a protected environment");
+    expect(noIsolation).toHaveTextContent("Keiko could not start the check on this computer.");
     expect(noIsolation).not.toHaveTextContent(/macOS|Windows|application control/iu);
-    expect(noIsolation).toHaveTextContent("run the check yourself");
-    expect(noIsolation).toHaveTextContent("Any edits are preserved");
-    expect(noIsolation).toHaveTextContent("If permitted, start Docker or Podman and try again");
+    expect(noIsolation).toHaveTextContent("Ask your IT to allow Keiko's helper program.");
     expect(noIsolation).not.toHaveTextContent(/reinstall|the change is kept/iu);
 
     // ADR-0043 D21: a rule of the organization kept Windows from running the check's script file.
     const noScripts = card("scripts-refused");
-    expect(noScripts.open).toBe(true);
+    expect(noScripts.open).toBe(false);
     expect(noScripts.querySelector('[data-state="scripts-refused"]')).toHaveTextContent(
       "Cannot run here",
     );
-    expect(noScripts).toHaveTextContent("Windows did not run a script file it needs");
-    expect(noScripts).toHaveTextContent("It is not a failing check, and your changes are saved.");
+    expect(noScripts).toHaveTextContent("Windows did not run a script file this check needs.");
     expect(noScripts).toHaveTextContent("Run the check where script files are allowed");
 
     // #4522: a refused or failed dependency installation ran no check; never "Failed".
     const noDependencies = card("dependencies-unavailable");
-    expect(noDependencies.open).toBe(true);
+    expect(noDependencies.open).toBe(false);
     expect(
       noDependencies.querySelector('[data-state="dependencies-unavailable"]'),
     ).toHaveTextContent("Dependencies missing");
-    expect(noDependencies).toHaveTextContent(
-      "Keiko could not install the project's dependencies, so no check ran",
-    );
-    expect(noDependencies).toHaveTextContent(
-      "Review the project's dependency settings and resolve the installation issue before verifying again.",
-    );
+    expect(noDependencies).toHaveTextContent("The project's dependencies could not be installed.");
+    expect(noDependencies).toHaveTextContent("Check the package source in Settings.");
     expect(noDependencies).not.toHaveTextContent("Install the dependencies in the project folder");
 
     for (const unrun of [trust, empty, skipped, noIsolation, noScripts, noDependencies]) {
@@ -526,7 +521,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(failed).toHaveLength(1);
     expect(failed[0]?.open).toBe(true);
     expect(failed[0]).toHaveTextContent("Failed");
-    expect(failed[0]).toHaveTextContent("A verification check ran and failed.");
+    expect(failed[0]).toHaveTextContent("The check failed.");
     expect(failed[0]).not.toHaveTextContent("The model received the failing locations");
     expect(failed[0]).not.toHaveTextContent("reported an error");
   });
@@ -542,7 +537,7 @@ describe("CodingWorkbenchTimeline", () => {
     );
     const passed = container.querySelector<HTMLDetailsElement>('[data-tool-state="succeeded"]');
     expect(passed).toHaveTextContent("Succeeded");
-    expect(passed).toHaveTextContent("Every requested verification check passed.");
+    expect(passed).toHaveTextContent("The check passed.");
   });
 
   // Lab U-24: a task branch refused as not-on-base read the generic policy sentence. Each closed
@@ -581,8 +576,42 @@ describe("CodingWorkbenchTimeline", () => {
     if (gitOutcome !== "blocked") expect(container).not.toHaveTextContent("policy or authority");
   });
 
+  // The result card says why a commit, push or pull request did not happen; no card speaks of a stage.
+  it.each([
+    ["keiko_git_commit", undefined, false],
+    ["keiko_git_push", undefined, false],
+    ["keiko_pull_request", undefined, false],
+    ["keiko_git_execute", undefined, false],
+    ["keiko_git_execute", "stage", true],
+    ["keiko_git_stage", "unstage", true],
+    ["keiko_git_branch", undefined, true],
+  ] as const)("opens a refused %s (%s) to its reason: %s", (tool, gitAction, open) => {
+    const refused = {
+      callId: "refused",
+      tool,
+      state: "succeeded",
+      occurredAt: AT,
+      presentation: {
+        gitOutcome: "blocked",
+        ...(gitAction === undefined ? {} : { gitAction }),
+      },
+    } as const;
+    const { container } = render(
+      <Timeline
+        events={[]}
+        activity={activityLike({
+          ...feedWithGitOutcomes(),
+          turns: [{ turnId: "turn", messages: [], tools: [refused], truncated: false }],
+        })}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    const card = container.querySelector<HTMLDetailsElement>('[data-tool-state="not-done"]');
+    expect(card?.open).toBe(open);
+  });
+
   // Lab T37 (2026-11-07, #4271): a commit Keiko refused showed "Git commit - Succeeded". A refused
-  // Git step reads as not done, with its reason, and opens like the other cards that need a reading.
+  // Git step reads as not done, with its reason inside.
   it("shows a refused Git step as not done instead of succeeded", () => {
     const { container } = render(
       <Timeline
@@ -1139,44 +1168,39 @@ describe("CodingWorkbenchTimeline", () => {
       );
       const text = (state: string): string =>
         container.querySelector(`[data-tool-state="${state}"]`)?.textContent ?? "";
-      expect(text("waiting-for-trust")).toContain("Wartet auf Freigabe");
-      expect(text("waiting-for-trust")).toContain("noch nicht freigegeben");
+      expect(container).toHaveTextContent("noch nicht erlaubt");
+      expect(container).not.toHaveTextContent("Wartet auf Freigabe");
       expect(text("no-runnable-steps")).toContain("Nichts auszuführen");
-      expect(text("no-runnable-steps")).toContain("für diese Anfrage nichts gefunden");
+      expect(text("no-runnable-steps")).toContain("für diese Änderung keine gefunden");
       expect(text("no-runnable-steps")).not.toContain("definiert kein Skript");
       expect(text("not-run")).toContain("Nicht ausgeführt");
-      expect(text("not-run")).toContain("übersprungen, abgelehnt oder abgebrochen");
+      expect(container).toHaveTextContent("übersprungen, abgelehnt oder abgebrochen");
       expect(text("failed")).toContain("Fehlgeschlagen");
-      expect(text("failed")).toContain(
-        "Eine Verifizierungsprüfung wurde ausgeführt und ist fehlgeschlagen.",
-      );
+      expect(text("failed")).toContain("Die Prüfung ist fehlgeschlagen.");
       expect(text("failed")).not.toContain("Das Modell hat die fehlerhaften Stellen erhalten");
       expect(text("succeeded")).toContain("bestanden");
       expect(text("isolation-unavailable")).toContain("Hier nicht möglich");
       const isolated = text("isolation-unavailable");
-      expect(isolated).toContain(
-        "Keiko konnte für diese Prüfung keine geschützte Umgebung starten",
-      );
+      expect(isolated).toContain("Keiko konnte die Prüfung auf diesem Computer nicht starten.");
       expect(isolated).not.toMatch(/Windows|macOS/u);
-      expect(isolated).toContain("führe die Prüfung selbst aus");
-      expect(isolated).toContain("Vorhandene Änderungen bleiben erhalten");
-      expect(isolated).toContain("Wenn erlaubt, starte Docker oder Podman");
+      expect(isolated).toContain("Bitte deine IT, Keikos Hilfsprogramm freizugeben.");
       expect(isolated).not.toMatch(/neu installieren|Deine Änderung bleibt erhalten/iu);
       expect(text("scripts-refused")).toContain("Hier nicht möglich");
-      expect(text("scripts-refused")).toContain("Diese Prüfung ließ sich nicht abschließen");
-      expect(text("scripts-refused")).toContain("Das ist keine fehlgeschlagene Prüfung");
+      expect(text("scripts-refused")).toContain(
+        "Windows hat eine Skriptdatei nicht ausgeführt, die diese Prüfung braucht.",
+      );
+      expect(text("scripts-refused")).toContain("wo Skriptdateien erlaubt sind");
       expect(text("dependencies-unavailable")).toContain("Abhängigkeiten fehlen");
       expect(text("dependencies-unavailable")).toContain(
-        "Keiko konnte die Abhängigkeiten des Projekts nicht installieren",
+        "Die Abhängigkeiten des Projekts ließen sich nicht installieren.",
       );
       expect(text("dependencies-unavailable")).toContain(
-        "Prüfe die Einstellungen für die Projektabhängigkeiten und behebe das Installationsproblem, bevor du erneut verifizierst.",
+        "Prüfe die Paketquelle in den Einstellungen.",
       );
       expect(text("dependencies-unavailable")).not.toContain(
         "Installiere die Abhängigkeiten selbst",
       );
       for (const state of [
-        "waiting-for-trust",
         "no-runnable-steps",
         "not-run",
         "isolation-unavailable",
@@ -1509,7 +1533,7 @@ describe("CodingWorkbenchTimeline", () => {
   });
 
   it.each([
-    ["provider-unavailable", /could not be reached or stopped answering/iu],
+    ["provider-unavailable", /could not be reached, even after several tries/iu],
     ["model-turn-failed", /its last model step failed/iu],
     ["output-exhausted-repeated", /used its whole output budget again/iu],
   ] as const)("names a run that failed with %s by its cause", (failureCode, copy) => {
@@ -2286,7 +2310,7 @@ describe("CodingWorkbenchTimeline finished answers", () => {
   }
 
   function copyButton(container: HTMLElement): HTMLElement | null {
-    return within(container).queryByRole("button", { name: "Copy code block" });
+    return within(container).queryByRole("button", { name: "Copy code" });
   }
 
   it("withholds highlighting and Copy from the answer a generating run is still streaming", () => {
@@ -3775,7 +3799,7 @@ describe("Timeline — verification gap on a failed run", () => {
     "no-check-run": /no check ran after the last change/iu,
     "check-failed": /A check failed after the last change/iu,
     "check-not-started": /The check could not be carried out/iu,
-    "budget-exhausted": /used up its budget of tool calls or changed bytes/iu,
+    "budget-exhausted": /used up its budget before the check/iu,
   } as const;
 
   afterEach(() => {
@@ -3817,7 +3841,7 @@ describe("Timeline — verification gap on a failed run", () => {
       const { container } = renderGap(gap as keyof typeof GAP_SENTENCES);
       expect(container).toHaveTextContent(sentence);
       expect(container).toHaveTextContent(
-        gap === "check-not-started" ? /Done, not fully verified/u : /Coding run failed/u,
+        gap === "check-failed" ? /Coding run failed/u : /Done, not fully checked/u,
       );
       expect(container).not.toHaveTextContent(/Changes not checked/u);
       expect(container).not.toHaveTextContent(/internal error/iu);
@@ -3828,7 +3852,7 @@ describe("Timeline — verification gap on a failed run", () => {
 
   it("keeps the generic sentence for a run settled before the gap was recorded", () => {
     const { container } = renderGap(undefined);
-    expect(container).toHaveTextContent(/The task is not verified/u);
+    expect(container).toHaveTextContent(/The change is not fully checked/u);
     expect(container).not.toHaveTextContent(/Changes not checked/u);
     expect(screen.queryByRole("button", { name: "Run the check now" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Create error report" })).toBeNull();
@@ -3847,6 +3871,97 @@ describe("Timeline — verification gap on a failed run", () => {
     expect(restored).toMatchObject([{ kind: "status", verificationGap: "budget-exhausted" }]);
   });
 
+  describe("while the result card states how the run ended", () => {
+    const ending = (event: CodingWorkbenchRuntimeSseEvent, cardOf: string): ReactNode => (
+      <Timeline
+        events={[event]}
+        activity={activityLike(bareFeed())}
+        questions={IDLE_QUESTIONS}
+        inCard={{ runId: cardOf }}
+      />
+    );
+    const failed = { ...gapEvent(), failureCode: "runtime-failed" } as const;
+
+    it.each([gapEvent("check-not-started"), failed])("says it no second time", (event) => {
+      const { container } = render(ending(event, RUN_ID));
+      expect(container.querySelector('[data-timeline-kind="event"]')).toBeNull();
+    });
+
+    it("still lists it among the run details", () => {
+      const { container } = render(ending(failed, RUN_ID));
+      fireEvent.click(screen.getByRole("button", { name: "Run details" }));
+      expect(container.querySelector('[data-timeline-kind="event"]')).toHaveTextContent(
+        "Coding run failed",
+      );
+    });
+
+    it("keeps the end of another run, which the card does not state", () => {
+      const { container } = render(ending(failed, "run-other"));
+      expect(container.querySelector('[data-timeline-kind="event"]')).toHaveTextContent(
+        "Coding run failed",
+      );
+    });
+
+    it("keeps the check reports of an earlier request, which the card does not state", () => {
+      const report = {
+        ...gapEvent(),
+        kind: "runtime-event",
+        eventKind: "verification-summarized",
+        state: "running",
+        verificationSummary: {
+          verifierId: "test",
+          status: "failed",
+          passedCount: 3,
+          failedCount: 1,
+          skippedCount: 0,
+          durationMs: 900,
+        },
+      } as const;
+      const { container, rerender } = render(
+        <Timeline
+          events={[report]}
+          activity={activityLike(bareFeed())}
+          questions={IDLE_QUESTIONS}
+          inCard={{ runId: RUN_ID, checksSince: Date.parse(AT) + 1 }}
+        />,
+      );
+      expect(container.querySelector('[data-timeline-kind="event"]')).not.toBeNull();
+      rerender(
+        <Timeline
+          events={[report]}
+          activity={activityLike(bareFeed())}
+          questions={IDLE_QUESTIONS}
+          inCard={{ runId: RUN_ID, checksSince: Date.parse(AT) }}
+        />,
+      );
+      expect(container.querySelector('[data-timeline-kind="event"]')).toBeNull();
+    });
+
+    it("does not repeat a red check whose call stays in view", () => {
+      const check: CodingWorkbenchRuntimeSseEvent = {
+        schemaVersion: "1",
+        cursor: "cursor-4",
+        sequence: 4,
+        occurredAt: AT,
+        kind: "runtime-event",
+        eventKind: "verification-summarized",
+        runId: RUN_ID,
+        revision: 4,
+        state: "running",
+        verificationSummary: {
+          verifierId: "test",
+          status: "failed",
+          passedCount: 3,
+          failedCount: 1,
+          skippedCount: 0,
+          durationMs: 900,
+        },
+      };
+      const { container } = render(ending(check, RUN_ID));
+      expect(container.querySelector('[data-timeline-kind="event"]')).toBeNull();
+    });
+  });
+
   it("keeps the error report on every other failed run", () => {
     render(
       <Timeline
@@ -3858,7 +3973,7 @@ describe("Timeline — verification gap on a failed run", () => {
     expect(screen.getByRole("button", { name: "Create error report" })).toBeInTheDocument();
   });
 
-  it("speaks German on the card, with the ordinary failed-run title and no button", async () => {
+  it("speaks German on the card, does not call the run failed, and offers no button", async () => {
     await loadLocaleMessages("de");
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
     try {
@@ -3872,7 +3987,7 @@ describe("Timeline — verification gap on a failed run", () => {
         </I18nProvider>,
       );
       expect(container).toHaveTextContent(/lief keine Prüfung/u);
-      expect(container).toHaveTextContent(/Coding-Lauf fehlgeschlagen/u);
+      expect(container).toHaveTextContent(/Fertig, nicht vollständig geprüft/u);
       expect(container).not.toHaveTextContent(/Änderungen nicht geprüft/u);
       expect(screen.queryByRole("button", { name: "Prüfung nachholen" })).toBeNull();
     } finally {

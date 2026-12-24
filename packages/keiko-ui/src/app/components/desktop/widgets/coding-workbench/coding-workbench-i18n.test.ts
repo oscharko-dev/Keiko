@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { DE_MESSAGES } from "@/lib/i18n-messages.de";
@@ -11,7 +13,28 @@ import {
   type CodingWorkbenchMessageKey,
 } from "./coding-workbench-i18n.en";
 
+const DESIGN_PAGE = "../../../../../../../../design-system/coding-workbench-frame.html";
+
+function designPageText(): string {
+  const page = readFileSync(resolve(__dirname, DESIGN_PAGE), "utf8");
+  const body = new DOMParser().parseFromString(page, "text/html").body.textContent;
+  return body.replaceAll(/\s+/gu, " ");
+}
+
 describe("Coding Workbench translations", () => {
+  // The design page leads: a reason of the result card is written there first, then here.
+  it.each([
+    ["en", EN_CODING_WORKBENCH_MESSAGES],
+    ["de", DE_CODING_WORKBENCH_MESSAGES],
+  ])("says every reason of the result card as the design page does: %s", (_locale, messages) => {
+    const page = designPageText();
+    const reasons = Object.entries(messages).filter(([key]) =>
+      /\.turnSummary\.(?:check|missed)(?:Why|Help)\./u.test(key),
+    );
+    expect(reasons.length).toBeGreaterThan(30);
+    expect(reasons.filter(([, text]) => !page.includes(text))).toEqual([]);
+  });
+
   // A GitHub review approval shows the review's own disclosure above the approval's details.
   it.each([
     [OPTIONAL_WIDGET_EN_MESSAGES, EN_CODING_WORKBENCH_MESSAGES],
@@ -216,11 +239,6 @@ describe("Coding Workbench translations", () => {
     "codingWorkbench.activity.toolState.scripts-refused",
     "codingWorkbench.activity.verification.passed",
     "codingWorkbench.activity.verification.failed-check",
-    "codingWorkbench.activity.verification.waiting-for-trust",
-    "codingWorkbench.activity.verification.no-runnable-steps",
-    "codingWorkbench.activity.verification.not-run",
-    "codingWorkbench.activity.verification.isolation-unavailable",
-    "codingWorkbench.activity.verification.scripts-refused",
     "codingWorkbench.activity.toolState.not-done",
     "codingWorkbench.activity.toolState.waiting-for-approval",
     "codingWorkbench.activity.git.waiting-for-approval",
@@ -481,9 +499,9 @@ describe("Coding Workbench translations", () => {
     const guard = "codingWorkbench.protection.macos.body";
     expect(translateCodingWorkbench("en", guard)).toContain("You don’t need to do anything.");
     expect(translateCodingWorkbench("de", guard)).toContain("Du musst nichts tun.");
-    const check = "codingWorkbench.activity.verification.isolation-unavailable";
-    expect(translateCodingWorkbench("en", check)).toContain("run the check yourself");
-    expect(translateCodingWorkbench("de", check)).toContain("führe die Prüfung selbst aus");
+    const check = "codingWorkbench.turnSummary.checkHelp.isolation-unavailable";
+    expect(translateCodingWorkbench("en", check)).toContain("Ask your IT");
+    expect(translateCodingWorkbench("de", check)).toContain("Bitte deine IT");
     for (const locale of ["en", "de"] as const) {
       expect(translateCodingWorkbench(locale, check)).not.toMatch(/Windows|macOS/iu);
       expect(translateCodingWorkbench(locale, guard)).not.toMatch(/Endpoint Security/iu);

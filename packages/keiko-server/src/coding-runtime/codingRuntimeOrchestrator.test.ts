@@ -957,6 +957,7 @@ function fakeSafeActivityProjection(): CodingSafeActivityProjection {
     answerText: vi.fn(() => undefined),
     answerPage: vi.fn(() => null),
     toolDetail: vi.fn(() => null),
+    sentPicture: vi.fn(() => null),
   };
 }
 

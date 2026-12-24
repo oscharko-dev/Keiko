@@ -178,6 +178,11 @@ installer sets the access list of its folder without an entry for application pa
 standard user's npm checks were refused with code 8 on every such machine. A step whose script
 file Windows does not run is named as such, no longer as a failing check.
 
+1.24 — #4885 amends D17 and D20 (2026-12-22): the install trusts the person's certificate
+authorities, reads scopes from their own registries, reaches Keiko's forward proxy by the
+registry's scheme, and ends npm early with a named reason when the registry cannot be reached. An
+installed container engine that does not answer counts as not installed for every caller.
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a
@@ -998,19 +1003,57 @@ config of that one install, and it travels as npm sends it. A configured registr
 used (an unresolved placeholder, a refused credential) refuses the bootstrap as
 `registry-unusable`, never falling back to the public registry. Its egress: when Keiko's egress
 names a forward proxy for the registry's host and `NO_PROXY` does not exempt it, the loopback proxy
-opens its tunnels through that proxy (an `http://` proxy without a credential, Keiko's egress rule);
-an `https` registry still gets only a `CONNECT` tunnel carrying npm's own TLS session. A registry
-that serves only `http` (an internal gateway without TLS) gets no tunnel: the loopback proxy
+opens its tunnels through that proxy (an `http://` or `https://` proxy without a credential,
+Keiko's egress rule). The proxy is chosen by the registry's scheme with the gateway's own rule
+(`proxyForTarget`), so no proxy Keiko was given is ever skipped in silence (#4885);
+an `https` registry still gets only a `CONNECT` tunnel carrying npm's own TLS session. For a registry
+that serves only `http` (an internal gateway without TLS) the loopback proxy
 forwards npm's `GET` and `HEAD` requests for that registry's origin, without its own proxy
-credential or hop-by-hop headers, and refuses everything else as before.
+credential or hop-by-hop headers, and refuses everything else as before. A login for such a registry
+is never sent through a forward proxy; it is sent directly when no proxy applies, because a
+`NO_PROXY` rule is the administrator's statement that the gateway stands in the company's own
+network, and it is what the person's own npm does. The package-gateway guide asks for `https`.
+
+**Trust and early failure (#4885).** The npm of a governed install and of the in-app update gets its
+certificate authorities from one place (`npmTrustEnvironment`): Node's own, the operating system's (`NODE_USE_SYSTEM_CA`) and
+one PEM file (`NODE_EXTRA_CA_CERTS`) that names Keiko's own extra authorities, the CA bundle of its
+egress settings and the `cafile` or inline `ca` of the person's npm configuration, joined when
+they differ. Verification is never switched off: the install's own user config pins `strict-ssl`,
+and an empty `noproxy`, `cafile` and `ca`, because npm still reads its global configuration. npm answers a registry it cannot reach with
+minutes of silent retries, so with npm's first request the loopback proxy opens one connection of
+its own over the same route and with the same trust, without any credential. A certificate that is
+not trusted or not valid (expired, issued for another host), an `https` address that speaks no TLS,
+a forward proxy that refuses (`407`, and `403` to the tunnel of an `https` registry) or cannot be
+reached, and a registry that cannot be
+reached end npm at once; the bootstrap is refused as `registry-certificate-untrusted`,
+`registry-certificate-invalid`, `registry-tls-mismatch`, `registry-proxy-refused`,
+`registry-proxy-unreachable` or `registry-unreachable`, and the editor's Problems panel shows the
+reason. Everything that may pass stays npm's to retry: a connection that merely broke, a proxy's
+`5xx`, a slow but connected proxy, and any failure after npm's own tunnel was answered, unless it is a
+certificate's or a missing TLS.
+
+**Registries of single scopes (#4885).** A scope the person's npm configuration gives its own
+registry (`@corp:registry=`) installs from that registry, with its own login and its own route
+through Keiko's proxy. The loopback proxy admits exactly the resolved registries and refuses every
+other host. A scope whose registry cannot be used (unreadable address, or a plain-http login that
+would cross a forward proxy) is pointed at an address that cannot exist: npm never asks the default
+registry for a private name, because whoever registered it there could answer. A read the proxy
+refuses for such a scope ends npm at once instead of after its retries, and the bootstrap is refused
+as `registry-scope-unusable`. A lockfile entry is held to the registry of its own scope; one that
+names another registry is refused as `lockfile-registry-mismatch`. Where the
+install needs a scope that reads from npm's public registry beside another default one, npm keeps
+public addresses (`replace-registry-host`
+`never`), so an unscoped entry that names the public registry is refused the same way. npm keeps one proxy
+connection per process, so with several registries it also asks for a tunnel to a plain-http one;
+the proxy then serves only `GET` and `HEAD` for that registry inside the tunnel.
 
 A registry package may itself declare a URL, Git, tarball-file or folder dependency, which no
 pre-install check can see, so the install is confined as well (`registryEgress.ts`; PR #3452
 review, CWE-918). npm runs with `proxy` and `https-proxy` set to a loopback proxy the bootstrap
 starts for that one install, an empty `noproxy`, the registry pinned, `allow-git=none`,
 `allow-remote=none`, `allow-file=none` and `allow-directory=root`. The proxy tunnels a
-`CONNECT` to the approved registry's own host and port and answers every other destination with
-`403`: another host or port, an IP literal, a plain-HTTP request other than a read of an approved
+`CONNECT` to an approved registry's own host and port (the default one or a scope's) and answers
+every other destination with `403`: another host or port, an IP literal, a plain-HTTP request other than a read of an approved
 `http` registry. For an `https` registry it never sees plaintext: what flows through a tunnel is
 npm's TLS session, verified against the registry's certificate. A Git
 dependency therefore fails before git runs, a URL before it is fetched, and a tarball file or a
@@ -1493,12 +1536,17 @@ container takes precedence as above. The next execution resolves available backe
   verify stages receive the scope as the `verificationStepScope` port of keiko-workflows. A host
   whose probe selects a served container runtime, or no backend at all, is unchanged. `keiko verify`
   (the CLI on the person's own folder) and the editor's assured pre-filter still have no supervisor
-  there: their steps are denied and the run fails with the D9/D20 reason, never reported as passed or
-  skipped. The `windows-governed-checks` lane proves the verifier and the command on a hosted
+  there: their steps are denied with the D9/D20 reason and the run reads "not verified", never passed,
+  skipped or failed (#4885). The `windows-governed-checks` lane proves the verifier and the command on a hosted
   Windows runner whose Docker is stopped and taken off PATH, and fails on any skipped test.
   A check task's file changes stay in the private copy and are not kept, as for every governed
-  check; a `run` task (a server, a watcher, a generator) keeps its closed refusal, because it would
-  lose its effects and hold the workspace's check scope for its whole life.
+  check; the task's result says so (`ranInPrivateCopy`). The Commands window that showed it beside
+  the exit code is retired and no surface starts such a task today; one that does must show it, so
+  that a green build never suggests an output that is not there (#4885). A `run` task (a server, a
+  watcher, a generator) keeps its closed refusal, because it would lose its effects and hold the
+  workspace's check scope for its whole life. Every other command on
+  Windows is asked for its backend once the workspace's other checks are done; it holds the
+  workspace while it runs only on the step backend.
 - **Open.** The container-backed loop from a Windows checkout, with dependencies installed for the
   container's target, is not yet qualified (#4068 W8).
 
@@ -1764,7 +1812,12 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     private copy of the workspace, made after the dependency bootstrap, that leaves out every entry
     whose name the shared credential list (`CREDENTIAL_PATH_DENY_PATTERNS`) matches and every link;
     the run removes it when it ends. The copy is shared with the assured pre-filter
-    (`linkFreeCopy.ts`), and `editor.verification.windows-step-copy` records its counts.
+    (`linkFreeCopy.ts`), and `editor.verification.windows-step-copy` records its counts and its
+    duration. It is made on Node's thread pool, a bounded number of entries at a time, so the server
+    keeps answering, and cancelling the run ends it and removes what was made (#4842). Each command
+    still gets a copy of its own: one kept for the next command would carry what this one wrote into
+    `node_modules` or the build tools. An entry that vanishes while the copy is made is left out and
+    counted.
   - **Closed refusals.** A grant the user may not write (a toolchain an administrator installed
     outside `Program Files`, or one whose installer replaced the access list it would inherit
     there; for npm see "npm the step cannot read" below), a protected environment and a step without free drive letters refuse
@@ -2007,6 +2060,14 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   macOS as on Windows its supervisor's step backend, instead of being refused; a host with no
   other enforcing backend stays refused for that Docker. The steps run with exactly the backends
   the probe planned with, so the unserved Docker never takes them back.
+- **One rule for every engine and caller (#4885, #4947).** Podman is asked as Docker is: `podman
+  info`, through the command boundary and with the emptied home a step gets, fails while its machine
+  is stopped (five seconds at most). An engine that does not answer counts as not installed
+  (`servedBackends` in keiko-tools), and the next one the selection would pick is asked. The server's
+  probe uses it, and `runVerification` uses it for a caller that pinned no backends, such as `keiko
+  verify` and a workflow, which looked only at `PATH` before. The assured pre-filter plans with the
+  same answer and proves each backend on its own. A governed command outside the verifier is refused
+  when no other backend encloses it, instead of failing inside the engine's client.
 - **The person's tree.** Seatbelt steps run on this host, against the person's own `node_modules`,
   which the run's shell uses too. Their D17 install is that tree's install, under the host-shell
   rules of #4522 (consumer `host-shell`): for this host as it is, without a target probe, leaving a
