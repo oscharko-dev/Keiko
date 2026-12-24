@@ -208,6 +208,10 @@ export class WorkspaceScriptTrustError extends CodedHttpError {
   }
 }
 
+// A run's expiry moves while it is paused: a live run hands in how to read the current one.
+export type RunExpiry = string | (() => string);
+const expiryOf = (expiry: RunExpiry): string => (typeof expiry === "string" ? expiry : expiry());
+
 export interface WorkspaceScriptTrustSnapshot {
   readonly trusted: boolean;
 }
@@ -249,7 +253,7 @@ export interface WorkspaceScriptTrustService {
   readonly admitRunManifest: (
     root: string,
     runId: string,
-    expiresAt: string,
+    expiresAt: RunExpiry,
     parentCorrelationId?: string,
   ) => WorkspaceRunManifestAdmission | undefined;
   /**
@@ -293,7 +297,7 @@ export interface WorkspaceScriptTrustServiceOptions {
 interface RunManifestAdmission {
   readonly runId: string;
   readonly basis: WorkspaceFact<WorkspaceTrustBasisDigest>;
-  readonly expiresAtMs: number;
+  readonly expiresAtMs: () => number;
 }
 
 function realPathOrThrow(fs: WorkspaceFs, path: string, message: string): string {
@@ -961,7 +965,7 @@ class WorkspaceScriptTrustServiceImpl implements WorkspaceScriptTrustService {
   public readonly admitRunManifest = (
     root: string,
     runId: string,
-    expiresAt: string,
+    expiresAt: RunExpiry,
     parentCorrelationId?: string,
   ): WorkspaceRunManifestAdmission | undefined => {
     const candidate = this.runAdmissionCandidate(root, expiresAt);
@@ -999,7 +1003,7 @@ class WorkspaceScriptTrustServiceImpl implements WorkspaceScriptTrustService {
           ...(admission.manifestDigest === undefined
             ? {}
             : { manifestDigest: admission.manifestDigest }),
-          expiresAt,
+          expiresAt: expiryOf(expiresAt),
           completeness: "complete",
           loss: "none",
         },
@@ -1014,16 +1018,16 @@ class WorkspaceScriptTrustServiceImpl implements WorkspaceScriptTrustService {
   // `unknown`/`unavailable` is an unreadable manifest and admits nothing.
   private runAdmissionCandidate(
     root: string,
-    expiresAt: string,
+    expiresAt: RunExpiry,
   ):
     | {
         readonly canonicalRoot: string;
         readonly basis: WorkspaceFact<WorkspaceTrustBasisDigest>;
-        readonly expiresAtMs: number;
+        readonly expiresAtMs: () => number;
       }
     | { readonly refusal: WorkspaceRunManifestAdmissionRefusal } {
-    const expiresAtMs = Date.parse(expiresAt);
-    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= this.now()) {
+    const expiresAtMs = (): number => Date.parse(expiryOf(expiresAt));
+    if (!(expiresAtMs() > this.now())) {
       return { refusal: "authority-expired" };
     }
     let canonicalRoot: string | undefined;
@@ -1046,7 +1050,7 @@ class WorkspaceScriptTrustServiceImpl implements WorkspaceScriptTrustService {
       if (canonicalRoot === undefined) return false;
       const admission = this.runAdmissions.get(canonicalRoot);
       if (admission === undefined) return false;
-      if (admission.expiresAtMs <= this.now()) {
+      if (!(admission.expiresAtMs() > this.now())) {
         this.runAdmissions.delete(canonicalRoot);
         return false;
       }

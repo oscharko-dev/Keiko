@@ -3274,9 +3274,11 @@ describe("operatorDecisionRequester", () => {
     expect(admitRunManifest).toHaveBeenCalledExactlyOnceWith(
       "/managed/worktree",
       "run-7",
-      "2026-09-10T20:00:00.000Z",
+      expect.any(Function),
       "request-runtime-parent-0007",
     );
+    const handedExpiry = admitRunManifest.mock.calls[0]?.[2] as () => string;
+    expect(handedExpiry()).toBe("2026-09-10T20:00:00.000Z");
     expect(
       runManifestAdmission(
         {},

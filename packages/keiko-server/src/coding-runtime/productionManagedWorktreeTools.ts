@@ -907,6 +907,7 @@ function managedWorktreeAuthorityContext(
     runId: input.authorityRef.runId,
     envelopeDigest: input.authorityRef.envelopeDigest,
     authorityExpiresAt: input.authorityExpiresAt,
+    readAuthorityExpiresAt: (): string => input.authorityExpiresAt,
     // F8 (#3413): the run's own correlation id (the same value `buildRepositorySearchPort`
     // already threads into its H1 search-handler invocation below), so the catalog facade
     // bridge's tool-catalog.* lifecycle lines join the rest of this run's activity log instead

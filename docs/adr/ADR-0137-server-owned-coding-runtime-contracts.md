@@ -561,13 +561,19 @@ failed turn, its runtime stopped and its changes kept in the task workspace, and
 `refusalReasonCode`. The bounds are fixed: every refused attempt resends the run's growing context,
 so a loop spends tokens and time on nothing.
 
+**A used-up budget ends a run that goes on asking** (#4905). A budget does not refill within a run.
+Fifteen refusals in a row for a used-up tool-call, patch or CI repair budget, with no admitted call
+between, settle the run `failed` with `authority-budget-exceeded`; the escalation line carries
+`refusalClass: budget-exhausted`. A repair refusal for another cause does not count.
+
 **A pause holds a run's calls; it never fails them** (#4698 R10). A model call or a governed tool
 call that reaches a paused run waits at one place, the run authority's pause hold, and books
 nothing while it waits. Resume lets it through the ordinary admission; Stop or any other exit from
 the pause makes that admission refuse it; a caller that leaves ends its wait. A pause is the
 person's choice, so it is never counted as a failed turn. A pause does not use up the run's working
 time: every limit of the run's duration moves by the time it was paused, at most 24 hours in all, and
-grants no further action or budget. The hold ends when the run's time limit, moved so, runs out. Every runtime-side bound
+grants no further action or budget. A pause for an operator decision, such as script trust, is the
+one exception: its waiting time still counts. The hold ends when the run's time limit, moved so, runs out. Every runtime-side bound
 on a call the pause may hold (the generated tool clients, the policy and approval asks, OpenCode's
 provider header wait) outlasts the longest hold through one rule, `outlastingPauseHold`, so the
 server and never the client ends a held call.

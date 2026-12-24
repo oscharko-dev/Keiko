@@ -155,6 +155,8 @@ export interface CodingToolAuthorityContext {
   readonly runId?: string | undefined;
   readonly envelopeDigest?: string | undefined;
   readonly authorityExpiresAt?: string | undefined;
+  /** The run's expiry as it stands now; a pause moves it while a call is in flight. */
+  readonly readAuthorityExpiresAt?: (() => string) | undefined;
   // F8 (#3413): threads this run's correlation id into the tool-catalog.* lifecycle log lines the
   // catalog facade bridge emits. productionManagedWorktreeTools.ts's context provider now populates
   // this from `input.authorityRef.runId`, so those lines join the run's own activity log.
@@ -575,6 +577,19 @@ function materializedPatchIdentity(identity: string): string {
   return `materialized-patch:${createHash("sha256").update(identity, "utf8").digest("hex")}`;
 }
 
+// A binding admitted before a pause names the same run after it, so it reads the run's expiry live.
+function expiryOfBinding(
+  admitted: string,
+  current: (() => string) | undefined,
+): { readonly expiresAt: string } {
+  if (current === undefined) return { expiresAt: admitted };
+  return {
+    get expiresAt(): string {
+      return current();
+    },
+  };
+}
+
 function producerBinding(
   context: CodingToolAuthorityContext,
 ): CodingToolProducerBinding | undefined {
@@ -587,12 +602,17 @@ function producerBinding(
   ) {
     return undefined;
   }
-  return {
+  const binding = {
     runId: context.runId,
     envelopeDigest: context.envelopeDigest,
     ...projectedWorkspace(context.liveFacts.binding),
-    expiresAt: context.authorityExpiresAt,
   };
+  return Object.defineProperties(
+    binding,
+    Object.getOwnPropertyDescriptors(
+      expiryOfBinding(context.authorityExpiresAt, context.readAuthorityExpiresAt),
+    ),
+  ) as CodingToolProducerBinding;
 }
 
 // Every delegation of a run's facade, whichever path asks, answers its budget here, so a run that

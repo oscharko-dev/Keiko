@@ -120,6 +120,10 @@ describe("classifyEditRefusal", () => {
     },
   );
 
+  it("gives an edit refused by the CI repair budget the ordinary bound (#4905)", () => {
+    expect(classifyEditRefusal("ci-repair-budget-blocked").refusalClass).toBe("repairable");
+  });
+
   it("reads a code outside the closed vocabulary as UNCLASSIFIED, never echoing it", () => {
     expect(classifyEditRefusal("free text from a client /private/path")).toEqual({
       reasonCode: "UNCLASSIFIED",

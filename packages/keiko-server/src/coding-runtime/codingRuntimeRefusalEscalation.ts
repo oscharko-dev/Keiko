@@ -205,7 +205,9 @@ const EDIT_REFUSAL_KINDS: Readonly<Record<EditRefusalReasonCode, EditRefusalKind
   EDIT_PREPARE_FAILED: REPAIRABLE("validation-failed"),
   "ci-observation-required": REPAIRABLE("validation-failed"),
   "authority-budget-exceeded": UNREPAIRABLE("authority-denied"),
-  "ci-repair-budget-blocked": UNREPAIRABLE("authority-denied"),
+  // The budget streak above ends a run for a used-up repair budget; an edit refused with this code
+  // may also meet lost authority or storage, so it keeps the ordinary bound.
+  "ci-repair-budget-blocked": REPAIRABLE("authority-denied"),
   UNCLASSIFIED: REPAIRABLE("unknown"),
 };
 
@@ -418,8 +420,7 @@ export class CodingRuntimeEditRefusalStreaks {
     runId: string,
     { source, refused }: CodingToolBudgetOutcome,
   ): CodingRuntimeRefusalEscalation | undefined {
-    const streaks =
-      this.budgetStreaks.get(runId) ?? new Map<CodingToolBudgetSource, number>();
+    const streaks = this.budgetStreaks.get(runId) ?? new Map<CodingToolBudgetSource, number>();
     this.budgetStreaks.set(runId, streaks);
     const count = refused ? (streaks.get(source) ?? 0) + 1 : 0;
     streaks.set(source, count);

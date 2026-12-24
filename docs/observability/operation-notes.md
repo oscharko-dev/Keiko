@@ -2401,8 +2401,8 @@ limit, so a cut-off answer is read off the line instead of inferred from `comple
 finish (those fail elsewhere) and a stream that settled no answer; it is never a guessed `stop`.
 The same finish reaches the Coding Workbench timeline as a closed fact on the assistant message
 (`outputLimitReached`), read from the runtime message's finish, never from its text. The Workbench's
-"The model answered without using any tools" line is a display fact over the run's own feed (a
-settled Build run with no tool call) and writes nothing new.
+"The model answered without using any tools" line shows a stored fact of a settled Build run
+that called no tool; `coding-runtime.run.settled` carries it as `noToolsUsed`.
 
 `gateway.chat.failed` and `gateway.stream.failed` carry `callerEnded`. True means that Keiko's own
 caller ended the call, by a stop or by its own time limit, or that the call's time was already spent

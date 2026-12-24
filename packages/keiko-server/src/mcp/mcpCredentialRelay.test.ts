@@ -480,6 +480,31 @@ describe("a relayed MCP exchange (#3903 AC3)", () => {
     });
   });
 
+  it("counts the refusals of two ended runs apart (#4905)", async () => {
+    const { url, capability, relay, records } = await relayed();
+    const other = relay.bind({
+      runId: "run-other",
+      url: "https://other.example.test/mcp",
+      headers: {},
+      secrets: [],
+    });
+    if (other === undefined) throw new Error("fixture-bind-failed");
+    relay.releaseRun(RUN_ID);
+    relay.releaseRun("run-other");
+    const otherUrl = url.replace(/[^/]+$/u, other.relayId);
+    for (const [target, key] of [
+      [url, capability],
+      [otherUrl, other.capability],
+    ] as const) {
+      await fetch(target, {
+        method: "POST",
+        headers: { [MCP_RELAY_CAPABILITY_HEADER]: key },
+        body: INITIALIZE,
+      });
+    }
+    expect(lines(records)).toHaveLength(2);
+  });
+
   it("reaches the server only through Keiko's egress, which refuses a loopback target", async () => {
     const upstream = await startUpstream();
     const records: ServerLogEvent[] = [];

@@ -870,8 +870,8 @@ const CODING_RUNTIME_RUN_SETTLED_OPERATION = defineActivityLogOperation({
       values: [...VERIFICATION_GAP_WORDS],
     },
     verificationDebtCarried: { type: "boolean", dataClass: "closed-enum", required: false },
-    // What the `check-failed` gap adds (U-38): Keiko asked once and the run changed no code after.
     noToolsUsed: { type: "boolean", dataClass: "closed-enum", required: false },
+    // What the `check-failed` gap adds (U-38): Keiko asked once and the run changed no code after.
     verificationGapDetail: {
       type: "string",
       dataClass: "closed-enum",

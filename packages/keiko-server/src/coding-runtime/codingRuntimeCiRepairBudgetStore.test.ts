@@ -316,6 +316,16 @@ describe("CI repair restart and monotonic limits", () => {
     });
     expect(stored().limits).toEqual(narrow.limits);
   });
+  it("does not count a pause against the repair deadline (#4883)", () => {
+    let pausedMs = 0;
+    const paused = { ...context, pausedMs: (): number => pausedMs };
+    const first = record(begin("attempt-1", null, paused));
+    pausedMs = 3_600_000;
+    now = first.deadlineMs + pausedMs - 1;
+    expect(budget.read(paused).status).not.toBe("blocked");
+    now = first.deadlineMs + pausedMs;
+    expect(budget.read(paused)).toMatchObject({ reason: "deadline-exhausted" });
+  });
   it("never refreshes an expired deadline through polls, accepts or new heads", () => {
     const first = record(begin("attempt-1", null));
     budget.settle(context, { attemptId: "attempt-1", outcome: "succeeded", expectedRevision: 0 });

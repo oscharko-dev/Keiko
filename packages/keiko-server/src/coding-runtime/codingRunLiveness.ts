@@ -1,3 +1,4 @@
+import { rearmDelay } from "./codingRunPausePlaces.js";
 // #4698 review: the ONE answer whether a run's authority still stands behind its work. A relayed
 // exchange can outlive the run it belongs to (a binding stays registered until the runtime is
 // disposed), so productive work asks affirmatively before it is dispatched and is ended once the
@@ -53,13 +54,14 @@ export class CodingRunLivenessWatches {
     // A timer may fire a little early (#4698 lab audit): until the limit has passed on the run's
     // own clock it is armed again for the rest, so the work always ends at the limit.
     // The limit is read each time: a pause moves it.
-    const atDeadline = (): void => {
+    const atDeadline = (armedMs: number): void => {
       if (state.deadlineMs === undefined) return;
       const remainingMs = state.deadlineMs - state.now();
       if (remainingMs > 0) {
+        const delayMs = rearmDelay(remainingMs, armedMs);
         timer = setTimeout(() => {
-          atDeadline();
-        }, remainingMs);
+          atDeadline(delayMs);
+        }, delayMs);
         timer.unref();
         return;
       }
@@ -75,7 +77,7 @@ export class CodingRunLivenessWatches {
     };
     this.#checks.add(check);
     check();
-    if (!ended.signal.aborted) atDeadline();
+    if (!ended.signal.aborted) atDeadline(Number.POSITIVE_INFINITY);
     return {
       admits: () => !ended.signal.aborted && state.admits(),
       signal: ended.signal,

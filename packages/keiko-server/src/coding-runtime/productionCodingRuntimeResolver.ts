@@ -1271,6 +1271,7 @@ function repositoryRuntimeBinding(
     context,
     signal,
     stillAuthorized: (): boolean => runtimeMutationLive(input, context, minted, authority),
+    pausedMs: () => authority.pausedMs(minted.authorityRef.runId),
     policyAllowsWithoutApproval: (action) => codeTaskDeliveryPolicyAllows(authority, action),
   };
 }
@@ -1530,12 +1531,17 @@ function createRunToolSurface(args: RunToolSurfaceInput): RunToolSurface {
   };
 }
 
-function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRunRecord {
-  const { input, request, context, minted, authority, research, onRuntimeEvent } = args;
-  const deadlineMs = authority.runtimeDeadline(request.runId);
+function acceptedRunDeadline(authority: RunToolSurfaceInput["authority"], runId: string): number {
+  const deadlineMs = authority.runtimeDeadline(runId);
   if (deadlineMs === undefined || !Number.isSafeInteger(deadlineMs)) {
     throw new TypeError("Missing accepted runtime deadline");
   }
+  return deadlineMs;
+}
+
+function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRunRecord {
+  const { input, request, context, minted, authority, research, onRuntimeEvent } = args;
+  const deadlineMs = acceptedRunDeadline(authority, request.runId);
   const controller = new AbortController();
   const surface = createRunToolSurface({ ...args, signal: controller.signal });
   const backend = createBackendRun({
@@ -2058,6 +2064,8 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     resolveWorkspaceRootAccess,
     childModel,
   } = options;
+  const activeExpiresAt = (): string =>
+    authority.activeExpiresAt(minted.authorityRef.runId, context.expiresAt);
   return createProductionManagedWorktreeToolFacade({
     toolProfile: options.toolProfile,
     authority,
@@ -2072,7 +2080,7 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     ...(options.researchOptions ??
       managedResearchOptions(input, context, minted, research, onRuntimeEvent)),
     get authorityExpiresAt(): string {
-      return authority.activeExpiresAt(minted.authorityRef.runId, context.expiresAt);
+      return activeExpiresAt();
     },
     ...modeOptions(authority, minted),
     admitModelCall: managedModelCallAdmission(options),
@@ -2090,7 +2098,7 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     explicitSkillInvocations: explicitSkills,
     ...(input.commandRunner === undefined ? {} : { commandRunner: input.commandRunner }),
     ...managedVerificationOptions(input, minted, onRuntimeEvent),
-    ...runManifestAdmission(input, context, minted, request.correlationId),
+    ...runManifestAdmission(input, context, minted, request.correlationId, activeExpiresAt),
     ...runObservers(options),
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
   });
@@ -2167,17 +2175,13 @@ export function runManifestAdmission(
   context: Pick<CodingRuntimeTrustedContext, "workspaceRoot" | "expiresAt">,
   minted: Pick<MintedRuntime, "authorityRef">,
   parentCorrelationId?: string,
+  expiresAt: () => string = (): string => context.expiresAt,
 ): Pick<ProductionManagedWorktreeToolInput, "admitRunManifest"> {
   const admit = input.workspaceScriptTrust?.admitRunManifest;
   if (admit === undefined) return {};
   return {
     admitRunManifest: (): void => {
-      admit(
-        context.workspaceRoot,
-        minted.authorityRef.runId,
-        context.expiresAt,
-        parentCorrelationId,
-      );
+      admit(context.workspaceRoot, minted.authorityRef.runId, expiresAt, parentCorrelationId);
     },
   };
 }

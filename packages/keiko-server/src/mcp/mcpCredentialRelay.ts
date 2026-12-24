@@ -854,16 +854,16 @@ function settledLine(
   };
 }
 
-// The first of equal refusals writes its line, the window's end their number (#4905). One run's
-// refusals for one reason and method are equal; a request no run accounts for shares one window.
+// The first of equal refusals writes its line, the window's end their number (#4905). Equal means
+// one run, or one revoked relay, with one reason and method; other requests share a window.
 function firstRefusalOfWindow(
   options: McpRelayServeOptions,
-  runId: string | undefined,
+  scope: string,
   line: McpRelayLine,
   correlationId: string,
 ): boolean {
   if (line.outcome !== "refused") return true;
-  const key = [runId ?? "", line.reason, line.method].join(" ");
+  const key = [scope, line.reason, line.method].join(" ");
   return (
     options.relay?.refusals?.first(key, (refusedCallCount) => {
       recordMcpRelay(options.activityLog, correlationId, {
@@ -902,7 +902,9 @@ export async function serveMcpRelayRequest(
       redactedCount: state.redactedCount,
       durationMs: Math.max(0, now() - startedAt),
     };
-    if (firstRefusalOfWindow(options, runId, line, state.correlationId))
+    // Only a proven, revoked capability names its relay; an unknown one must not open windows of its own.
+    const scope = runId ?? (line.reason === "binding-revoked" ? input.relayId : "");
+    if (firstRefusalOfWindow(options, scope, line, state.correlationId))
       recordMcpRelay(options.activityLog, state.correlationId, line);
   };
   let runId: string | undefined;

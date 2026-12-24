@@ -43,6 +43,8 @@ export interface VerifiedCommitRuntimeBinding {
   readonly policyAllowsWithoutApproval?:
     ((action: CodingWorkbenchCodeTaskDeliveryAction) => boolean) | undefined;
   readonly signal: AbortSignal;
+  /** How long the run has been paused so far; a run's sub-budgets do not count it. */
+  readonly pausedMs?: (() => number) | undefined;
 }
 // One record per server: a follow-up run on the same files still owes a check that ran red.
 const openFailuresByServer = new WeakMap<VerifiedCommitRuntimeDependencies, OpenFailedChecks>();

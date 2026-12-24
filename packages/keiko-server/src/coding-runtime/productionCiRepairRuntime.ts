@@ -165,6 +165,7 @@ function budgetContext(
       maxRuntimeMs: budget.maxRuntimeMs,
       maxToolCalls: budget.maxToolCalls,
     },
+    ...(binding.pausedMs === undefined ? {} : { pausedMs: binding.pausedMs }),
     stillAuthorized: (): boolean =>
       binding.stillAuthorized() &&
       !binding.signal.aborted &&
