@@ -445,7 +445,10 @@ describe("central embedding-model migration (#4821)", () => {
     expect(listEmbeddingMigrationPods(store)).toEqual([]);
   });
 
-  it("re-embeds every chosen pod again on a retry, so no stale shadow can reach the cutover", async () => {
+  // A restart or a failed pod must not cost the finished work again: a retry to the very same target
+  // sends only the passages that have no vector yet. A changed text drops its vector by trigger, and
+  // another target drops all of them, so no stale vector reaches the cutover.
+  it("keeps the finished vectors on a retry to the same target and sends only the rest", async () => {
     const store = await twoPodStore();
     adoptActiveCentralEmbedding(store, DEFAULT_EMBEDDING);
     const both = [
@@ -454,14 +457,34 @@ describe("central embedding-model migration (#4821)", () => {
     ];
     startEmbeddingMigration(store, TARGET, both);
     await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
-    const refusing = adapterFor(TARGET, () => ({ ok: false, kind: "unsupported-model" }));
-    await reembedPodIntoShadow(store, POD_B, options(refusing));
+    const finished = count(store, SHADOW, POD_A);
+    store._internal.db
+      .prepare(
+        "UPDATE chunks SET context_prefix = 'rewritten' WHERE rowid = (SELECT MIN(rowid) FROM chunks WHERE capsule_id = :c)",
+      )
+      .run({ c: String(POD_A) });
 
     startEmbeddingMigration(store, TARGET, both);
+    const sent: string[] = [];
+    const recording = adapterFor(TARGET, (inputs) => {
+      sent.push(...inputs);
+      return undefined;
+    });
+    const settled = await reembedPodIntoShadow(store, POD_A, options(recording));
 
-    for (const pod of listEmbeddingMigrationPods(store)) {
-      expect(pod).toMatchObject({ state: "pending", embeddedCount: 0 });
-    }
+    expect(sent).toHaveLength(1);
+    expect(settled).toMatchObject({ state: "ready", embeddedCount: finished });
+  });
+
+  it("drops the finished vectors of a pod the retry leaves as it is", async () => {
+    const store = await twoPodStoreWithMigration();
+    expect(count(store, SHADOW, POD_A)).toBeGreaterThan(0);
+
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "leave" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+
     expect(count(store, SHADOW, POD_A)).toBe(0);
   });
 
@@ -530,13 +553,13 @@ describe("central embedding-model migration (#4821)", () => {
       { capsuleId: POD_B, choice: "leave" },
     ]);
 
-    expect(settleInterruptedEmbeddingMigration(store)).toBe(1);
+    expect(settleInterruptedEmbeddingMigration(store)).toHaveLength(1);
     expect(listEmbeddingMigrationPods(store)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ capsuleId: POD_A, state: "failed", errorCode: "interrupted" }),
       ]),
     );
-    expect(settleInterruptedEmbeddingMigration(store)).toBe(0);
+    expect(settleInterruptedEmbeddingMigration(store)).toHaveLength(0);
   });
 
   // CodeRabbit on #4888: the text-change trigger scanned every outstanding shadow vector.

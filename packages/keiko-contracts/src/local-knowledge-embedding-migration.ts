@@ -88,6 +88,9 @@ export interface EmbeddingMigrationPodStatus {
   readonly onTargetModel?: boolean;
   // True while the change waits for documents of this pod that are being processed right now.
   readonly waitingForProcessing?: boolean;
+  // True when the pod's settings keep its content from any search model in the cloud: processing it
+  // again would fail, so the dialog does not offer it.
+  readonly externalEmbeddingsDenied?: boolean;
 }
 
 export interface EmbeddingMigrationStatusResponse {
@@ -103,6 +106,9 @@ export interface EmbeddingMigrationStatusResponse {
   // The configured target differs from the active model: the person must choose for every pod.
   readonly needed: boolean;
   readonly running: boolean;
+  // True while a start still checks the new model: nothing is processed yet, and the pods carry no
+  // result of an earlier run.
+  readonly starting?: boolean;
   readonly pods: readonly EmbeddingMigrationPodStatus[];
 }
 

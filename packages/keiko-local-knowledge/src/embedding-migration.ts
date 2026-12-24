@@ -211,8 +211,14 @@ function sameTarget(left: EmbeddingModelIdentity, right: EmbeddingModelIdentity)
   );
 }
 
+function dropShadowRows(db: Db, capsuleId: KnowledgeCapsuleId): void {
+  db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
+}
+
+// Takes the write lock at once: a check read before a later write cannot be overtaken by another
+// connection, which would end the transaction with a raw database error.
 function inTransaction<T>(db: Db, work: () => T): T {
-  db.exec("BEGIN");
+  db.exec("BEGIN IMMEDIATE");
   try {
     const result = work();
     db.exec("COMMIT");
@@ -244,9 +250,11 @@ export function startEmbeddingMigration(
     }
     writeMeta(db, TARGET_KEY, { identity: target, startedAt: now, runId });
     for (const { capsuleId, choice } of choices) {
-      db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
+      // A retry to the same target keeps what is finished; a pod that is left has no use for it.
+      if (choice === "leave") dropShadowRows(db, capsuleId);
       const chunkCount = countRows(db, COUNT_CHUNKS_SQL, capsuleId);
-      upsertPod(db, { capsuleId, choice, state: "pending", chunkCount, embeddedCount: 0 }, now);
+      const embeddedCount = countRows(db, COUNT_SHADOW_SQL, capsuleId);
+      upsertPod(db, { capsuleId, choice, state: "pending", chunkCount, embeddedCount }, now);
     }
   });
 }
@@ -284,8 +292,12 @@ const SELECT_POD_CHUNKS_SQL = [
   "JOIN parsed_units AS pu ON pu.capsule_id = c.capsule_id AND pu.id = c.parsed_unit_id",
   "WHERE c.capsule_id = :c",
 ].join(" ");
-const SELECT_CHUNK_IDS_SQL =
-  "SELECT id FROM chunks WHERE capsule_id = :c ORDER BY document_id ASC, order_index ASC";
+// The chunks without a shadow vector yet: a retry continues where the earlier run stopped.
+const SELECT_CHUNK_IDS_SQL = [
+  "SELECT id FROM chunks WHERE capsule_id = :c",
+  "  AND id NOT IN (SELECT chunk_id FROM vectors_shadow WHERE capsule_id = :c)",
+  "ORDER BY document_id ASC, order_index ASC",
+].join(" ");
 const SELECT_CHUNK_SQL = `${SELECT_POD_CHUNKS_SQL} AND c.id = :id`;
 
 // The text a chunk was indexed with: its stored indexed text when there is one, otherwise its span
@@ -520,8 +532,6 @@ export async function reembedPodIntoShadow(
     return settlePod(store, pod, "failed", "policy-denied");
   }
   if (options.sourceRefused === true) return settlePod(store, pod, "failed", "source-refused");
-  const db = store._internal.db;
-  db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
   settlePod(store, pod, "reindexing");
   let round: EmbedRound;
   try {
@@ -596,16 +606,19 @@ export function reopenChangedPods(
   return changed.length;
 }
 
-// A record whose run is gone (Keiko restarted, or the run failed) still has pods waiting or
-// re-indexing that nothing will finish. They are settled as interrupted, so the person sees the
-// change failed and can try again or cancel it; their shadow rows stay for the retry to replace.
-// Returns how many pods it settled.
-export function settleInterruptedEmbeddingMigration(store: KnowledgeStore): number {
-  const open = listEmbeddingMigrationPods(store).filter(
-    (pod) => pod.choice === "reindex" && (pod.state === "pending" || pod.state === "reindexing"),
-  );
-  for (const pod of open) settlePod(store, pod, "failed", "interrupted");
-  return open.length;
+// A run that ended leaves no pod waiting or re-indexing that nothing will finish: each is settled with
+// the reason the run ended, "interrupted" when the run is simply gone (Keiko restarted). The person
+// sees why and can try again or discard the change; the finished shadow rows stay for the retry.
+// Returns the pods it settled.
+export function settleInterruptedEmbeddingMigration(
+  store: KnowledgeStore,
+  reason: EmbeddingMigrationPodErrorCode = "interrupted",
+): readonly EmbeddingMigrationPod[] {
+  return listEmbeddingMigrationPods(store)
+    .filter(
+      (pod) => pod.choice === "reindex" && (pod.state === "pending" || pod.state === "reindexing"),
+    )
+    .map((pod) => settlePod(store, pod, "failed", reason));
 }
 
 // A record with no pod left (every pod was deleted before its run could cut over) has nothing to

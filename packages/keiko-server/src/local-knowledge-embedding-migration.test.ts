@@ -222,10 +222,15 @@ function tempWorkspace(): string {
   return tmp;
 }
 
-async function indexedPod(deps: UiHandlerDeps, tmp: string, name: string): Promise<string> {
+async function indexedPod(
+  deps: UiHandlerDeps,
+  tmp: string,
+  name: string,
+  text = `# ${name}\n\nThe ${name} termination period.\n`,
+): Promise<string> {
   const docsRoot = join(tmp, `docs-${name}`);
   mkdirSync(docsRoot, { recursive: true });
-  writeFileSync(join(docsRoot, "note.md"), `# ${name}\n\nThe ${name} termination period.\n`);
+  writeFileSync(join(docsRoot, "note.md"), text);
   const created = await handleCreateLocalKnowledgeCapsule(ctx("POST", { displayName: name }), deps);
   const capsuleId = (created.body as { readonly capsule: { readonly id: string } }).capsule.id;
   const store = openKnowledgeStore({ dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }) });
@@ -1100,6 +1105,141 @@ describe("central embedding-model migration routes (#4821)", () => {
     });
   });
 
+  // FU-1219-22.6: the run stopped and the next read called it "interrupted, for example by a restart".
+  it("says why a run ended that a changed model stopped", async () => {
+    const tmp = tempWorkspace();
+    const [first, second] = await podPair(tmp);
+    const deps: { -readonly [K in keyof UiHandlerDeps]: UiHandlerDeps[K] } = {
+      ...depsFor(tmp, NEW_MODEL),
+    };
+    const request = depsFor(tmp, NEW_MODEL, {
+      takesText: () => {
+        // The new model leaves the configuration after the first pod's passages were sent.
+        deps.config = configWith(OLD_MODEL);
+        return Promise.resolve(true);
+      },
+    }).localKnowledgeEmbeddingBatchRequest;
+    if (request === undefined) throw new TypeError("Expected fixture gateway");
+    deps.localKnowledgeEmbeddingBatchRequest = request;
+    const sink = capture();
+
+    await handleStartEmbeddingMigration(
+      ctx(
+        "POST",
+        {
+          ...(await confirmedTarget(tmp)),
+          pods: [first, second].map((capsuleId) => ({ capsuleId, choice: "reindex" })),
+        },
+        "corr-migration-reason",
+      ),
+      deps,
+    );
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+
+    const after = statusOf(await handleGetEmbeddingMigration(ctx("GET"), deps));
+    expect(after.pods.find((pod) => pod.capsuleId === second)).toMatchObject({
+      state: "failed",
+      errorCode: "target-changed",
+    });
+    expect(
+      sink.events.filter(
+        (event) =>
+          event.op === "embedding-migration.pod-settled" &&
+          event.correlationId === "corr-migration-reason",
+      ),
+    ).toHaveLength(2);
+  });
+
+  // FU-1218-12.3: the count was written only when a pod settled, so it stayed at 0 for the whole pod.
+  it("counts the passages of a pod while it is embedded", async () => {
+    const tmp = tempWorkspace();
+    const old = depsFor(tmp, OLD_MODEL);
+    const long = Array.from(
+      { length: 400 },
+      (_, index) => `## Section ${String(index)}\n\n${"A notice period applies here. ".repeat(20)}`,
+    ).join("\n\n");
+    const capsuleId = await indexedPod(old, tmp, "alpha", long);
+    const gate = deferred<boolean>();
+    let requests = 0;
+    const changed = depsFor(tmp, NEW_MODEL, {
+      takesText: () => {
+        requests += 1;
+        return requests <= 4 ? Promise.resolve(true) : gate.promise;
+      },
+    });
+    await handleStartEmbeddingMigration(
+      ctx("POST", { ...(await confirmedTarget(tmp)), pods: [{ capsuleId, choice: "reindex" }] }),
+      changed,
+    );
+
+    await vi.waitFor(async () => {
+      const pod = statusOf(await handleGetEmbeddingMigration(ctx("GET"), changed)).pods[0];
+      expect(pod?.state).toBe("reindexing");
+      expect(pod?.embeddedCount).toBeGreaterThan(0);
+    });
+    gate.resolve(true);
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+    expect(podModel(tmp, capsuleId)).toBe(NEW_MODEL);
+  });
+
+  // FU-1218-21.4: a retry showed the failed pods of the earlier run while it still checked the model.
+  it("reports a start that still checks its model, without the earlier run's results", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+    const failing = depsFor(tmp, NEW_MODEL, { failBatch: true });
+    const body = { ...(await confirmedTarget(tmp)), pods: [{ capsuleId, choice: "reindex" }] };
+    await handleStartEmbeddingMigration(ctx("POST", body), failing);
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+
+    const gate = deferred<undefined>();
+    const changed = depsFor(tmp, NEW_MODEL, { newModelGate: gate.promise });
+    const starting = handleStartEmbeddingMigration(ctx("POST", body), changed);
+    await vi.waitFor(async () => {
+      const polled = statusOf(await handleGetEmbeddingMigration(ctx("GET"), changed));
+      expect(polled.starting).toBe(true);
+      expect(polled.pods[0]?.state).toBeUndefined();
+    });
+    gate.resolve(undefined);
+    expect((await starting).status).toBe(202);
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+  });
+
+  // FU-1219-20.3: a deletion that failed ended the start with the record written and no run.
+  it("goes on with the change when a chosen pod cannot be deleted, and keeps that pod", async () => {
+    const tmp = tempWorkspace();
+    const [kept, processed] = await podPair(tmp);
+    inStore(tmp, (store) => {
+      store._internal.db.exec(
+        `CREATE TRIGGER fixture_delete_fails BEFORE DELETE ON capsules WHEN OLD.id = '${kept}' BEGIN SELECT RAISE(ABORT, 'fixture'); END`,
+      );
+    });
+    const changed = depsFor(tmp, NEW_MODEL);
+    const sink = capture();
+
+    const started = await handleStartEmbeddingMigration(
+      ctx(
+        "POST",
+        {
+          ...(await confirmedTarget(tmp)),
+          pods: [
+            { capsuleId: kept, choice: "delete" },
+            { capsuleId: processed, choice: "reindex" },
+          ],
+        },
+        "corr-migration-delete-failed",
+      ),
+      changed,
+    );
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+
+    expect(started.status).toBe(202);
+    expect(podModel(tmp, kept)).toBe(OLD_MODEL);
+    expect(podModel(tmp, processed)).toBe(NEW_MODEL);
+    expect(lineFor(sink, "embedding-migration.run-failed").correlationId).toBe(
+      "corr-migration-delete-failed",
+    );
+  });
+
   // Audit of #4821: a cancel that arrived while the start still checked the new model found no run
   // to stop, and the start then recorded and ran the change anyway.
   it("stops a start that is cancelled while it still checks the new model", async () => {
@@ -1399,9 +1539,18 @@ describe("central embedding-model migration routes (#4821)", () => {
     const release = holdPodForIndexing(capsuleId as KnowledgeCapsuleId);
     try {
       const body = { ...(await confirmedTarget(tmp)), pods: [{ capsuleId, choice: "reindex" }] };
-      await handleStartEmbeddingMigration(ctx("POST", body), changed);
+      const sink = capture();
+      await handleStartEmbeddingMigration(ctx("POST", body, "corr-migration-waits"), changed);
       const runId = await openRunId(changed);
-      const stopped = await handleCancelEmbeddingMigration(ctx("POST", { runId }), changed);
+      const stopped = await handleCancelEmbeddingMigration(
+        ctx("POST", { runId }, "corr-migration-stop"),
+        changed,
+      );
+      // FU-1219-31.9: the stop is linked to the start it ends.
+      expect(lineFor(sink, "embedding-migration.cancelled")).toMatchObject({
+        correlationId: "corr-migration-stop",
+        parentCorrelationId: "corr-migration-waits",
+      });
       expect(stopped.status).toBe(200);
       expect(statusOf(stopped)).toMatchObject({ running: false, needed: true });
       expect(statusOf(stopped).run).toBeUndefined();
