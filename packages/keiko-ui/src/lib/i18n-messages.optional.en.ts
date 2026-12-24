@@ -3537,6 +3537,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.portableUpdateUnavailable.releases": "View official releases",
   "updates.check.portableUpdateUnavailable":
     "Checked just now. This Windows package still cannot update itself; repeating setup will not enable in-app updates.",
+  "updates.portableArchiveRetired.body":
+    "Keiko is no longer published as a Linux archive, so this installation receives no more updates.",
+  "updates.portableArchiveRetired.guidance":
+    "Install Keiko from npm to keep receiving updates. Until then you can keep using this version.",
+  "updates.check.portableArchiveRetired":
+    "Checked just now. Linux archives are no longer published; install Keiko from npm to receive updates.",
   "updates.status.portableExternallyManaged": "Updates managed by your organization",
   "updates.notice.title": "Update available",
   "updates.notice.criticalTitle": "Critical update available",

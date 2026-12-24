@@ -61,6 +61,7 @@ import {
   isPortableManagedOneClickPath,
   isPortableManagedPolicyDisabled,
   isPortableReleaseMetadataUnavailable,
+  isPortableArchiveRetired,
   isPortableUpdateUnavailable,
   isReleaseImpactPending,
   isSessionInProgress,
@@ -536,6 +537,7 @@ function primaryActionTextForPortable(
   if (isPortableExternallyManaged(report, session)) {
     return t("updates.primary.portableExternallyManaged");
   }
+  if (isPortableArchiveRetired(report)) return t("updates.portableArchiveRetired.guidance");
   if (isPortableUpdateUnavailable(report, session)) {
     return t("updates.portableUpdateUnavailable.guidance");
   }
@@ -1320,11 +1322,14 @@ function RemediationPanel({
   );
 }
 
+const NPM_INSTALL_COMMAND = "npm install -g @oscharko-dev/keiko";
+
 function portableInstallModePath(
   report: UpdatePreflightReport,
   session: UpdateSessionStatus,
 ): ReactNode {
   if (isPortableExternallyManaged(report, session)) return <PortableExternallyManagedPath />;
+  if (isPortableArchiveRetired(report)) return <PortableArchiveRetiredPath />;
   if (isPortableUpdateUnavailable(report, session)) {
     return <PortableUpdateUnavailablePath releaseUrl={report.release?.url} />;
   }
@@ -1485,6 +1490,27 @@ function PortableUpdateUnavailablePath({
       >
         {t("updates.portableUpdateUnavailable.releases")}
       </a>
+    </section>
+  );
+}
+
+function PortableArchiveRetiredPath(): ReactNode {
+  const t = useTranslate();
+  return (
+    <section className="upd-panel upd-manual" aria-labelledby="updates-portable-retired-title">
+      <div className="upd-panel-head">
+        <strong id="updates-portable-retired-title">
+          {t("updates.status.portableUpdateUnavailable")}
+        </strong>
+        <span>{t("updates.portableArchiveRetired.body")}</span>
+      </div>
+      <p>{t("updates.portableArchiveRetired.guidance")}</p>
+      <ManualInstructionCopyFrame
+        text={NPM_INSTALL_COMMAND}
+        command
+        label={packageManagerLabel("npm")}
+        copyLabel={t("updates.manual.copyNpmCommand")}
+      />
     </section>
   );
 }
@@ -1795,6 +1821,7 @@ function portableInstallModeFeedback(
   if (isPortableExternallyManaged(report, session)) {
     return t("updates.check.portableExternallyManaged");
   }
+  if (isPortableArchiveRetired(report)) return t("updates.check.portableArchiveRetired");
   if (isPortableUpdateUnavailable(report, session)) {
     return t("updates.check.portableUpdateUnavailable");
   }

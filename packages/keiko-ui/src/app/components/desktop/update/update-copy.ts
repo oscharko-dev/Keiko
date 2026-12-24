@@ -154,6 +154,17 @@ export function isPortableUpdateUnavailable(
 }
 
 /**
+ * An archive install on a platform Keiko publishes no archive for any more (Linux, ADR-0183). It
+ * carries the same blocker as a package that cannot update itself, but its way forward is npm.
+ */
+export function isPortableArchiveRetired(report: UpdatePreflightReport): boolean {
+  return (
+    report.portableAsset?.target.startsWith("linux-") === true &&
+    report.blockers.some((blocker) => blocker.code === "portable-update-unavailable")
+  );
+}
+
+/**
  * Why the Windows installation folder stops in-app updates (#4358): it is not on a local disk, or
  * Windows could not check it just now. Read from the blocker code, so it works without a session.
  */
