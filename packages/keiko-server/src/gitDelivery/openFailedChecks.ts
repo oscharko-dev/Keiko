@@ -24,6 +24,8 @@ export interface VerificationCheckScope {
   readonly wholeRunOf?: ((kind: VerificationKind) => string | undefined) | undefined;
   /** The run's code-edit revision when the check started. */
   readonly editRevision?: number | undefined;
+  /** When the call was admitted, if the report's own start is later than that. */
+  readonly admittedAtMs?: number | undefined;
 }
 
 export interface CheckState {
@@ -175,7 +177,8 @@ export class OpenFailedChecks {
       this.failures = this.failures.flatMap((failure) => {
         if (failure.target !== target && failure.wholeRun !== target) return [failure];
         // A run that started before the red result arrived may have read other files.
-        if (report.startedAtMs < failure.arrivedAtMs) return [failure];
+        const startedAtMs = scope.admittedAtMs ?? report.startedAtMs;
+        if (startedAtMs < failure.arrivedAtMs) return [failure];
         return afterPass(failure, state) ?? [];
       });
     }
@@ -183,11 +186,20 @@ export class OpenFailedChecks {
 
   /** The kinds of the checks still red for this state, one entry per check. */
   open(state: CheckState): readonly VerificationKind[] {
-    const byTarget = new Map(
+    return [...this.openByTarget(state).values(), ...this.dropped];
+  }
+
+  /** Which checks are still red for this state: the identities behind `open`. */
+  openTargets(state: CheckState): readonly string[] {
+    const dropped = [...this.dropped].map((kind) => `dropped:${kind}`);
+    return [...this.openByTarget(state).keys(), ...dropped];
+  }
+
+  private openByTarget(state: CheckState): ReadonlyMap<string, VerificationKind> {
+    return new Map(
       this.failures
         .filter((failure) => sameState(failure, state))
         .map(({ target, kind }) => [target, kind]),
     );
-    return [...byTarget.values(), ...this.dropped];
   }
 }

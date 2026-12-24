@@ -1349,7 +1349,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.title": "Commit result",
   "codingWorkbench.commitResult.head": "Created commit",
   "codingWorkbench.commitResult.findings": "Git checks",
-  "codingWorkbench.commitResult.redCheck.title": "Failed on exactly this change: {checks}",
+  "codingWorkbench.commitResult.redCheck.title": "Failed and not passed since: {checks}",
   "codingWorkbench.commitResult.status.succeeded": "Commit created",
   "codingWorkbench.commitResult.status.approval-required": "Commit awaits approval",
   "codingWorkbench.commitResult.status.blocked": "Commit blocked",

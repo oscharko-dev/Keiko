@@ -145,7 +145,7 @@ describe("verified commit outcome in the Code task", () => {
     );
     const message = screen.getByTestId("cwb-commit-red-check");
     expect(message).toHaveAttribute("data-tone", "warn");
-    expect(message).toHaveTextContent("Failed on exactly this change: Tests, Lint");
+    expect(message).toHaveTextContent("Failed and not passed since: Tests, Lint");
     expect(message).toHaveTextContent("Once it passes, ask Keiko to commit again.");
     expect(screen.queryByRole("button", { name: /approve/iu })).not.toBeInTheDocument();
     expect(await axe(document.body)).toHaveNoViolations();

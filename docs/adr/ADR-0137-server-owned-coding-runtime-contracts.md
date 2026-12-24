@@ -2852,14 +2852,14 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   policy already commits without per-action approval, that evidence admits the commit the task
   asked for; the receipt keeps the failing `verificationEvidenceId`, and the `git.verified-commit`
   approval line records `passed: false` beside it, so nothing reports the commit as verified green.
-  A denied, cancelled, timed-out, limit-breached or partly skipped run, a candidate that changed
+  A denied, cancelled, timed-out, limit-breached run, a run that skipped checks and failed none, a candidate that changed
   during its verification, an unstaged candidate and unsaved editor buffers still refuse. A mode
   lowered after the proposal turns the red checks back into the gate before the Git effect.
   A later passing check never cancels an earlier red one for the same state of the files, meaning
   the same staged candidate, or the same code-edit revision within a run. Only the same check
   releases it, and only from a run that measured as passed. A line that only names
   files of a test call (`npx vitest run a.test.ts`, `npm test -- a`) is also released by the same
-  call without them in the same directory, so a mistyped file name cannot hold a commit for good.
+  call without them in the same directory (`npx` and `npm test` calls only), so a mistyped file name cannot hold a commit for good.
   `node --test` and pytest have no such whole call: theirs can pass without running the named
   file. Every other script, option or chain is released only by itself.
   A named file is a plain relative path with forward slashes.
@@ -2869,7 +2869,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   checks once more. A pass answers only the red results that had arrived before it started. A red
   check that was followed by a passing one is such a hold even when it timed out. While a check is open the passing verification is failing evidence: Ask for approval
   and Supervised workspace refuse with `earlier-check-failed` and name the checks, and Full access
-  commits and records the failure, and only with evidence that names every red check known at the ref update. The server keeps
+  commits and records the failure, and only with evidence that names every red check known at the ref update; one that turned red after
+  the proposal refuses with the same word, and the next proposal names it. The pull request's check
+  list shows the current run's checks only: a red check owed from an earlier run is in the commit's
+  verification evidence but not yet in that list. The server keeps
   the open checks in memory for all its runs, so a restart forgets them together with the proof.
   A pass on another candidate of the same revision lifts a red check for that candidate only. Past
   its bound the server counts the kinds it had to drop as red until a restart. A release before

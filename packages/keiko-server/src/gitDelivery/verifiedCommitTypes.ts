@@ -74,7 +74,7 @@ export interface VerifiedCommitProposal {
     readonly editRevision: number | undefined;
   };
   /** The red checks the bound evidence names as failed. */
-  readonly namedFailures: readonly VerificationKind[];
+  readonly namedTargets: readonly string[];
   /** The verification the proposal rests on did not itself pass. */
   readonly ownRunFailed?: true;
   /** Full access admitted this candidate although its verification ran and failed (#3907). */
@@ -156,16 +156,16 @@ export interface VerifiedCommitService {
   ): Promise<boolean>;
   /** Whether the latest passing verification proves nothing because an earlier check is red. */
   heldByEarlierFailure?(): boolean;
-  /**
-   * Keeps a completed verification that could not become a commit proof (the work was not fully
-   * staged) in the run's verification history, for the pull request's check list (F57).
-   */
   /** Holds the red results of a check whose caller lost its authority before completing it. */
   recordRefusedRun?(
     ticket: object | undefined,
     report: VerificationReport,
     scope?: VerificationCheckScope,
   ): void;
+  /**
+   * Keeps a completed verification that could not become a commit proof (the work was not fully
+   * staged) in the run's verification history, for the pull request's check list (F57).
+   */
   observeVerification(report: VerificationReport, scope?: VerificationCheckScope): void;
   /**
    * In Full access, the untracked paths the latest verification ran beside: the staged candidate

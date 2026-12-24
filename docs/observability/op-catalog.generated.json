@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "4fac4d0db3568085f38c55d8811403049bf5027fdd37be1601f620204a551fab",
+    "catalogDigest": "69d86293e8ae8eb037ff5f49fbde7adce53b0e0e1d944894f4f3336d493e7b8d",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -21661,10 +21661,10 @@
           "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:2601",
           "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:2735",
           "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:2929",
-          "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:3193",
-          "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:3313",
-          "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:3336",
-          "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:3350"
+          "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:3196",
+          "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:3316",
+          "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:3339",
+          "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:3353"
         ]
       },
       {
@@ -39157,7 +39157,7 @@
         "proofIds": ["git.verified-commit.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:148",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:1722"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:1754"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -148774,7 +148774,7 @@
     {
       "op": "coding-runtime.accepted-initialization",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:3633",
+      "site": "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:3636",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

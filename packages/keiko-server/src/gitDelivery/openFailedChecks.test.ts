@@ -121,3 +121,16 @@ describe("a candidate's red check", () => {
     expect(checks.open({ ...staged, editRevision: 4 })).toEqual(["test"]);
   });
 });
+
+describe("a pass of a call admitted before the red result arrived", () => {
+  it("does not answer it, however late its report says it started", () => {
+    const checks = new OpenFailedChecks();
+    checks.recordRed(report("test", "failed"), {}, at(1), 9);
+
+    checks.recordPassed(report("test", "passed"), { admittedAtMs: 8 }, at(1));
+    expect(checks.open(at(1))).toEqual(["test"]);
+
+    checks.recordPassed(report("test", "passed"), { admittedAtMs: 9 }, at(1));
+    expect(checks.open(at(1))).toEqual([]);
+  });
+});

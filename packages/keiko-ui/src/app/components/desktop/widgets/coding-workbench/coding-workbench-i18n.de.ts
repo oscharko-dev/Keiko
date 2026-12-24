@@ -1396,7 +1396,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.title": "Commit-Ergebnis",
   "codingWorkbench.commitResult.head": "Erstellter Commit",
   "codingWorkbench.commitResult.findings": "Git-Prüfungen",
-  "codingWorkbench.commitResult.redCheck.title": "An genau diesem Stand fehlgeschlagen: {checks}",
+  "codingWorkbench.commitResult.redCheck.title":
+    "Fehlgeschlagen und seither nicht bestanden: {checks}",
   "codingWorkbench.commitResult.status.succeeded": "Commit erstellt",
   "codingWorkbench.commitResult.status.approval-required": "Commit wartet auf Freigabe",
   "codingWorkbench.commitResult.status.blocked": "Commit blockiert",

@@ -3138,6 +3138,8 @@ function nativeCommitProof(
 ): CodingToolNativeCommitProof | undefined {
   if (input.verifiedCommitService === undefined) return undefined;
   const editRevision = input.verificationRevision?.();
+  // Taken before the ticket's Git read: the shell line does not wait for it.
+  const admittedAtMs = Date.now();
   const opened = openNativeCommitProof(input);
   return {
     settle: (outcome): void => {
@@ -3151,6 +3153,7 @@ function nativeCommitProof(
             : checkTargets.native({ kind, checkScopeDigest: whole }).digest;
         },
         editRevision,
+        admittedAtMs,
       });
     },
   };
