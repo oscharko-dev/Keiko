@@ -8,7 +8,8 @@
 // through the existing governed mutation routes via the injected seam (stage/unstage/commit*).
 //
 // Visible product text says "Git" only — never "Governed Git", "Governance", or "Delivery path"
-// (contract §7). Styling composes existing globals.css tokens via inline styles (ADR-0051); no new CSS.
+// (contract §7). git-client-styles.ts holds the shell, GitClient.module.css what stands inside it, both
+// on the existing tokens (#4967).
 // See ADR-0098 for the git-client window conventions (layout contract, vocabulary, seam boundaries).
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -118,14 +119,13 @@ import {
   STACKED_BODY_STYLE,
   STACKED_RIGHT_STYLE,
   STACKED_SIDEBAR_STYLE,
-  COMMIT_WORKSPACE_PANE_STYLE,
-  DIFF_HEADER_STYLE,
   PANE_STYLE,
-  SECONDARY_BTN,
   SIDEBAR_RESIZER_STYLE,
   sidebarStyle,
   WORKSPACE_STYLE,
 } from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import styles from "./GitClient.module.css";
 
 const EMPTY_BRANCHES: readonly GitBranchListEntry[] = [];
 const HISTORY_PAGE_SIZE = 50;
@@ -928,7 +928,7 @@ function CommitWorkspacePane({
 }): ReactNode {
   return (
     <section
-      style={COMMIT_WORKSPACE_PANE_STYLE}
+      className={styles.cmpWorkspacePane}
       aria-label={label}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The right pane remains a named keyboard-scrollable region while it hosts the commit workspace.
       tabIndex={0}
@@ -957,11 +957,13 @@ function GitRightPaneContent(props: GitRightPaneContentProps): ReactNode {
   const content = props.mode === "pull-request" ? props.pullRequestPane : props.mergePane;
   return (
     <section ref={props.rightPaneRef} style={PANE_STYLE} aria-label={label}>
-      <div style={DIFF_HEADER_STYLE}>
-        <button type="button" style={SECONDARY_BTN} onClick={props.returnToDiff}>
-          <ChevronRightIcon size={12} style={{ transform: "rotate(180deg)" }} />{" "}
+      <div className={styles.cmpDiffHeader}>
+        <Button onClick={props.returnToDiff}>
+          <span aria-hidden="true" className={styles.cmpBackIcon}>
+            <ChevronRightIcon size={12} />
+          </span>
           {props.t("gitClientWindow.action.backToDiff")}
-        </button>
+        </Button>
       </div>
       {content}
     </section>
@@ -1332,7 +1334,7 @@ function RemotesReadNotice({
   const optionalT = useOptionalWidgetTranslate();
   if (failure === null) return null;
   return (
-    <div style={{ padding: "10px 18px" }}>
+    <div className={styles.cmpNotice}>
       <GitReadNotice
         read="gitRemotes"
         message={optionalT("gitClientWindow.remotes.loadFailed")}
@@ -1343,13 +1345,6 @@ function RemotesReadNotice({
     </div>
   );
 }
-
-const CREATED_BRANCH_NOTICE_STYLE: CSSProperties = {
-  display: "block",
-  margin: "0 0 8px",
-  font: "500 12.5px var(--font-ui)",
-  color: "var(--fg)",
-};
 
 // A branch action's outcome, and the branch a failed follow-up switch left created (#3645).
 function BranchOutcomeBanner({
@@ -1363,9 +1358,9 @@ function BranchOutcomeBanner({
 }): ReactNode {
   const createdBranchName = outcome?.createdBranchName;
   return (
-    <div style={{ padding: "10px 18px" }}>
+    <div className={styles.cmpNotice}>
       {createdBranchName === undefined ? null : (
-        <output data-testid="git-branch-created-notice" style={CREATED_BRANCH_NOTICE_STYLE}>
+        <output data-testid="git-branch-created-notice" className={styles.cmpCreatedBranch}>
           {optionalT("gitClientWindow.branch.createdPendingSwitch", { branch: createdBranchName })}
         </output>
       )}
@@ -1395,7 +1390,7 @@ function ConnectedRepositoryError({
 }): ReactNode {
   if (lockedToActiveRoot || selectedPath === null || error === null) return null;
   return (
-    <div style={{ padding: "10px 18px" }}>
+    <div className={styles.cmpNotice}>
       <RepositoryErrorNotice error={error} busy={busy} onRetry={onRetry} />
     </div>
   );
@@ -2810,19 +2805,9 @@ export function GitClientWindow({
 
   const visibleSummaryError = readErrorForDisplay(summaryRead.error, activeStatus);
   return (
-    <div ref={workspaceRef} style={WORKSPACE_STYLE} aria-label="Git">
+    <div ref={workspaceRef} className={styles.cmpWindow} style={WORKSPACE_STYLE} aria-label="Git">
       <h2 className="rv-sr-only">Git</h2>
-      <p
-        role="status"
-        aria-live="polite"
-        style={{
-          position: "absolute",
-          width: 1,
-          height: 1,
-          overflow: "hidden",
-          clip: "rect(0 0 0 0)",
-        }}
-      >
+      <p role="status" aria-live="polite" className="rv-sr-only">
         {rightPaneAnnouncement}
       </p>
       <RepositoryToolbar

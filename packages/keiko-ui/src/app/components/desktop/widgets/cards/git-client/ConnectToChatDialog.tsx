@@ -35,13 +35,8 @@ import { notifyChatUpsert } from "../../../hooks/useChatSession";
 import { Icons } from "../../../Icons";
 import KeikoSelect from "../../../KeikoSelect";
 import { formatUserError } from "../../../format-error";
-import {
-  INPUT_STYLE,
-  PRIMARY_BTN,
-  SECONDARY_BTN,
-  SUBTLE_TEXT_STYLE,
-  disabledStyle,
-} from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import { INPUT_STYLE, SUBTLE_TEXT_STYLE, disabledStyle } from "./git-client-styles";
 
 const BranchIcon = Icons.branch;
 
@@ -169,22 +164,22 @@ function ModeToggle({
       style={{ display: "flex", gap: "var(--space-3)", margin: 0, padding: 0, border: 0 }}
       aria-label={t("gitChangeScope.connect.modeLabel")}
     >
-      <button
-        type="button"
+      <Button
         aria-pressed={mode === "comparison"}
-        style={{ ...SECONDARY_BTN, flex: 1 }}
+        variant={mode === "comparison" ? "accent" : "default"}
+        style={{ flex: 1 }}
         onClick={() => onChange("comparison")}
       >
         {t("gitChangeScope.connect.modeComparison")}
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
         aria-pressed={mode === "pull-request"}
-        style={{ ...SECONDARY_BTN, flex: 1 }}
+        variant={mode === "pull-request" ? "accent" : "default"}
+        style={{ flex: 1 }}
         onClick={() => onChange("pull-request")}
       >
         {t("gitChangeScope.connect.modePullRequest")}
-      </button>
+      </Button>
     </fieldset>
   );
 }
@@ -290,16 +285,10 @@ function ConnectDialogActions({
 }): ReactNode {
   return (
     <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-3)" }}>
-      <button type="button" style={SECONDARY_BTN} onClick={onCancel}>
-        {t("gitChangeScope.connect.cancel")}
-      </button>
-      <button
-        type="submit"
-        disabled={!canSubmit}
-        style={{ ...PRIMARY_BTN, ...disabledStyle(!canSubmit || busy) }}
-      >
+      <Button onClick={onCancel}>{t("gitChangeScope.connect.cancel")}</Button>
+      <Button type="submit" disabled={!canSubmit} variant="primary">
         {t("gitChangeScope.connect.submit")}
-      </button>
+      </Button>
     </div>
   );
 }

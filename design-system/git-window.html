@@ -1918,14 +1918,16 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           column resizer is gone, and choosing a file or a commit brings what it opens into sight.
         </p>
         <p>
-          Toolbar cells share a row while they fit and take their own row otherwise. A branch, file
-          or commit name that is longer than its place ends with an ellipsis and keeps the whole
-          name in its title. A button or sentence that carries such a name wraps, and nothing
-          overlaps.
+          The toolbar follows the same width. Above 56rem its cells share one row. Up to 56rem the
+          repository and the window's three actions take the first row, branch and sync the second.
+          Up to 44rem branch and sync take a row each. A branch, file or commit name that is longer
+          than its place ends with an ellipsis and keeps the whole name in its title. A button or
+          sentence that carries such a name wraps, and nothing overlaps.
         </p>
         <p lang="de">
-          Deutsch: Unter 56rem Inhaltsbreite stehen Liste und Inhalt untereinander. Seitlich rollen
-          nur lange Zeilen im Diff.
+          Deutsch: Unter 56rem Inhaltsbreite stehen Liste und Inhalt untereinander, und die Leiste
+          hat zwei Zeilen. Bis 44rem bekommen Branch und Synchronisierung je eine eigene. Seitlich
+          rollen nur lange Zeilen im Diff.
         </p>
       </section>
 

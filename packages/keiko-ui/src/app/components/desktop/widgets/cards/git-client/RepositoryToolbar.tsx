@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { GitBranchListEntry } from "@/lib/api";
 
 import {
@@ -15,22 +15,15 @@ import { BranchSelector } from "./BranchSelector";
 import type { BranchReadFailure } from "./git-client-ui";
 import { SyncControl, type GitSyncView } from "./SyncControl";
 import type { SyncOutcomeView } from "./sync-outcome";
-import {
-  SECONDARY_BTN,
-  TOOLBAR_ICON_BTN,
-  TOOLBAR_ACTIONS_STYLE,
-  TOOLBAR_CELL_LABEL_STYLE,
-  TOOLBAR_CELL_STYLE,
-  TOOLBAR_EMPTY_STYLE,
-  TOOLBAR_STYLE,
-  disabledStyle,
-} from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import styles from "./GitClient.module.css";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const FolderIcon = Icons.folder;
 const BranchIcon = Icons.branch;
 const CodeIcon = Icons.code;
 const FilesIcon = Icons.files;
+const PlusIcon = Icons.plus;
 const ChatIcon = Icons.newChat;
 
 export interface RepositoryToolbarProps {
@@ -128,48 +121,21 @@ function currentBranchName(
   return status?.branch ?? "";
 }
 
-// Stacked toolbar cell: a tiny mono-caps label over its interactive control, separated from its
-// neighbours by hairlines (last cell drops the trailing border).
+// Stacked toolbar cell: a small caps label over its interactive control. The cell shares the row
+// with its neighbours and shortens its own text; in a narrow window the module moves it to another row.
 function ToolbarCell({
   label,
   children,
-  minWidth,
-  last,
+  className,
 }: {
-  readonly label?: string;
+  readonly label: string;
   readonly children: ReactNode;
-  readonly minWidth: number;
-  readonly last?: boolean;
+  readonly className: string | undefined;
 }): ReactNode {
   return (
-    <div
-      style={{
-        ...TOOLBAR_CELL_STYLE,
-        // The comfortable width, but never wider than the toolbar itself (U-35).
-        minWidth: `min(${String(minWidth)}px, 100%)`,
-        // Cells share a row from that width on; a long name shortens before it takes a row.
-        flex: `1 1 ${String(minWidth)}px`,
-        // A narrow window wraps the cell onto its own row and ellipsizes its text instead of
-        // painting over the neighbour. It must not clip: the branch menu opens inside the cell.
-        maxWidth: "100%",
-        boxSizing: "border-box",
-        cursor: "default",
-        ...(last === true ? { borderRight: "none" } : null),
-      }}
-    >
-      <span
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: 4,
-          minWidth: 0,
-          maxWidth: "100%",
-          flex: "1 1 auto",
-        }}
-      >
-        {label !== undefined ? <span style={TOOLBAR_CELL_LABEL_STYLE}>{label}</span> : null}
-        {children}
-      </span>
+    <div className={`${styles.cmpCell} ${className}`}>
+      <span className={styles.cmpCellLabel}>{label}</span>
+      {children}
     </div>
   );
 }
@@ -194,15 +160,9 @@ function ToolbarIconButton({
   readonly onClick: () => void;
 }): ReactNode {
   return (
-    <button
-      type="button"
-      style={TOOLBAR_ICON_BTN}
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-    >
-      <span style={{ color: "var(--fg-dim)" }}>{icon}</span>
-    </button>
+    <Button iconOnly aria-label={label} title={label} onClick={onClick}>
+      {icon}
+    </Button>
   );
 }
 
@@ -220,7 +180,7 @@ function ToolbarActions({
     return null;
   }
   return (
-    <div style={TOOLBAR_ACTIONS_STYLE}>
+    <div className={styles.cmpActions}>
       {onConnectToChat !== undefined ? (
         <ToolbarIconButton
           label={connectToChatLabel}
@@ -259,28 +219,23 @@ function EmptyRepositoryToolbar({
 }): ReactNode {
   const t = useTranslate();
   return (
-    <header style={TOOLBAR_EMPTY_STYLE} aria-label={t("gitClientWindow.ui.repoToolbar")}>
-      <span style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--fg-faint)" }}>
+    <header
+      className={`${styles.cmpToolbar} ${styles.cmpToolbarEmpty}`}
+      aria-label={t("gitClientWindow.ui.repoToolbar")}
+    >
+      <span className={styles.cmpToolbarHint}>
         <FolderIcon size={16} />
-        <span style={{ fontSize: 14, color: "var(--fg-muted)" }}>
-          {t("gitClientWindow.ui.selectRepository")}
-        </span>
+        <span>{t("gitClientWindow.ui.selectRepository")}</span>
       </span>
-      <span style={{ width: 1, height: 26, background: "var(--line-soft)" }} />
-      <span style={{ display: "flex", alignItems: "center", gap: 9, color: "var(--fg-faint)" }}>
+      <span aria-hidden="true" className={styles.cmpToolbarDivider} />
+      <span className={styles.cmpToolbarHint}>
         <BranchIcon size={16} />
-        <span style={{ fontSize: 13, color: "var(--fg-faint)" }}>
-          {t("gitClientWindow.ui.noBranch")}
-        </span>
+        <span>{t("gitClientWindow.ui.noBranch")}</span>
       </span>
-      <span style={{ flex: 1 }} />
       {onOpenEditor !== undefined ? (
-        <button type="button" style={{ ...SECONDARY_BTN, ...disabledStyle(true) }} disabled>
-          <span style={{ color: "var(--fg-dim)" }}>
-            <CodeIcon size={15} />
-          </span>{" "}
-          {t("gitClientWindow.ui.openInEditor")}
-        </button>
+        <Button className={styles.cmpToolbarEnd} disabled>
+          <CodeIcon size={15} /> {t("gitClientWindow.ui.openInEditor")}
+        </Button>
       ) : null}
     </header>
   );
@@ -316,14 +271,14 @@ interface ConnectedToolbarCellsProps {
 // RepositoryToolbar itself stays under the max-lines-per-function bar.
 // The Repository picker cell. Extracted so ConnectedToolbarCells stays under the
 // max-lines-per-function bar.
-const REPOSITORY_TRIGGER_STYLE: CSSProperties = {
+const REPOSITORY_TRIGGER_STYLE: NonNullable<KeikoSelectProps["triggerStyle"]> = {
   minWidth: 0,
   border: "none",
   background: "transparent",
   padding: 0,
   height: "auto",
-  font: "600 14px var(--font-ui)",
-  color: "var(--fg)",
+  font: "var(--weight-semibold) var(--text-body) var(--font-ui)",
+  color: "var(--text-primary)",
 };
 
 interface RepositoryOptionLabels {
@@ -360,13 +315,9 @@ function RepositoryCell({
   const menuAddRepositoryLabel = repositorySelectionLocked ? undefined : addRepository?.label;
   const labels = useRepositoryOptionLabels();
   return (
-    <ToolbarCell label={t("gitClientWindow.ui.repository")} minWidth={248}>
-      <span
-        style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, maxWidth: "100%" }}
-      >
-        <span style={{ color: "var(--fg-dim)", flex: "none" }}>
-          <FolderIcon size={16} />
-        </span>
+    <ToolbarCell label={t("gitClientWindow.ui.repository")} className={styles.cmpCellRepository}>
+      <span className={styles.cmpCellRow}>
+        <FolderIcon size={16} />
         <KeikoSelect
           value={selectedPath ?? ""}
           ariaLabel="Repository"
@@ -404,17 +355,14 @@ function LockedAddRepositoryButton({
   readonly addRepository: AddRepositoryEntry;
 }): ReactNode {
   return (
-    <button
-      type="button"
+    <Button
       aria-label={addRepository.label}
       title={addRepository.label}
-      style={TOOLBAR_ICON_BTN}
+      iconOnly
       onClick={addRepository.onSelect}
     >
-      <span aria-hidden="true" style={{ color: "var(--fg-dim)", fontWeight: 600 }}>
-        +
-      </span>
-    </button>
+      <PlusIcon size={13} />
+    </Button>
   );
 }
 
@@ -446,7 +394,7 @@ function BranchCell({
       ? undefined
       : t(`gitClientWindow.ui.operation.${status.operationInProgress}`);
   return (
-    <ToolbarCell label={t("gitClientWindow.ui.currentBranch")} minWidth={320}>
+    <ToolbarCell label={t("gitClientWindow.ui.currentBranch")} className={styles.cmpCellBranch}>
       <BranchSelector
         branches={branches}
         currentBranch={branchValue}
@@ -487,7 +435,7 @@ function SyncCell({
   readonly onRetrySummary: () => void;
 }): ReactNode {
   return (
-    <ToolbarCell label={label} minWidth={196} last>
+    <ToolbarCell label={label} className={styles.cmpCellSync}>
       <SyncControl
         view={syncView}
         busy={syncBusy}
@@ -582,9 +530,8 @@ function ConnectedRepositoryToolbar({
 }: ConnectedRepositoryToolbarProps): ReactNode {
   const t = useTranslate();
   return (
-    <header style={TOOLBAR_STYLE} aria-label={t("gitClientWindow.ui.repoToolbar")}>
+    <header className={styles.cmpToolbar} aria-label={t("gitClientWindow.ui.repoToolbar")}>
       <ConnectedToolbarCells {...cells} />
-      <span style={{ flex: 1 }} />
       <ToolbarActions {...actions} />
     </header>
   );

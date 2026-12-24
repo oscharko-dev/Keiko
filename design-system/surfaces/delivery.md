@@ -27,6 +27,7 @@ The Git study lacks shared stage, branch, remote review and merge recovery rules
 - [ConnectPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ConnectPanel.tsx)
 - [ConnectToChatDialog.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ConnectToChatDialog.tsx)
 - [DiffPane.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/DiffPane.tsx)
+- [GitClient.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/GitClient.module.css)
 - [GitClientWindow.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/GitClientWindow.tsx)
 - [HistoryPane.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/HistoryPane.tsx)
 - [NewBranchDialog.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/NewBranchDialog.tsx)

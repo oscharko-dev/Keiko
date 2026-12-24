@@ -57,6 +57,14 @@ function correlatedProjectResponse(correlationId: string): { project: ProjectWit
   return value;
 }
 
+describe("AddRepositoryDialog in a narrow window", () => {
+  it("wraps its actions rather than cutting them off", () => {
+    render(<AddRepositoryDialog client={makeClient()} onAdded={vi.fn()} onClose={vi.fn()} />);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel.parentElement).toHaveStyle({ flexWrap: "wrap" });
+  });
+});
+
 // #4491 (Windows 1.5.9 lab): the path fields showed a macOS path on Windows.
 describe("AddRepositoryDialog example paths", () => {
   it("shows a drive path in a Windows browser and a POSIX path elsewhere", () => {

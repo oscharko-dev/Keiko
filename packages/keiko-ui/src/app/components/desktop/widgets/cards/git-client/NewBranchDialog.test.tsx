@@ -26,6 +26,12 @@ function dialog(
 }
 
 describe("NewBranchDialog (#4659)", () => {
+  it("wraps its actions rather than cutting them off", () => {
+    render(dialog({}));
+    const create = screen.getByRole("button", { name: "Create branch" });
+    expect(create.parentElement).toHaveStyle({ flexWrap: "wrap" });
+  });
+
   it("starts at the current branch once a detached HEAD attached again", () => {
     const onCreate = vi.fn();
     const detached = "c".repeat(40);

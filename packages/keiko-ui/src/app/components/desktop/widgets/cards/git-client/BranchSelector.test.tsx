@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { axe } from "jest-axe";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,6 +9,11 @@ import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 
 import { BranchSelector } from "./BranchSelector";
+
+const sharedButtonCss = readFileSync(
+  join(import.meta.dirname, "../../shared/Button.module.css"),
+  "utf8",
+);
 
 const BRANCHES: readonly GitBranchListEntry[] = [
   { name: "codex/fix-model-readiness-startup", headRefHash: "abc123", current: true },
@@ -33,12 +40,15 @@ describe("BranchSelector", () => {
     });
     const newButton = screen.getByRole("button", { name: "New branch" });
 
-    // The controls name the shared tokens inline; jsdom resolves an undefined custom property in a
-    // computed style to its fallback, so the declared value is the evidence, not the computed one.
-    expect(branchButton.style.height).toBe("var(--control-height)");
-    expect(newButton.style.height).toBe("var(--control-height)");
-    expect(branchButton.querySelector("svg")?.style.color).toBe("var(--text-accent)");
-    expect(newButton.querySelector("svg")?.style.color).toBe("var(--text-accent)");
+    // Both are the shared Button, which owns the control height (Button.module.css). The accent icon
+    // rule of the two classes is pinned in GitClient.module.css.test.ts.
+    for (const button of [branchButton, newButton]) {
+      expect(button.className).toMatch(/cmpButton/u);
+      expect(button.querySelector("svg")).not.toBeNull();
+    }
+    expect(sharedButtonCss).toMatch(/\.cmpButton \{[^}]*height: var\(--control-height\);/u);
+    expect(branchButton.className).toMatch(/cmpBranchTrigger/u);
+    expect(newButton.className).toMatch(/cmpBranchNew/u);
   });
 
   // #3651: a failed branch-list read must not disable switching/creation as though the

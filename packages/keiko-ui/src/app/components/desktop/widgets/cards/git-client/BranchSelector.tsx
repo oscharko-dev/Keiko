@@ -5,23 +5,13 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } fr
 import type { GitBranchListEntry } from "@/lib/api";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "../../../Icons";
-import {
-  COMPACT_BTN,
-  INPUT_STYLE,
-  LIST_STYLE,
-  MENU_STYLE,
-  REPO_OPTION_SELECTED_STYLE,
-  REPO_OPTION_STYLE,
-  SECONDARY_BTN,
-  SUBTLE_TEXT_STYLE,
-  disabledStyle,
-} from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import styles from "./GitClient.module.css";
 import { GitReadRetry, type BranchReadFailure } from "./git-client-ui";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const BranchIcon = Icons.branch;
 const PlusIcon = Icons.plus;
-const HEADER_ACCENT_ICON_STYLE = { color: "var(--text-accent)" } satisfies CSSProperties;
 
 interface BranchSelectorProps {
   readonly branches: readonly GitBranchListEntry[];
@@ -61,15 +51,6 @@ function branchTriggerLabel(
   if (currentBranch.length > 0) return currentBranch;
   return loading ? t("gitClientWindow.ui.loadingBranches") : t("gitClientWindow.ui.noBranch");
 }
-
-const BRANCH_OPTION_NAME_STYLE = {
-  display: "inline-block",
-  maxWidth: "calc(100% - 56px)",
-  overflow: "hidden",
-  textOverflow: "ellipsis",
-  whiteSpace: "nowrap",
-  verticalAlign: "bottom",
-} as const;
 
 export function BranchSelector({
   branches,
@@ -175,17 +156,11 @@ export function BranchSelector({
   // silently presenting an empty branch list (which disabled both with no explanation).
   if (branchesError !== null) {
     return (
-      <div style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+      <div className={styles.cmpRow}>
         <output
           role={branchesError.timedOut ? undefined : "alert"}
           title={branchesError.message}
-          style={{
-            ...SUBTLE_TEXT_STYLE,
-            color: branchesError.timedOut ? "var(--fg-muted)" : "var(--danger)",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
+          className={`${styles.cmpText} ${styles.cmpEllipsis} ${branchesError.timedOut ? "" : styles.cmpTextDanger}`}
         >
           {branchesError.message}
         </output>
@@ -195,20 +170,9 @@ export function BranchSelector({
   }
 
   return (
-    <div
-      ref={wrapRef}
-      style={{
-        position: "relative",
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        minWidth: 0,
-        maxWidth: "100%",
-      }}
-    >
-      <button
+    <div ref={wrapRef} className={`${styles.cmpCellRow} ${styles.cmpBranch}`}>
+      <Button
         ref={triggerRef}
-        type="button"
         aria-label={t("gitClientWindow.ui.branchTrigger", { branch: triggerLabel })}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -216,45 +180,25 @@ export function BranchSelector({
         disabled={disabled || loading || branches.length === 0 || switchBlocked}
         // A name longer than the button ends with an ellipsis; the title carries it whole.
         title={switchBlockedReason ?? triggerLabel}
-        style={{
-          ...SECONDARY_BTN,
-          minWidth: "min(168px, 100%)",
-          flex: "0 1 auto",
-          ...disabledStyle(disabled || loading || switchBlocked),
-        }}
+        className={styles.cmpBranchTrigger}
         onClick={toggleOpen}
       >
-        <BranchIcon size={12} style={HEADER_ACCENT_ICON_STYLE} />
-        <span className="mono" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-          {triggerLabel}
-        </span>
-      </button>
-      <button
-        type="button"
+        <BranchIcon size={12} />
+        <span className={`mono ${styles.cmpEllipsis}`}>{triggerLabel}</span>
+      </Button>
+      <Button
         disabled={
           disabled || loading || nothingToStartFrom || busy || createBlockedReason !== undefined
         }
         title={createBlockedReason}
-        style={{
-          ...COMPACT_BTN,
-          ...disabledStyle(disabled || loading || busy || createBlockedReason !== undefined),
-        }}
+        className={styles.cmpBranchNew}
         onClick={(event) => onCreateBranch(event.currentTarget)}
       >
-        <PlusIcon size={11} style={HEADER_ACCENT_ICON_STYLE} /> {t("gitClientWindow.ui.newBranch")}
-      </button>
+        <PlusIcon size={11} /> {t("gitClientWindow.ui.newBranch")}
+      </Button>
       {open ? (
-        <div style={MENU_STYLE}>
-          <label
-            htmlFor={searchId}
-            style={{
-              display: "block",
-              marginBottom: 6,
-              font: "600 11px var(--font-ui)",
-              color: "var(--fg-faint)",
-              textTransform: "uppercase",
-            }}
-          >
+        <div className={styles.cmpBranchMenu}>
+          <label htmlFor={searchId} className={styles.cmpFieldLabel}>
             {t("gitClientWindow.ui.searchBranches")}
           </label>
           <input
@@ -263,7 +207,7 @@ export function BranchSelector({
             type="search"
             value={query}
             aria-label={t("gitClientWindow.ui.searchBranches")}
-            style={{ ...INPUT_STYLE, marginBottom: 10 }}
+            className={`${styles.cmpField} ${styles.cmpBranchSearch}`}
             onChange={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") close(true);
@@ -280,10 +224,10 @@ export function BranchSelector({
             id={menuId}
             role="menu"
             aria-label={t("gitClientWindow.ui.branches")}
-            style={{ ...LIST_STYLE, maxHeight: 260, padding: 0 }}
+            className={styles.cmpBranchList}
           >
             {filtered.length === 0 ? (
-              <p style={{ ...SUBTLE_TEXT_STYLE, padding: 12 }}>
+              <p className={`${styles.cmpText} ${styles.cmpState}`}>
                 {t("gitClientWindow.ui.noMatchingBranches")}
               </p>
             ) : (
@@ -299,11 +243,7 @@ export function BranchSelector({
                     role="menuitemradio"
                     aria-checked={selected}
                     disabled={busy || switchBlocked}
-                    style={{
-                      ...REPO_OPTION_STYLE,
-                      ...(selected ? REPO_OPTION_SELECTED_STYLE : {}),
-                      ...disabledStyle(busy || switchBlocked),
-                    }}
+                    className={styles.cmpOption}
                     onClick={() => {
                       const trigger = triggerRef.current;
                       if (!selected && trigger !== null) onSwitchBranch(branch.name, trigger);
@@ -311,14 +251,10 @@ export function BranchSelector({
                     }}
                     onKeyDown={(event) => onOptionKeyDown(event, index)}
                   >
-                    <span className="mono" style={BRANCH_OPTION_NAME_STYLE} title={branch.name}>
+                    <span className="mono" title={branch.name}>
                       {branch.name}
                     </span>
-                    {selected ? (
-                      <span style={{ float: "right", font: "400 11px var(--font-ui)" }}>
-                        current
-                      </span>
-                    ) : null}
+                    {selected ? <span className={styles.cmpOptionNote}>current</span> : null}
                   </button>
                 );
               })

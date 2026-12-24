@@ -920,11 +920,6 @@
       "count": 1
     }
   },
-  "src/app/components/desktop/widgets/cards/git-client/ConnectPanel.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/widgets/cards/git-client/DiffPane.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
       "count": 1
@@ -949,7 +944,7 @@
       "count": 1
     },
     "max-lines-per-function": {
-      "count": 2
+      "count": 1
     }
   },
   "src/app/components/desktop/widgets/cards/git-client/NewBranchDialog.tsx": {
@@ -969,9 +964,6 @@
     }
   },
   "src/app/components/desktop/widgets/cards/git-client/git-client-ui.tsx": {
-    "complexity": {
-      "count": 1
-    },
     "max-lines-per-function": {
       "count": 1
     }
