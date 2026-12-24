@@ -72,8 +72,9 @@ export interface DirectStreamOptions {
    */
   readonly replayRank?: number;
   /**
-   * Essential only: the server keeps no replay for this stream (the editor verification stream and
-   * the editor agent bridge), so it never yields, and a waiting one makes replayable streams yield.
+   * Essential only: the server keeps no replay for this stream (a chat turn, the editor
+   * verification stream and the editor agent bridge), so it never yields, and a waiting one makes
+   * replayable streams yield.
    */
   readonly nonReplayable?: boolean;
   /** The stream is mid-action: a yield is postponed to the next check while this returns false. */
@@ -739,8 +740,9 @@ async function checkLeaseWaiters(
 ): Promise<void> {
   if (!waiterCheckDue(lease)) return;
   try {
-    // Direct streams, and every holder a new waiter asks, are checked at staggered moments: one waiter pending on every slot would otherwise make every holder yield in the same
-    // tick, though one slot serves it.
+    // Direct streams, and every holder a new waiter asks, are checked at staggered moments: one
+    // waiter pending on every slot would otherwise make every holder yield in the same tick, though
+    // one slot serves it.
     if (asked || lease.options.slots !== undefined) await staggerLeaseCheck(name, lease);
     if (lease.ended) return;
     const snapshot = await locks.query();

@@ -463,7 +463,8 @@ type LaneOptions = Parameters<typeof openChatTurnLane>[1];
 const sendDirectly: SendTurn<Response> = (url, init) => fetch(url, init);
 
 async function ownLane(signal: AbortSignal, options: LaneOptions): Promise<ChatTurnLane | null> {
-  const release = await admitDirectBrowserStreamAsync(signal, options);
+  // Like the page, a turn on a connection of its own has no replay on the server.
+  const release = await admitDirectBrowserStreamAsync(signal, { ...options, nonReplayable: true });
   return release === null
     ? null
     : { send: sendDirectly, direct: () => Promise.resolve(sendDirectly), release };

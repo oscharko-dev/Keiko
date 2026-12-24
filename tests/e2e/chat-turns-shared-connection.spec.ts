@@ -13,8 +13,9 @@ import { workspaceStorageArgs } from "./support/workspace-storage.js";
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 const PARALLEL_CHATS = 5;
 const PARALLEL_TABS = 4;
-// Measured 0.3 to 0.8 s; the margin is for a slow runner. A tab that waits for a connection took up to 9 s.
-const FIRST_WORD_MS = 5_000;
+// Measured 0.3 to 0.8 s. A wait for a connection took up to 9 s; the unit tests of
+// browser-stream-capacity pin the notice that ends it.
+const FIRST_WORD_MS = 4_000;
 const TURN_PAGE_PATH = "/api/desktop/chat/turns";
 const TURN_PATH = "/api/desktop/chat/stream";
 const projects: string[] = [];

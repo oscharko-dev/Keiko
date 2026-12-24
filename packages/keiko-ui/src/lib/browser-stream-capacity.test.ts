@@ -1155,6 +1155,22 @@ describe("a waiter in another document", () => {
     };
   }
 
+  // A browser grants a lock some time after it became free, and the waiter is still marked until then.
+  function delayGrants(ms: number): void {
+    const { locks } = navigator;
+    const request = (
+      name: string,
+      options: LockOptions,
+      run: LockGrantedCallback<unknown>,
+    ): Promise<unknown> =>
+      locks.request(name, options, async (lock) => {
+        if (options.ifAvailable !== true && !name.includes(":waiting"))
+          await new Promise((resolve) => setTimeout(resolve, ms));
+        return run(lock);
+      });
+    vi.stubGlobal("navigator", { locks: { request, query: () => locks.query() } });
+  }
+
   it.each(["another tab", "its own tab"])(
     "closes one shared-pool stream of %s, though that one asks again at once",
     async (place) => {
@@ -1164,9 +1180,10 @@ describe("a waiter in another document", () => {
       const holder = place === "its own tab" ? own : other;
       const pool = Array.from({ length: 3 }, () => poolStream(holder, closed));
       await vi.advanceTimersByTimeAsync(1_000);
+      delayGrants(50);
       const admitted = vi.fn();
       const waiter = own.admitDirectBrowserStream(admitted, { nonReplayable: true });
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(700);
       expect(admitted).toHaveBeenCalledOnce();
       expect(closed).toHaveBeenCalledOnce();
       [direct, waiter].forEach((admission) => {

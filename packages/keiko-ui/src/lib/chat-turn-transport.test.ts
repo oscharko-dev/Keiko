@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createOriginLocksFixture } from "../test-utils/origin-locks-fixture";
 import { CORRELATION_HEADER } from "./bff-correlation";
 import {
+  acquirePersistentBrowserStreamCapacity,
   admitDirectBrowserStream,
   PERSISTENT_STREAM_CONNECTION_CEILING,
   resetBrowserStreamCapacityForTests,
@@ -426,6 +427,27 @@ describe("a Chat turn the page cannot carry", () => {
       expect(others.every(({ started }) => started.mock.calls.length > 0)).toBe(true);
     });
     for (const { admission } of others) admission.release();
+  });
+
+  it("gets a slot for a refused turn at once while the page and other streams hold them all", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
+    const { signal } = new AbortController();
+    // Another chat still answers on the page, so the page keeps its slot.
+    const busy = await openChatTurnLane(signal, { correlationId: "busy", onWaiting: vi.fn() });
+    const pool = Array.from({ length: PERSISTENT_STREAM_CONNECTION_CEILING - 1 }, () =>
+      acquirePersistentBrowserStreamCapacity(vi.fn(), vi.fn()),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    const lane = await openChatTurnLane(signal, { correlationId: "own", onWaiting: vi.fn() });
+    const opened = vi.fn();
+    const direct = lane?.direct().then(opened);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(opened).toHaveBeenCalledOnce();
+    await direct;
+    lane?.release();
+    busy?.release();
+    for (const release of pool) release();
   });
 
   it("does not send a turn that was cancelled while it waited", async () => {
