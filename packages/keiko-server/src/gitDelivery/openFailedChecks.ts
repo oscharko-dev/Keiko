@@ -99,7 +99,7 @@ function sameState(failure: OpenFailure, state: CheckState): boolean {
 // What a new red entry takes the place of: the same check in the same run and revision, on the
 // same candidate. Another candidate, run or revision keeps its own, which may still hold there.
 function replaces(state: CheckState, failure: OpenFailure): boolean {
-  if (!inSameRevision(failure, state)) return false;
+  if (failure.runId !== state.runId || failure.editRevision !== state.editRevision) return false;
   if (failure.candidate === undefined) return state.candidate === undefined;
   return onSameCandidate(failure, state);
 }
@@ -121,6 +121,7 @@ function afterPass(failure: OpenFailure, state: CheckState): OpenFailure | undef
   if (failure.candidate === undefined) return sameState(failure, state) ? undefined : failure;
   if (onSameCandidate(failure, state)) return undefined;
   if (state.candidate === undefined || !inSameRevision(failure, state)) return failure;
+  if (answeredOn(failure, state)) return failure;
   const answered = [...failure.answered, state.candidate].slice(-MAX_ANSWERED);
   return { ...failure, answered };
 }

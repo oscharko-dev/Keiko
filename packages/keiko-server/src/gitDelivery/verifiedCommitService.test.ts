@@ -1194,6 +1194,11 @@ describe("verified Code-task commit service", () => {
           expect(
             await service.execute(proposal?.proposalId ?? "", undefined, { check: () => true }),
           ).toMatchObject({ status: "drift", reason: "verification-stale" });
+          // Not stuck: a new proposal binds the failing evidence and Full access commits it.
+          const renewed = (await service.propose("feat: x"))?.proposalId ?? "";
+          expect(await service.execute(renewed, undefined, { check: () => true })).toMatchObject({
+            status: "succeeded",
+          });
           return;
         }
         const id = proposal?.verificationEvidenceId ?? "";
