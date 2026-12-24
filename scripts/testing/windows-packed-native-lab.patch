@@ -47,14 +47,14 @@ index acdaf76f..4da24894 100644
        ["reads-refused", 1, "The file could not be read"],
        // The answer sounds like success, but the file kept its content.
 diff --git a/scripts/__tests__/release-customer-replaced-programs.test.mjs b/scripts/__tests__/release-customer-replaced-programs.test.mjs
-index 7327875b..459abcda 100644
+index 7327875b..68094006 100644
 --- a/scripts/__tests__/release-customer-replaced-programs.test.mjs
 +++ b/scripts/__tests__/release-customer-replaced-programs.test.mjs
-@@ -1,18 +1,64 @@
+@@ -1,18 +1,66 @@
 -import { readFileSync } from "node:fs";
 -import { describe, expect, it } from "vitest";
 -import { searchDefect, searchPlan } from "../testing/release-lab/customer-coding-task.mjs";
-+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 +import { tmpdir } from "node:os";
 +import { join } from "node:path";
 +import { afterEach, describe, expect, it, vi } from "vitest";
@@ -74,10 +74,12 @@ index 7327875b..459abcda 100644
    refusedApprovalDefect,
 +  firstRunWays,
    replacedVerdict,
++  reportActivityLog,
    runtimeChains,
 +  runtimeLogCounts,
 +  sampleRuntimeData,
 +  turnNotRecordedLines,
++  watchingRuntimeData,
  } from "../testing/release-lab/customer-replaced-programs.mjs";
  
 +afterEach(() => vi.unstubAllEnvs());
@@ -118,7 +120,7 @@ index 7327875b..459abcda 100644
    it("counts every start by program and neither ends nor torn lines", () => {
      const text = [
        "2026-12-22T14:00:00.0000000Z started keiko-runtime-supervisor.exe",
-@@ -48,9 +94,75 @@ describe("programs that protection software replaces", () => {
+@@ -48,9 +96,122 @@ describe("programs that protection software replaces", () => {
      ...{ first: done, second: done, refused: done, found: done, later: done, window: done },
      coding: [coded, coded, asked, coded, coded, coded],
      maven: [done, done],
@@ -135,6 +137,53 @@ index 7327875b..459abcda 100644
 +    expect(counts).toMatchObject({ lines: 2, errorLines: 1, captureFailed: 1, gitFailed: 1 });
 +    expect(counts).toMatchObject({ "exit-128": 1, "exit-other": 1 });
 +    expect(JSON.stringify(counts)).not.toContain("secret");
++  });
++
++  it("reads a long line only up to its limit", () => {
++    const long = "git ".repeat(25_000);
++    expect(runtimeLogCounts(`${long}failed`)).toEqual({ lines: 1 });
++    expect(runtimeLogCounts(`git init failed ${long}`)).toMatchObject({
++      gitFailed: 1,
++      initFailed: 1,
++    });
++  });
++
++  it("prints only listed error classes", () => {
++    const counts = runtimeLogCounts("TypeError after AcmePayrollError and JaneDoeException");
++    expect(counts).toMatchObject({ TypeError: 1, other: 2 });
++    expect(JSON.stringify(counts)).not.toMatch(/Acme|Jane/u);
++  });
++
++  it("does not follow a linked log or snapshot folder", () => {
++    const state = mkdtempSync(join(tmpdir(), "keiko-lab-link-"));
++    const data = join(state, "d", "opencode");
++    const outside = join(state, "outside");
++    mkdirSync(data, { recursive: true });
++    mkdirSync(outside);
++    writeFileSync(join(outside, "other.log"), "failed to capture snapshot\n");
++    symlinkSync(outside, join(data, "log"), "junction");
++    symlinkSync(outside, join(data, "snapshot"), "junction");
++    expect([...sampleRuntimeData(state, new Map()).values()]).toEqual([
++      { dataPathLength: data.length, snapshot: false, logFiles: 0, log: {} },
++    ]);
++    rmSync(state, { recursive: true, force: true });
++  });
++
++  it("says unreadable instead of failing a case", async () => {
++    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
++    const broken = () => {
++      throw new Error("held");
++    };
++    const stateDir = join(tmpdir(), "keiko-lab-absent", "state");
++    await expect(
++      watchingRuntimeData({ stateDir }, "way", async () => "done", broken),
++    ).resolves.toBe("done");
++    reportActivityLog(stateDir, () => undefined);
++    expect(write.mock.calls.map(([text]) => text)).toEqual([
++      'runtime data: {"way":"way","data":"unreadable"}\n',
++      "activity log: unreadable\n",
++    ]);
++    write.mockRestore();
 +  });
 +
 +  it("remembers a data directory after its run removed it", () => {
@@ -194,7 +243,7 @@ index 7327875b..459abcda 100644
    it("names the first thing a person could not do", () => {
      expect(replacedVerdict(all)).toBe("works-without-programs");
      const failed = { state: "failed", told: "{}" };
-@@ -185,6 +297,33 @@ describe("programs that protection software replaces", () => {
+@@ -185,6 +346,33 @@ describe("programs that protection software replaces", () => {
      expect(searchDefect(searchPlan())).toBe("search-not-measured");
    });
  
@@ -371,7 +420,7 @@ index bfad9b18..9afa5da0 100644
  export function searchDefect({ answer }) {
    if (answer === undefined) return "search-not-measured";
 diff --git a/scripts/testing/release-lab/customer-replaced-programs.mjs b/scripts/testing/release-lab/customer-replaced-programs.mjs
-index ffdccc70..385178b7 100644
+index ffdccc70..659db5e1 100644
 --- a/scripts/testing/release-lab/customer-replaced-programs.mjs
 +++ b/scripts/testing/release-lab/customer-replaced-programs.mjs
 @@ -1,9 +1,10 @@
@@ -379,7 +428,7 @@ index ffdccc70..385178b7 100644
  // start. Measured per phase: how long a person waits, and how often each of our programs was tried,
  // because every try can put one more window in front of that person.
 -import { existsSync, readFileSync, realpathSync } from "node:fs";
-+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
++import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
  import { basename, dirname, join } from "node:path";
  import process from "node:process";
 +import { clearInterval, setInterval } from "node:timers";
@@ -514,7 +563,7 @@ index ffdccc70..385178b7 100644
  /** The tests of a Maven project, which the same machine runs without Keiko. */
  async function mavenTests(context, session, way) {
    const repository = createProject(context, `maven-${way.name}`, addMavenProject);
-@@ -251,7 +312,154 @@ async function mavenTests(context, session, way) {
+@@ -251,7 +312,189 @@ async function mavenTests(context, session, way) {
      ...{ repository, text: "Run the tests.", budgetMs: FIRST_TASK_MS },
      plan: () => singleCheckPlan("maven check"),
    });
@@ -523,8 +572,8 @@ index ffdccc70..385178b7 100644
 +}
 +
 +/** What Keiko noted about an Undo: closed words, counts and ids only. */
-+function reportUndoLog({ stateDir }, runId) {
-+  for (const line of activityLogLines(stateDir)) {
++function reportUndoLog(lines, runId) {
++  for (const line of lines) {
 +    const { op, level, runId: owner, extra = {} } = line;
 +    if (!/^coding-runtime\.(?:undo-window|undo-record|revert)/u.test(op ?? "")) continue;
 +    if ((owner ?? extra.runId ?? runId) !== runId) continue;
@@ -534,18 +583,40 @@ index ffdccc70..385178b7 100644
 +  }
 +}
 +
++/** The log is evidence beside a case, so a log that cannot be read never fails one. */
++export function reportActivityLog(stateDir, report) {
++  try {
++    report(activityLogLines(stateDir));
++  } catch {
++    process.stdout.write("activity log: unreadable\n");
++  }
++}
++
++/** A longer line is cut, so that one line cannot hold the lab up. */
++const LINE_LIMIT = 4_000;
++const FAILURE = /fail|error|fatal/iu;
++/** Two separate searches, each linear in the line. */
++const failureOf = (subject) => ({ test: (line) => subject.test(line) && FAILURE.test(line) });
++
 +/** Closed classes of the runtime's own log; a line counts once for each class it matches. */
 +const LOG_CLASSES = Object.freeze({
 +  lines: /./u,
 +  errorLines: /level=error|\bERROR\b/u,
 +  captureFailed: /failed to capture snapshot/iu,
-+  gitFailed: /(?=.*\bgit\b)(?=.*(?:fail|error|fatal))/iu,
-+  initFailed: /(?=.*\binit)(?=.*(?:fail|error|fatal))/iu,
++  gitFailed: failureOf(/\bgit\b/iu),
++  initFailed: failureOf(/\binit/iu),
 +  nameTooLong: /file ?name too long|ENAMETOOLONG|path too long/iu,
 +  notFound: /ENOENT|not found/iu,
 +  denied: /EACCES|EPERM|permission denied|access is denied/iu,
 +});
 +const ERROR_CLASS = /\b[A-Z][A-Za-z]{0,60}(?:Error|Exception)\b/gu;
++/** A word from the log is printed only if it is one of these; any other could be content. */
++const ERROR_CLASSES = new Set([
++  ...["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "AggregateError"],
++  ...["AbortError", "TimeoutError", "SystemError", "PlatformError", "UnknownError", "APIError"],
++  ...["NotFoundError", "ProviderAuthError", "MessageAbortedError", "MessageOutputLengthError"],
++  ...["ContextOverflowError", "StructuredOutputError", "SqliteError", "SQLiteError"],
++]);
 +const SNAPSHOT_LINE = /\bgit\b|snapshot/iu;
 +const EXIT_CODE = /\b(?:exit ?code|code|status)["']?\s*[=:]\s*["']?(\d{1,10})\b/iu;
 +const EXIT_CLASSES = new Set(["0", "1", "128", "129"]);
@@ -554,13 +625,15 @@ index ffdccc70..385178b7 100644
 +const SEARCH_DEPTH = 7;
 +const SAMPLE_MS = 500;
 +
-+/** Counts only: no text of a line leaves this function except an error's class name. */
++/** Counts only: no text of a line leaves this function except a listed error class name. */
 +export function runtimeLogCounts(text) {
 +  const counts = {};
 +  const add = (name) => (counts[name] = (counts[name] ?? 0) + 1);
-+  for (const line of text.split("\n")) {
++  for (const whole of text.split("\n")) {
++    const line = whole.slice(0, LINE_LIMIT);
 +    for (const [name, pattern] of Object.entries(LOG_CLASSES)) if (pattern.test(line)) add(name);
-+    for (const [found] of line.matchAll(ERROR_CLASS)) add(found);
++    for (const [found] of line.matchAll(ERROR_CLASS))
++      add(ERROR_CLASSES.has(found) ? found : "other");
 +    const code = SNAPSHOT_LINE.test(line) ? EXIT_CODE.exec(line)?.[1] : undefined;
 +    if (code !== undefined) add(`exit-${EXIT_CLASSES.has(code) ? code : "other"}`);
 +  }
@@ -576,6 +649,9 @@ index ffdccc70..385178b7 100644
 +  }
 +}
 +
++/** A link or junction is not a real directory and is never followed. */
++const realDirectory = (path) => readable(() => lstatSync(path).isDirectory(), false);
++
 +const entries = (directory) => readable(() => readdirSync(directory, { withFileTypes: true }), []);
 +
 +function dataDirectories(directory, depth = 0) {
@@ -588,13 +664,13 @@ index ffdccc70..385178b7 100644
 +
 +function dataSample(directory) {
 +  const logs = join(directory, "log");
-+  const texts = entries(logs)
++  const texts = (realDirectory(logs) ? entries(logs) : [])
 +    .filter((entry) => entry.isFile())
 +    .map((entry) => readable(() => readFileSync(join(logs, entry.name), "utf8"), undefined))
 +    .filter((text) => text !== undefined);
 +  return {
 +    dataPathLength: directory.length,
-+    snapshot: existsSync(join(directory, "snapshot")),
++    snapshot: realDirectory(join(directory, "snapshot")),
 +    logFiles: texts.length,
 +    log: runtimeLogCounts(texts.join("\n")),
 +  };
@@ -612,11 +688,18 @@ index ffdccc70..385178b7 100644
 +}
 +
 +/** Looks at the runtime's data while `work` runs, and prints what it saw last. */
-+async function watchingRuntimeData({ stateDir }, name, work) {
++export async function watchingRuntimeData({ stateDir }, name, work, sample = sampleRuntimeData) {
 +  // Folders an earlier run left behind are not this run's.
 +  const earlier = new Set(dataDirectories(stateDir));
 +  const seen = new Map();
-+  const look = () => sampleRuntimeData(stateDir, seen);
++  let unreadable = false;
++  const look = () => {
++    try {
++      sample(stateDir, seen);
++    } catch {
++      unreadable = true;
++    }
++  };
 +  const timer = setInterval(look, SAMPLE_MS);
 +  try {
 +    return await work();
@@ -624,7 +707,8 @@ index ffdccc70..385178b7 100644
 +    clearInterval(timer);
 +    look();
 +    const data = [...seen].filter(([directory]) => !earlier.has(directory)).map(([, one]) => one);
-+    process.stdout.write(`runtime data: ${JSON.stringify({ way: name, data })}\n`);
++    const shown = unreadable && data.length === 0 ? "unreadable" : data;
++    process.stdout.write(`runtime data: ${JSON.stringify({ way: name, data: shown })}\n`);
 +  }
 +}
 +
@@ -664,13 +748,13 @@ index ffdccc70..385178b7 100644
 +      facts.back = source(place) === before;
 +    },
 +  });
-+  reportUndoLog(context, runId);
++  reportActivityLog(context.stateDir, (lines) => reportUndoLog(lines, runId));
 +  process.stdout.write(`${JSON.stringify({ undo: way.name, ...facts })}\n`);
 +  return { told, notice, defect: undoDefect(facts) };
  }
  
  /** A task without any tool in the window, for what the window itself says after a restart. */
-@@ -294,8 +502,9 @@ function repeatedNoticeDefect(looked) {
+@@ -294,8 +537,9 @@ function repeatedNoticeDefect(looked) {
    return undefined;
  }
  
@@ -682,7 +766,7 @@ index ffdccc70..385178b7 100644
    return noticeDefect(before, guardMissing) ?? noticeDefect([window?.notice], guardMissing);
  }
  
-@@ -425,6 +634,15 @@ export async function qualifyReplacedPrograms(context) {
+@@ -425,6 +669,15 @@ export async function qualifyReplacedPrograms(context) {
  
  async function exerciseReplacedPrograms(context) {
    let session;
@@ -698,7 +782,7 @@ index ffdccc70..385178b7 100644
    await phase("start", async () => {
      session = await prepareWorkbench(context);
    });
-@@ -444,6 +662,9 @@ async function exerciseReplacedPrograms(context) {
+@@ -444,6 +697,9 @@ async function exerciseReplacedPrograms(context) {
    const refused = await phase("refused-approval", () => refusedApproval(context, session));
    const consent = await phase("open-consent", () => openConsent(context, session));
    const found = await phase("search", () => search(context, session));
@@ -708,19 +792,21 @@ index ffdccc70..385178b7 100644
    await phase("restart", async () => {
      context.stop();
      context.start();
-@@ -452,7 +673,10 @@ async function exerciseReplacedPrograms(context) {
+@@ -452,7 +708,12 @@ async function exerciseReplacedPrograms(context) {
    const later = await phase("task-after-restart", () => simple(context, session));
    const window = await phase("window-after-restart", () => windowAfterRestart(context, session));
    const guardMissing = lacksGuard(process.env.KEIKO_CUSTOMER_ANSWER);
 -  const answers = { first, second, coding, maven, refused, consent, found, later, window };
 +  const answers = { first, second, coding, maven, refused, consent, found, undone, later, window };
 +  answers.firstRuns = firstRuns;
-+  for (const line of turnNotRecordedLines(activityLogLines(context.stateDir)))
-+    process.stdout.write(`turn not recorded: ${line}\n`);
++  reportActivityLog(context.stateDir, (lines) => {
++    for (const line of turnNotRecordedLines(lines))
++      process.stdout.write(`turn not recorded: ${line}\n`);
++  });
    return replacedVerdict({ ...answers, guardMissing });
  }
  
-@@ -484,8 +708,9 @@ function mavenDefect(way, maven, index) {
+@@ -484,8 +745,9 @@ function mavenDefect(way, maven, index) {
  
  /** The first thing a person could not do; `works-without-programs` when everything worked. */
  export function replacedVerdict(answers) {
@@ -731,7 +817,7 @@ index ffdccc70..385178b7 100644
      taskDefect("first-task", first),
      taskDefect("second-task", second),
      ...WAYS.map((way, index) => codingDefect(way, coding[index])),
-@@ -493,6 +718,9 @@ export function replacedVerdict(answers) {
+@@ -493,6 +755,9 @@ export function replacedVerdict(answers) {
      refused?.told === undefined ? "refused-approval-broke" : refused.defect,
      consent?.told === undefined ? "open-consent-broke" : consent.defect,
      found?.told === undefined ? "search-broke" : found.defect,
