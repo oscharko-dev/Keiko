@@ -442,9 +442,9 @@ describe("time-of-day price factors", () => {
   });
 
   it("fails on a multiplier without any condition, and on an object factor side", () => {
-    for (const when of [{}, { all: [] }]) {
+    for (const when of [{}, { all: [] }, { any: [{}, { service_tier: { equals: "flex" } }] }]) {
       expect(() => timeOfDayFactor([{ when, factor: 2 }], "t")).toThrow(
-        /names no price condition/u,
+        /names no price condition|lists no condition/u,
       );
     }
     expect(() =>
@@ -580,6 +580,25 @@ describe("main", () => {
     expect(readFileSync(out, "utf8")).toBe(rendered);
   });
 
+  it("rewrites a snapshot whose recorded counts were edited by hand", async () => {
+    const out = join(temporaryFolder(), "snapshot.generated.ts");
+    const args = [
+      "--from-dir",
+      writeSources(fixture()),
+      "--source-date",
+      SOURCE_DATE,
+      "--out",
+      out,
+    ];
+    await run(args);
+    const rendered = readFileSync(out, "utf8");
+    writeFileSync(out, rendered.replace("openai: 2", "openai: 3"));
+    expect(readFileSync(out, "utf8")).not.toBe(rendered);
+    const again = await run(args);
+    expect(again.lines.at(-1)).toMatch(/PASS — wrote snapshot/u);
+    expect(readFileSync(out, "utf8")).toBe(rendered);
+  });
+
   it("refuses a target that is not a model catalogue snapshot", async () => {
     const out = join(temporaryFolder(), "other.mjs");
     writeFileSync(out, "export const something = 1;\n");
@@ -695,6 +714,15 @@ describe("writeAtomically", () => {
     expect(() => writeAtomically(target, "new", () => "fixed")).toThrow(/EEXIST/u);
     expect(readFileSync(planted, "utf8")).toBe("planted");
     expect(readFileSync(target, "utf8")).toBe("old");
+  });
+
+  it("removes its own temporary file when writing it fails", () => {
+    const folder = temporaryFolder();
+    const target = join(folder, "snapshot.generated.ts");
+    writeFileSync(target, "old");
+    expect(() => writeAtomically(target, Symbol("not text"))).toThrow(TypeError);
+    expect(readFileSync(target, "utf8")).toBe("old");
+    expect(readdirSync(folder)).toEqual(["snapshot.generated.ts"]);
   });
 
   it("leaves the target intact and no temporary file when the rename fails", () => {

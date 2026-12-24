@@ -8,8 +8,9 @@
 // https://models.dev/api.json (the v1 API) for the facts and, from each provider's v2 document, only
 // the peak-hour price factors that v1 leaves out. `--from-dir` reads `api.json` and
 // `v2-<provider>.json` from a folder instead. Every kept value is checked; malformed or truncated
-// input, an unknown price condition, a multiplier without a condition or an unknown factor shape on
-// a peak-hour multiplier fails before anything is written.
+// input, an unknown price condition, an empty condition, an unknown factor shape on a peak-hour
+// multiplier or a context_over_200k price that repeats no context tier fails before anything is
+// written.
 // The snapshot is canonical (sorted, fixed field order, formatted with the repository's Prettier)
 // and is left untouched when its data and its rendering did not change, so two runs on the same
 // input change nothing. `--allow-shrink` permits a provider to lose more than half of its models
@@ -17,7 +18,16 @@
 
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { format, resolveConfig } from "prettier";
@@ -340,6 +350,7 @@ function pricingField(value, timeOfDayFactor, where) {
 
 function collectCombinator(key, condition, where, keys, depth) {
   const parts = key === "not" ? [condition] : requireArray(condition, `${where}.${key}`);
+  if (parts.length === 0) fail(`${where}.${key} lists no condition`);
   parts.forEach((part, index) =>
     collectConditionKeys(part, `${where}.${key}[${index}]`, keys, depth + 1),
   );
@@ -350,6 +361,7 @@ function collectConditionKeys(value, where, keys, depth = 0) {
     fail(`${where} nests deeper than ${String(MAX_CONDITION_DEPTH)} levels`);
   }
   const when = requireRecord(value, where);
+  if (Object.keys(when).length === 0) fail(`${where} names no price condition`);
   for (const [key, condition] of Object.entries(when)) {
     if (CONDITION_COMBINATORS.has(key)) {
       collectCombinator(key, condition, where, keys, depth);
@@ -363,10 +375,9 @@ function collectConditionKeys(value, where, keys, depth = 0) {
   return keys;
 }
 
-// A multiplier without any condition would apply always; the script cannot place it and fails.
+// An empty condition, at any depth, would apply always; the script cannot place it and fails there.
 function isTimeOfDayCondition(when, where) {
   const keys = collectConditionKeys(when, where, new Set());
-  if (keys.size === 0) fail(`${where} names no price condition`);
   return [...keys].every((key) => TIME_OF_DAY_KEYS.has(key));
 }
 
@@ -663,11 +674,17 @@ export function diffModels(before, after) {
  */
 export function writeAtomically(target, text, suffix = randomUUID) {
   const temporary = `${target}.${suffix()}.tmp`;
-  writeFileSync(temporary, text, { encoding: "utf8", flag: "wx" });
+  const descriptor = openSync(temporary, "wx");
   try {
+    try {
+      writeFileSync(descriptor, text, "utf8");
+    } finally {
+      closeSync(descriptor);
+    }
     renameSync(temporary, target);
-  } finally {
+  } catch (error) {
     rmSync(temporary, { force: true });
+    throw error;
   }
 }
 
@@ -677,7 +694,12 @@ export function writeAtomically(target, text, suffix = randomUUID) {
 async function isCurrent(current, next) {
   if (current?.provenance.snapshotSha256 !== next.provenance.snapshotSha256) return false;
   if (sha256(JSON.stringify(current.models)) !== current.provenance.snapshotSha256) return false;
-  return current.text === (await renderSnapshot(current));
+  const { provenance } = current;
+  const sameSource =
+    provenance.sourceUrl === next.provenance.sourceUrl &&
+    provenance.multiplierSourceUrl === next.provenance.multiplierSourceUrl &&
+    JSON.stringify(provenance.modelCounts) === JSON.stringify(next.provenance.modelCounts);
+  return sameSource && current.text === (await renderSnapshot(current));
 }
 
 function reportCounts(log, next) {

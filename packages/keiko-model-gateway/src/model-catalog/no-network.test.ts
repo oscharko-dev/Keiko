@@ -74,6 +74,13 @@ describe("model catalogue without network", () => {
     expect(offenders).toEqual([SNAPSHOT.join("/")]);
   });
 
+  it("flags the same identifier in any other file", () => {
+    const text = `const id = ${NOT_AN_ADDRESS.identifier};`;
+    const elsewhere = join(REPO_ROOT, "packages", "keiko-server", "src", "elsewhere.ts");
+    expect(withoutExemption(elsewhere, text)).toBe(text);
+    expect(MODELS_DEV_ADDRESS.test(withoutExemption(elsewhere, text))).toBe(true);
+  });
+
   it("exempts the OpenCode service id exactly once, in its one file", () => {
     const text = readFileSync(join(REPO_ROOT, NOT_AN_ADDRESS.file), "utf8");
     expect(text.split(NOT_AN_ADDRESS.identifier)).toHaveLength(2);
