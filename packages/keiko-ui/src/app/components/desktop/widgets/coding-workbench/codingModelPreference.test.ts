@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { fetchCodingModelChoice, saveCodingModelChoice } from "@/lib/api";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import {
   CODING_MODEL_CHANNEL,
   CODING_MODEL_STORAGE_KEY,
@@ -177,7 +178,51 @@ describe("coding model preference (#4849: kept by the server)", () => {
     await act(async () => {
       await loadSavedCodingModel();
     });
-    expect(result.current).toEqual({ loaded: true, modelId: "gemma-4-31b-it" });
+    expect(result.current).toEqual({ loaded: true, known: true, modelId: "gemma-4-31b-it" });
+  });
+
+  describe("after a failed read", () => {
+    const list = (correlationId: string): Parameters<typeof useSavedCodingModel>[0] => ({
+      modelCatalogRead: { capabilities: [], source: "background", correlationId },
+    });
+
+    it.each([
+      {
+        trigger: "the person returns",
+        listId: "1",
+        act: (): void => void window.dispatchEvent(new Event("focus")),
+      },
+      { trigger: "the session is live again", listId: "1", act: notifyCodingAppSessionActive },
+      { trigger: "the next model list arrives", listId: "2", act: (): void => undefined },
+    ])("knows no choice, and reads it again once $trigger", async ({ listId, act: happens }) => {
+      Object.assign(server, { choice: "gemma-4-31b-it", readFails: true });
+      const { result, rerender } = renderHook(useSavedCodingModel, { initialProps: list("1") });
+      await waitFor(() => {
+        expect(result.current).toEqual({ loaded: true, known: false, modelId: null });
+      });
+      server.readFails = false;
+      act(() => {
+        happens();
+      });
+      rerender(list(listId));
+      await waitFor(() => {
+        expect(result.current).toEqual({ loaded: true, known: true, modelId: "gemma-4-31b-it" });
+      });
+    });
+
+    it("never reads an answered choice again", async () => {
+      const { result, rerender } = renderHook(useSavedCodingModel, { initialProps: list("1") });
+      await waitFor(() => {
+        expect(result.current.known).toBe(true);
+      });
+      const reads = vi.mocked(fetchCodingModelChoice).mock.calls.length;
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+        notifyCodingAppSessionActive();
+      });
+      rerender(list("2"));
+      expect(vi.mocked(fetchCodingModelChoice).mock.calls).toHaveLength(reads);
+    });
   });
 
   describe("with another tab open (FU-1218-38.3)", () => {

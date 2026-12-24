@@ -15,6 +15,8 @@ export interface ChosenCodingModel {
   readonly asks: boolean;
   /** The chosen model while it is listed, whether it can be used or not. */
   readonly listed: string | undefined;
+  /** The selected model is a default this window elected, which may give way to another. */
+  readonly elected: boolean;
   /** The window selected this model by itself; `elected` when no choice led to it. */
   readonly adopted: (modelId: string | null, elected: boolean) => void;
   readonly picked: () => void;
@@ -23,6 +25,10 @@ export interface ChosenCodingModel {
 export interface ChosenCodingModelInput {
   readonly selectedId: string | null;
   readonly savedId: string | null;
+  /** The server said which model the person chose last, or that there is none. */
+  readonly savedKnown: boolean;
+  /** A run works with the selected model, so the selection stays. */
+  readonly running: boolean;
   /** Every configured model, activated or not. */
   readonly configured: readonly ModelCapability[];
   /** The coding models the picker offers; empty while the list is read again. */
@@ -36,14 +42,21 @@ function lists(models: readonly ModelCapability[], modelId: string | null): bool
   return models.some((model) => model.id === modelId);
 }
 
+interface ElectedDefault {
+  readonly modelId: string;
+  /** The saved choice could not be read yet, so this default only stands in for it. */
+  readonly standsIn: boolean;
+}
+
 function chosenModelId(
   input: ChosenCodingModelInput,
-  electedId: string | null,
+  elected: ElectedDefault | null,
   lostId: string | null,
 ): string | null {
   if (input.selectedId === null) return lostId ?? input.savedId;
-  if (input.selectedId !== electedId) return input.selectedId;
-  return lists(input.offered, electedId) ? null : input.savedId;
+  if (input.selectedId !== elected?.modelId) return input.selectedId;
+  // A choice saved later, in another window, is for windows opened from then on.
+  return elected.standsIn && input.savedKnown && !input.running ? input.savedId : null;
 }
 
 function lostModelId(
@@ -57,24 +70,43 @@ function lostModelId(
   return chosenId;
 }
 
+/** The server has no choice, so the default no longer stands in for one. */
+function standsInForNothing(
+  elected: ElectedDefault | null,
+  input: ChosenCodingModelInput,
+): elected is ElectedDefault {
+  return elected?.standsIn === true && input.savedKnown && input.savedId === null;
+}
+
+/** Another model can be picked, or the list that would name one is being read. */
+function canAsk(input: ChosenCodingModelInput): boolean {
+  return input.loading || input.offered.length > 0;
+}
+
 export function useChosenCodingModel(input: ChosenCodingModelInput): ChosenCodingModel {
-  const [electedId, setElectedId] = useState<string | null>(null);
+  const [elected, setElected] = useState<ElectedDefault | null>(null);
   const [lostId, setLostId] = useState<string | null>(null);
-  const chosenId = chosenModelId(input, electedId, lostId);
+  const chosenId = chosenModelId(input, elected, lostId);
   const isListed = chosenId !== null && lists(input.configured, chosenId);
   const lost = lostModelId(input, chosenId, isListed, lostId);
   if (lost !== lostId) setLostId(lost);
-  const adopted = useCallback((modelId: string | null, elected: boolean): void => {
-    setElectedId(elected ? modelId : null);
-  }, []);
+  const { savedKnown } = input;
+  if (standsInForNothing(elected, input)) setElected({ ...elected, standsIn: false });
+  const adopted = useCallback(
+    (modelId: string | null, byDefault: boolean): void => {
+      setElected(byDefault && modelId !== null ? { modelId, standsIn: !savedKnown } : null);
+    },
+    [savedKnown],
+  );
   const picked = useCallback((): void => {
-    setElectedId(null);
+    setElected(null);
     setLostId(null);
   }, []);
   return {
     lost: lost ?? undefined,
-    asks: lost !== null && !isListed && (input.loading || input.offered.length > 0),
+    asks: lost !== null && !isListed && canAsk(input),
     listed: isListed ? chosenId : undefined,
+    elected: input.selectedId !== null && input.selectedId === elected?.modelId,
     adopted,
     picked,
   };

@@ -232,6 +232,7 @@ const commandsHookMock = vi.hoisted(() => vi.fn());
 const codingModelServer = vi.hoisted(() => ({
   choice: null as string | null,
   writes: [] as string[],
+  readFails: false,
   writeFails: false,
 }));
 
@@ -239,7 +240,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
-    fetchCodingModelChoice: (): Promise<string | null> => Promise.resolve(codingModelServer.choice),
+    fetchCodingModelChoice: (): Promise<string | null> =>
+      codingModelServer.readFails
+        ? Promise.reject(new TypeError("offline"))
+        : Promise.resolve(codingModelServer.choice),
     saveCodingModelChoice: (modelId: string): Promise<void> => {
       if (codingModelServer.writeFails) return Promise.reject(new TypeError("offline"));
       codingModelServer.writes.push(modelId);
@@ -731,7 +735,12 @@ async function serverChoice(modelId: string | null): Promise<void> {
 // `beforeEach`, which runs after this one.
 beforeEach(async () => {
   interfaceOffer.memory = true;
-  Object.assign(codingModelServer, { choice: null, writes: [], writeFails: false });
+  Object.assign(codingModelServer, {
+    choice: null,
+    writes: [],
+    writeFails: false,
+    readFails: false,
+  });
   await serverChoice(null);
   taskSessionHookMock.mockReturnValue(defaultTaskSession());
   chatCatalogMock.activeProject = undefined;
@@ -3799,8 +3808,8 @@ describe("CodingWorkbenchWindow", () => {
     );
 
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent(/automatic tool-calling check did not confirm/u);
-    expect(alert).toHaveTextContent(/Review the model capability/u);
+    expect(alert).toHaveTextContent(/tool-calling check found no tool calling/u);
+    expect(alert).toHaveTextContent(/Choose another model, or review the latest result/u);
   });
 
   it("keeps dense session details behind one accessible information control", (): void => {
@@ -9142,8 +9151,67 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     });
     view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
     expect(screen.getByRole("button", { name: "Activate model-b" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Coding model: model-b" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Coding model: model-b" })).toHaveTextContent(
+      "model-b",
+    );
     expect(liveActions.adoptModel).toHaveBeenCalledOnce();
+  });
+
+  // The server's own reason for a chosen model without tool calling beside one that has it.
+  it("says what the check of a held model found, not that no model can code", () => {
+    publishCatalog([
+      { ...MODEL_A, conversationReady: true },
+      {
+        ...MODEL_B,
+        conversationReady: true,
+        toolCallingVerification: { ...MODEL_B.toolCallingVerification!, status: "unsupported" },
+      },
+    ]);
+    const base = liveState({ selectedModelId: "model-b" });
+    const value = { ...base.source.value!, available: false } as const;
+    runtimeHookMock.mockReturnValue({
+      state: {
+        ...base,
+        source: { ...base.source, value: { ...value, unavailableReason: "non-coding-capable" } },
+      },
+      actions: actions(),
+    });
+    render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(screen.getByText(/found no tool calling/u)).toHaveTextContent("Choose another model");
+    expect(screen.queryByText(/is not coding-capable/u)).not.toBeInTheDocument();
+  });
+
+  it("offers the reasoning efforts of a held model", () => {
+    publishCatalog([
+      { ...MODEL_A, conversationReady: true },
+      { ...MODEL_B, conversationReady: false, reasoningEfforts: ["low", "high"] },
+    ]);
+    const state = liveState({ selectedModelId: "model-b", reasoningEffort: "high" });
+    runtimeHookMock.mockReturnValue({ state, actions: actions() });
+    render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(screen.getByRole("combobox", { name: /reasoning/iu })).toBeInTheDocument();
+  });
+
+  it("takes the saved choice back that could not be read before", async () => {
+    codingModelServer.choice = "model-b";
+    resetSavedCodingModelForTests();
+    codingModelServer.readFails = true;
+    publishCatalog([MODEL_A, MODEL_B]);
+    const liveActions = actions();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    await waitFor(() => {
+      expect(liveActions.adoptModel).toHaveBeenLastCalledWith("model-a");
+    });
+    const state = liveState({ selectedModelId: "model-a" });
+    runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(liveActions.adoptModel).toHaveBeenLastCalledWith("model-a");
+    codingModelServer.readFails = false;
+    fireEvent.focus(window);
+    await waitFor(() => {
+      expect(liveActions.adoptModel).toHaveBeenLastCalledWith("model-b");
+    });
   });
 
   it("keeps a chosen model whose check failed, names it, and leaves the picker to usable ones", async () => {
@@ -9976,7 +10044,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         },
       ]);
       renderNewTask(liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }));
-      expect(screen.getByRole("alert")).toHaveTextContent(/did not confirm a compatible coding/u);
+      expect(screen.getByRole("alert")).toHaveTextContent(/found no tool calling/u);
       expect(screen.queryByRole("button", { name: "Check tool calling" })).not.toBeInTheDocument();
     });
 
@@ -10105,9 +10173,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       publishCatalog([MODEL_A]);
       renderFirstStart("no-tool-calling", { root: "/repo" });
 
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        /automatic tool-calling check did not confirm/u,
-      );
+      expect(screen.getByRole("alert")).toHaveTextContent(/found no tool calling/u);
       expect(screen.queryByTestId("coding-workbench-setup-hint")).not.toBeInTheDocument();
     });
 
@@ -10670,6 +10736,38 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       present(renewing(patch));
       const liveActions = renderWorkbench(liveState({ selectedModelId: MODEL_B.id }));
       expect(liveActions.adoptModel).not.toHaveBeenCalled();
+    });
+
+    it("names a held model that is no chat model as not fit for coding", () => {
+      present(renewing({ kind: "embedding" }));
+      renderWorkbench(liveState({ selectedModelId: MODEL_B.id }));
+      expect(screen.getByText(/is not coding-capable/u)).toBeInTheDocument();
+    });
+
+    it("records an elected default that fails as refused, then replaced, never as held", async () => {
+      await serverChoice(null);
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      const liveActions = actions();
+      // As in the real window, the adopted model is the selected one with the next render.
+      const select = (selectedModelId: string | null): void => {
+        const state = liveState({ selectedModelId });
+        runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+      };
+      vi.mocked(liveActions.adoptModel).mockImplementation(select);
+      publishCatalog([MODEL_A]);
+      select(null);
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      publishCatalog([{ ...MODEL_A, conversationReady: false }, MODEL_B]);
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(vi.mocked(liveActions.adoptModel).mock.calls).toEqual([[MODEL_A.id], [MODEL_B.id]]);
+      const outcomes = diagnostic.mock.calls
+        .map(([, meta]) => meta?.stageReport?.modelCatalog)
+        .filter((line) => line?.selectionProvenance === "elected")
+        .map((line) => line.outcome);
+      expect(outcomes.slice(-2)).toEqual(["refused", "fallback"]);
+      expect(outcomes).not.toContain("held");
+      resetClientDiagnosticWriter();
     });
 
     it("records the pending choice as held, never as refused, then as restored", () => {

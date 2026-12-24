@@ -3,6 +3,8 @@ import { CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS } from "@oscharko-dev/keiko
 import { fetchCodingModelChoice, saveCodingModelChoice } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import type { ChatSessionCatalog } from "../../context/ChatSessionContext";
+import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 
 // #3873 live review: after a run with "gemma-4-31b-it" the composer fell back to the first offered
 // model ("gpt-5.4") on the next visit. Only an explicit human choice is saved, never the default the
@@ -20,10 +22,12 @@ type PreferenceOperation = "read" | "write" | "migrate";
 export interface SavedCodingModelState {
   /** False until the server answered (or could not): no default is elected before that. */
   readonly loaded: boolean;
+  /** The server answered, or the person picked here. A failed read is no proof of "no choice". */
+  readonly known: boolean;
   readonly modelId: string | null;
 }
 
-const UNLOADED: SavedCodingModelState = { loaded: false, modelId: null };
+const UNLOADED: SavedCodingModelState = { loaded: false, known: false, modelId: null };
 let current: SavedCodingModelState = UNLOADED;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
@@ -133,7 +137,7 @@ async function refreshChoice(): Promise<void> {
   try {
     const modelId = plainModelId(await fetchCodingModelChoice());
     if (picks === picksBefore && reread === rereads && modelId !== null)
-      publish({ loaded: true, modelId });
+      publish({ loaded: true, known: true, modelId });
   } catch (error) {
     reportPreferenceFailure("read", error);
   }
@@ -161,21 +165,22 @@ async function load(): Promise<void> {
   } catch (error) {
     // An unreachable server is no proof that it has no choice: nothing is handed over now.
     reportPreferenceFailure("read", error);
-    if (!current.loaded) publish({ loaded: true, modelId: null });
+    if (!current.loaded) publish({ loaded: true, known: false, modelId: null });
+    loading = null;
     return;
   }
   // A pick made while the read was in flight is newer than both the server and the browser copy.
-  if (current.loaded) {
+  if (current.known) {
     forgetLegacyChoice();
     return;
   }
   const modelId = await migrateLegacyChoice(serverChoice);
-  publish({ loaded: true, modelId: current.loaded ? current.modelId : modelId });
+  if (!current.known) publish({ loaded: true, known: true, modelId });
 }
 
 /**
- * Reads the saved choice from the server once per page; later calls share that read. From then on
- * the page also follows a pick made in another tab.
+ * Reads the saved choice from the server once per page; later calls share that read, and only a
+ * failed one is sent again. From then on the page also follows a pick made in another tab.
  */
 export function loadSavedCodingModel(): Promise<void> {
   crossTabChannel();
@@ -192,11 +197,26 @@ function snapshot(): SavedCodingModelState {
   return current;
 }
 
-/** The saved choice as React state; the first use starts the one server read of this page. */
-export function useSavedCodingModel(): SavedCodingModelState {
+/**
+ * The saved choice as React state; the first use starts the one server read of this page. A failed
+ * read is sent again when the session or the person returns and with the next model list, which is
+ * also when a server that held the choice back for its model has activated that model.
+ */
+export function useSavedCodingModel(
+  catalog?: Pick<ChatSessionCatalog, "modelCatalogRead"> | null,
+): SavedCodingModelState {
   const state = useSyncExternalStore(subscribe, snapshot, () => UNLOADED);
+  const modelListId = catalog?.modelCatalogRead?.correlationId;
+  const session = useCodingAppSessionRedemptions();
   useEffect(() => {
     void loadSavedCodingModel();
+  }, [modelListId, session]);
+  useEffect(() => {
+    const read = (): void => void loadSavedCodingModel();
+    window.addEventListener("focus", read);
+    return (): void => {
+      window.removeEventListener("focus", read);
+    };
   }, []);
   return state;
 }
@@ -211,7 +231,7 @@ export function rememberCodingModel(modelId: string | null): void {
   const accepted = plainModelId(modelId);
   if (accepted === null) return;
   picks += 1;
-  publish({ loaded: true, modelId: accepted });
+  publish({ loaded: true, known: true, modelId: accepted });
   void saveChoice(accepted);
 }
 

@@ -1200,7 +1200,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.source.unavailableReason.non-chat":
     "No configured model is a chat model. Add a chat-capable model in Settings → Models.",
   "codingWorkbench.source.unavailableReason.no-tool-calling":
-    "The automatic tool-calling check did not confirm a compatible coding model. Review the model capability and latest readiness result in Settings → Models.",
+    "The tool-calling check found no tool calling, which coding needs. Choose another model, or review the latest result in Settings → Models.",
   "codingWorkbench.source.unavailableReason.non-workflow-eligible":
     "The tool-calling chat model is not workflow-eligible. Enable workflow eligibility in Settings → Models.",
   "codingWorkbench.source.unavailableReason.non-coding-capable":

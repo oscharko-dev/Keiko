@@ -353,7 +353,11 @@ import {
   type WorkbenchModelReadiness,
 } from "./codingWorkbenchModelReadiness";
 import { useWorkbenchModelNotice } from "./useWorkbenchModelNotice";
-import { useChosenCodingModel, type ChosenCodingModel } from "./chosenCodingModel";
+import {
+  useChosenCodingModel,
+  type ChosenCodingModel,
+  type ChosenCodingModelInput,
+} from "./chosenCodingModel";
 import { CodingWorkbenchSetupHint, openWorkbenchPicker } from "./CodingWorkbenchSetupHint";
 import { WorkbenchModelSetupStepContext } from "./workbenchSetupStep";
 import { modelSetupStep, type SetupCondition } from "@/lib/setup-condition";
@@ -1797,7 +1801,7 @@ export function CodingWorkbenchWindow({
   );
 
   // Eligibility can change while the gateway keeps the same catalog object.
-  const saved = useSavedCodingModel();
+  const saved = useSavedCodingModel(chatCatalog);
   const codingModels = useCodingModelOffers(chatCatalog, state.selectedModelId, saved.modelId);
   // Subscribed before the refresh below is requested, so that refresh's own outcome is observed.
   const catalogSettled = useGatewayModelCatalogSettled();
@@ -1970,6 +1974,7 @@ export function CodingWorkbenchWindow({
             research={research}
             skills={skills}
             codingModels={codingModels}
+            heldModel={heldCodingModel(chatCatalog, codingModels, state.selectedModelId)}
             onSelectedModelChange={modelSelection.onChange}
             authority={authority}
             onOpenGit={onOpenGit}
@@ -2177,7 +2182,7 @@ function pendingSelectedSource(
   source: CodingWorkbenchRuntimeState["source"],
   selected: ModelCapability | undefined,
 ): CodingWorkbenchRuntimeState["source"] {
-  if (source.value?.available !== true) return source;
+  if (source.value === null || !selectionDecidesReason(source.value, selected)) return source;
   return {
     ...source,
     value: {
@@ -2186,6 +2191,19 @@ function pendingSelectedSource(
       unavailableReason: heldSelectionReason(selected),
     },
   };
+}
+
+// The server reads a model whose check found no tool calling as "not coding-capable" while another
+// model has it; the person chose this one, and its own check says more.
+function selectionDecidesReason(
+  source: NonNullable<CodingWorkbenchRuntimeState["source"]["value"]>,
+  selected: ModelCapability | undefined,
+): boolean {
+  return (
+    source.available ||
+    (source.unavailableReason === "non-coding-capable" &&
+      selected?.toolCallingVerification?.status === "unsupported")
+  );
 }
 
 // Why the held selection cannot start although the source still says available. A window left open
@@ -2224,6 +2242,16 @@ function pendingCodingModelIds(catalog: ChatSessionCatalog | null): readonly str
 // tier a ready model before one whose answer is unknown, so wire order never decides it (#3905).
 function electedCodingDefault(models: readonly ModelCapability[]): ModelCapability | undefined {
   return electConversationDefault(models, (model) => model.conversationReady);
+}
+
+/** The chosen model that is listed but cannot be used now, so the picker does not offer it. */
+function heldCodingModel(
+  catalog: ChatSessionCatalog | null,
+  offered: readonly ModelCapability[],
+  selectedId: string | null,
+): ModelCapability | undefined {
+  const isSelected = (model: ModelCapability): boolean => model.id === selectedId;
+  return offered.some(isSelected) ? undefined : configuredCatalogModels(catalog).find(isSelected);
 }
 
 function canHoldCodingChoice(choice: ModelCapability, known: boolean): boolean {
@@ -2272,7 +2300,29 @@ interface CodingModelSelection {
   /** The person's choice that was gone, for the evidence (`ChosenCodingModel.lost`). */
   readonly lostChoice: string | undefined;
   readonly asksForModel: boolean;
+  readonly elected: boolean;
   readonly onChange: (modelId: string | null) => void;
+}
+
+function chosenModelInput(
+  state: CodingWorkbenchRuntimeState,
+  offered: readonly ModelCapability[],
+  saved: SavedCodingModelState,
+  catalog: ChatSessionCatalog | null,
+  settled: boolean,
+): ChosenCodingModelInput {
+  // The list reads empty while it is read again, which says nothing about a chosen model.
+  const loading = catalog?.modelCatalogStatus === "loading";
+  return {
+    selectedId: state.selectedModelId,
+    savedId: saved.modelId,
+    savedKnown: saved.known,
+    running: runIsActiveFrom(state),
+    configured: configuredCatalogModels(catalog),
+    offered,
+    loading,
+    settled: settled && !loading,
+  };
 }
 
 function useCodingModelSelection(
@@ -2292,17 +2342,8 @@ function useCodingModelSelection(
   const catalogUnavailable = catalogEmpty || selectionPending;
   // #4849: nothing is elected before the server said which model the person chose last.
   const settled = !catalogUnavailable && saved.loaded;
-  // The list reads empty while it is read again, which says nothing about a chosen model.
-  const loading = catalog?.modelCatalogStatus === "loading";
   const selected = models.find((model) => model.id === state.selectedModelId);
-  const choice = useChosenCodingModel({
-    selectedId: state.selectedModelId,
-    savedId: saved.modelId,
-    configured: configuredCatalogModels(catalog),
-    offered: models,
-    loading,
-    settled: settled && !loading,
-  });
+  const choice = useChosenCodingModel(chosenModelInput(state, models, saved, catalog, settled));
   const { listed, adopted } = choice;
   const next = codingModelToHold(selected?.id, models, choice);
   useEffect(() => {
@@ -2318,6 +2359,7 @@ function useCodingModelSelection(
     human: state.selectedModelId !== null && humanSelectedId === state.selectedModelId,
     lostChoice: choice.lost,
     asksForModel: choice.asks,
+    elected: choice.elected,
     onChange: (modelId): void => {
       setHumanSelectedId(modelId);
       choice.picked();
@@ -2327,16 +2369,16 @@ function useCodingModelSelection(
   };
 }
 
-// #3873: the held model, else the person's choice while the gateway lists it, else the default.
+// #3873: the person's choice while the gateway lists it, else the held model, else the default.
 // A choice that is gone is never replaced: the person picks another model.
 function codingModelToHold(
   selectedId: string | undefined,
   models: readonly ModelCapability[],
   choice: ChosenCodingModel,
 ): string | null {
-  const kept = selectedId ?? choice.listed;
-  if (kept !== undefined) return kept;
-  return choice.lost === undefined ? (electedCodingDefault(models)?.id ?? null) : null;
+  if (choice.listed !== undefined) return choice.listed;
+  if (choice.lost !== undefined) return null;
+  return selectedId ?? electedCodingDefault(models)?.id ?? null;
 }
 
 function useCodingReasoningEffortSelection(
@@ -2396,12 +2438,14 @@ function workbenchCatalogEvidenceSnapshot(
   selectedId: string | null,
   read: NonNullable<ChatSessionCatalog["modelCatalogRead"]>,
   human: boolean,
+  elected: boolean,
 ): WorkbenchCatalogEvidenceSnapshot {
   const selected = read.capabilities.find((model) => model.id === selectedId);
   const fresh = isUsableSelectedCodingModel(selected);
   const selectionDigest = selectedId === null ? undefined : sha256Hex(selectedId);
   // A listed choice that cannot be used now is kept, never replaced; one listed no longer is refused.
-  const held = selected !== undefined && !fresh;
+  // A default is kept only while its proof is renewed.
+  const held = selected !== undefined && !fresh && (!elected || isOfferedOrRenewing(selected));
   const usableModelCount = read.capabilities.filter(isUsableSelectedCodingModel).length;
   const catalogDigest = sha256Hex(JSON.stringify([read.capabilities, usableModelCount]));
   return {
@@ -2454,22 +2498,23 @@ function reportWorkbenchCatalogDecision(
 function useWorkbenchCatalogEvidence(
   state: CodingWorkbenchRuntimeState,
   catalog: ChatSessionCatalog | null,
-  selection: Pick<CodingModelSelection, "human" | "lostChoice">,
+  selection: Pick<CodingModelSelection, "human" | "lostChoice" | "elected">,
 ): void {
   // A lost choice stays the person's selection in the evidence, also while it comes back: refused,
   // never a fallback.
   const human = selection.human || selection.lostChoice !== undefined;
   const selectedId = state.selectedModelId ?? selection.lostChoice ?? null;
+  const { elected } = selection;
   const previous = useRef<WorkbenchCatalogEvidenceState | undefined>(undefined);
   const deadline = nextToolProofDeadline(configuredCatalogModels(catalog));
   useEvidenceClock(deadline);
   useEffect(() => {
     const read = catalog?.modelCatalogRead;
     if (state.runtimePreference !== "managed-gateway" || read === undefined) return;
-    const snapshot = workbenchCatalogEvidenceSnapshot(selectedId, read, human);
+    const snapshot = workbenchCatalogEvidenceSnapshot(selectedId, read, human, elected);
     reportWorkbenchCatalogDecision(previous.current, snapshot, read.correlationId);
     previous.current = snapshot.next;
-  }, [catalog?.modelCatalogRead, deadline, human, selectedId, state.runtimePreference]);
+  }, [catalog?.modelCatalogRead, deadline, elected, human, selectedId, state.runtimePreference]);
 }
 
 // Owner decision 2026-12-12: a further Workbench opens beside this one and never waits on this one's
@@ -2532,6 +2577,7 @@ interface WorkbenchContentProps {
   readonly research: UseCodingWorkbenchResearchResult;
   readonly skills: UseCodingWorkbenchSkillsResult;
   readonly codingModels: readonly ModelCapability[];
+  readonly heldModel: ModelCapability | undefined;
   readonly onSelectedModelChange: (modelId: string | null) => void;
   readonly authority: WorkbenchAuthoritySelection;
   readonly onOpenGit: (target: CodingWorkbenchGitTarget) => void;
@@ -3911,6 +3957,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const {
     research,
     codingModels,
+    heldModel,
     onSelectedModelChange,
     authority,
     onOpenGit,
@@ -4131,6 +4178,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       onRequestedModeChange={authority.onChange}
       onRuntimePreferenceChange={actions.setRuntimePreference}
       models={codingModels}
+      heldModel={heldModel}
       selectedModelId={state.selectedModelId}
       reasoningEffort={state.reasoningEffort}
       onSelectedModelChange={onSelectedModelChange}

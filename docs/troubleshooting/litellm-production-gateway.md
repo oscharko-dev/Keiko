@@ -401,8 +401,7 @@ refresh discovery. Do not increase either value beyond the deployment's real lim
 
 **Symptom**
 
-Keiko was restarted more than a day after the gateway setup. The Coding Workbench then says the
-automatic tool-calling check did not confirm a compatible coding model, and Settings → Models shows
+Keiko was restarted more than a day after the gateway setup. The Coding Workbench then says the tool-calling check found no tool calling, and Settings → Models shows
 the chat models as not verified, with tools "no". A check started from Settings makes the Workbench
 usable again.
 
@@ -439,7 +438,7 @@ the model's check in Settings → Models once.
 **Symptom**
 
 The gateway is a plain OpenAI-compatible or Azure endpoint, not a recognised LiteLLM connection. The
-Coding Workbench says the automatic tool-calling check did not confirm a compatible coding model,
+Coding Workbench says the tool-calling check found no tool calling,
 and Settings → Models shows its chat models with tools "no" although nobody ever ran a check on
 them. A check started from Settings makes the Workbench usable.
 

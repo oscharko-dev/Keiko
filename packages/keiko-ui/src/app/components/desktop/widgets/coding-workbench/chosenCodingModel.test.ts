@@ -12,6 +12,8 @@ function input(overrides: Partial<ChosenCodingModelInput>): ChosenCodingModelInp
   return {
     selectedId: null,
     savedId: null,
+    savedKnown: true,
+    running: false,
     configured: offered,
     offered,
     loading: false,
@@ -57,5 +59,46 @@ describe("useChosenCodingModel", () => {
     expect(result.current.lost).toBeUndefined();
     act(() => result.current.picked());
     expect(result.current.lost).toBe("a");
+  });
+
+  describe("a default the window elected", () => {
+    function electedA(
+      known: Partial<ChosenCodingModelInput>,
+    ): ReturnType<
+      typeof renderHook<ReturnType<typeof useChosenCodingModel>, ChosenCodingModelInput>
+    > {
+      const hook = renderHook(useChosenCodingModel, { initialProps: input(known) });
+      act(() => hook.result.current.adopted("a", true));
+      hook.rerender(input({ selectedId: "a", ...known }));
+      expect(hook.result.current.elected).toBe(true);
+      return hook;
+    }
+
+    it("never takes a model another window saved later, also when it fails", () => {
+      const { result, rerender } = electedA({});
+      const configured = models("a", "b", "c");
+      rerender(input({ selectedId: "a", savedId: "b", configured, offered: models("a", "c") }));
+      expect(result.current.listed).toBeUndefined();
+      rerender(input({ selectedId: "a", savedId: "b", configured, offered: models("c") }));
+      expect(result.current).toMatchObject({ listed: undefined, lost: undefined });
+    });
+
+    it("gives way to the saved choice that could not be read before, but not during a run", () => {
+      const { result, rerender } = electedA({ savedKnown: false });
+      const late = { selectedId: "a", savedId: "b", offered: models("a", "b") };
+      rerender(input({ ...late, running: true }));
+      expect(result.current.listed).toBeUndefined();
+      rerender(input(late));
+      expect(result.current.listed).toBe("b");
+      rerender(input({ ...late, offered: models("a") }));
+      expect(result.current).toMatchObject({ lost: "b", asks: true });
+    });
+
+    it("stands in for no choice once the server said there is none", () => {
+      const { result, rerender } = electedA({ savedKnown: false });
+      rerender(input({ selectedId: "a" }));
+      rerender(input({ selectedId: "a", savedId: "b", offered: models("a", "b") }));
+      expect(result.current.listed).toBeUndefined();
+    });
   });
 });

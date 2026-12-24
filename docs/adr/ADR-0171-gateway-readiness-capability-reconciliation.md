@@ -190,7 +190,7 @@ it stays selected with its reasoning effort, Start waits, and the notice of that
 do. When the gateway lists it no longer, nothing is selected and the setup hint asks for another
 model while other coding models are offered. The window asks until the model is listed again, then
 takes it back by itself, or until the person picks one; a pick in another window does not answer for
-this one. Only a default the window elected itself gives way to another default. A reloaded window cannot tell who
+this one. Only a default the window elected itself gives way to another default. A saved choice the server could not name is unknown, not absent: the window elects a default in its place, reads the choice again when the session or the person returns and with the next model list, and then takes the choice, but never during a run. A reloaded window cannot tell who
 chose the model of its live run, so it asks there too.
 During an explicit check the Workbench shows progress for the selected model and keeps the
 draft. A passive source refresh alone does not announce a tool check.
