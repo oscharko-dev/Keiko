@@ -916,7 +916,6 @@ jobs:
         shell: pwsh
         env:
           KEIKO_CUSTOMER_PICTURES: ${{ runner.temp }}/pictures
-          KEIKO_IDLE_MINUTES: "1"
         run: node scripts/testing/release-lab/customer-idle.mjs npm 1.8.0
       - name: Retain what the window showed
         if: ${{ !cancelled() }}

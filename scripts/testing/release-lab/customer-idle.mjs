@@ -195,6 +195,8 @@ async function approvalCase({ product, window, workbench, twin }, minutes) {
   };
 }
 
+const NEW_FILE = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
 /** The model writes one file; in Ask for approval Keiko asks first. */
 function editPlan(calls) {
   let done = false;
@@ -212,10 +214,12 @@ function editPlan(calls) {
             name: "keiko_changeset_edit",
             arguments: {
               changeset: {
-                edits: [],
+                // An empty oldString creates the file.
+                edits: [{ file: "notes.js", oldString: "", newString: content, replaceAll: false }],
                 deletions: [],
                 renames: [],
-                files: [{ file: "notes.js", content }],
+                // The SHA-256 of nothing: what Keiko asks for a file that is new.
+                files: [{ file: "notes.js", expectedContentHash: NEW_FILE }],
                 selectedFiles: ["notes.js"],
               },
             },
