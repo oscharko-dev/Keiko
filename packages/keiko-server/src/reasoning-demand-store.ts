@@ -62,12 +62,12 @@ export function createReasoningDemandStore(directory: string): ReasoningDemandSt
   const deployments = (): Set<string> => (loaded ??= new Set(read(join(directory, FILE))));
   return {
     has: (deployment) => deployments().has(deployment),
-    add: (deployment) => {
+    add: (deployment): void => {
       if (deployments().has(deployment)) return;
       deployments().add(deployment);
       write(directory, deployments());
     },
-    delete: (deployment) => {
+    delete: (deployment): void => {
       if (deployments().delete(deployment)) write(directory, deployments());
     },
   };

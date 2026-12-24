@@ -156,7 +156,9 @@ const PAUSES: Readonly<Record<string, (h: Harness) => void>> = {
   "45 minutes": (h) => {
     h.now += 45 * MINUTE;
   },
-  "a restart": (h) => h.restart(),
+  "a restart": (h) => {
+    h.restart();
+  },
   both: (h) => {
     h.now += 45 * MINUTE;
     h.restart();
@@ -179,7 +181,10 @@ describe.each(["chat:one", "coding:one"])(
               const h = harness(demand, setting, scope);
               await h.turn("one");
               if (where === "between turns") pause(h);
-              await h.turn("two", where === "inside a turn" ? () => pause(h) : undefined);
+              const during = (): void => {
+                pause(h);
+              };
+              await h.turn("two", where === "inside a turn" ? during : undefined);
               await h.turn("three");
               const last = h.sent.at(-1) ?? [];
               expect(allText(last)).toContain("one");

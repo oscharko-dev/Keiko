@@ -553,9 +553,7 @@ export class GatewayReasoningHistory {
       return;
     }
     const mode = historyModeOf(provider, this.learned, this.demands);
-    this.noteOpenTurn(request, provider, response);
-    if ((response.reasoning ?? "") !== "")
-      this.reasoned.add(toolCallingConfigurationFingerprint(provider));
+    this.noteResponse(request, provider, response);
     if (!retainable(request, mode, response)) return;
     const message = completedAssistant(response);
     const messages = [...this.original(request), message];
@@ -593,6 +591,16 @@ export class GatewayReasoningHistory {
 
   private original(request: GatewayCallRequest): readonly ChatMessage[] {
     return this.origins.get(request.messages) ?? request.messages;
+  }
+
+  private noteResponse(
+    request: GatewayCallRequest,
+    provider: ModelProviderConfig,
+    response: NormalizedResponse,
+  ): void {
+    this.noteOpenTurn(request, provider, response);
+    if ((response.reasoning ?? "") !== "")
+      this.reasoned.add(toolCallingConfigurationFingerprint(provider));
   }
 
   /** A response that asks for tools leaves its turn open. */
