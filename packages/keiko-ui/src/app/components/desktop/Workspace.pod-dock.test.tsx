@@ -105,4 +105,17 @@ describe("letting go of a pod over the workspace", () => {
     expect(await screen.findByText(/Pods dock to a chat/u)).toBeInTheDocument();
     expect(api.add).not.toHaveBeenCalled();
   });
+
+  it("keeps the whole node on screen beside a chat that sits low", async () => {
+    const api = await mountWorkspace([chat]);
+    const target = document.querySelector('.window[data-window-id="chat-1"]') as HTMLElement;
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(600, 820, 320, 380));
+    pointerOver('.window[data-window-id="chat-1"]');
+    await act(async () => {
+      dispatchConnectorDrop(PAYLOAD, POINT, { dragged: true });
+      await vi.dynamicImportSettled();
+    });
+    const [, placed] = vi.mocked(api.update).mock.calls[0] as [string, { y: number; h: number }];
+    expect(placed.y + placed.h).toBeLessThanOrEqual(900);
+  });
 });
