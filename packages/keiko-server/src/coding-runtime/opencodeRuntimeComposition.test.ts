@@ -10212,6 +10212,49 @@ describe("production OpenCode pending-spawn guard wiring", () => {
   });
 });
 
+it("settles a call whose arguments Keiko cannot take as failed, never as done", async () => {
+  const settleTool = vi.fn();
+  const execute: CodingToolFacade["execute"] = () =>
+    Promise.resolve({ status: "invalid", evidence: [] });
+  const fixture = await startBridgeFixture(
+    { execute },
+    { requestDeadlineMs: 1_000, maxInFlight: 2 },
+    {
+      safeActivity: {
+        arm: vi.fn(),
+        clear: vi.fn(),
+        ingest: () => true,
+        recordDrops: vi.fn(),
+        beginTool: vi.fn(),
+        settleTool,
+      },
+    },
+  );
+  try {
+    // The file is named without the digest the edit tool requires: nothing may be written.
+    await fixture.runtime.toolBridge.handle({
+      method: "POST",
+      headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+      body: JSON.stringify({
+        action: "edit",
+        actionId: "ses_tool:call_unparsed",
+        idempotencyKey: "unparsed-edit",
+        changeset: { patch: "", files: [{ file: "a.ts" }] },
+      }),
+    });
+
+    expect(settleTool.mock.calls.map((call: readonly unknown[]) => call[0])).toEqual([
+      expect.objectContaining({
+        actionId: "ses_tool:call_unparsed",
+        state: "failed",
+        presentation: expect.objectContaining({ failureOrigin: "invalid-arguments" }) as unknown,
+      }),
+    ]);
+  } finally {
+    await fixture.stop();
+  }
+});
+
 it("keeps real delegate admission private for duplicate and replay bridge responses", async () => {
   const registry = createCodingToolInvocationRegistry({ now: () => 0 });
   let resolve!: (value: unknown) => void;
