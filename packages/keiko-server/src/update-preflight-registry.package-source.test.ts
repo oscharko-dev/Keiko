@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { fetchRegistryLatestVersion } from "./update-preflight-registry.js";
+import { degradedRegistryReport, reportBase } from "./update-preflight-report.js";
 
 // #4877: the update check reads Keiko's latest version from the npm registry the person's own npm
 // would use (an artifact gateway such as Nexus), with its credential, never from a hardcoded
@@ -127,6 +128,11 @@ describe("the update check's npm registry (#4877)", () => {
       status: "unavailable",
       source: "refused",
       failure: "registry-config-refused",
+      warning: expect.stringContaining("in a terminal") as string,
+    });
+    const own = npmConfig("registry=https://u:p@nexus.example.test/npm/");
+    expect(await fetchRegistryLatestVersion(deps(own), "1.0.0", "check-4877")).toMatchObject({
+      warning: "The configured npm registry for Keiko could not be used.",
     });
   });
 
@@ -136,9 +142,31 @@ describe("the update check's npm registry (#4877)", () => {
     const outcome = await fetchRegistryLatestVersion(deps(env), "1.0.0", "check-4877");
     expect(outcome).toMatchObject({
       status: "unavailable",
+      sourceCause: "login-missing",
       failure: "http-status",
       httpStatus: 401,
     });
     expect(registry.seen).toHaveLength(1);
+  });
+
+  it("carries the cause and status of a refusal into the report and the log (#4931)", async () => {
+    const registry = await fakeRegistry(() => ({ status: 401 }));
+    const env = npmConfig(`registry=${registry.base}`);
+    const outcome = await fetchRegistryLatestVersion(deps(env), "1.0.0", "check-4931");
+
+    const report = degradedRegistryReport(reportBase("1.0.0", new Date(0).toISOString()), outcome);
+
+    expect(report).toMatchObject({
+      packageSourceCause: "login-missing",
+      packageSourceHttpStatus: 401,
+    });
+  });
+
+  it("names an unreachable source when the request throws (#4931)", async () => {
+    const env = npmConfig("registry=http://127.0.0.1:1/");
+
+    const outcome = await fetchRegistryLatestVersion(deps(env), "1.0.0", "check-4931");
+
+    expect(outcome).toMatchObject({ status: "unavailable", sourceCause: "unreachable" });
   });
 });

@@ -1,9 +1,9 @@
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
-import { connect, createServer, type Server, type Socket } from "node:net";
+import { connect, createServer, Socket, type Server } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   proxiedPlainForwarder,
@@ -148,8 +148,51 @@ describe("the install's tunnel through a corporate proxy (#4877)", () => {
     expect(corporate.connects).toEqual([]);
   });
 
-  it("speaks only to a credential-free http proxy", () => {
-    expect(() => proxiedUpstreamConnector("https://proxy.example.test:3128")).toThrow(TypeError);
+  it("asks for an IPv6 registry with one pair of brackets", async () => {
+    const corporate = await corporateProxy("HTTP/1.1 200 OK");
+    const connector = proxiedUpstreamConnector(`http://127.0.0.1:${String(corporate.port)}`);
+    for (const host of ["[2001:db8::1]", "2001:db8::1"]) {
+      const socket = connector(host, 443);
+      await once(socket, "keiko-upstream-ready");
+      socket.destroy();
+    }
+    const line = "CONNECT [2001:db8::1]:443 HTTP/1.1";
+    expect(corporate.connects).toEqual([line, line]);
+  });
+
+  it.each([
+    ["ECONNREFUSED", []],
+    ["CERT_HAS_EXPIRED", ["registry-certificate-invalid"]],
+  ])(
+    "gives no verdict %s that a tunnel of npm's own disproved meanwhile, only one it cannot",
+    async (code, expected) => {
+      const port = await listen(
+        createServer((socket) => cleanups.push(() => void socket.destroy())),
+      );
+      const check = new Socket();
+      const failures: string[] = [];
+      let dialled = 0;
+      const proxy = await startRegistryEgressProxy({
+        registry: "https://registry.example.test/",
+        connectUpstream: () => {
+          dialled += 1;
+          return dialled === 1 ? check : connect({ host: "127.0.0.1", port });
+        },
+        onUnreachable: ({ reason }) => failures.push(reason),
+      });
+      cleanups.push(() => proxy.close());
+      const { status } = await tunnel(proxy, "registry.example.test:443");
+      expect(status).toBe("HTTP/1.1 200 Connection Established");
+      const closed = new Promise((resolve) => check.once("close", resolve));
+      check.destroy(Object.assign(new Error("refused"), { code }));
+      await closed;
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(failures).toEqual(expected);
+    },
+  );
+
+  it("speaks only to a credential-free http or https proxy", () => {
+    expect(() => proxiedUpstreamConnector("socks5://proxy.example.test:3128")).toThrow(TypeError);
     expect(() => proxiedUpstreamConnector("http://user:secret@proxy.example.test:3128")).toThrow(
       TypeError,
     );
@@ -188,6 +231,25 @@ describe("the install's registry credential (#4877)", () => {
     }).path;
     expect(readFileSync(path, "utf8")).toContain(
       `//nexus.example.test/npm/:_auth=${Buffer.from(`builder:${TOKEN}`).toString("base64")}\n`,
+    );
+  });
+
+  it("gives each scope its registry and its own login, quoted where npm would cut it", () => {
+    const path = writeRegistryEgressUserconfig(parent(), proxy, {
+      scopes: [
+        {
+          scope: "@corp",
+          url: "https://corp.example.test/npm/",
+          credential: { kind: "bearer", token: "to;ken#1" },
+        },
+        { scope: "@open", spellings: ["@Open"], url: "https://open.example.test/a;v/" },
+      ],
+    }).path;
+    expect(readFileSync(path, "utf8")).toContain(
+      "@corp:registry=https://corp.example.test/npm/\n" +
+        '//corp.example.test/npm/:_authToken="to;ken#1"\n' +
+        '@open:registry="https://open.example.test/a;v/"\n' +
+        '@Open:registry="https://open.example.test/a;v/"\n',
     );
   });
 
@@ -310,6 +372,77 @@ describe("an internal registry without TLS (#4877)", () => {
     expect(status).toBe("HTTP/1.1 403 Forbidden");
     expect(registry.seen).toEqual([]);
     expect(proxy.counts()).toEqual({ allowed: 0, refused: 4 });
+  });
+
+  // One npm process that reads from an https and an http registry asks for a tunnel to both.
+  it("serves only reads of the approved origin inside a tunnel to an http registry", async () => {
+    const registry = await plainServer();
+    const authority = `127.0.0.1:${String(registry.port)}`;
+    const failures: string[] = [];
+    let refusals = 0;
+    const proxy = await startRegistryEgressProxy({
+      registry: "https://registry.example.test/",
+      scopedRoutes: [{ registry: `http://${authority}/npm/` }],
+      onUnreachable: ({ reason }) => failures.push(reason),
+      onRefused: () => (refusals += 1),
+    });
+    cleanups.push(() => proxy.close());
+    const ask = async (line: string): Promise<string> => {
+      const { socket, status } = await tunnel(proxy, authority);
+      expect(status).toBe("HTTP/1.1 200 Connection Established");
+      socket.write(`${line} HTTP/1.1\r\nHost: elsewhere\r\nConnection: close\r\n\r\n`);
+      let reply = "";
+      for await (const chunk of socket) reply += String(chunk);
+      return reply.slice(0, reply.indexOf("\r\n"));
+    };
+    expect(await ask("GET /npm/left-pad")).toBe("HTTP/1.1 200 OK");
+    // A second host in the path stays a path of the approved origin.
+    expect(await ask("GET //elsewhere.example.test/x")).toBe("HTTP/1.1 200 OK");
+    expect(refusals).toBe(0);
+    expect(await ask("PUT /npm/left-pad")).toBe("HTTP/1.1 403 Forbidden");
+    expect(await ask("GET http://elsewhere.example.test/x")).toBe("HTTP/1.1 403 Forbidden");
+    expect(refusals).toBe(2);
+    expect(failures).toEqual([]);
+    const reads = registry.seen.filter(({ url }) => url !== "/npm/");
+    expect(reads.map(({ url, host }) => [url, host])).toEqual([
+      ["/npm/left-pad", authority],
+      ["//elsewhere.example.test/x", authority],
+    ]);
+    // The proxy's own look at this registry happened once, whatever number of reads came.
+    expect(registry.seen.length - reads.length).toBe(1);
+  });
+
+  it("names the registry it cannot reach once, and whether it is a scope's", async () => {
+    const closed = createServer();
+    const port = await listen(closed);
+    closed.close();
+    await once(closed, "close");
+    const base = `http://127.0.0.1:${String(port)}/`;
+    const seen: unknown[] = [];
+    const reported = new EventEmitter();
+    const first = once(reported, "failure");
+    const proxy = await startRegistryEgressProxy({
+      registry: "https://registry.example.test/",
+      scopedRoutes: [{ registry: base }],
+      onUnreachable: ({ reason, scoped }) => {
+        seen.push([reason, scoped]);
+        reported.emit("failure");
+      },
+    });
+    cleanups.push(() => proxy.close());
+    expect((await viaProxy(proxy, `${base}x`)).status).toBe(502);
+    expect((await viaProxy(proxy, `${base}y`)).status).toBe(502);
+    await first;
+    expect(seen).toEqual([["registry-unreachable", true]]);
+  });
+
+  it("tells a scope without a usable registry from any other refused destination", async () => {
+    const proxy = await plainEgress("http://127.0.0.1:9/");
+    await tunnel(proxy, "elsewhere.example.test:443");
+    expect(proxy.refusedUnusableScope()).toBe(false);
+    await tunnel(proxy, "unusable-scope-registry.invalid:443");
+    expect(proxy.refusedUnusableScope()).toBe(true);
+    expect(proxy.counts().refused).toBe(2);
   });
 
   it("sends the read through Keiko's forward proxy in absolute form", async () => {

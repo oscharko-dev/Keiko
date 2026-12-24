@@ -1279,6 +1279,27 @@ describe("scheduled quality runs", () => {
     attempt(world, byHand, 1, "success", job("success"));
     attempt(world, byHand, 2, "cancelled", job("skipped"));
     expect((await measure(world, [])).keys).toEqual([]);
+    // What it did, whether it had a runner and what was red are read from one answer.
+    const failed = {
+      ...job("failure")[0],
+      steps: [{ status: "completed", conclusion: "failure" }],
+    };
+    byHand.conclusion = "failure";
+    attempt(world, byHand, 2, "failure", [failed]);
+    const answers = github(world);
+    const asked = [];
+    await main(["--json"], {
+      env: { GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r" },
+      log: (line) => expect(line).toContain("charts"),
+      fetch: (address, init) => {
+        asked.push(new URL(address).pathname);
+        return answers(address, init);
+      },
+      now: new Date(world.now),
+      plan,
+    });
+    const list = `/repos/o/r/actions/runs/${String(byHand.id)}/attempts/2/jobs`;
+    expect(asked.filter((path) => path === list)).toEqual([list]);
   });
 
   it("does not take a run without a runner for a fresh one, whatever its workflow", async () => {
@@ -1296,13 +1317,141 @@ describe("scheduled quality runs", () => {
     ]);
     const late = await measure(world, []);
     expect(late.keys).toEqual(["missing-test-stability"]);
-    expect(late.alarms[0].evidence.join()).toContain("got no runner counts as missing");
+    expect(late.alarms[0].evidence.join()).toContain(
+      "got no runner, lost its machine or ended without a verdict counts as missing",
+    );
     // The run before it still counts while it is fresh, and a red one that judged is fresh too.
     green.created_at = hour(10);
     expect((await measure(world, [])).keys).toEqual([]);
     attempt(world, red, 1, "failure");
     green.created_at = hour(-10);
     expect((await measure(world, [])).keys).toEqual([]);
+  });
+
+  it("counts a red run whose machine was lost as missing, because it measured nothing", async () => {
+    const world = calm();
+    const night = run({ event: "schedule", conclusion: "failure", created_at: world.now });
+    world.monitors.set("mutation-security.yml", [night]);
+    // GitHub's answer about run 51017274112: the job failed while its step was still running.
+    const cutOff = [
+      { status: "completed", conclusion: "success" },
+      { status: "in_progress", conclusion: null },
+      { status: "pending", conclusion: null },
+    ];
+    const lost = (name, steps = cutOff) => ({
+      id: name.length,
+      name,
+      conclusion: "failure",
+      steps,
+    });
+    attempt(world, night, 1, "failure", [lost("Full mutation regression")]);
+    const missing = await measure(world, []);
+    expect(missing.keys).toEqual(["missing-mutation-security"]);
+    expect(missing.alarms[0].evidence.join()).toContain("lost its machine");
+    // A week later GitHub no longer lists the steps (run 49655221103).
+    attempt(world, night, 1, "failure", [lost("Full mutation regression", [])]);
+    expect((await measure(world, [])).keys).toEqual(["missing-mutation-security"]);
+    // One job that failed by its own step is a verdict, whatever happened to the others.
+    const failed = [{ status: "completed", conclusion: "failure" }];
+    attempt(world, night, 1, "failure", [
+      lost("one"),
+      { id: 9, name: "two", conclusion: "failure", steps: failed },
+    ]);
+    expect((await measure(world, [])).keys).toEqual([]);
+    // Unless the job that joins the parts says itself that one of them left no report.
+    const verdict = (name) => ({
+      id: 9,
+      name: "Full mutation regression",
+      conclusion: "failure",
+      steps: [{ name, status: "completed", conclusion: "failure" }],
+    });
+    attempt(world, night, 1, "failure", [lost("one"), verdict("Stop without a verdict")]);
+    expect((await measure(world, [])).keys).toEqual(["missing-mutation-security"]);
+    attempt(world, night, 1, "failure", [lost("one"), verdict("Fail the lane after reporting")]);
+    expect((await measure(world, [])).keys).toEqual([]);
+    // A part that failed by itself, for example in its build, is a defect and not a missing run.
+    const broken = { id: 8, name: "two", conclusion: "failure", steps: failed };
+    attempt(world, night, 1, "failure", [broken, verdict("Stop without a verdict")]);
+    expect((await measure(world, [])).keys).toEqual([]);
+    // A part that was stopped at its time limit is no verdict either.
+    const stopped = { id: 7, name: "three", conclusion: "cancelled", steps: [] };
+    attempt(world, night, 1, "failure", [stopped, verdict("Stop without a verdict")]);
+    expect((await measure(world, [])).keys).toEqual(["missing-mutation-security"]);
+    // All parts were green and the verdict still found no report.
+    attempt(world, night, 1, "failure", [verdict("Stop without a verdict")]);
+    expect((await measure(world, [])).keys).toEqual(["missing-mutation-security"]);
+  });
+
+  it("does not take the red aggregate of a full control for a verdict when only machines were lost", async () => {
+    const world = calm();
+    const path = ".github/workflows/nightly-test-control.yml";
+    const night = run({ event: "schedule", conclusion: "failure", created_at: world.now, path });
+    world.monitors.set("nightly-test-control.yml", [night]);
+    const job = (name, conclusion) => ({
+      id: name.length,
+      name,
+      conclusion: "failure",
+      steps: [{ status: "completed", conclusion }],
+    });
+    const aggregate = job("Nightly full control / ci", "failure");
+    attempt(world, night, 1, "failure", [job("Nightly full control / e2e", null), aggregate]);
+    expect((await measure(world, [])).keys).toEqual(["missing-nightly-test-control"]);
+    attempt(world, night, 1, "failure", [job("Nightly full control / ci", null)]);
+    expect((await measure(world, [])).keys).toEqual(["missing-nightly-test-control"]);
+    // A job stopped at its time limit is "cancelled" for GitHub: then the aggregate is all that is red.
+    const stopped = { ...job("Nightly full control / unit", "cancelled"), conclusion: "cancelled" };
+    attempt(world, night, 1, "failure", [
+      job("Nightly full control / e2e", null),
+      stopped,
+      aggregate,
+    ]);
+    expect((await measure(world, [])).keys).toEqual(["full-control"]);
+    attempt(world, night, 1, "failure", [job("Nightly full control / e2e", "failure"), aggregate]);
+    expect((await measure(world, [])).keys).toEqual(["full-control"]);
+  });
+
+  it("raises a scheduled run that is red twice in a row and names what is new in it", async () => {
+    const world = calm();
+    const job = (name, conclusion = "failure") => ({
+      id: name.length,
+      name,
+      conclusion,
+      steps: [{ status: "completed", conclusion }],
+    });
+    const night = (hours, conclusion, ...jobs) => {
+      const entry = run({ event: "schedule", conclusion, created_at: hour(40 - hours) });
+      attempt(world, entry, 1, conclusion, jobs);
+      return entry;
+    };
+    const older = night(30, "failure", job("publish"), job("intake"), job("ci", "success"));
+    const newest = night(6, "failure", job("publish"), job("panel"));
+    world.monitors.set("e2e-extended.yml", [newest]);
+    expect((await measure(world, [])).keys).toEqual([]);
+    world.monitors.set("e2e-extended.yml", [older, newest]);
+    const { alarms, keys, code } = await measure(world);
+    expect({ keys, code }).toEqual({ keys: ["failing-e2e-extended"], code: 0 });
+    expect(alarms[0].evidence).toEqual([
+      `Newest run: ${String(newest.id)}.`,
+      "Red again: publish",
+      "Red only in the newest run: panel",
+    ]);
+    // A cancelled night between them is no green one, and one green night ends the alarm.
+    const cancelled = night(12, "cancelled");
+    world.monitors.set("e2e-extended.yml", [older, cancelled, newest]);
+    expect((await measure(world)).open).toEqual(["failing-e2e-extended"]);
+    // Runs that go missing afterwards say nothing about the condition.
+    for (const entry of [older, newest]) entry.created_at = hour(-Number(entry === older) - 1);
+    world.monitors.set("e2e-extended.yml", [older, newest]);
+    expect((await measure(world)).open.toSorted()).toEqual([
+      "failing-e2e-extended",
+      "missing-e2e-extended",
+    ]);
+    world.monitors.set("e2e-extended.yml", [older, newest, night(1, "success")]);
+    expect((await measure(world)).open).toEqual([]);
+    // The same comment all the time, beside the one about the missing run.
+    expect(alarmComments(world)).toHaveLength(2);
+    world.monitors.set("e2e-extended.yml", [older, night(12, "success"), newest]);
+    expect((await measure(world)).open).toEqual([]);
   });
 
   it("names a job of its workflow wherever a run by hand can do something else", () => {

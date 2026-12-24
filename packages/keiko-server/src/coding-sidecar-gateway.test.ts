@@ -80,7 +80,11 @@ import {
   type UiHandlerDeps,
 } from "./deps.js";
 import type { VerifiedModelCapabilityObservation } from "./deps.js";
-import { runGatewayReadiness, stopConfiguredConversationReadiness } from "./gateway-readiness.js";
+import {
+  ensureOnDemandConversationReadiness,
+  runGatewayReadiness,
+  stopConfiguredConversationReadiness,
+} from "./gateway-readiness.js";
 import { handleModels } from "./read-handlers.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
@@ -12289,6 +12293,73 @@ describe("configuration-bound chat serving for new coding tasks", () => {
     } finally {
       await stopConfiguredConversationReadiness(deps);
       deps.store.close();
+    }
+  });
+
+  // FU-1221-02.1 (#4931): the check of another model says nothing about the model that was asked for.
+  it.each([
+    ["tool-calling-unverified", { toolCallingVerification: undefined }],
+    ["model-context-window-insufficient", { contextWindow: 8_000 }],
+  ])("reports %s while only another model is being checked", async (reason, overrides) => {
+    const base = servingDeps();
+    const holder = base.gatewayConfig;
+    const first = holder?.current();
+    if (holder === undefined || first === undefined) throw new Error("missing serving fixture");
+    holder.set(
+      {
+        ...first,
+        providers: [...first.providers, provider({ modelId: "other-model" })],
+        capabilities: [capability(overrides), capability({ id: "other-model" })],
+      },
+      true,
+    );
+    const toolProven =
+      reason === "tool-calling-unverified"
+        ? ["other-model"]
+        : ["other-model", "azure-coding-model"];
+    for (const modelId of toolProven) {
+      holder.recordVerifiedCapability(
+        modelId,
+        { toolCalling: true },
+        new Date().toISOString(),
+        holder.generation(),
+      );
+    }
+    const ok = (): Response =>
+      Response.json({ choices: [{ message: { content: "OK" }, finish_reason: "stop" }] });
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetch = vi.fn(async () => {
+      await held;
+      return ok();
+    });
+    const context = {
+      ...servingContext(),
+      url: new URL(
+        "http://127.0.0.1/api/coding-sidecar/gateway/profile?modelId=azure-coding-model",
+      ),
+    };
+    try {
+      await observeChat(base, true);
+      const check = ensureOnDemandConversationReadiness(
+        { ...base, gatewayReadinessFetch: fetch },
+        "other-model",
+        "serving-other-check",
+      );
+      await vi.waitFor(() => {
+        expect(fetch).toHaveBeenCalledOnce();
+      });
+      const profile = await handleCodingSidecarGatewayProfile(context, base);
+      expect(profile.body).toEqual({ status: "unavailable", reason });
+      expect(fetch).toHaveBeenCalledOnce();
+      release?.();
+      await check;
+    } finally {
+      release?.();
+      await stopConfiguredConversationReadiness(base);
+      base.store.close();
     }
   });
 

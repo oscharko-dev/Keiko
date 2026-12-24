@@ -1180,7 +1180,7 @@ export const CLIENT_STAGE_IDS = [
   "gateway catalog adoption",
   "gateway profile refresh",
   "model selection availability",
-  "markdown copy feedback",
+  "copy feedback",
   "transcript navigation",
   "modal focus restoration",
   "browser approval",
@@ -1864,6 +1864,8 @@ export function isClientBindingIngestRequest(value: unknown): value is ClientBin
 
 export const CLIENT_SESSION_REPAIR_OUTCOMES = [
   "replayed",
+  // Reads this window withheld after a failed repair reach the server again.
+  "reads-resumed",
   "stream-repaired",
   "repair-acknowledged",
   "replay-failed",
@@ -1876,7 +1878,7 @@ export type ClientSessionRepairOutcome = (typeof CLIENT_SESSION_REPAIR_OUTCOMES)
 // A replayed read, a reopened stream and an acknowledged repair are routine evidence; the browser
 // and the server budget repair reports by this one rule.
 export const CLIENT_SESSION_REPAIR_ROUTINE_OUTCOMES: ReadonlySet<ClientSessionRepairOutcome> =
-  new Set(["replayed", "stream-repaired", "repair-acknowledged"]);
+  new Set(["replayed", "reads-resumed", "stream-repaired", "repair-acknowledged"]);
 
 export interface ClientSessionRepairIngestRequest {
   readonly kind: "session-repair";
@@ -1891,6 +1893,9 @@ export interface ClientSessionRepairIngestRequest {
   readonly errorKind?: ActivityLogErrorKind | undefined;
   // The stream whose failure streak asked for the repair.
   readonly stream?: ClientSessionRepairStream | undefined;
+  // Reads the window held back or answered with the standing refusal since the session was
+  // lost (a failed repair reports the running count), so a quiet stretch in the log is told apart from a page that stopped working.
+  readonly withheldReads?: number | undefined;
   // The reporting page load's own random reference (#4068), as on `ClientDiagnosticIngestRequest`.
   readonly documentRef?: string | undefined;
 }
@@ -1902,8 +1907,20 @@ const CLIENT_SESSION_REPAIR_INGEST_REQUEST_KEYS: ReadonlySet<string> = new Set([
   "repairCorrelationId",
   "errorKind",
   "stream",
+  "withheldReads",
   "documentRef",
 ]);
+
+export const CLIENT_WITHHELD_READS_MAX = 1_000_000;
+
+function isWithheldReadCount(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= CLIENT_WITHHELD_READS_MAX
+  );
+}
 
 // Only a repair's own outcome can name a stream (a stream is never replayed), and a stream-only
 // outcome always names one.
@@ -1922,6 +1939,13 @@ function hasConsistentRepairStream(outcome: ClientSessionRepairOutcome, stream: 
   return isOneOf(stream, CLIENT_SESSION_REPAIR_STREAMS) && STREAM_REPAIR_OUTCOMES.has(outcome);
 }
 
+// Only a read repair counts withheld reads; a stream holds none.
+function hasConsistentWithheldReads(withheldReads: unknown, stream: unknown): boolean {
+  return (
+    withheldReads === undefined || (stream === undefined && isWithheldReadCount(withheldReads))
+  );
+}
+
 export function isClientSessionRepairIngestRequest(
   value: unknown,
 ): value is ClientSessionRepairIngestRequest {
@@ -1932,6 +1956,7 @@ export function isClientSessionRepairIngestRequest(
   if (!isOneOf(value.outcome, CLIENT_SESSION_REPAIR_OUTCOMES)) return false;
   if (!isOptional(value.errorKind, isActivityLogErrorKind)) return false;
   if (!hasConsistentRepairStream(value.outcome, value.stream)) return false;
+  if (!hasConsistentWithheldReads(value.withheldReads, value.stream)) return false;
   if (!isOptional(value.documentRef, isActivityLogCorrelationId)) return false;
   return (
     isCorrelationIdShape(value.correlationId) && isCorrelationIdShape(value.repairCorrelationId)
@@ -1942,7 +1967,7 @@ export function isClientSessionRepairIngestRequest(
 //
 // A Git-client dialog or manual retry can settle after the surface that asked for it is already
 // gone: the Add-repository dialog can be closed while its clone/register request is still in
-// flight, and a manual retry of the status/branches/summary/remotes reads can recover or fail after its own
+// flight, and a manual retry of the Git reads can recover or fail after its own
 // panel unmounted. Reporting only a generic failure-shaped message collapses every one of these
 // into one indistinguishable warn-level digest — it cannot show that a repository was created but
 // deliberately not activated, tell a discarded clone from a discarded register, or tell a recovered
@@ -1957,6 +1982,8 @@ export const CLIENT_GIT_CLIENT_OPERATION_KINDS = [
   "branches-read",
   "summary-read",
   "remotes-read",
+  "history-read",
+  "diff-read",
 ] as const;
 export type ClientGitClientOperationKind = (typeof CLIENT_GIT_CLIENT_OPERATION_KINDS)[number];
 
@@ -1976,7 +2003,7 @@ export const CLIENT_GIT_CLIENT_OPERATION_OUTCOMES = [
 export type ClientGitClientOperationOutcome = (typeof CLIENT_GIT_CLIENT_OPERATION_OUTCOMES)[number];
 
 // The two families never mix: a discarded settlement always names the clone/register operation it
-// discarded, a retry settlement always names the status/branches/summary read it retried.
+// discarded, a retry settlement always names the read it retried.
 // `isClientDiagnosticGitClientOperation` enforces the pairing rather than trusting the browser to
 // send a matching pair.
 const GIT_CLIENT_DISCARD_OPERATIONS: ReadonlySet<ClientGitClientOperationKind> = new Set([
@@ -2136,12 +2163,12 @@ export function isClientDiagnosticGitClientOperation(
 // or a mutation's revision bump starting a newer read first): the settlement callback then simply
 // returned without reporting anything, leaving no trace that the operator ever retried or why its
 // result was discarded. This minimal report is sent the moment Retry starts, carrying a correlation
-// id GitClientWindow.tsx mints before the request goes out; the settlement — `client.git-operation.
+// id beginGitReadRetry mints before the request goes out; the settlement — `client.git-operation.
 // settled` on a recovery or a supersession, `client.diagnostic` on a genuine failure — carries the
 // SAME id, so the pair joins on one timeline exactly like `client.stage.started`/`.settled`
 // (KEIKO-3557) join theirs.
 
-// Narrower than `ClientGitClientOperationKind`: only the three reads a manual Retry control ever
+// Narrower than `ClientGitClientOperationKind`: only the reads a manual Retry control ever
 // attempts (an add-repository clone/register has no retry concept). Typing the field itself this
 // way — rather than the full kind and a runtime-only restriction — keeps a consumer that
 // narrows on `isClientGitRetryAttemptIngestRequest` assignable directly into a registration whose
@@ -2155,12 +2182,17 @@ export type ClientGitRetryOperation = Exclude<
 // call pure, so it kept the call and the discard set it reads in the browser's first-load chunk,
 // which imports this module for unrelated constants (PR #3625, measured against the first-load
 // ceiling). diagnostics.test.ts pins this set against every `ClientGitRetryOperation`.
-const GIT_RETRY_OPERATIONS: ReadonlySet<string> = new Set<ClientGitRetryOperation>([
+export const CLIENT_GIT_RETRY_OPERATION_KINDS = [
   "status-read",
   "branches-read",
   "summary-read",
   "remotes-read",
-]);
+  "history-read",
+  "diff-read",
+] as const satisfies readonly ClientGitRetryOperation[];
+const GIT_RETRY_OPERATIONS: ReadonlySet<string> = new Set<ClientGitRetryOperation>(
+  CLIENT_GIT_RETRY_OPERATION_KINDS,
+);
 
 export interface ClientGitRetryAttemptIngestRequest {
   readonly kind: "git-retry-attempt";
@@ -2175,7 +2207,7 @@ const CLIENT_GIT_RETRY_ATTEMPT_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * True for a closed, minimal retry-attempt report: one of the three retriable reads, paired with a
+ * True for a closed, minimal retry-attempt report: one of the retriable reads, paired with a
  * well-formed client-minted correlation id, and no undeclared field.
  */
 export function isClientGitRetryAttemptIngestRequest(

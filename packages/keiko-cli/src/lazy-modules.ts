@@ -24,6 +24,9 @@ export const loadSecurity = memo(() => import("@oscharko-dev/keiko-security"));
 export const loadEvaluations = memo(() => import("@oscharko-dev/keiko-evaluations"));
 export const loadActivityLog = memo(() => import("@oscharko-dev/keiko-activity-log"));
 export const loadServer = memo(() => import("@oscharko-dev/keiko-server"));
+export const loadPackageActivator = memo(
+  () => import("@oscharko-dev/keiko-server/runtime/update-package-activator"),
+);
 export const loadCredentialVault = memo(
   () => import("@oscharko-dev/keiko-server/credential-vault"),
 );

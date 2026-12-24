@@ -2656,7 +2656,7 @@ describe("production managed worktree tools", () => {
   it("reports real no-backend verification as denied without claiming a check failed (#4413)", async () => {
     const { report, spawn } = await noBackendReport();
     expect(report).toMatchObject({
-      overallStatus: "failed",
+      overallStatus: "denied",
       counts: { passed: 0, failed: 0, denied: 1 },
       results: [{ status: "denied", durationMs: 0 }],
     });

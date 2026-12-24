@@ -21,6 +21,9 @@ import {
 export const PLAN_PATH = "docs/qa/instruments/process-control.json";
 export const DISAGREEMENT_KEY = "proof-disagreement";
 export const CONTROL_KEY = "full-control";
+/** Before the name of a scheduled workflow that was red twice in a row. */
+export const FAILING_PREFIX = "failing-";
+export const MISSING_PREFIX = "missing-";
 /** Posted by the workflow itself when this program could not measure at all. */
 export const MEASUREMENT_KEY = "measurement";
 export const FLOW_LIMITS_KEY = "flow-limits";
@@ -306,16 +309,45 @@ function monitorAlarms(monitors) {
   return monitors
     .filter(({ overdue }) => overdue)
     .map(({ workflow, hours, maxHours, stopsReuse }) => ({
-      key: `missing-${workflow.replace(/\.yml$/u, "")}`,
+      key: `${MISSING_PREFIX}${workflow.replace(/\.yml$/u, "")}`,
       title: `No finished run of ${workflow}`,
       stopsReuse,
       // Without the age: it grows every hour and would rewrite the same alarm all day.
       evidence: [
         hours === null
-          ? "None of its last hundred runs finished and judged. A run that was cancelled or got no runner counts as missing."
-          : `The newest run that finished and judged started more than ${String(maxHours)} hours ago. A run that was cancelled or got no runner counts as missing.`,
+          ? "None of its last hundred runs finished and judged. A run that was cancelled, got no runner, lost its machine or ended without a verdict counts as missing."
+          : `The newest run that finished and judged started more than ${String(maxHours)} hours ago. A run that was cancelled, got no runner, lost its machine or ended without a verdict counts as missing.`,
       ],
-      reaction: "Start the workflow again and find out who or what stopped it.",
+      reaction:
+        "Start the workflow again and find out who or what stopped it. If it stops the same way again, the work itself is the cause.",
+      clears: "by itself",
+    }));
+}
+
+const jobList = (title, names) => (names.length === 0 ? [] : [`${title}: ${names.join(", ")}`]);
+
+/** A scheduled run nobody repairs hides the next defect behind its red. The full control has its own alarm. */
+function failingAlarms(plan, monitors) {
+  // A watched signal has its own alarm after one red run (redAlarms), under the same key.
+  const watched = new Set(
+    plan.monitors.filter(({ alarmsRed }) => alarmsRed).map(({ workflow }) => workflow),
+  );
+  return monitors
+    .filter(
+      ({ workflow, staysRed, overdue }) =>
+        workflow !== plan.fullControl && !watched.has(workflow) && staysRed !== null && !overdue,
+    )
+    .map(({ workflow, run, staysRed }) => ({
+      key: `${FAILING_PREFIX}${workflow.replace(/\.yml$/u, "")}`,
+      title: `${workflow} was red twice in a row`,
+      stopsReuse: false,
+      evidence: [
+        `Newest run: ${String(run)}.`,
+        ...jobList("Red again", staysRed.again),
+        ...jobList("Red only in the newest run", staysRed.joined),
+      ],
+      reaction:
+        "Name the cause of every red job, product or test, and repair it. While it stays red, nobody sees the next defect.",
       clears: "by itself",
     }));
 }
@@ -427,6 +459,7 @@ export function evaluate(
       ...proofAlarms(proof),
       ...controlAlarms(plan, control),
       ...monitorAlarms(monitors),
+      ...failingAlarms(plan, monitors),
       ...redAlarms(plan, monitors),
       ...flowAlarms(flow),
       ...flowLimitAlarms(plan, flow, data, now),

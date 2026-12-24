@@ -503,19 +503,34 @@ function pageFailureDiagnostic(
   return { code, message, documentId: input.documentId, severity: "warning", pageNumber };
 }
 
+// How the engine refuses a protection it cannot open at all: a certificate, or a method it does not
+// know. It has no class of its own for that, so its two exact messages decide.
+const UNKNOWN_PROTECTION =
+  /^(?:\w+: )?(?:unknown encryption method|unsupported encryption algorithm)$/u;
+
+/**
+ * Whether the PDF engine refused the file because its owner protected it. Read from the engine's own
+ * errors: the words can also stand in the path of a file that could not be read.
+ */
+export function isPdfProtectionFailure(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  if (cause.name === "PasswordException") return true;
+  return cause.name === "UnknownErrorException" && UNKNOWN_PROTECTION.test(cause.message);
+}
+
+export function encryptedPdfDiagnostic(
+  documentId: ParserSelectionInput["documentId"],
+): ParserDiagnostic {
+  return {
+    code: "ENCRYPTED_PDF",
+    message: "pdf parser rejected encrypted document",
+    documentId,
+    severity: "error",
+  };
+}
+
 function pdfLoadFailureDiagnostic(input: ParserSelectionInput, cause: unknown): ParserDiagnostic {
-  const name =
-    cause instanceof Error
-      ? `${cause.name} ${cause.message}`.toLowerCase()
-      : String(cause).toLowerCase();
-  if (name.includes("password") || name.includes("encrypted")) {
-    return {
-      code: "ENCRYPTED_PDF",
-      message: "pdf parser rejected encrypted document",
-      documentId: input.documentId,
-      severity: "error",
-    };
-  }
+  if (isPdfProtectionFailure(cause)) return encryptedPdfDiagnostic(input.documentId);
   return {
     code: "MALFORMED_INPUT",
     message: "pdf parser rejected malformed or unsupported document",

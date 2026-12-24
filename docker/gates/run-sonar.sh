@@ -250,11 +250,11 @@ else
 fi
 
 # SonarCloud analyses this repository with the built-in "Sonar way comprehensive" profile for every
-# language below, while a fresh SonarQube defaults to the smaller "Sonar way core". Left at core, the
+# language, while a fresh SonarQube defaults to the smaller "Sonar way core". Left at core, the
 # local gate silently skips rules SonarCloud enforces (S9381 and S9382 among them, PR #4288), so the
 # runner selects the same built-in profile and fails closed when the pinned image lacks it.
 readonly cloud_profile="Sonar way comprehensive"
-for language in js ts css json yaml; do
+for language in js ts css json yaml docker py web xml text secrets; do
   if ! ask -o /dev/null -u "admin:${password}" -X POST --data-urlencode "language=${language}" \
     --data-urlencode "qualityProfile=${cloud_profile}" "${host}/api/qualityprofiles/set_default"; then
     printf '\033[31m✘ could not select the %s profile "%s" on %s\033[0m\n' \

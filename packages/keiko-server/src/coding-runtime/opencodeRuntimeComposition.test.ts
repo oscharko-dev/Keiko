@@ -4201,7 +4201,7 @@ describe("private OpenCode run control", () => {
       const trust = text("docs/trust/what-leaves-your-machine.md");
       expect(trust).toContain("Approved project checks can also run under your account");
       expect(trust).not.toMatch(/Windows Workbench offers no general shell/iu);
-      expect(text("README.md")).toContain(
+      expect(text("docs/security-and-audit-boundaries.md")).toContain(
         "Switch to Build to edit files or request project checks",
       );
       expect(text("design-system/coding-workbench.html")).toContain(
@@ -12140,6 +12140,7 @@ describe("turn revert on the run port (B3, S04)", () => {
         fileCount: 1,
         additions: 3,
         deletions: 1,
+        files: [{ path: "a.txt", additions: 3, deletions: 1 }],
       });
       expect(revert.requests).toEqual([{ method: "GET", path: "/api/session/ses_tool/diff" }]);
       expect(JSON.stringify(activityLog.events)).not.toContain("SECRET-PATCH");

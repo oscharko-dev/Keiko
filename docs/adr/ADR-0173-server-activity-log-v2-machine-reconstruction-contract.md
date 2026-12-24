@@ -1594,7 +1594,11 @@ client failure incident; their owning lifecycle evidence remains.
     `stream` name. The local-session endpoint acknowledges whether or not it issued a cookie, so
     an acknowledged repair is its own state, `client.session-repair.acknowledged`, and a stream
     reports `stream-repaired` only when it opens again after it. A streak that keeps failing after
-    the acknowledgement shows a repair that did not restore the stream. A suspension (a hidden
+    the acknowledgement shows a repair that did not restore the stream. A read repair also counts
+    `withheldReads`, the reads this window held back or answered with the standing refusal since
+    the session was lost (a failed attempt reports the count so far, because a window without a
+    session may not be able to deliver it), and `reads-resumed` marks the moment they reach the server again
+    (ADR-0141 D5), so a quiet stretch is told apart from a page that stopped working. A suspension (a hidden
     page, reserved capacity) ends the streak, so a resumed stream repairs again.
     Every repair report names the repair request's id, and a failed repair its closed failure
     class: the ingest contract refuses a report without that id, or with one outside the server's

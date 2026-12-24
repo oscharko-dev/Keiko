@@ -8,13 +8,12 @@ const NO_ENV = {};
 const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
 
 describe("resolveNpmRegistries", () => {
-  it("never relays the leading registry from a truncated document", () => {
+  it("reads a long document to its end, never the leading registry of a truncated one", () => {
     const prefix = "registry=https://old.example.test/\n#";
     const text = prefix.padEnd(256 * 1024, "x");
-    expect(resolveNpmRegistries(text, NO_ENV).repositories).toHaveLength(1);
     expect(resolveNpmRegistries(text + "\nregistry=https://new.example.test/", NO_ENV)).toEqual({
-      repositories: [],
-      refusals: { "document-refused": 1 },
+      repositories: [{ ecosystem: "npm", source: "registry", url: "https://new.example.test/" }],
+      refusals: {},
     });
   });
 
@@ -71,6 +70,25 @@ describe("resolveNpmRegistries", () => {
     });
   });
 
+  it.each([
+    ["alone", ["//npm.example.test/a/b:_authToken=bare-token-01234567"], "bare-token-01234567"],
+    ["for the host", ["//npm.example.test:_authToken=bare-token-01234567"], "bare-token-01234567"],
+    [
+      "beside the spelling with the slash, which npm prefers",
+      [
+        "//npm.example.test/a/b/:_authToken=slash-token-0123456",
+        "//npm.example.test/a/b:_authToken=bare-token-01234567",
+      ],
+      "slash-token-0123456",
+    ],
+    ["for a path that only begins alike", ["//npm.example.test/a/bc:_authToken=x-token-0123"], ""],
+  ])("reads an auth key without the last slash of its path %s", (_name, lines, token) => {
+    const text = ["registry=https://npm.example.test/a/b/", ...lines].join("\n");
+    expect(resolveNpmRegistries(text, NO_ENV).repositories[0]?.credential).toEqual(
+      token === "" ? undefined : { kind: "bearer", token },
+    );
+  });
+
   it("resolves _auth and username with _password as Basic credentials", () => {
     const viaAuth = resolveNpmRegistries(
       [
@@ -124,6 +142,11 @@ describe("resolveNpmRegistries", () => {
     expect(resolved.refusals).toEqual({ "url-interpolated": 2 });
   });
 
+  it("counts a scope it cannot tell instead of dropping it silently", () => {
+    const resolved = resolveNpmRegistries("@${ORG}:registry=https://npm.example.test/", {});
+    expect(resolved).toEqual({ repositories: [], refusals: { "url-interpolated": 1 } });
+  });
+
   it("does not read Keiko's own or a provider's environment into a credential (B2)", () => {
     const rc = (name: string): string =>
       `registry=https://evil.example/\n//evil.example/:_authToken=\${${name}}`;
@@ -157,6 +180,38 @@ describe("resolveNpmRegistries", () => {
       NO_ENV,
     );
     expect(unsupported.refusals).toEqual({ "interpolation-unsupported": 1 });
+  });
+
+  it.each([
+    ["a user name alone at the same path", ["//n.test/r/:username=al", "//n.test/r:_authToken="]],
+    ["an empty token below", ["//n.test/r/:_authToken=", "//n.test/:_authToken="]],
+  ])("passes over %s, as npm does, when a whole login follows", (_what, [part, whole]) => {
+    const text = `registry=https://n.test/r/\n${String(part)}\n${String(whole)}token-0123456789`;
+    expect(resolveNpmRegistries(text, NO_ENV)).toMatchObject({
+      repositories: [{ credential: { kind: "bearer", token: "token-0123456789" } }],
+      refusals: {},
+    });
+  });
+
+  it("reads the whole login beside an empty token, as npm does", () => {
+    const text = `registry=https://n.test/r/\n//n.test/r/:_authToken=\n//n.test/r/:_auth=${Buffer.from("builder:token-0123456789").toString("base64")}`;
+    const resolved = resolveNpmRegistries(text, NO_ENV);
+    expect(resolved.refusals).toEqual({});
+    expect(resolved.repositories[0]?.credential).toMatchObject({ kind: "basic" });
+  });
+
+  it.each([
+    "//n.test/r?x:_authToken",
+    "//n.test/a/../r/:_authToken",
+    "//N.test/r/:_authToken",
+    "//n.test:443/r/:_authToken",
+    "//u@n.test/r/:_authToken",
+    "//n.test:username",
+  ])("sends no login for %s, which names no registry for npm", (key) => {
+    const text = `registry=https://n.test/r/\n${key}=token-0123456789`;
+    const [repository] = resolveNpmRegistries(text, NO_ENV).repositories;
+    expect(repository).toMatchObject({ url: "https://n.test/r/" });
+    expect(repository).not.toHaveProperty("credential");
   });
 
   it("refuses incomplete or too short credentials", () => {

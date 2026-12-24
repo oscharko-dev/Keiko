@@ -59,6 +59,7 @@ interface Scenario {
   readonly unreadable?: boolean;
   /** The launcher's platform; Windows unless stated. */
   readonly platform?: NodeJS.Platform;
+  readonly env?: Record<string, string>;
   /** The launch id the health check answers with; the tracked one unless stated. */
   readonly healthLaunchId?: string;
 }
@@ -138,7 +139,7 @@ async function start(scenario: Scenario): Promise<Start> {
       "1",
     ],
     io,
-    {},
+    scenario.env ?? {},
     deps,
   );
   const record = readPidRecord(join(root, ".keiko", "ui.pid"));
@@ -304,6 +305,14 @@ describe("a forged progress record", () => {
 // The waiting behaviour is Windows-only: every other platform keeps its fixed window, reads no
 // record and writes the health line it always wrote.
 describe.each(["linux", "darwin"] as const)("keiko start on %s", (platform) => {
+  it("tells a waiting update switch that the slow UI was left running", async () => {
+    const env = { KEIKO_UPDATE_ACTIVATION: "1" };
+    const sign = workingUntil(Infinity);
+    const result = await start({ sign, healthyFromSeconds: 60, platform, env });
+    expect(result.code).toBe(76);
+    expect(result.killed).toBe(false);
+  });
+
   it("keeps the fixed 20 s window even when a progress record exists, and never reads it", async () => {
     const result = await start({ sign: workingUntil(Infinity), healthyFromSeconds: 60, platform });
     expect(result.code).toBe(1);

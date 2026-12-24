@@ -634,6 +634,50 @@ describe("verification plan bound to the approval that is spent (ADR-0124 D6)", 
     ).toBe(false);
   });
 
+  it("keeps a used or declined ask out of the next one's way, and still refuses it again (#4885)", () => {
+    const bridge = createCodingToolApprovalBridge();
+    for (let index = 0; index < 200; index += 1) {
+      const id = `done-${String(index)}`;
+      expect(approve(bridge, id, {})).toBe(true);
+      expect(bridge.consume({ runId: RUN_ID, request: call(id), nowMs: NOW_MS })).toBe(true);
+    }
+    expect(approve(bridge, "done-0", {})).toBe(false);
+    expect(approve(bridge, "next", {})).toBe(true);
+    expect(bridge.consume({ runId: RUN_ID, request: call("next"), nowMs: NOW_MS })).toBe(true);
+  });
+
+  it("never approves an ask it let go, and does not take the same ask again (#4885)", () => {
+    const bridge = createCodingToolApprovalBridge();
+    const asked = request("let-go");
+    const observation = {
+      runId: RUN_ID,
+      requestId: "permission-let-go",
+      action: "verification" as const,
+      actionId: asked.actionId,
+      idempotencyKey: asked.idempotencyKey,
+      targetId: "test",
+      proof: {
+        approvalId: asked.actionId,
+        approvalDigest: codingToolApprovalBindingDigest(RUN_ID, asked),
+      },
+      expiresAt: EXPIRES_AT,
+      nowMs: NOW_MS,
+    };
+    expect(bridge.observePermission(observation)).toBe(true);
+    bridge.forgetPermission?.(RUN_ID, "permission-let-go");
+    expect(
+      bridge.activatePermission({
+        runId: RUN_ID,
+        requestId: "permission-let-go",
+        approvalAuthorityDigest: "a".repeat(64),
+        expiresAtMs: Date.parse(EXPIRES_AT),
+        nowMs: NOW_MS,
+      }),
+    ).toBe(false);
+    expect(bridge.observePermission(observation)).toBe(false);
+    expect(bridge.consume({ runId: RUN_ID, request: call("let-go"), nowMs: NOW_MS })).toBe(false);
+  });
+
   it("forgets a run's hand-overs with the run", () => {
     const bridge = createCodingToolApprovalBridge();
     expect(approve(bridge, "call-5", { planShown: true, planDigest: "d".repeat(64) })).toBe(true);

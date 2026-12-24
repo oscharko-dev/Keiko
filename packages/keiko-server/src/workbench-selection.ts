@@ -32,6 +32,7 @@ const CODING_RUN_PATTERN = "/api/coding-workbench/runtime/runs/:runId";
 // These routes are addressed by run, durable task or native custody rather than by a window.
 const RUN_SCOPE_PATTERNS: ReadonlySet<string> = new Set([
   "/api/coding-workbench/app-session/channel/answer",
+  "/api/coding-workbench/app-session/channel/sent-picture",
   "/api/coding-workbench/app-session/channel/tool-detail",
   "/api/coding-workbench/runtime/schedules",
   "/api/coding-workbench/runtime/schedules/:scheduleId/:action",

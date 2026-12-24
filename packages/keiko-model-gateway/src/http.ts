@@ -1027,7 +1027,8 @@ function parseProxyUrl(raw: string): URL {
   return url;
 }
 
-function proxyForTarget(
+/** The forward proxy a target is reached through: by the target's scheme, unless `noProxy` exempts it. */
+export function proxyForTarget(
   target: URL,
   egress: OutboundHttpEgressConfig | undefined,
 ): string | undefined {

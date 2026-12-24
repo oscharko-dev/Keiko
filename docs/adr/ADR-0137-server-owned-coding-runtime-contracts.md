@@ -2469,7 +2469,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   request takes along exactly the files it carried and a refused one keeps them, whatever happens
   to the text, and the Issue Retry and the Recovery Retry send the files the composer shows. The
   sent user message names its images and PDFs (name and kind) in the
-  safe activity feed, never their bytes. A `file://` URI is
+  safe activity feed, never their bytes. The timeline reads a sent picture back one at a time over
+  the paired app session, for as long as the feed lists its message; the read never renews that
+  session. A `file://` URI is
   never sent (the client refuses it before a byte leaves), because the runtime would reopen the
   path after Keiko's check and a hard link swapped in between would reach the model instead (#3897
   review; the real-binary control replaces the path after admission). The typed text stays the visible message and the file content stays
@@ -3364,7 +3366,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   accept any admissible tool id (native, MCP-namespaced or plugin-registered, shape-bounded); logs
   carry a native id as itself and any extension tool as `extension`.
 - **A live native run's newest turn can be undone and restored by the human (B3, S04).** The
-  Changes panel offers _Undo last turn_ and _Restore changes_, each behind a confirmation, through
+  Changes panel offers _Undo last request_ and _Restore changes_, each behind a confirmation, through
   `POST /api/coding-workbench/runtime/runs/:runId/revert` (`action` `undo` or `restore`; `GET` on
   the same route reads counts only). The coordinator admits it like a follow-up (app session,
   observed revision, one-use request id, a running or paused run) and the dispatcher revalidates

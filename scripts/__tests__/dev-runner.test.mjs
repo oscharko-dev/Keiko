@@ -1753,6 +1753,17 @@ describe("forwardedUpstreamHeaders", () => {
     expect(csp).toMatch(/form-action 'self'/);
   });
 
+  it("keeps the product's own CSP in front of the shipped static export", () => {
+    const shipped = "default-src 'none'; img-src 'self' data: blob:";
+    const headers = { "content-security-policy": shipped, "x-frame-options": "SAMEORIGIN" };
+    const out = forwardedUpstreamHeaders(headers, NEXT_PORT, { shippedUi: true });
+    expect(out["content-security-policy"]).toBe(shipped);
+    expect(out["x-frame-options"]).toBe("DENY");
+    // An answer without a policy of its own still gets the baseline.
+    const bare = forwardedUpstreamHeaders({}, NEXT_PORT, { shippedUi: true });
+    expect(bare["content-security-policy"]).toMatch(/default-src 'self'/);
+  });
+
   it("overrides an upstream-supplied CSP so the last edge to the browser owns the policy (KEIKO-0607)", () => {
     const out = forwardedUpstreamHeaders(
       { "content-security-policy": "default-src *; script-src *" },

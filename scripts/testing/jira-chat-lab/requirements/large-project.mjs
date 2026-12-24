@@ -240,7 +240,8 @@ function progressTruthOfJira(jira) {
 
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const records = (value) => (Array.isArray(value) ? value.filter((item) => isRecord(item)) : []);
-const EPIC_FIGURE = new RegExp(String.raw`^(${LARGE_PROJECT}-\d+);[^;]*;(\d+);(\d+)$`, "u");
+// Estimate columns may follow the two counts; only the counts are graded here.
+const EPIC_FIGURE = new RegExp(String.raw`^(${LARGE_PROJECT}-\d+);[^;]*;(\d+);(\d+)(?:;|$)`, "u");
 
 const succeeded = (exchanges) =>
   (Array.isArray(exchanges) ? exchanges : [])

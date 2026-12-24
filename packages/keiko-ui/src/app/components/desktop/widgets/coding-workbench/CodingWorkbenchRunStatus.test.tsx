@@ -451,6 +451,58 @@ describe("CodingWorkbenchRunStatus", () => {
     expect(screen.queryByTestId("coding-runtime-phase")).toBeNull();
   });
 
+  it.each([
+    [1, "Done, one step is still open"],
+    [2, "Done, 2 steps are still open"],
+  ])("never calls a run done that left %i asked-for steps undone", (missedStepCount, text) => {
+    render(
+      <CodingWorkbenchRunStatus
+        state={runState(snapshot("succeeded"), [])}
+        researchGrant={null}
+        phase={null}
+        missedStepCount={missedStepCount}
+      />,
+    );
+    const line = screen.getByTestId("coding-runtime-status");
+    expect(line).toHaveAttribute("data-unverified", "true");
+    expect(line).toHaveTextContent(text);
+    expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(text);
+    expect(line).not.toHaveTextContent("Run finished");
+  });
+
+  // A refused commit settles the run as failed; a run that broke off for another reason stays failed.
+  it.each([
+    [{ failureCode: "delivery-not-evidenced" }, "Done, one step is still open"],
+    [
+      { failureCode: "verification-not-evidenced", verificationGap: "no-check-run" },
+      "Done, one step is still open",
+    ],
+    [{ failureCode: "runtime-failed" }, "Failed"],
+  ] as const)("says for a run that ended %j with a missed step: %s", (ended, text) => {
+    render(
+      <CodingWorkbenchRunStatus
+        state={runState(snapshot("failed", ended), [])}
+        researchGrant={null}
+        phase={null}
+        missedStepCount={1}
+      />,
+    );
+    const line = screen.getByTestId("coding-runtime-status");
+    expect(line).toHaveTextContent(text);
+  });
+
+  it("says nothing of a missed step for a run the person stopped", () => {
+    render(
+      <CodingWorkbenchRunStatus
+        state={runState(snapshot("cancelled"), [])}
+        researchGrant={null}
+        phase={null}
+        missedStepCount={1}
+      />,
+    );
+    expect(screen.getByTestId("coding-runtime-status")).not.toHaveTextContent("still open");
+  });
+
   it("uses the new start's state while the previous run's unverified verdict is still present", () => {
     const failed = snapshot("failed", {
       failureCode: "verification-not-evidenced",

@@ -51,6 +51,7 @@ function partial(
 }
 it.each([
   { reason: "scope-exceeded", expected: "other" },
+  { reason: "indexing-failed", expected: "indexing-failed" },
   { reason: "mode-approval-required", expected: "none" },
   { reason: "malformed-payload", expected: "malformed-payload" },
   { reason: "effect-denied", expected: "effect-denied" },

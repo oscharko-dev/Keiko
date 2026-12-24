@@ -1,4 +1,5 @@
-import { NPMRC_MAX_CHARS, resolveNpmRegistries } from "./npmRepositoryCredentials.js";
+import { npmConfigEntries, npmConfigText } from "./npmConfigText.js";
+import { declaredNpmScopes, resolveNpmRegistries } from "./npmRepositoryCredentials.js";
 import type { NpmConfigFiles, PackageSourceEnv } from "./packageSourceFiles.js";
 import type { RepositoryCredential, RepositoryRefusalCounts } from "./repositoryRelayTargets.js";
 
@@ -15,17 +16,23 @@ export const PUBLIC_NPM_REGISTRY = "https://registry.npmjs.org/";
 /** The scope Keiko's own packages are published under. */
 export const KEIKO_PACKAGE_SCOPE = "@oscharko-dev";
 
-const SCOPE_ENV = /^npm_config_(@[a-z0-9][\w.-]*):registry$/iu;
-const SCOPE_KEY = /^(@[a-z0-9][\w.-]*):registry$/iu;
+const SCOPE_ENV = /^npm_config_(@.+):registry$/iu;
+
+// npm reads a variable's name in lower case and each `_` as `-`.
+function environmentScope(scope: string): string {
+  return scope.toLowerCase().replaceAll("_", "-");
+}
 
 /** The `npm_config_*` registry settings of an environment as npm config lines. */
 function environmentRegistryLines(env: PackageSourceEnv): readonly string[] {
   const lines: string[] = [];
   for (const [name, value] of Object.entries(env)) {
     if (value === undefined || value.trim() === "") continue;
-    if (name.toLowerCase() === "npm_config_registry") lines.push(`registry=${value.trim()}`);
+    if (name.toLowerCase() === "npm_config_registry")
+      lines.push(`registry=${npmConfigText(value.trim())}`);
     const scope = SCOPE_ENV.exec(name)?.[1];
-    if (scope !== undefined) lines.push(`${scope.toLowerCase()}:registry=${value.trim()}`);
+    if (scope !== undefined)
+      lines.push(`${environmentScope(scope)}:registry=${npmConfigText(value.trim())}`);
   }
   return lines;
 }
@@ -62,16 +69,13 @@ export type NpmPackageSource =
     };
 
 /** The key that decides the scope's registry in `text`, if any: the scope's own, then `registry`. */
-function declaredKey(text: string, scope: string): "scoped" | "registry" | undefined {
-  let registry = false;
-  for (const line of text.split(/\r?\n/u)) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith(";") || trimmed.startsWith("#")) continue;
-    const key = trimmed.slice(0, Math.max(0, trimmed.indexOf("="))).trim();
-    if (SCOPE_KEY.exec(key)?.[1]?.toLowerCase() === scope) return "scoped";
-    if (key === "registry") registry = true;
-  }
-  return registry ? "registry" : undefined;
+function declaredKey(
+  text: string,
+  env: PackageSourceEnv,
+  scope: string,
+): "scoped" | "registry" | undefined {
+  if (declaredNpmScopes(text, env).includes(scope)) return "scoped";
+  return npmConfigEntries(text).some(([key]) => key === "registry") ? "registry" : undefined;
 }
 
 /**
@@ -86,15 +90,13 @@ export function resolveNpmPackageSource(
 ): NpmPackageSource {
   // `null` asks for the default registry only: the registry any unscoped package comes from.
   const scope = options.scope === null ? "" : (options.scope ?? KEIKO_PACKAGE_SCOPE).toLowerCase();
-  // Check before looking for a declaration. A tail can also override the default registry's auth.
-  if (text.length > NPMRC_MAX_CHARS)
-    return { status: "refused", refusals: { "document-refused": 1 } };
-  const declared = declaredKey(text, scope);
+  const declared = declaredKey(text, env, scope);
   if (declared === undefined) return { status: "default", registryUrl: PUBLIC_NPM_REGISTRY };
-  const resolution = resolveNpmRegistries(text, env, options.ownOrigin);
-  const chosen = resolution.repositories.find((repository) =>
-    declared === "scoped" ? repository.scope === scope : repository.source === "registry",
+  // Another registry's refusal does not say why this one cannot be used.
+  const resolution = resolveNpmRegistries(text, env, options.ownOrigin, (registry) =>
+    declared === "scoped" ? registry.scope === scope : registry.source === "registry",
   );
+  const [chosen] = resolution.repositories;
   if (chosen === undefined) return { status: "refused", refusals: resolution.refusals };
   return {
     status: "configured",

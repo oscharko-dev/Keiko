@@ -61,8 +61,8 @@ export function buildCspHeader(scriptHashes: readonly string[]): string {
     "default-src 'none'",
     `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline'",
-    // A picture the person attaches is shown from a blob: object URL of its own page before it is
-    // sent. Like data:, it names no other origin; remote pictures stay blocked.
+    // A picture the person attaches is shown from a blob: object URL of its own page, in the composer
+    // and after it was sent. Like data:, it names no other origin; remote pictures stay blocked.
     "img-src 'self' data: blob:",
     // Generated assistant speech is played from a per-turn blob: object URL in the browser.
     // Keep media playback local to same-origin/static assets and ephemeral object URLs only.

@@ -34,6 +34,7 @@ import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 import { functionalChatModelId } from "../../packages/keiko-server/src/test-support/functional-bff-server.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { pairBrowserPage } from "./support/browser-pairing.js";
+import { awaitInitialWorkspaceBinding } from "./support/workbench-initial-binding.js";
 import { answerApproveQuestion } from "./support/runtime-questions.js";
 
 import {
@@ -104,6 +105,7 @@ async function bindFixtureWorkspace(page: Page): Promise<void> {
   await expect(controls.getByRole("combobox", { name: "Choose coding branch" })).toContainText(
     "main",
   );
+  await awaitInitialWorkspaceBinding(page, controls, repositoryRoot);
   await controls.getByRole("combobox", { name: "Work in" }).click();
   const activation = page.waitForResponse(
     (response) =>

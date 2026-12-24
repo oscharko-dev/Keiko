@@ -18,6 +18,7 @@ import { activeAgentIsPlan } from "./codingWorkbenchAgent";
 import {
   activeRunState,
   readinessFacts,
+  runLeftStepsUndone,
   runPhaseIsAnnounced,
   runStatusAnnouncement,
 } from "./codingWorkbenchLabels";
@@ -25,7 +26,7 @@ import {
   activeSubagentCount,
   formatRunDuration,
   runCanAwaitDecision,
-  verificationDidNotStart,
+  runEndedUnchecked,
   startingMcpServerCount,
   nativeRunRetry,
   runSettledAt,
@@ -113,6 +114,7 @@ function RunDuration({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const elapsed = useRunElapsed(state);
+  // A new turn's start never shows the previous run's duration beside "Starting".
   if (starting || (elapsed?.settled === true && showSettledDuration === false)) return null;
   return <ElapsedTime elapsed={elapsed} t={t} />;
 }
@@ -304,11 +306,14 @@ export interface CodingWorkbenchRunStatusProps {
   /** The way to an open decision, beside the sentence that names it. */
   readonly action?: ReactNode;
   readonly showSettledDuration?: boolean;
+  /** Commits, pushes and pull requests of the last request that did not happen (`missedSteps`). */
+  readonly missedStepCount?: number;
   readonly showReadiness?: boolean;
 }
 
 type RunStatusPresentationInput = Pick<CodingWorkbenchRunStatusProps, "state" | "phase"> & {
   readonly awaits: { readonly review: boolean; readonly answer: boolean };
+  readonly missedStepCount: number;
 };
 
 function statusAwaitsDecision(
@@ -321,8 +326,15 @@ function statusAwaitsDecision(
   return phase === "decision" || awaits.review || awaits.answer;
 }
 
+function runEndedIncomplete(
+  run: CodingWorkbenchRuntimeState["run"]["value"],
+  missedStepCount: number,
+): boolean {
+  return runEndedUnchecked(run) || runLeftStepsUndone(run, missedStepCount);
+}
+
 function runStatusPresentation(
-  { state, phase, awaits }: RunStatusPresentationInput,
+  { state, phase, awaits, missedStepCount }: RunStatusPresentationInput,
   starting: boolean,
 ): {
   readonly "data-run-state": CodingWorkbenchRuntimeStateName;
@@ -339,7 +351,7 @@ function runStatusPresentation(
     "data-ready": state.run.status === "ready" && state.canStart,
     "data-working": working && !attention,
     "data-attention": attention,
-    "data-unverified": !starting && verificationDidNotStart(state.run.value),
+    "data-unverified": !starting && runEndedIncomplete(state.run.value, missedStepCount),
   };
 }
 
@@ -429,7 +441,9 @@ function RunStatusSummary({
   researchGrant,
   phase,
   awaits,
+  missedStepCount,
 }: {
+  readonly missedStepCount: number;
   readonly state: CodingWorkbenchRuntimeState;
   readonly researchGrant: CodingWorkbenchRunStatusProps["researchGrant"];
   readonly phase: CodingWorkbenchRunPhase | null;
@@ -445,7 +459,7 @@ function RunStatusSummary({
       aria-live="polite"
       aria-atomic="true"
     >
-      {runStatusAnnouncement(state, t, researchGrant, phase, awaits, setupStep)}
+      {runStatusAnnouncement(state, t, researchGrant, phase, awaits, setupStep, missedStepCount)}
     </span>
   );
 }
@@ -462,27 +476,26 @@ export function CodingWorkbenchRunStatus({
   starting = false,
   action = null,
   showSettledDuration,
+  missedStepCount = 0,
   showReadiness = true,
 }: CodingWorkbenchRunStatusProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const awaits = { review: awaitingApproval, answer: questionPending };
-  const presentation = runStatusPresentation({ state, phase, awaits }, starting);
+  const input = { state, phase, awaits, missedStepCount };
   const shownPhase = phase === "decision" ? null : phase;
-  const duration = { state, starting, showSettledDuration, t };
   const statusRef = useRef<HTMLDivElement>(null);
-  // A new turn's start never shows the previous run's duration beside "Starting".
   return (
     <div
       ref={statusRef}
       tabIndex={-1}
       className={styles.cmpRunStatus}
       data-testid="coding-runtime-status"
-      {...presentation}
+      {...runStatusPresentation(input, starting)}
     >
       <p className={styles.cmpRunStatusLine}>
         <span className={styles.cmpRunStatusIndicator} aria-hidden="true" />
-        <RunStatusSummary {...{ state, researchGrant, phase: shownPhase, awaits }} />
-        <RunDuration {...duration} />
+        <RunStatusSummary {...input} researchGrant={researchGrant} phase={shownPhase} />
+        <RunDuration {...{ state, starting, showSettledDuration, t }} />
         <ActiveAgent state={state} t={t} />
         <RunPhase phase={shownPhase} state={state} t={t} />
         <FailedCommands count={failedCommandCount} t={t} />

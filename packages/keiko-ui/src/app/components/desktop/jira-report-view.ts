@@ -9,6 +9,16 @@ import {
   type JiraReportStatus,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 
+/** The open work as the tool converted it; the card only names the unit. */
+export interface JiraReportEffort {
+  readonly unit: "person-days" | "hours" | "field";
+  readonly hoursPerDay?: number;
+  readonly open: number;
+  readonly remaining?: number;
+  readonly unestimated: number;
+  readonly perSprint?: number;
+}
+
 /** What the report card shows. Every figure is copied from the tool result; none is derived here. */
 export interface JiraReportView {
   readonly reportId: string;
@@ -17,6 +27,7 @@ export interface JiraReportView {
   readonly issuesTotal: number | undefined;
   readonly reason: JiraReportIncompleteReason | undefined;
   readonly failure?: JiraReportFailureReason;
+  readonly effort?: JiraReportEffort;
   readonly estimate:
     | { readonly available: true; readonly fieldId: string; readonly fieldName: string }
     | { readonly available: false; readonly reason: JiraReportEstimateUnavailableReason }
@@ -126,6 +137,32 @@ function figuresOf(report: Record<string, unknown>): JiraReportView["figures"] {
   };
 }
 
+const EFFORT_UNITS = ["person-days", "hours", "field"] as const;
+function amount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+function amounts<Key extends string>(
+  source: Record<string, unknown>,
+  keys: readonly Key[],
+): Partial<Record<Key, number>> {
+  return Object.fromEntries(
+    keys.flatMap((key) => {
+      const value = amount(source[key]);
+      return value === undefined ? [] : [[key, value]];
+    }),
+  ) as Partial<Record<Key, number>>;
+}
+function effortOf(report: Record<string, unknown> | undefined): Pick<JiraReportView, "effort"> {
+  const effort = record(report?.effort);
+  const unit = EFFORT_UNITS.find((item) => item === effort?.unit);
+  const open = amount(effort?.open);
+  const unestimated = count(effort?.unestimated);
+  if (effort === undefined || unit === undefined) return {};
+  if (open === undefined || unestimated === undefined) return {};
+  const optional = amounts(effort, ["hoursPerDay", "remaining", "perSprint"] as const);
+  return { effort: { unit, open, unestimated, ...optional } };
+}
+
 function reportCompleteness(
   report: Record<string, unknown> | undefined,
 ): Pick<JiraReportView, "reason" | "failure"> {
@@ -173,6 +210,7 @@ export function jiraReportView(data: unknown): JiraReportView | undefined {
     issuesRead: read,
     issuesTotal: count(progress?.issuesTotal),
     ...reportCompleteness(report),
+    ...effortOf(report),
     estimate,
     figures: report === undefined ? undefined : figuresOf(report),
   };

@@ -240,8 +240,8 @@ no detail). `code` is a stable machine string (e.g. `BAD_REQUEST`, `NOT_FOUND`,
 img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none';
 frame-ancestors 'none'` (`'unsafe-inline'` is limited to `style-src` for Tailwind's injected
   styles; **no** `unsafe-inline`/`unsafe-eval` in `script-src`; no remote origins because everything
-  is same-origin on `127.0.0.1`; `blob:` in `img-src` shows a picture the person attached before it is
-  sent, and names no other origin).
+  is same-origin on `127.0.0.1`; `blob:` in `img-src` shows a picture the person attached, in the
+  composer and after it was sent from this page, and names no other origin).
 - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
   `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`,
   `Cache-Control: no-store` on all `/api/*` responses.

@@ -1087,6 +1087,38 @@ describe("tool rows name what they worked on", () => {
     expect(detailRequest).toHaveBeenCalledTimes(2);
   });
 
+  it("says when a step's details could not be read or are gone, and reads them again (FU-1216-01.3)", async () => {
+    detailRequest.mockResolvedValueOnce({ schemaVersion: "1", detail: null });
+    detailRequest.mockRejectedValueOnce(new Error("offline"));
+    const container = renderTools([
+      native("edit-gone", "edit", { relativePath: "src/gone.ts", detailOmitted: true }),
+      native("edit-broken", "edit", { relativePath: "src/broken.ts", detailOmitted: true }),
+    ]);
+    toggleToolRow(row(container, 0), true);
+    await waitFor(() => {
+      expect(row(container, 0)).toHaveTextContent(
+        "This step\u2019s details are no longer available.",
+      );
+    });
+    toggleToolRow(row(container, 1), true);
+    await waitFor(() => {
+      expect(row(container, 1)).toHaveTextContent("This step\u2019s details could not be loaded.");
+    });
+    // One notice per row: the feed's own "no longer available" would contradict the retry.
+    expect(container).not.toHaveTextContent("This call\u2019s details are no longer available.");
+    detailRequest.mockResolvedValueOnce({
+      schemaVersion: "1",
+      detail: {
+        schemaVersion: "1",
+        runId: "run-1",
+        callId: "edit-broken",
+        errorText: { text: "Cannot apply this patch", truncated: false },
+      },
+    });
+    within(row(container, 1)).getByRole("button", { name: "Load again" }).click();
+    expect(await screen.findByText("Cannot apply this patch")).toBeInTheDocument();
+  });
+
   it("automatically reads the withheld details of a failed file change", async () => {
     detailRequest.mockResolvedValue({
       schemaVersion: "1",
@@ -1167,5 +1199,103 @@ describe("tool rows name what they worked on", () => {
     );
     expect(kinds).toEqual(["tool", "tool", "tool", "tool", "tool"]);
     expect(row(container, 4).querySelector("summary")).not.toHaveTextContent("Lines added");
+  });
+});
+
+describe("copying what a tool row shows", () => {
+  const writeText = vi.fn((_text: string) => Promise.resolve());
+
+  async function copied(tool: CodingSafeActivityTool, name: string): Promise<string> {
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      const details = row(renderTools([tool]), 0);
+      toggleToolRow(details, true);
+      fireEvent.click(within(details).getByRole("button", { name }));
+      await within(details).findByRole("button", { name: "Copied" });
+      return writeText.mock.calls.at(-1)?.[0] ?? "";
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+
+  it("copies a command with its output and names the lines it leaves out", async () => {
+    expect(await copied(FAILED_TEST_RUN, "Copy command and output")).toBe(
+      "$ npm test -- --runInBand\n> test\n> vitest run\n[115 lines hidden]\n" +
+        "FAIL src/a.test.ts\nError: expected 2 to be 3",
+    );
+  });
+
+  it("marks a command that was cut, so that nobody runs the part as the whole", async () => {
+    const cut = shell("call-cut", "failed", {
+      ...FAILED_TEST_RUN.presentation,
+      command: { text: "rm -r build/", truncated: true },
+    });
+    expect(await copied(cut, "Copy command and output")).toMatch(/^\$ rm -r build\/…\n/u);
+  });
+
+  it.each([
+    ["the whole message", false, "boom"],
+    ["that a message was cut", true, "boom\n[The text was shortened.]"],
+  ])("copies a command's error with %s", async (_label, truncated, text) => {
+    const failed = shell("call-error", "failed", {
+      ...FAILED_TEST_RUN.presentation,
+      errorText: { text: "boom", truncated },
+    });
+    expect(await copied(failed, "Copy error text")).toBe(text);
+  });
+
+  it.each([
+    ["Copy input", '{ "path": "a.ts" }'],
+    ["Copy output", "first line"],
+  ])("offers to %s of any other tool", async (name, text) => {
+    const tool: CodingSafeActivityTool = {
+      callId: "call-other",
+      tool: "webfetch",
+      state: "succeeded",
+      occurredAt: AT,
+      presentation: {
+        input: { text: '{ "path": "a.ts" }', truncated: false },
+        output: {
+          head: "first line",
+          tail: "",
+          lineCount: 1,
+          hiddenLineCount: 0,
+          truncated: false,
+        },
+      },
+    };
+    expect(await copied(tool, name)).toBe(text);
+  });
+
+  it("says in a copied output that long lines were cut", async () => {
+    const tool: CodingSafeActivityTool = {
+      callId: "call-long",
+      tool: "webfetch",
+      state: "succeeded",
+      occurredAt: AT,
+      presentation: {
+        input: { text: "{", truncated: true },
+        output: { head: "a", tail: "", lineCount: 1, hiddenLineCount: 0, truncated: true },
+      },
+    };
+    expect(await copied(tool, "Copy output")).toBe("a\n[Long lines were shortened.]");
+    cleanup();
+    expect(await copied(tool, "Copy input")).toBe("{\n[The text was shortened.]");
+  });
+
+  it("offers a subagent's prompt and its report", async () => {
+    const tool: CodingSafeActivityTool = {
+      callId: "call-agent",
+      tool: "subagent",
+      state: "succeeded",
+      occurredAt: AT,
+      presentation: {
+        taskPrompt: { text: "Find the bug", truncated: false },
+        output: { head: "Found it", tail: "", lineCount: 1, hiddenLineCount: 0, truncated: false },
+      },
+    };
+    expect(await copied(tool, "Copy prompt")).toBe("Find the bug");
+    cleanup();
+    expect(await copied(tool, "Copy report")).toBe("Found it");
   });
 });

@@ -52,6 +52,7 @@ const REASONS = [
   "url-own-origin",
   "secret-invalid",
   "secret-too-short",
+  "credential-unusable",
   "bindings-exhausted",
   "run-aborted",
   "own-origin-invalid",

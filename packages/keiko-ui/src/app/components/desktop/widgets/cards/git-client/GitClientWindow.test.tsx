@@ -763,7 +763,7 @@ describe("GitClientWindow — repository list", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("repository list unavailable");
     expect(screen.queryByRole("button", { name: /alpha/ })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
 
     expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /beta/ })).toBeInTheDocument();
@@ -1606,7 +1606,7 @@ describe("GitClientWindow — repository list", () => {
       "Repository reconnection failed: folder moved",
     );
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await waitFor(() =>
       expect(vi.mocked(client.getStatus).mock.calls.at(-1)?.[0]).toBe(REPO_B.path),
     );
@@ -1658,7 +1658,7 @@ describe("GitClientWindow — repository list", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Repository reconnection failed: folder moved",
     );
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await waitFor(() =>
       expect(vi.mocked(client.getStatus).mock.calls.at(-1)?.[0]).toBe(REPO_B.path),
     );
@@ -1708,7 +1708,7 @@ describe("GitClientWindow — repository list", () => {
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("list down");
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await waitFor(() => expect(listCalls).toBe(3));
     expect(vi.mocked(client.reconnectRepository).mock.calls.map((call) => call[0])).toEqual([
       gamma.path,
@@ -1745,7 +1745,7 @@ describe("GitClientWindow — repository list", () => {
       "This local repository is unavailable.",
     );
     const listCallsBeforeRetry = vi.mocked(client.listRepositories).mock.calls.length;
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await waitFor(() =>
       expect(client.listRepositories).toHaveBeenCalledTimes(listCallsBeforeRetry + 1),
     );
@@ -1945,7 +1945,7 @@ describe("GitClientWindow — repository list", () => {
       "Repository reconnection failed: folder moved",
     );
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await waitFor(() => expect(listCalls).toBe(2));
     expect(client.reconnectRepository).toHaveBeenCalledOnce();
   });
@@ -2065,7 +2065,7 @@ describe("GitClientWindow — repository list", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("This local repository is unavailable."),
     );
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
 
     await waitFor(() =>
       expect(client.getStatus).toHaveBeenCalledWith("/repos/legacy", SIGNAL_OPTIONS),
@@ -2102,7 +2102,7 @@ describe("GitClientWindow — repository list", () => {
       ),
     );
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await waitFor(() =>
       expect(vi.mocked(client.getStatus).mock.calls.at(-1)?.[0]).toBe(handedOff.path),
     );
@@ -2135,7 +2135,7 @@ describe("GitClientWindow — repository list", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("This local repository is unavailable."),
     );
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await waitFor(() =>
       expect(vi.mocked(client.getStatus).mock.calls.at(-1)?.[0]).toBe("/repos/legacy"),
     );
@@ -3400,7 +3400,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(screen.queryByRole("button", { name: /^Branch:/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New branch" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
 
     expect(await screen.findByRole("button", { name: "Branch: main" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New branch" })).toBeInTheDocument();
@@ -3426,7 +3426,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     const syncButton = screen.getByRole("button", { name: /Run sync/ });
     expect(syncButton).toBeDisabled();
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
 
     await waitFor(() => expect(syncButton).toBeEnabled());
     expect(screen.queryByText("Summary fetch failed")).not.toBeInTheDocument();
@@ -3453,7 +3453,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load branches.");
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
 
     expect(await screen.findByRole("button", { name: "Branch: main" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -3490,7 +3490,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     const syncButton = screen.getByRole("button", { name: /Run sync/ });
     expect(syncButton).toBeDisabled();
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
 
     await waitFor(() => expect(syncButton).toBeEnabled());
     expect(screen.queryByText("Could not read the sync state.")).not.toBeInTheDocument();
@@ -3519,14 +3519,128 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
       const message = "Git took too long, so Keiko stopped.";
-      expect(await screen.findByText(message)).toHaveRole("status");
-      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect((await screen.findByText(message)).closest('output, [role="status"]')).not.toBeNull();
+      await user.click(screen.getByRole("button", { name: /^Retry/ }));
       await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
-      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Retry/ })).not.toBeInTheDocument();
     },
   );
 
-  it("shows loading, not the failed answer, while a failed status is read again", async () => {
+  it("offers Retry after a failed history read and shows the history afterwards", async () => {
+    const settlements = captureRetrySettlements();
+    const user = userEvent.setup();
+    const client = makeClient();
+    vi.mocked(client.getHistory).mockRejectedValueOnce(new Error("history failed"));
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+    const retry = await screen.findByRole("button", { name: "Retry: Read history" });
+
+    await user.click(retry);
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(client.getHistory).toHaveBeenCalledTimes(2);
+    // FU-1222-02.2: the person's Retry leaves how it ended in the Activity Log.
+    expect(settlements()).toEqual([
+      expect.objectContaining({
+        correlationId: expect.any(String),
+        gitClientOperation: { operation: "history-read", outcome: "retry-recovered" },
+      }),
+    ]);
+  });
+
+  const failedHistory = (reason: "timeout" | "git-error"): GitHistoryResponse =>
+    makeHistory({ available: false, state: "unavailable", reason, entries: [] });
+
+  async function openHistory(client: GitClientSeam): Promise<ReturnType<typeof userEvent.setup>> {
+    const user = userEvent.setup();
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+    return user;
+  }
+
+  it.each(["timeout", "git-error"] as const)(
+    "keeps a %s history failure and the focus on Retry while it is read again",
+    async (reason) => {
+      const getHistory = vi
+        .fn<GitClientSeam["getHistory"]>()
+        .mockResolvedValueOnce(failedHistory(reason))
+        .mockImplementationOnce(() => new Promise(() => undefined));
+      const user = await openHistory(makeClient({ getHistory }));
+      const retry = await screen.findByRole("button", { name: "Retry: Read history" });
+
+      await user.click(retry);
+
+      expect(getHistory).toHaveBeenCalledTimes(2);
+      expect(retry).toHaveFocus();
+      expect(retry).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByText("Loading history…")).toBeNull();
+    },
+  );
+
+  it("replaces an earlier history error with what the next read answered", async () => {
+    const getHistory = vi
+      .fn<GitClientSeam["getHistory"]>()
+      .mockRejectedValueOnce(new Error("history failed"))
+      .mockResolvedValueOnce(failedHistory("timeout"));
+    const user = await openHistory(makeClient({ getHistory }));
+
+    await user.click(await screen.findByRole("button", { name: "Retry: Read history" }));
+
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps a failed further page and its button while that page is asked again", async () => {
+    const settlements = captureRetrySettlements();
+    let answer: (page: GitHistoryResponse) => void = () => undefined;
+    const getHistory = vi
+      .fn<GitClientSeam["getHistory"]>()
+      .mockResolvedValueOnce(makeHistory({ truncated: true }))
+      .mockResolvedValueOnce(failedHistory("git-error"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+    const user = await openHistory(makeClient({ getHistory }));
+    await user.click(await screen.findByRole("button", { name: "Load more commits" }));
+    const retry = await screen.findByRole("button", { name: "Retry loading commits" });
+
+    await user.click(retry);
+
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    await act(async () => {
+      answer(failedHistory("git-error"));
+    });
+    // The attempt, the request and its outcome carry one id.
+    const sent = getHistory.mock.calls[2]?.[1]?.correlationId;
+    expect(sent).toEqual(expect.any(String));
+    expect(settlements()).toEqual([
+      expect.objectContaining({
+        correlationId: sent,
+        gitClientOperation: {
+          operation: "history-read",
+          outcome: "retry-failed",
+          reason: "git-error",
+        },
+      }),
+    ]);
+  });
+
+  it("says as a hint above the list that the asked commit is not in it", async () => {
+    const client = makeClient({ getHistory: vi.fn(async () => makeHistory()) });
+    render(
+      <GitClientWindow projectId={REPO_A.path} initialCommit={"f".repeat(40)} client={client} />,
+    );
+
+    expect(await screen.findByRole("list", { name: "Commit history" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
+  });
+
+  it("keeps the failure, not the failed answer, while a failed status is read again", async () => {
     const user = userEvent.setup();
     let answer: (status: GitRepositoryStatusResponse) => void = () => undefined;
     const getStatus = vi
@@ -3548,9 +3662,14 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     render(<GitClientWindow projectId={REPO_A.path} client={makeClient({ getStatus })} />);
     expect(await screen.findByText("Could not load the repository status.")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    const retry = screen.getByRole("button", { name: "Retry: Check Git status" });
+    await user.click(retry);
 
-    expect(await screen.findByText("Loading changes…")).toBeInTheDocument();
+    // The failure stays, its Retry busy and still focused (FU-1222-02.3, FU-1222-06.2).
+    expect(retry).toHaveAttribute("aria-busy", "true");
+    expect(retry).toHaveFocus();
+    await user.click(retry);
+    expect(getStatus).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("Git failed")).not.toBeInTheDocument();
     await act(async () => {
       answer(makeStatus());
@@ -3578,7 +3697,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(await screen.findByText("Could not load the repository status.")).toBeInTheDocument();
     expect(screen.queryByText("This folder is not a Git repository.")).not.toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
 
     expect(await screen.findByText("No changes")).toBeInTheDocument();
     expect(screen.queryByText("Could not load the repository status.")).not.toBeInTheDocument();
@@ -3608,7 +3727,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     // Both errors carry role="alert"; findByRole (which expects exactly one match) would throw
     // here, so target the branches error by its own text instead.
     expect(await screen.findByText("branch list unavailable")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Retry" }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByRole("button", { name: /^Retry/ }).length).toBeGreaterThanOrEqual(2);
   });
 
   // The closed reason a resolved-unavailable response gave travels only with a retry-FAILED
@@ -3629,7 +3748,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
           ? "Git took too long, so Keiko stopped."
           : "Could not load the repository status.";
       expect(await screen.findByText(message)).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "Retry" }));
+      await user.click(screen.getByRole("button", { name: /^Retry/ }));
       await waitFor(() => expect(settlements()).toHaveLength(1));
 
       expect(settlements()).toEqual([
@@ -3678,7 +3797,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(await screen.findByText("This folder is not a Git repository.")).toBeInTheDocument();
     expect(screen.queryByText("Could not load branches.")).not.toBeInTheDocument();
     expect(screen.queryByText("Could not read the sync state.")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Retry/ })).not.toBeInTheDocument();
   });
 
   it("initializes a folder that is not a Git repository only after the person confirms", async () => {
@@ -3900,7 +4019,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     await user.click(screen.getByRole("button", { name: "Pull changes" }));
     expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
     expect(screen.getByRole("status", { name: /Pull: succeeded/ })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     expect(client.getSummary).toHaveBeenCalledTimes(3);
     expect(client.syncExecute).toHaveBeenCalledOnce();
   });
@@ -3921,7 +4040,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     vi.mocked(client.getRemotes).mockResolvedValueOnce(remotesFailure("timeout"));
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     expect(client.getRemotes).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("Git took too long, so Keiko stopped.")).not.toBeInTheDocument();
   });
@@ -3936,9 +4055,11 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
 
-    expect(await screen.findByText("Could not load the Git remotes.")).toHaveRole("alert");
+    expect(
+      (await screen.findByText("Could not load the Git remotes.")).closest('[role="alert"]'),
+    ).not.toBeNull();
     expect(screen.queryByText("Git took too long, so Keiko stopped.")).not.toBeInTheDocument();
     expect(settlements()).toEqual([
       expect.objectContaining({
@@ -3948,7 +4069,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       }),
     ]);
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
 
     await waitFor(() =>
       expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument(),
@@ -4007,7 +4128,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
         ),
     });
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
-    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Retry/ }));
 
     projects = [];
     act(() => notifyProjectRemoved(REPO_A.path));
@@ -4088,7 +4209,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       );
       render(<GitClientWindow projectId={REPO_A.path} client={client} />);
       expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Retry/ })).toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     },
   );
@@ -4105,7 +4226,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     await user.click(await screen.findByRole("tab", { name: "History" }));
     expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await user.click(await screen.findByRole("button", { name: /Load more/u }));
 
     expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
@@ -4128,7 +4249,9 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     const client = makeClient();
     vi.mocked(client.getRemotes).mockResolvedValueOnce(remotesFailure("git-error"));
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
-    expect(await screen.findByText("Could not load the Git remotes.")).toHaveRole("alert");
+    expect(
+      (await screen.findByText("Could not load the Git remotes.")).closest('[role="alert"]'),
+    ).not.toBeNull();
   });
 
   it("pulls a behind branch through sync preview before execute", async () => {
@@ -4866,7 +4989,12 @@ describe("GitClientWindow — Changes/History tabs", () => {
         within(screen.getByRole("list", { name: "Commit history" })).getAllByRole("button"),
       ).toHaveLength(51),
     );
-    expect(getHistory).toHaveBeenNthCalledWith(3, { root: REPO_A.path, limit: 50, skip: 50 });
+    // The third call is a retry: the same page, with the retry's own id.
+    expect(getHistory).toHaveBeenNthCalledWith(
+      3,
+      { root: REPO_A.path, limit: 50, skip: 50 },
+      { correlationId: expect.any(String) },
+    );
     expect(screen.getByRole("status", { name: "History pagination status" })).toHaveTextContent(
       "End of history. 51 commits loaded.",
     );
@@ -5007,7 +5135,7 @@ describe("GitClientWindow — empty / loading / error states", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Status fetch failed");
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
 
     expect(await screen.findByText("No changes")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -5027,9 +5155,9 @@ describe("GitClientWindow — empty / loading / error states", () => {
     render(<GitClientWindow projectId={REPO_A.path} client={makeClient({ getStatus })} />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Status fetch failed");
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await waitFor(() => expect(settlements()).toHaveLength(1));
-    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    await user.click(await screen.findByRole("button", { name: /^Retry/ }));
 
     expect(await screen.findByText("No changes")).toBeInTheDocument();
     // PR #3625 review: each settlement now carries the correlation id its own attempt line minted
@@ -5082,7 +5210,7 @@ describe("GitClientWindow — empty / loading / error states", () => {
     render(<GitClientWindow projectId={REPO_A.path} client={makeClient({ listBranches })} />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load branches.");
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await screen.findByRole("button", { name: "Branch: main" });
 
     expect(attempts).toEqual([{ operation: "branches-read", correlationId: expect.any(String) }]);
@@ -5123,7 +5251,7 @@ describe("GitClientWindow — empty / loading / error states", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Status fetch failed");
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await waitFor(() => expect(getStatus).toHaveBeenCalledTimes(2));
 
     // A newer automatic read (a repository-state invalidation) supersedes the still-pending retry.
@@ -5169,7 +5297,7 @@ describe("GitClientWindow — empty / loading / error states", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Status fetch failed");
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await waitFor(() => expect(getStatus).toHaveBeenCalledTimes(2));
     await act(async () => {
       notifyGitRepositoryStateInvalidated(REPO_A.path);
@@ -5207,7 +5335,7 @@ describe("GitClientWindow — empty / loading / error states", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Status fetch failed");
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     await waitFor(() => expect(getStatus).toHaveBeenCalledTimes(2));
     await act(async () => {
       notifyGitRepositoryStateInvalidated(REPO_A.path);
@@ -5452,13 +5580,16 @@ describe("GitClientWindow — internal commit landing", () => {
       />,
     );
     const message = "Git took too long, so Keiko stopped.";
-    expect(await screen.findByText(message)).toHaveRole("status");
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect((await screen.findByText(message)).closest('output, [role="status"]')).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     expect(await screen.findByRole("heading", { name: "fix: repair sync" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Load more commits" }));
-    expect(await screen.findByText(message)).toHaveRole("status");
+    expect((await screen.findByText(message)).closest('output, [role="status"]')).not.toBeNull();
     await user.click(screen.getByRole("button", { name: "Retry loading commits" }));
-    expect(getHistory.mock.calls[3]).toEqual(getHistory.mock.calls[2]);
+    expect(getHistory.mock.calls[3]).toEqual([
+      ...(getHistory.mock.calls[2] ?? []),
+      { correlationId: expect.any(String) },
+    ]);
     expect(screen.getByRole("heading", { name: "fix: repair sync" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /commit 2/ })).toBeInTheDocument();
   });

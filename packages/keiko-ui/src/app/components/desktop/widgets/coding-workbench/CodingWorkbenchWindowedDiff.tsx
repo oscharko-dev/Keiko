@@ -37,6 +37,7 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+import { FileOfFolder } from "./CodingWorkbenchTurnFiles";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 // #4108 — the one place the Coding Workbench renders a parsed diff's files. A diff within the
@@ -357,8 +358,8 @@ function WindowFileIndex({
             aria-pressed={index === active}
             onClick={() => onSelect(index)}
           >
-            <span className={styles.changesPath} title={file.path}>
-              {file.path}
+            <span className={styles.changesPath}>
+              <FileOfFolder path={file.path} />
             </span>
             <span className={styles.changesFileState}>
               {fileMeta(file, formatNumber, locale, t)}

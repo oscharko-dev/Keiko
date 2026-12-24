@@ -18,7 +18,10 @@ import {
 
 import { useId, useState, type ReactNode, type SubmitEvent } from "react";
 import type { AtlassianConnectorProvider } from "@oscharko-dev/keiko-contracts";
-import { isSafeAtlassianConnectorBaseUrl } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  isSafeAtlassianConnectorBaseUrl,
+  isUnconfirmedVerification,
+} from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { ApiError } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { bffRequestErrorKind } from "@/lib/http";
@@ -56,7 +59,13 @@ interface EntryFields {
 
 type TextFieldName = "displayName" | "baseUrl" | "email" | "token";
 type FieldErrors = Partial<Record<TextFieldName, MessageKey>>;
-type Phase = { readonly kind: "entry" } | { readonly kind: "verify"; readonly authRef: string };
+type Phase =
+  | { readonly kind: "entry" }
+  | {
+      readonly kind: "verify";
+      readonly authRef: string;
+      readonly status?: AtlassianConnectorVerifyStatus | undefined;
+    };
 
 interface TextFieldConfig {
   readonly name: TextFieldName;
@@ -124,8 +133,8 @@ function connectorInput(
 ): CreateAtlassianConnectorInput {
   const common = {
     displayName: fields.displayName.trim(),
-    baseUrl: fields.baseUrl,
-    apiToken: fields.token,
+    baseUrl: fields.baseUrl.trim(),
+    apiToken: fields.token.trim(),
   };
   return jiraLive
     ? {
@@ -173,22 +182,33 @@ function recordPostCreateFailure(error: unknown): void {
   });
 }
 
+interface CreatedConnector {
+  readonly authRef: string;
+  readonly metadata: AtlassianConnectorMetadata | undefined;
+  /** The check after creation; absent when nothing was checked or the check itself failed. */
+  readonly status?: AtlassianConnectorVerifyStatus;
+}
+
 async function verifyCreatedJiraPod(
   client: AddConnectorClient,
   metadata: AtlassianConnectorMetadata,
-): Promise<AtlassianConnectorMetadata | undefined> {
+): Promise<CreatedConnector> {
+  const { authRef } = metadata;
+  let status: AtlassianConnectorVerifyStatus | undefined;
   try {
-    await client.verifyConnector(metadata.authRef);
+    status = (await client.verifyConnector(authRef)).status;
   } catch (error) {
     recordPostCreateFailure(error);
   }
+  const checked = status === undefined ? {} : { status };
   try {
-    return (await client.listConnectors()).find((item) => item.authRef === metadata.authRef);
+    const listed = (await client.listConnectors()).find((item) => item.authRef === authRef);
+    return { authRef, metadata: listed, ...checked };
   } catch (error) {
     recordPostCreateFailure(error);
     // Creation already succeeded. Keep its unverified record so the Hub offers repair, never
     // reinterpret a failed verify/read as permission to replay the secret-bearing create.
-    return metadata;
+    return { authRef, metadata, ...checked };
   }
 }
 
@@ -197,20 +217,34 @@ async function createAndVerifyConnector(
   input: CreateAtlassianConnectorInput,
   jiraLive: boolean,
   onVerifying: () => void,
-): Promise<{
-  readonly authRef: string;
-  readonly metadata: AtlassianConnectorMetadata | undefined;
-}> {
+): Promise<CreatedConnector> {
   const metadata = await client.createConnector(input);
   if (!jiraLive) return { authRef: metadata.authRef, metadata };
   onVerifying();
-  return { authRef: metadata.authRef, metadata: await verifyCreatedJiraPod(client, metadata) };
+  return verifyCreatedJiraPod(client, metadata);
+}
+
+const CREATE_FAILURE_KEYS: Readonly<Record<string, MessageKey>> = {
+  VALIDATION_FAILED: "atlassianConnectors.createFailed.invalid",
+  CREDENTIAL_LIMIT_EXCEEDED: "atlassianConnectors.createFailed.limit",
+  CREATION_CONFLICT: "atlassianConnectors.createFailed.conflict",
+};
+
+/** Why a Jira Pod could not be created, in the person's language; never the server's detail. */
+function createFailureKey(error: unknown): MessageKey {
+  const known = error instanceof ApiError ? CREATE_FAILURE_KEYS[error.code] : undefined;
+  return known ?? "atlassianConnectors.createFailed.other";
+}
+
+/** A standalone connector shows the server's own field-level sentence, as before. */
+function standaloneFailure(error: unknown, t: ReturnType<typeof useTranslate>): string {
+  return error instanceof ApiError ? error.message : t("atlassianConnectors.retry");
 }
 
 function useAddConnectorEntry(
   client: AddConnectorClient,
   onCreated: (metadata: AtlassianConnectorMetadata) => void,
-  onVerifyPhase: (authRef: string) => void,
+  onVerifyPhase: (authRef: string, status?: AtlassianConnectorVerifyStatus) => void,
   jiraLive: boolean,
 ): EntryController {
   const t = useTranslate();
@@ -237,10 +271,9 @@ function useAddConnectorEntry(
         setFields(DEFAULT_FIELDS);
         setVerifying(false);
         if (result.metadata !== undefined) onCreated(result.metadata);
-        onVerifyPhase(result.authRef);
+        onVerifyPhase(result.authRef, result.status);
       },
-      (error: unknown) =>
-        !jiraLive && error instanceof ApiError ? error.message : t("atlassianConnectors.retry"),
+      (error: unknown) => (jiraLive ? t(createFailureKey(error)) : standaloneFailure(error, t)),
     );
   };
   return {
@@ -382,16 +415,18 @@ function EntryForm({
 function VerifyPhase({
   client,
   authRef,
+  initial,
   onClose,
 }: {
   readonly client: AddConnectorClient;
   readonly authRef: string;
+  readonly initial?: AtlassianConnectorVerifyStatus | undefined;
   readonly onClose: () => void;
 }): ReactNode {
   const t = useTranslate();
   const operation = useConnectorOperation(authRef);
   const { busy, error } = operation;
-  const [status, setStatus] = useState<AtlassianConnectorVerifyStatus | undefined>();
+  const [status, setStatus] = useState<AtlassianConnectorVerifyStatus | undefined>(initial);
   const runVerify = (): void =>
     operation.run(
       "verify",
@@ -406,8 +441,9 @@ function VerifyPhase({
             ? t("atlassianConnectors.verify.verifying")
             : t("atlassianConnectors.verify.button")}
         </Button>
+        {/* The connection is saved by now, so there is nothing left to cancel. */}
         <Button type="button" variant="default" onClick={onClose}>
-          {t("atlassianConnectors.add.cancel")}
+          {t("common.close")}
         </Button>
       </div>
       {error !== undefined ? (
@@ -430,9 +466,10 @@ export function AddConnectorForm({
   const controller = useAddConnectorEntry(
     client,
     onCreated,
-    (authRef) => {
-      if (jiraLive) onClose();
-      else setPhase({ kind: "verify", authRef });
+    (authRef, status) => {
+      // An answer that proves nothing stores no result, so only the dialog can say so.
+      if (jiraLive && !isUnconfirmedVerification(status)) onClose();
+      else setPhase({ kind: "verify", authRef, status });
     },
     jiraLive,
   );
@@ -441,7 +478,9 @@ export function AddConnectorForm({
     onClose();
   };
   if (phase.kind === "verify") {
-    return <VerifyPhase client={client} authRef={phase.authRef} onClose={close} />;
+    return (
+      <VerifyPhase client={client} authRef={phase.authRef} initial={phase.status} onClose={close} />
+    );
   }
   return <EntryForm controller={controller} onClose={close} />;
 }

@@ -315,5 +315,5 @@ export function buildEvidenceManifest(
   // a DIRECT builder caller (not only via persistEvidence) gets a truly redacted-by-construction
   // manifest. Idempotent, so the fold's per-field redaction still stands and persist's DiD pass is a
   // no-op on already-redacted tokens.
-  return deepRedactStrings(manifest, redact) as EvidenceManifest;
+  return deepRedactStrings(manifest, redact, { keepFixedValues: true }) as EvidenceManifest;
 }

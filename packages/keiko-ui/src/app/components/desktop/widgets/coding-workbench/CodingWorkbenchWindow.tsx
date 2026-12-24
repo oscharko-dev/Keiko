@@ -37,6 +37,7 @@ import {
 } from "./workbenchWorkPlace";
 import { useDockEnd } from "./useDockEnd";
 import { useBoundSummaryDraft, type SummaryDraft } from "./useBoundSummaryDraft";
+import { useTypedInComposer } from "./useTypedInComposer";
 import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
 import { usePromptDeliveryNotice } from "./usePromptDeliveryNotice";
 import { useActiveRunConflictNotice } from "./useActiveRunConflictNotice";
@@ -82,8 +83,10 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type Dispatch,
   type ReactNode,
   type RefObject,
+  type SetStateAction,
 } from "react";
 import type { JourneyOutcome } from "@oscharko-dev/keiko-contracts/runtime/git-journey-outcome";
 import { fetchCodingWorkbenchJourneyRefresh } from "@/lib/api";
@@ -257,7 +260,16 @@ import {
 } from "./CodingWorkbenchLocationNotices";
 import { movedTaskBranch, type TaskBranchMove } from "./codingWorkbenchTaskBranch";
 import { CodingWorkbenchRevertBar } from "./CodingWorkbenchRevert";
-import { CodingWorkbenchTurnSummary, turnFacts } from "./CodingWorkbenchTurnSummary";
+import { CodingWorkbenchTurnSummary } from "./CodingWorkbenchTurnSummary";
+import {
+  turnFileList,
+  useKeptUndo,
+  turnSummaryStatesChanges,
+  type TurnFileList,
+} from "./CodingWorkbenchTurnFiles";
+import { lastRequestKey } from "./codingWorkbenchLastRequest";
+import { missedSteps, type MissedStep } from "./codingWorkbenchMissedSteps";
+import { factsStateRunOutcome, turnFacts, type TurnFacts } from "./codingWorkbenchTurnFacts";
 import {
   changesRefreshSignal,
   changesSignalWithUndo,
@@ -305,6 +317,7 @@ import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import historyStyles from "./CodingHistory.module.css";
 import { Icons } from "../../Icons";
+import { InlineMessage } from "../shared/InlineMessage";
 import {
   CodingWorkbenchRunAnnouncement,
   CodingWorkbenchRunStatus,
@@ -352,6 +365,10 @@ import {
 } from "./codingWorkbenchLineComment";
 import { jiraIssueSuggestion } from "./jiraIssueReference";
 import { CodingWorkbenchInfoPanel, type CodingWorkbenchInfoFact } from "./CodingWorkbenchInfoPanel";
+
+const WarningIcon = Icons.warning;
+
+const InfoIcon = Icons.info;
 
 const EMPTY_WORKSPACE = {
   activeBinding: null,
@@ -1521,6 +1538,10 @@ function usePersistedDraftTask(
   }, [next, persistedTaskId, publish]);
 }
 
+function typedOrAdded(text: string, hasFiles: boolean): boolean {
+  return text !== "" || hasFiles;
+}
+
 function nothingDrafted(
   text: string,
   hasFiles: boolean,
@@ -1685,6 +1706,7 @@ export function CodingWorkbenchWindow({
     setTaskIntent: setDraftIntent,
   });
   const { taskIntent, onDraftReset: setTaskIntentEmpty } = activeRunConflict;
+  const composer = useTypedInComposer(draftIntent, activeRunConflict.onTaskIntentChange);
   // The draft's owner: leaving the task resets its text and discards the files added to it.
   const [draftOwner, setDraftOwner] = useState(0);
   const onDraftReset = useCallback((): void => {
@@ -1725,6 +1747,7 @@ export function CodingWorkbenchWindow({
       awaitingDraftRun(runtimeState.run.status, draftIntent),
     ),
     draftEmpty,
+    draftWritten: typedOrAdded(composer.typed, composerHasFiles),
     onDraftHeld: onDraftHoldChange,
     onSelectionHandled: onHistorySelectionHandled,
     onOwnFolderRefused,
@@ -1870,14 +1893,15 @@ export function CodingWorkbenchWindow({
     shownBranch: boundCheckoutBranch(activeWorkspace, repositoryRoot),
     taskPending: history.pending || history.preview !== undefined,
   });
-  const { alert, modelReadiness, modelActivation, setup } = useWorkbenchModelNotice({
-    checkoutBranchChangedTo: checkoutBranchMovedTo(shownAtRefusal, branchInventory),
-    state,
-    catalog: chatCatalog,
-    t,
-    setupVisible: repositoryRoot === null && !runIsActive,
-    authorityError: authority.errorMessage,
-  });
+  const { alert, modelReadiness, modelActivation, setup, awaitingSavedModel } =
+    useWorkbenchModelNotice({
+      checkoutBranchChangedTo: checkoutBranchMovedTo(shownAtRefusal, branchInventory),
+      state,
+      catalog: chatCatalog,
+      t,
+      setupVisible: repositoryRoot === null && !runIsActive,
+      authorityError: authority.errorMessage,
+    });
   const taskBranchMove = movedTaskBranch(history.detail, {
     repositoryRoot,
     checkoutBranch: branchInventory.currentBranch,
@@ -1896,11 +1920,8 @@ export function CodingWorkbenchWindow({
     focusRef.current?.focus();
   }, [pendingPermission]);
 
-  const [activityWaiting, setActivityWaiting] = useState(false);
-  const activityWaitingValue = useMemo(
-    () => ({ waiting: activityWaiting, setWaiting: setActivityWaiting }),
-    [activityWaiting],
-  );
+  const [report, setReport] = useState(EMPTY_COLUMN_REPORT);
+  const columnReport = useMemo(() => ({ report, setReport }), [report]);
   const decideApproval = (decision: "approved" | "denied"): void => {
     approvalAction.current = true;
     void actions.decideApproval(decision);
@@ -1910,7 +1931,7 @@ export function CodingWorkbenchWindow({
       root={referenceRootOf(shownRunScope(state, runWorkspace), activeWorkspace, repositoryRoot)}
       openEditorFile={onOpenEditorFile}
     >
-      <ActivityWaitingContext.Provider value={activityWaitingValue}>
+      <ColumnReportContext.Provider value={columnReport}>
         <ModelSpeedReadingProvider modelKey={speedModelKey(state)}>
           <WorkbenchContent
             shell={shell}
@@ -1927,7 +1948,7 @@ export function CodingWorkbenchWindow({
             composerHasFiles={composerHasFiles}
             onComposerFiles={composerFiles.report}
             draftPersistence={draftPersistence}
-            onTaskIntentChange={activeRunConflict.onTaskIntentChange}
+            onTaskIntentChange={composer.change}
             refusedTask={activeRunConflict.superseded}
             taskSeedWaiting={taskSeedWaiting}
             retryHandoffRunStatus={retryHandoffRunStatus}
@@ -1936,6 +1957,7 @@ export function CodingWorkbenchWindow({
             modelReadiness={modelReadiness}
             modelActivation={modelActivation}
             setup={setup}
+            awaitingSavedModel={awaitingSavedModel}
             onOpenSettings={onOpenSettings}
             workbenchLabel={workbenchLabel}
             onDecision={decideApproval}
@@ -1957,7 +1979,7 @@ export function CodingWorkbenchWindow({
             taskBranchMove={taskBranchMove}
           />
         </ModelSpeedReadingProvider>
-      </ActivityWaitingContext.Provider>
+      </ColumnReportContext.Provider>
     </CodingWorkbenchOpenFileProvider>
   );
   return workbenchWithHistory(content, history, activeWorkspace, onSelectRepository, onOpenHistory);
@@ -2487,6 +2509,7 @@ interface WorkbenchContentProps {
   readonly modelReadiness: WorkbenchModelReadiness | null;
   /** Whether a missing model or repository is a setup step or a failure (#4848). */
   readonly setup: SetupCondition;
+  readonly awaitingSavedModel: boolean;
   readonly modelActivation: ModelActivation;
   readonly onOpenSettings: (() => void) | undefined;
   readonly workbenchLabel: string;
@@ -2610,18 +2633,32 @@ function WorkbenchNotice({
   );
 }
 
-// The activity stream is read two levels below the status notice; its wait is reported up here.
-const ActivityWaitingContext = createContext<{
+/** What only the column below reads from the activity stream, for the notice and the panel above. */
+interface ColumnReport {
   readonly waiting: boolean;
-  readonly setWaiting: (waiting: boolean) => void;
-}>({ waiting: false, setWaiting: () => undefined });
+  readonly missedStepCount: number;
+}
+const EMPTY_COLUMN_REPORT: ColumnReport = { waiting: false, missedStepCount: 0 };
+const ColumnReportContext = createContext<{
+  readonly report: ColumnReport;
+  readonly setReport: Dispatch<SetStateAction<ColumnReport>>;
+}>({ report: EMPTY_COLUMN_REPORT, setReport: () => undefined });
+
+function useReportColumn(waiting: boolean, missedStepCount: number): void {
+  const { setReport } = useContext(ColumnReportContext);
+  useEffect(() => {
+    if (!waiting && missedStepCount === 0) return undefined;
+    setReport({ waiting, missedStepCount });
+    return (): void => setReport(EMPTY_COLUMN_REPORT);
+  }, [waiting, missedStepCount, setReport]);
+}
 
 function WorkbenchStatusNotice({
   state,
 }: {
   readonly state: CodingWorkbenchRuntimeState;
 }): ReactNode {
-  const { waiting: activityWaiting } = useContext(ActivityWaitingContext);
+  const { waiting: activityWaiting } = useContext(ColumnReportContext).report;
   const t = useCodingWorkbenchTranslate();
   const message = visibleStatusNotice(state, t, activityWaiting);
   if (message === null) return null;
@@ -3259,6 +3296,7 @@ function workbenchStartBlocker(
     taskBranchMove,
     modelReadiness,
     setup,
+    awaitingSavedModel,
   }: Pick<
     WorkbenchContentProps,
     | "state"
@@ -3268,6 +3306,7 @@ function workbenchStartBlocker(
     | "taskBranchMove"
     | "modelReadiness"
     | "setup"
+    | "awaitingSavedModel"
   >,
   t: CodingWorkbenchTranslate,
   showSetup: boolean,
@@ -3277,6 +3316,7 @@ function workbenchStartBlocker(
   if (!locationState.ready) return t(locationBlockerKey(locationState));
   if (taskBranchMove !== null)
     return t("codingWorkbench.composer.taskBranchMoved", { ...taskBranchMove });
+  if (awaitingSavedModel) return t("codingWorkbench.composer.blocked.modelSource");
   return startBlockedReason(state, t, showSetup, authority.errorMessage, modelReadiness, setup);
 }
 
@@ -3286,13 +3326,15 @@ function workbenchStartBlockerCode({
   activeWorkspace,
   locationState,
   taskBranchMove,
+  awaitingSavedModel,
 }: Pick<
   WorkbenchContentProps,
-  "state" | "activeWorkspace" | "locationState" | "taskBranchMove"
+  "state" | "activeWorkspace" | "locationState" | "taskBranchMove" | "awaitingSavedModel"
 >): ClientCodingWorkbenchStartBlocker {
   if (activeWorkspace.runHold !== undefined) return "workspace-held";
   if (!locationState.ready) return "location-unavailable";
   if (taskBranchMove !== null) return "task-branch-moved";
+  if (awaitingSavedModel) return "source-checking";
   return codingWorkbenchStartBlocker(state) ?? "unclassified";
 }
 
@@ -3483,19 +3525,28 @@ function useWorkbenchSessionStream(
   return following;
 }
 
+const NO_MISSED_STEPS: readonly MissedStep[] = [];
+
 type SummaryActions = Pick<
   ComponentProps<typeof CodingWorkbenchTurnSummary>,
-  "onPrepareCommit" | "onRequestCheck" | "draftBlocked" | "commitOpensGit"
+  "canPrepareCommit" | "onDraft" | "onOpenGit" | "draftBlocked" | "commitOpensGit"
 >;
 
-function SettledTurnSummary({
-  active,
-  ...props
-}: ComponentProps<typeof CodingWorkbenchTurnSummary> & { readonly active: boolean }): ReactNode {
-  const { facts, revert } = props;
-  const hasSummary =
-    facts.durationMs !== null || facts.checks.length > 0 || (revert?.fileCount ?? 0) > 0;
-  return !active && hasSummary ? <CodingWorkbenchTurnSummary {...props} /> : props.actions;
+/** Whether the request ended with something to say; before that the undo stands on its own. */
+function hasTurnSummary(
+  active: boolean,
+  facts: TurnFacts,
+  missed: readonly MissedStep[],
+  list: TurnFileList,
+): boolean {
+  return (
+    !active &&
+    (facts.durationMs !== null ||
+      facts.failure !== undefined ||
+      facts.checks.length > 0 ||
+      missed.length > 0 ||
+      list.kind !== "none")
+  );
 }
 
 function settledTurnSummaryActions({
@@ -3507,7 +3558,6 @@ function settledTurnSummaryActions({
   repositoryRoot,
   openGit,
   insert,
-  t,
 }: {
   readonly scopedActions: boolean;
   readonly draftOwned: boolean;
@@ -3517,27 +3567,19 @@ function settledTurnSummaryActions({
   readonly repositoryRoot: string | null;
   readonly openGit: WorkbenchContentProps["onOpenGit"];
   readonly insert: SummaryDraft["insert"];
-  readonly t: CodingWorkbenchTranslate;
 }): SummaryActions {
-  const opensGit = runRoot !== null && runRoot === repositoryRoot;
-  const prepare = (): void => {
-    if (opensGit) openGit({ root: runRoot, binding: "repository" });
-    else insert(t("codingWorkbench.turnSummary.prepareCommitPrompt"));
-  };
+  const inCheckout = runRoot !== null && runRoot === repositoryRoot;
   return {
-    onPrepareCommit:
-      scopedActions && changes.status === "ready" && changes.files.length > 0 ? prepare : undefined,
-    onRequestCheck:
-      draftOwned || !scopedActions
+    canPrepareCommit: scopedActions && changes.status === "ready" && changes.files.length > 0,
+    onDraft: draftOwned || !scopedActions ? undefined : insert,
+    onOpenGit:
+      runRoot === null
         ? undefined
-        : (verifier): void =>
-            insert(
-              t("codingWorkbench.verification.recheckPrompt", {
-                verifier: t(`codingWorkbench.verification.verifier.${verifier}`),
-              }),
-            ),
+        : (): void => {
+            openGit({ root: runRoot, binding: inCheckout ? "repository" : "task-workspace" });
+          },
     draftBlocked: !canOfferDraft,
-    commitOpensGit: opensGit,
+    commitOpensGit: inCheckout,
   };
 }
 
@@ -3757,7 +3799,9 @@ function WorkbenchTurnUndo({
   state,
   actions,
   revert,
+  inCard,
 }: {
+  readonly inCard: boolean;
   readonly state: CodingWorkbenchRuntimeState;
   readonly actions: WorkbenchColumnsProps["actions"];
   readonly revert: ReturnType<typeof useCodingWorkbenchRevert>;
@@ -3765,6 +3809,8 @@ function WorkbenchTurnUndo({
   return (
     <CodingWorkbenchRevertBar
       revert={revert.revert}
+      settled={!activeRunState(state.run.value?.state)}
+      inCard={inCard}
       scope={revert.scope}
       busy={state.mutation.status === "pending" || revert.refreshing}
       applying={state.mutation.kind === "revert" && state.mutation.status === "pending"}
@@ -3776,6 +3822,30 @@ function WorkbenchTurnUndo({
       }}
     />
   );
+}
+
+function rollbackHistoryRun(history: WorkbenchColumnsProps["history"]): string | undefined {
+  const task = history.detail?.task;
+  return task?.rollbackIncomplete ? task.latestRunId : undefined;
+}
+
+function runWorks(state: CodingWorkbenchRuntimeState): boolean {
+  return runIsActiveFrom(state) && state.run.value?.state !== "stopping";
+}
+
+function pendingMutationKind(
+  state: CodingWorkbenchRuntimeState,
+): CodingWorkbenchRuntimeState["mutation"]["kind"] | null {
+  return state.mutation.status === "pending" ? state.mutation.kind : null;
+}
+
+function WaitingQuestions({
+  count,
+  ...surface
+}: Pick<ComponentProps<typeof CodingWorkbenchQuestionsSurface>, "result" | "restoreFocusRef"> & {
+  readonly count: number;
+}): ReactNode {
+  return count > 0 ? <CodingWorkbenchQuestionsSurface {...surface} variant="inline" /> : null;
 }
 
 /** Opens a new worktree for the next task, where the project and the runtime offer one. */
@@ -3863,12 +3933,6 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     runtimeEventSignal,
     conversationId: state.run.value?.conversationId,
   });
-  const { setWaiting: reportActivityWaiting } = useContext(ActivityWaitingContext);
-  const activityConnectionWaiting = activity.connectionWaiting === true;
-  useEffect(() => {
-    reportActivityWaiting(activityConnectionWaiting);
-    return (): void => reportActivityWaiting(false);
-  }, [activityConnectionWaiting, reportActivityWaiting]);
   // The active workspace's live root, and whether that binding is still resolving — shared by the
   // headless editor bridge and the Changes hook below so a workspace switch mid-run is
   // handled identically by both (workbench audit, 2026-09-03). Each also receives the run's
@@ -3881,7 +3945,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const editorBridge = useCodingWorkbenchEditorBridge({
     root: liveWorkspaceRoot,
     runId: state.run.value?.runId,
-    active: runIsActive && state.run.value?.state !== "stopping",
+    active: runWorks(state),
     runRoot: runBoundRoot,
   });
   const { pendingReview, questionCount, dockDecision, decisionKey, dock, dockEnd } =
@@ -3944,7 +4008,19 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     bindingPending: workspaceBindingPending,
     runRoot: runBoundRoot,
   });
-  const facts = turnFacts(state.run.value, state.events, activity.feed);
+  const missed = runIsActive ? NO_MISSED_STEPS : missedSteps(state.run.value, activity.feed);
+  const facts = turnFacts(state.run.value, state.events, activity.feed, missed.length);
+  useReportColumn(activity.connectionWaiting === true, missed.length);
+  const undoClosed = revert.scope !== undefined || !revertAdmitsRunState(state.run.value?.state);
+  const undoKept = useKeptUndo(lastRequestKey(activity.feed), revert.revert);
+  const turnFiles = turnFileList(
+    revert.revert,
+    { closed: undoClosed, kept: undoKept },
+    journeyChanges,
+  );
+  const showsTurnSummary = hasTurnSummary(runIsActive, facts, missed, turnFiles);
+  const outcomeInCard =
+    showsTurnSummary && factsStateRunOutcome(state.run.value, facts, missed.length);
   const onProposeReady = useMarkReadyPropose(journey.outcome, repositoryRoot);
   const promptDelivery = usePromptDeliveryNotice(state.mutation, runId);
   // The branch the window shows the root on: a start or retry states it (#4681).
@@ -3969,7 +4045,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     fork: history.fork,
     resumeMode: resume.mode,
   });
-  const pendingMutation = state.mutation.status === "pending" ? state.mutation.kind : null;
+  const pendingMutation = pendingMutationKind(state);
   const stop = useWorkbenchColumnStop({
     runIsActive,
     run: state.run.value,
@@ -4091,9 +4167,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const runStatus = (
     <CodingWorkbenchRunStatus
       state={state}
-      rollbackHistoryRunId={
-        history.detail?.task.rollbackIncomplete ? history.detail.task.latestRunId : undefined
-      }
+      rollbackHistoryRunId={rollbackHistoryRun(history)}
       researchGrant={research.grant}
       phase={runDockPhase(phase, timeline.activity.feed)}
       failedCommandCount={failedCommandCount(activity.feed)}
@@ -4101,6 +4175,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       questionPending={questionCount > 0}
       starting={pendingMutation === "start"}
       showSettledDuration={facts.durationMs === null}
+      missedStepCount={missed.length}
       showReadiness={false}
       action={
         <CodingWorkbenchProgress
@@ -4122,22 +4197,26 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const showWelcome = welcomeEligible(history, state, {
     activity: activity.feed !== null,
     questions: questionCount > 0,
-    review:
-      pendingReview !== null ||
-      editorBridge.reviewExpired ||
-      editorBridge.reviewUnconfirmed ||
+    review: [
+      pendingReview !== null,
+      editorBridge.reviewExpired,
+      editorBridge.reviewUnconfirmed,
       expiredApproval,
+    ].includes(true),
     research: research.grant !== null,
     // An undo the server still offers for a settled run is never hidden behind the welcome.
     revert: revert.revert !== null,
   });
-  const undo = <WorkbenchTurnUndo state={state} actions={actions} revert={revert} />;
-  const scopedActions =
-    summaryTarget !== undefined &&
-    locationState.ready &&
-    taskBranchMove === null &&
-    !workspaceBindingPending &&
-    !configurationLocked;
+  const undo = (
+    <WorkbenchTurnUndo state={state} actions={actions} revert={revert} inCard={showsTurnSummary} />
+  );
+  const scopedActions = [
+    summaryTarget !== undefined,
+    locationState.ready,
+    taskBranchMove === null,
+    !workspaceBindingPending,
+    !configurationLocked,
+  ].every(Boolean);
   const summaryActions = settledTurnSummaryActions({
     scopedActions,
     draftOwned,
@@ -4147,7 +4226,6 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     repositoryRoot,
     openGit: onOpenGit,
     insert: summaryDraft.insert,
-    t,
   });
   return (
     <CodingWorkbenchLineCommentProvider value={addLineReference}>
@@ -4195,6 +4273,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                 <CodingWorkbenchCiReadiness snapshot={state.run.value ?? undefined} />
                 <CodingWorkbenchDraftDelivery
                   snapshot={state.run.value ?? undefined}
+                  statedInCard={missed.some(({ step }) => step !== "commit")}
                   onReviewDescription={descriptionReviewOpener(runBoundRoot, onOpenGit)}
                 />
                 <CodingWorkbenchJourneyOutcome
@@ -4208,6 +4287,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                 <CodingWorkbenchCommitResult
                   result={state.run.value?.verifiedCommitResult}
                   runId={runId}
+                  statedInCard={missed.some(({ step }) => step === "commit")}
                 />
                 <CodingShownRunNote
                   run={{
@@ -4257,23 +4337,40 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                     )
                   }
                   pausedForTrust={runPauseReason(state) === "workspace-script-trust"}
+                  inCard={{
+                    runId: outcomeInCard ? runId : undefined,
+                    checksSince: facts.startedAt,
+                  }}
                 />
                 {/* #4586: the run's changes are one card: its file list and the undo of the last
-                turn together, never two summaries one above the other. */}
+                request together, never two summaries one above the other. */}
                 <div className={styles.cmpChangeCard}>
-                  <SettledTurnSummary
-                    active={runIsActive}
-                    facts={facts}
-                    revert={revert.revert}
-                    onReview={props.onReviewChanges}
-                    {...summaryActions}
-                    actions={undo}
-                  />
+                  {showsTurnSummary ? (
+                    <CodingWorkbenchTurnSummary
+                      facts={facts}
+                      missed={missed}
+                      stopped={state.run.value?.state === "cancelled"}
+                      list={turnFiles}
+                      revert={revert.revert}
+                      changes={journeyChanges}
+                      onReview={(path) => {
+                        if (path !== undefined) journeyChanges.selectPath(path);
+                        props.onReviewChanges();
+                      }}
+                      {...summaryActions}
+                      undo={undo}
+                    />
+                  ) : (
+                    undo
+                  )}
                   <CodingWorkbenchChangesView
                     key={runId}
                     changes={journeyChanges}
                     pairing={state.pairing}
                     hidden={props.reviewOpen}
+                    listedElsewhere={
+                      showsTurnSummary && turnSummaryStatesChanges(turnFiles, journeyChanges)
+                    }
                     focusFallback={() => sessionStreamRef.current}
                   />
                 </div>
@@ -4293,13 +4390,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
         <div ref={dockEnd} className={styles.composerDock}>
           <div ref={dock} className={styles.cmpDockNotices} data-decision={dockDecision}>
             <WorkbenchAlert notice={props.actionNotice} />
-            {questionCount > 0 ? (
-              <CodingWorkbenchQuestionsSurface
-                result={questions}
-                variant="inline"
-                restoreFocusRef={focusRef}
-              />
-            ) : null}
+            <WaitingQuestions count={questionCount} result={questions} restoreFocusRef={focusRef} />
             <PermissionPrompt
               // A new request is a new decision: remount so the previous request's focused Approve
               // (and its review state) can never be reused to decide it.
@@ -4524,6 +4615,7 @@ function confirmedModeValue(
 }
 
 interface SessionInfoSources {
+  readonly missedStepCount: number;
   readonly state: CodingWorkbenchRuntimeState;
   readonly workspace: CodingWorkbenchWorkspaceProjection | null;
   readonly projectName: string | undefined;
@@ -4535,10 +4627,11 @@ interface SessionInfoSources {
 }
 
 function sessionInfoFacts(input: SessionInfoSources): readonly CodingWorkbenchInfoFact[] {
-  const { activeWorkspace, mode, posture, projectName, repository, state, t, workspace } = input;
+  const { activeWorkspace, missedStepCount, mode, posture, projectName, repository } = input;
+  const { state, t, workspace } = input;
   const none = t("codingWorkbench.info.none");
   return [
-    ...sessionRunFacts(state, t),
+    ...sessionRunFacts(state, missedStepCount, t),
     { label: t("codingWorkbench.info.project"), value: valueOrNone(projectName, none) },
     {
       label: t("codingWorkbench.info.repositoryStatus"),
@@ -4622,6 +4715,7 @@ function runtimeIdentityFacts(
 
 function sessionRunFacts(
   state: CodingWorkbenchRuntimeState,
+  missedStepCount: number,
   t: CodingWorkbenchTranslate,
 ): readonly CodingWorkbenchInfoFact[] {
   const snapshot = state.run.value;
@@ -4634,7 +4728,7 @@ function sessionRunFacts(
       // The panel names the run's state and the model's readiness in the person's language; the raw
       // protocol values ("awaiting-approval", "verified") are not words of either catalog (#4667).
       label: t("codingWorkbench.info.runState"),
-      value: runStateFact(state, t),
+      value: runStateFact(state, t, missedStepCount),
     },
     {
       label: t("codingWorkbench.info.model"),
@@ -4705,8 +4799,10 @@ function SessionContextBar({
   );
   const mode = confirmedMode(state);
   const posture = useRuntimeAssurancePosture(state);
+  const { missedStepCount } = useContext(ColumnReportContext).report;
   const facts = sessionInfoFacts({
     state,
+    missedStepCount,
     workspace,
     projectName: workbenchRepositoryName(catalog, repositoryRoot),
     activeWorkspace,
@@ -4894,16 +4990,31 @@ function ExpiredApprovalNotice({
   return (
     <>
       {expired ? (
-        <output className={styles.helpText}>{t("codingWorkbench.approval.expired")}</output>
+        <InlineMessage
+          tone="info"
+          compact
+          announce
+          icon={<InfoIcon size={18} />}
+          title={t("codingWorkbench.approval.expired")}
+        />
       ) : null}
       {editExpired || editUnconfirmed ? (
-        <output className={styles.helpText}>
-          {t(
+        <InlineMessage
+          tone="warn"
+          compact
+          announce
+          icon={<WarningIcon size={18} />}
+          title={t(
+            editUnconfirmed
+              ? "codingWorkbench.approval.editUnconfirmedTitle"
+              : "codingWorkbench.approval.editExpiredTitle",
+          )}
+          body={t(
             editUnconfirmed
               ? "codingWorkbench.approval.editUnconfirmed"
               : "codingWorkbench.approval.editExpired",
           )}
-        </output>
+        />
       ) : null}
     </>
   );

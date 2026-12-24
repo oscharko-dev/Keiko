@@ -54,6 +54,7 @@ import {
 } from "@/lib/api";
 import { codingAppSessionPairingSettled } from "@/lib/coding-app-session-client";
 import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-events";
+import { codedMessage } from "@/lib/browser-session-wait";
 
 // The outcome of any Git mutation. Push execute adds the publish-rejection / recovery fields; they
 // are optional so a branch/staging/commit outcome (which omits them) is assignable.
@@ -212,7 +213,7 @@ export function violationLabel(code: GitCommitMessageViolationCode): string {
 }
 
 export function formatGitError(err: unknown): string {
-  if (err instanceof ApiError) return `${err.message} (${err.code})`;
+  if (err instanceof ApiError) return codedMessage(err.message, err.code);
   if (err instanceof Error) return err.message;
   return "An unexpected error occurred.";
 }

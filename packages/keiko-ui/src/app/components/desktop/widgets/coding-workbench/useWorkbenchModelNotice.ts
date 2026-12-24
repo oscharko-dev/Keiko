@@ -18,6 +18,8 @@ export interface WorkbenchModelNotice {
   readonly modelActivation: ModelActivation;
   /** Whether what is missing is a setup step (a calm hint) or a real failure (#4848). */
   readonly setup: SetupCondition;
+  /** The model in question is not known yet, because the saved choice has not been read. */
+  readonly awaitingSavedModel: boolean;
 }
 
 // The source's closed reason for having no usable model, or null when it has one.
@@ -25,6 +27,16 @@ function sourceBlocker(state: CodingWorkbenchRuntimeState): string | null {
   const source = state.source.value;
   if (state.source.status !== "ready" || source === null || source.available) return null;
   return source.unavailableReason ?? null;
+}
+
+// Until the saved choice has arrived, a missing activation cannot say which model is meant: the
+// elected default may not be the person's model (#4873).
+function awaitsSavedChoice(state: CodingWorkbenchRuntimeState, savedLoaded: boolean): boolean {
+  return (
+    !savedLoaded &&
+    state.selectedModelId === null &&
+    sourceBlocker(state) === "conversation-not-ready"
+  );
 }
 
 /**
@@ -45,20 +57,22 @@ export function useWorkbenchModelNotice(input: {
   const { state, t } = input;
   const modelActivation = useModelActivation("coding-workbench");
   const saved = useSavedCodingModel();
-  const modelReadiness = workbenchModelReadiness({
+  const unknown = awaitsSavedChoice(state, saved.loaded);
+  const readiness = workbenchModelReadiness({
     state,
     models: configuredCatalogModels(input.catalog),
     savedModelId: saved.modelId,
     activation: modelActivation.state,
   });
+  const modelReadiness = unknown ? null : readiness;
   const setup = classifySetup({
-    modelBlocker: sourceBlocker(state),
+    modelBlocker: unknown ? null : sourceBlocker(state),
     modelReadiness: modelReadiness?.kind ?? null,
     catalog: catalogVerdicts(input.catalog?.modelCatalogRead?.capabilities),
     repositoryBound: !input.setupVisible,
   });
   const alert =
-    modelActivation.state.status === "running"
+    unknown || modelActivation.state.status === "running"
       ? null
       : visibleWorkbenchNotice(
           state,
@@ -69,5 +83,5 @@ export function useWorkbenchModelNotice(input: {
           input.checkoutBranchChangedTo ?? null,
           setup,
         );
-  return { alert, modelReadiness, modelActivation, setup };
+  return { alert, modelReadiness, modelActivation, setup, awaitingSavedModel: unknown };
 }

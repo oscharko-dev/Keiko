@@ -36,13 +36,14 @@ import { recordChatAuthorityResult } from "./chatAuthorityActivity.js";
 /** Live (unrevoked, unexpired) authorities: the bound on turns and runs that can act at once. */
 export const EDITOR_AGENT_AUTHORITY_MAX_RECORDS = 64;
 /**
- * Inactive authorities hold no live capacity and are kept until they expire. A revoked one keeps
- * answering "revoked" and can never register again; a settled Chat turn keeps its cumulative usage,
+ * A settled Chat turn holds no live capacity and is kept until it expires, with its cumulative usage,
  * so a retry of the same accepted message resumes its budget instead of starting a fresh one. This
  * bound only guards memory against a runaway loop: past it the oldest settled turn is forgotten
- * first, and a revocation is never forgotten - new registrations are refused instead (#4931).
+ * first (#4931). A revoked authority can grant nothing and holds no record at all: only the fact of
+ * its revocation is kept, until it expires, so it never takes a place from a new one.
  */
 export const EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS = 4096;
+const REVOCATION_PRUNE_INTERVAL_MS = 60_000;
 export type EditorAgentAuthorityFailureReason =
   "invalid" | "expired" | "budget-exceeded" | "revoked";
 
@@ -83,7 +84,6 @@ interface RetainedAuthorityRecord<T extends AuthorityEnvelope = AuthorityEnvelop
   readonly digest: string;
   readonly registeredAtMs: number;
   readonly usage: AuthorityUsage;
-  revoked: boolean;
   /** A Chat turn whose serialized operation settled: it holds no live capacity, keeps its usage. */
   settled: boolean;
 }
@@ -203,8 +203,45 @@ function recordKey(reference: EditorAgentGovernedAuthorityReference): string {
   return `${reference.runId}\u0000${reference.envelopeDigest}`;
 }
 
+/**
+ * What stays of a revoked authority: which of a run's envelopes, whom a Chat one served (for the
+ * line a later revoke still writes) and for how long.
+ */
+interface Revocation {
+  readonly digests: Map<string, ChatToolAuthorityEnvelope["subject"] | undefined>;
+  /** The envelopes of this run that a Coding Workbench runtime held. */
+  readonly runtimeDigests: Set<string>;
+  expiresAt: string;
+}
+
 export class EditorAgentAuthorityRegistry {
   private readonly records = new Map<string, AuthorityRecord | ChatAuthorityRecord>();
+  private readonly revocations = new Map<string, Revocation>();
+  private revocationsPrunedAtMs = 0;
+
+  private isRevoked({ runId, envelopeDigest }: EditorAgentGovernedAuthorityReference): boolean {
+    return this.revocations.get(runId)?.digests.has(envelopeDigest) === true;
+  }
+
+  // Irreversible: nothing registers or resolves a reference named here again.
+  private retire(key: string, record: AuthorityRecord | ChatAuthorityRecord): void {
+    const { runId, expiresAt } = record.envelope;
+    const revocation = this.revocations.get(runId) ?? {
+      digests: new Map(),
+      runtimeDigests: new Set(),
+      expiresAt,
+    };
+    revocation.digests.set(
+      record.digest,
+      record.kind === "chat" ? record.envelope.subject : undefined,
+    );
+    if (record.kind !== "chat" && record.runtimeEnvelope !== undefined) {
+      revocation.runtimeDigests.add(record.digest);
+    }
+    if (Date.parse(expiresAt) > Date.parse(revocation.expiresAt)) revocation.expiresAt = expiresAt;
+    this.revocations.set(runId, revocation);
+    this.records.delete(key);
+  }
 
   public register(
     value: unknown,
@@ -227,9 +264,9 @@ export class EditorAgentAuthorityRegistry {
     if (expired(nowIso, record.envelope.expiresAt)) return { ok: false, reason: "expired" };
     const authorityRef = { runId: record.envelope.runId, envelopeDigest: record.digest };
     const key = recordKey(authorityRef);
+    if (this.isRevoked(authorityRef)) return { ok: false, reason: "revoked" };
     const existing = this.records.get(key);
     if (existing !== undefined) {
-      if (existing.revoked) return { ok: false, reason: "revoked" };
       // Expired authorities hold no live slot: drop them before the retry counts the live bound.
       this.dropExpired(nowIso);
       return this.reactivate([existing]) ? { ok: true, authorityRef } : AT_CAPACITY;
@@ -311,6 +348,7 @@ export class EditorAgentAuthorityRegistry {
     if (first === undefined) return { ok: false, reason: "invalid" };
     if (records.some((record) => expired(nowIso, record.envelope.expiresAt)))
       return { ok: false, reason: "expired" };
+    if (this.revocations.has(first.envelope.runId)) return { ok: false, reason: "revoked" };
     const existing = Array.from(this.records.values()).filter(
       (record) => record.envelope.runId === first.envelope.runId,
     );
@@ -324,7 +362,6 @@ export class EditorAgentAuthorityRegistry {
         )
       )
         return { ok: false, reason: "invalid" };
-      if (existing.some((record) => record.revoked)) return { ok: false, reason: "revoked" };
       this.dropExpired(nowIso);
       if (!this.reactivate(existing)) return AT_CAPACITY;
     } else {
@@ -348,7 +385,11 @@ export class EditorAgentAuthorityRegistry {
     record: ChatAuthorityRecord,
     nowIso: string,
   ): EditorAgentAuthorityRegistration {
-    // A canonical turn cannot acquire a second budget by changing its envelope facts.
+    // A canonical turn cannot acquire a second budget by changing its envelope facts, and a revoked
+    // turn takes no other envelope either.
+    const revocation = this.revocations.get(record.envelope.runId);
+    if (revocation !== undefined)
+      return { ok: false, reason: revocation.digests.has(record.digest) ? "revoked" : "invalid" };
     const existing = Array.from(this.records.values()).filter(
       (candidate) => candidate.envelope.runId === record.envelope.runId,
     );
@@ -419,10 +460,9 @@ export class EditorAgentAuthorityRegistry {
 
   public revokeChatAuthorities(chatId: string, correlationId?: string): number {
     let count = 0;
-    for (const record of this.records.values()) {
-      if (record.kind !== "chat" || record.envelope.subject.chatId !== chatId || record.revoked)
-        continue;
-      record.revoked = true;
+    for (const [key, record] of this.records) {
+      if (record.kind !== "chat" || record.envelope.subject.chatId !== chatId) continue;
+      this.retire(key, record);
       count++;
     }
     recordChatAuthorityResult(
@@ -443,7 +483,7 @@ export class EditorAgentAuthorityRegistry {
     let count = 0;
     for (const record of this.records.values()) {
       if (record.kind !== "chat" || record.envelope.subject.chatId !== chatId) continue;
-      if (record.revoked || record.settled) continue;
+      if (record.settled) continue;
       record.settled = true;
       count++;
     }
@@ -457,12 +497,6 @@ export class EditorAgentAuthorityRegistry {
     return count;
   }
 
-  private chatRunRevoked(runId: string): boolean {
-    return Array.from(this.records.values()).some(
-      (record) => record.kind === "chat" && record.envelope.runId === runId && record.revoked,
-    );
-  }
-
   private resolveChatRecord(
     reference: EditorAgentGovernedAuthorityReference,
     subject: ChatToolAuthoritySubject,
@@ -471,9 +505,10 @@ export class EditorAgentAuthorityRegistry {
   ): ChatRecordResolution {
     const key = recordKey(reference);
     const record = this.records.get(key);
+    // One revoked source of a turn ends the whole turn.
+    if (this.revocations.has(reference.runId)) return { ok: false, reason: "revoked" };
     if (record?.kind !== "chat" || !validateChatToolAuthoritySubject(subject).ok)
       return { ok: false, reason: "invalid" };
-    if (this.chatRunRevoked(reference.runId)) return { ok: false, reason: "revoked" };
     if (expired(nowIso, record.envelope.expiresAt)) {
       this.records.delete(key);
       return { ok: false, reason: "expired" };
@@ -515,7 +550,15 @@ export class EditorAgentAuthorityRegistry {
     return registration;
   }
 
-  /** Origin survives loss of a lease. Neither a different editor window nor
+  private hasRuntimeOrigin(reference: EditorAgentGovernedAuthorityReference): boolean {
+    const { runId, envelopeDigest } = reference;
+    return (
+      this.codingRecord(recordKey(reference))?.runtimeEnvelope !== undefined ||
+      this.revocations.get(runId)?.runtimeDigests.has(envelopeDigest) === true
+    );
+  }
+
+  /** Origin survives loss of a lease and a revocation. Neither a different editor window nor
    * an ordinary authority can turn a Workbench review into a local edit. */
   public requiresMutationLease(
     sessionId: string,
@@ -523,8 +566,7 @@ export class EditorAgentAuthorityRegistry {
   ): boolean {
     return (
       sessionId.startsWith(workbenchEditSessionId("")) ||
-      (reference !== undefined &&
-        this.codingRecord(recordKey(reference))?.runtimeEnvelope !== undefined)
+      (reference !== undefined && this.hasRuntimeOrigin(reference))
     );
   }
 
@@ -647,11 +689,11 @@ export class EditorAgentAuthorityRegistry {
     reference: EditorAgentGovernedAuthorityReference,
     nowIso: string,
   ): RuntimeRecordResolution {
+    if (this.isRevoked(reference)) return { ok: false, reason: "revoked" };
     const record = this.codingRecord(recordKey(reference));
     if (record?.runtimeEnvelope === undefined) {
       return { ok: false, reason: "authority-resolution-failed" };
     }
-    if (record.revoked) return { ok: false, reason: "revoked" };
     if (expired(nowIso, record.envelope.expiresAt)) {
       this.records.delete(recordKey(reference));
       return { ok: false, reason: "authority-expired" };
@@ -689,9 +731,9 @@ export class EditorAgentAuthorityRegistry {
     nowIso: string,
   ): EditorAgentAuthorityResolution {
     const key = recordKey(reference);
+    if (this.isRevoked(reference)) return { ok: false, reason: "revoked" };
     const record = this.codingRecord(key);
     if (record === undefined) return { ok: false, reason: "invalid" };
-    if (record.revoked) return { ok: false, reason: "revoked" };
     if (expired(nowIso, record.envelope.expiresAt)) {
       this.records.delete(key);
       return { ok: false, reason: "expired" };
@@ -825,17 +867,18 @@ export class EditorAgentAuthorityRegistry {
   }
 
   public revoke(reference: EditorAgentGovernedAuthorityReference, correlationId?: string): void {
-    const record = this.records.get(recordKey(reference));
-    const changed = record !== undefined && !record.revoked;
-    if (record !== undefined) record.revoked = true;
-    if (record?.kind === "chat")
+    const key = recordKey(reference);
+    const record = this.records.get(key);
+    if (record !== undefined) this.retire(key, record);
+    const subject = this.revocations.get(reference.runId)?.digests.get(reference.envelopeDigest);
+    if (subject !== undefined)
       recordChatAuthorityResult(
         "revoke",
         { ok: true },
         {
-          subject: record.envelope.subject,
-          authorityDigest: record.digest,
-          affectedCount: changed ? 1 : 0,
+          subject,
+          authorityDigest: reference.envelopeDigest,
+          affectedCount: record === undefined ? 0 : 1,
         },
         correlationId,
       );
@@ -844,10 +887,11 @@ export class EditorAgentAuthorityRegistry {
   public reset(correlationId?: string): void {
     const chatIds = new Set<string>();
     for (const record of this.records.values()) {
-      if (record.kind === "chat" && !record.revoked) chatIds.add(record.envelope.subject.chatId);
+      if (record.kind === "chat") chatIds.add(record.envelope.subject.chatId);
     }
     for (const chatId of chatIds) this.revokeChatAuthorities(chatId, correlationId);
     this.records.clear();
+    this.revocations.clear();
   }
 
   private recordMatches(
@@ -869,18 +913,18 @@ export class EditorAgentAuthorityRegistry {
 
   private liveCount(): number {
     let live = 0;
-    for (const record of this.records.values()) if (!record.revoked && !record.settled) live++;
+    for (const record of this.records.values()) if (!record.settled) live++;
     return live;
   }
 
   private evictInactive(nowIso: string): void {
     this.dropExpired(nowIso);
     let inactive = this.records.size - this.liveCount();
-    // Map order is registration order: the oldest settled turn is forgotten first, never a revocation.
+    // Map order is registration order: the oldest settled turn is forgotten first.
     // A turn's source set is forgotten whole, so its retry never meets a partial set.
     for (const record of this.records.values()) {
       if (inactive < EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS) break;
-      if (record.revoked || !record.settled) continue;
+      if (!record.settled) continue;
       inactive -= this.forgetSettledRun(record.envelope.runId);
     }
   }
@@ -889,11 +933,25 @@ export class EditorAgentAuthorityRegistry {
     for (const [key, record] of this.records) {
       if (expired(nowIso, record.envelope.expiresAt)) this.records.delete(key);
     }
+    this.pruneRevocations(nowIso);
+  }
+
+  // An expired authority is refused as expired wherever it is named again. Once a minute is enough:
+  // no registration has to walk every revocation of the last hours.
+  private pruneRevocations(nowIso: string): void {
+    const nowMs = Date.parse(nowIso);
+    const elapsedMs = nowMs - this.revocationsPrunedAtMs;
+    // A clock set back prunes at once instead of waiting until it has caught up.
+    if (elapsedMs >= 0 && elapsedMs < REVOCATION_PRUNE_INTERVAL_MS) return;
+    this.revocationsPrunedAtMs = nowMs;
+    for (const [runId, revocation] of this.revocations) {
+      if (expired(nowIso, revocation.expiresAt)) this.revocations.delete(runId);
+    }
   }
 
   private forgetSettledRun(runId: string): number {
     const run = Array.from(this.records).filter(([, record]) => record.envelope.runId === runId);
-    if (run.some(([, record]) => record.revoked || !record.settled)) return 0;
+    if (run.some(([, record]) => !record.settled)) return 0;
     for (const [key] of run) this.records.delete(key);
     return run.length;
   }
@@ -907,13 +965,9 @@ export class EditorAgentAuthorityRegistry {
     return true;
   }
 
-  /** Whether `additional` new authorities fit both the live and the revoked bound. */
+  /** Whether `additional` new authorities fit the live bound. */
   private admits(additional: number): boolean {
-    const live = this.liveCount();
-    return (
-      live + additional <= EDITOR_AGENT_AUTHORITY_MAX_RECORDS &&
-      this.records.size - live < EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS
-    );
+    return this.liveCount() + additional <= EDITOR_AGENT_AUTHORITY_MAX_RECORDS;
   }
 }
 
@@ -926,7 +980,6 @@ function initialRecord<T extends AuthorityEnvelope>(
     digest: sha256Hex(canonicalise(envelope)),
     registeredAtMs: Date.parse(nowIso),
     usage: { toolCalls: 0, patchBytes: 0 },
-    revoked: false,
     settled: false,
   };
 }

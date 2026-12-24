@@ -16,7 +16,7 @@ import {
   SUBTLE_TEXT_STYLE,
   disabledStyle,
 } from "./git-client-styles";
-import type { BranchReadFailure } from "./git-client-ui";
+import { GitReadRetry, type BranchReadFailure } from "./git-client-ui";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const BranchIcon = Icons.branch;
@@ -61,6 +61,15 @@ function branchTriggerLabel(
   if (currentBranch.length > 0) return currentBranch;
   return loading ? t("gitClientWindow.ui.loadingBranches") : t("gitClientWindow.ui.noBranch");
 }
+
+const BRANCH_OPTION_NAME_STYLE = {
+  display: "inline-block",
+  maxWidth: "calc(100% - 56px)",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+  verticalAlign: "bottom",
+} as const;
 
 export function BranchSelector({
   branches,
@@ -172,7 +181,7 @@ export function BranchSelector({
           title={branchesError.message}
           style={{
             ...SUBTLE_TEXT_STYLE,
-            color: branchesError.timedOut ? "var(--feedback-warning)" : "var(--danger)",
+            color: branchesError.timedOut ? "var(--fg-muted)" : "var(--danger)",
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
@@ -180,9 +189,7 @@ export function BranchSelector({
         >
           {branchesError.message}
         </output>
-        <button type="button" style={SECONDARY_BTN} onClick={onRetryBranches}>
-          {t("gitDelivery.action.retry")}
-        </button>
+        <GitReadRetry read="gitBranches" busy={branchesError.busy} onRetry={onRetryBranches} />
       </div>
     );
   }
@@ -190,7 +197,14 @@ export function BranchSelector({
   return (
     <div
       ref={wrapRef}
-      style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: 6 }}
+      style={{
+        position: "relative",
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        minWidth: 0,
+        maxWidth: "100%",
+      }}
     >
       <button
         ref={triggerRef}
@@ -200,10 +214,12 @@ export function BranchSelector({
         aria-expanded={open}
         aria-controls={menuId}
         disabled={disabled || loading || branches.length === 0 || switchBlocked}
-        title={switchBlockedReason}
+        // A name longer than the button ends with an ellipsis; the title carries it whole.
+        title={switchBlockedReason ?? triggerLabel}
         style={{
           ...SECONDARY_BTN,
-          minWidth: 168,
+          minWidth: "min(168px, 100%)",
+          flex: "0 1 auto",
           ...disabledStyle(disabled || loading || switchBlocked),
         }}
         onClick={toggleOpen}
@@ -295,7 +311,9 @@ export function BranchSelector({
                     }}
                     onKeyDown={(event) => onOptionKeyDown(event, index)}
                   >
-                    <span className="mono">{branch.name}</span>
+                    <span className="mono" style={BRANCH_OPTION_NAME_STYLE} title={branch.name}>
+                      {branch.name}
+                    </span>
                     {selected ? (
                       <span style={{ float: "right", font: "400 11px var(--font-ui)" }}>
                         current

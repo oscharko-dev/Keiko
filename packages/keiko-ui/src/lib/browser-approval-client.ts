@@ -28,7 +28,7 @@ import { reportClientDiagnostic } from "./client-diagnostics";
 import { clientErrorEvidence } from "./client-error-evidence";
 import { bffRequestErrorKind } from "./http";
 import {
-  notifyCodingAppSessionChanged,
+  notifyCodingAppSessionActive,
   waitForSharedSessionWork,
 } from "./coding-app-session-client";
 
@@ -338,7 +338,7 @@ export function createBrowserApprovalClient(
   const state: ClientState = {
     ...options,
     api: options.api ?? API,
-    sessionChanged: options.sessionChanged ?? notifyCodingAppSessionChanged,
+    sessionChanged: options.sessionChanged ?? notifyCodingAppSessionActive,
     withRenewalLock: options.withRenewalLock ?? withRenewalLock,
   };
   return {

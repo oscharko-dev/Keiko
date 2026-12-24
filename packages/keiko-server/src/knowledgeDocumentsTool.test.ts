@@ -28,8 +28,13 @@ import {
   deleteCapsuleSet,
   updateCapsuleDetails,
 } from "@oscharko-dev/keiko-local-knowledge";
-import { sealedLocalPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
+import {
+  sealedLocalPodModelUsePolicy,
+  standardPodModelUsePolicy,
+} from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { podFixture, specification, type PodFixture } from "./_requirementSupport.js";
+import { DEFAULT_GROUNDING_LIMITS } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { UiHandlerDeps } from "./deps.js";
 import {
   createKnowledgeRequirementsProvider,
   type RequirementsToolContext,
@@ -2006,6 +2011,23 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     expect(turn.inFlight).toBe(0);
   });
 
+  // Once the search has settled but is not counted yet, its place must still be taken: a search
+  // that starts in between would otherwise go over the budget.
+  it("holds a search's place until the search is counted", async () => {
+    const f = await fixture();
+    const turn = createKnowledgeRetrievalTurn();
+    const heldWhenCounted: number[] = [];
+    Object.defineProperty(turn, "searches", {
+      get: () => heldWhenCounted.length,
+      set: () => heldWhenCounted.push(turn.inFlight),
+    });
+
+    await retrieve(f, "Schadenmeldungen telefonisch erfasst", turn);
+
+    expect(heldWhenCounted).toEqual([1]);
+    expect(turn.inFlight).toBe(0);
+  });
+
   it("says so in a closed signal when the documents hold nothing for the question", async () => {
     const f = await fixture();
 
@@ -2032,5 +2054,194 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     expect(await retrieve(unbound, "Geheime Notiz", createKnowledgeRetrievalTurn())).toMatchObject({
       outcome: "failed",
     });
+  });
+});
+
+describe("a follow-up search reads the Pods as the first answer does (#4885)", () => {
+  // The judge's favourite stands late in the Pod, where fusion alone would not put it first.
+  const favourite = "LH-038 Thema 38";
+
+  const asked: string[][] = [];
+  beforeEach(() => {
+    asked.length = 0;
+  });
+
+  async function ranked(
+    text = specification(40).text,
+    grounding: Record<string, number> = {},
+    maxChunkTokens?: number,
+  ): Promise<PodFixture> {
+    const f = await podFixture(
+      [
+        {
+          capsuleId: "cap-documents",
+          text,
+          ...(maxChunkTokens === undefined ? {} : { maxChunkTokens }),
+        },
+      ],
+      { redactor: (value) => value },
+    );
+    fixtures.push(f);
+    const config = parseGatewayConfig({
+      providers: [
+        {
+          modelId: "chat-model",
+          baseUrl: "https://models.example.invalid/v1",
+          apiKey: "synthetic-chat-key",
+        },
+      ],
+      reranker: {
+        modelId: "judge",
+        baseUrl: "https://rerank.example.invalid/v1",
+        apiKey: "synthetic-rerank-key",
+      },
+      grounding,
+    });
+    const deps: UiHandlerDeps = {
+      ...f.deps,
+      config,
+      configPresent: true,
+      rerankRequest: (request) => {
+        request.assertEvidenceCurrent?.();
+        asked.push([...request.documents]);
+        const results = request.documents
+          .map((document, index) => ({
+            index,
+            relevanceScore: document.includes(favourite) ? 1 : 0.5 - index / 1000,
+          }))
+          .sort((left, right) => right.relevanceScore - left.relevanceScore)
+          .slice(0, request.topN);
+        return Promise.resolve({ ok: true, value: { modelId: request.modelId, results } });
+      },
+    };
+    return { ...f, deps };
+  }
+
+  async function search(
+    f: PodFixture,
+    turn: KnowledgeRetrievalTurn,
+    modelWindowTokens: number | undefined,
+  ): Promise<readonly CatalogJsonObject[]> {
+    turn.modelWindowTokens = modelWindowTokens;
+    const result = await call(
+      f,
+      "knowledge.documents",
+      { view: "retrieve", query: "Bearbeitung innerhalb von Minuten abgeschlossen" },
+      { knowledgeRetrievalTurn: turn },
+    );
+    return items(result);
+  }
+
+  it("keeps as many passages as the window holds, in the fused order", async () => {
+    const f = await ranked();
+
+    const found = await search(f, createKnowledgeRetrievalTurn(), 128_000);
+
+    expect(found.length).toBeGreaterThan(8);
+    expect(asked).toHaveLength(0);
+  });
+
+  it("keeps to eight passages for a small window, and to the answer's count otherwise", async () => {
+    const f = await ranked();
+
+    const small = await search(f, createKnowledgeRetrievalTurn(), 4_000);
+    const unknown = await search(f, createKnowledgeRetrievalTurn(), undefined);
+
+    expect(small).toHaveLength(8);
+    expect(unknown).toHaveLength(DEFAULT_GROUNDING_LIMITS.maxPromptReferences);
+  });
+
+  it("answers the same words again with the next best passages", async () => {
+    const f = await ranked();
+    const turn = createKnowledgeRetrievalTurn();
+
+    const first = await search(f, turn, 4_000);
+    const second = await search(f, turn, 4_000);
+
+    const seen = new Set(first.map((item) => item.passageId));
+    expect(second.length).toBeGreaterThan(0);
+    expect(second.every((item) => !seen.has(item.passageId))).toBe(true);
+    expect(second.every((item) => item.isNew === true)).toBe(true);
+  });
+
+  it("goes on below a page that its size cut short", async () => {
+    // Passages in three-byte characters: one result holds fewer than the person's limit allows.
+    const paragraphs = Array.from(
+      { length: 60 },
+      (_, index) => `### ${String(index)}\n\n${"漢 ".repeat(300)} Minuten`,
+    );
+    const f = await ranked(paragraphs.join("\n\n"), { maxPromptReferences: 20 }, 1_000);
+    const turn = createKnowledgeRetrievalTurn();
+
+    const first = await search(f, turn, 128_000);
+    const second = await search(f, turn, 128_000);
+
+    expect(first.length).toBeLessThan(20);
+    const seen = new Set(first.map((item) => item.passageId));
+    expect(second.length).toBeGreaterThan(0);
+    expect(second.every((item) => !seen.has(item.passageId))).toBe(true);
+  });
+
+  it("sends nothing to the reranker when a Pod refuses an external one", async () => {
+    const f = await ranked();
+    f.withStore((store) => {
+      const [capsuleId] = f.capsuleIds;
+      if (capsuleId === undefined) throw new Error("Expected a selected Pod.");
+      const policy = standardPodModelUsePolicy();
+      updateCapsuleDetails(store, capsuleId, {
+        modelUsePolicy: {
+          ...policy,
+          operations: { ...policy.operations, externalReranking: "deny" },
+        },
+      });
+      // A policy edit marks the Pod for a new index; this test reads the one it has.
+      store._internal.db.prepare("UPDATE capsules SET lifecycle_state = 'ready'").run();
+    });
+
+    const found = await search(f, createKnowledgeRetrievalTurn(), 128_000);
+
+    expect(found.length).toBeGreaterThan(0);
+    expect(asked).toEqual([]);
+  });
+
+  it("sends nothing to the reranker once the call is no longer admitted", async () => {
+    const f = await ranked();
+    let checks = 0;
+
+    const result = await call(
+      f,
+      "knowledge.documents",
+      { view: "retrieve", query: "Bearbeitung innerhalb von Minuten abgeschlossen" },
+      {
+        knowledgeRetrievalTurn: createKnowledgeRetrievalTurn(),
+        // Admitted when the call starts, withdrawn while the search runs.
+        beforeEffect: () => (checks += 1) < 2,
+      },
+    );
+
+    expect(result).toMatchObject({ outcome: "failed", reason: "denied" });
+    expect(asked).toEqual([]);
+  });
+
+  it("sends nothing to the reranker once the person detaches the Pod", async () => {
+    const f = await ranked();
+    let checks = 0;
+
+    const result = await call(
+      f,
+      "knowledge.documents",
+      { view: "retrieve", query: "Bearbeitung innerhalb von Minuten abgeschlossen" },
+      {
+        knowledgeRetrievalTurn: createKnowledgeRetrievalTurn(),
+        // The person detaches the Pod while the search runs; the authority itself still holds.
+        beforeEffect: () => {
+          if ((checks += 1) === 2) f.deps.store.updateChat(f.chatId, { localKnowledgeScopes: [] });
+          return true;
+        },
+      },
+    );
+
+    expect(result).toMatchObject({ outcome: "failed", reason: "source-changed" });
+    expect(asked).toEqual([]);
   });
 });

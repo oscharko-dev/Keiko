@@ -23,6 +23,10 @@ import {
   isVerifiedCommitResult,
   type VerifiedCommitResult,
 } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
+import {
+  isPushedDraftDeliveryPhase,
+  type DraftDeliveryRecord,
+} from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
 import { isVerificationKind } from "@oscharko-dev/keiko-contracts/runtime/editor-verification";
 import {
   closedWindowsNotice,
@@ -713,6 +717,18 @@ const BRANCH_OUTCOME_BY_REASON: ReadonlyMap<string, CodingSafeActivityGitOutcome
   ["preflight-block", "branch-preflight"],
 ]);
 
+// Push and pull request refusals the card can name. Every other reason, a GitHub sign-in, a refusal
+// by Git or a provider failure among them, stays `not-done`: only a denied right is `blocked`. The
+// run's delivery record holds the exact reason.
+const DELIVERY_OUTCOME_BY_REASON: ReadonlyMap<string, CodingSafeActivityGitOutcome> = new Map([
+  ["completed", "completed"],
+  ["approval-required", "waiting-for-approval"],
+  ["authority-denied", "blocked"],
+  ["remote-drift", "changed"],
+  ["issue-drift", "changed"],
+  ["payload-changed", "changed"],
+]);
+
 const GIT_SYNC_COMPLETED_STATUSES: ReadonlySet<string> = new Set(["succeeded", "up-to-date"]);
 
 function gitStepOutcome(status: string): CodingSafeActivityGitOutcome {
@@ -745,17 +761,19 @@ function gitResultOutcome(git: CodingRuntimeGitResult): CodingSafeActivityGitOut
 }
 
 /**
- * Server-private live presentation of one answered Git step (stage, unstage, fetch, pull, branch or
- * the verified commit): how it really ended, in the contract's closed words, from the result the
- * model received. The facade answers a refusal as a completed call that carries it, so without this
- * the card reads "Succeeded" for a commit that never happened (lab T37, #4271). A read, a prepared
- * proposal and every other result present nothing.
+ * Server-private live presentation of one answered Git step (stage, unstage, fetch, pull, branch,
+ * the verified commit, a push or a pull request): how it really ended, in the contract's closed
+ * words, from the result the model received. The facade answers a refusal as a completed call that
+ * carries it, so without this the card reads "Succeeded" for a commit that never happened (lab T37,
+ * #4271). A read, a stage or unstage that is only prepared and every other result present nothing.
+ * `intent` is what a delivery call asked for: its record serves the push and the pull request alike.
  */
 export function codingToolGitPresentation(
   result: CodingToolResult,
+  intent?: DeliveryIntent,
 ): CodingSafeActivityToolPresentation {
   if (result.status !== "completed") return {};
-  const gitOutcome = gitStepOutcomeOf(result);
+  const gitOutcome = gitStepOutcomeOf(result, intent);
   // Stage and unstage share the `keiko_git_stage` tool name: the row names which one it was (U-49).
   const gitAction = "git" in result ? gitIndexAction(result.git) : undefined;
   if (gitOutcome === undefined && gitAction === undefined) return {};
@@ -806,15 +824,48 @@ export function codingToolGitProposalPresentation(
   return proposalId === undefined ? {} : { gitProposalRef: codingGitProposalRef(proposalId) };
 }
 
-function gitStepOutcomeOf(result: CodingToolResult): CodingSafeActivityGitOutcome | undefined {
-  if ("verifiedCommit" in result) {
-    const outcome = commitOutcome(result.verifiedCommit);
-    // A proposal answered with `approvalDisposition: "ready"` needs no decision: policy authorized
-    // it or the person already approved it, and only its execute step is left. It must not claim
-    // to wait for a human (lab 2026-11-27, Full access).
-    return outcome === "waiting-for-approval" && result.approvalDisposition === "ready"
-      ? "prepared"
-      : outcome;
+/**
+ * A proposal answered with `approvalDisposition: "ready"` needs no decision: policy authorized it or
+ * the person already approved it, and only its execute step is left. It must not claim to wait for a
+ * human (lab 2026-11-27, Full access).
+ */
+function proposalOutcome(
+  outcome: CodingSafeActivityGitOutcome,
+  approvalDisposition: "ready" | undefined,
+): CodingSafeActivityGitOutcome {
+  return outcome === "waiting-for-approval" && approvalDisposition === "ready"
+    ? "prepared"
+    : outcome;
+}
+
+type DeliveryIntent = Extract<CodingToolActionRequest, { readonly action: "delivery" }>["intent"];
+
+/**
+ * How a push or a pull request ended. A record speaks of the newest delivery step, not of the one
+ * asked for: a second `keiko_pull_request` may answer with the completed push, and a second push
+ * with the pull request proposed since. So the phase says whether THIS step happened.
+ */
+function deliveryOutcome(
+  record: DraftDeliveryRecord,
+  intent: DeliveryIntent | undefined,
+): CodingSafeActivityGitOutcome {
+  const { phase, reason } = record;
+  if (intent === "push" && isPushedDraftDeliveryPhase(phase)) return "completed";
+  if (intent === "pull-request" && phase === "pushed") return "not-done";
+  return DELIVERY_OUTCOME_BY_REASON.get(reason) ?? "not-done";
+}
+
+function gitStepOutcomeOf(
+  result: CodingToolResult,
+  intent: DeliveryIntent | undefined,
+): CodingSafeActivityGitOutcome | undefined {
+  if ("verifiedCommit" in result)
+    return proposalOutcome(commitOutcome(result.verifiedCommit), result.approvalDisposition);
+  if ("draftDelivery" in result) {
+    const delivery = result.draftDelivery;
+    const outcome =
+      delivery.status === "recorded" ? deliveryOutcome(delivery.record, intent) : "not-done";
+    return proposalOutcome(outcome, result.approvalDisposition);
   }
   return "git" in result ? gitResultOutcome(result.git) : undefined;
 }

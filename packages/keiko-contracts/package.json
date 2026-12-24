@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-contracts",
-  "version": "1.8.2",
+  "version": "1.9.0",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Internal workspace package: shared Keiko contracts. Not published independently.",
@@ -138,6 +138,10 @@
     "./runtime/chat-tool-server-question": {
       "types": "./dist/chat-tool-server-question.d.ts",
       "import": "./dist/chat-tool-server-question.js"
+    },
+    "./runtime/chat-turn-page": {
+      "types": "./dist/chat-turn-page.d.ts",
+      "import": "./dist/chat-turn-page.js"
     },
     "./runtime/desktop-chat-stream-wire": {
       "types": "./dist/desktop-chat-stream-wire.d.ts",

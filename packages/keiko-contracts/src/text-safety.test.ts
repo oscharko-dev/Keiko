@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  boundedFileName,
   containsAbsolutePath,
   containsPseudoRoleMarker,
   hasControlCharacter,
@@ -199,5 +200,30 @@ describe("isLocalAbsolutePath", () => {
     "1:\\repo",
   ])("refuses %j", (value) => {
     expect(isLocalAbsolutePath(value)).toBe(false);
+  });
+});
+
+describe("boundedFileName", () => {
+  it("leaves a name that fits as it is", () => {
+    expect(boundedFileName("report.pdf", 10)).toBe("report.pdf");
+  });
+
+  it.each([
+    ["one ending", `${"a".repeat(40)}.pdf`, `${"a".repeat(15)}….pdf`],
+    ["the ending of a document sent as text", `${"a".repeat(40)}.docx.txt`, "aaaaaaaaaa….docx.txt"],
+    ["no ending", "a".repeat(40), `${"a".repeat(19)}…`],
+    [
+      "an ending longer than the bound",
+      `a.${"b".repeat(12)}.${"c".repeat(12)}`,
+      "a.bbbbbbbbbbbb.cccc…",
+    ],
+  ])("cuts a name with %s before what names its kind", (_label, name, shown) => {
+    expect(boundedFileName(name, 20)).toBe(shown);
+  });
+
+  it("splits no character at the cut", () => {
+    const name = `${"a".repeat(14)}😀${"b".repeat(9)}.png`;
+    expect(boundedFileName(name, 20)).toBe(`${"a".repeat(14)}….png`);
+    expect(boundedFileName(name, 21)).toBe(`${"a".repeat(14)}😀….png`);
   });
 });

@@ -21,6 +21,8 @@
 // status just makes the one exit visible instead of requiring the operator to already know it exists.
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Icons } from "../../Icons";
+import { InlineMessage } from "../shared/InlineMessage";
 import type { CodingWorkbenchOperatorDecision } from "@oscharko-dev/keiko-contracts";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
@@ -39,6 +41,8 @@ import {
   type ApprovalRun,
 } from "./useCodingWorkbenchApprovalExpiry";
 import styles from "./CodingWorkbenchWindow.module.css";
+
+const InfoIcon = Icons.info;
 
 export interface CodingWorkbenchTrustAffordanceProps {
   /** The settled run-bound repository identity, or null while its binding is unavailable. */
@@ -103,7 +107,15 @@ export function CodingWorkbenchTrustAffordance({
   const pending = visiblePendingTrustDecision(repository, worktreeGrant, target, acceptedPauseKey);
   const expired = useCodingWorkbenchApprovalExpiry(runState, pending !== undefined);
   if (expired)
-    return <output className={styles.helpText}>{t("codingWorkbench.trust.expired")}</output>;
+    return (
+      <InlineMessage
+        tone="info"
+        compact
+        announce
+        icon={<InfoIcon size={18} />}
+        title={t("codingWorkbench.trust.expired")}
+      />
+    );
   if (pending === undefined) return null;
   const onAllow = (): void => {
     acceptDecision(pending.onAllow, pending.pauseKey, setAcceptedPauseKey);

@@ -1,0 +1,192 @@
+/* The result card of a request (design-system/coding-workbench-frame.html#turn). The change card
+   around it owns the border and the inline padding. */
+.cmpTurnSummary {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--space-4);
+  min-inline-size: 0;
+  padding-block: var(--space-5);
+}
+
+.cmpTurnHeader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  align-items: baseline;
+}
+
+.cmpTurnHeader h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--text-body) / var(--leading-snug, 1.3) var(--font-ui);
+}
+
+.cmpTurnDuration {
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmpTurnLines {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-4);
+  font: var(--text-caption) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmpTurnLines [data-lines="added"] {
+  color: var(--feedback-success);
+}
+
+.cmpTurnLines [data-lines="removed"] {
+  color: var(--feedback-danger);
+}
+
+.cmpTurnFiles,
+.cmpTurnLinesList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The row's own padding stands outside, so its icon lines up with the title above it. */
+.cmpTurnFiles {
+  margin-inline: calc(-1 * var(--space-3));
+}
+
+.cmpTurnFile {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--control-height-sm);
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-3);
+  background: transparent;
+  color: var(--text-primary);
+  font: var(--text-label) var(--font-mono);
+  text-align: start;
+}
+
+button.cmpTurnFile {
+  cursor: pointer;
+}
+
+button.cmpTurnFile:hover {
+  background: var(--surface-secondary);
+}
+
+button.cmpTurnFile:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.cmpTurnFile > svg {
+  flex: none;
+}
+
+.cmpTurnFile > svg:last-child {
+  color: var(--text-tertiary);
+}
+
+/* A row that opens nothing keeps the place of the mark, so the counts stay in one column. */
+span.cmpTurnFile {
+  padding-inline-end: calc(var(--space-3) + 14px + var(--space-4));
+}
+
+.cmpTurnFile > .cmpTurnLines {
+  margin-inline-start: auto;
+}
+
+.cmpTurnFolder {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.cmpTurnFile:not(:has(.cmpTurnLines)) > svg:last-child {
+  margin-inline-start: auto;
+}
+
+.cmpTurnLinesList {
+  display: grid;
+  gap: var(--space-2);
+  border-block-start: 1px solid var(--border-subtle);
+  padding-block-start: var(--space-4);
+  color: var(--text-primary);
+  font-size: var(--text-label);
+}
+
+.cmpTurnLinesList > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  align-items: center;
+  min-block-size: var(--control-height-sm);
+}
+
+.cmpTurnLinesList > li > svg {
+  flex: none;
+}
+
+.cmpTurnLinesList > li[data-tone="success"] > svg {
+  color: var(--feedback-success);
+}
+
+.cmpTurnLinesList > li[data-tone="warning"] > svg {
+  color: var(--feedback-warning);
+}
+
+.cmpTurnLinesList > li[data-tone="failure"] > svg {
+  color: var(--feedback-danger);
+}
+
+.cmpTurnWhy {
+  color: var(--text-secondary);
+}
+
+.cmpTurnLineEnd {
+  display: inline-flex;
+  gap: var(--space-3);
+  margin-inline-start: auto;
+}
+
+.cmpTurnHelp {
+  flex-basis: 100%;
+  margin: 0;
+  padding-inline-start: calc(14px + var(--space-4));
+  color: var(--text-secondary);
+}
+
+.cmpTurnActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.cmpTurnHint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+@container (max-width: 34rem) {
+  .cmpTurnWhy {
+    flex-basis: 100%;
+    padding-inline-start: calc(14px + var(--space-4));
+  }
+
+  .cmpTurnLineEnd {
+    flex-wrap: wrap;
+    margin-inline-start: calc(14px + var(--space-4));
+  }
+}

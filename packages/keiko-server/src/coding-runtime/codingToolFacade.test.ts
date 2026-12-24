@@ -3522,7 +3522,10 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
 // carries the refusal, so the Workbench card read "Succeeded" for a commit that never happened. The
 // presentation names, in the contract's closed words, how the step the model received really ended.
 describe("CodingToolFacade Git presentation (#4271)", () => {
-  const completedWith = (field: "verifiedCommit" | "git", value: unknown): CodingToolResult =>
+  const completedWith = (
+    field: "verifiedCommit" | "draftDelivery" | "git",
+    value: unknown,
+  ): CodingToolResult =>
     ({
       status: "completed",
       evidence: [{ kind: "governed-delegate", code: "completed" }],
@@ -3612,6 +3615,58 @@ describe("CodingToolFacade Git presentation (#4271)", () => {
     expect(codingToolGitPresentation(completedWith("verifiedCommit", proposal))).toEqual({
       gitOutcome: "waiting-for-approval",
     });
+  });
+
+  // Real Windows, 2026-12-22: a refused push read "Succeeded", so a person took it for done.
+  it.each([
+    ["pushed", "completed", "completed"],
+    ["draft-created", "completed", "completed"],
+    ["push-proposed", "approval-required", "waiting-for-approval"],
+    ["recovery-required", "authority-denied", "blocked"],
+    ["recovery-required", "approval-invalid", "not-done"],
+    ["recovery-required", "preflight-failed", "not-done"],
+    ["recovery-required", "remote-drift", "changed"],
+    ["recovery-required", "issue-drift", "changed"],
+    ["recovery-required", "payload-changed", "changed"],
+    ["recovery-required", "github-access-required", "not-done"],
+    ["recovery-required", "provider-failed", "not-done"],
+    ["pushing", "in-flight", "not-done"],
+  ] as const)("presents a delivery recorded %s/%s as %s", (phase, reason, gitOutcome) => {
+    const recorded = { status: "recorded", record: { phase, reason } };
+    expect(codingToolGitPresentation(completedWith("draftDelivery", recorded))).toEqual({
+      gitOutcome,
+    });
+  });
+
+  // One record serves both steps, so the step asked for decides what its phase means.
+  it.each([
+    ["push", "pushed", "completed", "completed"],
+    ["push", "pr-proposed", "approval-required", "completed"],
+    ["push", "recovery-required", "remote-drift", "changed"],
+    ["pull-request", "pushed", "completed", "not-done"],
+    ["pull-request", "pr-proposed", "approval-required", "waiting-for-approval"],
+    ["pull-request", "draft-created", "completed", "completed"],
+  ] as const)("presents a %s answered %s/%s as %s", (intent, phase, reason, gitOutcome) => {
+    const recorded = { status: "recorded", record: { phase, reason } };
+    expect(codingToolGitPresentation(completedWith("draftDelivery", recorded), intent)).toEqual({
+      gitOutcome,
+    });
+  });
+
+  it("presents a push proposal answered ready as prepared, and an unrecorded delivery as not done", () => {
+    const proposal = {
+      status: "recorded",
+      record: { phase: "push-proposed", reason: "approval-required" },
+    };
+    expect(
+      codingToolGitPresentation({
+        ...completedWith("draftDelivery", proposal),
+        approvalDisposition: "ready",
+      } as CodingToolResult),
+    ).toEqual({ gitOutcome: "prepared" });
+    expect(
+      codingToolGitPresentation(completedWith("draftDelivery", { status: "unavailable" })),
+    ).toEqual({ gitOutcome: "not-done" });
   });
 
   // U-49: stage and unstage share the `keiko_git_stage` tool name, so the row learns which one it

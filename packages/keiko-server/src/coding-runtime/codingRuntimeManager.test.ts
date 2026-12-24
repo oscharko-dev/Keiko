@@ -4003,6 +4003,114 @@ describe("coding runtime manager", () => {
     });
   });
 
+  it.each(["used", "declined"] as const)(
+    "still asks for the 65th approval of a run after 64 %s ones (#4885)",
+    async (decision) => {
+      const fixture = createManagedFixture();
+      const child = fakeChild();
+      const events: CodingWorkbenchRuntimeEvent[] = [];
+      const codingToolApprovals = createCodingToolApprovalBridge();
+      let ask: ((event: SidecarPermissionEvent) => void) | undefined;
+      const manager = createTestCodingRuntimeManager({
+        processEnv: {},
+        supervisor: testSupervisor(() => child.handle),
+        codingToolApprovals,
+        openCodeLifecycleAdapter: {
+          handshake: (input) => {
+            ask = input.onPermission;
+            return Promise.resolve({ ok: true });
+          },
+        },
+        onRuntimeEvent: (event) => {
+          events.push(event);
+        },
+        now: () => Date.parse("2026-07-07T13:00:00.000Z"),
+        nowIso: () => "2026-07-07T13:00:00.000Z",
+      });
+      await manager.start(
+        launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      );
+
+      for (let index = 1; index <= 65; index += 1) {
+        const id = `ses_1:call_branch_${String(index)}`;
+        const branchName = `feature/x-${String(index)}`;
+        const request = {
+          action: "git" as const,
+          operation: "branch" as const,
+          branchName,
+          actionId: id,
+          idempotencyKey: id,
+        };
+        const approvalDigest = codingToolApprovalBindingDigest("run-1988", request);
+        const projected = projectOpenCodePermissionEvent(
+          {
+            id: `evt_${String(index)}`,
+            type: "permission.asked",
+            properties: {
+              id: `per_${String(index)}`,
+              sessionID: "ses_1",
+              permission: OPENCODE_GOVERNED_ACTION_PERMISSION,
+              patterns: ["branch"],
+              always: [],
+              metadata: {
+                kind: "command-execution",
+                actionClass: "command-execution",
+                reasonCode: "approval-required",
+                expiresAt: "2026-07-07T14:00:00.000Z",
+                actionKind: "git-branch",
+                scopeLabel: "workspace-scope",
+                risk: "medium",
+                policyReason: "approval-required",
+                commandLabel: "branch",
+                actionId: id,
+                idempotencyKey: id,
+                approvalId: id,
+                approvalDigest,
+                targetPathHash: createHash("sha256").update(branchName, "utf8").digest("hex"),
+                branchName,
+              },
+            },
+          },
+          "ses_1",
+        );
+        if (projected === undefined || ask === undefined)
+          throw new Error("expected a governed ask");
+        events.length = 0;
+        ask(projected);
+        await settle();
+        expect({ index, kinds: events.map((event) => event.kind) }).toEqual({
+          index,
+          kinds: ["permission-requested"],
+        });
+        if (decision === "declined") {
+          manager.declineApproval?.({
+            runId: "run-1988",
+            requestId: projected.requestId,
+            actionKind: "git-branch",
+          });
+          continue;
+        }
+        const issued = manager.issueApproval({
+          runId: "run-1988",
+          requestId: projected.requestId,
+          actionKind: "git-branch",
+          approvedByUserId: "operator",
+        });
+        expect({ index, ok: issued.ok }).toEqual({ index, ok: true });
+        expect(
+          codingToolApprovals.consume({
+            runId: "run-1988",
+            request: {
+              ...request,
+              approvalProof: { approvalId: id, approvalDigest },
+            },
+            nowMs: Date.parse("2026-07-07T13:00:00.000Z"),
+          }),
+        ).toBe(true);
+      }
+    },
+  );
+
   it("rolls back the issued approval when verification bridge activation fails", async () => {
     const fixture = createManagedFixture();
     const harness = createSpawnHarness();

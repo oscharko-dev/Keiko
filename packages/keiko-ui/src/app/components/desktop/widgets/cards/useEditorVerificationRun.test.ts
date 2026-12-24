@@ -65,29 +65,30 @@ class FakeEventSource {
   }
 }
 
-// A report carries the steps its verdict came from: the contract refuses a verdict over none.
-function completed(overall: "passed" | "failed"): Record<string, unknown> {
+// A report whose one check ended as the run did, so its overall status is the one its checks add up to.
+function completed(overall: string): Record<string, unknown> {
   return {
     report: {
       workspaceRoot: "/ws",
       results: [
         {
-          kind: "typecheck",
-          scriptName: "check",
+          kind: "test",
+          scriptName: "test",
           command: "npm",
-          args: ["run", "check"],
+          args: ["test"],
           status: overall,
-          exitCode: overall === "passed" ? 0 : 1,
+          exitCode: null,
           signal: null,
-          durationMs: 2,
+          durationMs: 1,
           truncated: false,
           redacted: true,
           outputSummary: "",
-          appliedLimits: ["wall-time", "output-size", "memory", "network"].map((dimension) => ({
-            dimension,
-            limit: dimension === "network" ? "none" : 1,
-            enforced: true,
-          })),
+          appliedLimits: [
+            { dimension: "wall-time", limit: 1, enforced: true },
+            { dimension: "output-size", limit: 1, enforced: true },
+            { dimension: "memory", limit: 0, enforced: false },
+            { dimension: "network", limit: "none", enforced: true },
+          ],
         },
       ],
       overallStatus: overall,
@@ -101,6 +102,7 @@ function completed(overall: "passed" | "failed"): Record<string, unknown> {
         "timed-out": 0,
         cancelled: 0,
         "resource-exceeded": 0,
+        [overall]: 1,
       },
     },
   };
@@ -292,6 +294,35 @@ describe("useEditorVerificationRun", () => {
     expect(result.current.statusBarRun?.label).toContain("passed");
     expect(source?.closed).toBe(true);
   });
+
+  it.each([
+    ["skipped", "not fully checked"],
+    ["denied", "not verified (denied)"],
+  ])(
+    "settles a run whose checks were %s and never says that it passed",
+    async (overall, verdict) => {
+      const { result } = render();
+      await tick();
+      await act(async () => {
+        result.current.runWorkspaceVerification("test");
+        await Promise.resolve();
+      });
+      await tick();
+      const source = FakeEventSource.instances[0];
+      await act(async () => {
+        source?.emit("run-started", {
+          runId: "run-1",
+          projectId: "/ws",
+          kinds: ["test"],
+          startedAtMs: 1,
+        });
+        source?.emit("run-completed", { runId: "run-1", ...completed(overall) });
+      });
+      await tick();
+      expect(result.current.verificationRunning).toBe(false);
+      expect(result.current.statusBarRun?.label).toBe(`Verification: ${verdict}`);
+    },
+  );
 
   it("waits for the SSE subscriber handshake before starting a run", async () => {
     FakeEventSource.autoOpen = false;

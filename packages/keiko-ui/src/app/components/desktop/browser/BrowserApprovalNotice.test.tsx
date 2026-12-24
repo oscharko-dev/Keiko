@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { stubFetchWithoutChatPage } from "@/test-utils/chat-page-fixture";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserApprovalManagementResult } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
@@ -104,7 +105,7 @@ describe("browser notice authentication lifecycle", () => {
             { status: 404, headers: { "Content-Type": "application/json" } },
           ),
       );
-      vi.stubGlobal("fetch", fetchMock);
+      stubFetchWithoutChatPage(fetchMock);
       await act(async () => {
         const pending =
           surface === "grounded"

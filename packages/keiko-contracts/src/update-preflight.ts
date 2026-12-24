@@ -2,6 +2,8 @@ import type { ReleaseImpactRemediation, ReleaseImpactStateImpact } from "./relea
 import type { UpdateCandidateClaim } from "./update-candidate.js";
 import type { UpdatePortableSidecarSummary, UpdatePortableTarget } from "./update-session.js";
 
+import type { PackageSourceCause } from "./package-source-notice.js";
+
 export const UPDATE_PREFLIGHT_SCHEMA_VERSION = 1 as const;
 
 export const UPDATE_PREFLIGHT_STATUSES = ["current", "update-available", "degraded"] as const;
@@ -78,6 +80,16 @@ export const UPDATE_PREFLIGHT_BLOCKER_CODES = [
   "portable-checksum-mismatch",
   "portable-signing-unverified",
   "portable-sidecar-verification-failed",
+  // npm installations: what the target version changes is read from the published package itself
+  // (ADR-0099, npm updates). `release-impact-not-loaded` means nobody asked for it yet, not a problem.
+  "release-impact-not-loaded",
+  "package-manager-unavailable",
+  "package-folder-not-writable",
+  "package-disk-space-low",
+  "package-sign-in-required",
+  "package-checksum-mismatch",
+  "package-unreadable",
+  "package-download-failed",
 ] as const;
 
 export type UpdatePreflightBlockerCode = (typeof UPDATE_PREFLIGHT_BLOCKER_CODES)[number];
@@ -160,7 +172,14 @@ export interface UpdatePreflightImpactSummary {
   readonly remediations: readonly ReleaseImpactRemediation[];
 }
 
-export interface UpdatePreflightReport {
+export interface UpdatePreflightSourceFailure {
+  /** Why the configured package source gave no answer, for the calm notice. */
+  readonly packageSourceCause?: PackageSourceCause;
+  /** The status the source answered with, when it answered. */
+  readonly packageSourceHttpStatus?: number;
+}
+
+export interface UpdatePreflightReport extends UpdatePreflightSourceFailure {
   readonly schemaVersion: typeof UPDATE_PREFLIGHT_SCHEMA_VERSION;
   readonly checkedAt: string;
   readonly currentVersion: string;

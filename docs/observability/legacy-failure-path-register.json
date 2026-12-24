@@ -2001,12 +2001,6 @@
     },
     {
       "path": "packages/keiko-server/src/chat-handlers.ts",
-      "owner": "persistRegeneratedChatTurn",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/chat-handlers.ts",
       "owner": "readJsonObject",
       "kind": "unregistered-catch",
       "count": 1
@@ -4413,12 +4407,6 @@
     },
     {
       "path": "packages/keiko-server/src/grounded-repo-semantic-search.ts",
-      "owner": "resolveRepositoryPod",
-      "kind": "unregistered-catch",
-      "count": 2
-    },
-    {
-      "path": "packages/keiko-server/src/grounded-repo-semantic-search.ts",
       "owner": "semanticSearch",
       "kind": "unregistered-catch",
       "count": 1
@@ -4600,12 +4588,6 @@
     {
       "path": "packages/keiko-server/src/local-knowledge-remediation.ts",
       "owner": "probeProvider",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/local-knowledge-remediation.ts",
-      "owner": "safeRealPath",
       "kind": "unregistered-catch",
       "count": 1
     },

@@ -1,36 +1,40 @@
 #!/usr/bin/env node
-
+// node scripts/run-security-mutation-suite.mjs                 every part, then the verdict
+// node scripts/run-security-mutation-suite.mjs --part <id>     one part: did it measure?
+// node scripts/run-security-mutation-suite.mjs --verdict       judges the reports of all parts
+//
+// A part answers only whether it measured. Survivors are judged by the verdict, so that a part that
+// found some and a part that lost its machine can never look the same. Exit 0 is green, 1 a
+// regression, 3 a part without a current report: nothing is known about its sources.
 import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isMainModule } from "./lib/is-main-module.mjs";
+import {
+  MUTATION_PARTS,
+  partConfig,
+  partReport,
+  REPORT_ROOT,
+} from "./lib/security-mutation-parts.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const strykerBin = resolve(repoRoot, "node_modules/@stryker-mutator/core/bin/stryker.js");
+export const NOT_MEASURED = 3;
 
-export const securityMutationSteps = Object.freeze([
-  Object.freeze({
-    args: [strykerBin, "run", "stryker.security.conf.json"],
-    command: process.execPath,
-    label: "general security mutation run",
-  }),
-  Object.freeze({
-    args: [strykerBin, "run", "stryker.debug-launch.security.conf.json"],
-    command: process.execPath,
-    label: "debug-launch security mutation run",
-  }),
-  Object.freeze({
-    args: ["scripts/check-mutation-quality.mjs"],
-    command: process.execPath,
+export const securityMutationRatchets = Object.freeze([
+  {
     label: "general security mutation baseline ratchet",
-  }),
-  Object.freeze({
+    args: ["scripts/check-mutation-quality.mjs"],
+  },
+  {
+    label: "debug-launch security mutation strict ratchet",
     args: [
       "scripts/check-mutation-quality.mjs",
       "--strict",
       "--report",
-      "reports/mutation/debug-launch-security/mutation-report.json",
+      `${REPORT_ROOT}/debug-launch-security/mutation-report.json`,
       "--minimum-score",
       "100",
       "--maximum-survived",
@@ -38,34 +42,113 @@ export const securityMutationSteps = Object.freeze([
       "--maximum-no-coverage",
       "0",
     ],
-    command: process.execPath,
-    label: "debug-launch security mutation strict ratchet",
-  }),
+  },
 ]);
 
-function runStep(step, spawn, log) {
-  log(`mutation-security: RUN - ${step.label}`);
-  const result = spawn(step.command, step.args, {
-    cwd: repoRoot,
-    env: process.env,
-    stdio: "inherit",
-  });
-  const status = typeof result.status === "number" ? result.status : 1;
-  if (status === 0) log(`mutation-security: PASS - ${step.label}`);
-  return status;
+const defaults = () => ({
+  spawn: spawnSync,
+  log: console.log,
+  error: console.error,
+  root: repoRoot,
+  parts: MUTATION_PARTS,
+});
+
+function writeJson(root, path, value) {
+  const target = resolve(root, path);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, `${JSON.stringify(value)}\n`);
 }
 
-export function runSecurityMutationSuite(input = {}) {
-  const spawn = input.spawn ?? spawnSync;
-  const log = input.log ?? console.log;
-  const error = input.error ?? console.error;
-  const failures = [];
-  for (const step of securityMutationSteps) {
-    if (runStep(step, spawn, log) !== 0) failures.push(step.label);
+const readText = (root) => (path) => readFileSync(resolve(root, path), "utf8");
+const readJson = (root) => (path) => JSON.parse(readText(root)(path));
+
+/** Runs one part; it counts as measured only with a report written by this very run. */
+export function runMutationPart(part, input = {}) {
+  const { spawn, log, error, root } = { ...defaults(), ...input };
+  const report = resolve(root, partReport(part.id));
+  rmSync(report, { force: true });
+  const config = `${REPORT_ROOT}/configs/${part.id}.json`;
+  writeJson(root, config, partConfig(part, readText(root)));
+  log(`mutation-security: RUN - ${part.id}`);
+  // Stryker also ends red when a score is below its threshold; that is the verdict's question.
+  spawn(process.execPath, [strykerBin, "run", config], { cwd: root, stdio: "inherit" });
+  if (existsSync(report)) {
+    log(`mutation-security: MEASURED - ${part.id}`);
+    return 0;
   }
+  error(`mutation-security: NOT MEASURED - ${part.id} wrote no report`);
+  return NOT_MEASURED;
+}
+
+/** Whether a part's report is about the sources as they are now; Stryker writes them into it. */
+function isCurrent(root, id) {
+  const path = resolve(root, partReport(id));
+  if (!existsSync(path)) return false;
+  const files = Object.entries(readJson(root)(partReport(id)).files);
+  return files.length > 0 && files.every(([file, { source }]) => source === readText(root)(file));
+}
+
+/** The files of several reports; the slices of one file become one again. */
+function joinFiles(reports) {
+  const joined = {};
+  for (const [path, file] of reports.flatMap((report) => Object.entries(report.files))) {
+    joined[path] = { ...file, mutants: [...(joined[path]?.mutants ?? []), ...file.mutants] };
+  }
+  return joined;
+}
+
+/** Each ratchet judges one report, so the parts of a configuration become the report it names. */
+function joinReports(root, parts) {
+  const read = readJson(root);
+  for (const [config, group] of Map.groupBy(parts, (part) => part.config)) {
+    const reports = group.map(({ id }) => read(partReport(id)));
+    const joined = { ...reports[0], files: joinFiles(reports) };
+    writeJson(root, read(config).jsonReporter.fileName, joined);
+  }
+}
+
+function runRatchets({ spawn, log, error, root }) {
+  const failures = securityMutationRatchets.filter(({ label, args }) => {
+    log(`mutation-security: RUN - ${label}`);
+    const { status } = spawn(process.execPath, args, { cwd: root, stdio: "inherit" });
+    if (status === 0) log(`mutation-security: PASS - ${label}`);
+    return status !== 0;
+  });
   if (failures.length === 0) return 0;
-  error(`mutation-security: FAIL - ${failures.join("; ")}`);
+  error(`mutation-security: FAIL - ${failures.map(({ label }) => label).join("; ")}`);
   return 1;
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = runSecurityMutationSuite();
+/** Judges all parts, or names the ones that measured nothing. */
+export function judgeMutationParts(input = {}) {
+  const deps = { ...defaults(), ...input };
+  const absent = deps.parts.filter(({ id }) => !isCurrent(deps.root, id));
+  if (absent.length > 0) {
+    deps.error(
+      `mutation-security: NOT MEASURED - no current report from ${absent.map(({ id }) => id).join(", ")}`,
+    );
+    return NOT_MEASURED;
+  }
+  joinReports(deps.root, deps.parts);
+  return runRatchets(deps);
+}
+
+/** Every part one after the other, then the verdict; a part without a report stops no other. */
+export function runSecurityMutationSuite(input = {}) {
+  const parts = input.parts ?? MUTATION_PARTS;
+  for (const part of parts) runMutationPart(part, input);
+  return judgeMutationParts(input);
+}
+
+export function main(argv, input = {}) {
+  if (argv.length === 0) return runSecurityMutationSuite(input);
+  if (argv.length === 1 && argv[0] === "--verdict") return judgeMutationParts(input);
+  const part = MUTATION_PARTS.find(({ id }) => argv[0] === "--part" && id === argv[1]);
+  if (part !== undefined && argv.length === 2) return runMutationPart(part, input);
+  (input.error ?? console.error)(
+    `usage: run-security-mutation-suite.mjs [--verdict | --part <${MUTATION_PARTS.map(({ id }) => id).join("|")}>]`,
+  );
+  return 2;
+}
+
+if (isMainModule(import.meta.url)) process.exitCode = main(process.argv.slice(2));

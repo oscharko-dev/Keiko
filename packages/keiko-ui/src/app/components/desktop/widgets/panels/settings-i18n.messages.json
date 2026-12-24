@@ -1899,6 +1899,30 @@
     "en": "Checking the model…",
     "de": "Modell wird geprüft…"
   },
+  "settings.models.roleUnknown": {
+    "en": "Not loaded",
+    "de": "Nicht geladen"
+  },
+  "settings.models.deactivateRefused": {
+    "en": "The model could not be deactivated",
+    "de": "Das Modell konnte nicht deaktiviert werden"
+  },
+  "settings.models.checkNotRun": {
+    "en": "The check could not run",
+    "de": "Die Prüfung konnte nicht durchgeführt werden"
+  },
+  "settings.models.deactivateNotSaved": {
+    "en": "Deactivation not saved",
+    "de": "Deaktivierung nicht gespeichert"
+  },
+  "settings.models.deactivateUnconfirmed": {
+    "en": "Deactivation not confirmed",
+    "de": "Deaktivierung nicht bestätigt"
+  },
+  "settings.models.deactivateFailed": {
+    "en": "Keiko could not confirm that the model was deactivated. Try again.",
+    "de": "Keiko konnte nicht bestätigen, dass das Modell deaktiviert wurde. Versuche es erneut."
+  },
   "settings.models.roleLoadFailed": {
     "en": "The retrieval model settings could not be loaded.",
     "de": "Die Einstellungen für die Suchmodelle konnten nicht geladen werden."

@@ -116,6 +116,7 @@ interface Harness {
   readonly records: ServerLogEvent[];
   readonly context: ManagedMcpInvocationContext;
   readonly recover: ReturnType<typeof vi.fn<() => void>>;
+  readonly rejected: ReturnType<typeof vi.fn<() => void>>;
   readonly begun: string[];
   readonly dispatched: ReturnType<typeof vi.fn<() => boolean>>;
   readonly released: ReturnType<typeof vi.fn<() => void>>;
@@ -222,6 +223,7 @@ function harness(
   const dispatched = vi.fn(() => true);
   const released = vi.fn<() => void>();
   const recover = vi.fn<() => void>();
+  const rejected = vi.fn<() => void>();
   const context: ManagedMcpInvocationContext = {
     invocationId: "invocation-1",
     correlationId: "run-jira-1",
@@ -241,6 +243,7 @@ function harness(
         invocationId: "durable-native-call",
         dispatch: dispatched,
         release: released,
+        reject: rejected,
         acknowledge: () => undefined,
         fail: () => undefined,
       };
@@ -254,6 +257,7 @@ function harness(
     records,
     context,
     recover,
+    rejected,
     begun,
     dispatched,
     released,
@@ -1636,8 +1640,8 @@ describe("a write that does not complete", () => {
     },
   );
 
-  it.each([400, 401, 403, 409, 429, 500])(
-    "never treats native HTTP %s as an acknowledged successful write",
+  it.each([400, 401, 403])(
+    "lets the run go on after Jira refused with its own error document (%s)",
     async (status) => {
       const h = retainingHarness(harness());
       h.http.mockImplementation((request) =>
@@ -1653,12 +1657,35 @@ describe("a write that does not complete", () => {
         body: "Reviewed comment",
       });
       expect(result.isError).toBe(true);
-      expect(h.retained).toMatchObject([{ isError: true, data: { outcome: "unknown" } }]);
-      expect(h.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
-      expect(h.recover).toHaveBeenCalledOnce();
+      expect(result.structuredContent).toMatchObject({ outcome: "rejected" });
+      expect(JSON.stringify(result.structuredContent)).toContain("Native mutation refused");
+      expect(h.rejected).toHaveBeenCalledOnce();
+      expect(h.recover).not.toHaveBeenCalled();
       expect(h.released).not.toHaveBeenCalled();
+      expect(h.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
     },
   );
+
+  // A conflict, a rate limit and a server error say nothing about whether the write was applied.
+  it.each([409, 429, 500])("keeps an ambiguous answer uncertain (%s)", async (status) => {
+    const h = retainingHarness(harness());
+    h.http.mockImplementation((request) =>
+      Promise.resolve(
+        request.method === "GET"
+          ? fixtureRead(new URL(request.url).pathname.replace("/context/rest/api/2", ""), h.state)
+          : response({ errorMessages: ["Native mutation refused"], errors: {} }, status),
+      ),
+    );
+    const client = connect(h, h.pods.connections(undefined, bound(h), runAuthority(h)));
+    const result = await client.call("jira.comment", {
+      issueKey: "SYN-1",
+      body: "Reviewed comment",
+    });
+    expect(result.isError).toBe(true);
+    expect(h.retained).toMatchObject([{ isError: true, data: { outcome: "unknown" } }]);
+    expect(h.rejected).not.toHaveBeenCalled();
+    expect(h.recover).toHaveBeenCalledOnce();
+  });
   it("reports a Jira refusal as an uncertain mutation to the relay's recovery owner", async () => {
     const h = harness();
     h.http.mockImplementation((request) =>

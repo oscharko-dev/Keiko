@@ -18,10 +18,12 @@ import {
 } from "./coding-workbench-runtime-api-validation.js";
 import {
   validateCodingSafeActivityAnswerPage,
+  validateCodingSafeActivitySentPicture,
   validateCodingSafeActivityToolDetail,
   validateCodingSafeActivityFeed,
   validateCodingSafeActivityTextDeltas,
   type CodingSafeActivityAnswerPage,
+  type CodingSafeActivitySentPicture,
   type CodingSafeActivityToolDetail,
   type CodingSafeActivityFeed,
   type CodingSafeActivityTextDelta,
@@ -263,6 +265,30 @@ export function contentFreeCodingAppSessionChannelSnapshot(): CodingAppSessionCh
   return { schemaVersion: CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION, content: null };
 }
 
+interface NullableFieldResponse {
+  readonly noun: string;
+  readonly path: string;
+  readonly field: string;
+  readonly valid: (held: unknown) => boolean;
+}
+
+/** The one shape of a fail-closed read: exact keys, correct version, and one valid field or `null`. */
+function validateNullableFieldResponse<T>(
+  value: unknown,
+  { noun, path, field, valid }: NullableFieldResponse,
+): CodingWorkbenchValidationResult<T> {
+  if (!isRecord(value)) return invalid(`${noun} must be an object`);
+  const errors = exactKeys(value, ["schemaVersion", field], path);
+  if (value.schemaVersion !== CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION) {
+    errors.push(`${path}.schemaVersion is invalid`);
+  }
+  if (!(field in value)) errors.push(`${path}.${field} is required`);
+  else if (value[field] !== null && !valid(value[field])) {
+    errors.push(`${path}.${field} is invalid`);
+  }
+  return result(value, errors);
+}
+
 /**
  * One page of a retained assistant answer the feed names (`fullAnswer`), read over the authenticated
  * channel. Fail-closed like the snapshot (ADR-0141 D6): an unpaired caller, an unknown run or
@@ -282,16 +308,12 @@ export function contentFreeCodingAppSessionAnswerResponse(): CodingAppSessionAns
 export function validateCodingAppSessionAnswerResponse(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingAppSessionAnswerResponse> {
-  if (!isRecord(value)) return invalid("answer response must be an object");
-  const errors = exactKeys(value, ["schemaVersion", "page"], "answerResponse");
-  if (value.schemaVersion !== CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION) {
-    errors.push("answerResponse.schemaVersion is invalid");
-  }
-  if (!("page" in value)) errors.push("answerResponse.page is required");
-  else if (value.page !== null && !validateCodingSafeActivityAnswerPage(value.page).ok) {
-    errors.push("answerResponse.page is invalid");
-  }
-  return result(value, errors);
+  return validateNullableFieldResponse(value, {
+    noun: "answer response",
+    path: "answerResponse",
+    field: "page",
+    valid: (held) => validateCodingSafeActivityAnswerPage(held).ok,
+  });
 }
 
 /**
@@ -313,16 +335,39 @@ export function contentFreeCodingAppSessionToolDetailResponse(): CodingAppSessio
 export function validateCodingAppSessionToolDetailResponse(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingAppSessionToolDetailResponse> {
-  if (!isRecord(value)) return invalid("tool detail response must be an object");
-  const errors = exactKeys(value, ["schemaVersion", "detail"], "toolDetailResponse");
-  if (value.schemaVersion !== CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION) {
-    errors.push("toolDetailResponse.schemaVersion is invalid");
-  }
-  if (!("detail" in value)) errors.push("toolDetailResponse.detail is required");
-  else if (value.detail !== null && !validateCodingSafeActivityToolDetail(value.detail).ok) {
-    errors.push("toolDetailResponse.detail is invalid");
-  }
-  return result(value, errors);
+  return validateNullableFieldResponse(value, {
+    noun: "tool detail response",
+    path: "toolDetailResponse",
+    field: "detail",
+    valid: (held) => validateCodingSafeActivityToolDetail(held).ok,
+  });
+}
+
+/**
+ * One picture a person sent with a message, read over the authenticated channel. Fail-closed like
+ * the snapshot (ADR-0141 D6): an unpaired caller, an unknown run or message, a file that is no
+ * picture and a picture no longer held all receive the same `picture: null` shape.
+ */
+export interface CodingAppSessionSentPictureResponse {
+  readonly schemaVersion: typeof CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION;
+  readonly picture: CodingSafeActivitySentPicture | null;
+}
+
+/** The single source of the fail-closed picture-free response. */
+export function contentFreeCodingAppSessionSentPictureResponse(): CodingAppSessionSentPictureResponse {
+  return { schemaVersion: CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION, picture: null };
+}
+
+/** Validate a sent picture response: exact keys, correct version, a valid picture or `null`. */
+export function validateCodingAppSessionSentPictureResponse(
+  value: unknown,
+): CodingWorkbenchValidationResult<CodingAppSessionSentPictureResponse> {
+  return validateNullableFieldResponse(value, {
+    noun: "sent picture response",
+    path: "sentPictureResponse",
+    field: "picture",
+    valid: (held) => validateCodingSafeActivitySentPicture(held).ok,
+  });
 }
 
 /** The content-free acknowledgement shape returned by pairing and lifecycle endpoints. */

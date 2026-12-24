@@ -82,6 +82,7 @@ import { runMigrations } from "../../../packages/keiko-server/src/store/schema.j
 import { HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "../../../packages/keiko-server/src/task-workspace/active-store.js";
 import { createWorkspaceLifecycleService } from "../../../packages/keiko-server/src/task-workspace/lifecycle.js";
+import { withLocalCheckout } from "../../../packages/keiko-server/src/task-workspace/local-checkout.js";
 import { createWorkspaceMutexRegistry } from "../../../packages/keiko-server/src/task-workspace/mutex.js";
 import { createWorkspaceProvisioningService } from "../../../packages/keiko-server/src/task-workspace/provisioning.js";
 import { createWorkspaceReconciliationService } from "../../../packages/keiko-server/src/task-workspace/reconciliation.js";
@@ -310,6 +311,23 @@ function createRepositoryFixture(config: CodingRuntimeJourneyServerConfig, state
   }
 }
 
+// The composed product wraps the managed lifecycle with the Local and folder selections
+// (`deps.ts`). The Workbench binds the Local checkout as soon as it opens, so a journey server
+// without them answers that with 503 and the window shows a failed checkout.
+function createJourneyLifecycle(
+  options: Parameters<typeof createWorkspaceLifecycleService>[0],
+  uiStore: Parameters<typeof withLocalCheckout>[2],
+): JourneyWorkspaceServices["lifecycle"] {
+  const { activePointerStore, store, evidenceStore, redactString, now } = options;
+  return withLocalCheckout(
+    createWorkspaceLifecycleService(options),
+    activePointerStore,
+    uiStore,
+    store,
+    { evidenceStore, redactString, now },
+  );
+}
+
 function createWorkspaceServices(managedRoot: string): JourneyWorkspaceServices {
   const db = new DatabaseSync(":memory:");
   runMigrations(db);
@@ -335,12 +353,10 @@ function createWorkspaceServices(managedRoot: string): JourneyWorkspaceServices 
     },
     mutex,
   });
-  const lifecycle = createWorkspaceLifecycleService({
-    ...shared,
-    activePointerStore,
-    provisioning,
-    mutex,
-  });
+  const lifecycle = createJourneyLifecycle(
+    { ...shared, activePointerStore, provisioning, mutex },
+    uiStore,
+  );
   const reconciliation = createWorkspaceReconciliationService({
     ...shared,
     activePointerStore,

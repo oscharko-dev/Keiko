@@ -1221,6 +1221,46 @@ describe("coding task selection", () => {
   });
 });
 
+describe("a restored task that the workspace read then leaves", () => {
+  it.each([
+    ["keeps what was typed while the workspace was still being read", true, "", 0],
+    ["discards an empty composer's draft as before", true, "empty", 1],
+    ["discards the draft of a task that was at home here", false, "", 1],
+  ] as const)("%s", async (_name, unreadFirst, composer, resets) => {
+    const onDraftReset = vi.fn();
+    const onDraftHeld = vi.fn();
+    const read = activeWorkspace();
+    const unread = { ...read, loading: true, activeInstance: null };
+    const elsewhere = {
+      ...read,
+      activeInstance: { ...read.activeInstance!, workspaceId: "ws-two" },
+    };
+    const run = snapshot("chat-one");
+    const { result, rerender } = renderHook(
+      ({ workspace, draftWritten }) =>
+        useCodingTaskSession({
+          snapshot: run,
+          active: false,
+          root: "/repo",
+          workspace,
+          selection: undefined,
+          draftWritten,
+          onDraftReset,
+          onDraftHeld,
+        }),
+      { initialProps: { workspace: unreadFirst ? unread : read, draftWritten: false } },
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    const draftWritten = composer !== "empty";
+    rerender({ workspace: unreadFirst ? unread : read, draftWritten });
+    rerender({ workspace: elsewhere, draftWritten });
+    await waitFor(() => expect(result.current.detail).toBeNull());
+    expect(onDraftReset).toHaveBeenCalledTimes(resets);
+    // Kept text is released from the task, or Start would stay refused.
+    if (resets === 0) expect(onDraftHeld).toHaveBeenLastCalledWith(undefined);
+  });
+});
+
 describe("leaving the shown task for another existing one", () => {
   it("preserves the current draft while another task is loading and after its read fails", async () => {
     const attempted = deferred<CodingHistoryDetail>();

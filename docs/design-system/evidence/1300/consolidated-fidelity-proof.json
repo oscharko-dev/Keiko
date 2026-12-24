@@ -4,7 +4,7 @@
   "sourceFiles": [
     {
       "path": "design-system/keiko-ai.css",
-      "sha256": "182e1bf6a116ae9f2cc94006214a64d3c0b710b495090bd13bc72adc8dd9c2da"
+      "sha256": "ad5f3b05d831e195c37af2cccecf30b8170e88267896522209cb174e1a02bbfe"
     },
     {
       "path": "design-system/keiko-data.css",
@@ -24,7 +24,7 @@
     },
     {
       "path": "design-system/keiko-nav.css",
-      "sha256": "a84751a5e33b29484e57914c3d13bb9c165e9ea8bf2c2a5192bbb2e6db8be71b"
+      "sha256": "00d067ece7d3b8707f920d18954b6851ea4d69ab1098e6bd70dd45349c8e99c4"
     },
     {
       "path": "design-system/keiko-semantic-tokens.css",
@@ -131,7 +131,7 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "d52ececafab284bdd30038631838e2bcfa3351006cd85ceb307424ea711393fe",
+  "postCssSha256": "254eb22fed3dfdda7b92024bd286033980ffb3fa89f1fb9a868067743c5ecc96",
   "referenceFiles": [
     "keiko-tokens.css",
     "keiko-semantic-tokens.css",
@@ -144,16 +144,16 @@
   "referenceFileSha256": {
     "keiko-tokens.css": "ebb2520ea5c85953b5dca237026e917330884b0e4639f68e93f8d82608a1681d",
     "keiko-semantic-tokens.css": "aaa597a1d3d28309de222ead883f6a83f05d4ae66747e2d474663c718e3fd845",
-    "keiko-ai.css": "182e1bf6a116ae9f2cc94006214a64d3c0b710b495090bd13bc72adc8dd9c2da",
+    "keiko-ai.css": "ad5f3b05d831e195c37af2cccecf30b8170e88267896522209cb174e1a02bbfe",
     "keiko-data.css": "19182f9152d143b309b2fbf144281d209471808e4c366a936a6b805ff8888270",
     "keiko-dataviz.css": "18d86a59ff212192ab553e80c127b1c6c6a996d7a950c8d9744f1b666d5081b1",
     "keiko-inputs.css": "1051fad455b2a230e130054e6e36bc6f06a8600799a71139bba3a17b13a81408",
-    "keiko-nav.css": "a84751a5e33b29484e57914c3d13bb9c165e9ea8bf2c2a5192bbb2e6db8be71b"
+    "keiko-nav.css": "00d067ece7d3b8707f920d18954b6851ea4d69ab1098e6bd70dd45349c8e99c4"
   },
   "run": {
-    "startedAt": "2026-12-22T21:29:53.250Z",
-    "generatedAt": "2026-12-22T21:30:00.825Z",
-    "repoHeadSha": "a863e36103e974043c3db2970c5222c94296afb8"
+    "startedAt": "2026-12-23T20:17:58.955Z",
+    "generatedAt": "2026-12-23T20:18:05.693Z",
+    "repoHeadSha": "b3f43382f6dbf9e15e771e6612e0334f4837fc9d"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {
@@ -407,7 +407,7 @@
   "boundedRowSmoke": {
     "ok": true,
     "rowCount": 250,
-    "durationMs": 0.19999999995343387,
+    "durationMs": 2.399999998509884,
     "afterScrollTop": 8613,
     "scrollHeight": 9033,
     "clientHeight": 420,

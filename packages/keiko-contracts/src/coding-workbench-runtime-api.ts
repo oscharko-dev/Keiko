@@ -1192,16 +1192,29 @@ export interface CodingWorkbenchRuntimeRevertRequest {
 /** Upper bound on a revert file or line count; matches the approval-review count bound. */
 export const CODING_WORKBENCH_RUNTIME_REVERT_MAX_COUNT = 1_000_000;
 
+/** The most files one turn names; `fileCount` stays the whole count. */
+export const CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES = 100;
+export const CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS = 1_024;
+
+/** One file the turn changed, by its path in the workspace and its changed lines. */
+export interface CodingWorkbenchRuntimeTurnFile {
+  readonly path: string;
+  readonly additions: number;
+  readonly deletions: number;
+}
+
 /**
- * What an undo would do or has done: counts only. `staged` says an undo is in place and a
- * `restore` can bring the changes back; otherwise the counts describe the run's newest turn. No
- * path, patch or message ever rides this projection.
+ * What an undo would do or has done. `staged` says an undo is in place and a `restore` can bring
+ * the changes back; otherwise the counts and files describe the run's newest turn. No patch or
+ * message ever rides this projection; the paths reach only the paired browser that reads the run.
  */
 export interface CodingWorkbenchRuntimeRevertState {
   readonly staged: boolean;
   readonly fileCount: number;
   readonly additions: number;
   readonly deletions: number;
+  /** The first files of the newest turn, in the runtime's order; absent for a staged undo. */
+  readonly files?: readonly CodingWorkbenchRuntimeTurnFile[] | undefined;
   /** What the undo did to the Git index; absent when the turn staged nothing (U-34b). */
   readonly index?: CodingWorkbenchRuntimeRevertIndexOutcome | undefined;
   /**
@@ -1286,6 +1299,7 @@ function validateRevertState(value: unknown, errors: string[]): void {
         "fileCount",
         "additions",
         "deletions",
+        "files",
         "index",
         "indexPathCount",
         "indexIncomplete",
@@ -1305,7 +1319,47 @@ function validateRevertState(value: unknown, errors: string[]): void {
   }
   if (value.indexPathCount !== undefined && !revertCountValid(value.indexPathCount))
     errors.push("revertChannelPayload.indexPathCount is invalid");
+  validateRevertFiles(value, errors);
   validateRevertFlags(value, errors);
+}
+
+function validateRevertFiles(value: Record<string, unknown>, errors: string[]): void {
+  if (value.files !== undefined && !turnFilesValid(value.files, value.fileCount))
+    errors.push("revertChannelPayload.files is invalid");
+}
+
+function turnFilesValid(value: unknown, fileCount: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length <= CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES &&
+    value.length <= Number(fileCount) &&
+    value.every(turnFileValid)
+  );
+}
+
+function turnFileValid(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    exactKeys(value, ["path", "additions", "deletions"], "file").length === 0 &&
+    isCodingWorkbenchTurnFilePath(value.path) &&
+    revertCountValid(value.additions) &&
+    revertCountValid(value.deletions)
+  );
+}
+
+// What a reader of a path cannot see. Joiners and the two emoji presentation marks stay: Persian
+// words and emoji are written with them.
+const HIDDEN_IN_PATH =
+  /(?![\u200c\u200d]|[\ufe0e\ufe0f])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+
+/** A path a list can show on one line as what it is: bounded, and with nothing hidden in it. */
+export function isCodingWorkbenchTurnFilePath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS &&
+    !HIDDEN_IN_PATH.test(value)
+  );
 }
 
 function validateRevertFlags(value: Readonly<Record<string, unknown>>, errors: string[]): void {

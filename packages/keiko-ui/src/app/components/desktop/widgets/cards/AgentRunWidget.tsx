@@ -25,6 +25,7 @@ import {
   type OptionalWidgetTranslate,
 } from "../../../../../lib/optional-widget-i18n";
 import { useSSE } from "../../../../../lib/useSSE";
+import { verificationVerdictLabel } from "../../../../../lib/verification-verdict";
 import type {
   AgentWorkflowId,
   CostClass,
@@ -304,6 +305,10 @@ function canApply(workflow: AgentWorkflowId | null, report: RunReport | null): b
   );
 }
 
+function notRunCount(results: readonly { readonly status: string }[]): number {
+  return results.filter(({ status }) => status === "skipped").length;
+}
+
 function renderVerification(report: RunReport, t: OptionalWidgetTranslate): ReactNode {
   const summary = report.verificationSummary;
   if (summary === undefined) return null;
@@ -312,7 +317,9 @@ function renderVerification(report: RunReport, t: OptionalWidgetTranslate): Reac
       <div className="arun-result-title">{t("agentRunWidget.verification.title")}</div>
       <div className="arun-kv">
         <span>{t("agentRunWidget.field.status")}</span>
-        <strong>{summary.overallStatus}</strong>
+        <strong>
+          {verificationVerdictLabel(t, summary.overallStatus, notRunCount(summary.results))}
+        </strong>
       </div>
       <div className="arun-kv">
         <span>{t("agentRunWidget.field.duration")}</span>
@@ -348,7 +355,9 @@ function renderVerifyReport(report: RunReport, t: OptionalWidgetTranslate): Reac
       <div className="arun-result-title">{t("agentRunWidget.verification.title")}</div>
       <div className="arun-kv">
         <span>{t("agentRunWidget.field.status")}</span>
-        <strong>{report.overallStatus}</strong>
+        <strong>
+          {verificationVerdictLabel(t, report.overallStatus, notRunCount(report.results))}
+        </strong>
       </div>
       {report.results.slice(0, 8).map((result) => (
         <div className="arun-check-row" key={`${result.kind}:${result.command}`}>

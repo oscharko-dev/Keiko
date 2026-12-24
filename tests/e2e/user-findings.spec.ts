@@ -141,7 +141,8 @@ test("uf-4757 a connected folder that holds only a PDF answers from the PDF's te
       reply.url().endsWith("/api/chats/messages/grounded") && reply.request().method() === "POST",
   );
   await window.getByRole("button", { name: "Send message" }).click();
-  expect((await response).status()).toBe(200);
+  // The page's own stream carries the answer; the turn's request is only accepted (chat-turn-page).
+  expect((await response).status()).toBe(202);
   await expect(
     window.getByText("The handbook PDF was read: it carries the PDF witness."),
   ).toBeVisible();

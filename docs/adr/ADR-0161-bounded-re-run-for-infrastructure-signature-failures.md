@@ -109,14 +109,17 @@ pull-request, nightly and tag runs judge one committed tree. The first two are p
 arm64 jobs GitHub left without a runner; run `50950697644` waited 28 minutes for a person. For
 `portable-assets.yml` only the two push builds qualify: a stable tag (`vX.Y.Z`) and the rehearsal of
 `dev` (see the next amendment). A dispatched run of every lane classifies `excluded-lane`: it may carry other inputs, for
-example a published package from the live npm registry, and the person who started it is watching it. The stable tag build is re-run whole, never by its failed jobs, because its
-npm root and its portable bundle must come from one attempt. That repeats the targets that had passed,
-the accepted price of the one-attempt rule. The tag build of 1.5.19 (run `50351243111`, 2026-12-18) lost
+example a published package from the live npm registry, and the person who started it is watching it. The stable tag build re-runs its failed jobs (amended 2026-12-24, below; until then
+it was re-run whole). The tag build of 1.5.19 (run `50351243111`, 2026-12-18) lost
 its arm64 staging job to a missing runner; a person re-ran only the failed job, the
 assembly of that second attempt failed, and the whole build had to run again. Six pull-request runs of the
 native-boundary lane lost their only job the same way between 2026-12-17 and 2026-12-18 (for example
 run `50323781993`). A release publish keeps the bound of one
 re-run in `classifyRunJobs`.
+
+`nightly-test-control.yml` joined the same day. It calls `ci.yml` for one commit of `dev`, so a second
+execution asserts what the first one would have. Run `51022576677` got no runner for two macOS jobs;
+without a finished night the process control stops the reuse of proofs until a person starts it again.
 
 A pull-request run is re-run only while an open pull request has the head it measured **and** no later
 run of the same workflow exists for that branch; otherwise it classifies `superseded`. A re-run keeps
@@ -145,7 +148,7 @@ completed, so a job without a runner still waits for the slowest job beside it.
 **Amendment (#4931, 2026-12-22, second): the dev rehearsal.** The rehearsal of `5b845fb5` (run
 `51041016639`) stayed red because GitHub ended both of its macOS arm64 jobs after 15 minutes in the
 queue; nothing had run. A rehearsal is now re-run too, under D1-D3, with the same bound of three
-attempts and whole like the tag build. It gives way to pull requests: while any pull-request run of a
+attempts, and whole. It gives way to pull requests: while any pull-request run of a
 workflow with macOS jobs is queued or running, it classifies `deferred` and consumes no attempt. An
 unreadable list of active runs defers as well. Because no completion event arrives later for a
 deferred run, a sweep on a schedule takes up the newest rehearsal of `dev` again and judges it by the
@@ -161,9 +164,19 @@ job itself, and `continue-on-error` would also hide a real failure.
 tag build follow each other at once and cover about an hour; the shortage above lasted longer. The
 sweep therefore also takes up the newest stable tag build, one attempt at a time, up to eight attempts
 in all; then it stays red and a person decides. The conditions are unchanged: only jobs that never got
-a runner, never a cancelled run, never after the tag moved or was deleted, always the whole run, so the attestation
-and the one-attempt rule are those of any tag build. A tag build does not wait for pull requests, and a
+a runner, never a cancelled run, never after the tag moved or was deleted. A tag build does not wait for pull requests, and a
 rehearsal waits for it.
+
+**Amendment (#4931, 2026-12-24): a tag build keeps what succeeded.** GitHub left the macOS jobs of a
+tag build without a runner five times in a row, and every re-run of the whole build waited for all of
+them again. A stable tag build now re-runs only its failed jobs, automatically and by hand, if its
+tagged commit holds the release code for that; the observer asks GitHub for that one file and re-runs
+the whole build otherwise, so a tag cut earlier is never handed a mix its assembly refuses. The
+assembly and the publisher accept a target staged in an earlier attempt of the same run; an attempt
+newer than the running one is refused, as is a target of another run, commit or tag, and every archive
+stays bound by its digest (`scripts/lib/portable-stage-attempt.mjs`). The macOS stages run the
+secure-read harness themselves, one macOS job less. A dev rehearsal is still re-run whole, because it
+decides again whether it owns a build.
 
 **D5 — Every decision is a redacted record, and dry-run is the default.** The observer writes counts,
 the run id, the workflow file path, the matched signature ids and a fixed reason phrase to its job

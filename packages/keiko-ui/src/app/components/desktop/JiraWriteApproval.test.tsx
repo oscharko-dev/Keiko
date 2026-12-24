@@ -1114,6 +1114,52 @@ it("offers the action preview and decision in German without accessibility viola
   }
 });
 
+it.each([
+  ["de", "Früherer Versuch unbestätigt", "Diese Aktion genehmigen"],
+  ["en", "Earlier attempt not confirmed", "Approve this action"],
+])(
+  "warns before a repeat of an unconfirmed write is approved, in %s (#4905)",
+  async (locale, title, approve) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const view = { ...approval(), sentBefore: true } as ChatToolWriteApprovalView;
+    try {
+      const { container } = render(
+        <I18nProvider>
+          <JiraWriteApproval
+            approval={view}
+            call={call}
+            turnState="pending"
+            observe={vi.fn().mockResolvedValue(view)}
+            decide={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await waitFor(() => expect(screen.getByRole("button", { name: approve })).toBeEnabled());
+      expect(screen.getByText(title)).toBeVisible();
+      expect(await axe(container)).toHaveNoViolations();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  },
+);
+
+it("says nothing about an earlier attempt on a first write (#4905)", async () => {
+  const view = approval();
+  render(
+    <JiraWriteApproval
+      approval={view}
+      call={call}
+      turnState="pending"
+      observe={vi.fn().mockResolvedValue(view)}
+      decide={vi.fn()}
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Approve this action" })).toBeEnabled(),
+  );
+  expect(screen.queryByText("Earlier attempt not confirmed")).toBeNull();
+});
+
 it("reviews a configured MCP action and its arguments through the existing approval controls", async () => {
   const view: ChatToolWriteApprovalView = {
     kind: "mcp-chat-write",
@@ -1508,6 +1554,28 @@ describe("Jira backlog draft approval (#4178)", () => {
       expect(original).toContain("Same description");
       expect(changed).not.toBe(original);
       expect(changed).toContain(shown);
+    });
+
+    // The approval carries Jira's own names; an Epic Link must not read as customfield_10101.
+    it("names the field that carries the parent as Jira names it", async () => {
+      const view = {
+        ...draftApproval(),
+        fields: [{ id: "customfield_10101", name: "Epic Link" }],
+      } as ChatToolWriteApprovalView;
+      const item = { ...base, parent: { fieldId: "customfield_10101", issueKey: "SYN-7" } };
+      const { container } = render(
+        <JiraWriteApproval
+          approval={view}
+          call={{ ...draftCall, arguments: { items: [item] } }}
+          turnState="pending"
+          observe={vi.fn().mockResolvedValue(view)}
+          decide={vi.fn()}
+        />,
+      );
+      await waitFor(() =>
+        expect(container.querySelector("fieldset")).toHaveTextContent("Parent (Epic Link): SYN-7"),
+      );
+      expect(container.querySelector("fieldset")).not.toHaveTextContent("customfield_10101");
     });
 
     it("lists arrays, reads users and options by name and expands long text in place", async () => {

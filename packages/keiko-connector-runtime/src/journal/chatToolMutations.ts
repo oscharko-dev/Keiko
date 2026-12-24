@@ -23,6 +23,7 @@ import type {
   ChatToolMutationLinkCounts,
   ChatToolMutationMetrics,
   ChatToolMutationRecord,
+  UnconfirmedWriteQuery,
   ChatToolMutationPreparation,
   ManagedEffectRefusal,
   ChatToolMutationLocalRefusal,
@@ -227,6 +228,36 @@ function turnBarrier(
     .filter((row): row is ChatToolMutationRecord => row !== undefined);
   return hasInflightBarrier(open, intent) ? "in-flight" : undefined;
 }
+/** The operations that create a ticket; a draft is journaled as creates, one per item. */
+const CREATING_OPERATIONS: ReadonlySet<string> = new Set([
+  "jira.create",
+  "jira.create-issues",
+  "jira.draft",
+]);
+const CREATED_BY = "('jira.create','jira.create-issues')";
+/**
+ * An unconfirmed write of the same kind in this Chat that no confirmed one has answered since. Every
+ * way of creating a ticket is one kind. A request that left Keiko and was never settled, as after a
+ * crash, is unconfirmed too. A confirmed write answers it when it ran on the connection that sent it
+ * or on the one asked from, and carries the same content. Different content is answered by any such
+ * confirmed write, which the person approved after being told; a draft still needs a confirmed
+ * draft item to answer an unconfirmed one.
+ */
+const UNCONFIRMED_EARLIER_WRITE = `SELECT 1 FROM chat_tool_mutations AS sent
+  WHERE sent.chat_id = :chat
+    AND (sent.operation = :operation OR (:creates = 1 AND sent.operation IN ${CREATED_BY}))
+    AND sent.turn_ref <> :turn
+    AND (sent.outcome IN ('unknown','succeeded-unconfirmed') OR sent.phase IN ('dispatched','acknowledged'))
+    AND NOT EXISTS (SELECT 1 FROM chat_tool_mutations AS later
+      WHERE later.chat_id = sent.chat_id
+        AND (later.operation = sent.operation OR (:creates = 1 AND later.operation IN ${CREATED_BY}))
+        AND (later.pod_id IS sent.pod_id OR later.pod_id IS :pod)
+        AND later.outcome = 'succeeded' AND later.created_at >= sent.created_at
+        AND (later.action_digest = sent.action_digest
+          OR (sent.action_digest <> :digest AND sent.batch_digest IS NOT :digest
+            AND (:operation <> 'jira.draft' OR sent.batch_digest IS NULL
+              OR later.batch_digest IS NOT NULL))))
+  LIMIT 1`;
 /**
  * Whether a record may have reached the provider. The turn bound limits single writes, so a record
  * that settled as a local refusal before dispatch (an existing draft item, a value refused before
@@ -409,6 +440,21 @@ class MutationStore implements ChatToolMutationStore {
     const record = this.find(invocationId);
     if (record === undefined) throw journalConflict();
     return record;
+  }
+  /**
+   * Whether this write may repeat one of an earlier turn that reached the provider without a
+   * confirmation. A turn blocks itself; across turns nothing else remembers it (#4905).
+   */
+  unconfirmedEarlierWrite(write: UnconfirmedWriteQuery): boolean {
+    const held = this.db.prepare(UNCONFIRMED_EARLIER_WRITE).get({
+      chat: write.chatId,
+      operation: write.operation,
+      creates: CREATING_OPERATIONS.has(write.operation) ? 1 : 0,
+      turn: write.turnRef,
+      pod: write.podId,
+      digest: write.actionDigest,
+    });
+    return held !== undefined;
   }
   prepare(intent: ChatToolMutationIntent): ChatToolMutationPreparation {
     return this.prepareIntent(intent, false);

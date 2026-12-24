@@ -113,7 +113,7 @@
         font-variant-numeric: tabular-nums;
       }
       .wb-add {
-        color: var(--accent-text);
+        color: var(--feedback-success);
         font-family: var(--font-mono);
       }
       .wb-del {
@@ -321,10 +321,14 @@
             ><i>The formatter lives in src/format/duration.ts. I should read it first…</i>
           </div>
           <div>I'll read the formatter and its callers first.</div>
-          <div class="wb-group">Read 1 file · Ran 1 search ⌄</div>
+          <div class="wb-group">
+            Read 1 file · Ran 1 search
+            <span class="ico" data-licon="chevron" data-size="12" aria-hidden="true"></span>
+          </div>
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Edit file</span
-            ><span class="sub">src/format/duration.ts</span
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Edit file</span><span class="sub">src/format/duration.ts</span
             ><span class="end"><span class="wb-add">+4</span> <span class="wb-del">-2</span></span>
           </div>
           <div class="wb-cmd fail">
@@ -335,13 +339,16 @@
             </div>
           </div>
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Subagent</span
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Subagent</span
             ><span class="sub">explore — Find every caller of formatDuration</span
             ><span class="end">Took 18.4 s</span>
           </div>
           <div class="wb-row">
-            <span class="ic run">◌</span><span class="nm">Run command</span
-            ><span class="sub">npm test -- duration</span><span class="end">Running for 3 s</span>
+            <span class="ic run"><span class="c-live" aria-hidden="true"></span></span
+            ><span class="nm">Run command</span><span class="sub">npm test -- duration</span
+            ><span class="end">Running for 3 s</span>
           </div>
         </figure>
       </section>
@@ -385,7 +392,10 @@
             <ul>
               <li>Announce streaming reasoning to screen readers (the stream is a live log).</li>
               <li>Label it "Unverified" in warning colour; the timeline states that once.</li>
-              <li>Show a thinking duration: the stream carries no reasoning timestamps.</li>
+              <li>
+                Show how long it thought: the stream carries no reasoning timestamps. The living
+                line may count the time since the last event, because Keiko measures that itself.
+              </li>
               <li>Keep it in history, evidence or the Activity Log. It is live content only.</li>
             </ul>
           </div>
@@ -409,20 +419,23 @@
         </div>
         <div class="wb-run">
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Read file</span
-            ><span class="sub">src/format/duration.ts</span>
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Read file</span><span class="sub">src/format/duration.ts</span>
           </div>
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Search in files</span
-            ><span class="sub">formatDuration\(</span>
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Search in files</span><span class="sub">formatDuration\(</span>
           </div>
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Read file</span
-            ><span class="sub">…/src/ui/RunHeader.tsx</span>
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Read file</span><span class="sub">…/src/ui/RunHeader.tsx</span>
           </div>
           <div class="wb-row">
-            <span class="ic run">◌</span><span class="nm">Fetch web page</span
-            ><span class="sub">https://vitest.dev/api/</span
+            <span class="ic run"><span class="c-live" aria-hidden="true"></span></span
+            ><span class="nm">Fetch web page</span><span class="sub">https://vitest.dev/api/</span
             ><span class="end">Running for 2 s</span>
           </div>
         </div>
@@ -596,8 +609,9 @@
         </div>
         <div class="wb-run">
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Edit file</span
-            ><span class="sub">src/format/duration.ts</span
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Edit file</span><span class="sub">src/format/duration.ts</span
             ><span class="end"><span class="wb-add">+4</span> <span class="wb-del">-2</span></span>
           </div>
           <div class="wb-diff">
@@ -678,13 +692,15 @@
           <p>
             The row names the agent and its task ("explore — Find every caller"), runs its clock
             while the child works and opens to the prompt it was given and the report it sent back.
-            When the public event stream carries the child's own steps, they nest under this row
-            with the same row anatomy, indented one level; until then Keiko does not fake them.
+            Many agents, their order, the opened agent and stopping a single one are on
+            <a href="coding-workbench-run.html#agents">Workbench Run</a>. A child's own steps appear
+            only when the runtime delivers them; Keiko does not fake them.
           </p>
         </div>
         <div class="wb-run">
           <div class="wb-row">
-            <span class="ic run">◌</span><span class="nm">Subagent</span
+            <span class="ic run"><span class="c-live" aria-hidden="true"></span></span
+            ><span class="nm">Subagent</span
             ><span class="sub">explore — Find every caller of formatDuration</span
             ><span class="end">Running for 9 s</span>
           </div>
@@ -851,6 +867,16 @@ Review the parser tests.</textarea>
           stay. Before that acknowledgment it directs the reader to Coding History. The visible
           explanation uses an info icon and body-small text on the secondary surface. A single
           standing status outside the scrollable activity log announces the explanation.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          A read that fails says so where its result would appear, with the control that asks again.
+          When the changes list or a file diff reaches its deadline, the message says that reading
+          took too long, not only that it failed. In the Changes view this is the inline message of
+          messages.html, with what happened as its title and the retry as its action. A step whose
+          details were left out of the feed and cannot be read shows one quiet line with "Load
+          again", as a command row does; details that are no longer held say so without a control.
+          Where the composer is too narrow for the model's name, the model button's accessible name
+          and tooltip carry it, in Chat and in the Workbench alike.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           If Keiko cannot load a saved session to continue or fork a task, the run failure gives the

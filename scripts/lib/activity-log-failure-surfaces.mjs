@@ -89,6 +89,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   },
   { owner: "keiko-server", emitterPrefix: "chat-activity", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-message-projection", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "chat-turn-image-route", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-scope-update-log", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-model-wait", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-tool-turn-ending", surface: "bff" },
@@ -266,6 +267,8 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "server", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "workbench-checkout", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "workbench-selection", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "chat-turn-page", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "conversation-attachment-expiry", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "workbench-stream-multiplex", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "sse-write", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "store", surface: "bff" },
@@ -291,6 +294,11 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   {
     owner: "keiko-server",
     emitterPrefix: "update-native-handoff-activity",
+    surface: "runtime-packages",
+  },
+  {
+    owner: "keiko-server",
+    emitterPrefix: "update-package-activity",
     surface: "runtime-packages",
   },
   { owner: "keiko-server", emitterPrefix: "update-session", surface: "runtime-packages" },

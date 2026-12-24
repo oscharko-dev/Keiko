@@ -10,6 +10,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.progress.answer": "Frage beantworten",
   "codingWorkbench.attach.preparing":
     "Deine Dateien werden noch vorbereitet. Sende gleich noch einmal.",
+  "codingWorkbench.attach.rejected.empty": "Leere Datei. Füge eine Datei mit Inhalt hinzu.",
   "codingWorkbench.attach.rejected.unsupported":
     "Aus dieser Datei ließ sich kein Text lesen. Hänge sie in einem anderen Format an oder verweise mit @ auf eine Datei im Arbeitsbereich.",
   "codingWorkbench.attach.rejected.model":
@@ -55,7 +56,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.actionFor": "{action}: {label}",
   "codingWorkbench.schedules.waitsFor.run": "Wartet, bis der laufende Lauf fertig ist.",
   "codingWorkbench.schedules.waitsFor.undo":
-    "Die Änderung wurde zurückgehalten, solange der letzte Durchgang rückgängig gemacht werden konnte. Versuche es erneut, sobald „Letzten Durchgang rückgängig machen“ nicht mehr angeboten wird, zum Beispiel wenn der nächste Lauf startet.",
+    "Die Änderung wurde zurückgehalten, solange die letzte Anfrage rückgängig gemacht werden konnte. Versuche es erneut, sobald „Rückgängig machen“ nicht mehr angeboten wird, zum Beispiel wenn der nächste Lauf startet.",
   "codingWorkbench.schedules.error":
     "Die geplanten Fortsetzungen konnten nicht gelesen oder geändert werden. Bitte erneut versuchen.",
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
@@ -72,7 +73,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.currentRequest": "Aktuelle Anfrage",
   "codingWorkbench.shortcuts.label": "Tastenkürzel",
   "codingWorkbench.shortcuts.close": "Tastenkürzel schließen",
-  "codingWorkbench.shortcuts.review": "Änderungen prüfen",
+  "codingWorkbench.shortcuts.review": "Änderungen ansehen",
   "codingWorkbench.shortcuts.send": "Nachricht senden oder Lauf starten",
   "codingWorkbench.shortcuts.queue": "Nachricht einreihen, während ein Lauf arbeitet",
   "codingWorkbench.shortcuts.answer":
@@ -84,32 +85,148 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Dateien werden möglicherweise gerade geändert. Diesen Lauf anhalten?",
   "codingWorkbench.shortcuts.cancelStop": "Weiterlaufen lassen",
   "codingWorkbench.history.actionLabel": "Coding-Verlauf",
-  "codingWorkbench.turnSummary.title": "Zusammenfassung",
-  "codingWorkbench.turnSummary.review": "Änderungen prüfen",
-  "codingWorkbench.turnSummary.files.one": "1 geänderte Datei · +{additions} −{deletions}",
-  "codingWorkbench.turnSummary.files": "{count} geänderte Dateien · +{additions} −{deletions}",
-  "codingWorkbench.turnSummary.files.undone":
-    "Die Änderungen dieses Durchgangs sind rückgängig gemacht.",
+  "codingWorkbench.turnSummary.title": "Ergebnis",
+  "codingWorkbench.turnSummary.files.one": "1 Datei geändert",
+  "codingWorkbench.turnSummary.files": "{count} Dateien geändert",
+  "codingWorkbench.turnSummary.open.one": "1 offene Änderung",
+  "codingWorkbench.turnSummary.open": "{count} offene Änderungen",
+  "codingWorkbench.turnSummary.undone": "Rückgängig gemacht",
+  "codingWorkbench.turnSummary.stoppedAfter": "Angehalten nach {duration}",
+  "codingWorkbench.turnSummary.lines.added": "Zeilen hinzugefügt: {count}",
+  "codingWorkbench.turnSummary.lines.removed": "Zeilen entfernt: {count}",
+  "codingWorkbench.turnSummary.files.more": "{count} weitere anzeigen",
+  "codingWorkbench.turnSummary.files.fewer": "Weniger anzeigen",
+  "codingWorkbench.turnSummary.files.unlisted":
+    "Hier nicht aufgeführt: {count}. Unter „Änderungen ansehen“ steht jede offene Änderung.",
+  "codingWorkbench.turnSummary.review": "Änderungen ansehen",
   "codingWorkbench.turnSummary.prepareCommit": "Commit vorbereiten",
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Bereite für diese Änderungen einen Commit-Vorschlag vor. Warte vor dem Commit auf meine Prüfung.",
   "codingWorkbench.turnSummary.temporaryDraft":
     "Diese Anfrage gehört zu diesem Repository und Branch. Leere die Eingabe, um zum gespeicherten Entwurf zurückzukehren.",
   "codingWorkbench.turnSummary.draftBlocked": "Sende oder leere zuerst den Text im Eingabefeld.",
+  "codingWorkbench.turnSummary.draftTitle": "Übernimmt die Anfrage in das Eingabefeld",
+  "codingWorkbench.turnSummary.help": "Was tun?",
+  "codingWorkbench.turnSummary.retry": "Erneut versuchen",
+  "codingWorkbench.turnSummary.fix": "Beheben lassen",
+  "codingWorkbench.turnSummary.openGit": "Git öffnen",
+  "codingWorkbench.turnSummary.retryPrompt.run":
+    "Der letzte Lauf endete vorzeitig. Mach mit meiner letzten Anfrage vom jetzigen Stand der Dateien aus weiter.",
+  "codingWorkbench.turnSummary.retryPrompt.commit":
+    "Der Commit ist nicht zustande gekommen. Versuche es noch einmal.",
+  "codingWorkbench.turnSummary.retryPrompt.push":
+    "Der Push ist nicht zustande gekommen. Versuche es noch einmal.",
+  "codingWorkbench.turnSummary.retryPrompt.pullRequest":
+    "Der Pull Request wurde nicht geöffnet. Versuche es noch einmal.",
+  "codingWorkbench.turnSummary.fixPrompt":
+    "Eine Prüfung ist fehlgeschlagen. Finde die Ursache, behebe sie und führe die Prüfung erneut aus.",
   "codingWorkbench.turnSummary.check": "Prüfung",
-  "codingWorkbench.turnSummary.checkPassed": "bestanden",
-  "codingWorkbench.turnSummary.checkFailed": "fehlgeschlagen",
-  "codingWorkbench.turnSummary.checks.passed": "{count} bestanden",
-  "codingWorkbench.turnSummary.checks.failed": "{count} fehlgeschlagen",
-  "codingWorkbench.turnSummary.checks.unchecked": "{count} nicht geprüft",
+  "codingWorkbench.turnSummary.checkPassed": "{verifier} bestanden",
+  "codingWorkbench.turnSummary.checkFailed": "{verifier} fehlgeschlagen",
+  "codingWorkbench.turnSummary.checkPartial": "{verifier} nur teilweise gelaufen",
+  "codingWorkbench.turnSummary.checkNotRun": "{verifier} lief nicht",
+  "codingWorkbench.turnSummary.checkNotRun.plural": "{verifier} liefen nicht",
+  "codingWorkbench.turnSummary.checksNotRun": "Diese Prüfungen liefen nicht: {verifiers}",
+  "codingWorkbench.turnSummary.noCheck": "Keine automatische Prüfung",
+  "codingWorkbench.turnSummary.checkWhy.waiting-for-trust":
+    "Du hast die Build-Dateien dieses Projekts noch nicht erlaubt.",
+  "codingWorkbench.turnSummary.checkWhy.no-runnable-steps":
+    "Keiko hat für diese Änderung keine gefunden.",
+  "codingWorkbench.turnSummary.checkWhy.not-run":
+    "Ein Schritt wurde übersprungen, abgelehnt oder abgebrochen.",
+  "codingWorkbench.turnSummary.checkWhy.isolation-unavailable":
+    "Keiko konnte die Prüfung auf diesem Computer nicht starten.",
+  "codingWorkbench.turnSummary.checkWhy.scripts-refused":
+    "Windows hat eine Skriptdatei nicht ausgeführt, die diese Prüfung braucht.",
+  "codingWorkbench.turnSummary.checkWhy.dependencies-unavailable":
+    "Die Abhängigkeiten des Projekts ließen sich nicht installieren.",
+  "codingWorkbench.turnSummary.checkWhy.check-not-started":
+    "Die Prüfung ließ sich nicht durchführen.",
+  "codingWorkbench.turnSummary.checkWhy.no-check-run":
+    "Keiko hat nach der letzten Änderung keine Prüfung gestartet.",
+  "codingWorkbench.turnSummary.checkWhy.budget-exhausted":
+    "Das Budget des Laufs war vor der Prüfung verbraucht.",
+  "codingWorkbench.turnSummary.checkHelp.waiting-for-trust":
+    "Prüfe erneut. Keiko fragt beim Start der Prüfung noch einmal; erlaube die Build-Dateien dort.",
+  "codingWorkbench.turnSummary.checkHelp.isolation-unavailable":
+    "Bitte deine IT, Keikos Hilfsprogramm freizugeben. Dann prüfe erneut.",
+  "codingWorkbench.turnSummary.checkHelp.scripts-refused":
+    "Meist verhindert das eine Regel deiner Organisation. Führe die Prüfung dort aus, wo Skriptdateien erlaubt sind, zum Beispiel in deiner Build-Pipeline.",
+  "codingWorkbench.turnSummary.checkHelp.dependencies-unavailable":
+    "Prüfe die Paketquelle in den Einstellungen. Dann prüfe erneut.",
+  "codingWorkbench.turnSummary.missed.commit": "Nicht committet",
+  "codingWorkbench.turnSummary.missed.push": "Nicht gepusht",
+  "codingWorkbench.turnSummary.missed.pullRequest": "Pull Request nicht geöffnet",
+  "codingWorkbench.turnSummary.unconfirmed.commit": "Commit nicht bestätigt",
+  "codingWorkbench.turnSummary.unconfirmed.push": "Push nicht bestätigt",
+  "codingWorkbench.turnSummary.unconfirmed.pullRequest": "Pull Request nicht bestätigt",
+  "codingWorkbench.turnSummary.missedWhy.approval-lapsed": "Die Genehmigung galt nicht mehr.",
+  "codingWorkbench.turnSummary.missedWhy.changed":
+    "Die Dateien oder der Branch haben sich inzwischen geändert.",
+  "codingWorkbench.turnSummary.missedWhy.check-failed": "Eine Prüfung ist fehlgeschlagen.",
+  "codingWorkbench.turnSummary.missedWhy.conflicts": "In Dateien stehen noch Merge-Konflikte.",
+  "codingWorkbench.turnSummary.missedWhy.failed": "Git hat einen Fehler gemeldet.",
+  "codingWorkbench.turnSummary.missedWhy.git-busy":
+    "Ein anderer Lauf oder Git-Schritt hat diesen Ordner gerade benutzt.",
+  "codingWorkbench.turnSummary.missedWhy.git-refused":
+    "Git oder eine Regel dieses Projekts hat es nicht zugelassen.",
+  "codingWorkbench.turnSummary.missedWhy.github-access":
+    "Keiko hat für dieses Projekt keinen Zugang zu GitHub.",
+  "codingWorkbench.turnSummary.missedWhy.message-rules":
+    "Die Commit-Nachricht entspricht nicht den Regeln dieses Projekts.",
+  "codingWorkbench.turnSummary.missedWhy.not-allowed": "Dieser Lauf durfte das nicht.",
+  "codingWorkbench.turnSummary.missedWhy.not-approved": "Es wurde nicht genehmigt.",
+  "codingWorkbench.turnSummary.missedWhy.not-reviewable":
+    "Die Änderung ließ sich nicht vollständig zur Genehmigung zeigen.",
+  "codingWorkbench.turnSummary.missedWhy.prepared":
+    "Keiko hat es vorbereitet, aber nicht ausgeführt.",
+  "codingWorkbench.turnSummary.missedWhy.protected-branch":
+    "Keiko committet nicht auf einen geschützten Branch.",
+  "codingWorkbench.turnSummary.missedWhy.signing": "Git konnte den Commit nicht signieren.",
+  "codingWorkbench.turnSummary.missedWhy.unchecked":
+    "Keine bestandene Prüfung deckt die Änderung ab.",
+  "codingWorkbench.turnSummary.missedWhy.unconfirmed":
+    "Es gibt keine Bestätigung, dass es geklappt hat.",
+  "codingWorkbench.turnSummary.missedWhy.unknown": "Keiko konnte es nicht ausführen.",
+  "codingWorkbench.turnSummary.missedWhy.unsaved": "Im Editor sind ungespeicherte Änderungen.",
+  "codingWorkbench.turnSummary.missedHelp.git-refused": "Sieh dir den Branch im Git-Fenster an.",
+  "codingWorkbench.turnSummary.missedHelp.not-allowed": "Mach es selbst im Git-Fenster.",
+  "codingWorkbench.turnSummary.missedHelp.not-reviewable": "Prüfe und committe sie im Git-Fenster.",
+  "codingWorkbench.turnSummary.missedHelp.unsaved":
+    "Speichere die Dateien im Editor. Dann versuche es erneut.",
+  "codingWorkbench.turnSummary.missedHelp.protected-branch":
+    "Nimm einen eigenen Branch für die Aufgabe.",
+  "codingWorkbench.turnSummary.missedHelp.signing":
+    "Prüfe die Signatur-Einrichtung von Git. Dann versuche es erneut.",
+  "codingWorkbench.turnSummary.missedHelp.github-access":
+    "Prüfe die GitHub-Verbindung in Knowledge Pods und in den Einstellungen. Dann versuche es erneut.",
+  "codingWorkbench.turnSummary.missedHelp.unconfirmed":
+    "Sieh im Git-Fenster nach, bevor du es erneut versuchst.",
+  "codingWorkbench.turnSummary.runFailed": "Lauf fehlgeschlagen",
+  "codingWorkbench.turnSummary.failureWhy.provider-failed":
+    "Der Modelldienst hat die Antwort nicht abgeschlossen.",
+  "codingWorkbench.turnSummary.failureWhy.stream-incomplete":
+    "Die Verbindung zum Modell ist während der Antwort abgebrochen.",
+  "codingWorkbench.turnSummary.failureWhy.turn-rejected":
+    "Das Modell hat die Anfrage nicht angenommen.",
+  "codingWorkbench.turnSummary.failureWhy.output-exhausted":
+    "Das Modell hat seine Antwortlänge verbraucht, bevor es fertig war.",
+  "codingWorkbench.turnSummary.failureWhy.empty-answer":
+    "Das Modell hat eine leere Antwort geschickt.",
+  "codingWorkbench.turnSummary.failureWhy.invalid-tool-call":
+    "Das Modell hat einen Schritt geschickt, den Keiko nicht ausführen kann.",
+  "codingWorkbench.turnSummary.failureWhy.provider-unavailable": "Das Modell war nicht erreichbar.",
+  "codingWorkbench.turnSummary.failureWhy.time-limit": "Der Lauf hat sein Zeitlimit erreicht.",
+  "codingWorkbench.turnSummary.failureWhy.edits-refused":
+    "Die Änderungen des Modells passten nicht zu den Dateien.",
   "codingWorkbench.verification.incomplete": "Fertig, nicht vollständig geprüft",
-  "codingWorkbench.verification.notChecked":
-    "Nicht geprüft: {verifier} – diese Änderung ist nicht verifiziert",
   "codingWorkbench.verification.recheckPrompt":
     "Führe die Prüfung „{verifier}“ für diese Änderungen erneut aus.",
-  "codingWorkbench.verification.recheckDraft": "Prüfauftrag in das Eingabefeld übernehmen",
+  "codingWorkbench.verification.recheckAllPrompt":
+    "Führe die Prüfung des Projekts für diese Änderungen aus.",
   "codingWorkbench.verification.recheck": "Erneut prüfen",
-  "codingWorkbench.verification.details": "Details",
+  "codingWorkbench.verification.checkNow": "Jetzt prüfen",
+  "codingWorkbench.verification.continue": "Fortsetzen",
   "codingWorkbench.activity.technicalDetails": "Technische Details",
   "codingWorkbench.activity.expandAnswer": "Alle anzeigen ({count} Zeilen)",
   "codingWorkbench.activity.foldAnswer": "Weniger Zeilen anzeigen",
@@ -997,13 +1114,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.loading": "Neueste begrenzte Änderungen werden geladen…",
   "codingWorkbench.changes.bindingLost":
     "Die Aufgaben-Workspace-Bindung des Laufs ist nicht mehr verfügbar. Es wird kein Diff angezeigt.",
-  "codingWorkbench.changes.unavailable":
-    "Änderungen sind nicht verfügbar. Die App-Sitzung muss möglicherweise erneut gekoppelt werden; es wird kein veraltetes Diff angezeigt.",
+  "codingWorkbench.changes.unavailable": "Änderungen sind nicht verfügbar",
+  "codingWorkbench.changes.unavailableLine":
+    "Die App-Sitzung muss möglicherweise erneut gekoppelt werden; es wird kein veralteter Diff angezeigt.",
   "codingWorkbench.changes.unpaired":
     "Browserfenster nicht gekoppelt — öffne Keiko über den Launcher, um den Aufgaben-Workspace dieses Laufs zu lesen. Es wird kein Diff angezeigt.",
-  "codingWorkbench.changes.error":
-    "Änderungen konnten nicht aktualisiert werden. Es wird kein veraltetes Diff angezeigt.",
-  "codingWorkbench.changes.retry": "Änderungen aktualisieren",
+  "codingWorkbench.changes.error": "Änderungen konnten nicht aktualisiert werden",
   "codingWorkbench.changes.asOf": "Stand {head}",
   "codingWorkbench.changes.empty":
     "Dieser Lauf enthält in dieser Revision keine Workspace-Änderungen.",
@@ -1027,9 +1143,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.diff.region": "Laufbezogenes Datei-Diff",
   "codingWorkbench.changes.diff.loading": "Diff der ausgewählten Datei wird geladen…",
   "codingWorkbench.changes.diff.empty": "Für diese geänderte Datei ist kein Text-Diff verfügbar.",
-  "codingWorkbench.changes.diff.error":
-    "Das Diff der ausgewählten Datei ist nicht verfügbar. Es wird kein veraltetes Diff angezeigt.",
-  "codingWorkbench.changes.diff.retry": "Diff erneut laden",
+  "codingWorkbench.changes.diff.error": "Der Git-Diff der ausgewählten Datei ist nicht verfügbar",
   "codingWorkbench.changes.diff.truncated":
     "Dieses begrenzte Datei-Diff ist unvollständig, weil es das Serverlimit erreicht hat.",
   "codingWorkbench.diffWindow.notice":
@@ -1088,11 +1202,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.answerLoading": "Der Rest wird geladen …",
   "codingWorkbench.activity.textReadFailed": "Der Rest konnte nicht geladen werden.",
   "codingWorkbench.activity.textRetry": "Erneut versuchen",
-  "codingWorkbench.activity.copy.answer": "Antwort als Markdown kopieren",
-  "codingWorkbench.activity.copy.copied": "Kopiert",
-  "codingWorkbench.activity.copy.copiedStatus": "Antwort als Markdown kopiert",
-  "codingWorkbench.activity.copy.failedStatus":
-    "Zugriff auf die Zwischenablage fehlgeschlagen. Markiere die Antwort und kopiere sie selbst.",
   "codingWorkbench.activity.role.user": "Du",
   "codingWorkbench.activity.role.assistant": "Coding-Agent",
   "codingWorkbench.activity.role.keiko": "Hinweis von Keiko",
@@ -1217,10 +1326,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.controls.resumeMode.help":
     "Setze den Lauf mit dem serverbestätigten aktuellen oder einem strengeren Modus fort. Eine Erweiterung ist nicht verfügbar.",
   "codingWorkbench.approval.expired": "Diese Freigabeanfrage ist abgelaufen.",
+  "codingWorkbench.approval.editUnconfirmedTitle": "Diese Prüfung ist abgeschlossen.",
   "codingWorkbench.approval.editUnconfirmed":
-    "Diese Prüfung ist abgeschlossen. Keiko konnte das Ergebnis nicht bestätigen. Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
+    "Keiko konnte das Ergebnis nicht bestätigen. Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
+  "codingWorkbench.approval.editExpiredTitle":
+    "Die Anfrage für diese Dateiänderung ist abgelaufen.",
   "codingWorkbench.approval.editExpired":
-    "Die Anfrage für diese Dateiänderung ist abgelaufen. Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
+    "Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
   "codingWorkbench.trust.expired":
     "Die Anfrage, den Build-Dateien für diesen Lauf zu vertrauen, ist abgelaufen.",
   "codingWorkbench.approval.eyebrow": "Genehmigung erforderlich",
@@ -1668,6 +1780,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.stopping": "Wird angehalten",
   "codingWorkbench.runState.succeeded": "Erfolgreich",
   "codingWorkbench.runStatus.finished": "Lauf beendet",
+  "codingWorkbench.runStatus.missedStep": "Fertig, ein Schritt ist noch offen",
+  "codingWorkbench.runStatus.missedSteps": "Fertig, {count} Schritte sind noch offen",
   "codingWorkbench.runState.failed": "Fehlgeschlagen",
   "codingWorkbench.runState.cancelled": "Angehalten",
   "codingWorkbench.runState.taken-over": "Übernommen",
@@ -1834,19 +1948,19 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.stopped":
     "Dieser Lauf wurde gestoppt. Nichts ist fehlgeschlagen, und deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
   "codingWorkbench.event.failure.provider-unavailable":
-    "Der Lauf wurde beendet, weil der Modellanbieter nicht erreichbar war oder aufgehört hat zu antworten – auch nachdem Keiko gewartet und es erneut versucht hat. Abgelehnt wurde nichts. Prüfe, ob das Modell-Gateway und sein Anbieter laufen, und starte die Aufgabe dann erneut; deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich. Ein Betreiber kann die Wartezeit mit der Gateway-Einstellung codingOutageWindowMs verlängern.",
+    "Das Modell war nicht erreichbar, auch nach mehreren Versuchen. Prüfe, ob das Modell-Gateway läuft, und starte die Aufgabe dann erneut. Deine Änderungen bleiben erhalten. Deine Administration kann die Wartezeit mit der Gateway-Einstellung codingOutageWindowMs verlängern.",
   "codingWorkbench.event.failure.model-turn-failed":
-    "Der Lauf wurde beendet, weil sein letzter Modellschritt fehlgeschlagen ist – den Grund zeigt dieser Schritt oben. Behebe diesen Grund und starte die Aufgabe dann erneut; deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
+    "Der Lauf endete, weil sein letzter Modellschritt fehlgeschlagen ist. Starte die Aufgabe erneut; deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
   "codingWorkbench.event.failure.verification-not-evidenced":
-    "Die Aufgabe ist nicht verifiziert: Die Prüfungen sind fehlgeschlagen, wurden nicht ausgeführt oder fanden vor der letzten Änderung statt. Deine Änderungen bleiben im Aufgaben-Arbeitsbereich. Prüfe das letzte Verifikationsergebnis, behebe die Ursache und führe die passenden Prüfungen erneut aus, bevor die Aufgabe abgeschlossen wird.",
+    "Die Änderung ist nicht vollständig geprüft: Eine Prüfung ist fehlgeschlagen, lief nicht oder lief vor der letzten Änderung. Sieh dir die letzte Prüfung an und prüfe dann erneut.",
   "codingWorkbench.event.failure.verificationGap.no-check-run":
-    "Die Änderungen am Code des Projekts wurden nicht geprüft: Nach der letzten Änderung lief keine Prüfung, also zeigt nichts, dass sie funktionieren. Deine Änderungen bleiben im Aufgaben-Arbeitsbereich. Lass Keiko die Prüfung des Projekts ausführen und beheben, was sie findet, oder nenne unten, welche Prüfung laufen soll.",
+    "Nach der letzten Änderung lief keine Prüfung. Lass Keiko prüfen, oder nenne im Eingabefeld, welche Prüfung laufen soll.",
   "codingWorkbench.event.failure.verificationGap.check-failed":
-    "Nach der letzten Änderung ist eine Prüfung fehlgeschlagen, und der Lauf endete, bevor sie behoben war. Deine Änderungen bleiben im Aufgaben-Arbeitsbereich. Lass Keiko sie erneut ausführen und die Ursache beheben, oder beschreibe unten die Korrektur.",
+    "Nach der letzten Änderung ist eine Prüfung fehlgeschlagen. Lass Keiko die Ursache beheben, oder beschreibe die Korrektur im Eingabefeld.",
   "codingWorkbench.event.failure.verificationGap.check-not-started":
-    "Die Prüfung ließ sich nicht durchführen, deshalb sind die Änderungen nicht vollständig geprüft. Der Schritt darüber nennt den Grund, zum Beispiel eine abgelehnte Berechtigung oder ein Werkzeug, das auf diesem Computer fehlt. Deine Änderungen bleiben im Aufgaben-Arbeitsbereich. Beseitige diesen Grund und lass Keiko die Prüfung dann erneut ausführen.",
+    "Die Prüfung ließ sich nicht durchführen. Der Schritt darüber nennt den Grund. Ist er behoben, prüfe erneut.",
   "codingWorkbench.event.failure.verificationGap.budget-exhausted":
-    "Der Lauf hat sein Budget an Werkzeugaufrufen oder geänderten Bytes verbraucht, bevor eine Prüfung laufen konnte, deshalb wurden die Änderungen nicht geprüft. Deine Änderungen bleiben im Aufgaben-Arbeitsbereich. Starte einen neuen Lauf, um sie mit frischem Budget zu prüfen.",
+    "Das Budget des Laufs war vor der Prüfung verbraucht. Starte erneut, um die Änderung zu prüfen.",
   "codingWorkbench.event.runFailed": "Coding-Lauf fehlgeschlagen",
   "codingWorkbench.event.turnFailure.provider-failed":
     "Der Modellanbieter hat diesen Schritt abgelehnt. Prüfe Gateway-Konfiguration und Bereitschaft des gewählten Modells und versuche es erneut.",
@@ -2093,6 +2207,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.commandRow.readFailed":
     "Befehl und Ausgabe konnten nicht geladen werden.",
   "codingWorkbench.activity.commandRow.retry": "Erneut laden",
+  "codingWorkbench.activity.stepRow.unavailable":
+    "Die Details dieses Schritts sind nicht mehr verfügbar.",
+  "codingWorkbench.activity.stepRow.readFailed":
+    "Die Details dieses Schritts konnten nicht geladen werden.",
   "codingWorkbench.activity.commandRow.noOutput": "Keine Ausgabe",
   "codingWorkbench.activity.commandRow.error": "Fehlermeldung",
   "codingWorkbench.activity.commandRow.modelSaw": "Modell erhielt {kept} von {total} Zeilen",
@@ -2100,7 +2218,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.prompt": "Auftrag",
   "codingWorkbench.activity.input": "Eingabe",
   "codingWorkbench.activity.agentMessage": "Meldung an den Agenten",
-  "codingWorkbench.activity.attachments": "Mit dieser Nachricht gesendet",
   "codingWorkbench.activity.subagentReport": "Bericht",
   "codingWorkbench.activity.output": "Ausgabe",
   "codingWorkbench.activity.changeStat": "Zeilen hinzugefügt: {added}, entfernt: {removed}",
@@ -2114,22 +2231,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das Modell hat nur den Anfang dieses Ergebnisses gesehen; der Rest blieb außerhalb seines Kontexts.",
   "codingWorkbench.activity.outputShortened.hintLines":
     "Das Modell hat die ersten {kept} von {total} Zeilen dieses Ergebnisses gesehen; der Rest blieb außerhalb seines Kontexts.",
-  "codingWorkbench.activity.verification.passed":
-    "Alle angeforderten Verifizierungsprüfungen sind bestanden.",
-  "codingWorkbench.activity.verification.failed-check":
-    "Eine Verifizierungsprüfung wurde ausgeführt und ist fehlgeschlagen.",
-  "codingWorkbench.activity.verification.waiting-for-trust":
-    "Die Verifizierung ist nicht gelaufen: Du hast die Build-Dateien dieses Repositorys noch nicht freigegeben. Wähle oben in der Coding Workbench „Build-Dateien dieses Repositorys vertrauen“ und verifiziere dann erneut.",
-  "codingWorkbench.activity.verification.no-runnable-steps":
-    "Die Verifizierung ist nicht gelaufen: Der Verifizierer hat für diese Anfrage nichts gefunden, was er ausführen kann, etwa weil das gewählte Paket kein test-, lint- oder build-Skript hat. Das ist keine fehlgeschlagene Prüfung.",
-  "codingWorkbench.activity.verification.not-run":
-    "Die Verifizierung ist nicht vollständig gelaufen: Ein Schritt wurde übersprungen, abgelehnt oder abgebrochen. Das ist keine fehlgeschlagene Prüfung.",
-  "codingWorkbench.activity.verification.isolation-unavailable":
-    "Keiko konnte für diese Prüfung keine geschützte Umgebung starten. Vorhandene Änderungen bleiben erhalten. Wenn erlaubt, starte Docker oder Podman und versuche es erneut oder führe die Prüfung selbst aus.",
-  "codingWorkbench.activity.verification.scripts-refused":
-    "Diese Prüfung ließ sich nicht abschließen: Windows hat eine Skriptdatei, die sie braucht, nicht ausgeführt, etwa npm oder ein Werkzeug des Projekts. Meist verhindert das eine Regel deiner Organisation. Das ist keine fehlgeschlagene Prüfung, und deine Änderungen sind gespeichert. Führe die Prüfung dort aus, wo Skriptdateien erlaubt sind, zum Beispiel in deiner Build-Pipeline.",
-  "codingWorkbench.activity.verification.dependencies-unavailable":
-    "Keiko konnte die Abhängigkeiten des Projekts nicht installieren, deshalb lief keine Prüfung. Prüfe die Einstellungen für die Projektabhängigkeiten und behebe das Installationsproblem, bevor du erneut verifizierst.",
+  "codingWorkbench.activity.verification.passed": "Die Prüfung ist bestanden.",
+  "codingWorkbench.activity.verification.failed-check": "Die Prüfung ist fehlgeschlagen.",
   "codingWorkbench.activity.git.prepared":
     "Hier vorbereitet; es ist keine weitere Entscheidung nötig.",
   "codingWorkbench.activity.git.waiting-for-approval":
@@ -2400,55 +2503,67 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Du vertraust diesem Repository bereits, aber diese Aufgabe hat die package.json in dessen oberstem Ordner geändert. Erlaube das, sobald du die Änderung angesehen hast; nur du kannst das entscheiden.",
   "codingWorkbench.trust.allow": "Build-Dateien dieses Repositorys vertrauen",
   "codingWorkbench.trust.allowing": "Wird freigegeben…",
-  "codingWorkbench.revert.region": "Letzter Durchgang",
+  "codingWorkbench.revert.region": "Letzte Anfrage",
   "codingWorkbench.revert.summary":
-    "Der letzte Durchgang hat {count} Dateien geändert (+{additions} / -{deletions}).",
+    "Deine letzte Anfrage hat {count} Dateien geändert (+{additions} / -{deletions}).",
   "codingWorkbench.revert.summary.one":
-    "Der letzte Durchgang hat 1 Datei geändert (+{additions} / -{deletions}).",
+    "Deine letzte Anfrage hat 1 Datei geändert (+{additions} / -{deletions}).",
   "codingWorkbench.revert.summary.index":
-    "Der letzte Durchgang hat die Vormerkung von {count} Dateien geändert; kein Dateiinhalt hat sich geändert.",
+    "Deine letzte Anfrage hat die Vormerkung von {count} Dateien geändert; kein Dateiinhalt hat sich geändert.",
   "codingWorkbench.revert.summary.index.one":
-    "Der letzte Durchgang hat die Vormerkung von 1 Datei geändert; kein Dateiinhalt hat sich geändert.",
+    "Deine letzte Anfrage hat die Vormerkung von 1 Datei geändert; kein Dateiinhalt hat sich geändert.",
   "codingWorkbench.revert.summary.index.incomplete":
-    "Der letzte Durchgang hat Vorgemerktes geändert, aber Keiko konnte nicht jeden Pfad erfassen. Rückgängig stellt keinen vorgemerkten Pfad zurück und meldet den Index als nicht verfügbar; prüfe danach das Git-Fenster.",
-  "codingWorkbench.revert.staged.index":
-    "Der letzte Durchgang ist rückgängig gemacht: Was er vorgemerkt hat, ist wieder im früheren Zustand, und kein Dateiinhalt hat sich geändert. Beende den Run, um das Rückgängigmachen beizubehalten. Solange es besteht, startet in diesem Run keine neue Aufgabe.",
-  "codingWorkbench.revert.staged.index.partial":
-    "Der letzte Durchgang ist für {count} Dateien rückgängig gemacht: Was er für sie vorgemerkt hat, ist wieder im früheren Zustand. Stelle die Änderungen wieder her oder beende den Run, um das Rückgängigmachen beizubehalten. Solange es besteht, startet in diesem Run keine neue Aufgabe.",
-  "codingWorkbench.revert.staged.index.partial.one":
-    "Der letzte Durchgang ist für 1 Datei rückgängig gemacht: Was er für sie vorgemerkt hat, ist wieder im früheren Zustand. Stelle die Änderungen wieder her oder beende den Run, um das Rückgängigmachen beizubehalten. Solange es besteht, startet in diesem Run keine neue Aufgabe.",
-  "codingWorkbench.revert.staged.index.none":
-    "Der letzte Durchgang ist rückgängig gemacht, aber keine Vormerkung wurde zurückgenommen und kein Dateiinhalt hat sich geändert. Beende den Run, um das Rückgängigmachen beizubehalten. Solange es besteht, startet in diesem Run keine neue Aufgabe.",
-  "codingWorkbench.revert.undo": "Letzten Durchgang rückgängig machen",
-  "codingWorkbench.revert.undo.confirm":
-    "Den letzten Durchgang rückgängig machen? Das hält den Durchgang an, falls er noch läuft, und setzt die geänderten Dateien auf ihren früheren Inhalt zurück. Solange der Run offen bleibt, kannst du die Änderungen wiederherstellen.",
-  "codingWorkbench.revert.undo.confirmAction": "Rückgängig bestätigen",
+    "Deine letzte Anfrage hat Vorgemerktes geändert, aber Keiko konnte nicht jeden Pfad erfassen. Rückgängig machen lässt alles Vorgemerkte, wie es ist; prüfe danach das Git-Fenster.",
   "codingWorkbench.revert.staged":
-    "Der letzte Durchgang ist rückgängig gemacht: {count} Dateien haben wieder ihren früheren Inhalt. Stelle die Änderungen wieder her oder beende den Run, um das Rückgängigmachen beizubehalten. Solange es besteht, startet in diesem Run keine neue Aufgabe.",
+    "{count} Dateien sind wieder auf dem Stand vor deiner letzten Anfrage.",
   "codingWorkbench.revert.staged.one":
-    "Der letzte Durchgang ist rückgängig gemacht: 1 Datei hat wieder ihren früheren Inhalt. Stelle die Änderungen wieder her oder beende den Run, um das Rückgängigmachen beizubehalten. Solange es besteht, startet in diesem Run keine neue Aufgabe.",
+    "1 Datei ist wieder auf dem Stand vor deiner letzten Anfrage.",
+  "codingWorkbench.revert.staged.index":
+    "Was deine letzte Anfrage vorgemerkt hat, ist wieder im früheren Zustand; kein Dateiinhalt hat sich geändert.",
+  "codingWorkbench.revert.staged.index.partial":
+    "Was deine letzte Anfrage vorgemerkt hat, ist für {count} Dateien wieder im früheren Zustand.",
+  "codingWorkbench.revert.staged.index.partial.one":
+    "Was deine letzte Anfrage vorgemerkt hat, ist für 1 Datei wieder im früheren Zustand.",
+  "codingWorkbench.revert.staged.index.none":
+    "Deine letzte Anfrage ist rückgängig gemacht, aber keine Vormerkung wurde zurückgenommen und kein Dateiinhalt hat sich geändert.",
+  "codingWorkbench.revert.staged.live":
+    "Stelle die Änderungen wieder her oder halte den Lauf an, um das Rückgängigmachen beizubehalten. Bis dahin startet in diesem Lauf keine neue Aufgabe.",
+  "codingWorkbench.revert.staged.settled":
+    "Bis zu deiner nächsten Anfrage kannst du die Änderungen wiederherstellen, höchstens 30 Minuten nach dem Lauf.",
+  "codingWorkbench.revert.undo": "Letzte Anfrage rückgängig machen",
+  "codingWorkbench.revert.undo.short": "Rückgängig machen",
+  "codingWorkbench.revert.undo.confirm":
+    "{count} Dateien gehen auf den Stand vor deiner letzten Anfrage zurück.",
+  "codingWorkbench.revert.undo.confirm.one":
+    "1 Datei geht auf den Stand vor deiner letzten Anfrage zurück.",
+  "codingWorkbench.revert.undo.confirm.index":
+    "Was deine letzte Anfrage vorgemerkt hat, geht auf den früheren Zustand zurück.",
+  "codingWorkbench.revert.undo.confirm.live":
+    "Arbeitet Keiko noch, hält es zuerst an. Solange der Lauf offen bleibt, kannst du die Änderungen wiederherstellen.",
+  "codingWorkbench.revert.undo.confirm.settled":
+    "Bis zu deiner nächsten Anfrage kannst du die Änderungen wiederherstellen, höchstens 30 Minuten nach dem Lauf.",
+  "codingWorkbench.revert.undo.confirmAction": "Jetzt rückgängig machen",
   "codingWorkbench.revert.restore": "Änderungen wiederherstellen",
   "codingWorkbench.revert.restore.confirm":
-    "Die rückgängig gemachten Änderungen wiederherstellen? Die Dateien erhalten den Inhalt, den der Durchgang hinterlassen hat. Hast du eine dieser Dateien seit dem Rückgängigmachen bearbeitet, wird nichts überschrieben und die Wiederherstellung abgelehnt.",
-  "codingWorkbench.revert.restore.confirmAction": "Wiederherstellung bestätigen",
+    "Die Dateien erhalten wieder den Inhalt, den Keiko geschrieben hat. Hast du eine von ihnen seit dem Rückgängigmachen bearbeitet, wird nichts überschrieben und alles bleibt, wie es ist.",
+  "codingWorkbench.revert.restore.confirmAction": "Jetzt wiederherstellen",
   "codingWorkbench.revert.cancel": "Abbrechen",
   "codingWorkbench.revert.busy": "Wird angewendet…",
-  "codingWorkbench.revert.unsettled.sendRefused":
-    "Senden ist gesperrt, bis dieses Rückgängig geklärt ist.",
+  "codingWorkbench.revert.unsettled.sendRefused": "Senden ist gesperrt, bis das geklärt ist.",
   "codingWorkbench.revert.unsettled":
-    "Rückgängig ist ungeklärt: Die Dateien zeigen weder den Stand vor noch nach dem Turn, deshalb hält Keiko neue Nachrichten zurück. Stelle einen der beiden Stände wieder her und sende erneut, dann klärt Keiko es selbst, oder beende den Lauf, um weiterzuarbeiten.",
+    "Das Rückgängigmachen ist nicht abgeschlossen: Die Dateien zeigen weder den Stand vor noch nach deiner letzten Anfrage, deshalb hält Keiko neue Nachrichten zurück. Stelle einen der beiden Stände wieder her und sende erneut, oder halte den Lauf an, um weiterzuarbeiten.",
   "codingWorkbench.revert.index.restored":
-    "Was dieser Durchgang vorgemerkt hat, ist wieder nicht vorgemerkt, wie vor dem Durchgang.",
+    "Was sie vorgemerkt hat, ist wieder nicht vorgemerkt, wie zuvor.",
   "codingWorkbench.revert.index.partial":
-    "Einige vorgemerkte Änderungen blieben bestehen: womöglich stammen sie von dir oder von diesem Durchgang, Keiko konnte das nicht unterscheiden. Prüfe das Git-Fenster, bevor du committest.",
+    "Einige vorgemerkte Änderungen blieben bestehen. Ob sie von dir oder von Keiko stammen, ließ sich nicht unterscheiden. Prüfe das Git-Fenster, bevor du committest.",
   "codingWorkbench.revert.index.changed-after-turn":
-    "Die vorgemerkten Änderungen blieben unverändert, weil sich der Git-Index nach dem Durchgang geändert hat. Prüfe das Git-Fenster, bevor du committest: Dateien können noch vorgemerkt sein.",
-  "codingWorkbench.revert.index.index-flags-changed":
-    "Index-Einstellungen (z. B. skip-worktree) an einer Datei wurden nach dem Turn geändert; Keiko hat den Index dieser Datei nicht angefasst.",
+    "Die vorgemerkten Änderungen blieben, wie sie sind, weil sich die Vormerkung nach der Anfrage geändert hat. Prüfe das Git-Fenster, bevor du committest: Dateien können noch vorgemerkt sein.",
   "codingWorkbench.revert.index.head-moved":
-    "Die vorgemerkten Änderungen blieben unverändert, weil der Durchgang committet hat. Prüfe das Git-Fenster, bevor du pushst.",
+    "Die vorgemerkten Änderungen blieben, wie sie sind, weil bei der Anfrage ein Commit entstanden ist. Prüfe das Git-Fenster, bevor du pushst.",
+  "codingWorkbench.revert.index.index-flags-changed":
+    "Git-Einstellungen einer Datei (zum Beispiel skip-worktree) haben sich nach der Anfrage geändert, deshalb hat Keiko ihre Vormerkung nicht angefasst. Prüfe das Git-Fenster, bevor du committest.",
   "codingWorkbench.revert.index.unavailable":
-    "Der Git-Index ließ sich nicht lesen oder ändern, Dateien können daher noch vorgemerkt sein. Prüfe das Git-Fenster, bevor du committest.",
+    "Keiko konnte die Vormerkung nicht lesen oder ändern, Dateien können daher noch vorgemerkt sein. Prüfe das Git-Fenster, bevor du committest.",
   "codingWorkbench.inbox.region": "Nachrichten, die auf diese Aufgabe warten",
   "codingWorkbench.inbox.title": "Posteingang",
   "codingWorkbench.inbox.empty": "Für diese Aufgabe warten keine Nachrichten.",

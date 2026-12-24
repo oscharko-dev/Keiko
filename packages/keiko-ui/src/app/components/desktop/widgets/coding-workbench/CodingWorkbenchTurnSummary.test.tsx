@@ -1,527 +1,555 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import type { ReactElement } from "react";
-import { describe, expect, it, vi } from "vitest";
-import {
-  type CodingWorkbenchRuntimeSnapshot,
-  type CodingWorkbenchRuntimeSseEvent,
-} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import type {
-  AvailableCodingSafeActivityFeed,
-  CodingSafeActivityTool,
-  CodingSafeActivityVerificationOutcome,
-} from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
-import { CodingWorkbenchTurnSummary, turnFacts } from "./CodingWorkbenchTurnSummary";
+import { fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { axe } from "jest-axe";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { CodingWorkbenchRuntimeRevertState } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
+import { turnFileList, useKeptUndo, type TurnChanges } from "./CodingWorkbenchTurnFiles";
+import { CodingWorkbenchTurnSummary, type TurnSummaryProps } from "./CodingWorkbenchTurnSummary";
+import type { MissedStep, MissedStepCause } from "./codingWorkbenchMissedSteps";
+import type { TurnVerification } from "./codingWorkbenchTurnFacts";
 
-const schemaVersion = "1" as const;
-const runId = "run-turn";
-const startedAt = "2026-12-20T08:40:00.000Z";
-const endedAt = "2026-12-20T08:40:18.000Z";
-const latestAt = "2026-12-20T08:40:12.000Z";
-const baseSnapshot = {
-  schemaVersion,
-  state: "failed",
-  revision: 3,
-  updatedAt: endedAt,
-  runId,
-} as const satisfies CodingWorkbenchRuntimeSnapshot;
+const NO_CHANGES: TurnChanges = { status: "ready", files: [], totalFiles: 0 };
 
-const feed: AvailableCodingSafeActivityFeed = {
-  schemaVersion: "1",
-  availability: "available",
-  runId,
-  updatedAt: endedAt,
-  truncated: false,
-  droppedEventCount: 0,
-  turns: [
-    { turnId: "first", messages: [], tools: [], truncated: false },
-    {
-      turnId: "final",
-      messages: [
-        { messageId: "user", role: "user", occurredAt: latestAt, truncated: false, segments: [] },
-      ],
-      tools: [],
-      truncated: false,
-    },
-  ],
-};
+const OPEN = { closed: false, kept: false };
+const CLOSED = { closed: true, kept: false };
 
-function verification(
-  occurredAt: string,
-  sequence: number,
-  approved: boolean,
-): CodingWorkbenchRuntimeSseEvent {
+function openChanges(...paths: readonly string[]): TurnChanges {
   return {
-    schemaVersion,
-    runId,
-    cursor: `event-${String(sequence)}`,
-    sequence,
-    state: "running",
-    revision: 2,
-    kind: "runtime-event",
-    occurredAt,
-    eventKind: "verification-summarized",
-    verificationSummary: {
-      verifierId: "typecheck",
-      status: approved ? "passed" : "failed",
-      durationMs: 200,
-      passedCount: approved ? 1 : 0,
-      failedCount: approved ? 0 : 1,
-      skippedCount: 0,
-      deniedCount: approved ? 0 : 1,
-    },
+    status: "ready",
+    totalFiles: paths.length,
+    files: paths.map((path) => ({
+      path,
+      indexStatus: " ",
+      worktreeStatus: "M",
+      staged: false,
+      unstaged: true,
+      untracked: false,
+      conflicted: false,
+    })),
   };
 }
 
-describe("Workbench turn summary", () => {
-  it("uses the last turn's request and check evidence, with a way to request verification again", () => {
-    const facts = turnFacts(
-      baseSnapshot,
-      [verification(startedAt, 1, true), verification(endedAt, 2, false)],
-      feed,
-    );
-    const onRequest = vi.fn();
-    render(
-      <CodingWorkbenchTurnSummary
-        facts={facts}
-        revert={null}
-        onReview={vi.fn()}
-        onPrepareCommit={undefined}
-        onRequestCheck={onRequest}
-        actions={null}
-      />,
-    );
-    expect(screen.getByText("6 s")).toBeVisible();
-    expect(screen.getByText("Not checked: Type check – this change is not verified")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    expect(onRequest).toHaveBeenCalledExactlyOnceWith("typecheck");
-    fireEvent.click(screen.getByText("Details", { selector: "summary" }));
-    expect(
-      screen.getByText("Not checked: Type check – this change is not verified").closest("li"),
-    ).toHaveAttribute("data-tone", "warning");
-  });
+function check(facts: Partial<TurnVerification>): TurnVerification {
+  return { key: "check", verifierId: "typecheck", passed: 0, failed: 0, unchecked: 0, ...facts };
+}
 
-  it("leaves missing boundaries unmeasured", () => {
-    expect(turnFacts(baseSnapshot, [], { ...feed, turns: [] })).toEqual({
-      durationMs: null,
-      checks: [],
-    });
-  });
+const REVERT: CodingWorkbenchRuntimeRevertState = {
+  staged: false,
+  fileCount: 2,
+  additions: 5,
+  deletions: 1,
+  files: [
+    { path: "src/billing/format.ts", additions: 5, deletions: 0 },
+    { path: "README.md", additions: 0, deletions: 1 },
+  ],
+};
 
-  it("keeps a settlement check warning alongside an earlier pass in the same turn", () => {
-    const snapshot = {
-      ...baseSnapshot,
-      failureCode: "verification-not-evidenced",
-      verificationGap: "check-not-started",
-    } as const;
-    const { checks } = turnFacts(snapshot, [verification(latestAt, 2, true)], feed);
-    expect(checks).toMatchObject([
-      { verifierId: "typecheck", passed: 1, unchecked: 0 },
-      { key: "settlement", passed: 0, unchecked: 1 },
-    ]);
-  });
+interface Spies {
+  readonly onDraft: Mock<(request: string) => void>;
+  readonly onOpenGit: Mock<() => void>;
+  readonly onReview: Mock<(path?: string) => void>;
+}
 
-  it("counts a measured unrun check once and keeps a separate preflight refusal", () => {
-    const turn = feed.turns.at(-1);
-    if (turn === undefined) throw new Error("Missing test turn.");
-    const current: AvailableCodingSafeActivityFeed = {
-      ...feed,
-      turns: [
-        {
-          ...turn,
-          tools: [
-            {
-              callId: "measured",
-              tool: "keiko_verification",
-              state: "failed",
-              occurredAt: endedAt,
-              presentation: { verificationOutcome: "isolation-unavailable" },
-            },
-            {
-              callId: "refused",
-              tool: "keiko_verification",
-              state: "failed",
-              occurredAt: endedAt,
-              presentation: { verificationOutcome: "waiting-for-trust" },
-            },
-          ],
-        },
-      ],
-    };
-    const { checks } = turnFacts(
-      {
-        ...baseSnapshot,
-        failureCode: "verification-not-evidenced",
-        verificationGap: "check-not-started",
-      },
-      [verification(endedAt, 2, false)],
-      current,
-    );
-    expect(checks).toMatchObject([
-      { verifierId: "typecheck", unchecked: 1, failed: 0, reason: "isolation-unavailable" },
-      { key: "tool-refused", reason: "waiting-for-trust", unchecked: 1 },
-    ]);
-  });
+function spies(): Spies {
+  return { onDraft: vi.fn(), onOpenGit: vi.fn(), onReview: vi.fn() };
+}
 
-  // Review of #4923: every attempt was listed, so a check that failed and then passed still showed
-  // the failure at the end of the turn.
-  it("shows where each check ended, not its earlier attempts", () => {
-    const { checks } = turnFacts(
-      { ...baseSnapshot, state: "succeeded" },
-      [verification(latestAt, 2, false), verification(endedAt, 3, true)],
-      feed,
-    );
-    expect(checks).toEqual([
-      { key: "check-3", verifierId: "typecheck", passed: 1, failed: 0, unchecked: 0 },
-    ]);
-  });
+function card(props: Partial<TurnSummaryProps> = {}): ReactNode {
+  return (
+    <CodingWorkbenchTurnSummary
+      facts={{ durationMs: 6_000, checks: [] }}
+      missed={[]}
+      stopped={false}
+      list={{ kind: "none", files: [], count: 0 }}
+      revert={null}
+      changes={NO_CHANGES}
+      onReview={vi.fn()}
+      canPrepareCommit={false}
+      onDraft={vi.fn()}
+      onOpenGit={vi.fn()}
+      draftBlocked={false}
+      commitOpensGit={false}
+      undo={null}
+      {...props}
+    />
+  );
+}
 
-  describe("targeted tests, which may each cover other files", () => {
-    const targeted = (
-      at: string,
-      sequence: number,
-      approved = true,
-    ): CodingWorkbenchRuntimeSseEvent => {
-      const event = verification(at, sequence, approved);
-      if (event.kind !== "runtime-event" || event.verificationSummary === undefined)
-        throw new Error("Expected a verification event.");
-      return {
-        ...event,
-        verificationSummary: { ...event.verificationSummary, verifierId: "targeted-test" },
-      };
-    };
+function row(text: string | RegExp): HTMLElement {
+  const line = screen.getByText(text).closest("li");
+  if (line === null) throw new Error("The text stands in no line of the card.");
+  return line;
+}
 
-    it("keeps every one", () => {
-      const events = [targeted(latestAt, 2), targeted(endedAt, 3)];
-      const { checks } = turnFacts(baseSnapshot, events, feed);
-      expect(checks.map(({ key }) => key)).toEqual(["check-2", "check-3"]);
+function primaryButtons(container: HTMLElement): readonly (string | null)[] {
+  return [...container.querySelectorAll("button[class*='_primary']")].map(
+    ({ textContent }) => textContent,
+  );
+}
+
+describe("the result card", () => {
+  describe("says what changed", () => {
+    it("names each file with its lines, and opens one that still has a diff", () => {
+      const { onReview } = spies();
+      const changes = openChanges("src/billing/format.ts");
+      render(
+        card({ revert: REVERT, list: turnFileList(REVERT, OPEN, changes), changes, onReview }),
+      );
+      expect(screen.getByRole("heading", { name: "2 files changed" })).toBeVisible();
+      const open = screen.getByRole("button", { name: /format\.ts/u });
+      expect(open).toHaveTextContent("src/billing");
+      expect(open).toHaveTextContent("Lines added: 5");
+      fireEvent.click(open);
+      expect(onReview).toHaveBeenCalledExactlyOnceWith("src/billing/format.ts");
+      // Committed meanwhile: still listed, and nothing to open.
+      expect(screen.getByText("README.md")).toBeVisible();
+      expect(screen.queryByRole("button", { name: /README/u })).toBeNull();
     });
 
-    // Review of #4923: a report took the newest call's outcome, also when that call never reported.
-    it("names each one's own cause", () => {
-      const turn = feed.turns.at(-1);
-      if (turn === undefined) throw new Error("Missing test turn.");
-      const call = (
-        callId: string,
-        occurredAt: string,
-        verificationOutcome: CodingSafeActivityVerificationOutcome,
-      ): CodingSafeActivityTool => ({
-        callId,
-        tool: "keiko_verification",
-        state: "failed",
-        occurredAt,
-        presentation: { verificationOutcome },
-      });
-      const reasons = (
-        tools: readonly CodingSafeActivityTool[],
-        events: readonly CodingWorkbenchRuntimeSseEvent[],
-      ): readonly unknown[] =>
-        turnFacts(baseSnapshot, events, { ...feed, turns: [{ ...turn, tools }] }).checks.map(
-          ({ reason }) => reason,
-        );
-      const first = targeted(latestAt, 2, false);
-      const ran = call("first", latestAt, "isolation-unavailable");
-      expect(
-        reasons([ran, call("second", endedAt, "passed")], [first, targeted(endedAt, 3, false)]),
-      ).toEqual(["isolation-unavailable", undefined]);
-      // Two calls at once: the one launched first may settle last.
-      expect(reasons([call("slow", endedAt, "passed"), ran], [first])).toEqual([
-        "isolation-unavailable",
-        undefined,
-      ]);
-      expect(
-        reasons(
-          [call("first", latestAt, "passed"), call("late", endedAt, "isolation-unavailable")],
-          [first],
-        ),
-      ).toEqual([undefined, "isolation-unavailable"]);
-    });
-
-    // After a reload some reports may be gone: the calls they came from still count.
-    it("keeps the calls whose report is gone", () => {
-      const turn = feed.turns.at(-1);
-      if (turn === undefined) throw new Error("Missing test turn.");
-      const tools = ["one", "two", "three"].map((callId): CodingSafeActivityTool => ({
-        callId,
-        tool: "keiko_verification",
-        state: "succeeded",
-        occurredAt: endedAt,
-        presentation: {
-          input: { text: '{\n  "verifierId": "targeted-test"\n}', truncated: false },
-          verificationOutcome: "passed",
-        },
+    it("shows five files and the rest on request, and says which are not listed", () => {
+      const files = Array.from({ length: 7 }, (_, index) => ({
+        path: `src/file-${String(index)}.ts`,
+        additions: 1,
+        deletions: 0,
       }));
-      const { checks } = turnFacts(baseSnapshot, [targeted(latestAt, 2)], {
-        ...feed,
-        turns: [{ ...turn, tools }],
+      const revert = { ...REVERT, fileCount: 9, files };
+      render(card({ revert, list: turnFileList(revert, OPEN, NO_CHANGES) }));
+      expect(screen.getAllByRole("listitem")).toHaveLength(5);
+      const more = screen.getByRole("button", { name: "Show 2 more" });
+      expect(more).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(more);
+      expect(screen.getAllByRole("listitem")).toHaveLength(7);
+      expect(screen.getByText(/^Not listed here: 2\./u)).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+      expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    });
+
+    it("says at once which files are not listed when the listed ones fit", () => {
+      const revert = { ...REVERT, fileCount: 3 };
+      render(card({ revert, list: turnFileList(revert, OPEN, NO_CHANGES) }));
+      expect(screen.queryByRole("button", { name: /^Show/u })).toBeNull();
+      expect(screen.getByText(/^Not listed here: 1\./u)).toBeVisible();
+    });
+
+    it("counts the open changes the folder has, not only those it sent", () => {
+      const changes = { ...openChanges("a.ts", "b.ts"), totalFiles: 12 };
+      render(card({ list: turnFileList(null, CLOSED, changes), changes }));
+      expect(screen.getByRole("heading", { name: "12 open changes" })).toBeVisible();
+      expect(screen.getByText(/^Not listed here: 10\./u)).toBeVisible();
+    });
+
+    // The server forgets the undo when it can no longer be taken back; the files stay undone.
+    it("still says undone once the undo can no longer be taken back", () => {
+      const kept = { closed: true, kept: true };
+      expect(turnFileList(null, kept, openChanges("a.ts")).kind).toBe("undone");
+      expect(turnFileList(REVERT, kept, openChanges("a.ts")).kind).toBe("request");
+    });
+
+    it("remembers an undo for its own request only, until it is taken back", () => {
+      const { result, rerender } = renderHook(
+        ({
+          request,
+          revert,
+        }: {
+          request: string;
+          revert: CodingWorkbenchRuntimeRevertState | null;
+        }) => useKeptUndo(request, revert),
+        { initialProps: { request: "run-1:1", revert: null as typeof REVERT | null } },
+      );
+      const staged = { ...REVERT, staged: true };
+      const seen = [staged, null, REVERT, null, staged, null].map((revert) => {
+        rerender({ request: "run-1:1", revert });
+        return result.current;
       });
-      expect(checks.map(({ key }) => key)).toEqual(["check-2", "tool-two", "tool-three"]);
+      expect(seen).toEqual([true, true, false, false, true, true]);
+      rerender({ request: "run-1:2", revert: null });
+      expect(result.current).toBe(false);
+    });
+
+    it("says that the request is undone instead of counting its changes", () => {
+      const revert = { ...REVERT, staged: true };
+      render(card({ revert, list: turnFileList(revert, OPEN, NO_CHANGES) }));
+      expect(screen.getByRole("heading", { name: "Undone" })).toBeVisible();
+      expect(screen.queryByText("+5")).toBeNull();
+      expect(screen.queryByRole("listitem")).toBeNull();
+    });
+
+    it("vouches for nothing and repairs nothing after an undo", () => {
+      const revert = { ...REVERT, staged: true };
+      const facts = {
+        durationMs: null,
+        checks: [
+          check({ key: "a", verifierId: "test", passed: 1 }),
+          check({ key: "b", verifierId: "lint", failed: 1 }),
+        ],
+      };
+      const changes = openChanges("other.ts");
+      const { container } = render(
+        card({ facts, revert, list: turnFileList(revert, OPEN, changes), changes }),
+      );
+      expect(screen.queryByText("Tests passed")).toBeNull();
+      expect(row("Lint failed")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Let Keiko fix it" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Review changes" })).toBeVisible();
+      expect(primaryButtons(container)).toEqual([]);
+    });
+
+    it("calls the folder's open changes that, once the request's own files are unknown", () => {
+      const changes = openChanges("a.ts", "b.ts");
+      render(card({ list: turnFileList(null, CLOSED, changes), changes }));
+      expect(screen.getByRole("heading", { name: "2 open changes" })).toBeVisible();
+      expect(screen.queryByText(/Lines added/u)).toBeNull();
+    });
+
+    it("waits for the request's own files instead of naming all open changes meanwhile", () => {
+      expect(turnFileList(null, OPEN, openChanges("a.ts")).kind).toBe("none");
+      expect(turnFileList(null, CLOSED, { status: "loading", files: [], totalFiles: 0 }).kind).toBe(
+        "none",
+      );
+      expect(turnFileList({ ...REVERT, fileCount: 0 }, OPEN, openChanges("a.ts")).kind).toBe(
+        "none",
+      );
+    });
+
+    it("is called a result when no file changed, and says how long the request took", () => {
+      const { rerender } = render(card());
+      expect(screen.getByRole("heading", { name: "Result" })).toBeVisible();
+      expect(screen.getByText("6 s")).toBeVisible();
+      rerender(card({ stopped: true }));
+      expect(screen.getByText("Stopped after 6 s")).toBeVisible();
     });
   });
 
-  // Seen in the running app: the summary said "Type check 1 passed" and forgot it on reload, because
-  // the server then sends the tool calls without the check reports.
-  it("keeps a check's result when only its tool call is left", () => {
-    const turn = feed.turns[1];
-    if (turn === undefined) throw new Error("expected the final turn");
-    const call = (
-      verifierId: string,
-      verificationOutcome: CodingSafeActivityVerificationOutcome,
-    ): CodingSafeActivityTool => ({
-      callId: verifierId,
-      tool: "keiko_verification",
-      state: "succeeded",
-      occurredAt: endedAt,
-      presentation: {
-        input: { text: JSON.stringify({ verifierId }, null, 2), truncated: false },
-        verificationOutcome,
-      },
-    });
-    const tools = [
-      call("typecheck", "passed"),
-      call("lint", "failed-check"),
-      call("build", "isolation-unavailable"),
-      call("unknown", "passed"),
-    ];
-    const recalled = { ...feed, turns: [{ ...turn, tools }] };
-    expect(turnFacts(baseSnapshot, [], recalled).checks).toEqual([
-      {
-        key: "tool-typecheck",
-        verifierId: "typecheck",
-        recalled: true,
-        passed: 1,
-        failed: 0,
-        unchecked: 0,
-      },
-      { key: "tool-lint", verifierId: "lint", recalled: true, passed: 0, failed: 1, unchecked: 0 },
-      {
-        key: "tool-build",
-        verifierId: "build",
-        reason: "isolation-unavailable",
-        passed: 0,
-        failed: 0,
-        unchecked: 1,
-      },
-    ]);
-    const { checks } = turnFacts(baseSnapshot, [verification(endedAt, 2, false)], recalled);
-    expect(checks.filter(({ verifierId }) => verifierId === "typecheck")).toHaveLength(1);
-  });
-
-  // Review of #4923: a check that timed out or was refused names no outcome. It was skipped, so the
-  // earlier pass of the same check stood as the turn's result.
-  describe("a later call that checked nothing", () => {
-    const call = (
-      callId: string,
-      occurredAt: string,
-      verificationOutcome?: CodingSafeActivityVerificationOutcome,
-      text = '{\n  "verifierId": "typecheck"\n}',
-    ): CodingSafeActivityTool => ({
-      callId,
-      tool: "keiko_verification",
-      state: verificationOutcome === undefined ? "failed" : "succeeded",
-      occurredAt,
-      presentation: {
-        input: { text, truncated: false },
-        ...(verificationOutcome === undefined ? {} : { verificationOutcome }),
-      },
-    });
-    const checksOf = (
-      tools: readonly CodingSafeActivityTool[],
-      events: readonly CodingWorkbenchRuntimeSseEvent[] = [],
-    ): ReturnType<typeof turnFacts>["checks"] => {
-      const turn = feed.turns.at(-1);
-      if (turn === undefined) throw new Error("Missing test turn.");
-      return turnFacts(baseSnapshot, events, { ...feed, turns: [{ ...turn, tools }] }).checks;
-    };
-    const timedOut = {
-      key: "tool-second",
-      verifierId: "typecheck",
-      passed: 0,
-      failed: 0,
-      unchecked: 1,
-    };
-
-    it("replaces the pass after a reload", () => {
-      const tools = [call("first", latestAt, "passed"), call("second", endedAt)];
-      expect(checksOf(tools)).toEqual([timedOut]);
+  describe("says what was checked", () => {
+    it.each([
+      [check({ passed: 3 }), "Type check passed", "success"],
+      [check({ passed: 2, failed: 1, unchecked: 4 }), "Type check failed", "failure"],
+      [check({ verifierId: undefined, failed: 1 }), "Check failed", "failure"],
+      [check({ passed: 1, unchecked: 1 }), "Type check ran only in part", "warning"],
+      [check({ unchecked: 1 }), "Type check did not run", "warning"],
+      [
+        check({ verifierId: undefined, gap: "no-check-run", unchecked: 1 }),
+        "Check did not run",
+        "warning",
+      ],
+    ] as const)("one line per check: %#", (result, text, tone) => {
+      render(card({ facts: { durationMs: null, checks: [result] } }));
+      expect(row(text)).toHaveAttribute("data-tone", tone);
     });
 
-    it("replaces the pass while its report is still known", () => {
-      const tools = [call("first", latestAt, "passed"), call("second", endedAt)];
-      expect(checksOf(tools, [verification(latestAt, 2, true)])).toEqual([timedOut]);
+    it("gives the real reason once for all checks it kept from running", () => {
+      const reason = "isolation-unavailable" as const;
+      const checks = [
+        check({ key: "a", unchecked: 1, reason }),
+        check({ key: "b", verifierId: "lint", unchecked: 1, reason }),
+        check({ key: "c", verifierId: "lint", unchecked: 1, reason }),
+        check({ key: "d", verifierId: "build", passed: 1 }),
+      ];
+      const { onDraft } = spies();
+      render(card({ facts: { durationMs: null, checks }, onDraft }));
+      expect(screen.getAllByText("Keiko could not start the check on this computer.")).toHaveLength(
+        1,
+      );
+      const line = row(/^These checks did not run: Type check and Lint/u);
+      fireEvent.click(within(line).getByRole("button", { name: "Check again" }));
+      expect(onDraft).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/Type check and Lint/u),
+      );
+      expect(row("Build passed")).toHaveAttribute("data-tone", "success");
     });
 
-    // Review of a4fae768a: a check run in the shell reports without a verification call of its own.
-    it("replaces a pass the shell reported", () => {
-      const tools = [call("second", endedAt)];
-      expect(checksOf(tools, [verification(latestAt, 2, true)])).toEqual([timedOut]);
+    it("keeps a check that ran in part apart from one that did not run", () => {
+      const reason = "isolation-unavailable" as const;
+      const partial = check({ key: "a", passed: 1, unchecked: 1, reason });
+      const unrun = check({ key: "b", verifierId: "lint", unchecked: 1, reason });
+      const { rerender } = render(card({ facts: { durationMs: null, checks: [partial, unrun] } }));
+      for (const checks of [
+        [partial, unrun],
+        [unrun, partial],
+      ]) {
+        rerender(card({ facts: { durationMs: null, checks } }));
+        expect(row("Type check ran only in part")).toBeVisible();
+        expect(row("Lint did not run")).toBeVisible();
+      }
     });
 
-    // Second review: a timeout names no outcome, but its report still counted the failed step.
-    it("keeps the failure its own report counted", () => {
-      const tools = [call("second", endedAt)];
-      const report = verification(latestAt, 2, false);
-      if (report.kind !== "runtime-event" || report.verificationSummary === undefined)
-        throw new Error("Missing check report.");
-      const verificationSummary = { ...report.verificationSummary, deniedCount: 0 };
-      expect(checksOf(tools, [{ ...report, verificationSummary }])).toMatchObject([
-        { key: "check-2", failed: 1, unchecked: 0 },
+    it("says the same verdict of the same check once, and another one beside it", () => {
+      const targeted = { verifierId: "targeted-test" } as const;
+      const checks = [
+        check({ ...targeted, key: "a", passed: 1 }),
+        check({ ...targeted, key: "b", passed: 1 }),
+        check({ ...targeted, key: "c", failed: 1 }),
+      ];
+      render(card({ facts: { durationMs: null, checks } }));
+      expect(screen.getAllByRole("listitem").map((line) => line.dataset.tone)).toEqual([
+        "success",
+        "failure",
       ]);
     });
 
-    it("gives way to a pass that came after it", () => {
-      const tools = [call("second", latestAt), call("first", endedAt, "passed")];
-      expect(checksOf(tools)).toMatchObject([{ key: "tool-first", passed: 1, unchecked: 0 }]);
+    it("keeps a way out behind one click", () => {
+      const checks = [check({ unchecked: 1, reason: "isolation-unavailable" })];
+      render(card({ facts: { durationMs: null, checks } }));
+      const help = screen.getByText(/^Ask your IT to allow Keiko's helper program/u);
+      expect(help).not.toBeVisible();
+      const button = screen.getByRole("button", { name: "What to do" });
+      expect(button).toHaveAttribute("aria-expanded", "false");
+      expect(button).toHaveAttribute("aria-controls", help.id);
+      fireEvent.click(button);
+      expect(help).toBeVisible();
+      expect(button).toHaveAttribute("aria-expanded", "true");
     });
 
-    it("keeps a failure whose check is no longer named", () => {
-      const tools = [
-        {
-          ...call("first", latestAt),
-          presentation: { verificationOutcome: "failed-check" as const },
-        },
-        { ...call("second", endedAt), presentation: { verificationOutcome: "passed" as const } },
+    it("stays calm about a project without any check", () => {
+      const checks = [check({ verifierId: undefined, unchecked: 1, reason: "no-runnable-steps" })];
+      render(card({ facts: { durationMs: null, checks } }));
+      const line = row("No automatic check");
+      expect(line).toHaveAttribute("data-tone", "calm");
+      expect(line).toHaveTextContent("Keiko found none for this change.");
+      expect(line.querySelector("svg")).toBeNull();
+      expect(within(line).queryByRole("button")).toBeNull();
+    });
+
+    it("names the missing check, still calmly, where another one ran", () => {
+      const checks = [
+        check({ key: "a", verifierId: "test", passed: 1 }),
+        check({ key: "b", unchecked: 1, reason: "no-runnable-steps" }),
       ];
-      expect(checksOf(tools)).toMatchObject([{ failed: 1 }, { passed: 1 }]);
+      render(card({ facts: { durationMs: null, checks } }));
+      expect(screen.queryByText("No automatic check")).toBeNull();
+      expect(row("Type check did not run")).toHaveAttribute("data-tone", "calm");
     });
 
-    it("waits for a call that still runs", () => {
-      expect(checksOf([{ ...call("second", endedAt), state: "running" }])).toEqual([]);
+    it.each([
+      ["no-check-run", "Check now"],
+      ["budget-exhausted", "Continue"],
+      ["check-not-started", "Check again"],
+    ] as const)("names the step after %s", (gap, label) => {
+      const { onDraft } = spies();
+      const checks = [check({ verifierId: undefined, gap, unchecked: 1 })];
+      render(card({ facts: { durationMs: null, checks }, onDraft }));
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      expect(onDraft).toHaveBeenCalledExactlyOnceWith("Run the project's check for these changes.");
+    });
+
+    it("never blames a skipped step on a report that ended with a verdict", () => {
+      const checks = [check({ unchecked: 1, reason: "failed-check" })];
+      render(card({ facts: { durationMs: null, checks } }));
+      expect(row("Type check did not run")).toHaveTextContent(
+        "A step was skipped, denied or stopped.",
+      );
     });
   });
 
-  it("says how a recalled check ended without inventing step counts", () => {
-    render(
-      <CodingWorkbenchTurnSummary
-        facts={{
-          durationMs: null,
-          checks: [
-            {
-              key: "a",
-              verifierId: "typecheck",
-              recalled: true,
-              passed: 1,
-              failed: 0,
-              unchecked: 0,
-            },
-            { key: "b", verifierId: undefined, recalled: true, passed: 0, failed: 1, unchecked: 0 },
-          ],
-        }}
-        revert={null}
-        onReview={vi.fn()}
-        onPrepareCommit={undefined}
-        onRequestCheck={undefined}
-        actions={null}
-      />,
+  // Real Windows, 2026-12-22: after a refused push only green lines were in view.
+  describe("names a step that did not happen", () => {
+    const missedCard = (missed: MissedStep, props: Partial<TurnSummaryProps> = {}): ReactNode =>
+      card({ missed: [missed], ...props });
+
+    it("with its reason, its help and one way out", () => {
+      const { onDraft } = spies();
+      render(missedCard({ step: "push", cause: "github-access" }, { onDraft }));
+      const line = row("Not pushed");
+      expect(line).toHaveAttribute("data-tone", "warning");
+      expect(line).toHaveTextContent("Keiko has no access to GitHub for this project.");
+      fireEvent.click(within(line).getByRole("button", { name: "What to do" }));
+      expect(within(line).getByText(/^Check the GitHub connection/u)).toBeVisible();
+      fireEvent.click(within(line).getByRole("button", { name: "Try again" }));
+      expect(onDraft).toHaveBeenCalledExactlyOnceWith("The push did not happen. Try it again.");
+    });
+
+    it.each(["not-allowed", "git-refused", "not-reviewable", "unconfirmed"] as const)(
+      "and leads to Git where asking Keiko again would not help: %s",
+      (cause: MissedStepCause) => {
+        const { onDraft, onOpenGit } = spies();
+        render(missedCard({ step: "commit", cause }, { onDraft, onOpenGit }));
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Open Git" }));
+        expect(onOpenGit).toHaveBeenCalledOnce();
+      },
     );
-    const [passed, failed] = screen.getAllByRole("listitem");
-    expect(passed).toHaveTextContent(/^Type check\s*passed$/u);
-    expect(failed).toHaveTextContent(/^Check\s*failed$/u);
-    expect(failed).toHaveAttribute("data-tone", "failure");
+
+    it("does not claim that an unconfirmed step failed", () => {
+      render(missedCard({ step: "pullRequest", cause: "unconfirmed" }));
+      expect(row("Pull request not confirmed")).toHaveAttribute("data-tone", "warning");
+    });
+
+    it("is red only when Git itself reported an error", () => {
+      render(missedCard({ step: "commit", cause: "failed" }));
+      expect(row("Not committed")).toHaveAttribute("data-tone", "failure");
+    });
+  });
+
+  describe("offers one next step", () => {
+    const changes = openChanges("a.ts");
+    const ready = { changes, canPrepareCommit: true, undo: <button type="button">Undo</button> };
+
+    it("the review, when nothing went wrong", () => {
+      const { onReview, onDraft } = spies();
+      const { container } = render(card({ ...ready, onReview, onDraft }));
+      expect(primaryButtons(container)).toEqual(["Review changes"]);
+      fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+      expect(onReview).toHaveBeenCalledExactlyOnceWith();
+      fireEvent.click(screen.getByRole("button", { name: "Prepare commit" }));
+      expect(onDraft).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^Prepare a commit proposal/u),
+      );
+      expect(screen.getAllByRole("button").at(-1)).toHaveTextContent("Undo");
+    });
+
+    it("the repair, when a check failed", () => {
+      const { onDraft } = spies();
+      const facts = { durationMs: null, checks: [check({ failed: 1 })] };
+      const { container } = render(card({ ...ready, facts, onDraft }));
+      expect(primaryButtons(container)).toEqual(["Let Keiko fix it"]);
+      fireEvent.click(screen.getByRole("button", { name: "Let Keiko fix it" }));
+      expect(onDraft).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^A check failed\./u));
+    });
+
+    it("another try, when the run broke off", () => {
+      const { onDraft } = spies();
+      const facts = {
+        durationMs: null,
+        checks: [check({ failed: 1 })],
+        failure: { runId: "run-1", code: "model-turn-failed", cause: "stream-incomplete" },
+      } as const;
+      const { container } = render(card({ ...ready, facts, onDraft }));
+      expect(row("Run failed")).toHaveTextContent(
+        "The connection to the model broke during the answer.",
+      );
+      // The report that some causes ask for is one step away, never the first thing to do.
+      const report = { name: "Create error report" };
+      expect(screen.queryByRole("button", report)).toBeNull();
+      fireEvent.click(within(row("Run failed")).getByRole("button", { name: "What to do" }));
+      // The help begins with the reason in full.
+      expect(screen.queryByText("The connection to the model broke during the answer.")).toBeNull();
+      expect(within(row("Run failed")).getByRole("button", report)).toBeVisible();
+      expect(primaryButtons(container)).toEqual(["Try again"]);
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(onDraft).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^The last run ended before it was done\./u),
+      );
+    });
+
+    it("the review again, where no request can be written", () => {
+      const facts = { durationMs: null, checks: [check({ failed: 1 })] };
+      const { container } = render(card({ ...ready, facts, onDraft: undefined }));
+      expect(primaryButtons(container)).toEqual(["Review changes"]);
+      expect(screen.queryByRole("button", { name: "Prepare commit" })).toBeNull();
+    });
+
+    it("no review of nothing", () => {
+      render(card());
+      expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
+    });
   });
 
   // Seen in the running app: the actions vanished at the first key typed into the message field.
   describe("while the message field holds text", () => {
-    const summary = (
-      commitOpensGit: boolean,
-    ): Record<"prepare" | "request" | "review", () => void> => {
-      const actions = { prepare: vi.fn(), request: vi.fn(), review: vi.fn() };
-      render(
-        <CodingWorkbenchTurnSummary
-          facts={turnFacts(baseSnapshot, [verification(endedAt, 2, false)], feed)}
-          revert={null}
-          onReview={actions.review}
-          onPrepareCommit={actions.prepare}
-          onRequestCheck={actions.request}
-          draftBlocked
-          commitOpensGit={commitOpensGit}
-          actions={null}
-        />,
-      );
-      return actions;
-    };
     const reason = "Send or clear the text in the message field first.";
+    const facts = { durationMs: null, checks: [check({ unchecked: 1 })] };
+    const blocked = { facts, draftBlocked: true, canPrepareCommit: true };
 
     it("keeps the actions in place and says why they wait", () => {
-      const { prepare, request, review } = summary(false);
+      const { onDraft } = spies();
+      render(card({ ...blocked, onDraft }));
       for (const name of ["Prepare commit", "Check again"]) {
         const button = screen.getByRole("button", { name });
         expect(button).toHaveAttribute("aria-disabled", "true");
         expect(button).toHaveAccessibleDescription(reason);
         fireEvent.click(button);
       }
-      expect(prepare).not.toHaveBeenCalled();
-      expect(request).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-      expect(review).toHaveBeenCalledOnce();
+      expect(onDraft).not.toHaveBeenCalled();
     });
 
     it("still opens the Git window, which needs no message", () => {
-      const { prepare } = summary(true);
+      const { onOpenGit } = spies();
+      render(card({ ...blocked, commitOpensGit: true, onOpenGit }));
       fireEvent.click(screen.getByRole("button", { name: "Prepare commit" }));
-      expect(prepare).toHaveBeenCalledOnce();
+      expect(onOpenGit).toHaveBeenCalledOnce();
+    });
+
+    const failure = { runId: "run-1", code: "runtime-failed", cause: undefined } as const;
+    const undone = { ...REVERT, staged: true };
+    const nothing = { facts: { durationMs: null, checks: [] } };
+
+    it.each<[string, Partial<TurnSummaryProps>]>([
+      ["a failed run", { facts: { durationMs: null, checks: [], failure } }],
+      ["a failed check", { facts: { durationMs: null, checks: [check({ failed: 1 })] } }],
+      ["a missed step", { ...nothing, missed: [{ step: "push", cause: "changed" }] }],
+    ])("says why the action of %s waits", (_name, props) => {
+      render(card({ ...props, draftBlocked: true }));
       expect(screen.getByText(reason)).toBeVisible();
+    });
+
+    it.each<[string, Partial<TurnSummaryProps>]>([
+      ["nothing to do", nothing],
+      [
+        "a project without a check",
+        {
+          facts: {
+            durationMs: null,
+            checks: [check({ unchecked: 1, reason: "no-runnable-steps" })],
+          },
+        },
+      ],
+      [
+        "a step for the Git window",
+        { ...nothing, missed: [{ step: "push", cause: "not-allowed" }] },
+      ],
+      [
+        "a request that is undone",
+        {
+          facts: { durationMs: null, checks: [check({ failed: 1 })] },
+          revert: undone,
+          list: turnFileList(undone, OPEN, NO_CHANGES),
+        },
+      ],
+    ])("says nothing about the field for %s", (_name, props) => {
+      render(card({ ...props, draftBlocked: true }));
+      expect(screen.queryByText(reason)).toBeNull();
     });
   });
 
-  it("does not present a report without a single step as a pass", () => {
-    const event = verification(endedAt, 2, true);
-    if (event.kind !== "runtime-event" || event.verificationSummary === undefined)
-      throw new Error("Expected a verification event.");
-    const { checks } = turnFacts(
-      baseSnapshot,
-      [{ ...event, verificationSummary: { ...event.verificationSummary, passedCount: 0 } }],
-      feed,
+  it("has no accessibility violations with every kind of line", async () => {
+    const changes = openChanges("src/billing/format.ts");
+    const { container } = render(
+      card({
+        facts: {
+          durationMs: 6_000,
+          checks: [
+            check({ key: "a", passed: 1 }),
+            check({ key: "b", verifierId: "lint", failed: 1 }),
+            check({ key: "c", verifierId: "build", unchecked: 1, reason: "waiting-for-trust" }),
+          ],
+          failure: { runId: "run-1", code: "runtime-failed", cause: undefined },
+        },
+        missed: [{ step: "push", cause: "signing" }],
+        revert: REVERT,
+        list: turnFileList(REVERT, OPEN, changes),
+        changes,
+        draftBlocked: true,
+      }),
     );
-    expect(checks).toMatchObject([{ passed: 0, failed: 0, unchecked: 1 }]);
+    expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("marks a real failure as one, with its counts", () => {
-    const event = verification(endedAt, 2, false);
-    if (event.kind !== "runtime-event" || event.verificationSummary === undefined)
-      throw new Error("Expected a verification event.");
-    render(
-      <CodingWorkbenchTurnSummary
-        facts={turnFacts(
-          baseSnapshot,
-          [{ ...event, verificationSummary: { ...event.verificationSummary, deniedCount: 0 } }],
-          feed,
-        )}
-        revert={null}
-        onReview={vi.fn()}
-        onPrepareCommit={undefined}
-        onRequestCheck={undefined}
-        actions={null}
-      />,
-    );
-    expect(screen.getByText(/(?<!·.*)1 failed$/u).closest("li")).toHaveAttribute(
-      "data-tone",
-      "failure",
-    );
-  });
+  describe("in German", () => {
+    afterEach(() => {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    });
 
-  it("measures only the shown run and its own feed", () => {
-    const foreign = { ...verification(endedAt, 2, true), runId: "run-other" };
-    expect(turnFacts(baseSnapshot, [foreign], feed).checks).toEqual([]);
-    expect(
-      turnFacts(baseSnapshot, [verification(endedAt, 2, true)], { ...feed, runId: "other" }),
-    ).toEqual({ durationMs: null, checks: [] });
-  });
-
-  it("says that an undone turn is undone instead of counting its changes", () => {
-    const summary = (staged: boolean): ReactElement => (
-      <CodingWorkbenchTurnSummary
-        facts={{ durationMs: null, checks: [] }}
-        revert={{ staged, fileCount: 2, additions: 5, deletions: 1 }}
-        onReview={vi.fn()}
-        onPrepareCommit={undefined}
-        onRequestCheck={undefined}
-        actions={null}
-      />
-    );
-    const { rerender } = render(summary(false));
-    expect(screen.getByText("2 changed files · +5 −1")).toBeVisible();
-    rerender(summary(true));
-    expect(screen.queryByText("2 changed files · +5 −1")).toBeNull();
-    expect(screen.getByText("The changes of this turn are undone.")).toBeVisible();
+    it("bends the verb with the name of the check", async () => {
+      await loadLocaleMessages("de");
+      window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+      const checks = [
+        check({ key: "a", unchecked: 1 }),
+        check({ key: "b", verifierId: "test", unchecked: 1, reason: "waiting-for-trust" }),
+      ];
+      render(<I18nProvider>{card({ facts: { durationMs: null, checks } })}</I18nProvider>);
+      expect(row("Typprüfung lief nicht")).toBeVisible();
+      expect(row("Tests liefen nicht")).toBeVisible();
+    });
   });
 });

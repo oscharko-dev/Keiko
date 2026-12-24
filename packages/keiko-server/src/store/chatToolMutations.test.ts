@@ -136,6 +136,149 @@ it("retains a dispatched action across restart and never dispatches it twice", (
     rmSync(directory, { recursive: true, force: true });
   }
 });
+describe("an unconfirmed earlier write of the same kind (#4905)", () => {
+  function sent(
+    f: Fixture,
+    index: number,
+    actionDigest: string,
+    outcome: "unknown" | "succeeded",
+    at: number,
+    override: {
+      readonly podId?: string;
+      readonly batchDigest?: string;
+      readonly operation?: "jira.create-issues";
+    } = {},
+  ): void {
+    const journal = createChatToolMutationStore(f.db, () => at, f.logs);
+    const turn = intentFor(f.store, f.intent.chatId, `turn-${String(index)}`);
+    const invocationId = `invocation-${String(index)}`;
+    expect(journal.prepare({ ...turn, ...override, invocationId, actionDigest }).kind).toBe(
+      "prepared",
+    );
+    expect(journal.beginDispatch(invocationId, () => true)).toBe(true);
+    if (outcome === "succeeded") journal.acknowledge(invocationId, 201);
+    journal.settle(invocationId, outcome);
+  }
+  const SAME = "c".repeat(64);
+  const OTHER = "d".repeat(64);
+  const asks = (
+    f: Fixture,
+    actionDigest: string,
+    operation = "jira.create",
+    podId = f.intent.podId,
+  ): boolean =>
+    f.journal.unconfirmedEarlierWrite({
+      chatId: f.intent.chatId,
+      operation,
+      actionDigest,
+      podId,
+      turnRef: f.intent.turnRef,
+    });
+
+  it("is said for the same write and for a reworded one of the same kind", () => {
+    const f = fixture();
+    expect(asks(f, SAME)).toBe(false);
+    sent(f, 1, SAME, "unknown", 1_000);
+    expect(asks(f, SAME)).toBe(true);
+    expect(asks(f, OTHER)).toBe(true);
+    expect(asks(f, SAME, "jira.comment")).toBe(false);
+  });
+
+  it("is not said within the turn that sent it, which is blocked anyway", () => {
+    const f = fixture();
+    dispatch(f);
+    f.journal.settle(f.intent.invocationId, "unknown");
+    expect(asks(f, f.intent.actionDigest)).toBe(false);
+  });
+
+  it("stays for the same write until that write is confirmed, and ends for others at any confirmation", () => {
+    const f = fixture();
+    sent(f, 1, SAME, "unknown", 1_000);
+    sent(f, 2, OTHER, "succeeded", 2_000);
+    expect(asks(f, SAME)).toBe(true);
+    expect(asks(f, OTHER)).toBe(false);
+    sent(f, 3, SAME, "succeeded", 3_000);
+    expect(asks(f, SAME)).toBe(false);
+  });
+
+  // Keiko quit or crashed while the request was out: nothing settles that row later, and Jira may
+  // well have applied it.
+  it("is said for a write that left Keiko and was never settled", () => {
+    for (const [index, acknowledged] of [false, true].entries()) {
+      const f = fixture();
+      const invocationId = `open-${String(index)}`;
+      const turn = intentFor(f.store, f.intent.chatId, `turn-${invocationId}`);
+      f.journal.prepare({ ...turn, invocationId, actionDigest: SAME });
+      expect(asks(f, SAME)).toBe(false);
+      expect(f.journal.beginDispatch(invocationId, () => true)).toBe(true);
+      if (acknowledged) f.journal.acknowledge(invocationId, 201);
+      expect(asks(f, SAME)).toBe(true);
+    }
+  });
+
+  it("stays when only another connection confirmed the same content", () => {
+    const f = fixture();
+    sent(f, 1, SAME, "unknown", 1_000);
+    sent(f, 2, SAME, "succeeded", 2_000, { podId: "pod-other" });
+    expect(asks(f, SAME)).toBe(true);
+  });
+
+  // A draft writes its items as creates: running the draft again has to ask about those.
+  it("is said for a draft when one of its items was not confirmed", () => {
+    const f = fixture();
+    const batchDigest = "e".repeat(64);
+    sent(f, 1, SAME, "unknown", 1_000, { batchDigest });
+    expect(asks(f, OTHER, "jira.draft")).toBe(true);
+    sent(f, 2, OTHER, "succeeded", 2_000);
+    expect(asks(f, OTHER, "jira.draft")).toBe(true);
+    sent(f, 3, SAME, "succeeded", 3_000, { batchDigest });
+    expect(asks(f, OTHER, "jira.draft")).toBe(false);
+  });
+
+  // Every way of creating a ticket asks about every other way: otherwise the second one is silent.
+  it.each([
+    [undefined, "jira.draft"],
+    ["jira.create-issues", "jira.draft"],
+    ["jira.create-issues", "jira.create"],
+    [undefined, "jira.create-issues"],
+  ] as const)("is said across the ways of creating tickets (%s, then %s)", (before, next) => {
+    const f = fixture();
+    sent(f, 1, SAME, "unknown", 1_000, before === undefined ? {} : { operation: before });
+    expect(asks(f, OTHER, next)).toBe(true);
+    expect(asks(f, OTHER, "jira.comment")).toBe(false);
+    sent(f, 2, OTHER, "succeeded", 2_000);
+    expect(asks(f, OTHER, next)).toBe(false);
+  });
+
+  // A draft's own digest is what its items carry as their batch: running it again is identical.
+  it("keeps asking about the same draft after another draft was created", () => {
+    const f = fixture();
+    const draft = "e".repeat(64);
+    sent(f, 1, SAME, "unknown", 1_000, { batchDigest: draft });
+    sent(f, 2, OTHER, "succeeded", 2_000, { batchDigest: "1".repeat(64) });
+    expect(asks(f, draft, "jira.draft")).toBe(true);
+    expect(asks(f, "2".repeat(64), "jira.draft")).toBe(false);
+  });
+
+  it("ends on a replaced connection once a write there was confirmed", () => {
+    const f = fixture();
+    sent(f, 1, SAME, "unknown", 1_000);
+    expect(asks(f, OTHER, "jira.create", "pod-new")).toBe(true);
+    sent(f, 2, OTHER, "succeeded", 2_000, { podId: "pod-new" });
+    expect(asks(f, OTHER, "jira.create", "pod-new")).toBe(false);
+    expect(asks(f, OTHER)).toBe(true);
+  });
+
+  it("ends for a single write after a draft item once another create was confirmed", () => {
+    const f = fixture();
+    sent(f, 1, SAME, "unknown", 1_000, { batchDigest: "e".repeat(64) });
+    sent(f, 2, OTHER, "succeeded", 2_000);
+    expect(asks(f, OTHER)).toBe(false);
+    expect(asks(f, SAME)).toBe(true);
+    sent(f, 3, "f".repeat(64), "succeeded", 3_000, { batchDigest: "1".repeat(64) });
+    expect(asks(f, OTHER, "jira.draft")).toBe(false);
+  });
+});
 describe("durable mutation admission", () => {
   it("reads its durable outcome after an ended turn without admitting another effect", () => {
     const f = fixture();

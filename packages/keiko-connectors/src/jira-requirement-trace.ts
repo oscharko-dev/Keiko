@@ -6,8 +6,15 @@
 // cannot write is reported as dropped, never counted as traced.
 
 import {
+  JIRA_REQUIREMENT_CRITERION_LABEL_PREFIX,
+  JIRA_REQUIREMENT_DOCUMENT_LABEL_PREFIX,
+  JIRA_REQUIREMENT_LABEL_PREFIX,
+  JIRA_REQUIREMENT_REVISION_LABEL_PREFIX,
+  JIRA_REQUIREMENT_TRACE_CRITERION_LINE,
+  JIRA_REQUIREMENT_TRACE_DIGEST_LINE,
   JIRA_REQUIREMENT_TRACE_FOOTER_START,
   JIRA_REQUIREMENT_TRACE_FOOTER_END,
+  JIRA_REQUIREMENT_TRACE_REFERENCE_LINE,
   type JiraFieldMetadata,
   type JiraMutationAttempt,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
@@ -79,26 +86,263 @@ function ownedFooterBlock(
   return end > start + trace.footerStart.length ? [start, end + trace.footerEnd.length] : undefined;
 }
 
-/** Replay the writer's replacement on the submitted text. Everything outside the one
- * owned block must match, including any text after it. Plain descriptions compare exactly. */
+const TRACE_MARKERS = {
+  footerStart: JIRA_REQUIREMENT_TRACE_FOOTER_START,
+  footerEnd: JIRA_REQUIREMENT_TRACE_FOOTER_END,
+} as const;
+
+/** The one complete block that ends the text, whatever ambiguous markers stand before it. */
+function trailingFooterBlock(text: string): readonly [start: number, end: number] | undefined {
+  const start = markerPositions(text, TRACE_MARKERS.footerStart).at(-1);
+  if (start === undefined) return undefined;
+  const block = ownedFooterBlock(text.slice(start), TRACE_MARKERS);
+  return block?.[1] === text.length - start ? [start, text.length] : undefined;
+}
+
+/**
+ * Replay the writer on the submitted text with the footer the stored text carries. The writer has
+ * three outputs: the one owned block replaced, a footer appended after ambiguous markers, and no
+ * second copy when the submitted text already ends with that footer. The whole result must match,
+ * including any text after the block. Plain descriptions compare exactly.
+ */
 export function matchesTracedDescription(stored: string, submitted: string): boolean {
   if (stored === submitted) return true;
-  const markers = {
-    footerStart: JIRA_REQUIREMENT_TRACE_FOOTER_START,
-    footerEnd: JIRA_REQUIREMENT_TRACE_FOOTER_END,
-  };
-  const block = ownedFooterBlock(stored, markers);
-  if (block === undefined) {
-    // When the submitted markers are ambiguous the writer can only append.
-    // The full submitted prefix fixes the boundary of the one added block.
-    if (ownedFooterBlock(submitted, markers) !== undefined) return false;
-    const appended = stored.slice(submitted.trimEnd().length + 2);
-    const suffix = ownedFooterBlock(appended, markers);
-    if (suffix?.[0] !== 0 || suffix[1] !== appended.length) return false;
-    return descriptionWithFooter(submitted, { ...markers, footer: appended }) === stored;
-  }
+  const block = ownedFooterBlock(stored, TRACE_MARKERS) ?? trailingFooterBlock(stored);
+  if (block === undefined) return false;
   const footer = stored.slice(block[0], block[1]);
-  return descriptionWithFooter(submitted, { ...markers, footer }) === stored;
+  return descriptionWithFooter(submitted, { ...TRACE_MARKERS, footer }) === stored;
+}
+
+/** The text without the one trace block Keiko owns; unchanged when no single block is owned. */
+export function descriptionWithoutFooter(text: string): string {
+  return ownedFooterBlock(text, TRACE_MARKERS) === undefined
+    ? text
+    : descriptionWithFooter(text, { ...TRACE_MARKERS, footer: "" });
+}
+
+/** The source requirements a text or a label set names. */
+export interface JiraTraceSource {
+  /** Scoped references with their criterion, read from the trace footer. */
+  readonly references: ReadonlySet<string>;
+  /** The same references by content digest instead of document: equal ones read word for word alike. */
+  readonly contents: ReadonlySet<string>;
+  readonly documents: ReadonlySet<string>;
+  readonly requirements: ReadonlySet<string>;
+  readonly criteria: ReadonlySet<string>;
+  readonly revisions: ReadonlySet<string>;
+}
+
+interface FooterReference {
+  readonly document: string;
+  readonly requirement: string;
+  readonly criterion: string | undefined;
+  readonly digest: string | undefined;
+}
+
+function lineValue(lines: readonly string[], prefix: string): string | undefined {
+  return lines.find((line) => line.startsWith(prefix))?.slice(prefix.length);
+}
+
+/** One requirement of the footer: its lines from one reference line to the next. */
+function footerReference(lines: readonly string[]): FooterReference {
+  const reference = lineValue(lines, JIRA_REQUIREMENT_TRACE_REFERENCE_LINE) ?? "";
+  const scopeEnd = reference.indexOf(":");
+  return {
+    document: reference.slice(0, Math.max(scopeEnd, 0)),
+    requirement: reference.slice(scopeEnd + 1),
+    criterion: lineValue(lines, JIRA_REQUIREMENT_TRACE_CRITERION_LINE),
+    digest: lineValue(lines, JIRA_REQUIREMENT_TRACE_DIGEST_LINE),
+  };
+}
+
+function footerReferences(description: unknown): readonly FooterReference[] {
+  if (typeof description !== "string") return [];
+  const text = description.replaceAll("\r\n", "\n");
+  const block = ownedFooterBlock(text, TRACE_MARKERS) ?? trailingFooterBlock(text);
+  if (block === undefined) return [];
+  const lines = text.slice(block[0], block[1]).split("\n");
+  const starts = lines.flatMap((line, index) =>
+    line.startsWith(JIRA_REQUIREMENT_TRACE_REFERENCE_LINE) ? [index] : [],
+  );
+  return starts.map((start, index) => footerReference(lines.slice(start, starts[index + 1])));
+}
+
+function criterionSuffix({ criterion }: FooterReference): string {
+  return criterion === undefined ? "" : `#${criterion}`;
+}
+
+function criterionLabel(criterion: string): string {
+  return `${JIRA_REQUIREMENT_CRITERION_LABEL_PREFIX}${criterion.replace("/", "-")}`;
+}
+
+/** The labels of one kind, or what the footer says where the issue carries none of that kind. */
+function labelsWith(
+  labels: readonly unknown[],
+  prefix: string,
+  footer: readonly (string | undefined)[],
+): ReadonlySet<string> {
+  const given = labels.filter(
+    (label): label is string => typeof label === "string" && label.startsWith(prefix),
+  );
+  return new Set(given.length > 0 ? given : footer.filter((label) => label !== undefined));
+}
+
+/** What the fields of an issue or of a draft item prove about their source requirements. */
+export function jiraTraceSource(description: unknown, labels: unknown): JiraTraceSource {
+  const given = asArray(labels) ?? [];
+  const named = footerReferences(description);
+  return {
+    references: new Set(
+      named.map((one) => `${one.document}:${one.requirement}${criterionSuffix(one)}`),
+    ),
+    contents: new Set(
+      named.flatMap((one) =>
+        one.digest === undefined ? [] : [`${one.digest}:${one.requirement}${criterionSuffix(one)}`],
+      ),
+    ),
+    documents: labelsWith(
+      given,
+      JIRA_REQUIREMENT_DOCUMENT_LABEL_PREFIX,
+      named.map(({ document }) =>
+        document === "" ? undefined : `${JIRA_REQUIREMENT_DOCUMENT_LABEL_PREFIX}${document}`,
+      ),
+    ),
+    requirements: labelsWith(
+      given,
+      JIRA_REQUIREMENT_LABEL_PREFIX,
+      named.map(({ requirement }) => `${JIRA_REQUIREMENT_LABEL_PREFIX}${requirement}`),
+    ),
+    criteria: labelsWith(
+      given,
+      JIRA_REQUIREMENT_CRITERION_LABEL_PREFIX,
+      named.map(({ criterion }) =>
+        criterion === undefined ? undefined : criterionLabel(criterion),
+      ),
+    ),
+    revisions: labelsWith(
+      given,
+      JIRA_REQUIREMENT_REVISION_LABEL_PREFIX,
+      named.map(({ digest }) =>
+        digest === undefined ? undefined : `${JIRA_REQUIREMENT_REVISION_LABEL_PREFIX}${digest}`,
+      ),
+    ),
+  };
+}
+
+const DECLARED_REFERENCE = /^(?:([0-9a-f]{8,}):)?(.+?)(\/AC\d{1,3})?$/u;
+
+/**
+ * What an item's own requirement ids say before the server resolved them against the inventory. An
+ * id without its document leaves the document unknown.
+ */
+export function declaredJiraTraceSource(requirementIds: readonly string[]): JiraTraceSource {
+  const documents: string[] = [];
+  const requirements: string[] = [];
+  const criteria: string[] = [];
+  for (const id of requirementIds) {
+    const [, document, requirement, criterion] = DECLARED_REFERENCE.exec(id.trim()) ?? [];
+    if (requirement === undefined) continue;
+    requirements.push(`${JIRA_REQUIREMENT_LABEL_PREFIX}${requirement}`);
+    if (document !== undefined)
+      documents.push(`${JIRA_REQUIREMENT_DOCUMENT_LABEL_PREFIX}${document}`);
+    if (criterion !== undefined) criteria.push(criterionLabel(`${requirement}${criterion}`));
+  }
+  return {
+    references: new Set(),
+    contents: new Set(),
+    documents: new Set(documents.length === requirements.length ? documents : []),
+    requirements: new Set(requirements),
+    criteria: new Set(criteria),
+    revisions: new Set(),
+  };
+}
+
+/**
+ * `overlapping`: some but not all requirements are shared, one side names a requirement and the
+ * other one criterion of it, or both name a requirement that reads word for word alike in two
+ * documents (a Knowledge Pod that was added again). Neither reuse nor a create is proven.
+ */
+export type JiraTraceSourceComparison = "same" | "different" | "overlapping" | "unknown";
+type ProvenComparison = Exclude<JiraTraceSourceComparison, "unknown">;
+
+function compareSets(left: ReadonlySet<string>, right: ReadonlySet<string>): ProvenComparison {
+  const shared = [...left].filter((value) => right.has(value)).length;
+  if (shared === left.size && shared === right.size) return "same";
+  return shared === 0 ? "different" : "overlapping";
+}
+
+/** A whole requirement and one of its criteria: `doc:R1` and `doc:R1#AC1`. */
+function refines(left: string, right: string): boolean {
+  return left.startsWith(`${right}#`) || right.startsWith(`${left}#`);
+}
+
+function shareReference(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  return [...left].some((one) => [...right].some((other) => one === other || refines(one, other)));
+}
+
+function compareRefined(left: ReadonlySet<string>, right: ReadonlySet<string>): ProvenComparison {
+  const compared = compareSets(left, right);
+  return compared === "different" && shareReference(left, right) ? "overlapping" : compared;
+}
+
+function compareReferences(left: JiraTraceSource, right: JiraTraceSource): ProvenComparison {
+  const compared = compareRefined(left.references, right.references);
+  return compared === "different" && shareReference(left.contents, right.contents)
+    ? "overlapping"
+    : compared;
+}
+
+const CRITERION_SUFFIX = /AC\d{1,3}$/u;
+
+/**
+ * The labels read as references, `R1` or `R1#AC1`, so they compare by the same rule as a footer: a
+ * requirement of which no criterion is named is meant as a whole. Labels cannot say that one is
+ * meant as a whole beside its own criteria; only a footer can. A criterion of no named requirement
+ * proves nothing and equals only itself.
+ */
+function labelReferences({ requirements, criteria }: JiraTraceSource): ReadonlySet<string> {
+  const names = [...requirements].map((label) => label.slice(JIRA_REQUIREMENT_LABEL_PREFIX.length));
+  const refined = new Set<string>();
+  const parts = [...criteria].map((label) => {
+    const criterion = CRITERION_SUFFIX.exec(label)?.[0] ?? "";
+    const owner = names.find((name) => criterionLabel(`${name}/${criterion}`) === label);
+    if (owner === undefined) return `#${label}`;
+    refined.add(owner);
+    return `${owner}#${criterion}`;
+  });
+  return new Set([...names.filter((name) => !refined.has(name)), ...parts]);
+}
+
+/** Another document is other work, unless it holds the very same requirement text. */
+function compareDocuments(left: JiraTraceSource, right: JiraTraceSource): ProvenComparison {
+  if (left.documents.size === 0 || right.documents.size === 0) return "same";
+  const compared = compareSets(left.documents, right.documents);
+  return compared === "different" && shareReference(left.revisions, right.revisions)
+    ? "overlapping"
+    : compared;
+}
+
+function compareLabels(left: JiraTraceSource, right: JiraTraceSource): ProvenComparison {
+  const compared = new Set([
+    compareRefined(labelReferences(left), labelReferences(right)),
+    compareDocuments(left, right),
+  ]);
+  if (compared.has("different")) return "different";
+  return compared.has("overlapping") ? "overlapping" : "same";
+}
+
+/**
+ * Whether two items derive from the same requirements. The canonical references decide, so an alias
+ * of one requirement is the same source and a new content revision stays the same source. Labels
+ * decide when a footer is missing on either side; without evidence on both sides nothing is known.
+ */
+export function compareJiraTraceSources(
+  left: JiraTraceSource,
+  right: JiraTraceSource,
+): JiraTraceSourceComparison {
+  if (left.references.size > 0 && right.references.size > 0) return compareReferences(left, right);
+  if (left.requirements.size === 0 || right.requirements.size === 0) return "unknown";
+  return compareLabels(left, right);
 }
 
 function appendFooter(text: string, footer: string): string {

@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
+import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   WorkspaceManifest,
@@ -41,15 +42,29 @@ vi.mock("../../workspace-trust/useWorkspaceTrust", () => ({
   }),
 }));
 
+type ReportActiveFile = (
+  path: string | null,
+  root: string | null,
+  activeDirectoryPath?: string | null,
+) => void;
+// What each root's tree would report, by root, so a test can drive it.
+const reports = vi.hoisted(() => new Map<string, unknown>());
+
 vi.mock("./FilesWidget", () => ({
   FilesWidget: ({
     root,
     onOpenFile,
+    onActiveFileChange,
   }: {
     readonly root: string;
     readonly onOpenFile: (root: string, path: string) => OpenEditorFileResult | void;
+    readonly onActiveFileChange: unknown;
   }) => (
-    <div role="tree" aria-label={`Files ${root}`}>
+    <div
+      role="tree"
+      aria-label={`Files ${root}`}
+      data-report={String(reports.set(root, onActiveFileChange).size)}
+    >
       {root === "/repo-a" ? null : (
         <button
           type="button"
@@ -447,5 +462,36 @@ describe("MultiRootFilesWidget", () => {
     await screen.findByRole("option", { name: "Repo C" });
 
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  // FU-1221-23.2: selecting a file reports no directory, which must not forget the root's folder.
+  it("brings back a root's folder after a file was selected in it and focus moved away", () => {
+    const onActiveFileChange = vi.fn();
+    const view = (focusedRootRef: string): ReactElement => {
+      const current = { ...manifest(), focusedRootRef: focusedRootRef as WorkspaceRootRef };
+      return (
+        <I18nProvider>
+          <MultiRootFilesWidget
+            manifest={current}
+            workspace={workspace(current)}
+            onActiveFileChange={onActiveFileChange}
+            onOpenFile={vi.fn()}
+            onOpenGitDelivery={vi.fn()}
+          />
+        </I18nProvider>
+      );
+    };
+    const { rerender } = render(view("root-a"));
+    const report = reports.get("/repo-a") as ReportActiveFile;
+    act(() => {
+      report(null, "/repo-a", "src");
+      report("src/app.ts", "/repo-a");
+    });
+    rerender(view("root-b"));
+    onActiveFileChange.mockClear();
+
+    rerender(view("root-a"));
+
+    expect(onActiveFileChange).toHaveBeenCalledWith("src/app.ts", "/repo-a", "src");
   });
 });

@@ -29,6 +29,7 @@ import { Icons } from "../../Icons";
 import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
 import { ViewerFileJump } from "../../modals/ViewerFileJump";
 import { Button } from "../shared/Button";
+import { GitReadNotice } from "../cards/git-client/git-client-ui";
 import {
   CodingWorkbenchLineCommentProvider,
   type AddLineReference,
@@ -46,6 +47,7 @@ import {
   CHANGES_SPLIT_STEP,
   useChangesSplit,
 } from "./useChangesSplit";
+import { FileOfFolder } from "./CodingWorkbenchTurnFiles";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const VIRTUAL_THRESHOLD = 80;
@@ -89,6 +91,37 @@ function changedFilesText(count: number, t: CodingWorkbenchTranslate, total = co
 }
 
 /**
+ * Whether the list has given way to another place that shows the same files. One that was open, or
+ * held the focus, at that moment stays, and it is decided once: a list that went as soon as the
+ * focus left it would move the button the person is about to press.
+ */
+function useGivesWay(
+  listedElsewhere: boolean,
+  hidden: boolean,
+  disclosure: RefObject<HTMLDetailsElement | null>,
+): boolean {
+  const [gaveWay, setGaveWay] = useState(listedElsewhere);
+  const decidedFor = useRef<boolean | undefined>(undefined);
+  useLayoutEffect(() => {
+    // A hidden list is not mounted, so nothing says yet whether it is in use: decide once it is back.
+    if (hidden || decidedFor.current === listedElsewhere) return;
+    decidedFor.current = listedElsewhere;
+    const list = disclosure.current;
+    const inUse = list !== null && (list.open || list.contains(document.activeElement));
+    setGaveWay(listedElsewhere && !inUse);
+  }, [listedElsewhere, hidden, disclosure]);
+  return listedElsewhere && gaveWay;
+}
+
+/**
+ * #4586 (owner): no "0 changed files" card that opens to say nothing. A revision without changes
+ * shows no card; the run's status line and answer say what the run did.
+ */
+function hasChangesToShow({ status, files, truncated }: UseCodingWorkbenchChangesResult): boolean {
+  if (status === "idle" || status === "loading") return false;
+  return status !== "ready" || files.length > 0 || truncated;
+}
+/**
  * The Changes disclosure over a result its caller already owns. The Workbench window reads the
  * run's changes once (`useCodingWorkbenchChanges`) and feeds the same result to this list and to
  * its journey summary, instead of mounting a second hook that reads the same git status again.
@@ -101,22 +134,25 @@ export function CodingWorkbenchChangesView({
   changes,
   pairing,
   hidden = false,
+  listedElsewhere = false,
   focusFallback,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly pairing: CodingWorkbenchPairingState;
   /** The review shows the same list; the card gives way to it and comes back as it was left. */
   readonly hidden?: boolean;
+  /**
+   * The result card lists these files now. A list the person has open, or stands on, stays: a run
+   * may end while they read a diff.
+   */
+  readonly listedElsewhere?: boolean;
   readonly focusFallback?: DiffViewerReturnFocus;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const disclosure = useRef<HTMLDetailsElement>(null);
   const [expanded, setExpanded] = useState(false);
-  if (hidden) return null;
-  if (changes.status === "idle" || changes.status === "loading") return null;
-  // #4586 (owner): no "0 changed files" card that opens to say nothing. A revision without changes
-  // shows no card; the run's status line and answer say what the run did.
-  if (changes.status === "ready" && changes.files.length === 0 && !changes.truncated) return null;
+  const gaveWay = useGivesWay(listedElsewhere, hidden, disclosure);
+  if (hidden || gaveWay || !hasChangesToShow(changes)) return null;
   const returnFocus = (): HTMLElement | null =>
     disclosure.current?.querySelector("summary") ?? focusFallback?.() ?? null;
   return (
@@ -282,6 +318,30 @@ const UNPAIRED_CAUSES: ReadonlySet<UseCodingWorkbenchChangesResult["status"]> = 
   "unavailable",
 ]);
 
+// The changes list could not be read. "Unavailable" is not a failure: Keiko may not read this
+// workspace, so it is a calm note.
+function ChangesReadNotice({
+  changes,
+  t,
+}: {
+  readonly changes: UseCodingWorkbenchChangesResult;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const unavailable = changes.status === "unavailable";
+  return (
+    <GitReadNotice
+      read="gitStatus"
+      message={t(
+        unavailable ? "codingWorkbench.changes.unavailable" : "codingWorkbench.changes.error",
+      )}
+      note={unavailable ? t("codingWorkbench.changes.unavailableLine") : undefined}
+      timedOut={changes.timedOut === true}
+      busy={changes.retrying === true}
+      onRetry={changes.retry}
+    />
+  );
+}
+
 function ChangesContent({
   changes,
   pairing,
@@ -312,21 +372,9 @@ function ChangesContent({
   if (changes.status === "binding-lost") {
     return <ChangesMessage role="alert" text={t("codingWorkbench.changes.bindingLost")} />;
   }
+  // A failed read looks and retries as in the Git window (design-system/git-window.html#reads).
   if (changes.status === "unavailable" || changes.status === "error") {
-    const text = t(
-      changes.status === "unavailable"
-        ? "codingWorkbench.changes.unavailable"
-        : "codingWorkbench.changes.error",
-    );
-    return (
-      <RetryMessage
-        text={text}
-        className={styles.changesMessage}
-        role="alert"
-        tone={changes.status === "unavailable" ? "info" : "danger"}
-        retry={{ label: t("codingWorkbench.changes.retry"), onRetry: changes.retry }}
-      />
-    );
+    return <ChangesReadNotice changes={changes} t={t} />;
   }
   return <ReadyChanges changes={changes} t={t} returnFocus={returnFocus} inReview={inReview} />;
 }
@@ -347,10 +395,9 @@ function ChangesMessage({
 }
 
 /**
- * A bounded message with the control that recovers it. The ONE retry affordance of the Coding
- * Workbench: the run-changes panel and both approval detail channels in `CodingWorkbenchWindow`
- * render it, so an a11y, focus or wording fix lands once instead of drifting between two copies
- * (#3381 review — the window's `RetryableDetailMessage` was a second copy of this markup).
+ * A bounded message with the control that recovers it: the Coding Workbench's retry affordance for
+ * its detail channels and notices, so an a11y, focus or wording fix lands once instead of drifting
+ * between copies (#3381 review). The run-changes panel uses the shared inline message instead.
  *
  * `retry` is absent when the state carries no recovery: a read still in flight is not a failure and
  * gets no control, and the message then renders as the plain paragraph its container styles.
@@ -674,8 +721,8 @@ function ChangedFileButton({
         aria-pressed={selected}
         onClick={() => selectPath(file.path)}
       >
-        <span className={styles.changesPath} title={file.path}>
-          {file.path}
+        <span className={styles.changesPath}>
+          <FileOfFolder path={file.path} />
         </span>
         <span className={styles.cmpReviewFileMeta}>
           <span className={styles.changesFileState}>{changedFileState(file, t)}</span>
@@ -844,12 +891,12 @@ function DiffContent({
   }
   if (changes.diffStatus === "error") {
     return (
-      <RetryMessage
-        text={t("codingWorkbench.changes.diff.error")}
-        className={styles.changesMessage}
-        role="alert"
-        tone="danger"
-        retry={{ label: t("codingWorkbench.changes.diff.retry"), onRetry: changes.retryDiff }}
+      <GitReadNotice
+        read="gitDiff"
+        message={t("codingWorkbench.changes.diff.error")}
+        timedOut={changes.diffTimedOut === true}
+        busy={changes.diffRetrying === true}
+        onRetry={changes.retryDiff}
       />
     );
   }

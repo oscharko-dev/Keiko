@@ -1,6 +1,7 @@
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -835,6 +836,8 @@ describe("runDependencyBootstrap — install exec outcomes", () => {
       state: "installed",
       completionReceipt: "missing",
       completionRecorded: true,
+      // The faked npm wrote no package, so its record was not renewed.
+      recordKept: false,
       lockfile: "absent",
       exitCode: 0,
       durationMs: expect.any(Number) as number,
@@ -884,6 +887,7 @@ describe("runDependencyBootstrap — install exec outcomes", () => {
       state: "refused",
       completionReceipt: "missing",
       completionRecorded: false,
+      recordKept: false,
       lockfile: "absent",
       exitCode: 0,
       durationMs: expect.any(Number) as number,
@@ -1054,6 +1058,7 @@ describe("runDependencyBootstrap — registry egress", () => {
       url: "http://127.0.0.1:4873",
       credential: "f".repeat(64),
       counts: () => counts,
+      refusedUnusableScope: () => false,
       // Other local processes knocked and were refused: never the install's egress (#4673).
       unauthenticated: () => 2,
       fault: () => fault,
@@ -1064,6 +1069,11 @@ describe("runDependencyBootstrap — registry egress", () => {
       closed: () => closed,
     };
   }
+
+  let report: Parameters<
+    NonNullable<DependencyBootstrapDeps["startEgressProxy"]>
+  >[0]["onUnreachable"];
+  let refused: () => void;
 
   function installPlan(root: string): ReturnType<typeof planDependencyBootstrap> {
     writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
@@ -1231,6 +1241,115 @@ describe("runDependencyBootstrap — registry egress", () => {
     expect(planFor(root).kind).toBe("install");
   });
 
+  // #4885: npm met an untrusted certificate or a refused proxy with minutes of silent retries.
+  it.each([
+    ["registry-certificate-untrusted", "NODE_EXTRA_CA_CERTS"],
+    ["registry-certificate-invalid", "has expired"],
+    ["registry-tls-mismatch", "does not speak TLS"],
+    ["registry-proxy-refused", "company proxy refused"],
+    ["registry-proxy-unreachable", "company proxy that leads"],
+    ["registry-unreachable", "npm registry did not answer"],
+  ] as const)("ends npm at once and says why: %s", async (reason, words) => {
+    const root = tempRoot();
+    const rec = recordingSpawn(); // retries forever: never closes on its own
+    const signals = recordTerminationSignals();
+    const failure = Object.assign(new Error("seen"), { code: "SEEN" });
+    const onFailure = vi.fn();
+    try {
+      const outcome = await runDependencyBootstrap(installPlan(root), {
+        ...bootstrapDepsFor(root, (...args) => {
+          const child = rec.fn(...args);
+          queueMicrotask(() => {
+            report({ reason, error: failure, scoped: reason === "registry-unreachable" });
+            rec.child.emit("close", null, "SIGTERM");
+          });
+          return child;
+        }),
+        onFailure,
+        startEgressProxy: ({ onUnreachable }) => {
+          report = onUnreachable;
+          return Promise.resolve(fakeEgressProxy({ allowed: 1, refused: 0 }));
+        },
+      });
+      expect(signals.sent(rec.child)).toContain("SIGTERM");
+      expect(outcome.summary).toMatchObject({
+        state: "refused",
+        refusalReason: reason,
+        egress: { allowed: 1, refused: 0 },
+      });
+      expect(outcome.summary.detail).toContain(words);
+      expect(outcome.summary.detail?.endsWith("for a single package scope")).toBe(
+        reason === "registry-unreachable",
+      );
+      // The log names what the check saw, never a cancelled npm.
+      expect(onFailure.mock.calls).toEqual([[{ stage: "registry", error: failure }]]);
+      expect(planFor(root).kind).toBe("install");
+    } finally {
+      signals.restore();
+    }
+  });
+
+  it("keeps an install that finished before the check of the registry ended", async () => {
+    const root = tempRoot();
+    const plan = installPlan(root);
+    writeInstalledTree(root);
+    const rec = recordingSpawn();
+    const outcome = await runDependencyBootstrap(plan, {
+      ...bootstrapDepsFor(root, (...args) => {
+        const child = rec.fn(...args);
+        queueMicrotask(() => {
+          rec.child.emit("close", 0, null);
+          report({ reason: "registry-unreachable", error: new Error("late"), scoped: false });
+        });
+        return child;
+      }),
+      startEgressProxy: ({ onUnreachable }) => {
+        report = onUnreachable;
+        return Promise.resolve(fakeEgressProxy({ allowed: 1, refused: 0 }));
+      },
+    });
+    expect(outcome.summary.state).toBe("installed");
+  });
+
+  it.each([
+    [false, "egress-destination-refused", "a source other than the approved"],
+    [true, "registry-scope-unusable", "package scope that the governed install cannot use"],
+  ] as const)(
+    "ends npm with a refused request, whose scope has no usable registry: %s",
+    async (unusableScope, refusalReason, words) => {
+      const root = tempRoot();
+      const rec = recordingSpawn(); // npm would retry: it never closes on its own
+      const signals = recordTerminationSignals();
+      const onFailure = vi.fn();
+      try {
+        const outcome = await runDependencyBootstrap(installPlan(root), {
+          ...bootstrapDepsFor(root, (...args) => {
+            const child = rec.fn(...args);
+            queueMicrotask(() => {
+              refused();
+              rec.child.emit("close", null, "SIGTERM");
+            });
+            return child;
+          }),
+          onFailure,
+          startEgressProxy: ({ onRefused }) => {
+            refused = onRefused;
+            return Promise.resolve({
+              ...fakeEgressProxy({ allowed: 0, refused: 1 }),
+              refusedUnusableScope: () => unusableScope,
+            });
+          },
+        });
+        expect(signals.sent(rec.child)).toContain("SIGTERM");
+        expect(outcome.summary).toMatchObject({ state: "refused", refusalReason });
+        expect(outcome.summary.detail).toContain(words);
+        expect(onFailure).not.toHaveBeenCalled();
+      } finally {
+        signals.restore();
+      }
+    },
+  );
+
   it("rechecks a previously current plan before consumption and records why it reinstalls", async () => {
     const root = tempRoot();
     await completedFixture(root);
@@ -1250,6 +1369,38 @@ describe("runDependencyBootstrap — registry egress", () => {
     });
     expect(planFor(root).kind).toBe("install");
   });
+
+  // A record renewed for an install that did not complete gets its time back.
+  it.each([
+    ["a tool cache only", "node_modules/.vite/results.json", 0, true],
+    ["a package file", "node_modules/left-pad/extra.js", 0, false],
+    ["a tool cache only, and the install failed,", "node_modules/.vite/results.json", 1, true],
+  ])(
+    "reports whether npm's record was kept after %s changed",
+    async (...[, written, exitCode, kept]) => {
+      const root = tempRoot();
+      await completedFixture(root);
+      writeInstalledTree(root); // npm writes its record last, after every package.
+      const record = join(root, "node_modules", ".package-lock.json");
+      const file = join(root, written);
+      mkdirSync(dirname(file), { recursive: true });
+      do writeFileSync(file, "x");
+      while (
+        lstatSync(file, { bigint: true }).ctimeNs <= lstatSync(record, { bigint: true }).mtimeNs
+      );
+      const before = lstatSync(record, { bigint: true }).mtimeNs;
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode });
+      const outcome = await runDependencyBootstrap(planFor(root), {
+        ...bootstrapDepsFor(root, rec.fn),
+        startEgressProxy: () => Promise.resolve(fakeEgressProxy()),
+      });
+      expect(rec.calls()).toHaveLength(1);
+      expect(outcome.summary.recordKept).toBe(kept);
+      const renewed = lstatSync(record, { bigint: true }).mtimeNs - before > 1_000_000n;
+      expect(renewed).toBe(kept && exitCode === 0);
+    },
+  );
 
   it("prevents an actual outside write after a pre-spawn directory symlink swap", async () => {
     const root = tempRoot();
@@ -2090,6 +2241,7 @@ describe("dependency bootstrap execution target", () => {
             credential: "e".repeat(64),
             unauthenticated: (): number => 0,
             counts: (): { allowed: number; refused: number } => ({ allowed: 0, refused: 0 }),
+            refusedUnusableScope: (): boolean => false,
             fault: (): undefined => undefined,
             close: (): Promise<void> => Promise.resolve(),
           });
@@ -2341,6 +2493,84 @@ describe("planDependencyBootstrap — a configured registry (#4877)", () => {
       },
     });
     expect(plan(root, NEXUS)).toMatchObject({ kind: "refused", reason: "unapproved-source" });
+  });
+
+  describe("a scope with a registry of its own (#4885)", () => {
+    const CORP = "https://corp.example.test/npm/";
+    const withScope = (url: string): Parameters<typeof plan>[1] => ({
+      ...NEXUS,
+      scopes: [{ scope: "@corp", url }],
+    });
+    const locked = (resolved: string | undefined, location = "node_modules/@corp/x"): string => {
+      const root = tempRoot();
+      writeManifest(root, { dependencies: { "@corp/x": "1.3.0" } });
+      const { resolved: _public, ...entry } = registryEntry("x");
+      const name = location.includes("@corp") ? {} : { name: "@Corp/x" };
+      writeLockfile(root, {
+        [location]: { ...entry, ...name, ...(resolved === undefined ? {} : { resolved }) },
+      });
+      return root;
+    };
+
+    // npm moves public addresses to the default registry unless told otherwise, and then refuses them.
+    it("admits a scope of the public registry beside another default one", () => {
+      const publicUrl = "https://registry.npmjs.org/";
+      const scoped = locked(`${publicUrl}@corp/x/-/x.tgz`);
+      expect(plan(scoped, withScope(publicUrl)).kind).toBe("install");
+      const unscoped = locked(`${publicUrl}x.tgz`, "node_modules/x");
+      const manifest = join(unscoped, "package-lock.json");
+      writeFileSync(manifest, readFileSync(manifest, "utf8").replace('"@Corp/x"', '"x"'));
+      // Without a package of that scope npm moves the public addresses as it always does.
+      expect(plan(unscoped, withScope(publicUrl)).kind).toBe("install");
+      const { resolved: _public, ...entry } = registryEntry("x");
+      writeLockfile(scoped, {
+        "node_modules/@corp/x": { ...entry, resolved: `${publicUrl}@corp/x/-/x.tgz` },
+        "node_modules/x": registryEntry("x"),
+      });
+      expect(plan(scoped, withScope(publicUrl))).toMatchObject({
+        kind: "refused",
+        reason: "lockfile-registry-mismatch",
+      });
+      expect(plan(unscoped, withScope(CORP)).kind).toBe("install");
+    });
+
+    it("admits its packages from that registry alone, also behind an alias", () => {
+      for (const location of ["node_modules/@corp/x", "node_modules/a/node_modules/alias"]) {
+        expect(plan(locked(`${CORP}x.tgz`, location), withScope(CORP)).kind).toBe("install");
+        for (const other of [`${NEXUS.url}x.tgz`, "https://registry.npmjs.org/x.tgz"])
+          expect(plan(locked(other, location), withScope(CORP))).toMatchObject({
+            kind: "refused",
+            reason: "lockfile-registry-mismatch",
+          });
+      }
+      expect(plan(locked(undefined), withScope(CORP)).kind).toBe("install");
+    });
+
+    it("does not admit another package from it", () => {
+      const root = tempRoot();
+      writeManifest(root, { dependencies: { "left-pad": "1.3.0" } });
+      writeLockfile(root, {
+        "node_modules/left-pad": { ...registryEntry("left-pad"), resolved: `${CORP}l.tgz` },
+      });
+      expect(plan(root, withScope(CORP))).toMatchObject({ reason: "unapproved-source" });
+    });
+
+    it("says that the scope's registry cannot be used, wherever the lockfile points", async () => {
+      const unusable = withScope("https://unusable-scope-registry.invalid/");
+      for (const resolved of [`${CORP}x.tgz`, "https://registry.npmjs.org/x.tgz", undefined])
+        expect(plan(locked(resolved), unusable)).toMatchObject({
+          kind: "refused",
+          reason: "registry-scope-unusable",
+        });
+      const root = locked(undefined);
+      const outcome = await runDependencyBootstrap(
+        plan(root, unusable),
+        bootstrapDepsFor(root, recordingSpawn().fn),
+      );
+      expect(outcome.summary.detail).toContain(
+        "package scope that the governed install cannot use",
+      );
+    });
   });
 
   it("refuses the install when the configured registry is unusable, never using the public one", () => {

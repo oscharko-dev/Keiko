@@ -202,7 +202,8 @@ const ATLASSIAN_CONNECTION_CHECKED_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: true,
       // `verify-after-replace`: the check Keiko runs right after a token replacement (#4353).
-      values: ["verify", "verify-after-replace", "sync", "request"],
+      // `startup`: a check that Keiko was closed during, released when it starts again.
+      values: ["verify", "verify-after-replace", "sync", "request", "startup"],
     },
     outcome: {
       type: "string",
@@ -212,6 +213,7 @@ const ATLASSIAN_CONNECTION_CHECKED_OPERATION = defineActivityLogOperation({
         "ok",
         "auth-failed",
         "auth-unverified",
+        "busy",
         "forbidden",
         "unreachable",
         "timeout",
@@ -328,7 +330,7 @@ export function recordConnectionCheck(
     | "verification-aborted"
     | "probe-inconclusive",
   verificationState?: "applied" | "stale",
-  source: "verify" | "verify-after-replace" | "request" = "verify",
+  source: "verify" | "verify-after-replace" | "request" | "startup" = "verify",
   jiraCompatibility?: "verified" | "unverified",
   detail?: ConnectionCheckDetail,
 ): void {

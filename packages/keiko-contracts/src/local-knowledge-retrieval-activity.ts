@@ -115,6 +115,9 @@ export interface KnowledgePodRetrievalActivityPod {
   readonly reasonCodes: readonly KnowledgePodRetrievalActivityReasonCode[];
   readonly sourceIds: readonly KnowledgeSourceId[];
   readonly counts: KnowledgePodRetrievalActivityPodCounts;
+  // The search model did not answer for this pod, so keywords alone found its passages. A degraded
+  // search that it did answer is not marked.
+  readonly keywordOnly?: boolean | undefined;
 }
 
 export interface KnowledgePodRetrievalActivity {
@@ -154,6 +157,7 @@ const POD_KEYS = [
   "reasonCodes",
   "sourceIds",
   "counts",
+  "keywordOnly",
 ] as const;
 const POD_COUNT_KEYS = [
   "sourceCount",
@@ -446,6 +450,9 @@ function validatePod(value: unknown, errors: string[]): void {
   );
   validateSourceIds(value.sourceIds, errors);
   validatePodCounts(value.counts, errors);
+  if (value.keywordOnly !== undefined && typeof value.keywordOnly !== "boolean") {
+    errors.push("pod.keywordOnly must be a boolean");
+  }
 }
 
 export function validateKnowledgePodRetrievalActivity(

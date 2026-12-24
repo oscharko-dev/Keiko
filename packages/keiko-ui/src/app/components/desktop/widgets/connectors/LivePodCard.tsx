@@ -19,18 +19,24 @@ import {
   podRowStyles,
 } from "@/app/local-knowledge/pod-row";
 import type { PodRowGlyph, PodRowTone } from "@/app/local-knowledge/pod-row-state";
-import {
-  dispatchUseInChat,
-  type LocalKnowledgeConnectorDragPayload,
-} from "@/app/local-knowledge/connector-drag";
+import { type LocalKnowledgeConnectorDragPayload } from "@/app/local-knowledge/connector-drag";
+import { dispatchUseInChat } from "@/app/local-knowledge/use-in-chat-request";
 import { useLocalKnowledgeTranslate } from "@/app/local-knowledge/local-knowledge-i18n";
-import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
+import {
+  useOptionalWidgetTranslate as useTranslate,
+  type WidgetMessageKey,
+} from "@/lib/optional-widget-i18n";
 import type {
   AtlassianConnectorMetadata,
   AtlassianConnectorVerifyStatus,
 } from "@/lib/atlassian-connectors-api";
 import { JiraPodWorkspaceAction } from "../cards/JiraPodWorkspaceAction";
-import { verifyStatusCopyKey, verifyStatusLabelKey, verifyStatusTone } from "./connector-labels";
+import {
+  verifyStatusCopyKey,
+  verifyStatusLabelKey,
+  verifyStatusTone,
+  needsNewToken,
+} from "./connector-labels";
 import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
 import type { CardController } from "./useConnectorCard";
 import styles from "./connectors.module.css";
@@ -40,21 +46,24 @@ export type LivePodState =
   | { readonly kind: "verifying" }
   | { readonly kind: "unknown" }
   | { readonly kind: "unverified" }
-  | { readonly kind: "ready" }
+  // `unchecked`: a check in this view proved nothing, so the Pod keeps its last proven state.
+  | { readonly kind: "ready"; readonly unchecked?: AtlassianConnectorVerifyStatus }
   | { readonly kind: "failed"; readonly status: AtlassianConnectorVerifyStatus };
 
 export function livePodState(
   verifying: boolean,
   unconfirmed: boolean,
   status: AtlassianConnectorVerifyStatus | undefined,
+  unchecked?: AtlassianConnectorVerifyStatus,
 ): LivePodState {
   if (verifying) return { kind: "verifying" };
   if (unconfirmed) return { kind: "unknown" };
   if (status === undefined) return { kind: "unverified" };
-  return status === "ok" ? { kind: "ready" } : { kind: "failed", status };
+  if (status !== "ok") return { kind: "failed", status };
+  return unchecked === undefined ? { kind: "ready" } : { kind: "ready", unchecked };
 }
 
-type LiveBadge = "indexing" | "stale" | "draft" | "ready" | "error";
+type LiveBadge = "indexing" | "stale" | "draft" | "renew" | "ready" | "error";
 
 function liveStateView(
   state: LivePodState,
@@ -68,6 +77,8 @@ function liveStateView(
     return { badge: "draft", label: t("atlassianConnectors.list.healthUnknown") };
   if (state.kind === "ready")
     return { badge: "ready", label: t("atlassianConnectors.live.state.ready") };
+  if (needsNewToken(state.status))
+    return { badge: "renew", label: t("atlassianConnectors.live.state.renewAccess") };
   return {
     badge: verifyStatusTone(state.status) === "warning" ? "stale" : "error",
     label: t(verifyStatusLabelKey(state.status)),
@@ -80,7 +91,7 @@ function StatusChip({ state }: { readonly state: LivePodState }): ReactNode {
   return (
     <span
       className={`lk-badge ${styles.cmpPodChip}`}
-      data-state={view.badge}
+      data-state={view.badge === "renew" ? "stale" : view.badge}
       data-testid="acx-pod-state"
     >
       {view.label}
@@ -96,6 +107,7 @@ const ROW_LEVEL: Readonly<
   indexing: { tone: "run", glyph: "clock" },
   stale: { tone: "warn", glyph: "alert" },
   draft: { tone: "warn", glyph: "alert" },
+  renew: { tone: "warn", glyph: "key" },
   ready: { tone: "ok", glyph: "success" },
   error: { tone: "danger", glyph: "error" },
 };
@@ -133,6 +145,8 @@ function FailedHint({ status }: { readonly status: AtlassianConnectorVerifyStatu
 function StatusHint({ state }: { readonly state: LivePodState }): ReactNode {
   const t = useTranslate();
   if (state.kind === "failed") return <FailedHint status={state.status} />;
+  if (state.kind === "ready" && state.unchecked !== undefined)
+    return <FailedHint status={state.unchecked} />;
   if (state.kind === "unknown") {
     return <p className="acx-hint">{t("atlassianConnectors.live.refreshRequired")}</p>;
   }
@@ -143,7 +157,7 @@ function StatusHint({ state }: { readonly state: LivePodState }): ReactNode {
 }
 
 function verifiedStatus(state: LivePodState): AtlassianConnectorVerifyStatus | undefined {
-  if (state.kind === "ready") return "ok";
+  if (state.kind === "ready") return state.unchecked ?? "ok";
   return state.kind === "failed" ? state.status : undefined;
 }
 
@@ -157,7 +171,8 @@ function useCheckedStatus(state: LivePodState): AtlassianConnectorVerifyStatus |
     else if (previous.current === "verifying") setChecked(status);
     previous.current = state.kind;
   }, [state.kind, status]);
-  return checked;
+  // A later refresh may have found something else: the older answer is then no longer news.
+  return checked === status ? checked : undefined;
 }
 
 // The one live region of the card. It exists before a check and announces only the CURRENT state:
@@ -200,12 +215,24 @@ function verifyAnnouncementContent(
 }
 
 /** The one repair a live pod row offers, if any. */
-type RepairAction = "verify" | "refresh" | undefined;
+type RepairAction = "verify" | "replace-token" | "refresh" | undefined;
 
 function repairAction(state: LivePodState): RepairAction {
   if (state.kind === "unknown") return "refresh";
-  if (state.kind === "unverified" || state.kind === "failed") return "verify";
-  return undefined;
+  if (state.kind === "failed") return needsNewToken(state.status) ? "replace-token" : "verify";
+  return state.kind === "unverified" ? "verify" : undefined;
+}
+
+const REPAIR_LABEL: Readonly<Record<Exclude<RepairAction, undefined>, WidgetMessageKey>> = {
+  verify: "atlassianConnectors.verify.button",
+  "replace-token": "atlassianConnectors.live.replaceToken",
+  refresh: "atlassianConnectors.live.refresh",
+};
+
+function runRepair(repair: Exclude<RepairAction, undefined>, ctrl: CardController): void {
+  if (repair === "verify") ctrl.verify();
+  else if (repair === "refresh") ctrl.refresh();
+  else ctrl.edit("rotate");
 }
 
 function useMenuItems(ctrl: CardController, repair: RepairAction): ActionsMenuItem[] {
@@ -225,24 +252,24 @@ function useMenuItems(ctrl: CardController, repair: RepairAction): ActionsMenuIt
       onSelect: ctrl.refresh,
     });
   }
-  items.push(
-    {
-      key: "rename",
-      label: t("atlassianConnectors.live.rename"),
-      onSelect: () => ctrl.edit("rename"),
-    },
-    {
+  items.push({
+    key: "rename",
+    label: t("atlassianConnectors.live.rename"),
+    onSelect: () => ctrl.edit("rename"),
+  });
+  if (repair !== "replace-token") {
+    items.push({
       key: "rotate",
       label: t("atlassianConnectors.live.replaceToken"),
       onSelect: () => ctrl.edit("rotate"),
-    },
-    {
-      key: "remove",
-      label: t("atlassianConnectors.live.remove"),
-      danger: true,
-      onSelect: ctrl.askDelete,
-    },
-  );
+    });
+  }
+  items.push({
+    key: "remove",
+    label: t("atlassianConnectors.live.remove"),
+    danger: true,
+    onSelect: ctrl.askDelete,
+  });
   return items;
 }
 
@@ -261,8 +288,7 @@ function embeddedNextLabel(
   t: ReturnType<typeof useTranslate>,
   lk: ReturnType<typeof useLocalKnowledgeTranslate>,
 ): string {
-  if (repair === "verify") return t("atlassianConnectors.verify.button");
-  if (repair === "refresh") return t("atlassianConnectors.live.refresh");
+  if (repair !== undefined) return t(REPAIR_LABEL[repair]);
   return lk("localKnowledge.pod.action.useInChat");
 }
 
@@ -271,8 +297,7 @@ function runEmbeddedNext(
   ctrl: CardController,
   payload: LocalKnowledgeConnectorDragPayload | undefined,
 ): void {
-  if (repair === "verify") ctrl.verify();
-  else if (repair === "refresh") ctrl.refresh();
+  if (repair !== undefined) runRepair(repair, ctrl);
   else if (payload !== undefined) dispatchUseInChat(payload);
 }
 
@@ -348,13 +373,9 @@ export function LivePodActions({
           type="button"
           variant="primary"
           disabled={ctrl.busy}
-          onClick={repair === "verify" ? ctrl.verify : ctrl.refresh}
+          onClick={() => runRepair(repair, ctrl)}
         >
-          {t(
-            repair === "verify"
-              ? "atlassianConnectors.verify.button"
-              : "atlassianConnectors.live.refresh",
-          )}
+          {t(REPAIR_LABEL[repair])}
         </Button>
       )}
       <ActionsMenu

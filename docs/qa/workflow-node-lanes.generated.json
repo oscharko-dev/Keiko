@@ -31,6 +31,7 @@
     ".github/workflows/e2e-extended.yml:code-task-e2e",
     ".github/workflows/e2e-extended.yml:extended-e2e",
     ".github/workflows/macos-native-boundary.yml:native-boundary",
+    ".github/workflows/mutation-security.yml:mutation",
     ".github/workflows/mutation-security.yml:mutation-quality-gate",
     ".github/workflows/nightly-perf-evidence.yml:detect-drift",
     ".github/workflows/npm-folder-publish.yml:prepare",
@@ -67,7 +68,10 @@
     ".github/workflows/windows-governed-checks.yml:governed-checks",
     ".github/workflows/windows-native-toolchain.yml:verify",
     ".github/workflows/windows-step-node.yml:build",
-    ".github/workflows/windows-step-node.yml:verify"
+    ".github/workflows/windows-step-node.yml:verify",
+    ".github/workflows/workbench-journeys.yml:code-task",
+    ".github/workflows/workbench-journeys.yml:publish",
+    ".github/workflows/workbench-journeys.yml:review"
   ],
   "governedRuntimePins": {
     ".github/workflows/ci.yml": 19,
@@ -76,10 +80,11 @@
     ".github/workflows/portable-assets.yml": 6,
     ".github/workflows/release-candidate.yml": 2,
     ".github/workflows/release-advance.yml": 1,
-    ".github/workflows/mutation-security.yml": 1,
+    ".github/workflows/mutation-security.yml": 2,
     ".github/workflows/secret-scanning-queue.yml": 1,
     ".github/workflows/release-alignment.yml": 1,
     ".github/workflows/nightly-perf-evidence.yml": 1,
-    ".github/workflows/code-task-real-binary.yml": 1
+    ".github/workflows/code-task-real-binary.yml": 1,
+    ".github/workflows/workbench-journeys.yml": 3
   }
 }

@@ -100,6 +100,12 @@ function Harness(options: UseWorkspaceOptions = {}): ReactElement {
       <input aria-label="focused field" />
       {/* Stands in for Monaco's hidden editing <textarea>, to assert the form-field guard (#1205 AC2). */}
       <textarea aria-label="editor text input" />
+      {/* The code editor in Chromium: its input is a plain element inside the editor, no form field. */}
+      <section className="window" data-window-id="chat-1" tabIndex={-1}>
+        <div data-code-editor="">
+          <div role="textbox" aria-label="code editor" tabIndex={0} />
+        </div>
+      </section>
       <button type="button" onClick={() => workspace.api.close("files-1")}>
         close files
       </button>
@@ -938,6 +944,23 @@ describe("useWorkspace keyboard and connection workflow hardening", () => {
       h: 360,
       max: false,
     });
+  });
+
+  it("leaves arrow chords to the code editor, and content zoom to the window (#75)", async () => {
+    persistWorkspace([
+      appWindow({ id: "chat-1", type: "chat", z: 10, x: 100, y: 120, w: 500, h: 360, zoom: 1 }),
+    ]);
+    render(<Harness />);
+    mockWorkspaceRect();
+    await waitFor(() => expect(readWins()).toHaveLength(1));
+
+    screen.getByLabelText("code editor").focus();
+    fireEvent.keyDown(window, { key: "ArrowRight", code: "ArrowRight", metaKey: true });
+    fireEvent.keyDown(window, { key: "ArrowDown", code: "ArrowDown", altKey: true });
+    expect(readWins()[0]).toMatchObject({ x: 100, y: 120, w: 500, h: 360 });
+
+    fireEvent.keyDown(window, { key: "=", code: "Equal", metaKey: true, altKey: true });
+    await waitFor(() => expect(readWins()[0]?.zoom).toBe(1.1));
   });
 
   it("keeps browser zoom chords untouched but routes Alt+Cmd zoom to window content zoom", async () => {

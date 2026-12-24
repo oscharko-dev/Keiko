@@ -37,6 +37,7 @@ import {
   composeVectorRecord,
   insertVectorRow,
   invalidateVectorIndexStateForCapsules,
+  type VectorInsertRow,
 } from "./vector-persist.js";
 import {
   IndexingError,
@@ -47,6 +48,7 @@ import {
 } from "./types.js";
 import { chunkDedupeKey } from "../chunking/chunker.js";
 import { knowledgeErrorKind, startKnowledgeLogTimer } from "../knowledge-log.js";
+import { rootErrorKind } from "../root-error-kind.js";
 import { conservativeTokenEstimatorTokenizer } from "../chunking/token-estimator.js";
 import { emitEmbeddingActivity, type EmbeddingActivity } from "./embedding-activity-log.js";
 
@@ -261,6 +263,12 @@ function isTransientFailure(kind: OpenAIEmbeddingErrorKind, status: number | und
   return status >= 500 || status === 408 || status === 425;
 }
 
+// An answer about the text that was sent. A wrong key, a missing model or a blocked proxy says nothing
+// about the text, and trying the next one would only repeat it.
+function isInputRefusal(kind: OpenAIEmbeddingErrorKind, status: number | undefined): boolean {
+  return kind === "http-error" && (status === 400 || status === 413 || status === 422);
+}
+
 function isTransientOutcome(outcome: OpenAIEmbeddingOutcome): boolean {
   return !outcome.ok && isTransientFailure(outcome.kind, outcome.status);
 }
@@ -432,6 +440,7 @@ function errorFromKind(kind: OpenAIEmbeddingErrorKind, status?: number): Indexin
     // retries is gateway-outage evidence the orchestrator's circuit breaker may count; a
     // deterministic rejection is not.
     ...(isTransientFailure(kind, status) ? { transient: true } : {}),
+    ...(isInputRefusal(kind, status) ? { inputRefused: true } : {}),
   };
 }
 
@@ -892,6 +901,24 @@ async function buildChunkOutcomes(
     : { outcomes, identityFailure: state.identityFailure };
 }
 
+function vectorRowOf(
+  options: EmbedBatchOptions,
+  { chunk, success }: Extract<ChunkOutcome, { readonly ok: true }>,
+): VectorInsertRow {
+  const observed = identityFromAdapter(options.pinnedIdentity, success);
+  return {
+    id: `vec:${String(chunk.id)}` as VectorRecord["id"],
+    capsuleId: chunk.capsuleId,
+    sourceId: chunk.sourceId,
+    documentId: chunk.documentId,
+    chunkId: chunk.id,
+    identity: observed,
+    embedding: floatToBytes(persistedVectorForIdentity(success.vector, observed)),
+    storageReference: options.idSource(),
+    createdAt: options.now(),
+  };
+}
+
 // ─── Persistence boundary ─────────────────────────────────────────────────────
 // Wraps the row inserts in a single transaction so a partial INSERT failure rolls back the
 // whole batch. The orchestrator marks the document as failed; subsequent runs can retry.
@@ -899,7 +926,7 @@ function persistOutcomes(
   options: EmbedBatchOptions,
   outcomes: readonly ChunkOutcome[],
 ): readonly VectorRecord[] {
-  const { store, pinnedIdentity, idSource, now } = options;
+  const { store } = options;
   const table = options.vectorTable ?? "vectors";
   const db = store._internal.db;
   const persisted: VectorRecord[] = [];
@@ -911,34 +938,20 @@ function persistOutcomes(
   try {
     for (const out of outcomes) {
       if (!out.ok || options.isCurrent?.(out.chunk) === false) continue;
-      const observed = identityFromAdapter(pinnedIdentity, out.success);
-      const row = {
-        id: `vec:${String(out.chunk.id)}` as VectorRecord["id"],
-        capsuleId: out.chunk.capsuleId,
-        sourceId: out.chunk.sourceId,
-        documentId: out.chunk.documentId,
-        chunkId: out.chunk.id,
-        identity: observed,
-        embedding: floatToBytes(persistedVectorForIdentity(out.success.vector, observed)),
-        storageReference: idSource(),
-        createdAt: now(),
-      };
+      const row = vectorRowOf(options, out);
+      persisted.push(composeVectorRecord(row));
+      if (options.takeRow?.(row) === true) continue;
       insertVectorRow(db, store._internal.contentCipher, row, {
         invalidateIndexState: false,
         table,
       });
       touchedCapsules.push(row.capsuleId);
-      persisted.push(composeVectorRecord(row));
     }
     if (table === "vectors") invalidateVectorIndexStateForCapsules(db, touchedCapsules);
     db.exec("COMMIT");
   } catch (cause) {
     db.exec("ROLLBACK");
-    throw new IndexingError(
-      "PERSISTENCE_FAILED",
-      "vector persistence failed mid-batch",
-      cause === undefined ? undefined : { cause },
-    );
+    throw new IndexingError("PERSISTENCE_FAILED", "vector persistence failed mid-batch", { cause });
   }
   return persisted;
 }
@@ -1007,7 +1020,7 @@ function persistOutcomesLogged(
       vectorCount: 0,
       errorCount: outcomes.filter((outcome) => !outcome.ok).length,
       durationMs: elapsed(),
-      errorKind: knowledgeErrorKind(cause),
+      errorKind: rootErrorKind(cause),
     });
     throw cause;
   }

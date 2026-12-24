@@ -181,7 +181,7 @@ describe("a schedule change while a run holds the task", () => {
     });
     await flush();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "The change was held back while the last turn could still be undone. Try again once Undo last turn is no longer offered",
+      "The change was held back while the last request could still be undone. Try again once Undo is no longer offered",
     );
     expect(screen.queryByRole("alert")).toBeNull();
     // The undo hold ends with no run to follow: nothing reads the run for it.

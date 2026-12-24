@@ -1,0 +1,861 @@
+{
+  "cases": [
+    {
+      "id": "LAB-0141",
+      "driver": "folders",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "archive-contents"
+    },
+    {
+      "id": "LAB-0113",
+      "driver": "folders",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "archive-contents"
+    },
+    {
+      "id": "LAB-0046",
+      "driver": "editor",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0049",
+      "driver": "editor",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0051",
+      "driver": "editor",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0052",
+      "driver": "editor",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0029",
+      "driver": "desktop",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0148",
+      "driver": "desktop",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0149",
+      "driver": "desktop",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0150",
+      "driver": "desktop",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0151",
+      "driver": "desktop",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0381",
+      "driver": "desktop",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0003",
+      "driver": "workbench",
+      "ui": false,
+      "model": "captured",
+      "evidenceKind": "captured-workbench"
+    },
+    {
+      "id": "LAB-0007",
+      "driver": "workbench",
+      "ui": false,
+      "model": "captured",
+      "evidenceKind": "captured-workbench"
+    },
+    {
+      "id": "LAB-0180",
+      "driver": "workbench",
+      "ui": false,
+      "model": "captured",
+      "evidenceKind": "captured-workbench"
+    },
+    {
+      "id": "LAB-0181",
+      "driver": "workbench",
+      "ui": false,
+      "model": "captured",
+      "evidenceKind": "captured-workbench"
+    },
+    {
+      "id": "LAB-0183",
+      "driver": "workbench",
+      "ui": false,
+      "model": "captured",
+      "evidenceKind": "captured-workbench"
+    },
+    {
+      "id": "LAB-0184",
+      "driver": "workbench",
+      "ui": false,
+      "model": "captured",
+      "evidenceKind": "captured-workbench"
+    },
+    {
+      "id": "LAB-0384",
+      "driver": "workbench",
+      "ui": false,
+      "model": "mock-litellm-twin",
+      "evidenceKind": "captured-sidecar"
+    },
+    {
+      "id": "LAB-0388",
+      "driver": "workbench",
+      "ui": false,
+      "model": "none",
+      "evidenceKind": "native-windows-helper"
+    },
+    {
+      "id": "LAB-0128",
+      "driver": "publication",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "captured-actions"
+    },
+    {
+      "id": "LAB-0129",
+      "driver": "publication",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "captured-actions"
+    },
+    {
+      "id": "LAB-0130",
+      "driver": "publication",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "component-loopback-npm-mock-ref-store"
+    },
+    {
+      "id": "LAB-0131",
+      "driver": "publication",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "captured-actions"
+    },
+    {
+      "id": "LAB-0132",
+      "driver": "publication",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "captured-actions"
+    },
+    {
+      "id": "LAB-0154",
+      "driver": "portable-release",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "portable-release"
+    },
+    {
+      "id": "LAB-0430",
+      "driver": "native-portable-update",
+      "model": "none",
+      "ui": true,
+      "evidenceKind": "native-portable-update"
+    },
+    {
+      "id": "LAB-0435",
+      "driver": "limited-browser-export",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0436",
+      "driver": "cold-workbench-restore",
+      "model": "mock-metadata",
+      "ui": true
+    },
+    {
+      "id": "LAB-0437",
+      "driver": "files-creation-admission",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0413",
+      "driver": "published-standalone",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "published-archives"
+    },
+    {
+      "id": "LAB-0418",
+      "driver": "published-npm-folders",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "published-npm-archives"
+    },
+    {
+      "id": "LAB-0419",
+      "driver": "npm-closure",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "installed-package-managers"
+    },
+    {
+      "id": "LAB-0420",
+      "driver": "desktop-platform-evidence",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "published-platform-matrix"
+    },
+    {
+      "id": "LAB-0421",
+      "driver": "checkout-gates",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "hosted-and-local-native-tools"
+    },
+    {
+      "id": "LAB-0422",
+      "driver": "npm-pr-resolver",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "workflow-shell"
+    },
+    {
+      "id": "LAB-0423",
+      "driver": "npm-prerelease-updater",
+      "model": "none",
+      "ui": false,
+      "evidenceKind": "installed-update-discovery"
+    },
+    {
+      "id": "LAB-0424",
+      "driver": "linux-native-dialog",
+      "model": "none",
+      "ui": true
+    },
+    {
+      "id": "LAB-0009",
+      "driver": "model-lifetime",
+      "model": "local-profile",
+      "ui": true
+    },
+    {
+      "id": "LAB-0057",
+      "driver": "files-intents",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0431",
+      "driver": "files-bind-admission",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0433",
+      "driver": "files-failed-edge-navigation",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0033",
+      "driver": "files-source-limit",
+      "model": "local-profile",
+      "ui": true
+    },
+    {
+      "id": "LAB-0056",
+      "driver": "files-navigation",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0238",
+      "driver": "files-folders",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0434",
+      "driver": "files-folder-selection",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0076",
+      "driver": "files-replay",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0428",
+      "driver": "files-same-fingerprint-replay",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0060",
+      "driver": "gateway-transport",
+      "model": "local-profile",
+      "ui": true
+    },
+    {
+      "id": "LAB-0147",
+      "driver": "browser-opener",
+      "model": "none",
+      "ui": true,
+      "evidenceKind": "observed-macos-opener"
+    },
+    {
+      "id": "LAB-0201",
+      "driver": "answer-clipboard",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0425",
+      "driver": "speech-preparation",
+      "model": "mock-loopback-chat-and-speech",
+      "ui": true
+    },
+    {
+      "id": "LAB-0427",
+      "driver": "voice-model-refusal",
+      "model": "mock-loopback-chat-and-speech",
+      "ui": true
+    },
+    {
+      "id": "LAB-0304",
+      "driver": "settings-tool-copy",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0305",
+      "driver": "settings-wait",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0177",
+      "driver": "workbench-repository",
+      "model": "local-profile",
+      "ui": true
+    },
+    {
+      "id": "LAB-0178",
+      "driver": "operating-modes",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0356",
+      "driver": "workbench-mcp-wait",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0357",
+      "driver": "workbench-drafts",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0405",
+      "driver": "workbench-start-wait",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0004",
+      "driver": "workbench-approval-reconnect",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0005",
+      "driver": "workbench-retry-race",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0406",
+      "driver": "workbench-read-deadlines",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0407",
+      "driver": "workbench-deadlines",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0429",
+      "driver": "workbench-agent-selection",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0438",
+      "driver": "workbench-custom-agent-selection",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0408",
+      "driver": "local-dictation",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0409",
+      "driver": "chat-repository",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0410",
+      "driver": "files-scope-notices",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0411",
+      "driver": "context-overflow-notices",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0432",
+      "driver": "grounded-logical-synthesis",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0412",
+      "driver": "customer-memory",
+      "model": "remote-litellm",
+      "ui": true
+    },
+    {
+      "id": "LAB-0414",
+      "driver": "repository-dialog",
+      "model": "none",
+      "ui": true
+    },
+    {
+      "id": "LAB-0415",
+      "driver": "workbench-model-state",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0416",
+      "driver": "activated-model-admission",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0417",
+      "driver": "workbench-model-selection",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0426",
+      "driver": "workbench-model-refusal",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0112",
+      "driver": "model-unverified",
+      "model": "local-profile",
+      "negativeModel": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0111",
+      "driver": "gateway-first-activation",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0303",
+      "driver": "gateway-discovery",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0110",
+      "driver": "model-deactivation",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0012",
+      "driver": "pod-answer",
+      "model": "local-profile",
+      "ui": true
+    },
+    {
+      "id": "LAB-0011",
+      "driver": "chat-documents",
+      "model": "local-profile",
+      "ui": true
+    },
+    {
+      "id": "LAB-0023",
+      "driver": "chat-retention",
+      "model": "local-profile",
+      "ui": true
+    },
+    {
+      "id": "LAB-0026",
+      "driver": "chat-stop",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0025",
+      "driver": "chat-drafts",
+      "model": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0027",
+      "driver": "chat-message-size",
+      "model": "local-profile",
+      "ui": true
+    },
+    {
+      "id": "LAB-0038",
+      "driver": "grounded-evidence-purge",
+      "model": "local-profile",
+      "ui": true
+    },
+    {
+      "id": "LAB-0391",
+      "driver": "chat-budget",
+      "model": "local-profile",
+      "ui": true
+    },
+    {
+      "id": "LAB-0383",
+      "driver": "selected-outcomes",
+      "model": "none",
+      "ui": false
+    },
+    {
+      "id": "LAB-0404",
+      "driver": "chat-paths",
+      "model": "local-profile",
+      "negativeModel": "mock-loopback",
+      "ui": true
+    },
+    {
+      "id": "LAB-0137",
+      "driver": "chat-health",
+      "model": "local-profile",
+      "ui": true
+    }
+  ],
+  "drivers": {
+    "workbench-repository": {
+      "source": "../workbench/repository.mjs",
+      "entry": "repositoryLocation"
+    },
+    "operating-modes": {
+      "source": "../workbench/modes.mjs",
+      "entry": "operatingModes"
+    },
+    "workbench-drafts": {
+      "source": "../chat/draft-conflicts.mjs",
+      "entry": "workbenchDrafts"
+    },
+    "repository-dialog": {
+      "source": "../editor/manual.mjs",
+      "entry": "repositoryDialogLifecycle"
+    },
+    "workbench-model-state": {
+      "source": "../models/unverified.mjs",
+      "entry": "workbenchModelState"
+    },
+    "activated-model-admission": {
+      "source": "../models/picker.mjs",
+      "entry": "activatedModelAdmission"
+    },
+    "workbench-model-selection": {
+      "source": "../models/picker.mjs",
+      "entry": "workbenchSelection"
+    },
+    "workbench-model-refusal": {
+      "source": "../workbench/actions.mjs",
+      "entry": "installedWorkbenchModelRefusal"
+    },
+    "workbench-agent-selection": {
+      "source": "../workbench/actions.mjs",
+      "entry": "installedWorkbenchAgentSelection"
+    },
+    "workbench-custom-agent-selection": {
+      "source": "../workbench/actions.mjs",
+      "entry": "installedWorkbenchCustomAgentSelection"
+    },
+    "files-intents": {
+      "source": "../files/intents.mjs",
+      "entry": "scopeIntents"
+    },
+    "files-bind-admission": {
+      "source": "../files/intents.mjs",
+      "entry": "installedFilesBindAdmission"
+    },
+    "files-failed-edge-navigation": {
+      "source": "../files/failed-edge.mjs",
+      "entry": "failedEdgeRecoveryDuringNavigation"
+    },
+    "files-replay": {
+      "source": "../files/active-responses.mjs",
+      "entry": "groundedScopeReplay"
+    },
+    "files-same-fingerprint-replay": {
+      "source": "../files/active-responses.mjs",
+      "entry": "installedFilesSameFingerprintScopeChange"
+    },
+    "gateway-transport": {
+      "source": "../models/transport.mjs",
+      "entry": "retryTransport"
+    },
+    "browser-opener": {
+      "source": "../desktop/boot.mjs",
+      "entry": "nativeBrowserReconnect"
+    },
+    "answer-clipboard": {
+      "source": "../chat/grounded-evidence.mjs",
+      "entry": "answerClipboard"
+    },
+    "speech-preparation": {
+      "source": "../chat/grounded-evidence.mjs",
+      "entry": "speechPreparation"
+    },
+    "voice-model-refusal": {
+      "source": "../chat/grounded-evidence.mjs",
+      "entry": "installedVoiceReadinessRefusal"
+    },
+    "context-overflow-notices": {
+      "source": "../chat/grounded-evidence.mjs",
+      "entry": "installedContextOverflowNotices"
+    },
+    "grounded-logical-synthesis": {
+      "source": "../chat/grounded-evidence.mjs",
+      "entry": "installedGroundedLogicalSynthesisCeiling"
+    },
+    "local-dictation": {
+      "source": "../chat/attachments.mjs",
+      "entry": "localDictation"
+    },
+    "chat-repository": {
+      "source": "../editor/manual.mjs",
+      "entry": "chatRepositorySearch"
+    },
+    "settings-tool-copy": {
+      "source": "../models/transport.mjs",
+      "entry": "toolVerdictCopy"
+    },
+    "settings-wait": {
+      "source": "../models/transport.mjs",
+      "entry": "settingsWait"
+    },
+    "workbench-deadlines": {
+      "source": "../workbench/actions.mjs",
+      "entry": "installedWorkbenchDeadlines"
+    },
+    "workbench-mcp-wait": {
+      "source": "../workbench/chaos.mjs",
+      "entry": "installedWorkbenchWait"
+    },
+    "workbench-start-wait": {
+      "source": "../workbench/actions.mjs",
+      "entry": "installedWorkbenchStartWait"
+    },
+    "workbench-retry-race": {
+      "source": "../workbench/actions.mjs",
+      "entry": "installedWorkbenchRetryRace"
+    },
+    "workbench-approval-reconnect": {
+      "source": "../workbench/repository.mjs",
+      "entry": "installedWorkbenchApprovalReconnect"
+    },
+    "workbench-read-deadlines": {
+      "source": "../workbench/actions.mjs",
+      "entry": "installedWorkbenchReadDeadlines"
+    },
+    "model-unverified": {
+      "source": "../models/unverified.mjs",
+      "entry": "unverified"
+    },
+    "gateway-first-activation": {
+      "source": "../models/unverified.mjs",
+      "entry": "firstGatewayActivation"
+    },
+    "gateway-discovery": {
+      "source": "../models/unverified.mjs",
+      "entry": "gatewaySetupDiscoveryOutcomes"
+    },
+    "pod-answer": {
+      "source": "../pods/grounding.mjs",
+      "entry": "grounding"
+    },
+    "chat-retention": {
+      "source": "../chat/retention.mjs",
+      "entry": "retention"
+    },
+    "folders": {
+      "source": "../folders/index.mjs",
+      "entry": "run"
+    },
+    "native-folders": {
+      "source": "../folders/index.mjs",
+      "entry": "runNativeFolders"
+    },
+    "portable-release": {
+      "source": "../folders/index.mjs",
+      "entry": "runPortableUnsigned"
+    },
+    "native-portable-update": {
+      "source": "../folders/archives.mjs",
+      "entry": "runNativePortableUpdate"
+    },
+    "limited-browser-export": {
+      "source": "../desktop/support.mjs",
+      "entry": "installedLimitedBrowserExport"
+    },
+    "cold-workbench-restore": {
+      "source": "../workbench/repository.mjs",
+      "entry": "installedColdWorkbenchRestore"
+    },
+    "files-creation-admission": {
+      "source": "../files/active-responses.mjs",
+      "entry": "installedFilesCreationAdmission"
+    },
+    "published-standalone": {
+      "source": "../folders/archives.mjs",
+      "entry": "publishedStandalone"
+    },
+    "published-npm-folders": {
+      "source": "../publication/archives.mjs",
+      "entry": "publishedNpmFolders"
+    },
+    "npm-closure": {
+      "source": "../publication/integration.mjs",
+      "entry": "npmClosure"
+    },
+    "desktop-platform-evidence": {
+      "source": "../publication/index.mjs",
+      "entry": "desktopPlatformEvidence"
+    },
+    "linux-native-dialog": {
+      "source": "../desktop/custody.mjs",
+      "entry": "linuxNativeFileDialog"
+    },
+    "checkout-gates": {
+      "source": "./rehearsal.mjs",
+      "entry": "checkoutGates"
+    },
+    "npm-pr-resolver": {
+      "source": "../publication/release-tree.mjs",
+      "entry": "npmFolderPrVersionResolver"
+    },
+    "npm-prerelease-updater": {
+      "source": "../publication/release-tree.mjs",
+      "entry": "npmPrereleaseUpdater"
+    },
+    "editor": {
+      "source": "../editor/index.mjs",
+      "entry": "run"
+    },
+    "chat-stop": {
+      "source": "../chat/cancellation.mjs",
+      "entry": "cancelResponse"
+    },
+    "files-navigation": {
+      "source": "../files/navigation.mjs",
+      "entry": "filesNavigation"
+    },
+    "files-source-limit": {
+      "source": "../files/source-limit.mjs",
+      "entry": "sourceLimit"
+    },
+    "files-folders": {
+      "source": "../files/navigation.mjs",
+      "entry": "explicitFolderNavigation"
+    },
+    "files-folder-selection": {
+      "source": "../files/navigation.mjs",
+      "entry": "installedFolderSelectionAndHistory"
+    },
+    "files-scope-notices": {
+      "source": "../files/navigation.mjs",
+      "entry": "filesScopeNotices"
+    },
+    "model-deactivation": {
+      "source": "../models/deactivation.mjs",
+      "entry": "deactivation"
+    },
+    "desktop": {
+      "source": "../desktop/index.mjs",
+      "entry": "run"
+    },
+    "model-lifetime": {
+      "source": "../models/lifetime.mjs",
+      "entry": "modelLifetime"
+    },
+    "chat-documents": {
+      "source": "../chat/attachments.mjs",
+      "entry": "attachments"
+    },
+    "chat-budget": {
+      "source": "../chat/aggregate.mjs",
+      "entry": "aggregate"
+    },
+    "chat-drafts": {
+      "source": "../chat/draft-conflicts.mjs",
+      "entry": "draftConflicts"
+    },
+    "chat-message-size": {
+      "source": "../chat/message-size.mjs",
+      "entry": "messageSize"
+    },
+    "grounded-evidence-purge": {
+      "source": "../chat/grounded-evidence.mjs",
+      "entry": "evidenceAfterPurge"
+    },
+    "chat-paths": {
+      "source": "../journeys/answer.mjs",
+      "entry": "comparePaths"
+    },
+    "chat-health": {
+      "source": "../journeys/answer.mjs",
+      "entry": "healthCheck"
+    }
+  }
+}

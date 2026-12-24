@@ -212,6 +212,25 @@ windows.
    insertion order, seeking below the last returned row in the project index. Edits to unread
    chats and deletion of that row cannot skip earlier conversations. The client orders the
    collected history by last update, preserving insertion order for ties.
+   A Chat shows the newest stored rows and reads the ones before them on request ("Show earlier
+   messages"). `GET /api/chats/messages` answers with `earlierCursor` while rows remain before the
+   page and takes it back as `before`. The page uses the same order as every other transcript read
+   (stored time, then row), and a live message is never stamped before the last stored one, so a
+   clock that jumped back hides nothing. When the open conversation reads its newest page again, the
+   earlier rows a person loaded stay, as long as that page still reaches back to them.
+   Documents share a limited part of the prompt, and the allocator alone knows which of them fitted.
+   The answer carries that receipt (`documentDeliveries`), and the note under the newest answer
+   lists a document without room as not included. It never infers inclusion from the request.
+   A question keeps descriptors of the images sent with it: reference, name, type, size and
+   checksum, never the picture (schema 114). They are stored before the model is asked, so a failed
+   question keeps them too, and the conversation shows each picture while its sealed bytes live. The page that sent it
+   shows its own copy until it is reloaded, for the last 24 pictures. The
+   sealed image stays bound to that turn for its unchanged lifetime and is deleted when that ends
+   (`chat.attachments.removed`); new uploads may displace the oldest of these retained images.
+   "Regenerate" gives the model the same documents and images again. When an image is gone, or the
+   session it was bound to ended, regeneration is refused with `CONVERSATION_IMAGE_UNAVAILABLE`
+   before the answer model is asked. The previous answer stays; an answer to a question without its
+   image would look like one to the complete question.
 6. **D6 — Voice stays a process-wide singleton.** Exactly one active voice dialogue
    across all chat windows (one microphone, one realtime session), bound to the
    conversation it was started in; other windows render a "voice busy elsewhere"
@@ -228,6 +247,25 @@ windows.
    and the BFF snapshot boundary. Active concurrent streams remain governed by
    GEN-PERF-CHATSTREAM-001 (default 16, hard cap 64), with the existing buffered-request degradation.
    Idle/open windows do not consume stream slots.
+9. **D9 — One page connection carries every Chat turn.** A browser keeps six HTTP/1.1 connections
+   per origin. A turn used to hold one of them until its model finished, so five parallel Chats
+   left the page's other requests waiting. The page now opens one stream while turns run
+   (`GET /api/desktop/chat/turns`) and sends each turn as a short request naming it in
+   `x-keiko-chat-page`. The turn's route runs unchanged. Its status, body and SSE frames travel on
+   the page's stream, and the request itself is answered as soon as its body has arrived.
+   Streamed, buffered, grounded and regenerated turns share this path (`CHAT_TURN_CARRIED_PATHS`).
+   The routes are human routes: a page belongs to the app session that opened it, and an unknown
+   page and one of another session are refused alike (`409 CHAT_TURN_PAGE_UNAVAILABLE`), before
+   the turn starts. Only then, or while no page could be opened, does a turn use its own
+   connection; a turn answered in one piece waits five seconds for the page at most. Nothing is
+   ever replayed. A closed page ends its turns as a dropped connection did: the running ones stop,
+   and one that waits for an approval keeps waiting. When the browser session ended, what
+   already streams stops, a streamed turn that waits for an approval included, and a turn that still
+   has to ask the model is refused, except a grounded one and the description of a Git change. A turn
+   answered in one piece whose model call is under way and needs no further call finishes and is
+   stored. A reader that leaves one turn says so (`POST /api/desktop/chat/turns/leave`) without touching the others.
+   The page closes with its last turn. `CHAT_TURN_PAGE_MAX_TURNS` bounds one page; the stream limits
+   of D8 are unchanged.
 
 ## Consequences
 

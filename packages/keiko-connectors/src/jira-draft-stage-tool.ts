@@ -459,6 +459,14 @@ function invalidArgsRefusal<Context extends ManagedMcpInvocationContext>(
   return { ...refused, data: { ...refused.data, guidance: invalidPageGuidance(rawArgs) } };
 }
 
+/** The connection a staged draft is bound to; see `JiraManagedConnection.draftIdentity`. */
+function draftFingerprint(connection: JiraManagedConnection): string {
+  return connectionFingerprint({
+    baseUrl: connection.baseUrl,
+    identity: connection.draftIdentity ?? connection.identity ?? "",
+  });
+}
+
 /** `jira.draft-stage`: append a page of validated items to a draft; it changes nothing in Jira. */
 export async function executeJiraDraftStageTool<Context extends ManagedMcpInvocationContext>(
   rawArgs: CatalogJsonObject,
@@ -498,7 +506,7 @@ export async function executeJiraDraftStageTool<Context extends ManagedMcpInvoca
   const appended = deps.store.append(
     await deps.owner(context),
     args.draftId,
-    connectionFingerprint(connection),
+    draftFingerprint(connection),
     items,
     sourceBindings,
   );

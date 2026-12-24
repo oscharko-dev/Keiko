@@ -82,6 +82,7 @@ import {
   type DiscoveryOptions,
 } from "../discovery/index.js";
 import {
+  collectGarbageDocumentBlobs,
   deleteDocumentRow,
   deleteCapsuleDiagnosticsByCode,
   insertDiagnosticRow,
@@ -112,20 +113,41 @@ import {
   selectJobById,
   insertJobRow,
   updateJobCounters,
+  updateJobSources,
   type JobCounters,
 } from "./job-persist.js";
 import { embedChunkBatch, embeddingEndpointHost } from "./embedding-batcher.js";
+import {
+  dropPodIndexForModel,
+  POD_INDEX_INCOMPLETE_CODE,
+  POD_INDEX_TEXT_UNAVAILABLE_CODE,
+  readActiveCentralEmbeddingEpoch,
+  replacePodIndexModel,
+  SEARCH_MODEL_CHANGED_CODE,
+  type PodIndexReplacement,
+} from "../embedding-migration.js";
+import { holdPodForIndexing, isPodBeingIndexed, waitUntilPodIsIdle } from "./active-runs.js";
+import {
+  captureDocumentVersion,
+  rollBackFailedTransaction,
+  writeDocumentVersion,
+  type DocumentVersion,
+  type RawTableRow,
+} from "./document-version.js";
 import {
   knowledgeErrorKind,
   knowledgeLogCorrelationId,
   startKnowledgeLogTimer,
 } from "../knowledge-log.js";
+import { rootErrorKind } from "../root-error-kind.js";
 import {
   countVectorsForCapsule,
   countVectorsForDocument,
   deleteVectorsForDocument,
+  insertVectorRow,
   invalidateVectorIndexStateForCapsules,
   selectChunksForDocument,
+  type VectorInsertRow,
 } from "./vector-persist.js";
 import {
   countLexicalRowsForDocument,
@@ -142,6 +164,7 @@ import {
   type IndexingLogContext,
   type IndexingOptions,
   type IndexingResult,
+  type PodReplacementIdentity,
 } from "./types.js";
 import { emitIndexingActivity } from "./orchestrator-activity-log.js";
 import {
@@ -275,10 +298,18 @@ interface RunState {
   readonly idSource: () => string;
   readonly tokenizer: LocalKnowledgeTokenizer;
   readonly startedAt: number;
-  readonly sourcesById: ReadonlyMap<string, KnowledgeSource>;
+  sourcesById: ReadonlyMap<string, KnowledgeSource>;
+  // Whether every document is processed again. Dropped once the run has moved the pod onto its new
+  // search model with fresh vectors for every stored chunk: embedding them a second time in the
+  // same run would only double the cost.
+  force: boolean;
+  // Whether this run renewed the vectors of every stored chunk before it looked at the files. A
+  // document found unchanged afterwards was processed by this run, not skipped.
+  vectorsRenewed: boolean;
   totalDocuments: number;
   processedDocuments: number;
   failedDocuments: number;
+  readonly failedDocumentIds: Set<string>;
   skippedDocuments: number;
   vectorsPersisted: number;
   lastResumeToken: ChunkId | null;
@@ -301,7 +332,18 @@ interface RunState {
   // Pre-run per-document snapshots captured at "file-discovered" time (see the "Per-document
   // restore snapshot" section below), keyed by DocumentId. Restored only if that same
   // document's re-processing ends this run in failure.
-  readonly restoreSnapshots: Map<string, DocumentRestoreSnapshot>;
+  readonly restoreSnapshots: Map<string, DocumentVersion>;
+  readonly parkedVersions: Map<string, ParkedVersion>;
+  // Documents that had a complete index when the run reached them and are not settled yet.
+  readonly replacing: Set<DocumentId>;
+  // Whether the pod answered questions when the run began.
+  readonly answeredAtStart: boolean;
+  // The run had to drop the pod's index to move it onto another search model.
+  indexDropped: boolean;
+  // Why a document failed on an unexpected throw, kept until its failure line is written.
+  readonly internalCauseKinds: Map<string, string>;
+  // Documents in a row that failed on the same unexpected throw; see INTERNAL_FAILURE_LIMIT.
+  repeatedInternalFailure: { readonly causeKind: string; readonly count: number } | undefined;
   // Chunked documents waiting for a shared embedding flush (#4780), in discovery order. Their
   // restore snapshots stay captured until the flush finalizes them.
   readonly pendingEmbedding: PendingEmbeddingDocument[];
@@ -411,6 +453,18 @@ function refuseWhenPodMoved(state: RunState): void {
   }
 }
 
+// Counted where a document's outcome is settled, so documents that shared one embedding call count in
+// the order they settle, and every outcome other than an internal error ends the streak.
+function trackInternalFailure(state: RunState, causeKind: string | undefined): void {
+  if (causeKind === undefined) {
+    state.repeatedInternalFailure = undefined;
+    return;
+  }
+  const previous = state.repeatedInternalFailure;
+  const count = previous?.causeKind === causeKind ? previous.count + 1 : 1;
+  state.repeatedInternalFailure = { causeKind, count };
+}
+
 function clearDocumentArtifacts(
   state: RunState,
   documentId: DocumentId,
@@ -428,63 +482,16 @@ function markDocumentFailed(state: RunState, documentId: DocumentId): void {
   updateDocumentStatusRow(state.options.store._internal.db, state.capsule.id, documentId, "failed");
 }
 
-// ─── Per-document restore snapshot ─────────────────────────────────────────────
+// ─── Per-document versions ─────────────────────────────────────────────────────
 // A changed page's previous chunks/vectors are destroyed before its re-embed is attempted
 // (real re-extraction cascade-deletes parsed_units -> chunks -> vectors; a force/stale
 // re-chunk deletes chunks -> vectors directly) — a per-page embed failure used to leave the
 // page with zero vectors instead of its previous (good) ones. This section captures a raw,
 // column-exact snapshot of a document's dependent rows synchronously at "file-discovered"
-// time (before extraction or re-chunking can touch anything) and restores it only if that
-// same document's standard chunk/embed processing ends this run in failure.
-type SqlCellValue = string | number | bigint | Uint8Array | null;
-type RawTableRow = Readonly<Record<string, SqlCellValue>>;
-
-// Extraction rewrites these per-document tables before chunking. A restore that left them on the
-// failed or cancelled attempt served the discarded text under the restored hash and revision
-// (#4885 FU-1219-11), so they are captured and put back with everything else.
-const EXTRACTION_RESTORE_TABLES = ["document_texts", "pages", "sections"] as const;
-type ExtractionRestoreTable = (typeof EXTRACTION_RESTORE_TABLES)[number];
-
-interface DocumentRestoreSnapshot {
-  readonly document: RawTableRow;
-  readonly extraction: ReadonlyMap<ExtractionRestoreTable, readonly RawTableRow[]>;
-  readonly parsedUnits: readonly RawTableRow[];
-  readonly chunks: readonly RawTableRow[];
-  readonly chunkLexicalRows: readonly RawTableRow[];
-  readonly repositoryChunkLineRows: readonly RawTableRow[];
-  readonly vectors: readonly RawTableRow[];
-}
-
-function tableExists(db: DatabaseSync, table: string): boolean {
-  return (
-    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = :name").get({
-      name: table,
-    }) !== undefined
-  );
-}
-
-function selectRowsForDocument(
-  db: DatabaseSync,
-  table: string,
-  capsuleId: KnowledgeCapsuleId,
-  documentId: DocumentId,
-): readonly RawTableRow[] {
-  const rows = db
-    .prepare(`SELECT * FROM ${table} WHERE capsule_id = :c AND document_id = :d`)
-    .all({ c: String(capsuleId), d: String(documentId) });
-  return rows;
-}
-
-function selectDocumentRow(
-  db: DatabaseSync,
-  capsuleId: KnowledgeCapsuleId,
-  documentId: DocumentId,
-): RawTableRow | undefined {
-  return db
-    .prepare("SELECT * FROM documents WHERE capsule_id = :c AND id = :d")
-    .get({ c: String(capsuleId), d: String(documentId) });
-}
-
+// time (before extraction or re-chunking can touch anything). The previous version is put back as
+// soon as the new one only waits for its context texts and vectors, so the pod keeps answering from it; the new one is
+// published complete, in one transaction (see `document-version.ts`). It is also what a document
+// whose processing fails or is stopped returns to.
 // Only a document that already has confirmed vectors from a prior run is worth protecting, and
 // only outside the progressive/bounded large-document path — that path owns its own
 // checkpointed resume semantics (partial progress is meant to be resumed, not reverted) and
@@ -502,57 +509,16 @@ function eligibleForRestoreSnapshot(
 function captureRestoreSnapshotIfEligible(state: RunState, documentId: DocumentId): void {
   const db = state.options.store._internal.db;
   if (!eligibleForRestoreSnapshot(db, state.capsule.id, documentId)) return;
-  const document = selectDocumentRow(db, state.capsule.id, documentId);
-  if (document === undefined) return;
-  state.restoreSnapshots.set(String(documentId), {
-    document,
-    extraction: new Map(
-      EXTRACTION_RESTORE_TABLES.map((table) => [
-        table,
-        selectRowsForDocument(db, table, state.capsule.id, documentId),
-      ]),
-    ),
-    parsedUnits: selectRowsForDocument(db, "parsed_units", state.capsule.id, documentId),
-    chunks: selectRowsForDocument(db, "chunks", state.capsule.id, documentId),
-    chunkLexicalRows: selectRowsForDocument(
-      db,
-      "chunk_lexical_index",
-      state.capsule.id,
-      documentId,
-    ),
-    repositoryChunkLineRows: tableExists(db, "repository_chunk_line_ranges")
-      ? selectRowsForDocument(db, "repository_chunk_line_ranges", state.capsule.id, documentId)
-      : [],
-    vectors: selectRowsForDocument(db, "vectors", state.capsule.id, documentId),
-  });
+  const version = captureDocumentVersion(db, state.capsule.id, documentId);
+  if (version !== undefined) state.restoreSnapshots.set(String(documentId), version);
 }
 
+// The document reached its outcome for this run: nothing of it waits or can be restored any more.
 function discardRestoreSnapshot(state: RunState, documentId: DocumentId): void {
   state.restoreSnapshots.delete(String(documentId));
+  state.parkedVersions.delete(String(documentId));
+  state.replacing.delete(documentId);
 }
-
-function requiredDocumentCell(row: RawTableRow, key: string, documentId: DocumentId): SqlCellValue {
-  const value = row[key];
-  if (value === undefined) {
-    throw new IndexingError(
-      "PERSISTENCE_FAILED",
-      `document snapshot for ${String(documentId)} is missing column ${key}`,
-    );
-  }
-  return value;
-}
-
-const RESTORE_DOCUMENT_ROW_SQL = [
-  "UPDATE documents SET",
-  "  size_bytes = :size_bytes, media_type = :media_type, content_hash = :content_hash,",
-  "  parser_id = :parser_id, parser_version = :parser_version,",
-  "  last_extracted_at = :last_extracted_at, status = :status,",
-  // The failed attempt may have collected the old blob as unreferenced; a reference to a blob that
-  // is gone would promise a preview that cannot open, so only a blob that still exists comes back.
-  "  blob_ref = (SELECT content_hash FROM document_blobs",
-  "    WHERE capsule_id = :capsule_id AND content_hash = :blob_ref)",
-  "WHERE capsule_id = :capsule_id AND id = :id",
-].join(" ");
 
 // Why the snapshot is put back. A failed update keeps answering from the previous version but is
 // marked `failed`, so "Repair failed files" finds it and the pod reports it honestly (#4885
@@ -561,41 +527,15 @@ const RESTORE_DOCUMENT_ROW_SQL = [
 // embedded, so it, too, gets its pre-run state back unchanged.
 type RestoreReason = "failed" | "cancelled" | "stopped";
 
-// Reverts `documents.content_hash` (and the rest of the extraction-derived columns) back to the
-// snapshot's values. This is what makes a future refresh retry the failed page instead of
-// treating the just-restored (stale) content as already caught up: the next run's freshly
-// computed content hash for the (still-changed) page will no longer match.
-function restoreDocumentRow(
-  db: DatabaseSync,
-  documentId: DocumentId,
-  row: RawTableRow,
-  reason: RestoreReason,
-): void {
-  const cell = (key: string): SqlCellValue => requiredDocumentCell(row, key, documentId);
-  db.prepare(RESTORE_DOCUMENT_ROW_SQL).run({
-    size_bytes: cell("size_bytes"),
-    media_type: cell("media_type"),
-    content_hash: cell("content_hash"),
-    parser_id: cell("parser_id"),
-    parser_version: cell("parser_version"),
-    last_extracted_at: cell("last_extracted_at"),
-    status: reason === "failed" ? "failed" : cell("status"),
-    blob_ref: row.blob_ref ?? null,
-    capsule_id: cell("capsule_id"),
-    id: cell("id"),
-  });
+// A document's new version, read and cut into passages, while the previous one still answers.
+interface ParkedVersion {
+  readonly version: DocumentVersion;
+  /** By vector id: a document embedded again on its own replaces what a shared call returned. */
+  readonly vectors: Map<string, VectorInsertRow>;
 }
 
-function insertRawRow(db: DatabaseSync, table: string, row: RawTableRow): void {
-  const columns = Object.keys(row);
-  const sql = `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns
-    .map((column) => `:${column}`)
-    .join(", ")})`;
-  db.prepare(sql).run(row as Record<string, SqlCellValue>);
-}
-
-// The snapshot's vectors that belong to the pod's current embedding model. A forced re-embed onto
-// another model rebinds the pod before the run, so the pre-run vectors are of the old model; the
+// The snapshot's vectors that belong to the pod's current embedding model. A run that
+// moved the pod to another model may meet a snapshot whose vectors are still of the old one; the
 // schema refuses those (#4821), and the restored document is left without vectors for the next
 // re-index instead of mixing two embedding spaces in one pod.
 interface PodModelRow {
@@ -654,66 +594,83 @@ function restoredDocumentStatus(row: RawTableRow): RestorableDocumentStatus {
   return RESTORABLE_DOCUMENT_STATUSES.find((value) => value === status) ?? "pending";
 }
 
-function restoreExtractionRows(
-  db: DatabaseSync,
-  scope: { readonly c: string; readonly d: string },
-  snapshot: DocumentRestoreSnapshot,
-): void {
-  for (const table of EXTRACTION_RESTORE_TABLES) {
-    db.prepare(`DELETE FROM ${table} WHERE capsule_id = :c AND document_id = :d`).run(scope);
-    for (const row of snapshot.extraction.get(table) ?? []) insertRawRow(db, table, row);
-  }
-}
-
 // Writes the snapshot back inside the caller's transaction and returns how many vectors it put
 // back, or undefined when the pod moved to another embedding model since the run started (the
 // change owns the document's vectors then, so nothing is restored).
 function writeRestoredRows(
   state: RunState,
   documentId: DocumentId,
-  snapshot: DocumentRestoreSnapshot,
+  snapshot: DocumentVersion,
   reason: RestoreReason,
 ): number | undefined {
   const db = state.options.store._internal.db;
-  const scope = { c: String(state.capsule.id), d: String(documentId) };
   const pod = readPodModel(db, state.capsule.id);
   // Checked before the DELETE, whose cascade would otherwise remove the vectors the change wrote.
   if (podMovedSinceRunStart(state, pod)) return undefined;
-  db.prepare("DELETE FROM parsed_units WHERE capsule_id = :c AND document_id = :d").run(scope);
-  restoreExtractionRows(db, scope, snapshot);
-  for (const row of snapshot.parsedUnits) insertRawRow(db, "parsed_units", row);
-  for (const row of snapshot.chunks) insertRawRow(db, "chunks", row);
-  for (const row of snapshot.chunkLexicalRows) insertRawRow(db, "chunk_lexical_index", row);
-  for (const row of snapshot.repositoryChunkLineRows) {
-    insertRawRow(db, "repository_chunk_line_ranges", row);
-  }
   const vectors = vectorsOfCurrentModel(pod, snapshot.vectors);
-  for (const row of vectors) insertRawRow(db, "vectors", row);
-  restoreDocumentRow(db, documentId, snapshot.document, reason);
+  writeDocumentVersion(db, state.capsule.id, documentId, snapshot, {
+    vectors,
+    ...(reason === "failed" ? { status: "failed" } : {}),
+  });
   invalidateVectorIndexStateForCapsules(db, [state.capsule.id]);
   return vectors.length;
+}
+
+// The previous version could not be put back. The run ends here with the failed attempt's rows as
+// they are: going on would clear them and leave the document with nothing at all.
+class RestoreFailedError extends IndexingError {
+  public constructor(cause: unknown) {
+    super("PERSISTENCE_FAILED", "document snapshot restore failed mid-transaction", { cause });
+  }
+}
+
+// The document answers with its previous version again, if it had one. A new version that was still
+// waiting for its texts or vectors never replaced it: then only the document's status is settled.
+function returnToPreviousVersion(
+  state: RunState,
+  documentId: DocumentId,
+  reason: RestoreReason,
+): void {
+  const snapshot = state.restoreSnapshots.get(String(documentId));
+  const inPlace = state.parkedVersions.has(String(documentId));
+  discardRestoreSnapshot(state, documentId);
+  if (snapshot === undefined) return;
+  let restoredVectorCount: number | undefined;
+  if (inPlace) {
+    const status = reason === "failed" ? "failed" : restoredDocumentStatus(snapshot.document);
+    updateDocumentStatusRow(state.options.store._internal.db, state.capsule.id, documentId, status);
+    restoredVectorCount = snapshot.vectors.length;
+  } else {
+    restoredVectorCount = restoreDocumentSnapshot(state, documentId, snapshot, reason);
+  }
+  logPreviousVersionKept(state, documentId, snapshot, reason, restoredVectorCount);
 }
 
 function restoreDocumentSnapshot(
   state: RunState,
   documentId: DocumentId,
-  snapshot: DocumentRestoreSnapshot,
+  snapshot: DocumentVersion,
   reason: RestoreReason,
-): void {
+): number | undefined {
   const db = state.options.store._internal.db;
-  let restoredVectorCount: number | undefined;
   db.exec("BEGIN");
   try {
-    restoredVectorCount = writeRestoredRows(state, documentId, snapshot, reason);
+    const restoredVectorCount = writeRestoredRows(state, documentId, snapshot, reason);
     db.exec("COMMIT");
+    return restoredVectorCount;
   } catch (cause) {
-    db.exec("ROLLBACK");
-    throw new IndexingError(
-      "PERSISTENCE_FAILED",
-      "document snapshot restore failed mid-transaction",
-      cause === undefined ? undefined : { cause },
-    );
+    rollBackFailedTransaction(db);
+    throw new RestoreFailedError(cause);
   }
+}
+
+function logPreviousVersionKept(
+  state: RunState,
+  documentId: DocumentId,
+  snapshot: DocumentVersion,
+  reason: RestoreReason,
+  restoredVectorCount: number | undefined,
+): void {
   // A skipped restore is logged too: loss is explicit, never a silent gap.
   if (restoredVectorCount === undefined) {
     emitIndexingActivity(state.options.logSink, {
@@ -735,6 +692,96 @@ function restoreDocumentSnapshot(
   });
 }
 
+function inWriteTransaction(db: DatabaseSync, message: string, write: () => void): void {
+  db.exec("BEGIN");
+  try {
+    write();
+    db.exec("COMMIT");
+  } catch (cause) {
+    rollBackFailedTransaction(db);
+    throw new IndexingError("PERSISTENCE_FAILED", message, { cause });
+  }
+}
+
+// Extraction and chunking have replaced the document's rows; its texts and vectors may take minutes.
+// The new rows are held back and the previous version answers meanwhile. Nothing is awaited between
+// those two steps, so no question meets the document without an index. Returns whether the new
+// version waits now; a document without a previous version is written in place.
+function parkNewVersion(state: RunState, documentId: DocumentId): boolean {
+  if (state.parkedVersions.has(String(documentId))) return true;
+  const previous = state.restoreSnapshots.get(String(documentId));
+  if (previous === undefined) return false;
+  refuseWhenPodMoved(state);
+  const { db } = state.options.store._internal;
+  const version = captureDocumentVersion(db, state.capsule.id, documentId);
+  if (version === undefined) return false;
+  db.exec("BEGIN");
+  try {
+    writeRestoredRows(state, documentId, previous, "stopped");
+    db.exec("COMMIT");
+  } catch (cause) {
+    rollBackFailedTransaction(db);
+    throw new RestoreFailedError(cause);
+  }
+  state.parkedVersions.set(String(documentId), { version, vectors: new Map() });
+  return true;
+}
+
+// Changes the waiting version. Its rows take the document's place only inside this transaction:
+// passage ids can be the same in both versions.
+function amendParkedVersion(state: RunState, documentId: DocumentId, amend: () => void): void {
+  const parked = state.parkedVersions.get(String(documentId));
+  const previous = state.restoreSnapshots.get(String(documentId));
+  if (parked === undefined || previous === undefined) return;
+  refuseWhenPodMoved(state);
+  const { db } = state.options.store._internal;
+  let amended: DocumentVersion | undefined;
+  inWriteTransaction(db, "the new document version could not be completed", () => {
+    writeDocumentVersion(db, state.capsule.id, documentId, parked.version, { vectors: [] });
+    amend();
+    amended = captureDocumentVersion(db, state.capsule.id, documentId);
+    writeRestoredRows(state, documentId, previous, "stopped");
+  });
+  if (amended !== undefined) {
+    state.parkedVersions.set(String(documentId), { ...parked, version: amended });
+  }
+}
+
+function takeParkedVector(state: RunState, row: VectorInsertRow): boolean {
+  const parked = state.parkedVersions.get(String(row.documentId));
+  parked?.vectors.set(String(row.id), row);
+  return parked !== undefined;
+}
+
+function publishParkedVersion(state: RunState, documentId: DocumentId): void {
+  const parked = state.parkedVersions.get(String(documentId));
+  if (parked === undefined) return;
+  refuseWhenPodMoved(state);
+  const { db, contentCipher } = state.options.store._internal;
+  inWriteTransaction(db, "the new document version could not be published", () => {
+    writeDocumentVersion(db, state.capsule.id, documentId, parked.version, { vectors: [] });
+    for (const row of parked.vectors.values()) {
+      insertVectorRow(db, contentCipher, row, { invalidateIndexState: false });
+    }
+    if (!hasCompleteVectorCoverage(state, documentId)) {
+      throw new Error("a document version may only be published with all its vectors");
+    }
+    invalidateVectorIndexStateForCapsules(db, [state.capsule.id]);
+  });
+  state.parkedVersions.delete(String(documentId));
+}
+
+// Whether questions may still use the pod while this run writes it: it answered before, and every
+// document that had an index has a complete one right now, the previous or the new. A large
+// page-windowed document is rebuilt in place, so the pod waits for that one.
+function podIndexIsComplete(state: RunState): boolean {
+  return (
+    state.answeredAtStart &&
+    !state.indexDropped &&
+    [...state.replacing].every((documentId) => hasCompleteVectorCoverage(state, documentId))
+  );
+}
+
 // Checked once a document's standard chunk/embed processing reaches a terminal outcome for this
 // run: if it failed AND a pre-run snapshot was captured, restore it so the document keeps
 // returning its previous (still valid) hits instead of going dark until some future refresh
@@ -745,23 +792,19 @@ function restoreSnapshotOnFailure(
   documentId: DocumentId,
   events: readonly IndexingEvent[],
 ): void {
-  const snapshot = state.restoreSnapshots.get(String(documentId));
+  if (events.some((event) => event.kind === "document-failed")) {
+    returnToPreviousVersion(
+      state,
+      documentId,
+      cancellationRequested(state) ? "cancelled" : "failed",
+    );
+  }
   discardRestoreSnapshot(state, documentId);
-  if (snapshot === undefined) return;
-  if (!events.some((event) => event.kind === "document-failed")) return;
-  restoreDocumentSnapshot(
-    state,
-    documentId,
-    snapshot,
-    cancellationRequested(state) ? "cancelled" : "failed",
-  );
 }
 
 function restoreSnapshotOnCancellation(state: RunState, documentId: DocumentId): boolean {
   if (!cancellationRequested(state)) return false;
-  const snapshot = state.restoreSnapshots.get(String(documentId));
-  discardRestoreSnapshot(state, documentId);
-  if (snapshot !== undefined) restoreDocumentSnapshot(state, documentId, snapshot, "cancelled");
+  returnToPreviousVersion(state, documentId, "cancelled");
   return true;
 }
 
@@ -857,11 +900,16 @@ function storedChunksToEmbed(
   return out;
 }
 
+// Writes what the context model returned for one passage: at once, or, while the previous version
+// answers in the document's place, together with the rest of the new version.
+type StoreIndexedText = (write: () => void) => void;
+
 async function contextualizedChunkToEmbed(
   state: RunState,
   documentId: DocumentId,
   row: ChunkProjectionRow,
   sourceText: string,
+  storeIndexedText: StoreIndexedText,
 ): Promise<ChunkToEmbed> {
   const stored = readStoredChunkToEmbed(state, documentId, row);
   if (stored !== undefined) return stored;
@@ -884,10 +932,9 @@ async function contextualizedChunkToEmbed(
     },
     state.options.contextualRetrieval,
   );
-  persistChunkIndexedText(
-    state.options.store._internal.db,
-    state.options.store._internal.contentCipher,
-    {
+  const { db, contentCipher } = state.options.store._internal;
+  storeIndexedText(() => {
+    persistChunkIndexedText(db, contentCipher, {
       capsuleId: state.capsule.id,
       chunkId: row.id as ChunkId,
       contextualRetrievalKey: result.contextualRetrievalKey,
@@ -895,8 +942,8 @@ async function contextualizedChunkToEmbed(
       augmentedText: result.augmentedText,
       contextStatus: result.status,
       updatedAt: state.now(),
-    },
-  );
+    });
+  });
   return {
     id: row.id as ChunkId,
     capsuleId: row.capsule_id as ChunkToEmbed["capsuleId"],
@@ -932,23 +979,32 @@ function persistContextualRetrievalDiagnostic(
     });
 }
 
+interface PassagesToPrepare {
+  readonly rows: readonly ChunkProjectionRow[];
+  readonly sourceText: string;
+  readonly storeIndexedText: StoreIndexedText;
+}
+
 async function prepareChunksToEmbed(
   state: RunState,
   documentId: DocumentId,
-  sourceText: string,
+  { rows, sourceText, storeIndexedText }: PassagesToPrepare,
 ): Promise<readonly ChunkToEmbed[]> {
-  const rows = selectChunkProjections(state, documentId);
   const chunks: ChunkToEmbed[] = [];
   for (const row of rows) {
-    chunks.push(await contextualizedChunkToEmbed(state, documentId, row, sourceText)); // NOSONAR typescript:S9382 -- one metered context-model call per chunk, each followed by its synchronous write; a fan-out would issue a document's calls at once
+    const chunk = contextualizedChunkToEmbed(state, documentId, row, sourceText, storeIndexedText);
+    chunks.push(await chunk); // NOSONAR typescript:S9382 -- one metered context-model call per chunk; a fan-out would issue a document's calls at once
   }
+  return chunks;
+}
+
+function countDegraded(state: RunState, documentId: DocumentId): number {
   const degraded = state.options.store._internal.db
     .prepare(
       "SELECT COUNT(*) AS n FROM chunks WHERE capsule_id = :c AND document_id = :d AND context_status = 'degraded'",
     )
     .get({ c: String(state.capsule.id), d: String(documentId) }) as { readonly n: number };
-  persistContextualRetrievalDiagnostic(state, documentId, degraded.n);
-  return chunks;
+  return degraded.n;
 }
 
 function replaceLexicalRowsForChunks(
@@ -1074,14 +1130,17 @@ function recordCancellationIfRequested(state: RunState, errors: IndexingJobError
   }
 }
 
-function contextualRetrievalFailureResult(): EmbedDocumentResult {
+// A stop makes the open model call fail: that is no failure of the document.
+function contextualRetrievalFailureResult(state: RunState): EmbedDocumentResult {
   return {
     vectorCount: 0,
     errors: [
-      {
-        code: "CONTEXTUAL_RETRIEVAL_FAILED",
-        message: "contextual retrieval generation failed",
-      },
+      cancellationRequested(state)
+        ? cancellationError()
+        : {
+            code: "CONTEXTUAL_RETRIEVAL_FAILED",
+            message: "contextual retrieval generation failed",
+          },
     ],
     lastChunkId: null,
   };
@@ -1090,10 +1149,10 @@ function contextualRetrievalFailureResult(): EmbedDocumentResult {
 async function prepareChunksToEmbedSafely(
   state: RunState,
   documentId: DocumentId,
-  sourceText: string,
+  passages: PassagesToPrepare,
 ): Promise<readonly ChunkToEmbed[] | null> {
   try {
-    return await prepareChunksToEmbed(state, documentId, sourceText);
+    return await prepareChunksToEmbed(state, documentId, passages);
   } catch (cause) {
     // The caller converts `null` into a CONTEXTUAL_RETRIEVAL_FAILED document error, which tells
     // an operator that a document failed but not which stage threw. The error KIND is the one
@@ -1106,8 +1165,9 @@ async function prepareChunksToEmbedSafely(
       op: "indexing.chunking.failed",
       context: documentLogContext(state, documentId),
       failureKind: knowledgeErrorKind(cause),
-      sourceTextLength: sourceText.length,
+      sourceTextLength: passages.sourceText.length,
       lane: "standard",
+      ...(cancellationRequested(state) ? { cancelled: true } : {}),
     });
     return null;
   }
@@ -1135,6 +1195,7 @@ async function embedOneChunkBatch(
     now: state.now,
     idSource: state.idSource,
     tokenizer: state.tokenizer,
+    takeRow: (row) => takeParkedVector(state, row),
     // The batcher's lines are the ones an operator reads during a stall, and with concurrency 4
     // they interleave across documents — so they carry the same correlation context as the
     // orchestrator's own, down to the document.
@@ -1236,6 +1297,8 @@ function logEmbeddingStarted(
 type PreparedDocumentEmbedding =
   { readonly chunks: readonly ChunkToEmbed[] } | { readonly failed: EmbedDocumentResult };
 
+// Context is one model call per passage, which can take minutes for a document. Its previous version
+// answers meanwhile, and the new version receives all its texts in one step afterwards.
 async function prepareDocumentEmbedding(
   state: RunState,
   documentId: DocumentId,
@@ -1245,9 +1308,24 @@ async function prepareDocumentEmbedding(
   // Text-like documents are re-read from disk; binary parsers persist a normalized text
   // projection so chunk slicing stays aligned with extracted content.
   const sourceText = resolveChunkSourceText(state, documentId, source, relativePath);
-  const chunks = await prepareChunksToEmbedSafely(state, documentId, sourceText);
-  if (chunks === null) return { failed: contextualRetrievalFailureResult() };
-  replaceLexicalRowsForChunks(state, documentId, chunks);
+  const rows = selectChunkProjections(state, documentId);
+  const asksModel = state.options.contextualRetrieval?.enabled === true && rows.length > 0;
+  const parked = asksModel && parkNewVersion(state, documentId);
+  const waiting: (() => void)[] = [];
+  const storeIndexedText: StoreIndexedText = (write): void => {
+    if (parked) waiting.push(write);
+    else write();
+  };
+  const passages: PassagesToPrepare = { rows, sourceText, storeIndexedText };
+  const chunks = await prepareChunksToEmbedSafely(state, documentId, passages);
+  if (chunks === null) return { failed: contextualRetrievalFailureResult(state) };
+  const complete = (): void => {
+    for (const write of waiting) write();
+    persistContextualRetrievalDiagnostic(state, documentId, countDegraded(state, documentId));
+    replaceLexicalRowsForChunks(state, documentId, chunks);
+  };
+  if (parked) amendParkedVersion(state, documentId, complete);
+  else complete();
   return { chunks };
 }
 
@@ -1480,11 +1558,67 @@ function abandonPendingEmbedding(
   pending: readonly PendingEmbeddingDocument[],
 ): void {
   for (const entry of pending) {
-    const snapshot = state.restoreSnapshots.get(String(entry.documentId));
-    discardRestoreSnapshot(state, entry.documentId);
-    if (snapshot === undefined) continue;
     const reason = cancellationRequested(state) ? "cancelled" : "stopped";
-    restoreDocumentSnapshot(state, entry.documentId, snapshot, reason);
+    returnToPreviousVersion(state, entry.documentId, reason);
+  }
+}
+
+const STOPPED_BEFORE_EMBEDDING: EmbedDocumentResult = Object.freeze({
+  ...NO_CHUNKS_EMBEDDED,
+  errors: [{ code: "CANCELLED", message: "stopped before the document was embedded" }],
+});
+
+// A stop can also arrive after a document was read again and before it was handed to its embedding.
+// Whatever still holds its previous version by now has not reached an outcome in this run.
+function returnUnsettledDocuments(state: RunState): void {
+  const reason = cancellationRequested(state) ? "cancelled" : "stopped";
+  const open = [...state.restoreSnapshots.keys()]; // A copy: the body removes entries.
+  for (const documentId of open) {
+    returnToPreviousVersion(state, documentId as DocumentId, reason);
+  }
+}
+
+// An unexpected throw of a shared call says nothing about which document caused it, so each one is
+// tried alone; the one that throws again fails by itself.
+async function embedFlushGroupContained(
+  state: RunState,
+  group: readonly PendingEmbeddingDocument[],
+): Promise<readonly EmbedDocumentResult[]> {
+  try {
+    return await embedFlushGroup(state, group);
+  } catch (cause) {
+    if (endsTheRun(cause)) throw cause;
+    const [only] = group;
+    if (group.length === 1 && only !== undefined) {
+      const error = documentInternalError(state, only.documentId, cause);
+      return [{ ...NO_CHUNKS_EMBEDDED, errors: [error] }];
+    }
+  }
+  const results: EmbedDocumentResult[] = [];
+  for (const entry of group) {
+    if (cancellationRequested(state)) results.push(STOPPED_BEFORE_EMBEDDING);
+    // One document after the other, so a stop or a dead gateway is seen.
+    else
+      results.push(
+        ...(await /* NOSONAR typescript:S9382 */ embedFlushGroupContained(state, [entry])),
+      );
+  }
+  return results;
+}
+
+// One document of a group is settled. An unexpected throw here, as when its new version cannot be
+// published, is that document's: it fails alone and the group goes on.
+function settleEntry(
+  state: RunState,
+  entry: PendingEmbeddingDocument,
+  result: EmbedDocumentResult,
+): readonly IndexingEvent[] {
+  try {
+    return [...finalizeEmbeddedDocument(state, entry.result, entry.documentId, result)];
+  } catch (cause) {
+    const { sourceId, relativePath } = entry.result;
+    const document = { sourceId, documentId: entry.documentId, relativePath };
+    return recordContainedError(state, document, cause);
   }
 }
 
@@ -1495,20 +1629,15 @@ async function settleFlushGroup(
   state: RunState,
   group: readonly PendingEmbeddingDocument[],
 ): Promise<readonly IndexingEvent[] | undefined> {
-  const results = await embedFlushGroup(state, group);
+  const results = await embedFlushGroupContained(state, group);
   // Cancelled before anything was stored: the group is left unsettled and gets its pre-run
   // state back, like a document cancelled before its embedding.
   if (cancellationRequested(state) && results.every((result) => result.vectorCount === 0)) {
     return undefined;
   }
-  const events = group.flatMap((entry, position) => [
-    ...finalizeEmbeddedDocument(
-      state,
-      entry.result,
-      entry.documentId,
-      results[position] ?? NO_CHUNKS_EMBEDDED,
-    ),
-  ]);
+  const events = group.flatMap((entry, position) =>
+    settleEntry(state, entry, results[position] ?? NO_CHUNKS_EMBEDDED),
+  );
   persistJobProgress(state);
   state.settledIdentityFailure ??= events.find(shouldStopAfterEvent)?.error;
   return events;
@@ -1518,6 +1647,19 @@ async function settleFlushGroup(
 // further embedding work; the documents still waiting get their pre-run state back.
 function embeddingStopped(state: RunState): IndexingJobError | undefined {
   return state.settledIdentityFailure ?? breakerTripError(state);
+}
+
+// Settling a finished group writes the store and the job row for several documents. A throw that no
+// single one of them explains says nothing about the document whose turn happened to start the flush:
+// the run ends, and every document not settled returns to its previous version.
+class SettlementFailedError extends Error {
+  public constructor(public readonly reason: unknown) {
+    super("settling embedded documents failed");
+  }
+}
+
+function settlementFailed(reason: unknown): never {
+  throw endsTheRun(reason) ? reason : new SettlementFailedError(reason);
 }
 
 async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingEvent> {
@@ -1531,7 +1673,7 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
       group = nextFlushGroup(unsettled, embeddingWindow(state))
     ) {
       if (cancellationRequested(state) || embeddingStopped(state) !== undefined) return;
-      const events = await settleFlushGroup(state, group);
+      const events = await settleFlushGroup(state, group).catch(settlementFailed);
       if (events === undefined) return;
       unsettled.splice(0, group.length);
       state.yieldingSettledFlush = true;
@@ -1549,6 +1691,7 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
 // ─── Document handlers ────────────────────────────────────────────────────────
 function handleExtractionSkipped(state: RunState, result: ExtractionResult): IndexingEvent {
   state.skippedDocuments += 1;
+  trackInternalFailure(state, undefined);
   const documentId =
     result.outcome.kind === "skipped" ? result.outcome.document.id : ("" as DocumentId);
   emitIndexingActivity(state.options.logSink, {
@@ -1601,6 +1744,7 @@ function transientRereadSkip(
   preservedChunkCount: number,
 ): IndexingEvent {
   state.skippedDocuments += 1;
+  trackInternalFailure(state, undefined);
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.skipped",
     context: documentLogContext(state, documentId),
@@ -1619,6 +1763,18 @@ function transientRereadSkip(
   };
 }
 
+// The file's new content could not be read as a document: half-saved, damaged, too large. It fails,
+// and its previous version keeps answering, as after a failed embedding. A file that is protected now
+// or in an old Office format, a path the workspace policy withholds or that leads out of the source, and a format that
+// is no longer accepted are not on this list: their old text goes. A file the system refuses to open
+// never gets here, it counts as a transient read failure (TRANSIENT_DISCOVERY_CODES).
+const UNREADABLE_VERSION_CODES: ReadonlySet<string> = new Set([
+  "MALFORMED_INPUT",
+  "PARSER_FAILED",
+  "PARSER_TIMEOUT",
+  "OVERSIZED_FILE",
+]);
+
 function failExtractedDocument(
   state: RunState,
   result: ExtractionResult,
@@ -1626,10 +1782,17 @@ function failExtractedDocument(
   discoveryCode: string,
   message: string,
 ): IndexingEvent {
-  state.failedDocuments += 1;
+  countFailedDocument(state, documentId);
+  trackInternalFailure(state, undefined);
   logExtractionFailed(state, documentId, discoveryCode);
   clearDocumentArtifacts(state, documentId, { deleteChunks: true });
   markDocumentFailed(state, documentId);
+  if (UNREADABLE_VERSION_CODES.has(discoveryCode)) {
+    returnToPreviousVersion(state, documentId, "failed");
+  } else {
+    // Settled here, before anyone hears of it: a run that ends at this event must not bring it back.
+    discardRestoreSnapshot(state, documentId);
+  }
   const error: IndexingJobError = { code: `DISCOVERY_FAILED:${discoveryCode}`, message };
   state.lastError = error;
   return {
@@ -1747,7 +1910,7 @@ function chunkPersistedDocument(
       sourceId: result.sourceId,
       documentId,
       sourceText,
-      force: state.options.force === true,
+      force: state.force,
       ...(state.options.signal !== undefined ? { signal: state.options.signal } : {}),
     },
     chunkingOptionsForState(state),
@@ -1863,7 +2026,7 @@ function applyIncrementalFastPath(
     documentId,
     chunkingStrategyKey(chunkingOptionsForState(state)),
   );
-  if (state.options.force !== true) {
+  if (!state.force) {
     const coverage = embeddingCoverage(state, documentId);
     const indexedTextComplete = hasCompleteIndexedTextCoverage(state, documentId);
     if (
@@ -1873,7 +2036,9 @@ function applyIncrementalFastPath(
       indexedTextComplete
     ) {
       reconcileLexicalRowsForEmbeddedDocument(state, documentId, coverage.chunkCount);
+      if (state.vectorsRenewed) return renewedDocument(state, result.sourceId, documentId);
       state.skippedDocuments += 1;
+      trackInternalFailure(state, undefined);
       return {
         events: [
           {
@@ -1934,6 +2099,13 @@ function tryChunkDocument(
   }
 }
 
+// One document, one failure: a store that throws after the count does not make a second one.
+function countFailedDocument(state: RunState, documentId: DocumentId): void {
+  if (state.failedDocumentIds.has(String(documentId))) return;
+  state.failedDocumentIds.add(String(documentId));
+  state.failedDocuments += 1;
+}
+
 function appendDocumentFailure(
   state: RunState,
   events: IndexingEvent[],
@@ -1941,10 +2113,15 @@ function appendDocumentFailure(
   documentId: DocumentId,
   relativePath: string,
   error: IndexingJobError,
-  options: { readonly deleteChunks: boolean },
+  options: { readonly deleteChunks: boolean; readonly keepProgress?: boolean },
 ): PersistedHandling {
-  state.failedDocuments += 1;
-  clearDocumentArtifacts(state, documentId, options);
+  countFailedDocument(state, documentId);
+  // What is stored while a new version waits is the previous one, which stays.
+  if (options.keepProgress !== true && !state.parkedVersions.has(String(documentId))) {
+    clearDocumentArtifacts(state, documentId, options);
+  }
+  const causeKind = takeInternalCauseKind(state, documentId);
+  trackInternalFailure(state, causeKind);
   markDocumentFailed(state, documentId);
   state.lastError = error;
   // Every POST-EXTRACTION lane funnels through here — standard, bounded, identity gate and
@@ -1960,6 +2137,7 @@ function appendDocumentFailure(
     failureKind: error.code,
     failureClass: error.transient === true ? "transient" : "terminal",
     consecutiveTransientEmbedFailures: state.consecutiveTransientEmbedFailures,
+    ...(causeKind === undefined ? {} : { causeKind }),
   });
   events.push({
     kind: "document-failed",
@@ -1981,6 +2159,7 @@ function completeEmbeddedDocument(
   embedResult: EmbedDocumentResult,
 ): PersistedHandling {
   state.processedDocuments += 1;
+  trackInternalFailure(state, undefined);
   state.vectorsPersisted += embedResult.vectorCount;
   if (embedResult.lastChunkId !== null) state.lastResumeToken = embedResult.lastChunkId;
   emitIndexingActivity(state.options.logSink, {
@@ -2000,6 +2179,20 @@ function completeEmbeddedDocument(
     resumeToken: embedResult.lastChunkId ?? (`${String(documentId)}#empty` as ChunkId),
   });
   return { events };
+}
+
+// An unchanged document whose vectors this run renewed together with the pod's search model.
+function renewedDocument(
+  state: RunState,
+  sourceId: KnowledgeSourceId,
+  documentId: DocumentId,
+): PersistedHandling {
+  const { db } = state.options.store._internal;
+  const vectorCount = countVectorsForDocument(db, state.capsule.id, documentId);
+  return completeEmbeddedDocument(state, [], sourceId, documentId, {
+    ...NO_CHUNKS_EMBEDDED,
+    vectorCount,
+  });
 }
 
 function isCancellationOnlyEmbedResult(state: RunState, embedResult: EmbedDocumentResult): boolean {
@@ -2067,6 +2260,7 @@ function applyEmbedResult(
       deleteChunks: false,
     });
   }
+  publishParkedVersion(state, documentId);
   return completeEmbeddedDocument(state, events, sourceId, documentId, embedResult);
 }
 
@@ -2103,6 +2297,7 @@ interface WriteBoundedCheckpointInput {
   readonly embeddedChunkCursor: number;
   readonly lastEmbeddedChunkId: ChunkId | null;
   readonly terminalDiagnostics?: ExtractionCheckpointRecord["terminalDiagnostics"];
+  readonly retryCount?: number;
 }
 
 function writeBoundedCheckpoint(input: WriteBoundedCheckpointInput): void {
@@ -2116,7 +2311,11 @@ function writeBoundedCheckpoint(input: WriteBoundedCheckpointInput): void {
     lastEmbeddedChunkId,
     terminalDiagnostics = checkpoint.terminalDiagnostics,
   } = input;
-  upsertExtractionCheckpoint(state.options.store._internal.db, {
+  const db = state.options.store._internal.db;
+  // `checkpoint` was read before this run embedded anything; the count may be lower by now.
+  const stored = selectExtractionCheckpoint(db, checkpoint.capsuleId, checkpoint.documentId);
+  const retryCount = input.retryCount ?? stored?.retryCount ?? checkpoint.retryCount;
+  upsertExtractionCheckpoint(db, {
     capsuleId: checkpoint.capsuleId,
     documentId: checkpoint.documentId,
     jobId: state.jobId,
@@ -2129,7 +2328,7 @@ function writeBoundedCheckpoint(input: WriteBoundedCheckpointInput): void {
     chunkCursor,
     embeddedChunkCursor,
     ...(lastEmbeddedChunkId !== null ? { lastEmbeddedChunkId } : {}),
-    retryCount: checkpoint.retryCount,
+    retryCount,
     coverage: checkpoint.coverage,
     fingerprint,
     terminalDiagnostics,
@@ -2166,7 +2365,7 @@ function boundedNeedsRechunk(
   const db = state.options.store._internal.db;
   return (
     incompatible ||
-    state.options.force === true ||
+    state.force ||
     countChunksForDocument(db, state.capsule.id, documentId) === 0 ||
     hasStaleChunksForDocument(db, state.capsule.id, documentId, fingerprint.chunkingStrategyVersion)
   );
@@ -2205,6 +2404,9 @@ function boundedEmbedDeps(
         chunkCursor: chunkCount,
         embeddedChunkCursor: cursor,
         lastEmbeddedChunkId: lastId,
+        // The retries bound a document that brings each run down at once, not one that gets on. A
+        // forced run starts over each time, so its passages are no progress.
+        ...(state.force ? {} : { retryCount: 0 }),
       });
       // The job stays resumable while one long document is under way: a restart between batches
       // finds a resume token and continues from the checkpoint instead of failing the run.
@@ -2341,6 +2543,7 @@ function persistBoundedEmbedCheckpoint(
     checkpoint,
     fingerprint,
     phase: embedResult.errors.length === 0 ? "complete" : "failed",
+    ...(embedResult.errors.length === 0 ? { retryCount: 0 } : {}),
     chunkCursor: chunkCount,
     embeddedChunkCursor: embedResult.embeddedCursor,
     lastEmbeddedChunkId: embedResult.lastChunkId,
@@ -2479,6 +2682,7 @@ function* handleUnsupportedDocument(
 ): Generator<IndexingEvent> {
   clearDocumentArtifacts(state, documentId, { deleteChunks: true });
   state.skippedDocuments += 1;
+  trackInternalFailure(state, undefined);
   // This pair — extracted, then immediately skipped — is a whole document that will never
   // produce a vector, and it wrote nothing. An operator reading "0 of 1 documents" against a
   // scanned PDF or an image saw a run that looked identical to one wedged in the gateway. The
@@ -2535,6 +2739,7 @@ async function* embedAndFinalizeChunkedDocument(
     yield* finalizeEmbeddedDocument(state, result, documentId, NO_CHUNKS_EMBEDDED);
     return;
   }
+  parkNewVersion(state, documentId);
   // Only an array-batch transport turns a shared flush into fewer calls. A scalar one would send
   // the same number of requests and, against a dead gateway, more of them before the breaker
   // trips, so it keeps the per-document path.
@@ -2640,8 +2845,9 @@ async function* handleFileExtracted(
     // caller explicitly requested a fresh embedding pass. Re-shape the skipped outcome as
     // a persisted outcome (the document row exists and is valid) so the standard pipeline
     // runs. Outside force/recovery mode, surface the skip as-is.
+    const { db } = state.options.store._internal;
     const staleChunks = hasStaleChunksForDocument(
-      state.options.store._internal.db,
+      db,
       state.capsule.id,
       result.outcome.document.id,
       chunkingStrategyKey(chunkingOptionsForState(state)),
@@ -2649,7 +2855,7 @@ async function* handleFileExtracted(
     const missingVectors =
       result.outcome.document.status === "extracted" &&
       !hasCompleteVectorCoverage(state, result.outcome.document.id);
-    if (state.options.force === true || staleChunks || missingVectors) {
+    if (state.force || staleChunks || missingVectors) {
       const synthetic: ExtractionResult = {
         capsuleId: result.capsuleId,
         sourceId: result.sourceId,
@@ -2660,6 +2866,11 @@ async function* handleFileExtracted(
       yield* handlePersistedDocument(state, synthetic);
       return;
     }
+    const documentId = result.outcome.document.id;
+    if (state.vectorsRenewed && countVectorsForDocument(db, state.capsule.id, documentId) > 0) {
+      yield* persistedEvents(renewedDocument(state, result.sourceId, documentId));
+      return;
+    }
     yield* handleExtractionSkippedEvents(state, result);
     return;
   }
@@ -2668,6 +2879,93 @@ async function* handleFileExtracted(
     return;
   }
   yield* handlePersistedDocument(state, result);
+}
+
+// ─── Per-document containment ─────────────────────────────────────────────────
+// An unexpected throw while one document is processed fails that document and nothing else: the
+// documents after it are still indexed, and a document that answered before keeps its previous
+// version. A store that can no longer record even the failure throws again here and closes the job.
+export const DOCUMENT_INTERNAL_ERROR_CODE = "DOCUMENT_INTERNAL_ERROR";
+
+// A pod that moved to another model, a failed restore and a cancellation concern the run and not one
+// document.
+function endsTheRun(cause: unknown): boolean {
+  return (
+    cause instanceof RestoreFailedError ||
+    cause instanceof SettlementFailedError ||
+    (cause instanceof IndexingError &&
+      (cause.code === "INCOMPATIBLE_EMBEDDING_IDENTITY" || cause.code === "CANCELLED"))
+  );
+}
+
+function documentInternalError(
+  state: RunState,
+  documentId: DocumentId,
+  cause: unknown,
+): IndexingJobError {
+  state.internalCauseKinds.set(String(documentId), rootErrorKind(cause));
+  return {
+    code: DOCUMENT_INTERNAL_ERROR_CODE,
+    message: `the document failed on an internal error (${unexpectedErrorClass(cause)})`,
+  };
+}
+
+// The class of the throw for the document's one failure line; the error itself keeps a closed code.
+function takeInternalCauseKind(state: RunState, documentId: DocumentId): string | undefined {
+  const causeKind = state.internalCauseKinds.get(String(documentId));
+  state.internalCauseKinds.delete(String(documentId));
+  return causeKind;
+}
+
+interface DocumentRef {
+  readonly sourceId: KnowledgeSourceId;
+  readonly documentId: DocumentId;
+  readonly relativePath: string;
+}
+
+function recordContainedError(
+  state: RunState,
+  document: DocumentRef,
+  cause: unknown,
+  keepProgress = false,
+): readonly IndexingEvent[] {
+  if (endsTheRun(cause)) throw cause;
+  const { sourceId, documentId, relativePath } = document;
+  if (restoreSnapshotOnCancellation(state, documentId)) return [];
+  const { events } = appendDocumentFailure(
+    state,
+    [],
+    sourceId,
+    documentId,
+    relativePath,
+    documentInternalError(state, documentId, cause),
+    { deleteChunks: true, keepProgress },
+  );
+  restoreSnapshotOnFailure(state, documentId, events);
+  return events;
+}
+
+// A large page-windowed document continues from its checkpoint, so the passages it has already embedded
+// stay. They are the new version's: preparing it removed those of the previous one.
+function resumesFromCheckpoint(state: RunState, documentId: DocumentId): boolean {
+  const { db } = state.options.store._internal;
+  return (
+    selectExtractionCheckpoint(db, state.capsule.id, documentId)?.strategy === "progressive-pdf"
+  );
+}
+
+async function* handleFileContained(
+  state: RunState,
+  result: ExtractionResult,
+): AsyncGenerator<IndexingEvent> {
+  try {
+    yield* handleFileExtracted(state, result);
+  } catch (cause) {
+    const { sourceId, relativePath } = result;
+    const documentId = result.outcome.document.id;
+    const document = { sourceId, documentId, relativePath };
+    yield* recordContainedError(state, document, cause, resumesFromCheckpoint(state, documentId));
+  }
 }
 
 async function* handleDiscoveryEvent(
@@ -2683,6 +2981,7 @@ async function* handleDiscoveryEvent(
       relativePath: evt.relativePath,
     });
     captureRestoreSnapshotIfEligible(state, documentId);
+    if (hasCompleteVectorCoverage(state, documentId)) state.replacing.add(documentId);
     logDocumentExtractionStarted(state, documentId, evt.sizeBytes);
     yield {
       kind: "document-discovered",
@@ -2698,12 +2997,17 @@ async function* handleDiscoveryEvent(
     yield scopeErrorEvent(state, source, evt.error);
     return;
   }
+  if (evt.kind === "file-error") {
+    const { documentId, relativePath, cause } = evt;
+    yield* recordContainedError(state, { sourceId: source.id, documentId, relativePath }, cause);
+    return;
+  }
   if (evt.kind === "cancelled" || evt.kind === "completed") {
     // No-op at this level: the outer loop drives terminal events.
     return;
   }
   // evt.kind === "file-extracted"
-  yield* handleFileExtracted(state, evt.result);
+  yield* handleFileContained(state, evt.result);
   // Safety-net cleanup: `handlePersistedDocument`'s own success/failure branches already clear
   // the snapshot it owns, but the "genuinely unchanged" and "extraction failed" outcomes never
   // reach that function — discard is a no-op if it already ran. A document waiting for a shared
@@ -2911,13 +3215,12 @@ async function* runOneSource(
     vanishedEntries: 0,
     directoryRetries: 0,
     discoveredPaths: new Set<string>(),
+    refusedPaths: new Set<string>(),
   };
   const sourceDigest = logDigest(String(source.id));
   const sourceElapsed = startKnowledgeLogTimer();
   logSourceStarted(state, source, sourceDigest);
-  // Snapshot the job-wide failure counter before this source's documents are processed so
-  // finalizeSourceRun can tell whether ANY document belonging to THIS source failed during this
-  // run, without conflating it with failures from other sources in the same multi-source job.
+  // The job-wide counter before this source, so its closing line names only its own failures.
   const failedDocumentsBefore = state.failedDocuments;
   // Whatever ends this source early (a stop, a consumer closing the iterator, a thrown error)
   // returns every document still waiting for its shared flush to its pre-run state.
@@ -2928,6 +3231,10 @@ async function* runOneSource(
     yield* flushPendingEmbedding(state);
   } finally {
     abandonPendingEmbedding(state, state.pendingEmbedding.splice(0));
+    returnUnsettledDocuments(state);
+    // Every document holds its final version now, so the stored file of a replaced or refused one is
+    // referenced by nothing and goes with its text.
+    collectGarbageDocumentBlobs(state.options.store._internal.db, state.capsule.id);
   }
   const failedCount = state.failedDocuments - failedDocumentsBefore;
   logSourceCompleted(state, progress, {
@@ -2945,6 +3252,8 @@ interface SourceRunProgress {
   vanishedEntries: number;
   directoryRetries: number;
   readonly discoveredPaths: Set<string>;
+  /** Entries that lead out of the source. They count as seen, but not against the file cap. */
+  readonly refusedPaths: Set<string>;
 }
 
 function sourceDiscoveryParams(
@@ -2964,6 +3273,11 @@ function observeSourceEvent(progress: SourceRunProgress, evt: ExtractionEvent): 
     return;
   }
   if (evt.kind === "scope-error") {
+    // One entry that leads out of the source is refused by name; the walk around it is complete.
+    if (evt.error.code === "PATH_ESCAPE" && evt.error.relativePath !== undefined) {
+      progress.refusedPaths.add(evt.error.relativePath);
+      return;
+    }
     progress.sawScopeError = true;
     return;
   }
@@ -2981,7 +3295,7 @@ function observeSourceEvent(progress: SourceRunProgress, evt: ExtractionEvent): 
 function pruneDeletedSourceDocuments(
   state: RunState,
   source: KnowledgeSource,
-  discoveredPaths: ReadonlySet<string>,
+  { discoveredPaths, refusedPaths }: SourceRunProgress,
 ): void {
   const persisted = listPersistedDocumentsForSource(
     state.options.store._internal.db,
@@ -2989,7 +3303,8 @@ function pruneDeletedSourceDocuments(
     source.id,
   );
   for (const document of persisted) {
-    if (discoveredPaths.has(document.document_path)) continue;
+    const path = document.document_path;
+    if (discoveredPaths.has(path) || refusedPaths.has(path)) continue;
     deleteDocumentRow(state.options.store._internal.db, state.capsule.id, document.id);
   }
 }
@@ -3006,13 +3321,11 @@ function finalizeSourceRun(
   if (progress.cancelled) return;
   if (!progress.completed || progress.sawScopeError) return;
   if (progress.discoveredPaths.size >= resolvedDiscoveryOptions(state).maxFiles) return;
-  // A document belonging to this source failed to (re-)extract/chunk/embed during this run: the
-  // discovered-path set this run observed is not a trustworthy full picture of the source's current
-  // pages, so pruning "not discovered this run" documents here could delete a document whose page
-  // is still live but simply failed to process — mirrors the maxFiles guard above, which already
-  // refuses to prune on an incomplete/uncertain discovered-path set for the same reason.
-  if (failedDocumentsThisSource > 0) return;
-  pruneDeletedSourceDocuments(state, source, progress.discoveredPaths);
+  if (state.options.retainUndiscoveredOnFailure === true && failedDocumentsThisSource > 0) return;
+  // A document that failed does not make a folder walk incomplete: its path was discovered before it
+  // was processed, so it stays. Waiting for a run without any failure kept the text of deleted files
+  // searchable for as long as one damaged file lay in the source.
+  pruneDeletedSourceDocuments(state, source, progress);
 }
 
 // ─── Capsule resolution + job lifecycle ───────────────────────────────────────
@@ -3048,13 +3361,22 @@ function buildInitialState(
     tokenizer,
     startedAt,
     sourcesById,
+    force: options.force === true,
+    vectorsRenewed: false,
     totalDocuments: 0,
     processedDocuments: 0,
     failedDocuments: 0,
     skippedDocuments: 0,
     vectorsPersisted: 0,
     lastResumeToken: null,
+    failedDocumentIds: new Set(),
     restoreSnapshots: new Map(),
+    parkedVersions: new Map(),
+    replacing: new Set(),
+    answeredAtStart: capsule.lifecycleState === "ready",
+    indexDropped: false,
+    internalCauseKinds: new Map(),
+    repeatedInternalFailure: undefined,
     pendingEmbedding: [],
     yieldingSettledFlush: false,
     settledIdentityFailure: undefined,
@@ -3510,7 +3832,7 @@ function emitJobStarted(state: RunState, sources: readonly KnowledgeSource[]): I
     sourceCount: sources.length,
     batchSize: state.batchSize,
     concurrency: state.concurrency,
-    force: state.options.force === true,
+    force: state.force,
     resume: state.options.resume === true,
     contextualRetrieval: state.options.contextualRetrieval?.enabled === true,
     ...chunkerConfigExtra(state),
@@ -3578,14 +3900,90 @@ function logJobReceived(options: IndexingOptions, context: IndexingLogContext): 
   });
 }
 
+// Closes the record of a run that was stopped before it got its pod; it has no job row to close.
+function logStoppedWhileWaiting(
+  options: IndexingOptions,
+  context: IndexingLogContext,
+  durationMs: number,
+): void {
+  emitIndexingActivity(options.logSink, {
+    op: "indexing.job.finished",
+    context,
+    durationMs,
+    failureKind: "CANCELLED",
+    jobStatus: "cancelled",
+    totalDocuments: 0,
+    processedDocuments: 0,
+    failedDocuments: 0,
+    skippedDocuments: 0,
+    vectorsPersisted: 0,
+  });
+}
+
+function stoppedBeforeStart(options: IndexingOptions, jobId: string): IndexingResult {
+  const now = (options.now ?? options.store._internal.now)();
+  return {
+    jobId,
+    capsuleId: options.capsuleId,
+    status: "cancelled",
+    totalDocuments: 0,
+    processedDocuments: 0,
+    failedDocuments: 0,
+    skippedDocuments: 0,
+    vectorsPersisted: 0,
+    startedAt: now,
+    finishedAt: now,
+  };
+}
+
 // ─── Public entrypoint ────────────────────────────────────────────────────────
 export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<IndexingEvent> {
-  // The job id is minted first so the prologue line can carry the correlation key every later
-  // line uses. `idSource` is called exactly once here, as before.
-  const idSource = options.idSource ?? ((): string => randomUUID());
-  const jobId = idSource();
+  // The job id is minted first so the prologue line can carry the correlation key every later line
+  // uses. `idSource` is called exactly once here, as before. The line comes before the wait below, so
+  // a run that never gets its pod is on record.
+  const jobId = (options.idSource ?? ((): string => randomUUID()))();
   const logContext = indexingLogContext(options, jobId);
+  const elapsed = startKnowledgeLogTimer();
   logJobReceived(options, logContext);
+  // One run writes a pod at a time; a second one waits for the first instead of mixing rows with it.
+  while (isPodBeingIndexed(options.capsuleId)) {
+    await waitUntilPodIsIdle(options.capsuleId, options.signal);
+    if (aborted(options.signal)) {
+      logStoppedWhileWaiting(options, logContext, elapsed());
+      yield { kind: "job-cancelled", jobId, result: stoppedBeforeStart(options, jobId) };
+      return;
+    }
+  }
+  // Held from before the pod's model is read until the last row is written: a search-model change
+  // waits for this run instead of replacing rows underneath it.
+  let running: RunState | undefined;
+  const release = holdPodForIndexing(
+    options.capsuleId,
+    () => running !== undefined && podIndexIsComplete(running),
+    options.searchModel,
+  );
+  try {
+    const prepared = await prepareRun(options, jobId, logContext);
+    running = prepared.state;
+    persistStartedJob(prepared.state, prepared.sources);
+    yield emitJobStarted(prepared.state, prepared.sources);
+    yield* runToTerminal(prepared);
+  } finally {
+    release();
+  }
+}
+
+interface PreparedRun {
+  readonly state: RunState;
+  readonly sources: readonly KnowledgeSource[];
+  readonly policyFailure: IndexingJobError | undefined;
+}
+
+async function prepareRun(
+  options: IndexingOptions,
+  jobId: string,
+  logContext: IndexingLogContext,
+): Promise<PreparedRun> {
   const capsule = resolveCapsule(options);
   const sources = resolveSources(options, capsule);
   const startedAt = (options.now ?? options.store._internal.now)();
@@ -3603,11 +4001,15 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
     startedAt,
     tokenizer,
   );
-  persistStartedJob(state, sources);
-  yield emitJobStarted(state, sources);
+  return { state, sources, policyFailure };
+}
+
+async function* runToTerminal(run: PreparedRun): AsyncGenerator<IndexingEvent> {
+  const { state } = run;
   try {
-    yield* runStartedJob(state, sources, policyFailure);
-  } catch (error) {
+    yield* runStartedJob(state, run.sources, run.policyFailure);
+  } catch (error_) {
+    const error = error_ instanceof SettlementFailedError ? error_.reason : error_;
     // Once the job row says `running`, an escaping throw leaves it there: the next store open
     // finalizes it as INDEXING_INTERRUPTED and the real cause is gone. Every unexpected failure
     // after the row exists therefore closes the job HERE, with a body-free classification. A row
@@ -3647,6 +4049,108 @@ function unexpectedJobFailure(error: unknown): IndexingJobError {
   };
 }
 
+// ─── Full re-index onto another search model ──────────────────────────────────
+// The pod changes its model only together with a complete index of the new one. Until then it keeps
+// its identity and its vectors, so nothing that ends this run early can leave it without an answer.
+async function moveOntoReplacementModel(state: RunState): Promise<IndexingJobError | undefined> {
+  const replacement = state.options.replacementIdentity;
+  if (replacement === undefined) return undefined;
+  const { store } = state.options;
+  const { identity } = replacement;
+  const capsuleId = state.capsule.id;
+  const sameSpace = assertCompatibleEmbeddingIdentity(
+    state.capsule.embeddingModelIdentity,
+    identity,
+  ).ok;
+  if (!sameSpace && readActiveCentralEmbeddingEpoch(store) !== replacement.modelEpoch) {
+    return replacementFailure(SEARCH_MODEL_CHANGED_CODE);
+  }
+  if (sameSpace || countVectorsForCapsule(store._internal.db, capsuleId) === 0) {
+    state.capsule = updateCapsuleEmbeddingModelIdentity(store, capsuleId, identity);
+    return undefined;
+  }
+  const outcome = await replacePodIndexModel(
+    store,
+    capsuleId,
+    replacement,
+    replacementEmbedding(state),
+  );
+  return settleModelReplacement(state, replacement, outcome);
+}
+
+function settleModelReplacement(
+  state: RunState,
+  { identity, reembedOnly }: PodReplacementIdentity,
+  outcome: PodIndexReplacement,
+): IndexingJobError | undefined {
+  if (!outcome.ok && outcome.code !== POD_INDEX_TEXT_UNAVAILABLE_CODE) {
+    return cancellationRequested(state) ? undefined : replacementFailure(outcome.code);
+  }
+  if (!outcome.ok) {
+    // Only a new extraction can build an index now. The old one answers no question any more.
+    dropPodIndexForModel(state.options.store, state.capsule.id, identity);
+    state.indexDropped = true;
+  } else if (reembedOnly) {
+    state.force = false;
+    state.vectorsRenewed = true;
+  }
+  state.capsule = resolveCapsule(state.options);
+  logPodModelReplaced(state, outcome);
+  return undefined;
+}
+
+function replacementEmbedding(state: RunState): Parameters<typeof replacePodIndexModel>[3] {
+  const { options } = state;
+  return {
+    adapter: options.embeddingAdapter,
+    batchSize: state.batchSize * state.concurrency,
+    concurrency: state.concurrency,
+    maxItemsPerRequest: state.batchSize,
+    now: state.now,
+    idSource: state.idSource,
+    ...(options.embedRetry === undefined ? {} : { retry: options.embedRetry }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(options.logSink === undefined
+      ? {}
+      : { logSink: options.logSink, logContext: state.logContext }),
+  };
+}
+
+// The model's vectors did not fit the space it was chosen for. For a run without a replacement that
+// means the pod's own index is of another space; here the previous index is untouched and stays.
+function replacementFailure(code: string): IndexingJobError {
+  return {
+    code: code === "INCOMPATIBLE_EMBEDDING_IDENTITY" ? POD_INDEX_INCOMPLETE_CODE : code,
+    message:
+      "The pod could not be moved to the current search model. It keeps its previous index. " +
+      "Start indexing again.",
+  };
+}
+
+function logPodModelReplaced(state: RunState, outcome: PodIndexReplacement): void {
+  emitIndexingActivity(state.options.logSink, {
+    op: "indexing.pod.model-replaced",
+    context: state.logContext,
+    outcome: outcome.ok ? "reembedded" : "index-dropped",
+    movedVectorCount: outcome.ok ? outcome.movedVectorCount : 0,
+  });
+}
+
+// A run over some of the pod's sources (a repair) reads all of them once the pod's index had to be
+// dropped: the others would otherwise stay without one.
+function sourcesToRead(
+  state: RunState,
+  chosen: readonly KnowledgeSource[],
+): readonly KnowledgeSource[] {
+  if (state.options.readsNoSource === true) return [];
+  if (!state.indexDropped) return chosen;
+  const all = listCapsuleSources(state.options.store, state.capsule.id);
+  state.sourcesById = new Map(all.map((source) => [String(source.id), source]));
+  // A run that continues this one after an interruption takes its sources from the job.
+  updateJobSources(state.options.store._internal.db, state.jobId, sourceIdsForState(state));
+  return all;
+}
+
 async function* runStartedJob(
   state: RunState,
   sources: readonly KnowledgeSource[],
@@ -3661,7 +4165,8 @@ async function* runStartedJob(
     yield* finalize(state, policyFailure);
     return;
   }
-  const preflightFailure = await verifyEmbeddingPreflight(state);
+  const preflightFailure =
+    (await moveOntoReplacementModel(state)) ?? (await verifyEmbeddingPreflight(state));
   if (cancellationRequested(state)) {
     yield* finalize(state, undefined);
     return;
@@ -3672,7 +4177,7 @@ async function* runStartedJob(
     return;
   }
 
-  const identityFailure = yield* runSourcesWithProgress(state, sources);
+  const identityFailure = yield* runSourcesWithProgress(state, sourcesToRead(state, sources));
   yield* finalize(state, identityFailure);
 }
 
@@ -3699,16 +4204,32 @@ function gatewayUnavailableError(state: RunState): IndexingJobError {
   return {
     code: EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
     message:
-      `embedding gateway unreachable: ${String(state.consecutiveTransientEmbedFailures)} ` +
-      "consecutive documents failed with transient adapter errors; aborting the run instead of " +
-      "retrying every remaining document against a dead gateway",
+      `The embedding model did not answer ${String(state.consecutiveTransientEmbedFailures)} ` +
+      "requests in a row, so indexing stopped. Documents indexed before it are kept. Start " +
+      "indexing again when the model is reachable.",
     transient: true,
+  };
+}
+
+// One document's internal error is contained. The same error in document after document is a defect
+// of the store or of Keiko (a full disk, a broken table), and going on would only fail the rest.
+export const INTERNAL_FAILURE_LIMIT = 5;
+
+function repeatedInternalFailure(): IndexingJobError {
+  return {
+    code: INDEXING_INTERNAL_ERROR_CODE,
+    message:
+      `${String(INTERNAL_FAILURE_LIMIT)} documents in a row failed on an internal error, so ` +
+      "indexing stopped. Documents indexed before them are kept. Start indexing again; if it " +
+      "fails again, export a support report from Keiko and send it to your administrator.",
   };
 }
 
 // Trip check only — the evidence itself is tracked at the single owning site
 // (trackGatewayEvidence in applyEmbedResult), which both embed paths route through.
 function breakerTripError(state: RunState): IndexingJobError | undefined {
+  const repeated = state.repeatedInternalFailure?.count ?? 0;
+  if (repeated >= INTERNAL_FAILURE_LIMIT) return repeatedInternalFailure();
   return state.consecutiveTransientEmbedFailures >= CONSECUTIVE_TRANSIENT_FAILURE_LIMIT
     ? gatewayUnavailableError(state)
     : undefined;

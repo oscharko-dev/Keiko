@@ -50,13 +50,10 @@ export function MarkdownSkillNotice({
   readonly skill: ChatMarkdownSkill | undefined;
 }): ReactNode {
   const t = useTranslate();
-  if (skill?.chatId === undefined || !skill.failed) return null;
-  if (skill.requireNoSkill === true && skill.connectionRequired !== true) return null;
-  return (
-    <ComposerNotice tone={skill.connectionRequired ? "hint" : "error"}>
-      {t(skill.connectionRequired ? "chat.skills.connectionRequired" : "chat.skills.requestError")}
-    </ComposerNotice>
-  );
+  if (skill?.chatId === undefined || !skill.failed || skill.connectionRequired === true)
+    return null;
+  if (skill.requireNoSkill === true) return null;
+  return <ComposerNotice tone="error">{t("chat.skills.requestError")}</ComposerNotice>;
 }
 
 function SelectedSkillChip({

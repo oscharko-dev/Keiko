@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 import { crossPlatformOsForEvent } from "../check-documentation-only-change.mjs";
+import { NO_VERDICT_STEP } from "../lib/process-control-sources.mjs";
+import { NOT_MEASURED } from "../run-security-mutation-suite.mjs";
 
 const root = resolve(import.meta.dirname, "..", "..");
 const mutation = readFileSync(resolve(root, ".github/workflows/mutation-security.yml"), "utf8");
@@ -332,12 +334,14 @@ describe("dev quality workflows", () => {
     expect(mutation).toContain('cron: "37 15 * * *"');
     expect(mutation).toContain("workflow_dispatch:");
     expect(mutation).toContain("name: Full mutation regression");
-    expect(mutation).toContain("timeout-minutes: 180");
+    // The machine that ran everything was lost after 73 minutes: a part ends before that.
+    expect(mutationWorkflow.jobs.mutation["timeout-minutes"]).toBeLessThan(73);
     expect(mutation).toContain("group: mutation-security-full");
     expect(mutation).toContain("cancel-in-progress: false");
     expect(mutation).toContain('node-version: "26.13.1"');
     expect(mutation).toContain("node scripts/check-runtime-toolchain.mjs --exact");
-    expect(mutation).toContain("npm run test:mutation:security");
+    expect(mutation).toContain("node scripts/run-security-mutation-suite.mjs --part");
+    expect(mutation).toContain("node scripts/run-security-mutation-suite.mjs --verdict");
     expect(mutation).toContain("second-order mutation proof");
     expect(mutation).not.toContain("release-blocking");
     expect(mutation).not.toContain("check-mutation-scope.mjs");
@@ -361,34 +365,52 @@ describe("dev quality workflows", () => {
     expect(mutationScope).toContain('"packages/keiko-server/src/editor/processHardening.ts"');
   });
 
-  it("wires mutation failure reporting and the terminal failure to the measured suite", () => {
-    const steps = mutationWorkflow.jobs["mutation-quality-gate"].steps;
-    const installAt = steps.findIndex((step) => step.run === "npm ci --ignore-scripts");
-    const buildAt = steps.findIndex((step) => step.run === "npm run build:packages");
-    const mutationAt = steps.findIndex((step) => step.id === "mutation");
-    const reportAt = steps.findIndex(
-      (step) => step.name === "Report mutation failure as a tracking issue",
+  it("wires mutation failure reporting and the terminal failure to the judged parts", () => {
+    const { mutation: part, "mutation-quality-gate": gate } = mutationWorkflow.jobs;
+    const at = (steps, matches) => {
+      const index = steps.findIndex(matches);
+      expect(index).toBeGreaterThan(-1);
+      return index;
+    };
+    const installAt = at(part.steps, ({ run }) => run === "npm ci --ignore-scripts");
+    const buildAt = at(part.steps, ({ run }) => run === "npm run build:packages");
+    const measureAt = at(part.steps, ({ run }) => run?.includes("--part"));
+    const keepAt = at(part.steps, ({ uses }) => uses?.startsWith("actions/upload-artifact@"));
+    expect([installAt, buildAt, measureAt, keepAt]).toEqual(
+      [installAt, buildAt, measureAt, keepAt].toSorted((left, right) => left - right),
     );
-    const failureAt = steps.findIndex((step) => step.name === "Fail the lane after reporting");
-    const mutationStep = steps[mutationAt];
-    const reportStep = steps[reportAt];
-    const failureStep = steps[failureAt];
+    // A part that measured nothing is red by itself, and no report may be missing in silence.
+    expect(part.steps.some((step) => "continue-on-error" in step)).toBe(false);
+    expect(part.steps[keepAt].with["if-no-files-found"]).toBe("error");
 
-    expect(installAt).toBeGreaterThan(-1);
-    expect(buildAt).toBeGreaterThan(installAt);
-    expect(mutationAt).toBeGreaterThan(buildAt);
-    expect(reportAt).toBeGreaterThan(mutationAt);
-    expect(failureAt).toBeGreaterThan(reportAt);
-    expect(mutationStep).toMatchObject({
-      id: "mutation",
-      name: "Run security mutation suite",
-      run: "npm run test:mutation:security",
-    });
-    expect(mutationStep["continue-on-error"]).toBe(true);
-    expect(reportStep.if).toBe("${{ steps.mutation.outcome == 'failure' }}");
-    expect(reportStep.run).toContain("gh issue");
-    expect(failureStep.if).toBe(reportStep.if);
-    expect(failureStep.run).toContain("exit 1");
+    // The verdict needs a machine of its own: a lost one cannot report that it was lost.
+    expect(gate.needs).toBe("mutation");
+    expect(gate.if).toBe("${{ !cancelled() }}");
+    const fetchAt = at(gate.steps, ({ uses }) => uses?.startsWith("actions/download-artifact@"));
+    const judgeAt = at(gate.steps, ({ id }) => id === "mutation");
+    const reportAt = at(
+      gate.steps,
+      ({ name }) => name === "Report mutation failure as a tracking issue",
+    );
+    const failureAt = at(gate.steps, ({ name }) => name === "Fail the lane after reporting");
+    expect(fetchAt).toBeLessThan(judgeAt);
+    expect(judgeAt).toBeLessThan(reportAt);
+    expect(reportAt).toBeLessThan(failureAt);
+    expect(gate.steps[fetchAt]["continue-on-error"]).toBe(true);
+    expect(gate.steps[judgeAt]["continue-on-error"]).toBe(true);
+    expect(gate.steps[judgeAt].run).toContain('exit "${status}"');
+    expect(gate.steps[reportAt].if).toBe("${{ steps.mutation.outcome == 'failure' }}");
+    expect(gate.steps[reportAt].run).toContain("gh issue");
+    expect(gate.steps[failureAt].if).toBe(gate.steps[reportAt].if);
+    // The process control counts a run with this red step as missing, so its name and exit code are shared.
+    const silentAt = at(gate.steps, ({ name }) => name === NO_VERDICT_STEP);
+    expect([reportAt, silentAt, failureAt]).toEqual([reportAt, reportAt + 1, reportAt + 2]);
+    expect(gate.steps[silentAt].if).toBe(
+      `\${{ !cancelled() && steps.mutation.outcome == 'failure' && steps.mutation.outputs.status == '${String(NOT_MEASURED)}' }}`,
+    );
+    expect(gate.steps[silentAt].run).toContain("exit 1");
+    expect(gate.steps[judgeAt].run).toContain('echo "status=${status}" >> "${GITHUB_OUTPUT}"');
+    expect(gate.steps[failureAt].run).toContain("exit 1");
   });
 
   it("checks out complete history before validating immutable editor evidence", () => {

@@ -5,6 +5,8 @@
 // when no backend is available, and "enforce-or-fail-closed" DENIES the step before spawning so
 // untrusted code never runs without an enforced boundary.
 
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolveStepNetwork, runVerification, type VerificationDeps } from "./orchestrator.js";
 import type { VerificationPlan, VerificationResourceLimits, VerificationStep } from "./types.js";
@@ -117,7 +119,7 @@ describe("runVerification — network enforcement modes", () => {
     expect(report.results[0]?.status).toBe("denied");
     expect(report.results[0]?.detail).toContain("no enforcing sandbox backend");
     expect(rec.calls()).toHaveLength(0);
-    expect(report.overallStatus).toBe("failed");
+    expect(report.overallStatus).toBe("denied");
   });
 
   it('default mode requests an enforced network:"none" run when a backend is attested', async () => {
@@ -159,6 +161,23 @@ describe("runVerification — network enforcement modes", () => {
     expect(network?.enforced).toBe(false);
   });
 
+  // FU-1218-04.4: `keiko verify` on Windows without a container engine has no step supervisor. It
+  // runs nothing and says "not verified"; a rule for checks without the helper program changes this.
+  it("denies every step of a Windows CLI run without a container engine, never a failure", async () => {
+    const ws = makeWorkspace();
+    const rec = recordingSpawn();
+    const report = await runVerification(
+      planOf([targetedStep(NONE_LIMITS)], ws.info.root),
+      depsWith(ws, rec.fn, {
+        networkEnforcement: "enforce-or-degrade",
+        sandboxAvailability: NO_BACKENDS,
+        platform: "win32",
+      }),
+    );
+    expect(report.overallStatus).toBe("denied");
+    expect(rec.calls()).toHaveLength(0);
+  });
+
   it("enforce-or-fail-closed with no backend DENIES before spawning untrusted code", async () => {
     const ws = makeWorkspace();
     const rec = recordingSpawn();
@@ -172,7 +191,7 @@ describe("runVerification — network enforcement modes", () => {
     expect(report.results[0]?.status).toBe("denied");
     expect(report.results[0]?.detail).toContain("no enforcing sandbox backend");
     expect(rec.calls()).toHaveLength(0);
-    expect(report.overallStatus).toBe("failed");
+    expect(report.overallStatus).toBe("denied");
   });
 
   it("a non-none step still runs under a compatible filesystem wrapper", async () => {
@@ -188,5 +207,37 @@ describe("runVerification — network enforcement modes", () => {
     );
     expect(report.results[0]?.status).toBe("passed");
     expect(rec.calls()).toHaveLength(1);
+  });
+});
+
+// #4947: a caller that pins no backends, such as `keiko verify`, asks the installed engine itself.
+describe.skipIf(process.platform === "win32")("runVerification — an engine that is stopped", () => {
+  it("refuses the step before it starts the engine's client, and says which engine it was", async () => {
+    const ws = makeWorkspace();
+    try {
+      // Found as a Windows host finds it; the scan of other hosts trusts no file below /tmp.
+      writeFileSync(join(ws.root, "podman.EXE"), "");
+      chmodSync(join(ws.root, "podman.EXE"), 0o755);
+      const rec = recordingSpawn();
+      const passedOver: string[] = [];
+      const report = await runVerification(
+        planOf([targetedStep(NONE_LIMITS)], ws.info.root),
+        depsWith(ws, rec.fn, {
+          sandboxAvailability: undefined,
+          platform: "win32",
+          processEnv: { PATH: ws.root },
+          networkEnforcement: "enforce-or-fail-closed",
+          enforcedNetworkAvailable: undefined,
+          onContainerEnginePassedOver: (engine) => {
+            passedOver.push(engine);
+          },
+        }),
+      );
+      expect(passedOver).toEqual(["podman"]);
+      expect(report.overallStatus).toBe("denied");
+      expect(rec.calls()).toHaveLength(0);
+    } finally {
+      rmSync(ws.root, { recursive: true, force: true });
+    }
   });
 });

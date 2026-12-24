@@ -8,6 +8,7 @@ import type {
 import {
   createLocalKnowledgeStoreVectorIndexPort,
   findResumableJob,
+  isPodBeingIndexed,
   KnowledgeStoreError,
   openKnowledgeStore,
   resolveVectorIndexOptions,
@@ -103,6 +104,8 @@ function finalizeAbandonedJob(
 
 function isActiveRunningRow(row: RecoverableRunningJobRow): boolean {
   return (
+    // A connector sync or a manual refresh holds its pod without an entry in the registry.
+    isPodBeingIndexed(row.capsule_id as KnowledgeCapsuleId) ||
     localKnowledgeIndexingRegistry.isActiveCapsule(row.capsule_id) ||
     localKnowledgeIndexingRegistry.isActiveJob(row.id)
   );

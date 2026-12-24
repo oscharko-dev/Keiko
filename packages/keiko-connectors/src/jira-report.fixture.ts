@@ -21,13 +21,30 @@ export interface FixtureIssue {
   readonly parent?: string;
   readonly links: readonly string[];
   readonly assignee: boolean;
+  /** Who holds it; "someone" unless the test names a person. */
+  readonly assigneeName?: string;
+  /** The account behind the name: two people may share a display name. */
+  readonly assigneeKey?: string;
   readonly due?: string;
+  /** Jira's remaining estimate and logged time, in seconds. */
+  readonly remaining?: number;
+  readonly spent?: number;
   readonly seconds?: number;
   readonly points?: number;
   readonly acceptance: string | null;
   readonly labels: readonly string[];
   readonly description?: string;
+  /** The sprints the Sprint field names today, the creation time and the change history. */
+  readonly sprintIds?: readonly number[];
+  readonly created?: string;
+  readonly history?: readonly FixtureChange[];
 }
+
+export interface FixtureChange {
+  readonly created: string;
+  readonly items: readonly Readonly<Record<string, string | null>>[];
+}
+const SPRINT_FIELD = "customfield_10020";
 
 /** The names the acting user sees for the issue types, in that user's own profile language. */
 type TypeNames = Partial<Record<FixtureIssue["type"], string>>;
@@ -128,6 +145,11 @@ function subtaskIssue(index: number, key: string, story: number): FixtureIssue {
   };
 }
 
+function assigneeField(issue: FixtureIssue): unknown {
+  if (!issue.assignee) return null;
+  const name = issue.assigneeName ?? "someone";
+  return { name: issue.assigneeKey ?? name, displayName: name };
+}
 function plainFields(issue: FixtureIssue): Record<string, unknown> {
   return {
     summary: issue.summary,
@@ -135,7 +157,9 @@ function plainFields(issue: FixtureIssue): Record<string, unknown> {
     parent: issue.parent === undefined ? undefined : { key: issue.parent },
     issuelinks: issue.links.map((key) => ({ type: { name: "Relates" }, outwardIssue: { key } })),
     labels: [...issue.labels],
-    assignee: issue.assignee ? { name: "someone" } : null,
+    assignee: assigneeField(issue),
+    timeestimate: issue.remaining ?? null,
+    timespent: issue.spent ?? null,
     duedate: issue.due ?? null,
     timeoriginalestimate: issue.seconds ?? null,
     description: issue.description ?? null,
@@ -162,7 +186,16 @@ function typedFields(issue: FixtureIssue, typeNames: TypeNames): Record<string, 
     [DECOY_RANK]: `0|i${issue.key.slice(4).padStart(5, "0")}:`,
     [DECOY_BLOB]: { hasValue: true },
     fixVersions: [],
+    created: issue.created ?? "2026-01-01T09:00:00.000+0000",
+    // Data Center states a sprint as the text of its object.
+    [SPRINT_FIELD]: (issue.sprintIds ?? []).map(
+      (id) => `com.atlassian.greenhopper.service.sprint.Sprint@1f[id=${String(id)},rapidViewId=7]`,
+    ),
   };
+}
+function changelogOf(issue: FixtureIssue): unknown {
+  const histories = issue.history ?? [];
+  return { startAt: 0, maxResults: histories.length, total: histories.length, histories };
 }
 /** Every even extra opaque field holds free text; the odd ones stay empty on every issue. */
 function extraFields(count: number): Record<string, unknown> {
@@ -184,6 +217,9 @@ function rawIssue(
     if (requested.has(id) && value !== undefined) fields[id] = value;
   return { id: issue.key.slice(4), key: issue.key, fields };
 }
+function withChangelog(raw: unknown, issue: FixtureIssue): unknown {
+  return { ...(raw as object), changelog: changelogOf(issue) };
+}
 
 export function response(
   body: unknown,
@@ -201,6 +237,12 @@ export function response(
 
 export interface FixtureOptions {
   readonly issues: readonly FixtureIssue[];
+  /** The sprints of board 7, as the agile API states them; the instance then has a Sprint field. */
+  readonly sprints?: readonly Readonly<Record<string, unknown>>[];
+  /** Jira's time tracking setting; without it the instance states no hours per day. */
+  readonly hoursPerDay?: number;
+  /** The HTTP status the settings read fails with. */
+  readonly settingStatus?: number;
   /** Issue type names as the acting user's profile language shows them; the ids never change. */
   readonly typeNames?: TypeNames;
   /** Largest search response, in issues times requested fields; larger ones read as truncated. */
@@ -306,6 +348,9 @@ function fieldList(options: FixtureOptions): AtlassianHttpBodyResult {
     { id: ACCEPTANCE, ...custom("string", `${system}:textarea`) },
     { id: POINTS, name: "Story Points", ...custom("number", `${system}:float`) },
     { id: "summary", schema: { type: "string", system: "summary" } },
+    ...(options.sprints === undefined
+      ? []
+      : [{ id: SPRINT_FIELD, ...custom("array", "com.pyxis.greenhopper.jira:gh-sprint") }]),
     ...extra,
   ]);
 }
@@ -327,7 +372,22 @@ function createMeta(path: string, options: FixtureOptions): AtlassianHttpBodyRes
   return response({ values: types, isLast: true, total: types.length });
 }
 
-function boardResponse(path: string): AtlassianHttpBodyResult | undefined {
+function sprintResponse(url: string, options: FixtureOptions): AtlassianHttpBodyResult | undefined {
+  if (url.endsWith("/agile/1.0/board/7/sprint"))
+    return response({ startAt: 0, isLast: true, values: options.sprints ?? [] });
+  if (url.endsWith("/rest/api/2/status")) {
+    const statuses = Object.entries(CATEGORY_STATUS).map(([key, [id]]) => ({
+      id,
+      statusCategory: { key },
+    }));
+    return { ...response(statuses), bodyText: JSON.stringify(statuses) };
+  }
+  return undefined;
+}
+
+function boardResponse(path: string, options: FixtureOptions): AtlassianHttpBodyResult | undefined {
+  const sprint = sprintResponse(path, options);
+  if (sprint !== undefined) return sprint;
   if (path.endsWith("/agile/1.0/board"))
     return response({ startAt: 0, isLast: true, values: [{ id: 7 }] });
   if (path.endsWith("/agile/1.0/board/7/configuration"))
@@ -341,6 +401,15 @@ function boardResponse(path: string): AtlassianHttpBodyResult | undefined {
       },
     });
   return undefined;
+}
+
+function configuration({ hoursPerDay, settingStatus }: FixtureOptions): AtlassianHttpBodyResult {
+  if (settingStatus !== undefined) return failure(settingStatus);
+  if (hoursPerDay === undefined) return NOT_FOUND;
+  return response({
+    timeTrackingEnabled: true,
+    timeTrackingConfiguration: { workingHoursPerDay: hoursPerDay, workingDaysPerWeek: 5 },
+  });
 }
 
 export function fixtureJira(options: FixtureOptions): FixtureJira {
@@ -360,11 +429,16 @@ export function fixtureJira(options: FixtureOptions): FixtureJira {
       return failure(options.failSearchStatus ?? 503);
     const requested = new Set((url.searchParams.get("fields") ?? "").split(","));
     const all = select(jql, searchCall);
-    const page = all
-      .slice(startAt, startAt + maxResults)
-      .map((issue) =>
-        rawIssue(issue, requested, options.extraOpaqueFields ?? 0, options.typeNames ?? {}),
+    const expanded = url.searchParams.get("expand") === "changelog";
+    const page = all.slice(startAt, startAt + maxResults).map((issue) => {
+      const raw = rawIssue(
+        issue,
+        requested,
+        options.extraOpaqueFields ?? 0,
+        options.typeNames ?? {},
       );
+      return expanded ? withChangelog(raw, issue) : raw;
+    });
     const total = options.totalFor?.(searchCall, all.length) ?? all.length;
     const heavy =
       options.truncateAbove !== undefined && page.length * requested.size > options.truncateAbove;
@@ -374,8 +448,9 @@ export function fixtureJira(options: FixtureOptions): FixtureJira {
     const url = new URL(request.url);
     const path = url.pathname.replace(/^.*\/rest\/api\/2\//u, "");
     requests.push(`${request.method} ${path}${url.search}`);
-    const board = boardResponse(url.pathname);
+    const board = boardResponse(url.pathname, options);
     if (board !== undefined) return Promise.resolve(board);
+    if (path === "configuration") return Promise.resolve(configuration(options));
     if (path === "field") {
       const status = fieldStatuses.shift();
       if (status !== undefined && status !== 200) return Promise.resolve(failure(status));

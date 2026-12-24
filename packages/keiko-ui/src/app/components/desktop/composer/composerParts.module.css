@@ -100,9 +100,10 @@ div:has(> .cmpComposerInputStack) {
 /* Keep wrapped attachments from pushing the action row out of either composer. */
 .cmpComposerAttachments {
   min-inline-size: 0;
+  /* Two rows of file cards and the edge of a third, so a file below the fold is not overlooked. */
   max-block-size: var(
     --composer-attachments-max,
-    calc(var(--space-10) + var(--space-10) + var(--space-8))
+    calc(var(--space-10) + var(--space-10) + var(--space-8) + var(--space-6))
   );
   overflow-y: auto;
 }

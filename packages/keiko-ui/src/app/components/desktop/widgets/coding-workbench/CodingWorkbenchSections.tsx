@@ -829,6 +829,8 @@ function withoutSavedFiles(saved: WorkbenchAttachments): WorkbenchAttachments {
     ...saved,
     attachments: [],
     rejection: undefined,
+    refused: [],
+    reading: [],
     preparing: false,
     sendable: () => ({ ids: [], references: [], acceptedByModel: true }),
   };
@@ -1014,6 +1016,7 @@ function ComposerPickers({
       />
       <AttachmentStrip
         attachments={controller.attachments.attachments}
+        reading={controller.attachments.reading}
         onRemove={held ? undefined : controller.attachments.remove}
       />
     </>

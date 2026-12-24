@@ -7,6 +7,7 @@ import {
   checkRunIdOf,
   CLASSIFICATION,
   classifyRunJobs,
+  isAggregateJob,
   isFailedJob,
 } from "../check-infra-failure-signature.mjs";
 import { api } from "../report-ci-health.mjs";
@@ -27,6 +28,8 @@ const CI_WORKFLOW = ".github/workflows/ci.yml";
 const DISCOUNTED = new Set(["not_planned", "duplicate"]);
 const RED = new Set(["failure", "timed_out", "startup_failure"]);
 const DECIDED = new Set(["success", ...RED]);
+/** The red step of a job that joins the results of others and says that one of them is missing. */
+export const NO_VERDICT_STEP = "Stop without a verdict";
 /** A red run in which no job judged the commit, because GitHub had no runner: neither red nor green. */
 const NOT_JUDGED = "not_judged";
 
@@ -166,6 +169,17 @@ function mergesQuery(repo, start, end) {
 
 const nothingRead = () => ({ found: new Map(), total: 0 });
 
+const jobLists = new WeakMap();
+
+/** The jobs of one attempt of a run. Several questions are asked about them, and GitHub only once. */
+function jobsOf(reader, run, attempt) {
+  if (!jobLists.has(reader)) jobLists.set(reader, new Map());
+  const lists = jobLists.get(reader);
+  const path = `actions/runs/${String(run.id)}/attempts/${String(attempt)}/jobs`;
+  if (!lists.has(path)) lists.set(path, reader.pages(path, "job"));
+  return lists.get(path);
+}
+
 /** A reader bound to one repository; every list is checked before anything is counted. */
 export function githubReader(repo, token, options = {}) {
   const { fetch = globalThis.fetch } = options;
@@ -297,8 +311,7 @@ async function startFailures(reader, jobs) {
  * Whatever that rule does not recognise stays red.
  */
 async function lackedRunner(reader, run, attempt) {
-  const path = `actions/runs/${String(run.id)}/attempts/${String(attempt)}/jobs`;
-  const jobs = await reader.pages(path, "job");
+  const jobs = await jobsOf(reader, run, attempt);
   const annotations = await startFailures(reader, jobs);
   // The bound on further attempts belongs to the re-run, not to the question whether this one judged.
   const observed = { ...run, run_attempt: 1 };
@@ -367,25 +380,58 @@ async function recoveredRuns(reader, runs) {
  */
 async function didItsWork(reader, run, job) {
   if (job === undefined || run.event !== "workflow_dispatch") return true;
-  const attempt = String(run.judgedBy ?? run.run_attempt);
-  const jobs = await reader.pages(`actions/runs/${String(run.id)}/attempts/${attempt}/jobs`, "job");
+  const jobs = await jobsOf(reader, run, run.judgedBy ?? run.run_attempt);
   return jobs.some(
     ({ name, conclusion }) =>
       name.startsWith(job) && conclusion !== null && conclusion !== "skipped",
   );
 }
 
+/**
+ * A red job in which no step failed: its machine was lost. GitHub leaves the step it was in without an
+ * end and, a week later, answers without any step; a job that failed by itself keeps its failed one.
+ */
+const lostItsMachine = ({ steps }) =>
+  Array.isArray(steps) && steps.every(({ conclusion }) => !RED.has(conclusion));
+
+const hasNoVerdict = ({ steps }) =>
+  Array.isArray(steps) && steps.some((step) => step.name === NO_VERDICT_STEP && isRed(step));
+
+/**
+ * Whether a red run measured nothing although GitHub calls it a failure, as the mutation run did for
+ * weeks: every job that failed on its own lost its machine, or none did and the verdict still found no
+ * result. A job that joins the results of others is red because of them and does not count here. Only
+ * the aggregate of a full control does when a job was stopped: nothing else says that it judged.
+ */
+function measuredNothing(run, jobs) {
+  const red = jobs.filter(isRed);
+  const wasStopped = jobs.some(({ conclusion }) => conclusion === "cancelled");
+  const isAggregate = (job) => !wasStopped && isAggregateJob(run.path, job.name);
+  const joins = (job) => hasNoVerdict(job) || (isAggregate(job) && !lostItsMachine(job));
+  const own = red.filter((job) => !joins(job));
+  return own.length === 0 ? red.some(hasNoVerdict) : own.every(lostItsMachine);
+}
+
+/** A red run with the names of its red jobs, or null when it measured nothing. */
+async function measuredRed(reader, run) {
+  const jobs = await jobsOf(reader, run, run.judgedBy ?? run.run_attempt);
+  if (measuredNothing(run, jobs)) return null;
+  return { ...run, redJobs: jobs.filter(isRed).map(({ name }) => name) };
+}
+
 /** The run with its verdict when it finished, judged and did the watched work, else null. */
 async function finishedRun(reader, run, job) {
   const judged = await withVerdict(reader, run, () => true);
-  return isDecided(judged) && (await didItsWork(reader, judged, job)) ? judged : null;
+  if (!isDecided(judged) || !(await didItsWork(reader, judged, job))) return null;
+  return isRed(judged) ? measuredRed(reader, judged) : judged;
 }
 
-/** The first run of a list that counts. Older ones are not asked about: only the newest tells. */
-async function newestFinished(reader, [run, ...older], job) {
-  if (run === undefined) return [];
+/** The first `count` runs of a list that count; older ones are not asked about. */
+async function newestFinished(reader, [run, ...older], job, count) {
+  if (run === undefined || count === 0) return [];
   const finished = await finishedRun(reader, run, job);
-  return finished === null ? newestFinished(reader, older, job) : [finished];
+  if (finished === null) return newestFinished(reader, older, job, count);
+  return [finished, ...(await newestFinished(reader, older, job, count - 1))];
 }
 
 /** Older runs that were started again and ended after `newest`: a watched signal judges by them. */
@@ -402,15 +448,15 @@ async function judgedLater(reader, runs, newest, job) {
 
 /** The newest run that counts and, for a watched signal, every run judged after it. */
 async function newestCounting(reader, runs, { job, alarmsRed }) {
-  const newest = await newestFinished(reader, runs, job);
+  const newest = await newestFinished(reader, runs, job, 1);
   if (!alarmsRed || newest.length === 0) return newest;
   return [...newest, ...(await judgedLater(reader, runs, newest[0], job))];
 }
 
 /**
  * The runs of a monitored workflow that count: of the full control all since `from` and before it,
- * because each of them judges the merges; of every other workflow the newest one. A run that was
- * cancelled, got no runner or did something else is none of them.
+ * because each of them judges the merges; of every other workflow the newest two. A run that was
+ * cancelled, got no runner, lost its machine, gave no verdict or did something else is none of them.
  */
 async function scheduledRuns(reader, monitor, from, needsAll) {
   const { workflow, job } = monitor;
@@ -422,7 +468,11 @@ async function scheduledRuns(reader, monitor, from, needsAll) {
   const runs = listed
     .filter((run) => run.event !== "pull_request")
     .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
-  if (!needsAll) return newestCounting(reader, runs, monitor);
+  if (!needsAll) {
+    return monitor.alarmsRed
+      ? newestCounting(reader, runs, monitor)
+      : newestFinished(reader, runs, job, 2);
+  }
   const finished = await Promise.all(runs.map((run) => finishedRun(reader, run, job)));
   return finished.filter((run) => run !== null);
 }
@@ -627,6 +677,16 @@ export function flowRows({ pulls, pullRuns, comments }) {
   }));
 }
 
+/** Red twice in a row: which jobs stayed red and which joined them in the newest run, else null. */
+function staysRed([newest, previous]) {
+  if (previous === undefined || !isRed(newest) || !isRed(previous)) return null;
+  const wasRed = new Set(previous.redJobs);
+  return {
+    again: newest.redJobs.filter((name) => wasRed.has(name)),
+    joined: newest.redJobs.filter((name) => !wasRed.has(name)),
+  };
+}
+
 /**
  * The run whose verdict stands, of runs listed newest first. A watched signal is also red when an
  * older night was run again and ended red after the newest one. A green re-run of an older night clears
@@ -662,5 +722,6 @@ export function monitorState({ workflow, maxHours, stopsReuse, alarmsRed }, runs
     // Since when it has been red: the start of the first red run after the last green one.
     redSince: ordered.at(green === -1 ? ordered.length - 1 : green - 1)?.created_at ?? null,
     overdue: hours === null || hours > maxHours,
+    staysRed: staysRed(ordered),
   };
 }

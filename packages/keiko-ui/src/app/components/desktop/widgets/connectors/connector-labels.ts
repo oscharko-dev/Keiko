@@ -42,6 +42,7 @@ const VERIFY_LABEL: Readonly<Record<AtlassianConnectorVerifyStatus, MessageKey>>
   ok: "atlassianConnectors.verify.ok.label",
   "auth-failed": "atlassianConnectors.verify.auth-failed.label",
   "auth-unverified": "atlassianConnectors.verify.auth-unverified.label",
+  busy: "atlassianConnectors.verify.busy.label",
   forbidden: "atlassianConnectors.verify.forbidden.label",
   unreachable: "atlassianConnectors.verify.unreachable.label",
   timeout: "atlassianConnectors.verify.timeout.label",
@@ -55,6 +56,7 @@ const VERIFY_COPY: Readonly<Record<AtlassianConnectorVerifyStatus, MessageKey>> 
   ok: "atlassianConnectors.verify.ok.copy",
   "auth-failed": "atlassianConnectors.verify.auth-failed.copy",
   "auth-unverified": "atlassianConnectors.verify.auth-unverified.copy",
+  busy: "atlassianConnectors.verify.busy.copy",
   forbidden: "atlassianConnectors.verify.forbidden.copy",
   unreachable: "atlassianConnectors.verify.unreachable.copy",
   timeout: "atlassianConnectors.verify.timeout.copy",
@@ -64,14 +66,17 @@ const VERIFY_COPY: Readonly<Record<AtlassianConnectorVerifyStatus, MessageKey>> 
   "tls-failed": "atlassianConnectors.verify.tls-failed.copy",
 };
 
+// Red is for a real failure. A token that stopped working, a lost permission and a sign-in page in
+// the way wait for the person, so they are amber (design-system/knowledge-pods.html, messages.html).
 const VERIFY_TONE: Readonly<Record<AtlassianConnectorVerifyStatus, ConnectorTone>> = {
   ok: "ok",
-  "auth-failed": "danger",
+  "auth-failed": "warning",
   "auth-unverified": "warning",
-  forbidden: "danger",
+  busy: "warning",
+  forbidden: "warning",
   unreachable: "warning",
   timeout: "warning",
-  "redirect-refused": "danger",
+  "redirect-refused": "warning",
   "invalid-response": "danger",
   "unsupported-version": "danger",
   "tls-failed": "danger",
@@ -83,6 +88,11 @@ export function verifyStatusLabelKey(status: AtlassianConnectorVerifyStatus): Me
 
 export function verifyStatusCopyKey(status: AtlassianConnectorVerifyStatus): MessageKey {
   return VERIFY_COPY[status];
+}
+
+/** The states a new token repairs: it expired, was revoked or lost a permission. */
+export function needsNewToken(status: AtlassianConnectorVerifyStatus): boolean {
+  return status === "auth-failed" || status === "forbidden";
 }
 
 export function verifyStatusTone(status: AtlassianConnectorVerifyStatus): ConnectorTone {
@@ -126,6 +136,7 @@ const SYNC_REASON: Readonly<Record<AtlassianSyncFailureReason, MessageKey>> = {
   "bounds-exceeded": "atlassianConnectors.sync.reason.bounds-exceeded",
   cancelled: "atlassianConnectors.sync.reason.cancelled",
   "malformed-payload": "atlassianConnectors.sync.reason.malformed-payload",
+  "indexing-failed": "atlassianConnectors.sync.reason.indexing-failed",
 };
 
 export function syncFailureReasonKey(reason: AtlassianSyncFailureReason): MessageKey {

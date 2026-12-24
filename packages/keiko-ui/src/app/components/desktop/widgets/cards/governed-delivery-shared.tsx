@@ -4,6 +4,7 @@ import { useCallback, useRef, useState, type CSSProperties, type ReactNode } fro
 import { ApiError, type GitDeliveryMutationResponse } from "@/lib/api";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "../../Icons";
+import { codedMessage } from "@/lib/browser-session-wait";
 
 const GitIcon = Icons.git;
 const CheckIcon = Icons.check;
@@ -120,7 +121,7 @@ export function GovernedFieldRow(props: {
 }
 
 export function formatGovernedDeliveryError(err: unknown): string {
-  if (err instanceof ApiError) return `${err.message} (${err.code})`;
+  if (err instanceof ApiError) return codedMessage(err.message, err.code);
   if (err instanceof Error) return err.message;
   return "An unexpected error occurred.";
 }

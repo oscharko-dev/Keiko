@@ -15,6 +15,8 @@ export const EN_MESSAGES = {
   "editor.multiRoot.label": "Multi-root editor",
   "editor.multiRoot.switcher": "Editor workspace roots",
   "editor.multiRoot.error": "Unable to update the focused workspace root.",
+  "browserApproval.windowWaiting":
+    "The browser is not connected. Connect it at the top, then try again.",
   "app.skipToContent": "Skip to content",
   "app.workspaceHeading": "Keiko workspace",
   "workspace.zoomOut": "Zoom out",
@@ -244,9 +246,6 @@ export const EN_MESSAGES = {
   "activity.kind.open": "Opened",
   "activity.kind.run": "Run",
   "activity.kind.delivery": "Delivery",
-  "voiceDialog.interrupt.action": "Interrupt",
-  "voiceDialog.interrupt.ariaLabel": "Interrupt the assistant",
-  "voiceDialog.interrupt.unavailableHint": "Available only while the assistant is speaking",
 
   // #2906 round 3: terse, title-free labels for the SAME actions' visible button text (the
   // aria-labels above stay title-bearing for KEIKO-0452 per-row uniqueness). Visible text must be
@@ -295,6 +294,13 @@ export const EN_MESSAGES = {
   "window.placeholder.folderPath": "/absolute/folder/path",
   "window.placeholder.relativeFilePath": "optional relative file path",
   "window.default.chatTitle": "New chat",
+  "window.tip.zoomOut": "Zoom content out",
+  "window.tip.zoomReset": "Reset content zoom to 100%",
+  "window.tip.zoomIn": "Zoom content in",
+  "window.tip.minimize": "Minimize",
+  "window.tip.restore": "Restore",
+  "window.tip.fullscreen": "Full screen",
+  "window.tip.close": "Close",
   "window.zoomOut": "Zoom {label} content out",
   "window.zoomReset": "{percent}% — reset {label} content zoom",
   "window.zoomIn": "Zoom {label} content in",
@@ -446,17 +452,8 @@ export const EN_MESSAGES = {
   "connection.armTitle": "Click once to arm removal.",
   "connection.removeQuestion": "Remove?",
   "connection.cancelled": "Removal cancelled — the connection was not removed.",
-  "chat.grounding.help":
-    "Keiko searches connected sources for source-specific answers and labels general knowledge as its own assessment. The model has no file tools. Open a file in Files or mention it with @ to include it in the scope.",
-  "scope.missing.add": "Add file to scope",
-  "scope.missing.folder": "Connected folder",
-  "scope.missing.chooseFolder": "Choose the connected folder",
-  "scope.missing.title": "Missing evidence",
-  "scope.missing.count": "Keiko has not read {count} declared file(s).",
-  "scope.missing.help": "How connected-file search works",
   "scope.missing.followUp":
     "Please check @{path} and answer the previous question using this file.",
-  "scope.missing.failed": "The file could not be added to the scope.",
   "scope.pill.filesInFolder": "{count} files in {name}",
   "scope.pill.accessibleWithPath": "{label} ({path})",
   "scope.disconnect.error": "Unable to disconnect scope.",

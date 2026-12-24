@@ -157,6 +157,34 @@ const DOCUMENT_RESTORED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+// A full re-index moved the pod onto another search model. "reembedded": the new index was complete
+// before the old one went; "index-dropped": the stored text was unreadable, so the pod has no index
+// until this run has extracted its documents again.
+const POD_MODEL_REPLACED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "indexing.pod.model-replaced",
+  category: "indexing",
+  owner: "keiko-local-knowledge",
+  emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
+  fields: {
+    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["reembedded", "index-dropped"],
+    },
+    movedVectorCount: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["document-not-refreshed"],
+  proofIds: ["indexing.pod.model-replaced.outcome"],
+  releaseImpact: "patch",
+});
+
 const DOCUMENT_EXTRACTION_FAILED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -233,6 +261,8 @@ const DOCUMENT_FAILED_OPERATION = defineActivityLogOperation({
     },
     consecutiveTransientEmbedFailures: { type: "integer", dataClass: "count", required: true },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    // The class of an unexpected throw that failed this one document. Absent otherwise.
+    causeKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -580,6 +610,7 @@ export type IndexingActivity =
       readonly failureKind: string;
       readonly failureClass: "transient" | "terminal";
       readonly consecutiveTransientEmbedFailures: number;
+      readonly causeKind?: string;
     }
   | {
       readonly op: "indexing.document.embedded";
@@ -648,6 +679,12 @@ export type IndexingActivity =
       readonly sourceIdFilterCount: number;
       readonly force: boolean;
       readonly resume: boolean;
+    }
+  | {
+      readonly op: "indexing.pod.model-replaced";
+      readonly context: IndexingLogContext;
+      readonly outcome: "reembedded" | "index-dropped";
+      readonly movedVectorCount: number;
     }
   | ({
       readonly op: "indexing.job.finished";
@@ -835,6 +872,7 @@ function emitDocumentTerminal(
           failureClass: event.failureClass,
           consecutiveTransientEmbedFailures: event.consecutiveTransientEmbedFailures,
           failureKind: event.failureKind,
+          ...(event.causeKind === undefined ? {} : { causeKind: event.causeKind }),
         },
       ),
     );
@@ -970,6 +1008,22 @@ function emitSourceActivity(sink: KnowledgeLogSink | undefined, event: IndexingA
   return false;
 }
 
+function emitPodModelReplaced(
+  sink: KnowledgeLogSink | undefined,
+  event: IndexingActivity,
+): boolean {
+  if (event.op !== "indexing.pod.model-replaced") return false;
+  emitKnowledgeLogEvent(
+    sink,
+    activityLogEvent(POD_MODEL_REPLACED_OPERATION, envelope(event.context, "info"), {
+      ...contextFields(event.context),
+      outcome: event.outcome,
+      movedVectorCount: event.movedVectorCount,
+    }),
+  );
+  return true;
+}
+
 function emitJobActivity(sink: KnowledgeLogSink | undefined, event: IndexingActivity): boolean {
   if (event.op === "indexing.job.received") {
     emitKnowledgeLogEvent(
@@ -1003,7 +1057,7 @@ function emitJobActivity(sink: KnowledgeLogSink | undefined, event: IndexingActi
     );
     return true;
   }
-  return false;
+  return emitPodModelReplaced(sink, event);
 }
 
 function emitJobFinished(sink: KnowledgeLogSink | undefined, event: IndexingActivity): boolean {

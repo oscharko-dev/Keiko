@@ -12,10 +12,15 @@ function probeFailure(
   if (result.kind === "timeout") return "timeout";
   if (result.kind === "network-error")
     return result.reason === "tls" ? "tls-failed" : "unreachable";
-  if (result.status === 401) return "auth-failed";
-  if (result.status === 403) return "forbidden";
-  if (result.status >= 300 && result.status < 400) return "redirect-refused";
-  if (result.status < 200 || result.status >= 300) return "unreachable";
+  return statusFailure(result.status);
+}
+
+function statusFailure(status: number): AtlassianConnectionVerificationStatus | undefined {
+  if (status === 401) return "auth-failed";
+  if (status === 403) return "forbidden";
+  if (status >= 300 && status < 400) return "redirect-refused";
+  if (status === 429 || status >= 500) return "busy";
+  if (status < 200 || status >= 300) return "unreachable";
   return undefined;
 }
 

@@ -182,6 +182,13 @@ export function selectFindings(payload, options, inactive = RULES_SONARCLOUD_DOE
   }));
 }
 
+// A PASS speaks only for what this server can measure, so every report says what it cannot.
+const NOT_MEASURED =
+  "local-sonar: not measured here: PowerShell, GitHub Actions, shell and Docker Compose rules, " +
+  "taint analysis (a path or command built from input), some Docker, secrets and Python rules, " +
+  "and rules newer than this server. " +
+  "Only SonarCloud measures them (docs/qa/local-sonar.md).";
+
 /**
  * Truncation is reported, never silent: a reader who sees 500 findings must be told that the server
  * had more, or they will read a capped list as a complete one.
@@ -215,7 +222,7 @@ export function renderFindings(
     ([rule, count]) =>
       `local-sonar: left out ${String(count)} finding(s) of ${sanitizeField(rule, "unknown")}, a rule SonarCloud's profile does not activate.`,
   );
-  return [header, ...lines, ...leftOutLines].join("\n") + note;
+  return [header, ...lines, ...leftOutLines, NOT_MEASURED].join("\n") + note;
 }
 
 function changedFiles(raw) {

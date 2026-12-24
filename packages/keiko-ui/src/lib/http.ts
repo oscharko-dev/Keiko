@@ -33,13 +33,14 @@
  *    out (the app-session requests themselves).
  *
  * `ApiError` is imported FROM ./api (one-way): api.ts owns the canonical error class and MUST NOT
- * import this module (that would be a cycle). `repairLocalCodingAppSession` is loaded with a dynamic
- * `import()` inside the repair path below, for the same reason: `./coding-app-session-client` imports
- * `bffFetchJson` FROM this module, so a static import back here would be a cycle.
+ * import this module (that would be a cycle). The repair itself lives in `./session-read-recovery`,
+ * loaded through `./session-read-gate`, for the same reason: it needs `./coding-app-session-client`,
+ * which imports `bffFetchJson` FROM this module.
  */
 
 import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { ApiError } from "./api";
+import { serverApiError } from "./api-shared-primitives";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
 import {
   buildBffHeaders,
@@ -47,12 +48,10 @@ import {
   newClientCorrelationId,
   recordResponseCorrelationId,
 } from "./bff-correlation";
-import {
-  reportClientDiagnostic,
-  type ClientDiagnosticSessionRepairReport,
-} from "./client-diagnostics";
+import { reportClientDiagnostic } from "./client-diagnostics";
 import { clientErrorSummary } from "./client-error-summary";
-import { coalescedFetch, mayJoinInflightRead } from "./inflight-reads";
+import { coalescedFetch, isRead, mayJoinInflightRead } from "./inflight-reads";
+import { loadSessionReadRecovery } from "./session-read-gate";
 
 // Re-exported for the consumers that import these from "./http" (SelectionAwareWorkspaceHosts.tsx,
 // coding-app-session-channel-api.ts, GitClientWindow.tsx, AddRepositoryDialog.tsx). The
@@ -192,6 +191,7 @@ function sendBffRequest<T>(
         signal: init?.signal,
       }),
       onWriteDispatched: isReplayableRead(init) ? undefined : opts?.onWriteDispatched,
+      sessionBound: opts?.repairSession,
     },
   );
 }
@@ -207,7 +207,7 @@ async function performBffFetch<T>(
 
   if (!res.ok) {
     const { code, message, envelope } = await parseBffErrorBody(res, opts);
-    const error = new ApiError(code, message, res.status);
+    const error = serverApiError(code, message, res.status);
     // RB-6: attach the correlation id the failure is traceable by — prefer the server's echoed id
     // (header or envelope), else the client id we sent (the server honours it). Surfaces as a
     // copyable support id and never regresses the { code, message } envelope contract.
@@ -362,81 +362,16 @@ export function bffRequestErrorKind(error: unknown): ActivityLogErrorKind {
   return error instanceof TypeError ? "unavailable" : "unknown";
 }
 
-// The denied request, the repair and the replay are three requests; this report links them on the
-// denied request's timeline (the replay reuses its id), names the outcome, and classifies the step
-// that failed (#3557 review).
-function reportSessionRepair(
-  outcome: ClientDiagnosticSessionRepairReport["outcome"],
-  deniedCorrelationId: string,
-  repairCorrelationId: string,
-  errorKind?: ActivityLogErrorKind,
-): void {
-  // i18n-exempt: body-free diagnostic message for the activity log, never rendered
-  reportClientDiagnostic(`[keiko] stale session repair: ${outcome}`, {
-    correlationId: deniedCorrelationId,
-    sessionRepairReport: {
-      outcome,
-      repairCorrelationId,
-      ...(errorKind === undefined ? {} : { errorKind }),
-    },
-  });
-}
-
-async function repairAndReplay<T>(
-  denied: ApiError,
-  path: string,
-  init: RequestInit | undefined,
-  opts: BffFetchOptions<T> | undefined,
-): Promise<T> {
-  const { repairLocalCodingAppSessionWithEvidence } = await import("./coding-app-session-client");
-  const repair = await repairLocalCodingAppSessionWithEvidence(init?.signal ?? undefined);
-  init?.signal?.throwIfAborted();
-  const deniedCorrelationId = denied.correlationId ?? newClientCorrelationId();
-  if (!repair.repaired) {
-    reportSessionRepair(
-      "repair-failed",
-      deniedCorrelationId,
-      repair.correlationId,
-      repair.errorKind,
-    );
-    throw denied;
-  }
-  if (!isReplayableRead(init)) {
-    // The write stays refused as it was: the original denial is the failure.
-    reportSessionRepair(
-      "replay-skipped",
-      deniedCorrelationId,
-      repair.correlationId,
-      "authority-denied",
-    );
-    throw denied;
-  }
-  try {
-    const value = await performBffFetch(path, init, {
-      ...opts,
-      correlationId: deniedCorrelationId,
-    });
-    reportSessionRepair("replayed", deniedCorrelationId, repair.correlationId);
-    return value;
-  } catch (replayError) {
-    reportSessionRepair(
-      "replay-failed",
-      deniedCorrelationId,
-      repair.correlationId,
-      bffRequestErrorKind(replayError),
-    );
-    throw replayError;
-  }
-}
-
 export function isBrowserSessionRequired(error: unknown): error is ApiError {
   return (
     error instanceof ApiError && error.status === 401 && error.code === "BROWSER_SESSION_REQUIRED"
   );
 }
 
-function canRepairSession(error: unknown): error is ApiError {
-  return isDeniedError(error) || isBrowserSessionRequired(error);
+// A plain read refused for its missing session was already repaired and sent again on its way here
+// (`session-read-gate.ts`), so its refusal is final.
+function canRepairSession(error: unknown, init: RequestInit | undefined): error is ApiError {
+  return isDeniedError(error) || (isBrowserSessionRequired(error) && !isRead(init));
 }
 
 /**
@@ -468,9 +403,24 @@ async function repairingBffFetch<T>(
   try {
     return await performBffFetch(path, init, opts);
   } catch (error) {
-    if (error instanceof ApiError && opts?.repairSession !== false && !canRepairSession(error))
-      await reinspectSessionAfterMutationRefusal(error, init?.method, path);
-    if (!canRepairSession(error) || opts?.repairSession === false) throw error;
-    return repairAndReplay(error, path, init, opts);
+    if (!(error instanceof ApiError) || opts?.repairSession === false) throw error;
+    if (canRepairSession(error, init)) return repairAndReplay(error, path, init, opts);
+    await reinspectSessionAfterMutationRefusal(error, init?.method, path);
+    throw error;
   }
+}
+
+async function repairAndReplay<T>(
+  denied: ApiError,
+  path: string,
+  init: RequestInit | undefined,
+  opts: BffFetchOptions<T> | undefined,
+): Promise<T> {
+  const recovery = await loadSessionReadRecovery();
+  if (recovery === undefined) throw denied;
+  // The write stays refused as it was: only a read is sent again.
+  const replay = isReplayableRead(init)
+    ? (correlationId: string): Promise<T> => performBffFetch(path, init, { ...opts, correlationId })
+    : undefined;
+  return recovery.repairRefusedRequest(denied, init?.signal ?? undefined, replay);
 }

@@ -98,7 +98,7 @@ export function messageWordBackground(
         message
           .normalize("NFC")
           .toLocaleLowerCase("und")
-          .split(/[^\p{L}\p{N}]+/u),
+          .split(/[^\p{L}\p{N}\p{M}]+/u),
       ),
   );
   return {

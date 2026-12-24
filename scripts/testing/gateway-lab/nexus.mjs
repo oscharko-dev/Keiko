@@ -9,6 +9,7 @@ const LAB_REPOSITORIES = Object.freeze({
   npmProxy: "keiko-lab-npm-proxy",
   npmGroup: "keiko-lab-npm-group",
   pypiProxy: "keiko-lab-pypi-proxy",
+  mavenProxy: "keiko-lab-maven",
 });
 
 export function labRepositories() {
@@ -49,7 +50,7 @@ function proxyRepository(name, remoteUrl, useTrustStore) {
 }
 
 /**
- * Creates the lab's npm proxy, npm group and PyPI proxy when they are absent. Returns the names it
+ * Creates the lab's npm proxy, npm group, PyPI proxy and Maven proxy when they are absent. Returns the names it
  * created, so the report says exactly what the lab changed on the gateway.
  */
 export async function ensureLabRepositories(nexus, admin, options = {}) {
@@ -87,6 +88,12 @@ export async function ensureLabRepositories(nexus, admin, options = {}) {
     "proxy",
     proxyRepository(LAB_REPOSITORIES.pypiProxy, "https://pypi.org", trustStore),
   );
+  await create("maven", "proxy", {
+    ...proxyRepository(LAB_REPOSITORIES.mavenProxy, "https://repo1.maven.org/maven2/", trustStore),
+    maven: { versionPolicy: "RELEASE", layoutPolicy: "PERMISSIVE" },
+    // A first request that misses upstream must not stay a miss for a day.
+    negativeCache: { enabled: false, timeToLive: 1440 },
+  });
   return created;
 }
 
@@ -96,6 +103,7 @@ export function labSources(nexus) {
   return {
     npmRegistry: new URL(`repository/${LAB_REPOSITORIES.npmGroup}/`, base).href,
     pypiIndex: new URL(`repository/${LAB_REPOSITORIES.pypiProxy}/simple/`, base).href,
+    mavenRepository: new URL(`repository/${LAB_REPOSITORIES.mavenProxy}/`, base).href,
   };
 }
 

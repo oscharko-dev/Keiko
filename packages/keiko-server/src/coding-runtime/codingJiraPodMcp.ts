@@ -1,3 +1,4 @@
+import { jiraRejectedWithoutEffect } from "@oscharko-dev/keiko-connector-runtime/journal";
 import type { CodingWorkbenchConnectorScope } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-relay.js";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
@@ -231,6 +232,9 @@ const NOT_ADMITTED = (): ManagedMcpError => new ManagedMcpError("not-admitted");
 interface Dispatch {
   dispatched: boolean;
   acknowledged: boolean;
+  /** The write requests sent, and the status of the last one Jira answered. */
+  writes: number;
+  status: number | null;
 }
 interface JiraInvocationContext extends ManagedMcpInvocationContext {
   readonly dispatch: Dispatch;
@@ -239,10 +243,39 @@ interface JiraInvocationContext extends ManagedMcpInvocationContext {
   readonly humanInput?: PendingCodingJiraInput;
 }
 
+/** One write that Jira answered with its own refusal applied nothing (the chat's rule, #4176). */
+function refusedWithoutEffect(
+  operation: JiraMutationOperation,
+  attempt: JiraMutationAttempt,
+  dispatch: Dispatch,
+): boolean {
+  return (
+    dispatch.dispatched &&
+    !dispatch.acknowledged &&
+    dispatch.writes === 1 &&
+    jiraRejectedWithoutEffect({ operation, httpStatus: dispatch.status }, attempt)
+  );
+}
+
+function freshDispatch(): Dispatch {
+  return { dispatched: false, acknowledged: false, writes: 0, status: null };
+}
+
 function mutationOutcome(attempt: JiraMutationAttempt, dispatch: Dispatch): JiraMutationOutcome {
   if (!dispatch.dispatched) return attempt.ok ? "unknown" : "rejected";
   if (!dispatch.acknowledged) return "unknown";
   return attempt.ok ? "succeeded" : "succeeded-unconfirmed";
+}
+
+function mutationResult(
+  operation: JiraMutationOperation,
+  attempt: JiraMutationAttempt,
+  context: JiraInvocationContext,
+  dispatch: Dispatch,
+): ManagedMcpToolResult {
+  const refused = refusedWithoutEffect(operation, attempt, dispatch);
+  if (refused) context.onRejectedWithoutEffect?.();
+  return jiraAttemptToolResult(refused ? "rejected" : mutationOutcome(attempt, dispatch), attempt);
 }
 
 function isWrite(request: AtlassianHttpRequest | AtlassianHttpBodyRequest): boolean {
@@ -748,7 +781,7 @@ class CodingJiraPodService implements CodingJiraPods {
       correlationId: authority.runId,
       signal: lifetime.signal,
       beforeEffect: () => !lifetime.signal.aborted,
-      dispatch: { dispatched: false, acknowledged: false },
+      dispatch: freshDispatch(),
       scopeState: { missing: false },
       inputAuthority: () => undefined,
     };
@@ -794,11 +827,24 @@ class CodingJiraPodService implements CodingJiraPods {
     if (credential === undefined || factory === undefined) throw NOT_ADMITTED();
     const dispatch = context.dispatch;
     const http = this.trackedTransport(factory, credential, binding, context, dispatch);
-    let attempt: JiraMutationAttempt;
+    const attempt = await this.attemptOf(operation, tool, context.correlationId, () =>
+      execute(http),
+    );
+    this.recordMutationAttempt(context.correlationId, operation, tool, attempt);
+    return mutationResult(operation, attempt, context, dispatch);
+  }
+
+  /** The write's result as Jira states it; a thrown request is an attempt that failed. */
+  private async attemptOf(
+    operation: JiraMutationOperation,
+    tool: NonNullable<CodingJiraPodLine["tool"]>,
+    correlationId: string,
+    execute: () => Promise<JiraMutationAttempt>,
+  ): Promise<JiraMutationAttempt> {
     try {
-      attempt = validJiraMutationAttempt(await execute(http), operation);
+      return validJiraMutationAttempt(await execute(), operation);
     } catch (error) {
-      recordCodingJiraPod(this.log, context.correlationId, {
+      recordCodingJiraPod(this.log, correlationId, {
         action: "call",
         outcome: "failed",
         reason: "internal",
@@ -806,16 +852,13 @@ class CodingJiraPodService implements CodingJiraPods {
         risk: "write",
         error,
       });
-      attempt =
-        error instanceof JiraAcknowledgedMutationError
-          ? validJiraMutationAttempt(
-              { ok: false, reason: "unavailable", receipt: error.receipt },
-              operation,
-            )
-          : { ok: false, reason: "unavailable" };
+      return error instanceof JiraAcknowledgedMutationError
+        ? validJiraMutationAttempt(
+            { ok: false, reason: "unavailable", receipt: error.receipt },
+            operation,
+          )
+        : { ok: false, reason: "unavailable" };
     }
-    this.recordMutationAttempt(context.correlationId, operation, tool, attempt);
-    return jiraAttemptToolResult(mutationOutcome(attempt, dispatch), attempt);
   }
 
   /** Logging cannot turn an already confirmed mutation into a retryable tool failure. */
@@ -883,9 +926,11 @@ class CodingJiraPodService implements CodingJiraPods {
           if (context.beforeDispatch?.() === false) return false;
           dispatch.dispatched = true;
         }
+        if (isWrite(request)) dispatch.writes += 1;
         return true;
       },
       onResponse: (request, status): boolean => {
+        if (isWrite(request)) dispatch.status = status;
         if (isWrite(request) && status >= 200 && status < 300) dispatch.acknowledged = true;
         return true;
       },
@@ -1108,7 +1153,7 @@ class CodingJiraPodService implements CodingJiraPods {
     const scopeState = { missing: false };
     return {
       ...context,
-      dispatch: { dispatched: false, acknowledged: false },
+      dispatch: freshDispatch(),
       scopeState,
       inputAuthority: () => authority.currentInputAuthority?.(),
       beforeEffect: (): boolean => {

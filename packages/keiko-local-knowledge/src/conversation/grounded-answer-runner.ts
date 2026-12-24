@@ -33,7 +33,11 @@ import {
 } from "../retrieval/context-pack-assembler.js";
 import { runLocalKnowledgeRetrieval } from "../retrieval/retrieval-runner.js";
 import type { RetrievalDependencies } from "../retrieval/retrieval-runner.js";
-import type { RetrievalQuery, RetrievalResult } from "../retrieval/types.js";
+import type {
+  RetrievalNoEvidenceReason,
+  RetrievalQuery,
+  RetrievalResult,
+} from "../retrieval/types.js";
 
 import {
   attachCitationsToAnswer,
@@ -66,6 +70,8 @@ export interface GroundedAnswerDependencies {
         readonly maxSearches: number;
         /** The owner's content redactor: the model's search words leave only through it. */
         readonly redactQuery: (text: string) => string;
+        /** The most passages one answer request carries. */
+        readonly windowSize?: number;
       }
     | undefined;
   // Caller-supplied cancellation. Propagates to both retrieval (the embedding call) and
@@ -133,15 +139,13 @@ function buildRetrievalDependencies(deps: GroundedAnswerDependencies): Retrieval
   return {
     store: deps.retrieval.store,
     embeddingAdapter: deps.retrieval.embeddingAdapter,
+    centralEmbeddingModel: deps.retrieval.centralEmbeddingModel,
     ...(deps.retrieval.logContext !== undefined ? { logContext: deps.retrieval.logContext } : {}),
     ...(deps.retrieval.queryTransformer !== undefined
       ? { queryTransformer: deps.retrieval.queryTransformer }
       : {}),
     ...(deps.retrieval.vectorIndex !== undefined
       ? { vectorIndex: deps.retrieval.vectorIndex }
-      : {}),
-    ...(deps.retrieval.centralEmbeddingModel !== undefined
-      ? { centralEmbeddingModel: deps.retrieval.centralEmbeddingModel }
       : {}),
     ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
   };
@@ -191,17 +195,21 @@ interface RerankOutcome {
   readonly diagnostics: GroundedRerankerDiagnostics | undefined;
 }
 
+function evidenceOf(retrieval: RetrievalResult): readonly RetrievalReference[] {
+  return retrieval.noEvidence ? [] : retrieval.references;
+}
+
 async function rerankReferences(
   deps: GroundedAnswerDependencies,
   query: ConversationGroundedQuery,
-  retrieval: RetrievalResult,
+  references: readonly RetrievalReference[],
 ): Promise<RerankOutcome> {
-  if (deps.referenceReranker === undefined) {
-    return { references: retrieval.references, diagnostics: undefined };
+  if (deps.referenceReranker === undefined || references.length === 0) {
+    return { references, diagnostics: undefined };
   }
   const reranked = await deps.referenceReranker.rerank({
     query,
-    references: retrieval.references,
+    references,
     ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
   });
   return { references: reranked.references, diagnostics: reranked.diagnostics };
@@ -212,6 +220,8 @@ interface FirstAnswer {
   readonly answerInput: AnswerGeneratorInput;
   readonly text: string;
   readonly followUpSearch?: FollowUpSearchSummary;
+  /** What the reranker did to the first follow-up passages. */
+  readonly reranker?: GroundedRerankerDiagnostics;
 }
 
 // The generator's own record of what its last prompt carried, when it fits prompts to a window.
@@ -224,30 +234,77 @@ function promptReferencesPort(
     : { promptReferences: (): readonly RetrievalReference[] => read.call(generator) };
 }
 
-async function firstAnswer(
+// A scope that holds nothing the search may read finds nothing with other words either. After any
+// other empty search the model's own words can still find what the question's did not.
+const UNSEARCHABLE_REASONS: ReadonlySet<RetrievalNoEvidenceReason> = new Set([
+  "no-scope",
+  "no-vectors",
+  "incompatible-embedding-identity",
+  "empty-query",
+  "policy-denied",
+]);
+
+function searchableAgain(retrieval: RetrievalResult): boolean {
+  if (!retrieval.noEvidence) return true;
+  // Whatever kept the vector search from answering, such as a policy that keeps embeddings local,
+  // the keyword index still takes other words. A strict citation policy reports its own reason; the
+  // lanes say whether anything is indexed.
+  const lanes = retrieval.diagnostics;
+  if (lanes?.lexicalIndex === "available") return true;
+  if (lanes?.denseIndex === "missing" && lanes.lexicalIndex === "missing") return false;
+  return retrieval.reason === undefined || !UNSEARCHABLE_REASONS.has(retrieval.reason);
+}
+
+function followUpSearchPorts(
   deps: GroundedAnswerDependencies,
   query: ConversationGroundedQuery,
-  answerInput: AnswerGeneratorInput,
-): Promise<FirstAnswer> {
-  const offered = deps.followUpSearch;
-  if (offered === undefined || offered.maxSearches <= 0 || answerInput.references.length === 0) {
-    return { answerInput, text: await deps.answerGenerator.generate(answerInput) };
-  }
+  offered: NonNullable<GroundedAnswerDependencies["followUpSearch"]>,
+  observeReranker: (diagnostics: GroundedRerankerDiagnostics | undefined) => void,
+): FollowUpSearchPorts {
   // A follow-up search keeps the scope, filters and strategy and only takes the model's words. It
   // skips the broad-query transformer: the words already are the model's reformulation.
   const { queryTransformer: _skipped, ...retrieval } = buildRetrievalDependencies(deps);
-  const settled = await answerWithFollowUpSearch(
-    {
-      maxSearches: offered.maxSearches,
-      generate: (input) => deps.answerGenerator.generate(input),
-      search: (text) =>
-        retrieveGroundingEvidence(deps, retrieval, { ...query, text: offered.redactQuery(text) }),
-      aborted: () => deps.signal?.aborted === true,
-      ...promptReferencesPort(deps.answerGenerator),
+  const searchedFor = (text: string): ConversationGroundedQuery => ({
+    ...query,
+    text: offered.redactQuery(text),
+  });
+  return {
+    maxSearches: offered.maxSearches,
+    generate: (input) => deps.answerGenerator.generate(input),
+    search: (text) => retrieveGroundingEvidence(deps, retrieval, searchedFor(text)),
+    rerank: async (text, references): Promise<readonly RetrievalReference[]> => {
+      const reranked = await rerankReferences(deps, searchedFor(text), references);
+      observeReranker(reranked.diagnostics);
+      return reranked.references;
     },
+    aborted: () => deps.signal?.aborted === true,
+    ...(offered.windowSize === undefined ? {} : { windowSize: offered.windowSize }),
+    ...promptReferencesPort(deps.answerGenerator),
+  };
+}
+
+async function firstAnswer(
+  deps: GroundedAnswerDependencies,
+  retrieval: RetrievalResult,
+  answerInput: AnswerGeneratorInput,
+): Promise<FirstAnswer> {
+  const offered = deps.followUpSearch;
+  if (offered === undefined || offered.maxSearches <= 0 || !searchableAgain(retrieval)) {
+    return { answerInput, text: await deps.answerGenerator.generate(answerInput) };
+  }
+  let reranker: GroundedRerankerDiagnostics | undefined;
+  const settled = await answerWithFollowUpSearch(
+    followUpSearchPorts(deps, answerInput.query, offered, (diagnostics) => {
+      reranker ??= diagnostics;
+    }),
     answerInput,
   );
-  return { answerInput: settled.answerInput, text: settled.text, followUpSearch: settled.summary };
+  return {
+    answerInput: settled.answerInput,
+    text: settled.text,
+    followUpSearch: settled.summary,
+    ...(reranker === undefined ? {} : { reranker }),
+  };
 }
 
 // ─── Answer generation + citation-repair retry ────────────────────────────────
@@ -343,6 +400,15 @@ function buildGroundedAnswer(
   };
 }
 
+// The answer reports how the question's own passages were ordered, or, where the question found none,
+// those of the first follow-up search.
+function rerankerOf(
+  question: GroundedRerankerDiagnostics | undefined,
+  first: FirstAnswer,
+): GroundedRerankerDiagnostics | undefined {
+  return question ?? first.reranker;
+}
+
 function withFollowUpSearch(
   answer: ConversationGroundedAnswer,
   followUpSearch: FollowUpSearchSummary | undefined,
@@ -364,9 +430,11 @@ export async function runGroundedAnswer(
   }
 
   const answerOnly = retrieval.noEvidence;
-  const { references, diagnostics: rerankerDiagnostics } = answerOnly
-    ? { references: [] as readonly RetrievalReference[], diagnostics: undefined }
-    : await rerankReferences(deps, query, retrieval);
+  const { references, diagnostics: rerankerDiagnostics } = await rerankReferences(
+    deps,
+    query,
+    evidenceOf(retrieval),
+  );
   const pack = assembleGroundedContext(references);
   const answerInput: AnswerGeneratorInput = {
     query,
@@ -375,7 +443,7 @@ export async function runGroundedAnswer(
     ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
   };
 
-  const first = await firstAnswer(deps, query, answerInput);
+  const first = await firstAnswer(deps, retrieval, answerInput);
   const answered = first.answerInput;
   const generated = await generateGroundedAnswerText(deps, answered, first.text);
   const built = buildGroundedAnswer(
@@ -383,14 +451,15 @@ export async function runGroundedAnswer(
     answered.references,
     answered.pack,
     retrieval,
-    rerankerDiagnostics,
+    rerankerOf(rerankerDiagnostics, first),
   );
   const sentCount = promptReferencesOf(deps, answered.references).length;
   const answer = withFollowUpSearch(
     sentCount < answered.references.length ? { ...built, promptReferenceCount: sentCount } : built,
     first.followUpSearch,
   );
-  if (!answerOnly) return answer;
+  // A follow-up search that found passages turns an answer without evidence into a cited one.
+  if (!answerOnly || answered.references.length > 0) return answer;
   return answerOnlyContext
     ? { ...answer, noEvidence: true, answerOnlyContextUsed: true }
     : {

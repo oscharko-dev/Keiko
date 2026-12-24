@@ -30,6 +30,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 
 import { getCapsule } from "../capsule-lifecycle.js";
+import { deleteChunksForDocument } from "../chunking/chunker-persist.js";
 import {
   runProgressiveExtraction,
   type ProgressiveExtractionLog,
@@ -39,6 +40,7 @@ import {
   type ProgressiveExtractionWindow,
   type ProgressiveExtractor,
 } from "../parsers/index.js";
+import { encryptedPdfDiagnostic, isPdfProtectionFailure } from "../parsers/pdf-parser.js";
 import {
   selectExtractionCheckpoint,
   upsertExtractionCheckpoint,
@@ -53,6 +55,7 @@ import {
   insertDocumentTextWindowRow,
   insertPageRow,
   insertParsedUnitRow,
+  selectPageDiagnostics,
   updateDocumentStatusRow,
 } from "./persist.js";
 import { documentIdFor, type DiscoveryErrorCode, type ExtractionResult } from "./types.js";
@@ -143,6 +146,8 @@ function persistWindow(
   const db = deps.store._internal.db;
   db.exec("BEGIN");
   try {
+    // Passages cut before every page was read do not cover this window: the document is cut again.
+    deleteChunksForDocument(db, deps.capsuleId, deps.documentId);
     for (const page of window.pages) insertPageRow(db, deps.capsuleId, page);
     for (const unit of window.units) {
       insertParsedUnitRow(
@@ -178,7 +183,8 @@ function persistWindow(
 }
 
 // A resumed run finishes what a stopped one began, so what the stopped one reported at its end is
-// replaced, not added to: its numbering starts over, and "cancelled" is no longer true.
+// replaced, not added to: its numbering starts over, and "cancelled" is no longer true. What it
+// reported about single pages still is; the resumed run brings it along (`selectPageDiagnostics`).
 function persistDiagnostics(deps: SinkDeps, diagnostics: readonly ParserDiagnostic[]): void {
   const db = deps.store._internal.db;
   const prefix = `${String(deps.documentId)}#d`;
@@ -823,6 +829,14 @@ function checkpointRefusals(
   return existing.learnedFurniture === undefined ? [...reasons, "learned-state"] : reasons;
 }
 
+// `embedding`: a crash or an internal error interrupted the document while its passages were embedded.
+// The document goes on from there; its passages stay unless pages are left to read or the run is forced.
+const RESUMABLE_PHASES: ReadonlySet<ExtractionPhase> = new Set([
+  "extracting",
+  "embedding",
+  "cancelled",
+]);
+
 function planForExistingCheckpoint(
   deps: ExtractDocumentDeps,
   params: ExtractDocumentParams,
@@ -839,14 +853,12 @@ function planForExistingCheckpoint(
       startupDiagnostics: [checkpointIncompatibleDiagnostic(provisional.documentId, reasons)],
     };
   }
-  if (
-    (existing.phase !== "extracting" && existing.phase !== "cancelled") ||
-    existing.pageCursor <= 0
-  ) {
+  if (!RESUMABLE_PHASES.has(existing.phase) || existing.pageCursor <= 0) {
     return planForMissingCheckpoint(provisional.createdAt);
   }
-  // A run that stopped mid-window (a crash, a killed process) spends one of the bounded retries: a
-  // document that brings the reader down each time must not do so forever. A run that was paused
+  // A run that a crash, a killed process or an internal error stopped spends one of the bounded
+  // retries: a document that brings the reader down each time must not do so forever. Passages
+  // embedded by an ordinary run, or a completed document, give them back. A run that was paused
   // or shut down cleanly stopped on purpose; resuming it is ordinary work and spends nothing, so a
   // person who pauses a large document often never loses it (owner decision 2026-11-24).
   const retryCount = existing.phase === "cancelled" ? existing.retryCount : existing.retryCount + 1;
@@ -864,7 +876,17 @@ function planForExistingCheckpoint(
       retryCount,
     });
   }
-  return { state, retryCount, createdAt: existing.createdAt, resume: true, startupDiagnostics: [] };
+  return {
+    state,
+    retryCount,
+    createdAt: existing.createdAt,
+    resume: true,
+    startupDiagnostics: selectPageDiagnostics(
+      deps.store._internal.db,
+      params.capsuleId,
+      provisional.documentId,
+    ),
+  };
 }
 
 function persistProgressiveStartup(
@@ -902,16 +924,19 @@ function persistProgressiveStartup(
 // the parser. Both end the extraction, but they are diagnosed — and acted on — differently.
 type ProgressiveRunOutcome =
   | { readonly kind: "summary"; readonly summary: ProgressiveExtractionSummary }
-  | { readonly kind: "failed"; readonly pinnedGenerationChanged: boolean };
+  | { readonly kind: "failed"; readonly failure: ProgressiveFailure };
 
 // A pin break gets the SAME classification the hash path already returns for this cause: the file
 // left the pinned generation, which is a read-surface failure, not a malformed document.
-function progressiveRunFailure(
-  pinnedGenerationChanged: boolean,
-  documentId: DocumentId,
-): ProgressiveFailure {
-  if (!pinnedGenerationChanged) return parserFailure(parserFailureDiagnostic(documentId));
-  return { diagnostic: pinnedGenerationChangedDiagnostic(documentId), code: "READ_FAILED" };
+// A protected file is not damaged either: the text of the unprotected version must not stay behind.
+function progressiveRunFailure(cause: unknown, documentId: DocumentId): ProgressiveFailure {
+  if (cause instanceof PinnedGenerationChangedError) {
+    return { diagnostic: pinnedGenerationChangedDiagnostic(documentId), code: "READ_FAILED" };
+  }
+  if (isPdfProtectionFailure(cause)) {
+    return { diagnostic: encryptedPdfDiagnostic(documentId), code: "ENCRYPTED_DOCUMENT" };
+  }
+  return parserFailure(parserFailureDiagnostic(documentId));
 }
 
 async function tryRunProgressiveExtraction(
@@ -931,7 +956,7 @@ async function tryRunProgressiveExtraction(
   } catch (cause) {
     return {
       kind: "failed",
-      pinnedGenerationChanged: cause instanceof PinnedGenerationChangedError,
+      failure: progressiveRunFailure(cause, sinkDeps.documentId),
     };
   }
 }
@@ -1118,7 +1143,7 @@ async function runPlannedProgressiveExtraction(
       extractor,
       contentHash,
       plan.state,
-      progressiveRunFailure(outcome.pinnedGenerationChanged, sinkDeps.documentId),
+      outcome.failure,
     );
   }
   return finalizeProgressiveSuccess(

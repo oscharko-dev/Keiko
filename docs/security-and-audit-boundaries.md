@@ -42,6 +42,24 @@ required.
 Chat and Knowledge Pods give the model no shell. An MCP server that a person adds runs as its own
 program, outside this confinement, under that person's configuration.
 
+### Modes, approvals and shell
+
+With a managed model, the Coding Workbench offers Build and Plan on macOS and Windows. On Windows,
+Plan can inspect the project. Switch to Build to edit files or request project checks. Linux keeps
+the governed Build tools without a general shell.
+
+**Ask for approval** is the initial mode. Workspace edits, shell commands and new task worktrees
+require approval. On macOS, the native agent can maintain its private plan without one. Beyond the
+project path, a grant can name additional locations for reading. Where a run has a native shell, its policy reserves direct
+`git commit`, `git push` and `gh pr create` calls for governed delivery.
+
+For Windows project checks, Keiko records how each check ran, and a failed integrity check blocks
+that execution path. Read each result to see which tests ran and passed.
+
+Keep secrets out of project files and prompts. Filters for known credentials cannot identify every
+sensitive value. On macOS, treat startup environment variables as accessible to other processes
+under the same account.
+
 ### Without the Windows sandbox
 
 When a Windows run starts without the supervisor, the Coding Workbench says so once: “This run

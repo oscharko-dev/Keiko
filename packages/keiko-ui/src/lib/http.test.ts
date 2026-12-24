@@ -5,6 +5,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, fetchGitBranches } from "./api";
+import { markAppSessionChanged } from "./app-session-state";
 import {
   bffFetchJson,
   bffCodeErrorKind,
@@ -40,6 +41,8 @@ function lastInit(fetchMock: ReturnType<typeof vi.fn>): RequestInit {
 }
 
 afterEach(() => {
+  // The next test starts in a window whose session was not refused.
+  markAppSessionChanged();
   vi.unstubAllGlobals();
   resetClientDiagnosticWriter();
   ensureLocalSession.mockReset();

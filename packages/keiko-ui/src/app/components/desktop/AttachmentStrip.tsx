@@ -5,8 +5,7 @@
 // This module owns all client-side attachment UI:
 //   - AttachButton    : the add-attachment button in the composer bar
 //   - AttachDropZone  : drag-and-drop surface above the textarea
-//   - AttachmentChip  : one chip per pending attachment (thumbnail + name + remove)
-//   - AttachmentStrip : the accepted file chips above the draft
+//   - AttachmentStrip : the accepted files above the draft, as shared file cards
 //
 // Server-side enforcement is deferred to issue #149.
 // NEVER store or display File.path / webkitRelativePath (AC #4).
@@ -23,8 +22,9 @@ import {
 import { Icons } from "./Icons";
 import { ComposerNotice } from "./composer/ComposerShell";
 import composerParts from "./composer/composerParts.module.css";
-import { NATIVE_LIST_KEEP_PADDING_STYLE } from "./native-element-styles";
-import { formatBytes } from "@/lib/format";
+import { AttachedFiles } from "./files/FileCard";
+import type { ShownFile } from "./files/file-model";
+import { useFileText } from "./files/file-text";
 
 import {
   useOptionalWidgetTranslate,
@@ -36,13 +36,10 @@ import type {
   AttachmentRejectionReason,
   PendingAttachment,
   SentDocumentDisclosure,
-  SentImageDisclosure,
 } from "./hooks/useChatSession";
 import type { ModelCapability } from "@/lib/types";
 
-// PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
-const FileIcon = Icons.file;
-const CloseIcon = Icons.close;
+// PascalCase alias so the JSX tag itself signals "component", not member access (S6770).
 const PlusIcon = Icons.plus;
 
 // ─── Human-readable rejection messages (AC #2) ────────────────────────────────
@@ -93,95 +90,40 @@ function rejectionMessageFor(
   }
 }
 
-// ─── Formatters ────────────────────────────────────────────────────────────────
-
-function truncateName(name: string, max = 32): string {
-  if (name.length <= max) return name;
-  const ext = name.lastIndexOf(".");
-  if (ext > 0 && name.length - ext <= 8) {
-    const extPart = name.slice(ext);
-    return `${name.slice(0, max - extPart.length - 1)}…${extPart}`;
-  }
-  return `${name.slice(0, max - 1)}…`;
-}
-
-// ─── AttachmentChip ────────────────────────────────────────────────────────────
-
-interface AttachmentChipProps {
-  readonly attachment: PendingAttachment;
-  readonly onRemove: ((id: string) => void) | undefined;
-}
-
-function AttachmentChip({ attachment, onRemove }: AttachmentChipProps): ReactNode {
-  const t = useTranslate();
-  const label = t("attachment.remove", { name: attachment.name });
-  const displayName = truncateName(attachment.name);
-
-  return (
-    // <li> owns role=listitem (#2721). No marker box is generated because .attach-chip
-    // renders the item as inline-flex, and <li> carries no user-agent margin or padding.
-    <li className="attach-chip">
-      {attachment.kind === "image" && attachment.previewUrl !== undefined ? (
-        // Thumbnail: capped at 40×40 via CSS. Decorative — the filename renders as
-        // adjacent text, so alt="" (uiux-fix F040 C320: the previous alt={name} +
-        // aria-hidden="true" combination was contradictory ARIA; AC #4 — no path).
-        // GEN-PERF-MEMORY-001 — previewUrl is an object URL (URL.createObjectURL), revoked by the
-        // owning hook on removal; still carries no filesystem path.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={attachment.previewUrl}
-          alt=""
-          className="attach-chip-thumb"
-          width={40}
-          height={40}
-        />
-      ) : (
-        <span className="attach-chip-icon" aria-hidden="true">
-          <FileIcon size={16} />
-        </span>
-      )}
-      <span className="attach-chip-name" title={attachment.name}>
-        {displayName}
-      </span>
-      <span className="attach-chip-size">{formatBytes(attachment.sizeBytes)}</span>
-      {onRemove === undefined ? null : (
-        <button
-          type="button"
-          className="attach-chip-remove"
-          aria-label={label}
-          onClick={() => onRemove(attachment.id)}
-        >
-          <CloseIcon size={12} />
-        </button>
-      )}
-    </li>
-  );
-}
-
 // ─── AttachmentStrip ────────────────────────────────────────────────────────────
 
 interface AttachmentStripProps {
   readonly attachments: readonly PendingAttachment[];
+  /** Files added but not ready yet, shown after the ready ones. */
+  readonly reading?: readonly ShownFile[] | undefined;
   /** Absent while the draft the files belong to may not be changed. */
   readonly onRemove: ((id: string) => void) | undefined;
 }
 
-export function AttachmentStrip({ attachments, onRemove }: AttachmentStripProps): ReactNode {
-  const t = useTranslate();
-  if (attachments.length === 0) return null;
+/** The accepted files above the draft, each as the shared file card. */
+export function AttachmentStrip({
+  attachments,
+  reading = [],
+  onRemove,
+}: AttachmentStripProps): ReactNode {
+  const files = attachments.map(
+    ({ id, kind, name, sizeBytes, original, shortened, previewUrl }) => ({
+      id,
+      kind,
+      name,
+      sizeBytes,
+      shortened,
+      ...original,
+      asText: original !== undefined,
+      picture: previewUrl === undefined ? undefined : [previewUrl],
+    }),
+  );
   return (
-    // <ul> owns role=list (#2721). NATIVE_LIST_KEEP_PADDING_STYLE drops the marker and the 1em
-    // block margin but leaves the padding alone, so .attach-strip's own `padding: 4px 2px`
-    // still applies.
-    <ul
-      className={`attach-strip ${composerParts.cmpComposerAttachments ?? ""}`}
-      style={NATIVE_LIST_KEEP_PADDING_STYLE}
-      aria-label={t("attachment.pending")}
-    >
-      {attachments.map((a) => (
-        <AttachmentChip key={a.id} attachment={a} onRemove={onRemove} />
-      ))}
-    </ul>
+    <AttachedFiles
+      files={[...files, ...reading]}
+      onRemove={onRemove}
+      className={composerParts.cmpComposerAttachments}
+    />
   );
 }
 
@@ -341,89 +283,88 @@ export function AttachButton({ model, onFiles }: AttachButtonProps): ReactNode {
 interface AttachRejectionAlertProps {
   readonly reason: AttachmentRejectionReason | undefined;
   readonly mimeType?: string | undefined;
+  readonly refused?: readonly string[] | undefined;
 }
 
-export function AttachRejectionAlert({ reason, mimeType }: AttachRejectionAlertProps): ReactNode {
+export function AttachRejectionAlert({
+  reason,
+  mimeType,
+  refused,
+}: AttachRejectionAlertProps): ReactNode {
   const t = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   if (reason === undefined) return null;
   return (
-    <AttachRejectionNotice>
+    <AttachRejectionNotice refused={refused}>
       {rejectionMessageFor(reason, t, optionalT, mimeType)}
     </AttachRejectionNotice>
   );
 }
 
-export function AttachRejectionNotice({ children }: { readonly children: ReactNode }): ReactNode {
-  return <ComposerNotice tone="warning">{children}</ComposerNotice>;
-}
+// The names a refusal lists beside the first; the rest is counted.
+const LISTED_REFUSED = 3;
 
-// ─── SentDocumentsNote (Issue #148) ───────────────────────────────────────────
-//
-// After a send that included attached documents, discloses which documents contributed
-// extracted context and whether any was truncated to fit the bounded context budget. Only the
-// basename is shown — never a path (AC #4 of #147). Rendered inside the role="log" conversation
-// container, which already announces additions politely — a nested role="status" live region
-// here would double-announce the same information (uiux-fix F040 C167), so this is a plain
-// labelled note.
-
-interface SentDocumentsNoteProps {
-  readonly documents: readonly SentDocumentDisclosure[];
-}
-
-function SentDocumentsNoteImpl({ documents }: SentDocumentsNoteProps): ReactNode {
-  const t = useTranslate();
-  if (documents.length === 0) return null;
-  const anyTruncated = documents.some((doc) => doc.truncated);
+/**
+ * Why a file was not attached, and the way out. It names the file the reason belongs to and, after
+ * it, every other file the same intake left out, so none goes missing without a word.
+ */
+export function AttachRejectionNotice({
+  refused = [],
+  children,
+}: {
+  /** The files not attached, by name; empty when the notice is about no single file. */
+  readonly refused?: readonly string[] | undefined;
+  readonly children: ReactNode;
+}): ReactNode {
+  const t = useFileText();
+  const [name, ...others] = refused;
+  if (name === undefined) return <ComposerNotice tone="warning">{children}</ComposerNotice>;
+  const listed = others.slice(0, LISTED_REFUSED).join(", ");
+  const more = others.length - LISTED_REFUSED;
+  const also =
+    more > 0
+      ? t("refused.alsoMore", { names: listed, count: more })
+      : t("refused.also", { names: listed });
   return (
-    <div role="note" className="sent-docs-note" aria-label={t("attachment.docsContext")}>
-      <span className="sent-docs-note-label">
-        {documents.length === 1
-          ? t("attachment.docContextLabel")
-          : t("attachment.docsContextLabel")}
-      </span>
+    <ComposerNotice tone="warning">
+      <strong>{t("refused.one", { name })}</strong> {children}
+      {others.length === 0 ? null : ` ${also}`}
+    </ComposerNotice>
+  );
+}
+
+// ─── OmittedDocumentsNote (Issue #148) ────────────────────────────────────────
+//
+// The question's own cards say what was sent. This note says the one thing they cannot: which of
+// those documents did not fit the model's context, from the server's receipt. Rendered inside the
+// role="log" conversation container, which already announces additions politely, so this is a plain
+// labelled note and not a second live region (uiux-fix F040 C167).
+
+function OmittedDocumentsNoteImpl({
+  documents,
+}: {
+  readonly documents: readonly SentDocumentDisclosure[];
+}): ReactNode {
+  const t = useTranslate();
+  const omitted = documents.filter((doc) => doc.omitted === true);
+  if (omitted.length === 0) return null;
+  const label =
+    omitted.length === 1 ? t("attachment.docOmittedLabel") : t("attachment.docsOmittedLabel");
+  return (
+    <div role="note" className="sent-docs-note" aria-label={label}>
+      <span className="sent-docs-note-label">{label}</span>
       <ul className="sent-docs-note-list">
-        {documents.map((doc) => (
+        {omitted.map((doc) => (
           <li key={doc.id} className="sent-docs-note-item">
             {doc.displayName}
-            {doc.truncated ? (
-              <span className="sent-docs-note-trunc">{t("attachment.truncated")}</span>
-            ) : null}
           </li>
         ))}
       </ul>
-      {anyTruncated ? (
-        <span className="sent-docs-note-hint">{t("attachment.truncatedHint")}</span>
-      ) : null}
+      <span className="sent-docs-note-hint">{t("attachment.docsOmittedHint")}</span>
     </div>
   );
 }
 
 // GEN-PERF-CHAT-014 — the documents list keeps identity across chat stream flushes, so
 // the memo skips the per-frame re-render inside ChatWindow's log.
-export const SentDocumentsNote = memo(SentDocumentsNoteImpl);
-
-export function SentImagesNote({
-  images,
-}: {
-  readonly images: readonly SentImageDisclosure[];
-}): ReactNode {
-  const optionalT = useOptionalWidgetTranslate();
-  if (images.length === 0) return null;
-  return (
-    <div
-      role="note"
-      className="sent-docs-note"
-      aria-label={optionalT("attachment.imagesDelivered")}
-    >
-      <span className="sent-docs-note-label">{optionalT("attachment.imagesDelivered")}</span>
-      <ul className="sent-docs-note-list">
-        {images.map((image) => (
-          <li key={image.id} className="sent-docs-note-item">
-            {image.displayName}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+export const OmittedDocumentsNote = memo(OmittedDocumentsNoteImpl);

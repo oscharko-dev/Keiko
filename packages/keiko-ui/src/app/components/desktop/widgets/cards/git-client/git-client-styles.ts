@@ -54,7 +54,8 @@ export const TOOLBAR_CELL_STYLE: CSSProperties = {
   display: "flex",
   alignItems: "center",
   gap: 10,
-  padding: "0 14px",
+  // Rows that wrap keep a gap between their label and the row above.
+  padding: "8px 14px",
   border: 0,
   background: "transparent",
   cursor: "pointer",
@@ -124,6 +125,29 @@ export const SIDEBAR_RESIZER_STYLE: CSSProperties = {
   boxShadow: "inset 1px 0 0 var(--line-soft), inset -1px 0 0 var(--line-soft)",
 };
 
+// Below the stacking width the two columns become two rows the body scrolls through, so each keeps
+// the whole width and enough height to work in (design-system/git-window.html#narrow).
+export const STACKED_BODY_STYLE: CSSProperties = {
+  ...BODY_STYLE,
+  flexDirection: "column",
+  overflowY: "auto",
+};
+
+export const STACKED_SIDEBAR_STYLE: CSSProperties = {
+  ...SIDEBAR_STYLE,
+  width: "100%",
+  height: "max(340px, 70%)",
+  borderRight: "none",
+  borderBottom: "1px solid var(--line-soft)",
+};
+
+export const STACKED_RIGHT_STYLE: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  flex: "none",
+  height: "max(340px, 100%)",
+};
+
 export const PANE_STYLE: CSSProperties = {
   flex: 1,
   minWidth: 0,
@@ -146,6 +170,15 @@ const BUTTON_BASE: CSSProperties = {
   font: "500 12.5px var(--font-ui)",
   cursor: "pointer",
   whiteSpace: "nowrap",
+};
+
+// A label that carries a name of any length, such as a branch, wraps and lets the button grow.
+const WRAPPING_BTN: CSSProperties = {
+  height: "auto",
+  minHeight: "var(--control-height)",
+  paddingBlock: 6,
+  whiteSpace: "normal",
+  overflowWrap: "anywhere",
 };
 
 // Bordered secondary action (Open in Editor, Open Files, Create pull request, Merge…, Clone).
@@ -181,6 +214,13 @@ export const PRIMARY_BTN: CSSProperties = {
   background: "var(--accent)",
   color: "var(--ink-inverse)",
   font: "650 13px var(--font-ui)",
+};
+
+// The primary action keeps its height when its label wraps.
+export const WRAPPING_PRIMARY_BTN: CSSProperties = {
+  ...PRIMARY_BTN,
+  ...WRAPPING_BTN,
+  minHeight: PRIMARY_BTN.height,
 };
 
 export function disabledStyle(disabled: boolean): CSSProperties {
@@ -319,6 +359,7 @@ export function fileRowStyle(selected: boolean): CSSProperties {
     alignItems: "center",
     gap: 8,
     width: "100%",
+    boxSizing: "border-box",
     padding: "7px 8px",
     border: 0,
     borderRadius: 7,
@@ -385,8 +426,9 @@ function statusColor(status: string): string {
   }
 }
 
+// A name longer than the row ends with an ellipsis; the row's title carries the whole path.
 export const FILE_NAME_STYLE: CSSProperties = {
-  flex: "none",
+  flex: "0 1 auto",
   minWidth: 0,
   fontSize: 12.5,
   fontWeight: 650,
@@ -409,18 +451,23 @@ export const FILE_PATH_STYLE: CSSProperties = {
 
 // ─── Commit composer ─────────────────────────────────────────────────────────────────────────────
 
+// Beside the file list the composer gives way first: it shrinks and scrolls, so the list keeps
+// rows to choose from. Its rows never shrink, or the Commit button would be squeezed
+// (FU-1222-02.25, FU-1223-01.1).
 export const COMMIT_PANEL_STYLE: CSSProperties = {
-  flex: "none",
+  flex: "0 1 auto",
   maxHeight: "min(520px, 64%)",
-  minHeight: 0,
+  minHeight: 96,
   overflowY: "auto",
   overscrollBehavior: "contain",
   scrollbarGutter: "stable",
   borderTop: "1px solid var(--line-soft)",
   background: "var(--surface)",
   padding: "13px 14px",
-  display: "flex",
-  flexDirection: "column",
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr)",
+  gridAutoRows: "max-content",
+  alignContent: "start",
   gap: 10,
 };
 

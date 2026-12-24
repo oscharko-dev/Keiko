@@ -2,6 +2,7 @@
 // token flow), verifies, manages (scope + sync), and deletes with confirmation. Whole-panel axe
 // runs in light AND dark.
 
+import * as diagnostics from "@/lib/client-diagnostics";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
@@ -119,6 +120,28 @@ describe("AtlassianConnectorsPanel", () => {
     expect(group).toHaveFocus();
     expect(group).toHaveTextContent("No Jira Pods yet.");
   });
+  it.each([
+    [true, "Jira Pods could not be loaded."],
+    [false, "Connectors could not be loaded."],
+  ])(
+    "says what did not load and offers to load it again (Jira Live: %s, #4905)",
+    async (jiraLive, sentence) => {
+      const diagnostic = vi.spyOn(diagnostics, "reportClientDiagnostic");
+      const client = makeClient({
+        listConnectors: vi
+          .fn()
+          .mockRejectedValueOnce(new Error("network error"))
+          .mockResolvedValue([]),
+      });
+      render(<AtlassianConnectorsPanel client={client} jiraLive={jiraLive} />);
+      expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
+      expect(diagnostic).toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      expect(client.listConnectors).toHaveBeenCalledTimes(2);
+      diagnostic.mockRestore();
+    },
+  );
 
   it("keeps cached connectors visible when a reload fails", async () => {
     const client = makeClient({

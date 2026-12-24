@@ -137,7 +137,7 @@ function answerText(container: HTMLElement): string {
 }
 
 function copyButton(): HTMLElement {
-  return screen.getByRole("button", { name: "Copy answer as Markdown" });
+  return screen.getByRole("button", { name: "Copy answer" });
 }
 
 function foldedAnswerControl(): Promise<HTMLElement> {
@@ -146,9 +146,10 @@ function foldedAnswerControl(): Promise<HTMLElement> {
 
 // The copy's own status region, beside its button: the timeline has other status regions.
 function copyStatus(): HTMLElement {
-  const status = document.querySelector<HTMLElement>(".chat-msg-copy-wrap output");
-  if (status === null) throw new TypeError("expected the copy status region");
-  return status;
+  const status = document.querySelector<HTMLElement>('[data-copy="answer"]')?.parentElement;
+  const output = status?.querySelector<HTMLElement>("output") ?? null;
+  if (output === null) throw new TypeError("expected the copy status region");
+  return output;
 }
 
 let reports: { message: string; meta: ClientDiagnosticMeta | undefined }[] = [];
@@ -207,7 +208,7 @@ describe("CodingWorkbenchTimeline complete answers", () => {
     const expand = await foldedAnswerControl();
     expect(expand).toHaveAttribute("aria-expanded", "false");
     expect(answerText(container)).not.toContain("final-line-of-the-answer");
-    fireEvent.click(await screen.findByRole("button", { name: "Copy answer as Markdown" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy answer" }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledExactlyOnceWith(answer);
     });
@@ -230,7 +231,7 @@ describe("CodingWorkbenchTimeline complete answers", () => {
     expect(answerText(container)).toContain("Finding: the parser keeps every line.");
     expect(screen.getByText("Loading the rest…")).toBeInTheDocument();
     expect(container.querySelector(`.${styles.truncationMark}`)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Copy answer as Markdown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
   });
 
   it("reads on from where the held text ends while a streaming answer grows", async () => {
@@ -263,7 +264,7 @@ describe("CodingWorkbenchTimeline complete answers", () => {
     });
     expect(answerText(container)).toContain("Finding:");
     // A prefix is never copied as if it were the model's whole answer.
-    expect(screen.queryByRole("button", { name: "Copy answer as Markdown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
     const report = reports.find(({ message }) => message.includes("rest of a long model text"));
     expect(report?.meta?.errorKind).toBe("unavailable");
     expect(JSON.stringify(report)).not.toContain("parser keeps");
@@ -280,7 +281,7 @@ describe("CodingWorkbenchTimeline complete answers", () => {
       expect(answerText(container)).toContain("kept-end");
     });
     expect(container.querySelectorAll(`.${styles.truncationMark}`)).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Copy answer as Markdown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
   });
 });
 
@@ -296,7 +297,7 @@ describe("CodingWorkbenchTimeline answer reading edge cases", () => {
       expect(answerText(container)).toContain("kept-end");
     });
     expect(container.querySelectorAll(`.${styles.truncationMark}`)).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Copy answer as Markdown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
   });
 
   it("marks a reasoning the memory bound cut to nothing without reading a page", () => {
@@ -369,10 +370,13 @@ describe("CodingWorkbenchTimeline answer copy", () => {
 
     fireEvent.click(copyButton());
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Copied" })).toHaveAttribute("data-copied", "true");
+      expect(screen.getByRole("button", { name: "Copied" })).toHaveAttribute(
+        "data-state",
+        "copied",
+      );
     });
     expect(writeText).toHaveBeenCalledWith(MARKDOWN);
-    expect(copyStatus()).toHaveTextContent("Answer copied as Markdown");
+    expect(copyStatus()).toHaveTextContent("Copied");
     const report = reports.find(({ message }) => message.includes("answer copied"));
     expect(report?.meta?.answerCopy).toEqual({
       outcome: "copied",
@@ -388,7 +392,7 @@ describe("CodingWorkbenchTimeline answer copy", () => {
     servePages(LONG_ANSWER);
     render(<LiveTimeline feed={feedOf(namedMessage(LONG_ANSWER, 16_000))} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Copy answer as Markdown" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy answer" }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledTimes(1);
     });
@@ -403,9 +407,9 @@ describe("CodingWorkbenchTimeline answer copy", () => {
       render(<LiveTimeline feed={feedWithAnswer(MARKDOWN)} />);
       fireEvent.click(copyButton());
       await waitFor(() => {
-        expect(copyStatus()).toHaveTextContent("Clipboard access failed.");
+        expect(copyStatus()).toHaveTextContent("Not copied. Select the text and copy it.");
       });
-      expect(copyButton()).toHaveAttribute("data-failed", "true");
+      expect(copyButton()).toHaveAttribute("data-state", "failed");
       const report = reports.find(({ message }) => message.includes("answer copy failed"));
       expect(report?.meta?.answerCopy?.outcome).toBe("failed");
       expect(report?.meta?.errorKind).toBe("unavailable");
@@ -416,10 +420,10 @@ describe("CodingWorkbenchTimeline answer copy", () => {
 
   it("offers no copy while the answer still streams, and one per finished answer", () => {
     const { rerender } = render(<LiveTimeline feed={feedWithAnswer(MARKDOWN)} generating />);
-    expect(screen.queryByRole("button", { name: "Copy answer as Markdown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
 
     rerender(<LiveTimeline feed={feedWithAnswer(MARKDOWN)} />);
-    expect(screen.getAllByRole("button", { name: "Copy answer as Markdown" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Copy answer" })).toHaveLength(1);
   });
 
   it("names the copy in German", async () => {
@@ -431,13 +435,13 @@ describe("CodingWorkbenchTimeline answer copy", () => {
       </I18nProvider>,
     );
 
-    const button = screen.getByRole("button", { name: "Antwort als Markdown kopieren" });
+    const button = screen.getByRole("button", { name: "Antwort kopieren" });
     await act(async () => {
       fireEvent.click(button);
       await Promise.resolve();
     });
     await waitFor(() => {
-      expect(copyStatus()).toHaveTextContent("Antwort als Markdown kopiert");
+      expect(copyStatus()).toHaveTextContent("Kopiert");
     });
   });
 });

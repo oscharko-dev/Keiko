@@ -11,6 +11,7 @@
 import type { ChatPathErrorCode } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { replaceIssuerTokens } from "@oscharko-dev/keiko-contracts/runtime/issuer-token-shapes";
 import { ApiError } from "@/lib/api";
+import { BROWSER_SESSION_LOST_CODE } from "@/lib/browser-session-wait";
 import { errorTextForSelectedLocale, type ErrorTextKey } from "./format-error-i18n";
 
 export interface UserErrorNotice {
@@ -366,6 +367,7 @@ export const CHAT_ERROR_CODE_TABLE: Readonly<Record<ChatPathErrorCode, ErrorCode
   GATEWAY_OUTPUT_EXHAUSTED: OWN,
   DESKTOP_CHAT_STREAM_STALLED: OWN,
   CONVERSATION_OVERSIZED_CONTEXT: OWN,
+  CONVERSATION_IMAGE_UNAVAILABLE: OWN,
   CONVERSATION_UNAVAILABLE_MODEL: OWN,
   CONVERSATION_MODEL_NOT_READY: OWN,
   JIRA_AUTHENTICATION_FAILED: OWN,
@@ -402,6 +404,7 @@ function groupKeysForCode(
 // the localized message already names the remedy.
 export const CODE_MESSAGE_KEYS: Readonly<Record<string, ErrorTextKey>> = {
   CONVERSATION_OVERSIZED_CONTEXT: "chat.error.attachmentOversized.message",
+  CONVERSATION_IMAGE_UNAVAILABLE: "chat.error.imageUnavailable.message",
 };
 
 function gatewayErrorText(
@@ -451,6 +454,7 @@ function remediationForError(message: string, code: string | undefined): string 
 }
 
 export function formatUserError(error: unknown, fallback: string): string {
+  if (error instanceof ApiError && error.code === BROWSER_SESSION_LOST_CODE) return error.message;
   if (error instanceof ApiError) {
     const message = friendlyMessageForCode(
       sanitizeMessage(error.message.trim()),

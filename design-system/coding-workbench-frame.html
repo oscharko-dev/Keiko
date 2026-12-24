@@ -22,754 +22,16 @@
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="keiko-ai.css" />
-    <style>
-      /* Page-local specimen styles for the target Coding Workbench frame. Tokens only; the
-         product never imports this page. Prefix wf- (workbench frame). */
-      .wf-stage {
-        display: grid;
-        gap: 12px;
-      }
-      .wf-stage fieldset {
-        min-width: 0;
-        margin: 0;
-      }
-      .wf-switch {
-        display: flex;
-        padding: 0;
-        border: 0;
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-      .wf-switch button {
-        padding: 6px 12px;
-        border: 1px solid var(--line);
-        border-radius: 999px;
-        background: var(--card);
-        color: var(--fg-muted);
-        font: 13px var(--font-ui);
-        cursor: pointer;
-      }
-      .wf-switch button[aria-pressed="true"] {
-        border-color: var(--accent);
-        color: var(--fg);
-      }
-      .wf-win {
-        display: grid;
-        grid-template-rows: auto 1fr auto;
-        height: 860px;
-        overflow: hidden;
-        border: 1px solid var(--line);
-        border-radius: var(--radius);
-        background: var(--bg);
-        font-size: 14px;
-      }
-      .wf-head {
-        display: flex;
-        gap: 10px;
-        align-items: center;
-        padding: 8px 14px;
-        border-bottom: 1px solid var(--line-soft);
-      }
-      .wf-head .ttl {
-        min-width: 0;
-        overflow: hidden;
-        font-weight: 500;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .wf-head .st {
-        flex: none;
-        color: var(--fg-faint);
-        font-size: 12px;
-      }
-      .wf-head .act {
-        display: flex;
-        flex: none;
-        gap: 4px;
-        margin-left: auto;
-      }
-      .wf-btn {
-        display: inline-flex;
-        gap: 6px;
-        align-items: center;
-        height: 28px;
-        padding: 0 10px;
-        border: 1px solid var(--line);
-        border-radius: var(--radius-sm);
-        background: var(--card);
-        color: var(--fg);
-        font: 13px var(--font-ui);
-        white-space: nowrap;
-      }
-      .wf-btn.ghost {
-        border-color: transparent;
-        background: transparent;
-        color: var(--fg-muted);
-      }
-      .wf-btn.primary {
-        border-color: var(--accent);
-        background: var(--accent);
-        color: var(--bg);
-      }
-      .wf-btn.primary kbd {
-        border-color: currentcolor;
-        color: inherit;
-      }
-      .wf-ask .wf-btn.primary {
-        border-color: var(--line-strong);
-        background: var(--card-2);
-        color: var(--fg);
-      }
-      .wf-plan .s.now::first-letter {
-        color: var(--accent-text);
-      }
-      .wf-btn kbd {
-        padding: 0 4px;
-        border: 1px solid var(--line);
-        border-radius: 4px;
-        color: var(--fg-faint);
-        font: 11px var(--font-mono);
-      }
-      .wf-scroll {
-        position: relative;
-        overflow: auto;
-      }
-      .wf-col {
-        display: grid;
-        gap: 6px;
-        max-width: 780px;
-        margin: 0 auto;
-        padding: 18px 20px 28px;
-      }
-      .wf-prose {
-        max-width: 72ch;
-        line-height: 1.6;
-      }
-      .wf-you {
-        position: sticky;
-        top: 0;
-        z-index: 1;
-        margin: 10px 0 4px;
-        padding: 8px 12px;
-        border: 1px solid var(--line-soft);
-        border-radius: var(--radius-sm);
-        background: var(--card-2);
-      }
-      .wf-you small {
-        display: block;
-        color: var(--fg-faint);
-        font-size: 12px;
-      }
-      .wf-think {
-        padding: 2px 0 2px 10px;
-        border-left: 2px solid var(--line-strong);
-        color: var(--fg-faint);
-        font-size: 13px;
-      }
-      .wf-think b {
-        color: var(--fg-muted);
-        font-weight: 500;
-      }
-      .wf-row {
-        display: flex;
-        gap: 8px;
-        align-items: baseline;
-        min-width: 0;
-        padding: 3px 0;
-      }
-      .wf-row .ic {
-        flex: none;
-        width: 14px;
-        color: var(--fg-faint);
-        text-align: center;
-      }
-      .wf-row .ic.run {
-        color: var(--accent-text);
-      }
-      .wf-row .nm {
-        flex: none;
-        font-weight: 500;
-      }
-      .wf-row .sub {
-        min-width: 0;
-        overflow: hidden;
-        color: var(--fg-faint);
-        font: 12px var(--font-mono);
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .wf-row .end {
-        flex: none;
-        margin-left: auto;
-        color: var(--fg-faint);
-        font-size: 12px;
-        font-variant-numeric: tabular-nums;
-      }
-      .wf-add {
-        color: var(--accent-text);
-        font-family: var(--font-mono);
-      }
-      .wf-del {
-        color: var(--danger);
-        font-family: var(--font-mono);
-      }
-      .wf-group {
-        color: var(--fg-muted);
-        font-size: 13px;
-      }
-      .wf-plan {
-        display: grid;
-        gap: 4px;
-        padding: 10px 12px;
-        border: 1px solid var(--line-soft);
-        border-radius: var(--radius-sm);
-        background: var(--card);
-        font-size: 13px;
-      }
-      .wf-plan .hd {
-        display: flex;
-        justify-content: space-between;
-        color: var(--fg-muted);
-      }
-      .wf-plan .s {
-        display: flex;
-        gap: 8px;
-        color: var(--fg-muted);
-      }
-      .wf-plan .s.done {
-        color: var(--fg-faint);
-        text-decoration: line-through;
-        text-decoration-color: var(--line-strong);
-      }
-      .wf-plan .s.now {
-        color: var(--fg);
-      }
-      .wf-cmd {
-        border: 1px solid var(--line);
-        border-radius: var(--radius-sm);
-        background: var(--card);
-      }
-      .wf-cmd .hd {
-        display: flex;
-        gap: 8px;
-        align-items: baseline;
-        padding: 6px 10px;
-        font: 13px var(--font-mono);
-      }
-      .wf-cmd .hd .p {
-        color: var(--accent-text);
-      }
-      .wf-cmd .hd .end {
-        margin-left: auto;
-        color: var(--fg-faint);
-        font: 12px var(--font-ui);
-      }
-      .wf-cmd .tag {
-        padding: 0 5px;
-        border: 1px solid var(--line);
-        border-radius: 4px;
-        color: var(--fg-muted);
-        font: 12px var(--font-mono);
-      }
-      .wf-cmd pre {
-        margin: 0 8px 8px;
-        padding: 8px;
-        overflow-x: auto;
-        border-radius: var(--radius-sm);
-        background: var(--inset);
-        font: 12px/1.6 var(--font-mono);
-        white-space: pre-wrap;
-      }
-      .wf-diff {
-        overflow: hidden;
-        border: 1px solid var(--line);
-        border-radius: var(--radius-sm);
-        background: var(--inset);
-        font: 12px/1.7 var(--font-mono);
-      }
-      .wf-diff .fh {
-        display: flex;
-        gap: 8px;
-        justify-content: space-between;
-        padding: 5px 10px;
-        border-bottom: 1px solid var(--line-soft);
-        font-family: var(--font-ui);
-      }
-      .wf-diff .ln {
-        display: grid;
-        grid-template-columns: 34px 16px 1fr;
-        white-space: pre;
-      }
-      .wf-diff .ln span:first-child {
-        padding-right: 8px;
-        color: var(--fg-muted);
-        text-align: right;
-      }
-      .wf-diff .ln.a {
-        background: var(--change-added-line);
-      }
-      .wf-diff .ln.d {
-        background: var(--change-removed-line);
-      }
-      .wf-turn {
-        display: grid;
-        gap: 8px;
-        margin-top: 6px;
-        padding: 10px 12px;
-        border: 1px solid var(--line);
-        border-radius: var(--radius-sm);
-        background: var(--card);
-      }
-      .wf-turn .hd {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px 14px;
-        align-items: center;
-        color: var(--fg-muted);
-        font-size: 13px;
-      }
-      .wf-turn .hd b {
-        color: var(--fg);
-        font-weight: 500;
-      }
-      .wf-files {
-        display: grid;
-        gap: 2px;
-        font: 12px var(--font-mono);
-      }
-      .wf-files div {
-        display: flex;
-        gap: 10px;
-      }
-      .wf-files .end {
-        margin-left: auto;
-      }
-      .wf-turn .acts {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-      }
-      .wf-hint {
-        display: flex;
-        gap: 10px;
-        align-items: flex-start;
-        padding: 8px 0;
-        color: var(--fg-muted);
-        font-size: 13px;
-      }
-      .wf-hint .ico {
-        flex: none;
-        color: var(--fg-faint);
-      }
-      .wf-hint .wf-todo {
-        color: var(--warn);
-      }
-      .wf-hint .wf-btn {
-        margin-top: 6px;
-      }
-      .wf-hint b {
-        color: var(--fg);
-        font-weight: 500;
-      }
-      /* A check that did not run is a warning (#4878): never a calm hint, never hidden in grey. */
-      .wf-hint.wf-warn {
-        color: var(--fg);
-        padding: 8px 10px;
-        border-left: 2px solid var(--warn);
-        border-radius: 2px;
-      }
-      .wf-jump {
-        position: sticky;
-        bottom: 8px;
-        justify-self: end;
-        padding: 4px 10px;
-        border: 1px solid var(--line);
-        border-radius: 999px;
-        background: var(--card-2);
-        color: var(--fg-muted);
-        font-size: 12px;
-      }
-      .wf-dock {
-        display: grid;
-        gap: 8px;
-        padding: 8px 14px 12px;
-        border-top: 1px solid var(--line-soft);
-      }
-      .wf-dock-in {
-        display: grid;
-        gap: 8px;
-        width: 100%;
-        max-width: 780px;
-        margin: 0 auto;
-      }
-      .wf-ask {
-        display: grid;
-        gap: 10px;
-        padding: 12px 14px;
-        border: 1px solid var(--line-strong);
-        border-left: 3px solid var(--accent);
-        border-radius: var(--radius-sm);
-        background: var(--card);
-      }
-      .wf-ask .q {
-        font-weight: 500;
-      }
-      .wf-ask .why {
-        color: var(--fg-muted);
-        font-size: 13px;
-      }
-      .wf-ask .what {
-        padding: 6px 10px;
-        border-radius: var(--radius-sm);
-        background: var(--inset);
-        font: 12px var(--font-mono);
-      }
-      .wf-ask .acts {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-      }
-      .wf-status {
-        display: flex;
-        gap: 10px;
-        align-items: center;
-        min-height: 20px;
-        color: var(--fg-muted);
-        font-size: 12px;
-      }
-      .wf-status .dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: var(--fg-faint);
-      }
-      .wf-status .dot.live {
-        background: var(--accent);
-      }
-      .wf-status .dot.you {
-        background: var(--accent);
-        box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 25%, transparent);
-      }
-      .wf-status b {
-        color: var(--fg);
-        font-weight: 500;
-      }
-      .wf-status .right {
-        margin-left: auto;
-      }
-      .wf-box {
-        display: grid;
-        gap: 6px;
-        padding: 10px 12px 8px;
-        border: 1px solid var(--line);
-        border-radius: var(--radius);
-        background: var(--card);
-      }
-      .wf-box .ph {
-        min-height: 22px;
-        color: var(--fg-faint);
-      }
-      .wf-box .bar {
-        display: flex;
-        gap: 6px;
-        align-items: center;
-        color: var(--fg-muted);
-        font-size: 12px;
-      }
-      .wf-chip {
-        display: inline-flex;
-        gap: 5px;
-        align-items: center;
-        height: 26px;
-        padding: 0 8px;
-        border: 1px solid var(--line-soft);
-        border-radius: var(--radius-sm);
-        color: var(--fg-muted);
-        font-size: 12px;
-        white-space: nowrap;
-      }
-      .wf-chip.mono {
-        font-family: var(--font-mono);
-      }
-      .wf-send {
-        display: inline-grid;
-        width: 30px;
-        height: 30px;
-        margin-left: auto;
-        place-items: center;
-        border-radius: var(--radius-sm);
-        background: var(--accent);
-        color: var(--bg);
-      }
-      .wf-send.stop {
-        border: 1px solid var(--line);
-        background: var(--card-2);
-        color: var(--fg);
-      }
-      .wf-budget {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 16px;
-      }
-      .wf-bar {
-        display: grid;
-        gap: 2px;
-        height: 380px;
-        padding: 6px;
-        border: 1px solid var(--line);
-        border-radius: var(--radius-sm);
-        font-size: 11px;
-      }
-      .wf-bar div {
-        display: grid;
-        place-items: center;
-        border-radius: 4px;
-        background: var(--card-2);
-        color: var(--fg-muted);
-        text-align: center;
-      }
-      .wf-bar .tx {
-        background: color-mix(in oklch, var(--accent) 18%, var(--card));
-        color: var(--fg);
-      }
-      .wf-tbl {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 13px;
-      }
-      .wf-tbl th,
-      .wf-tbl td {
-        padding: 7px 8px;
-        border-bottom: 1px solid var(--line-soft);
-        text-align: left;
-        vertical-align: top;
-      }
-      .wf-tbl th {
-        color: var(--fg-faint);
-        font-size: 12px;
-        font-weight: 500;
-        letter-spacing: 0.03em;
-        text-transform: uppercase;
-      }
-      .wf-sev {
-        display: inline-flex;
-        gap: 5px;
-        align-items: center;
-        font-size: 12px;
-        white-space: nowrap;
-      }
-      .wf-sev::before {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: var(--fg-faint);
-        content: "";
-      }
-      .wf-sev.high::before {
-        background: var(--warn);
-      }
-      .wf-sev.medium::before {
-        background: var(--info);
-      }
-      .wf-rules {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 16px;
-      }
-      .wf-rules .card {
-        padding: 18px 20px;
-      }
-      .wf-rules h3 {
-        margin: 0 0 8px;
-        font-size: 15px;
-      }
-      .wf-rules ul {
-        margin: 0;
-        padding-left: 18px;
-        color: var(--fg-muted);
-        line-height: 1.6;
-      }
-      .wf-name {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-      }
-      .wf-hidden {
-        display: none !important;
-      }
-      @media (max-width: 900px) {
-        .wf-rules,
-        .wf-budget {
-          grid-template-columns: 1fr;
-        }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        * {
-          transition: none !important;
-          animation: none !important;
-        }
-      }
-      .wf-approval {
-        margin-block-start: 20px;
-        color: var(--fg);
-      }
-      .wf-approval :is(h3, h4, p, dl, dd) {
-        margin: 0;
-      }
-      .wf-approval :is(.wf-spec-stack, .wf-spec-popup, .wf-spec-menu, .wf-spec-filelist) {
-        display: grid;
-        gap: 8px;
-        align-content: start;
-      }
-      .wf-spec-columns {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
-        gap: 16px;
-        align-items: start;
-      }
-      .wf-spec-card {
-        padding: 16px;
-        background: var(--card);
-        border: 1px solid var(--line);
-        border-radius: var(--radius-md);
-      }
-      .wf-spec-meta {
-        color: var(--fg-muted);
-      }
-      .wf-spec-actions,
-      .wf-spec-title,
-      .wf-spec-item {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-      /* The mark stays beside its text; a long title wraps beside it. */
-      .wf-spec-warning .wf-spec-item {
-        flex-wrap: nowrap;
-        align-items: flex-start;
-      }
-      .wf-spec-actions > kbd,
-      .wf-spec-key {
-        padding-inline: 5px;
-        border: 1px solid var(--line);
-        border-radius: var(--radius-sm);
-        color: var(--fg-muted);
-        font-family: var(--font-mono);
-      }
-      .wf-spec-btn {
-        font: inherit;
-        color: inherit;
-        padding: 5px 10px;
-        background: transparent;
-        border: 1px solid var(--line);
-        border-radius: var(--radius-sm);
-      }
-      .wf-spec-btn[aria-pressed="true"],
-      .wf-spec-primary {
-        background: var(--bg);
-        border-color: var(--line-strong);
-        font-weight: 600;
-      }
-      .wf-spec-btn:focus-visible,
-      .wf-spec-comment textarea:focus-visible {
-        outline: 2px solid var(--accent-text);
-        outline-offset: 2px;
-      }
-      .wf-spec-menu .wf-spec-btn,
-      .wf-spec-filelist .wf-spec-btn {
-        text-align: start;
-      }
-      .wf-spec-menu .wf-spec-btn {
-        border-color: transparent;
-      }
-      .wf-spec-menu .wf-spec-btn[aria-expanded="true"] {
-        background: var(--bg);
-        border-color: var(--line-strong);
-      }
-      .wf-spec-facts {
-        display: grid;
-        grid-template-columns: max-content minmax(0, 1fr);
-        gap: 6px 12px;
-        font-size: 13px;
-      }
-      .wf-spec-facts dt {
-        color: var(--fg-muted);
-      }
-      .wf-spec-facts dd {
-        overflow-wrap: anywhere;
-      }
-      .wf-spec-decision {
-        border-inline-start: 2px solid var(--accent-text);
-      }
-      /* A dock lower than its card: the text scrolls, the answers stay. */
-      .wf-spec-dock {
-        max-height: 172px;
-        overflow-y: auto;
-        border-block: 1px dashed var(--line);
-      }
-      .wf-spec-dock :not(.wf-spec-actions, .wf-spec-actions *) {
-        scroll-margin-block-end: 56px;
-      }
-      .wf-spec-dock .wf-spec-actions {
-        position: sticky;
-        bottom: 0;
-        padding-block: 12px;
-        border-block-start: 1px solid var(--line-soft);
-        background: var(--card);
-      }
-      .wf-spec-review {
-        display: grid;
-        grid-template-columns: minmax(200px, 1fr) minmax(0, 3fr);
-        gap: 16px;
-        padding-block: 12px;
-        border-block: 1px solid var(--line);
-      }
-      .wf-spec-diff {
-        display: grid;
-        padding: 8px;
-        gap: 4px;
-        background: var(--bg);
-        border-radius: var(--radius-sm);
-        overflow: auto;
-      }
-      .wf-spec-diff code {
-        white-space: pre;
-      }
-      .wf-spec-comment textarea {
-        resize: vertical;
-        width: 100%;
-        border: 1px solid var(--line-strong);
-        border-radius: var(--radius-sm);
-        background: var(--bg);
-        color: inherit;
-        font: inherit;
-        padding: 8px;
-      }
-      .wf-spec-warning {
-        border-inline-start: 2px solid var(--feedback-warning);
-      }
-      .wf-spec-warning .ico {
-        color: var(--feedback-warning);
-      }
-      .wf-spec-failure .ico {
-        color: var(--feedback-danger);
-      }
-      @media (max-width: 720px) {
-        .wf-spec-review {
-          grid-template-columns: minmax(0, 1fr);
-        }
-      }
-    </style>
+    <link rel="stylesheet" href="file-types.css" />
+    <link rel="stylesheet" href="workbench-frame.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
+    <script src="marks.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -817,7 +79,7 @@
             aria-label="Target Coding Workbench"
           >
             <div class="wf-head">
-              <span class="ico" data-licon="code" data-size="16" aria-hidden="true"></span>
+              <span data-mark="workbench" data-size="16"></span>
               <span class="ttl" data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
                 >Show durations under 10 s with one decimal</span
               >
@@ -827,33 +89,39 @@
               <span class="st wf-hidden" data-only="ask"
                 ><span data-de="Wartet auf dich">Waiting for you</span></span
               >
-              <span class="st wf-hidden" data-only="done"
-                ><span data-de="Fertig, nicht vollständig geprüft · 2 Min. 40 s"
-                  >Done, not fully verified · 2 min 40 s</span
-                ></span
-              >
-              <span class="act">
-                <span class="wf-btn ghost"
+              <span class="st wf-hidden" data-only="done"><span data-de="Fertig">Done</span></span>
+              <span class="act"
+                ><span class="wf-btn ghost"
                   ><span class="ico" data-licon="compare" data-size="14" aria-hidden="true"></span
-                  ><span data-de="Änderungen">Changes</span> <span class="wf-add">+6</span>
-                  <span class="wf-del">-2</span></span
-                >
-                <span class="wf-btn ghost"
+                  ><span class="wf-lb" data-de="Änderungen">Changes</span>
+                  <span class="wf-add">+6</span> <span class="wf-del">-2</span></span
+                ><span class="wf-btn ghost"
                   ><span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
-                  ><span data-de="Verlauf">History</span></span
-                >
-                <span class="wf-btn"
+                  ><span class="wf-lb" data-de="Verlauf">History</span></span
+                ><span class="wf-btn"
+                  ><span
+                    class="ico"
+                    data-licon="panelRight"
+                    data-size="14"
+                    aria-hidden="true"
+                  ></span
+                  ><span class="wf-lb" data-de="Übersicht">Overview</span></span
+                ><span class="wf-btn ghost"
                   ><span class="ico" data-licon="plus" data-size="14" aria-hidden="true"></span
-                  ><span data-de="Neue Aufgabe">New task</span></span
-                >
-                <span class="wf-btn ghost"
+                  ><span class="wf-name" data-de="Neue Aufgabe">New task</span></span
+                ><span class="wf-btn ghost"
                   ><span class="ico" data-licon="ellipsis" data-size="14" aria-hidden="true"></span
                   ><span class="wf-name" data-de="Weitere Aktionen">More</span></span
-                >
-              </span>
+                ></span
+              >
             </div>
 
-            <div class="wf-scroll">
+            <section
+              class="wf-scroll"
+              tabindex="0"
+              aria-label="Conversation"
+              data-de-label="Gespräch"
+            >
               <div class="wf-col">
                 <div class="wf-you">
                   <small data-de="Du">You</small>
@@ -875,34 +143,36 @@
                     >
                   </div>
                   <div class="s done">
-                    ✓
+                    <span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span>
                     <span data-de="Formatierer und Aufrufer lesen"
                       >Read the formatter and its callers</span
                     >
                   </div>
                   <div class="s done">
-                    ✓
+                    <span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span>
                     <span data-de="Regel in formatDuration ändern"
                       >Change the rule in formatDuration</span
                     >
                   </div>
                   <div class="s now" data-only-not="done">
-                    ◌
+                    <span class="c-live" aria-hidden="true"></span>
                     <span data-de="Tests ausführen und Erwartung prüfen"
                       >Run the tests and check the expectation</span
                     >
                   </div>
                   <div class="s done wf-hidden" data-only="done">
-                    ✓
+                    <span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span>
                     <span data-de="Tests ausführen und Erwartung prüfen"
                       >Run the tests and check the expectation</span
                     >
                   </div>
                   <div class="s" data-only-not="done">
-                    ○ <span data-de="Zusammenfassen">Summarize</span>
+                    <span class="c-todo" aria-hidden="true"></span>
+                    <span data-de="Zusammenfassen">Summarize</span>
                   </div>
                   <div class="s done wf-hidden" data-only="done">
-                    ✓ <span data-de="Zusammenfassen">Summarize</span>
+                    <span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span>
+                    <span data-de="Zusammenfassen">Summarize</span>
                   </div>
                 </div>
                 <div class="wf-think">
@@ -915,11 +185,23 @@
                   I'll read the formatter and its callers first.
                 </div>
                 <div class="wf-row wf-group">
-                  <span class="ic">›</span
+                  <span class="ic"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span></span
                   ><span data-de="2 Dateien gelesen · 1 Suche">Read 2 files · Ran 1 search</span>
                 </div>
                 <div class="wf-row">
-                  <span class="ic">✓</span
+                  <span class="ic"
+                    ><span
+                      class="ico"
+                      data-licon="check"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span></span
                   ><span class="nm" data-de="Datei bearbeiten">Edit file</span
                   ><span class="sub">src/format/duration.ts</span
                   ><span class="end"
@@ -954,82 +236,102 @@
                     >
                   </div>
                 </div>
-                <output class="wf-hint wf-warn wf-hidden" data-only="done">
-                  <span
-                    class="ico wf-todo"
-                    data-licon="alert"
-                    data-size="16"
-                    aria-hidden="true"
+                <div class="wf-row wf-hidden" data-only="done">
+                  <span class="ic" style="color: var(--warn)"
+                    ><span class="ico" data-licon="alert" data-size="13" aria-hidden="true"></span
                   ></span>
-                  <span>
-                    <b data-de="Nicht geprüft: Typprüfung – diese Änderung ist nicht verifiziert"
-                      >Not checked: type check – this change is not verified</b
-                    ><br />
-                    <span
-                      data-de="Keiko konnte die Typprüfung in seinem geschützten Bereich auf diesem Rechner nicht starten. Deine Änderung ist gespeichert, aber niemand hat geprüft, ob sie kompiliert. Prüfe erneut; startet die Prüfung wieder nicht, zeigen die Details den Grund und den nächsten Schritt."
-                      >Keiko could not start the type check in its protected area on this computer.
-                      Your change is saved, but nothing has proven that it compiles. Check again; if
-                      the check still cannot start, Details names the reason and the next
-                      step.</span
-                    ><br />
-                    <span class="wf-btn" data-de="Erneut prüfen">Check again</span>
-                    <span class="wf-btn ghost" data-de="Details">Details</span>
-                  </span>
-                </output>
+                  <span class="nm" data-de="Typprüfung">Type check</span>
+                  <span class="end"
+                    ><span data-de="lief nicht">did not run</span>
+                    <span class="ico" data-licon="chevron" data-size="12" aria-hidden="true"></span
+                  ></span>
+                </div>
                 <div class="wf-prose wf-hidden" data-only="done">
+                  <span data-de="Fertig.">Done.</span> <code class="wf-code">formatDuration</code>
                   <span
-                    data-de="Fertig, aber nicht vollständig geprüft: Die Typprüfung konnte nicht laufen. formatDuration zeigt unter 10 s eine Nachkommastelle und für ungültige Werte einen Strich. Alle 7 Tests laufen durch."
-                    >Done, but not fully verified: the type check could not run. formatDuration
-                    shows one decimal below 10 s and a dash for invalid input. All 7 tests
+                    data-de="zeigt unter 10 s eine Nachkommastelle und für ungültige Werte einen Strich. Alle 7 Tests laufen durch."
+                    >shows one decimal below 10 s and a dash for invalid input. All 7 tests
                     pass.</span
                   >
                 </div>
                 <div class="wf-turn wf-hidden" data-only="done">
                   <div class="hd">
                     <b data-de="2 Dateien geändert">2 files changed</b>
-                    <span><span class="wf-add">+6</span> <span class="wf-del">-2</span></span>
-                    <span
-                      class="ico wf-todo"
-                      data-licon="alert"
-                      data-size="13"
-                      aria-hidden="true"
-                      style="color: var(--warn)"
-                    ></span>
-                    <span data-de="1 Prüfung bestanden · 1 nicht geprüft"
-                      >1 check passed · 1 not checked</span
-                    >
-                    <span data-de="Dauer 2 Min. 40 s">Took 2 min 40 s</span>
+                    <span><span class="wf-add">+6</span> <span class="wf-del">−2</span></span>
+                    <span class="end" data-de="2 Min. 40 s">2 min 40 s</span>
                   </div>
                   <div class="wf-files">
                     <div>
-                      <span>src/format/duration.ts</span
+                      <span class="fi" data-file="duration.ts" data-size="16"></span
+                      ><span>duration.ts</span><span class="dir">src/format</span
                       ><span class="end"
-                        ><span class="wf-add">+4</span> <span class="wf-del">-2</span></span
-                      >
+                        ><span class="wf-add">+4</span> <span class="wf-del">−2</span
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
                     </div>
                     <div>
-                      <span>src/format/duration.test.ts</span
+                      <span class="fi" data-file="duration.test.ts" data-size="16"></span
+                      ><span>duration.test.ts</span><span class="dir">src/format</span
                       ><span class="end"
-                        ><span class="wf-add">+2</span> <span class="wf-del">-0</span></span
-                      >
+                        ><span class="wf-add">+2</span
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
                     </div>
                   </div>
+                  <ul class="wf-checks">
+                    <li class="ok">
+                      <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span>
+                      <span data-de="Tests bestanden">Tests passed</span>
+                    </li>
+                    <li class="todo">
+                      <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                      ><span data-de="Typprüfung lief nicht">Type check did not run</span
+                      ><span
+                        class="why"
+                        data-de="Keiko konnte die Prüfung auf diesem Computer nicht starten."
+                        >Keiko could not start the check on this computer.</span
+                      ><span class="end"
+                        ><span class="wf-btn ghost"
+                          ><span data-de="Was tun?">What to do</span
+                          ><span
+                            class="ico wf-up"
+                            data-licon="chevron"
+                            data-size="13"
+                            aria-hidden="true"
+                          ></span></span
+                        ><span class="wf-btn" data-de="Erneut prüfen">Check again</span></span
+                      ><span
+                        class="wf-out"
+                        data-de="Bitte deine IT, Keikos Hilfsprogramm freizugeben. Dann prüfe erneut."
+                        >Ask your IT to allow Keiko&#x27;s helper program. Then check again.</span
+                      >
+                    </li>
+                  </ul>
                   <div class="acts">
-                    <span class="wf-btn primary" data-de="Änderungen prüfen">Review changes</span>
+                    <span class="wf-btn primary" data-de="Änderungen ansehen">Review changes</span>
                     <span class="wf-btn" data-de="Commit vorbereiten">Prepare commit</span>
-                    <span class="wf-btn ghost" data-de="Letzten Durchgang rückgängig machen">
-                      Undo last turn
-                    </span>
+                    <span class="wf-btn ghost last" data-de="Rückgängig machen">Undo</span>
                   </div>
                 </div>
                 <span
                   class="wf-jump wf-hidden"
                   data-only="never"
                   title="Shown only while the reader is scrolled up"
-                  >↓ <span data-de="Zum Neuesten">Latest</span></span
+                  ><span class="ico" data-licon="chevron" data-size="12" aria-hidden="true"></span>
+                  <span data-de="Zum Neuesten">Latest</span></span
                 >
               </div>
-            </div>
+            </section>
 
             <div class="wf-dock">
               <div class="wf-dock-in">
@@ -1054,28 +356,24 @@
                       <span data-de="Für diese Aufgabe erlauben">Allow for this task</span></span
                     >
                     <span class="wf-btn"><kbd>3</kbd> <span data-de="Ablehnen">Deny</span></span>
-                    <span class="wf-btn ghost" data-de="Ablehnen und Keiko etwas sagen…"
+                    <span class="wf-btn ghost" data-de="Ablehnen und Keiko schreiben…"
                       >Deny and tell Keiko…</span
                     >
                   </div>
                 </fieldset>
-                <div class="wf-status">
+                <div class="wf-status" data-only-not="done">
                   <span class="dot live" data-only="running"></span
-                  ><span class="dot you wf-hidden" data-only="ask"></span
-                  ><span class="dot wf-hidden" data-only="done"></span>
+                  ><span class="dot you wf-hidden" data-only="ask"></span>
                   <span data-only="running"><b data-de="Führt Tests aus">Running tests</b></span>
                   <span class="wf-hidden" data-only="ask"
                     ><b data-de="Keiko wartet auf deine Entscheidung"
                       >Keiko is waiting for your decision</b
                     ></span
                   >
-                  <span class="wf-hidden" data-only="done"
-                    ><b data-de="Fertig, nicht vollständig geprüft">Done, not fully verified</b> ·
-                    <span data-de="prüfe erneut oder prüfe die Änderungen selbst"
-                      >check again or review the changes yourself</span
-                    ></span
-                  >
-                  <span class="right" data-only-not="done" data-de="Esc: anhalten">Esc stops</span>
+                  <span class="wf-btn wf-stop-small" data-only="ask"
+                    ><span class="ico" data-licon="stop" data-size="14" aria-hidden="true"></span
+                    ><span data-de="Anhalten">Stop</span></span
+                  ><span class="right" data-only-not="done" data-de="Esc: anhalten">Esc stops</span>
                 </div>
                 <div class="wf-box">
                   <div class="ph" data-de="Antwort oder nächste Änderung…">
@@ -1083,66 +381,40 @@
                   </div>
                   <div class="bar">
                     <span class="wf-chip"
-                      ><span aria-hidden="true">＋</span
+                      ><span class="ico" data-licon="plus" data-size="13" aria-hidden="true"></span
                       ><span class="wf-name" data-de="Anhängen">Attach</span></span
-                    >
-                    <span class="wf-chip mono">deepseek-4.1-flash</span>
-                    <span class="wf-chip"
-                      ><span class="wf-name" data-de="Modellgeschwindigkeit">Model speed</span
-                      ><svg
-                        width="14"
-                        height="14"
-                        viewBox="0 0 20 20"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.7"
-                        aria-hidden="true"
-                      >
-                        <path d="M3.5 14a6.5 6.5 0 1 1 13 0" />
-                        <path d="M10 14l3-4" /></svg
-                    ></span>
-                    <span class="wf-chip"
-                      ><span class="ico" data-licon="plug" data-size="13" aria-hidden="true"></span
-                      ><span class="wf-name" data-de="Verbindungen">Connectors</span></span
-                    >
-                    <span class="wf-chip"
+                    ><span class="wf-chip mono">deepseek-4.1-flash</span
+                    ><span class="wf-chip wf-xs"
+                      ><span class="ico" data-licon="gauge" data-size="13" aria-hidden="true"></span
+                      ><span class="wf-name" data-de="Modellgeschwindigkeit"
+                        >Model speed</span
+                      ></span
+                    ><span class="wf-chip"
                       ><span
                         class="ico"
                         data-licon="shield"
                         data-size="13"
                         aria-hidden="true"
                       ></span
-                      ><span data-de="Beaufsichtigt">Supervised</span></span
+                      ><span class="wf-lb" data-de="Beaufsichtigt">Supervised</span></span
+                    ><span class="wf-chip"
+                      ><span class="ico" data-licon="spark" data-size="13" aria-hidden="true"></span
+                      ><span class="wf-lb">Skills</span></span
+                    ><span class="wf-chip wf-xs"
+                      ><span class="ico" data-licon="plug" data-size="13" aria-hidden="true"></span
+                      ><span class="wf-name" data-de="Verbindungen">Connectors</span></span
+                    ><span class="wf-send stop wf-hidden" data-only-not="done"
+                      ><span class="ico" data-licon="pause" data-size="16" aria-hidden="true"></span
+                      ><span class="wf-sr" data-de="Pause">Pause</span></span
                     >
-                    <span class="wf-chip"
-                      ><span
-                        class="ico"
-                        data-licon="folder"
-                        data-size="13"
-                        aria-hidden="true"
-                      ></span
-                      >keiko</span
+                    <span class="wf-send stop wf-hidden" data-only-not="done" style="margin-left: 0"
+                      ><span class="ico" data-licon="stop" data-size="16" aria-hidden="true"></span
+                      ><span class="wf-sr" data-de="Stopp">Stop</span></span
                     >
-                    <span class="wf-chip"
-                      ><span
-                        class="ico"
-                        data-licon="branch"
-                        data-size="13"
-                        aria-hidden="true"
-                      ></span
-                      >fix/duration-format</span
+                    <span class="wf-send idle wf-hidden" data-only="done"
+                      ><span class="ico" data-licon="send" data-size="16" aria-hidden="true"></span
+                      ><span class="wf-sr" data-de="Senden">Send</span></span
                     >
-                    <span class="wf-send stop wf-hidden" data-only-not="done" aria-label="Pause"
-                      >❚❚</span
-                    >
-                    <span
-                      class="wf-send stop wf-hidden"
-                      data-only-not="done"
-                      aria-label="Stop"
-                      style="margin-left: 0"
-                      >■</span
-                    >
-                    <span class="wf-send wf-hidden" data-only="done" aria-label="Send">↑</span>
                   </div>
                 </div>
               </div>
@@ -1192,13 +464,249 @@
           <div>
             <p style="color: var(--fg-muted)">Target</p>
             <div class="wf-bar" style="grid-template-rows: 40px 1fr 20px 88px">
-              <div>Header: title · state · Changes · History · New task · ⋯</div>
+              <div>Header: title · state · Changes · History · Overview · ＋ · ⋯</div>
               <div class="tx">Transcript · ≥ 75 %</div>
               <div>One status line</div>
               <div>Composer (1 line, grows) + one chip row</div>
             </div>
           </div>
         </div>
+        <!-- composer -->
+        <h3 style="margin-top: 28px">The composer: where once, how always</h3>
+        <div class="wf-approval wf-composers" id="wf-composer">
+          <div>
+            <b data-de="Neue Aufgabe: Wo gearbeitet wird, wählst du hier, einmal"
+              >New task: where it works is chosen here, once</b
+            >
+            <div class="wf-where">
+              <span class="wf-chip"
+                ><span class="ico" data-licon="folder" data-size="13" aria-hidden="true"></span
+                >keiko</span
+              ><span class="wf-chip"
+                ><span class="ico" data-licon="terminal" data-size="13" aria-hidden="true"></span
+                ><span data-de="Neuer lokaler Ordner">New local folder</span></span
+              ><span class="wf-chip"
+                ><span class="ico" data-licon="branch" data-size="13" aria-hidden="true"></span
+                ><span data-de="von dev">from dev</span></span
+              >
+            </div>
+            <div class="wf-box">
+              <p class="ph" data-de="Was soll Keiko tun?">What should Keiko do?</p>
+              <div class="bar">
+                <span class="wf-chip"
+                  ><span
+                    class="ico"
+                    data-licon="plus"
+                    data-size="13"
+                    aria-hidden="true"
+                  ></span></span
+                ><span class="wf-chip mono">deepseek-4.1-flash</span
+                ><span class="wf-chip wf-xs"
+                  ><span class="wf-name">Speed</span
+                  ><span
+                    class="ico"
+                    data-licon="gauge"
+                    data-size="13"
+                    aria-hidden="true"
+                  ></span></span
+                ><span class="wf-chip"
+                  ><span class="ico" data-licon="shield" data-size="13" aria-hidden="true"></span
+                  ><span class="wf-lb" data-de="Beaufsichtigt">Supervised</span></span
+                ><span class="wf-chip"
+                  ><span class="ico" data-licon="spark" data-size="13" aria-hidden="true"></span
+                  ><span class="wf-lb" data-de="Skills">Skills</span></span
+                ><span class="wf-chip wf-xs"
+                  ><span
+                    class="ico"
+                    data-licon="plug"
+                    data-size="13"
+                    aria-hidden="true"
+                  ></span></span
+                ><span class="wf-send idle"
+                  ><span class="ico" data-licon="send" data-size="16" aria-hidden="true"></span
+                  ><span class="wf-sr" data-de="Senden">Send</span></span
+                >
+              </div>
+            </div>
+          </div>
+          <div>
+            <b data-de="Während der Aufgabe: eine Zeile, ein Skill gewählt"
+              >During the task: one row, one skill chosen</b
+            >
+            <div class="wf-box">
+              <p class="ph" data-de="Antwort oder nächste Änderung…">Reply or ask for a change…</p>
+              <div class="bar">
+                <span class="wf-chip"
+                  ><span
+                    class="ico"
+                    data-licon="plus"
+                    data-size="13"
+                    aria-hidden="true"
+                  ></span></span
+                ><span class="wf-chip mono">deepseek-4.1-flash</span
+                ><span class="wf-chip wf-xs"
+                  ><span class="wf-name">Speed</span
+                  ><span
+                    class="ico"
+                    data-licon="gauge"
+                    data-size="13"
+                    aria-hidden="true"
+                  ></span></span
+                ><span class="wf-chip"
+                  ><span class="ico" data-licon="shield" data-size="13" aria-hidden="true"></span
+                  ><span class="wf-lb" data-de="Beaufsichtigt">Supervised</span></span
+                ><span class="wf-chip wf-skill"
+                  ><span class="ico" data-licon="spark" data-size="13" aria-hidden="true"></span
+                  ><span class="tx">Code-Review · v3</span
+                  ><span
+                    class="ico"
+                    data-licon="close"
+                    data-size="12"
+                    aria-hidden="true"
+                  ></span></span
+                ><span class="wf-chip wf-xs"
+                  ><span
+                    class="ico"
+                    data-licon="plug"
+                    data-size="13"
+                    aria-hidden="true"
+                  ></span></span
+                ><span class="wf-send idle"
+                  ><span class="ico" data-licon="send" data-size="16" aria-hidden="true"></span
+                  ><span class="wf-sr" data-de="Senden">Send</span></span
+                >
+              </div>
+            </div>
+          </div>
+          <div>
+            <b data-de="Die Skill-Auswahl, dasselbe Fenster wie im Chat"
+              >The skill choice, the same window as in the chat</b
+            >
+            <div class="wf-spec-card wf-side">
+              <section>
+                <h4><span data-de="Deine Bibliothek">Your library</span></h4>
+                <div class="wf-item">
+                  <span class="ico ok" data-licon="check" data-size="14" aria-hidden="true"></span
+                  ><span class="tx"
+                    ><span>Code-Review</span
+                    ><span class="sb" data-de="Keiko-Bibliothek · v3"
+                      >Keiko library · v3</span
+                    ></span
+                  >
+                </div>
+                <div class="wf-item">
+                  <span class="ico" data-licon="spark" data-size="14" aria-hidden="true"></span
+                  ><span class="tx"
+                    ><span>Release Notes</span
+                    ><span class="sb" data-de="Keiko-Bibliothek · v1"
+                      >Keiko library · v1</span
+                    ></span
+                  >
+                </div>
+              </section>
+              <section>
+                <h4><span data-de="Aus diesem Repository">From this repository</span></h4>
+                <div class="wf-item">
+                  <span class="ico" data-licon="spark" data-size="14" aria-hidden="true"></span
+                  ><span class="tx"
+                    ><span>testing</span><span class="sb">.agents/skills/testing</span></span
+                  >
+                </div>
+              </section>
+              <p
+                class="wf-spec-meta"
+                data-de="Jira- und GitHub-Vorlagen gelten von selbst und brauchen keine Auswahl."
+              >
+                Jira and GitHub templates apply by themselves and need no choice.
+              </p>
+            </div>
+          </div>
+        </div>
+        <ul class="wf-notes">
+          <li>
+            Folder, location and branch are chosen once per task. They stand above the input of a
+            new task and leave with the first message; afterwards they stand in the overview, the
+            branch also in the tooltip of the title.
+          </li>
+          <li>
+            The skill control is the chat's (Skills, then the chosen skill with its version and ×).
+            A chosen skill takes the place of the word "Skills", so the row never grows; in a narrow
+            window its name is shortened, never dropped. This holds in both composers.
+          </li>
+          <li>
+            Build or Plan (offered agents, own ones included) is chosen in the mode's list. Build is
+            the normal case and not shown; with Plan the chip reads "Plan · Supervised" / "Planen ·
+            Beaufsichtigt". The thinking effort of a model that has one is chosen in the model list
+            and stands behind the model's name.
+          </li>
+          <li>
+            No status line while nothing runs. In a window below 600 px height the composer folds to
+            its input line while a decision waits; a Stop button then stands in the status line. A
+            click or Tab into the field opens the row again; digits typed there stay text, they
+            answer only while the card has the focus.
+          </li>
+        </ul>
+        <!-- /composer -->
+        <h3 style="margin-top: 28px">The small window</h3>
+        <div class="wf-smalls">
+          <div class="wf-small" style="width: 536px; height: 418px"></div>
+          <div class="wf-small" style="width: 330px; height: 560px"></div>
+        </div>
+        <p class="wf-notes">
+          The result of the window above, in the two smallest sizes: 536 × 418 (a browser of 640 ×
+          560) and 330 × 560 (390 × 780). Today the first size leaves the conversation 174 px, the
+          second one letter of the title.
+        </p>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Room</th>
+              <th>What gives way</th>
+              <th>What never does</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Width below 880 px</td>
+              <td>The overview opens over the conversation instead of beside it</td>
+              <td>The conversation keeps its place</td>
+            </tr>
+            <tr>
+              <td>Width below 760 px</td>
+              <td>
+                The names of Changes, History and Overview; icon, counts and the red hint stay.
+              </td>
+              <td>
+                Title in one line, every action reachable by its icon with tooltip and accessible
+                name
+              </td>
+            </tr>
+            <tr>
+              <td>Width below 560 px</td>
+              <td>
+                The name of the mode and the word Skills; the reason of a check goes to its own
+                line; the pinned request folds to two lines
+              </td>
+              <td>
+                One row of controls; mode and send visible, except while a decision waits in a low
+                window
+              </td>
+            </tr>
+            <tr>
+              <td>Width below 400 px</td>
+              <td>Speed moves into the model list, connectors into ＋, History into ⋯</td>
+              <td>The buttons of the result card, each on its own line if needed</td>
+            </tr>
+            <tr>
+              <td>Height below 520 px</td>
+              <td>
+                The pinned request folds to one line; below 600 px the composer folds to its input
+                line while a decision waits
+              </td>
+              <td>The answers of a decision and the primary button in view</td>
+            </tr>
+          </tbody>
+        </table>
         <table class="wf-tbl" style="margin-top: 18px">
           <thead>
             <tr>
@@ -1210,15 +718,15 @@
           <tbody>
             <tr>
               <td>Repository, location and branch bar above the composer</td>
-              <td>Chips in the composer's bar, after model and mode</td>
+              <td>Chips above the input of a new task; then the overview</td>
               <td>
-                One row of context, the way Claude Code and Codex place environment and folder under
-                the prompt.
+                Chosen once per task. In the bar they cost up to three rows in a small window and
+                their names were cut off.
               </td>
             </tr>
             <tr>
               <td>Readiness details disclosure</td>
-              <td>Information popover (ⓘ in ⋯), in plain words</td>
+              <td>Overview, group “This task”, in plain words</td>
               <td>
                 It is setup knowledge, read once; a run that cannot start says why in the status
                 line.
@@ -1227,7 +735,8 @@
             <tr>
               <td>Approved skills strip at the top</td>
               <td>
-                Information popover, section "Context"; the run row "Used skill …" when one is used
+                The skill chip in the composer when one is chosen; the run row "Used skill …" when
+                one is used
               </td>
               <td>A pinned inset strip reads like an input and costs a row on every run.</td>
             </tr>
@@ -1246,7 +755,10 @@
             </tr>
             <tr>
               <td>Icon-only header actions (History, Fork, Finish, New)</td>
-              <td>Labelled: Changes, History, New task; Fork, Finish and Continue in ⋯</td>
+              <td>
+                Labelled: Changes, History, Overview; New task as ＋ with its name in the tooltip;
+                Fork, Finish and Continue in ⋯
+              </td>
               <td>Self-explanation: an icon alone made the person ask what it does.</td>
             </tr>
             <tr>
@@ -1265,22 +777,21 @@
           <h2>Every function keeps one home</h2>
           <p>
             Nothing the 1.5.19 Workbench offers goes away; it moves to one of five places: the
-            header, the ⋯ menu, the information popover (first item in ⋯), the composer bar, or the
-            transcript and dock. The information popover stays inside its Workbench window at every
-            size and scrolls when the window is low. Deliberately hidden features (memory, Prompt
-            Enhancer, Quality Intelligence, Figma) stay hidden. Every icon-only control carries a
-            tooltip and an accessible name in both languages.
+            header, the ⋯ menu, the information popover (first item in ⋯; the overview in 07b takes
+            its place), the composer bar, or the transcript and dock. The information popover stays
+            inside its Workbench window at every size and scrolls when the window is low.
+            Deliberately hidden features (memory, Prompt Enhancer, Quality Intelligence, Figma) stay
+            hidden. Every icon-only control carries a tooltip and an accessible name in both
+            languages.
           </p>
         </div>
         <div class="wf-approval wf-spec-columns" id="wf-approval-menu">
           <div class="wf-spec-stack">
             <h3 data-de="Aufgabenmenü">Task menu</h3>
             <div class="wf-spec-card wf-spec-menu">
-              <button type="button" class="wf-spec-btn" aria-expanded="true">
-                <span class="ico" data-licon="info" aria-hidden="true"></span>
-                <span data-de="Informationen">Information</span>
-              </button>
-              <button type="button" class="wf-spec-btn" data-de="Aufgabe abzweigen">
+              <button type="button" class="wf-spec-btn" data-de="Weitere Workbench öffnen">
+                Open another Workbench</button
+              ><button type="button" class="wf-spec-btn" data-de="Aufgabe abzweigen">
                 Fork task
               </button>
               <button type="button" class="wf-spec-btn" data-de="Aufgabe abschließen">
@@ -1295,13 +806,19 @@
               <button type="button" class="wf-spec-btn" data-de="Posteingang · 1 offen">
                 Inbox · 1 waiting
               </button>
-              <button type="button" class="wf-spec-btn" data-de="Technische Ereignisse">
+              <button type="button" class="wf-spec-btn" data-de="Im Gespräch suchen">
+                Find in conversation</button
+              ><button type="button" class="wf-spec-btn" data-de="Tastenkürzel">
+                Keyboard shortcuts</button
+              ><button type="button" class="wf-spec-btn" data-de="Technische Ereignisse">
                 Technical events
               </button>
             </div>
           </div>
           <div class="wf-spec-stack">
-            <h3 data-de="Informationen zur Aufgabe">Task information</h3>
+            <h3 data-de="Diese Aufgabe, letzte Gruppe der Übersicht">
+              This task, last group of the overview
+            </h3>
             <div class="wf-spec-card wf-spec-popup">
               <h4 data-de="Leere Einstellungen korrekt laden">Load empty settings correctly</h4>
               <dl class="wf-spec-facts">
@@ -1311,16 +828,8 @@
                 <dd><code>ledger</code></dd>
                 <dt data-de="Branch">Branch</dt>
                 <dd><code>fix/settings-load</code></dd>
-                <dt data-de="Modell">Model</dt>
-                <dd>Keiko Code</dd>
-                <dt data-de="Zugriff">Access</dt>
-                <dd data-de="Nach Freigabe fragen">Ask for approval</dd>
-                <dt data-de="Laufzeit">Runtime</dt>
-                <dd data-de="Bereit für diese Aufgabe">Ready for this task</dd>
-                <dt data-de="Verbindungen">Connections</dt>
-                <dd data-de="2 verbunden">2 connected</dd>
-                <dt data-de="Freigegebene Skills">Approved skills</dt>
-                <dd><code>testing</code>, <code>release-notes</code></dd>
+                <dt data-de="Einrichtung">Setup</dt>
+                <dd data-de="Bereit">Ready</dd>
               </dl>
             </div>
           </div>
@@ -1363,6 +872,11 @@
               <td>New task / Neue Aufgabe</td>
             </tr>
             <tr>
+              <td>Open another Workbench (icon at the right end of the header today)</td>
+              <td>⋯ menu, first entry; the left rail opens one as well</td>
+              <td>Open another Workbench / Weitere Workbench öffnen</td>
+            </tr>
+            <tr>
               <td>Fork, Finish, Continue in … (CodingTaskSessionBar)</td>
               <td>⋯ menu, in that order</td>
               <td>
@@ -1371,9 +885,12 @@
               </td>
             </tr>
             <tr>
-              <td>Information: model, mode, task id, branch, health, readiness, approved skills</td>
-              <td>⋯ › Information (popover), readiness in plain words</td>
-              <td>Information / Informationen</td>
+              <td>
+                Information: task id, folder, branch, readiness (model, mode and skills stand in the
+                composer)
+              </td>
+              <td>Header › Overview, group This task, readiness in plain words</td>
+              <td>Overview / Übersicht; This task / Diese Aufgabe</td>
             </tr>
             <tr>
               <td>Technical events (today's Run details)</td>
@@ -1403,11 +920,44 @@
               <td>Prepare commit / Commit vorbereiten</td>
             </tr>
             <tr>
+              <td>Agent Build or Plan, own agents (CodingWorkbenchAgentToggle)</td>
+              <td>
+                Composer, in the list of the mode chip; named on the chip when it is not Build
+              </td>
+              <td>Build / Bauen; Plan / Planen</td>
+            </tr>
+            <tr>
+              <td>Thinking effort (ReasoningControl)</td>
+              <td>Composer, in the model list; behind the model name when set</td>
+              <td>unchanged</td>
+            </tr>
+            <tr>
               <td>Undo / revert (CodingWorkbenchRevert)</td>
               <td>
-                Turn summary and Changes "Undo last turn"; it confirms once with Cancel focused
+                Result card, last and quiet, and Changes; it confirms once with Cancel focused.
+                Afterwards the same place offers to bring the changes back; an undo that is not
+                finished yet says so there
               </td>
-              <td>Undo last turn / Letzten Durchgang rückgängig machen</td>
+              <td>
+                Undo / Rückgängig machen; full name: Undo last request / Letzte Anfrage rückgängig
+                machen; Restore changes / Änderungen wiederherstellen
+              </td>
+            </tr>
+            <tr>
+              <td>
+                Context meter, tokens, compactions, versions, task folder and its manager
+                (CodingWorkbenchInfoPanel)
+              </td>
+              <td>
+                Overview, This task: the meter in view, the rest under Details; the folder manager
+                opens from the folder row
+              </td>
+              <td>Context / Kontext; Details / Details</td>
+            </tr>
+            <tr>
+              <td>Find in conversation, keyboard shortcuts (CodingWorkbenchFrameActions)</td>
+              <td>⋯ menu</td>
+              <td>Find in conversation / Im Gespräch suchen; Keyboard shortcuts / Tastenkürzel</td>
             </tr>
             <tr>
               <td>Attachments, @ file references, slash menu, dictation</td>
@@ -1432,9 +982,10 @@
             <tr>
               <td>Repository, location, branch; add and remove repository</td>
               <td>
-                Composer bar chips; each opens today's selector with the same states and workspace
-                guard. They share the free width of the row and show the whole name while it fits,
-                the branch first; a shortened name is in the tooltip and the description
+                Above the input of a new task, then the overview; each opens today's selector with
+                the same states and workspace guard. They share the free width of the row and show
+                the whole name while it fits, the branch first; a shortened name is in the tooltip
+                and the description
               </td>
               <td>unchanged</td>
             </tr>
@@ -1488,19 +1039,62 @@
           <div class="card">
             <h3>Turn summary shows</h3>
             <ul>
-              <li>"N files changed" with +added −removed, each file one line, opening its diff.</li>
               <li>
-                Checks: passed, failed, not checked, each only when it is not zero; a check that did
-                not run is a warning that names why in words, and the turn is never called verified.
-                After a reload the check reports are gone and only the calls remain: the row then
-                says "passed" or "failed" without step counts, and a later call that checked nothing
-                replaces an earlier pass.
+                "N files changed" with +added −removed; each file one line with its
+                <a href="files.html">icon</a>, name and folder, that opens its diff. More than five:
+                the first five and "Show n more". A file that is no longer among the open changes,
+                for example after a commit, stays listed and opens nothing.
+              </li>
+              <li>
+                Without a file of this request the title says what the card is: "Result" (<span
+                  lang="de"
+                  >Ergebnis</span
+                >), "Undone" (<span lang="de">Rückgängig gemacht</span>), or, once an undo is no
+                longer offered, "N open changes" (<span lang="de">N offene Änderungen</span>): the
+                open changes of the folder, without counts, because they may hold more than this
+                request.
+              </li>
+              <li>
+                A step that was tried and did not happen (commit, push, pull request) has its own
+                line with the reason and one way out (<a href="#missed">every reason</a>). The
+                status line of a run that reached its end then says "Done, one step is still open"
+                ("Done, 2 steps are still open",
+                <span lang="de">Fertig, ein Schritt ist noch offen</span>) and is not green. A
+                refused commit alone does not make it a failed run.
+              </li>
+              <li>
+                Checks: one line each. "Tests passed", "Tests failed", or "Type check did not run"
+                with its real reason and one action. A click on "What to do" says what the person or
+                their IT can do.
+              </li>
+              <li>
+                After an undo the card no longer says that a check passed, because the checked files
+                are gone, and it offers no repair. Restore is the way on; Review changes stays, not
+                filled, while the folder holds other open changes.
               </li>
               <li>The duration from the run's own start and settle times.</li>
               <li>
-                Actions: Review changes (primary), Prepare commit, Undo last turn. They stay in
-                place while the person types: an action that would write into the message field is
-                then unavailable and says "Send or clear the text in the message field first."
+                One filled button, the next step: Review changes. When a check failed: Let Keiko fix
+                it. Prepare commit stays beside it, Undo is quiet text at the end.
+              </li>
+              <li>
+                Undo asks once, with Cancel focused and a neutral confirm button (green stays with
+                the next step), and says what comes back: "2 files return to the state before your
+                last request. You can restore the changes until your next request, for at most 30
+                minutes after the run." A run still at work is stopped first, and the question says
+                so. When the person has changed one of these files after the end, or one Keiko
+                edited, Undo is refused and says so. A file that only a command or the person
+                changed while Keiko worked goes back as well; the question names it. Naming the file
+                is new work; the server returns only the reason.
+              </li>
+              <li>
+                Actions stay in place while the person types: one that would write into the message
+                field is then unavailable and says "Send or clear the text in the message field
+                first."
+              </li>
+              <li>
+                After a reload the check reports are gone and only the calls remain: the row then
+                says "passed" or "failed" without step counts.
               </li>
               <li>Only what the run reported: no file appears that the changes snapshot lacks.</li>
             </ul>
@@ -1509,7 +1103,8 @@
             <h3>Within the turn</h3>
             <ul>
               <li>
-                Copy sits on hover at the end of an answer, not on its own line after each one.
+                Copy sits beside the last line of an answer, always in view, and never takes a line
+                of its own (<a href="files.html#copy">copying</a>).
               </li>
               <li>
                 Prose keeps a reading measure of at most 72 characters; diffs and consoles may use
@@ -1536,9 +1131,8 @@
             content hashes, a check shows <code>{"verifierId": "typecheck"}</code>, a result shows
             <code>{"status":"completed","evidence":[…]}</code>. Each known tool gets a presenter
             that shows what a developer reads: an edit opens to its diff, a check to its command and
-            result, a read to the lines it read. The raw arguments stay one level deeper under
-            "Technical details", so the owner decision that every call shows what went in and out
-            still holds.
+            result, a read to the lines it read. The raw arguments stay one level deeper under "Raw
+            data", so the owner decision that every call shows what went in and out still holds.
           </p>
         </div>
         <table class="wf-tbl">
@@ -1614,8 +1208,10 @@
             the composer, not somewhere in the scrolled column. The card's title is the question
             itself. Below it, what exactly would happen (the command, the files, the address) and in
             one sentence why it needs the person. The answers are buttons with number keys. The card
-            uses the accent rule, not an amber block: waiting for a person is normal work, not a
-            warning.
+            uses the accent rule, not an amber block: the card is where the work goes on. Only the
+            sign that says from afar that somebody waits is amber (<a href="messages.html#mapping"
+              >from state to level</a
+            >).
           </p>
         </div>
         <div class="wf-approval wf-spec-stack" id="wf-approval-decisions">
@@ -1659,7 +1255,7 @@
               </button>
               <button type="button" class="wf-spec-btn">
                 <kbd class="wf-spec-key">4</kbd>
-                <span data-de="Ablehnen und erklären …">Deny and tell Keiko…</span>
+                <span data-de="Ablehnen und Keiko schreiben…">Deny and tell Keiko…</span>
               </button>
             </div>
           </article>
@@ -1685,6 +1281,29 @@
               </button>
             </div>
           </article>
+          <!-- push card -->
+          <article class="wf-spec-card wf-spec-decision wf-spec-stack" id="wf-approval-push">
+            <h3 data-de="Darf Keiko diesen Commit zu GitHub pushen?">
+              May Keiko push this commit to GitHub?
+            </h3>
+            <code>3f2a91c · fix/duration-format → oscharko-dev/keiko</code>
+            <p class="wf-spec-meta" data-de="Er geht auf den Branch der Aufgabe, nicht auf dev.">
+              It goes to the task&#x27;s own branch, not to dev.
+            </p>
+            <details>
+              <summary><span data-de="Details">Details</span></summary>
+              <p class="wf-spec-meta">KEIKO-128 · remote origin · base dev 9e5ed72</p>
+            </details>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn wf-spec-primary">
+                <kbd class="wf-spec-key">1</kbd>
+                <span data-de="Einmal erlauben">Allow once</span></button
+              ><button type="button" class="wf-spec-btn">
+                <kbd class="wf-spec-key">2</kbd> <span data-de="Ablehnen">Deny</span>
+              </button>
+            </div>
+          </article>
+          <!-- /push card -->
           <p
             class="wf-spec-meta"
             data-de="Kleines Fenster: Der Text scrollt, die Antworten bleiben sichtbar."
@@ -1784,16 +1403,23 @@
                 Longer messages belong to the text above, so the row stays low.
               </li>
               <li>
-                Answers: the safest first-choice is focused; Deny is always present; keys 1–4.
+                Answers: a question takes the focus from nobody; Deny is always present; keys 1–4.
               </li>
               <li>"Deny and tell Keiko…" puts the cursor in the composer to explain.</li>
               <li>
-                Key 4 is "Deny and tell Keiko…". Number keys act only while the card has focus or
-                the composer is empty, never while typing.
+                Key 4 is "Deny and tell Keiko…". Number keys, Enter and Space act only while the
+                focus is in the card; an empty composer is a text field too.
               </li>
               <li>
-                "Allow for this task" stays inside the Authority Envelope of the task and never
-                widens it.
+                "Allow for this task" covers exactly this command until the task ends, whichever
+                agent asks, and the card says so. It stays inside the Authority Envelope of the task
+                and never widens it.
+              </li>
+              <li>
+                One card for every decision, push included: white card, green rule, the question as
+                its title, "Allow once" / "Einmal erlauben". Today's grey card with a facts table
+                ("Geprüftes Übermittlungsziel"), the title "Push" and "Einmal genehmigen" becomes
+                this one; the facts that decide stand in one line, the rest under Details.
               </li>
               <li>
                 The primary button is neutral; the accent is only the left rule that marks a
@@ -1812,7 +1438,10 @@
             <ul>
               <li>Stack labels ("INPUT NEEDED", "Runtime questions", "Approval", "Approve?").</li>
               <li>Tint the card amber or red; red stays for real failures.</li>
-              <li>Repeat the ask three times (status line, button and card).</li>
+              <li>
+                Repeat the ask. One line says that somebody waits, the card asks; no third place
+                says it again in words.
+              </li>
               <li>
                 Tell the person what Keiko does not store in the card; that belongs in the Trust
                 Center.
@@ -1854,7 +1483,7 @@
         <div class="wf-approval wf-spec-card wf-spec-stack" id="wf-approval-review">
           <div class="wf-spec-title">
             <span class="ico" data-licon="code" aria-hidden="true"></span>
-            <h3 data-de="Änderungen prüfen">Review changes</h3>
+            <h3 data-de="Änderungen ansehen">Review changes</h3>
           </div>
           <div class="wf-spec-actions">
             <button type="button" class="wf-spec-btn" aria-pressed="true" data-de="Dieser Schritt">
@@ -1868,7 +1497,8 @@
             <div class="wf-spec-filelist">
               <h4 data-de="Geänderte Dateien">Changed files</h4>
               <button type="button" class="wf-spec-btn" aria-pressed="true">
-                <code>settings.ts</code> · +4 −2 <span aria-hidden="true">✓</span>
+                <code>settings.ts</code> · +4 −2
+                <span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span>
               </button>
               <button type="button" class="wf-spec-btn" aria-pressed="false">
                 <code>settings.test.ts</code> · +2 −0
@@ -1938,62 +1568,1237 @@ Please also check empty values.</textarea>
         </div>
       </section>
 
+      <!-- 07b PROJECT -->
+      <section class="sec" id="project">
+        <div class="sec-head">
+          <div class="num">07b — OVERVIEW · DRAFT, NOT DECIDED</div>
+          <h2>OpenCode knows the code, Keiko knows the project</h2>
+          <p>
+            One column on the right collects what only Keiko knows about the task: its pull request
+            with checks and comments, its subagents, its sources and its files. It stays closed
+            until the person opens it. When something needs them, the button in the header says so;
+            nothing jumps. <a href="?lang=de#project">Deutsch</a> · <a href="?#project">English</a>.
+          </p>
+        </div>
+        <div class="wf-stage wf-stage-c">
+          <fieldset class="wf-switch" aria-label="Project column state">
+            <button type="button" data-state="closed" aria-pressed="false">
+              <span data-de="Zu, mit Hinweis">Closed, with a hint</span>
+            </button>
+            <button type="button" data-state="red" aria-pressed="true">
+              <span data-de="Rote Prüfung">Red check</span>
+            </button>
+            <button type="button" data-state="agents" aria-pressed="false">
+              <span data-de="Subagenten arbeiten">Subagents at work</span>
+            </button>
+            <button type="button" data-state="fixed" aria-pressed="false">
+              <span data-de="Behoben">Fixed</span>
+            </button>
+          </fieldset>
+          <figure
+            class="wf-win wf-proj"
+            id="wf-project"
+            data-state="red"
+            aria-label="Coding Workbench with the project column"
+          >
+            <div class="wf-head">
+              <span data-mark="workbench" data-size="16"></span
+              ><span class="ttl" data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
+                >Show durations under 10 s with one decimal</span
+              >
+              <span class="act"
+                ><span class="wf-btn ghost"
+                  ><span class="ico" data-licon="compare" data-size="14" aria-hidden="true"></span
+                  ><span class="wf-lb" data-de="Änderungen">Changes</span>
+                  <span class="wf-add">+6</span> <span class="wf-del">−2</span></span
+                >
+                <span class="wf-btn ghost"
+                  ><span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                  ><span class="wf-lb" data-de="Verlauf">History</span></span
+                >
+                <span class="wf-btn" data-show="closed red"
+                  ><span
+                    class="ico"
+                    data-licon="panelRight"
+                    data-size="14"
+                    aria-hidden="true"
+                  ></span
+                  ><span class="wf-lb" data-de="Übersicht">Overview</span
+                  ><span class="wf-flag bad"
+                    ><span class="ico" data-licon="error" data-size="12" aria-hidden="true"></span
+                    ><span>1</span> <span class="wf-lx" data-de="fehlgeschlagen">failed</span></span
+                  ></span
+                ><span class="wf-btn" data-show="agents"
+                  ><span
+                    class="ico"
+                    data-licon="panelRight"
+                    data-size="14"
+                    aria-hidden="true"
+                  ></span
+                  ><span class="wf-lb" data-de="Übersicht">Overview</span
+                  ><span class="wf-flag live"
+                    ><span data-mark="agent" data-size="12"></span><span>2</span>
+                    <span class="wf-lx" data-de="arbeiten">working</span></span
+                  ></span
+                >
+                <span class="wf-btn" data-show="fixed"
+                  ><span
+                    class="ico"
+                    data-licon="panelRight"
+                    data-size="14"
+                    aria-hidden="true"
+                  ></span
+                  ><span class="wf-lb" data-de="Übersicht">Overview</span></span
+                >
+                <span class="wf-btn ghost"
+                  ><span class="ico" data-licon="plus" data-size="14" aria-hidden="true"></span
+                  ><span class="wf-name" data-de="Neue Aufgabe">New task</span></span
+                >
+                <span class="wf-btn ghost"
+                  ><span class="ico" data-licon="ellipsis" data-size="14" aria-hidden="true"></span
+                  ><span class="wf-name" data-de="Weitere Aktionen">More</span></span
+                ></span
+              >
+            </div>
+            <div class="wf-side-box" data-show="red agents fixed">
+              <aside class="wf-side" tabindex="0" aria-label="Overview" data-de-label="Übersicht">
+                <div class="wf-side-hd">
+                  <b data-de="Übersicht">Overview</b
+                  ><span class="wf-btn ghost"
+                    ><span
+                      class="ico"
+                      data-licon="panelRight"
+                      data-size="14"
+                      aria-hidden="true"
+                    ></span
+                    ><span class="wf-name" data-de="Übersicht schließen"
+                      >Close the overview</span
+                    ></span
+                  >
+                </div>
+                <div class="wf-from" data-show="agents">
+                  <div class="wf-item">
+                    <span data-mark="chat" data-size="14"></span
+                    ><span class="tx"
+                      ><span class="nm"
+                        ><span data-de="Vom Chat beauftragt">Assigned by the chat</span></span
+                      ><span class="sb"
+                        ><span data-de="Meldet sich, wenn fertig oder blockiert"
+                          >Reports back when finished or blocked</span
+                        ></span
+                      ></span
+                    ><span class="en"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="13"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                </div>
+                <div class="" data-show="agents">
+                  <section>
+                    <h4>
+                      <span data-de="Subagenten">Subagents</span
+                      ><span><span data-de="2 arbeiten">2 working</span></span>
+                    </h4>
+                    <div class="wf-item">
+                      <span data-mark="agent" data-size="14"></span
+                      ><span class="tx"
+                        ><span class="nm"
+                          ><span data-de="Aufrufer von formatDuration suchen"
+                            >Find callers of formatDuration</span
+                          ></span
+                        ><span class="sb"
+                          ><span data-de="arbeitet seit 42 s">working for 42 s</span></span
+                        ></span
+                      ><span class="en"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                    <div class="wf-item">
+                      <span data-mark="agent" data-size="14"></span
+                      ><span class="tx"
+                        ><span class="nm"
+                          ><span data-de="Tests für Grenzfälle schreiben"
+                            >Write tests for edge cases</span
+                          ></span
+                        ><span class="sb"
+                          ><span data-de="arbeitet seit 18 s">working for 18 s</span></span
+                        ></span
+                      ><span class="en"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                    <div class="wf-item">
+                      <span
+                        class="ico ok"
+                        data-licon="check"
+                        data-size="14"
+                        aria-hidden="true"
+                      ></span
+                      ><span class="tx"
+                        ><span class="nm"
+                          ><span data-de="Regeln zur Formatierung lesen"
+                            >Read the formatting rules</span
+                          ></span
+                        ><span class="sb"
+                          ><span data-de="fertig, Bericht liegt vor"
+                            >done, report available</span
+                          ></span
+                        ></span
+                      ><span class="en"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                  </section>
+                </div>
+                <div class="" data-show="red">
+                  <section>
+                    <h4><span data-de="Pull Request">Pull request</span></h4>
+                    <div class="wf-item">
+                      <span
+                        class="ico"
+                        data-licon="pullRequest"
+                        data-size="14"
+                        aria-hidden="true"
+                      ></span
+                      ><span class="tx"
+                        ><span class="nm"
+                          >#212
+                          <span data-de="Dauer unter 10 s mit einer Nachkommastelle"
+                            >Show durations under 10 s with one decimal</span
+                          ></span
+                        ><span class="sb"
+                          ><span data-de="Entwurf · vor 1 Min.">Draft · 1 min ago</span></span
+                        ></span
+                      ><span class="en"
+                        ><span
+                          class="ico"
+                          data-licon="external"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                    <div class="wf-fail">
+                      <div class="wf-item">
+                        <span
+                          class="ico bad"
+                          data-licon="error"
+                          data-size="14"
+                          aria-hidden="true"
+                        ></span
+                        ><span class="tx"
+                          ><span class="nm"
+                            ><span data-de="1 von 12 Prüfungen fehlgeschlagen"
+                              >1 of 12 checks failed</span
+                            ></span
+                          ><span class="sb">unit / node 26</span></span
+                        >
+                      </div>
+                      <pre>
+report.test.ts:31
+expected "1 s"
+received "1.0 s"</pre>
+                      <p class="src" data-de="Aus GitHub, vor 1 Min. gelesen">
+                        From GitHub, read 1 min ago
+                      </p>
+                      <div class="acts">
+                        <span class="wf-btn primary" data-de="Beheben lassen">Fix it</span
+                        ><span class="wf-btn" data-de="Erneut laufen lassen">Run again</span>
+                      </div>
+                    </div>
+                    <div class="wf-item">
+                      <span
+                        class="ico ok"
+                        data-licon="check"
+                        data-size="14"
+                        aria-hidden="true"
+                      ></span
+                      ><span class="tx"
+                        ><span class="nm"
+                          ><span data-de="11 Prüfungen bestanden">11 checks passed</span></span
+                        ></span
+                      ><span class="en"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                  </section>
+                </div>
+                <div class="" data-show="fixed">
+                  <section>
+                    <h4><span data-de="Pull Request">Pull request</span></h4>
+                    <div class="wf-item">
+                      <span
+                        class="ico"
+                        data-licon="pullRequest"
+                        data-size="14"
+                        aria-hidden="true"
+                      ></span
+                      ><span class="tx"
+                        ><span class="nm"
+                          >#212
+                          <span data-de="Dauer unter 10 s mit einer Nachkommastelle"
+                            >Show durations under 10 s with one decimal</span
+                          ></span
+                        ><span class="sb"
+                          ><span data-de="Entwurf · gerade eben">Draft · just now</span></span
+                        ></span
+                      ><span class="en"
+                        ><span
+                          class="ico"
+                          data-licon="external"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                    <div class="wf-item">
+                      <span
+                        class="ico ok"
+                        data-licon="check"
+                        data-size="14"
+                        aria-hidden="true"
+                      ></span
+                      ><span class="tx"
+                        ><span class="nm"
+                          ><span data-de="12 von 12 Prüfungen bestanden"
+                            >12 of 12 checks passed</span
+                          ></span
+                        ></span
+                      ><span class="en"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                    <div class="acts">
+                      <span class="wf-btn primary" data-de="Zum Review freigeben"
+                        >Mark ready for review</span
+                      >
+                    </div>
+                  </section>
+                </div>
+                <div class="" data-show="red">
+                  <section>
+                    <h4>
+                      <span data-de="Kommentare">Comments</span
+                      ><span><span data-de="2 offen">2 open</span></span>
+                    </h4>
+                    <div class="wf-item">
+                      <span
+                        class="ico"
+                        data-licon="comment"
+                        data-size="14"
+                        aria-hidden="true"
+                      ></span
+                      ><span class="tx"
+                        ><span class="nm"
+                          ><span data-de="Bitte auch NaN abdecken."
+                            >Please cover NaN as well.</span
+                          ></span
+                        ><span class="sb">mlang · duration.ts:14</span></span
+                      ><span class="en"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                    <div class="wf-item">
+                      <span
+                        class="ico"
+                        data-licon="comment"
+                        data-size="14"
+                        aria-hidden="true"
+                      ></span
+                      ><span class="tx"
+                        ><span class="nm"
+                          ><span data-de="Liest ein Screenreader den Strich vor?"
+                            >Is the dash read out by screen readers?</span
+                          ></span
+                        ><span class="sb">tbauer · duration.ts:13</span></span
+                      ><span class="en"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                    <div class="acts">
+                      <span class="wf-btn" data-de="Beide in die Aufgabe übernehmen"
+                        >Add both to the task</span
+                      >
+                    </div>
+                  </section>
+                </div>
+                <div class="" data-show="fixed">
+                  <section>
+                    <h4>
+                      <span data-de="Kommentare">Comments</span
+                      ><span><span data-de="alle erledigt">all resolved</span></span>
+                    </h4>
+                    <div class="wf-item">
+                      <span
+                        class="ico ok"
+                        data-licon="check"
+                        data-size="14"
+                        aria-hidden="true"
+                      ></span
+                      ><span class="tx"
+                        ><span class="nm"
+                          ><span data-de="2 Kommentare beantwortet">2 comments answered</span></span
+                        ></span
+                      ><span class="en"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                  </section>
+                </div>
+                <section>
+                  <h4><span data-de="Quellen">Sources</span></h4>
+                  <div class="wf-item">
+                    <span data-mark="jira" data-size="14"></span
+                    ><span class="tx"
+                      ><span class="nm"
+                        >KEIKO-128
+                        <span data-de="Dauern sind schwer lesbar"
+                          >Durations are hard to read</span
+                        ></span
+                      ><span class="sb"
+                        ><span data-de="Jira · dieser Aufgabe zugewiesen"
+                          >Jira · assigned to this task</span
+                        ></span
+                      ></span
+                    ><span class="en"
+                      ><span
+                        class="ico"
+                        data-licon="external"
+                        data-size="13"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="wf-item">
+                    <span data-mark="pod" data-size="14"></span
+                    ><span class="tx"
+                      ><span class="nm"
+                        ><span data-de="Frontend-Richtlinien">Frontend guidelines</span></span
+                      ><span class="sb"
+                        ><span data-de="Knowledge Pod · 2 Stellen verwendet"
+                          >Knowledge Pod · 2 passages used</span
+                        ></span
+                      ></span
+                    ><span class="en"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="13"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="wf-item">
+                    <span data-mark="confluence" data-size="14"></span
+                    ><span class="tx"
+                      ><span class="nm">Confluence</span
+                      ><span class="sb"
+                        ><span data-de="Verbindung · noch nicht verwendet"
+                          >Connection · not used yet</span
+                        ></span
+                      ></span
+                    >
+                  </div>
+                </section>
+                <section>
+                  <h4>
+                    <span data-de="Dateien">Files</span
+                    ><span><span data-de="öffnen im Editor">open in the Editor</span></span>
+                  </h4>
+                  <div class="wf-item">
+                    <span data-file="duration.ts" data-size="16"></span
+                    ><span class="tx"
+                      ><span class="nm">duration.ts</span><span class="sb">src/format</span></span
+                    ><span class="en"
+                      ><span class="wf-add">+4</span> <span class="wf-del">−2</span></span
+                    >
+                  </div>
+                  <div class="wf-item">
+                    <span data-file="duration.test.ts" data-size="16"></span
+                    ><span class="tx"
+                      ><span class="nm">duration.test.ts</span
+                      ><span class="sb">src/format</span></span
+                    ><span class="en"><span class="wf-add">+2</span></span>
+                  </div>
+                </section>
+                <section>
+                  <h4><span data-de="Diese Aufgabe">This task</span></h4>
+                  <div class="wf-item">
+                    <span class="ico" data-licon="folder" data-size="14" aria-hidden="true"></span
+                    ><span class="tx"
+                      ><span class="nm">keiko</span
+                      ><span class="sb"
+                        ><span data-de="eigener lokaler Ordner">own local folder</span></span
+                      ></span
+                    >
+                  </div>
+                  <div class="wf-item">
+                    <span class="ico" data-licon="branch" data-size="14" aria-hidden="true"></span
+                    ><span class="tx"
+                      ><span class="nm">fix/duration-format</span
+                      ><span class="sb"><span data-de="von dev">from dev</span></span></span
+                    >
+                  </div>
+                  <div class="wf-item">
+                    <span class="ico" data-licon="tokens" data-size="14" aria-hidden="true"></span
+                    ><span class="tx"
+                      ><span class="nm"
+                        ><span data-de="Kontext zu 38 % belegt">Context 38% used</span></span
+                      ></span
+                    >
+                  </div>
+                  <div class="wf-item">
+                    <span class="ico" data-licon="info" data-size="14" aria-hidden="true"></span
+                    ><span class="tx"
+                      ><span class="nm"><span data-de="Details">Details</span></span></span
+                    ><span class="en"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="13"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                </section>
+              </aside>
+            </div>
+            <div class="wf-main">
+              <section
+                class="wf-scroll"
+                tabindex="0"
+                aria-label="Conversation"
+                data-de-label="Gespräch"
+              >
+                <div class="wf-col">
+                  <div class="wf-you">
+                    <small data-de="Du">You</small
+                    ><span
+                      data-de="Setze KEIKO-128 um: Dauern unter 10 s sollen eine Nachkommastelle zeigen."
+                      >Implement KEIKO-128: durations under 10 s should show one decimal.</span
+                    >
+                  </div>
+                  <div class="" data-show="agents">
+                    <div class="wf-prose">
+                      <span
+                        data-de="Ich teile das auf: Zwei Subagenten sehen sich die Aufrufer und die Grenzfälle an, während ich den Formatierer ändere."
+                        >I split this up: two subagents look at the callers and the edge cases while
+                        I change the formatter.</span
+                      >
+                    </div>
+                    <div class="wf-row">
+                      <span class="ic run"><span class="c-live" aria-hidden="true"></span></span
+                      ><span class="nm" data-de="Datei bearbeiten">Edit file</span
+                      ><span class="sub">src/format/duration.ts</span>
+                    </div>
+                  </div>
+                  <div class="" data-show="closed red fixed">
+                    <div class="wf-prose">
+                      <span
+                        data-de="Fertig. Dauern unter 10 s zeigen eine Nachkommastelle, ungültige Werte einen Strich."
+                        >Done. Durations below 10 s show one decimal, invalid values a dash.</span
+                      >
+                    </div>
+                  </div>
+                  <div class="" data-show="closed red fixed">
+                    <div class="wf-turn">
+                      <div class="hd">
+                        <b data-de="2 Dateien geändert">2 files changed</b
+                        ><span><span class="wf-add">+6</span> <span class="wf-del">−2</span></span>
+                      </div>
+                      <ul class="wf-checks">
+                        <li class="ok">
+                          <span
+                            class="ico"
+                            data-licon="check"
+                            data-size="14"
+                            aria-hidden="true"
+                          ></span
+                          ><span data-de="Tests bestanden">Tests passed</span>
+                        </li>
+                      </ul>
+                      <div class="acts">
+                        <span class="wf-btn" data-de="Änderungen ansehen">Review changes</span
+                        ><span class="wf-btn ghost last" data-de="Rückgängig machen">Undo</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="" data-show="closed red fixed">
+                    <div class="wf-row wf-group">
+                      <span
+                        class="ico"
+                        data-licon="pullRequest"
+                        data-size="13"
+                        aria-hidden="true"
+                      ></span
+                      ><span data-de="Pull Request #212 als Entwurf erstellt"
+                        >Draft pull request #212 created</span
+                      >
+                    </div>
+                  </div>
+                  <div class="" data-show="fixed">
+                    <div class="wf-you">
+                      <small data-de="Du">You</small
+                      ><span data-de="Behebe die fehlgeschlagene Prüfung."
+                        >Fix the failed check.</span
+                      ><span class="wf-from-gh"
+                        ><span
+                          class="ico"
+                          data-licon="pullRequest"
+                          data-size="12"
+                          aria-hidden="true"
+                        ></span
+                        ><span data-de="Aus GitHub: unit / node 26, mit Fehlertext"
+                          >From GitHub: unit / node 26, with its error text</span
+                        ></span
+                      >
+                    </div>
+                    <div class="wf-prose">
+                      <span
+                        data-de="Der Test für den Bericht erwartete noch das alte Format. Ich habe die Erwartung angepasst und gepusht."
+                        >The report test still expected the old format. I changed the expectation
+                        and pushed.</span
+                      >
+                    </div>
+                  </div>
+                </div>
+              </section>
+              <div class="wf-dock">
+                <div class="wf-dock-in">
+                  <div class="wf-status" data-show="agents">
+                    <span class="dot live"></span
+                    ><b data-de="Arbeitet mit 2 Subagenten">Working with 2 subagents</b
+                    ><span class="right" data-de="Esc: anhalten">Esc stops</span>
+                  </div>
+                  <div class="wf-box">
+                    <div class="ph" data-de="Antwort oder nächste Änderung…">
+                      Reply or ask for a change…
+                    </div>
+                    <div class="bar">
+                      <span class="wf-chip"
+                        ><span
+                          class="ico"
+                          data-licon="plus"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                        ><span class="wf-name" data-de="Anhängen">Attach</span></span
+                      ><span class="wf-chip mono">deepseek-4.1-flash</span
+                      ><span class="wf-chip wf-xs"
+                        ><span
+                          class="ico"
+                          data-licon="gauge"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span></span
+                      ><span class="wf-chip"
+                        ><span
+                          class="ico"
+                          data-licon="shield"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                        ><span class="wf-lb" data-de="Beaufsichtigt">Supervised</span></span
+                      ><span class="wf-chip"
+                        ><span
+                          class="ico"
+                          data-licon="spark"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                        ><span class="wf-lb">Skills</span></span
+                      ><span class="wf-chip wf-xs"
+                        ><span
+                          class="ico"
+                          data-licon="plug"
+                          data-size="13"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                      <span class="wf-send idle" data-show="closed red fixed"
+                        ><span
+                          class="ico"
+                          data-licon="send"
+                          data-size="16"
+                          aria-hidden="true"
+                        ></span
+                        ><span class="wf-sr" data-de="Senden">Send</span></span
+                      ><span class="wf-send stop" data-show="agents"
+                        ><span
+                          class="ico"
+                          data-licon="stop"
+                          data-size="16"
+                          aria-hidden="true"
+                        ></span
+                        ><span class="wf-sr" data-de="Stopp">Stop</span></span
+                      >
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </figure>
+        </div>
+        <h3 style="margin-top: 28px">The hint in the header</h3>
+        <div class="wf-flags wf-approval" id="wf-flags">
+          <div>
+            <span class="wf-btn"
+              ><span class="ico" data-licon="panelRight" data-size="14" aria-hidden="true"></span
+              ><span data-de="Übersicht">Overview</span></span
+            ><span data-de="Nichts Neues">Nothing new</span>
+          </div>
+          <div>
+            <span class="wf-btn"
+              ><span class="ico" data-licon="panelRight" data-size="14" aria-hidden="true"></span
+              ><span data-de="Übersicht">Overview</span
+              ><span class="wf-flag"
+                ><span class="ico" data-licon="clock" data-size="12" aria-hidden="true"></span
+                ><span data-de="8 von 12">8 of 12</span></span
+              ></span
+            ><span data-de="Prüfungen laufen">Checks running</span>
+          </div>
+          <div>
+            <span class="wf-btn"
+              ><span class="ico" data-licon="panelRight" data-size="14" aria-hidden="true"></span
+              ><span data-de="Übersicht">Overview</span
+              ><span class="wf-flag"
+                ><span data-mark="agent" data-size="12"></span
+                ><span data-de="2 arbeiten">2 working</span></span
+              ></span
+            ><span data-de="Subagenten arbeiten">Subagents at work</span>
+          </div>
+          <div>
+            <span class="wf-btn"
+              ><span class="ico" data-licon="panelRight" data-size="14" aria-hidden="true"></span
+              ><span data-de="Übersicht">Overview</span
+              ><span class="wf-flag"
+                ><span class="ico" data-licon="comment" data-size="12" aria-hidden="true"></span
+                ><span data-de="2 neu">2 new</span></span
+              ></span
+            ><span data-de="Neuer Kommentar">A new comment</span>
+          </div>
+          <div>
+            <span class="wf-btn"
+              ><span class="ico" data-licon="panelRight" data-size="14" aria-hidden="true"></span
+              ><span data-de="Übersicht">Overview</span
+              ><span class="wf-flag bad"
+                ><span class="ico" data-licon="error" data-size="12" aria-hidden="true"></span
+                ><span data-de="1 fehlgeschlagen">1 failed</span></span
+              ></span
+            ><span data-de="Fehlgeschlagene Prüfung, das einzige Rot"
+              >A failed check, the only red</span
+            >
+          </div>
+        </div>
+        <h3 style="margin-top: 28px">The way from the ticket to the green pull request</h3>
+        <ol class="wf-path wf-approval" id="wf-path">
+          <li class="">
+            <span data-mark="jira" data-size="18"></span><b data-de="Ticket">Ticket</b
+            ><span data-de="KEIKO-128 mit Beschreibung, Kriterien und Kommentaren"
+              >KEIKO-128 with description, criteria and comments</span
+            ><span class="you" data-de="Du weist es zu">You assign it</span>
+          </li>
+          <li class="">
+            <span data-mark="pod" data-size="18"></span><b data-de="Wissen">Knowledge</b
+            ><span data-de="2 Stellen aus den Frontend-Richtlinien"
+              >2 passages from the frontend guidelines</span
+            >
+          </li>
+          <li class="">
+            <span class="ico" data-licon="compare" data-size="18" aria-hidden="true"></span
+            ><b data-de="Änderung">Change</b><span data-de="2 Dateien, +6 −2">2 files, +6 −2</span
+            ><span class="you" data-de="Du siehst sie an">You look at it</span>
+          </li>
+          <li class="ok">
+            <span class="ico" data-licon="check" data-size="18" aria-hidden="true"></span
+            ><b data-de="Prüfung">Check</b
+            ><span data-de="Tests bestanden, auf diesem Computer"
+              >Tests passed on this computer</span
+            >
+          </li>
+          <li class="">
+            <span class="ico" data-licon="pullRequest" data-size="18" aria-hidden="true"></span
+            ><b data-de="Pull Request">Pull request</b
+            ><span data-de="#212 als Entwurf, mit KEIKO-128 verknüpft"
+              >#212 as a draft, linked to KEIKO-128</span
+            ><span class="you" data-de="Du erlaubst den Push">You allow the push</span>
+          </li>
+          <li class="bad">
+            <span class="ico" data-licon="error" data-size="18" aria-hidden="true"></span
+            ><b data-de="Rote Prüfung">Red check</b
+            ><span data-de="unit / node 26 fehlgeschlagen, mit Fehlertext"
+              >unit / node 26 failed, with its error text</span
+            ><span class="you" data-de="Du wählst „Beheben lassen“">You choose “Fix it”</span>
+          </li>
+          <li class="ok">
+            <span class="ico" data-licon="success" data-size="18" aria-hidden="true"></span
+            ><b data-de="Behoben">Fixed</b
+            ><span data-de="12 von 12 Prüfungen bestanden">12 of 12 checks passed</span
+            ><span class="you" data-de="Du gibst es zum Review frei"
+              >You mark it ready for review</span
+            >
+          </li>
+        </ol>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Do</h3>
+            <ul>
+              <li>Show only what exists. No pull request, no section; no empty boxes.</li>
+              <li>
+                Order by what needs the person: failed check, comments, then what works, then what
+                was used.
+              </li>
+              <li>
+                One filled button at a time: a failed check of this run first, then a failed check
+                on GitHub, then the review. While a decision waits there is none, its card carries
+                the green rule. The send button is filled only when there is text to send.
+              </li>
+              <li>
+                “Fix it” sends one short message of the person into the conversation. The error text
+                or comment travels beside it in a field of its own, marked as text from GitHub,
+                never inside the person's words. Edits, commands and the push follow the access mode
+                as always.
+              </li>
+              <li>“Run again” asks with the same confirmation as in the chat, in the dock.</li>
+              <li>
+                The hint shows one thing, the most urgent: failed check, new comment, subagents,
+                running checks. Only a failed check is red; everything else is neutral. A new
+                comment is no longer new once the column was opened; a failed check stays until it
+                is green.
+              </li>
+              <li>
+                A change of the hint is announced once, politely, in words (“1 check failed”); a
+                running count is not. The end of a run is announced the same way (“Done, 2 files
+                changed”), also when no status line is shown.
+              </li>
+              <li>
+                The name is “Overview” / “Übersicht”. A Project Pod is a source inside it and keeps
+                its own name.
+              </li>
+              <li>
+                Its last group, “This task”, takes in today's information popover: folder, branch,
+                context used, setup. Its Details hold task id, tokens, compactions, versions and
+                where the folder lies. Model and mode stand in the composer and are not repeated.
+              </li>
+              <li>
+                The button says whether the column is open (aria-expanded). Beside the conversation
+                it is not modal and the focus stays on the button. Over the conversation the covered
+                part is inert and the focus moves to the column's title. Closing always returns it
+                to the button. In reading order the column follows the header.
+              </li>
+              <li>
+                Escape closes the column only while the focus is in it. It stops a run only from the
+                message field or the conversation, as today.
+              </li>
+              <li>
+                Text from GitHub names its origin and age. It never adds rights: what Keiko may do
+                is set by the person.
+              </li>
+              <li>
+                A subagent row opens its report; its own steps follow once the feed carries them.
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Don't</h3>
+            <ul>
+              <li>
+                Don't open the column by itself, and don't move the conversation when a state
+                changes.
+              </li>
+              <li>
+                Don't use red for a running, blocked or unread check. Red is a check that failed.
+              </li>
+              <li>
+                Don't repeat it: the three delivery cards of today leave the conversation, one line
+                stays.
+              </li>
+              <li>Don't add a second connector, diff or file view. Rows open the existing ones.</li>
+            </ul>
+          </div>
+        </div>
+        <h3 style="margin-top: 28px">States</h3>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>The column shows</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>No GitHub connection</td>
+              <td>The section is not there. The group “This task” offers “Connect GitHub” once.</td>
+            </tr>
+            <tr>
+              <td>Sign-in expired, or a gateway asks for it again</td>
+              <td>
+                One calm line: “GitHub needs a new sign-in”, with “Sign in”. The last known state
+                stays, with its age.
+              </td>
+            </tr>
+            <tr>
+              <td>No Git repository</td>
+              <td>Subagents, sources and files only. No pull request, no branch.</td>
+            </tr>
+            <tr>
+              <td>Many files</td>
+              <td>The first five, then “show 25 more”; the full list is under Changes.</td>
+            </tr>
+            <tr>
+              <td>No pull request yet</td>
+              <td>No section. It appears with the first pull request of the branch.</td>
+            </tr>
+            <tr>
+              <td>Checks still running</td>
+              <td>“8 of 12 checks passed, 4 running”. The hint counts them, neutral.</td>
+            </tr>
+            <tr>
+              <td>Several failed checks</td>
+              <td>
+                The first with its text, the others as rows; “Fix it” covers all of them. More than
+                five: “show n more”.
+              </td>
+            </tr>
+            <tr>
+              <td>State older than 5 minutes</td>
+              <td>
+                The age is shown and the state is read again when the column opens. Never a polling
+                alarm.
+              </td>
+            </tr>
+            <tr>
+              <td>Error text cannot be read</td>
+              <td>
+                The check stays named; “Open on GitHub” replaces the text. “Fix it” stays available.
+              </td>
+            </tr>
+            <tr>
+              <td>Several tasks at once</td>
+              <td>
+                Each Workbench has its own column. The mark on the left rail says which one needs
+                the person.
+              </td>
+            </tr>
+            <tr>
+              <td>Window narrower than 880 px</td>
+              <td>
+                The column takes the place of the conversation, the composer stays. Closing returns
+                to the same line.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <h3 style="margin-top: 28px">What exists</h3>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Part</th>
+              <th>Exists today</th>
+              <th>Missing for this place</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Pull request: number, draft, base, checks counted</td>
+              <td>
+                Part of the run snapshot (CI readiness, journey); shown today as three cards in the
+                conversation
+              </td>
+              <td>
+                Only for a pull request Keiko created in this run. One opened elsewhere on the
+                branch: github.pull-requests finds it, the Workbench does not ask
+              </td>
+            </tr>
+            <tr>
+              <td>Red check: name, file, error text</td>
+              <td>github.check-failures reads it for the chat and for the agent</td>
+              <td>A read for this place: today the screen gets counts only</td>
+            </tr>
+            <tr>
+              <td>Fix the failure</td>
+              <td>Follow-up route of the run; it carries the text of the person only</td>
+              <td>
+                The read above, and a field of its own for text from GitHub in the follow-up
+                contract
+              </td>
+            </tr>
+            <tr>
+              <td>Run again</td>
+              <td>github.rerun-failed-jobs with its confirmation, in the chat</td>
+              <td>The Workbench offers neither the tool nor a button</td>
+            </tr>
+            <tr>
+              <td>Comments: text, author, line</td>
+              <td>github.review-threads and review-comments, for the chat and the agent</td>
+              <td>A read for this place: today the screen gets counts only</td>
+            </tr>
+            <tr>
+              <td>Mark ready for review</td>
+              <td>Mark-ready route, today in the handover card</td>
+              <td>Nothing</td>
+            </tr>
+            <tr>
+              <td>Subagents: name, task, state, report</td>
+              <td>Rows of the activity feed; the number working is in the snapshot</td>
+              <td>Its own steps: the feed carries the report, not the steps</td>
+            </tr>
+            <tr>
+              <td>Sources: assigned ticket, pods, MCP servers, memories</td>
+              <td>Start selection, MCP and memories routes of the run</td>
+              <td>
+                What was used: must be counted from the tool rows; passages per pod are not in the
+                feed
+              </td>
+            </tr>
+            <tr>
+              <td>Files open in the Editor</td>
+              <td>openEditorFile, today from diff and tool rows</td>
+              <td>Counts per file for the whole task</td>
+            </tr>
+            <tr>
+              <td>Assigned by the chat, reports back</td>
+              <td>—</td>
+              <td>All of it; only the place is reserved</td>
+            </tr>
+          </tbody>
+        </table>
+        <h3 style="margin-top: 28px">What to build</h3>
+        <p>Estimated from reading the code, with tests and review, one person. Not measured.</p>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Part</th>
+              <th>Work</th>
+              <th>Size</th>
+              <th>Effort</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Show pull request, checks and comments in counts, subagents, sources, files</td>
+              <td>Data is on the screen today, in other places</td>
+              <td>M</td>
+              <td>3 to 4 days</td>
+            </tr>
+            <tr>
+              <td>Name and error text of a failed check, comment texts</td>
+              <td>One read route over the existing GitHub Pod reads, bounded, with age</td>
+              <td>M</td>
+              <td>2 to 3 days</td>
+            </tr>
+            <tr>
+              <td>Fix it, add comments to the task</td>
+              <td>
+                A separate field for outside text in the follow-up contract, kept apart up to the
+                model, with tests against hostile text
+              </td>
+              <td>M</td>
+              <td>3 to 4 days</td>
+            </tr>
+            <tr>
+              <td>Run again</td>
+              <td>Existing rerun operation plus its confirmation in the dock</td>
+              <td>S to M</td>
+              <td>2 days</td>
+            </tr>
+            <tr>
+              <td>Recognise a pull request Keiko did not create</td>
+              <td>Look up the open pull request of the branch when the column opens</td>
+              <td>M</td>
+              <td>2 to 3 days; the rule for several matches is open</td>
+            </tr>
+            <tr>
+              <td>Passages used per pod</td>
+              <td>The knowledge tool must report count and pod in its activity row</td>
+              <td>M</td>
+              <td>2 to 3 days, contract change</td>
+            </tr>
+            <tr>
+              <td>A subagent&#x27;s own steps</td>
+              <td>The activity feed must carry child sessions</td>
+              <td>L</td>
+              <td>5 days or more, contract, size limits and history</td>
+            </tr>
+            <tr>
+              <td>Assigned by the chat</td>
+              <td>Belongs to the later chat package</td>
+              <td>—</td>
+              <td>not here</td>
+            </tr>
+          </tbody>
+        </table>
+        <h3 style="margin-top: 28px">Actions a button and the chat can share</h3>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>Server route today</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Start, instruct, answer, approve</td>
+              <td>runtime/runs, /follow-up, /questions/answer, /approvals</td>
+            </tr>
+            <tr>
+              <td>Stop, pause, resume, retry, undo</td>
+              <td>/stop, /pause, /resume, /retry, /revert</td>
+            </tr>
+            <tr>
+              <td>Read state and events</td>
+              <td>/runs/:runId, /events, /inbox</td>
+            </tr>
+            <tr>
+              <td>Commit, push, pull request, mark ready</td>
+              <td>git-delivery/…/preview, approve, execute</td>
+            </tr>
+            <tr>
+              <td>Run failed checks again</td>
+              <td>chat only: github.rerun-failed-jobs</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <!-- /07b PROJECT -->
       <!-- 08 CALM -->
       <section class="sec" id="calm">
         <div class="sec-head">
           <div class="num">08 — CALM STATES</div>
-          <h2>A check that did not run is a warning; waiting is not broken</h2>
+          <h2>A check that did not run says why, once, with a way out</h2>
           <p>
-            1.5.19 shows a check that could not run as amber "Cannot run here" with a four-line
-            paragraph and the raw input. A check that did not run is never a calm hint (owner
-            decision 2026-12-18, #4878): since #4878 Keiko runs every check in its own protected
-            area on macOS and Windows without Docker, so a check that still does not run is a defect
-            the person must see. The target shows it as a warning row: what was not checked, that
-            the change is therefore not verified, why, and what to do (Check again, Details with the
-            reason and the next step). The turn summary and the closing sentence never call such a
-            turn verified. Use red for a run that failed, lost data or a security risk. A policy
-            refusal explains the boundary and any action available to the person, following
+            A check that did not run stays visible as a warning (owner decision 2026-12-18, #4878),
+            but short: its name, the real reason, one action. The same reason appears once per task,
+            in the result card; the closed step in the conversation only says "did not run". A turn
+            with such a check is never called checked, and never called failed. Where Keiko finds no
+            check to run, there is a calm line, no warning. Use red for a check or run that failed,
+            lost data or a security risk; levels follow
             <a href="messages.html#mapping">Messages &amp; Feedback</a>. In every test lab a check
             that did not run fails the run.
           </p>
         </div>
         <div class="wf-approval wf-spec-columns" id="wf-approval-errors">
           <div class="wf-spec-card wf-spec-stack wf-spec-warning">
-            <h3 data-de="Fertig, nicht vollständig geprüft">Done, not fully verified</h3>
-            <p class="wf-spec-item">
-              <span class="ico" data-licon="alert" aria-hidden="true"></span>
-              <span data-de="Nicht geprüft: Typprüfung – diese Änderung ist nicht verifiziert.">
-                Not checked: type check – this change is not verified.
-              </span>
+            <h3 class="wf-spec-item">
+              <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ><span data-de="Typprüfung lief nicht">Type check did not run</span>
+            </h3>
+            <p data-de="Keiko konnte die Prüfung auf diesem Computer nicht starten.">
+              Keiko could not start the check on this computer.
             </p>
             <p
               class="wf-spec-meta"
-              data-de="Die Änderungen sind gespeichert. Der geschützte Prüfbereich ist nicht gestartet."
+              data-de="Bitte deine IT, Keikos Hilfsprogramm freizugeben. Dann prüfe erneut."
             >
-              Your changes are saved. The protected check area did not start.
+              Ask your IT to allow Keiko&#x27;s helper program. Then check again.
             </p>
             <div class="wf-spec-actions">
-              <button type="button" class="wf-spec-btn" data-de="Erneut prüfen">Check again</button>
-              <button type="button" class="wf-spec-btn" data-de="Details">Details</button>
+              <span class="wf-btn ghost"
+                ><span data-de="Was tun?">What to do</span
+                ><span
+                  class="ico wf-up"
+                  data-licon="chevron"
+                  data-size="13"
+                  aria-hidden="true"
+                ></span
+              ></span>
+              <button type="button" class="wf-spec-btn">
+                <span data-de="Erneut prüfen">Check again</span>
+              </button>
             </div>
           </div>
           <div class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-spec-item">
-              <span class="ico" data-licon="alert" aria-hidden="true"></span>
-              <span data-de="Hier nicht möglich">Cannot run here</span>
+              <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ><span data-de="Nicht gepusht">Not pushed</span>
             </h3>
-            <p
-              data-de="Diese Prüfung ließ sich nicht abschließen: Windows hat eine Skriptdatei, die sie braucht, nicht ausgeführt, etwa npm oder ein Werkzeug des Projekts. Meist verhindert das eine Regel deiner Organisation."
-            >
-              This check could not be completed: Windows did not run a script file it needs, such as
-              npm or a tool of the project. Usually a rule of your organization prevents that.
+            <p data-de="Dieser Lauf durfte das nicht.">This run was not allowed to do it.</p>
+            <p class="wf-spec-meta" data-de="Mach es selbst im Git-Fenster.">
+              Do it yourself in the Git window.
             </p>
-            <p
-              class="wf-spec-meta"
-              data-de="Das ist keine fehlgeschlagene Prüfung, und deine Änderungen sind gespeichert. Führe die Prüfung dort aus, wo Skriptdateien erlaubt sind, zum Beispiel in deiner Build-Pipeline."
-            >
-              It is not a failing check, and your changes are saved. Run the check where script
-              files are allowed, for example in your build pipeline.
+            <div class="wf-spec-actions">
+              <span class="wf-btn ghost"
+                ><span data-de="Was tun?">What to do</span
+                ><span
+                  class="ico wf-up"
+                  data-licon="chevron"
+                  data-size="13"
+                  aria-hidden="true"
+                ></span
+              ></span>
+              <button type="button" class="wf-spec-btn">
+                <span data-de="Git öffnen">Open Git</span>
+              </button>
+            </div>
+          </div>
+          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
+            <h3 class="wf-spec-item">
+              <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ><span data-de="Tests liefen nicht">Tests did not run</span>
+            </h3>
+            <p data-de="Du hast die Build-Dateien dieses Projekts noch nicht erlaubt.">
+              You have not allowed this project&#x27;s build files yet.
+            </p>
+            <div class="wf-spec-actions">
+              <span class="wf-btn ghost"
+                ><span data-de="Was tun?">What to do</span
+                ><span class="ico" data-licon="chevron" data-size="13" aria-hidden="true"></span
+              ></span>
+              <button type="button" class="wf-spec-btn">
+                <span data-de="Erneut prüfen">Check again</span>
+              </button>
+            </div>
+          </div>
+          <div class="wf-spec-card wf-spec-stack">
+            <h3 class="wf-spec-item">
+              <span data-de="Keine automatische Prüfung">No automatic check</span>
+            </h3>
+            <p class="wf-spec-meta" data-de="Keiko hat für diese Änderung keine gefunden.">
+              Keiko found none for this change.
             </p>
           </div>
           <div class="c-msg c-msg--warn c-msg--compact">
@@ -2179,20 +2984,393 @@ Please also check empty values.</textarea>
           </div>
           <div class="wf-spec-card wf-spec-stack wf-spec-failure">
             <h3 class="wf-spec-item">
-              <span class="ico" data-licon="alert" aria-hidden="true"></span>
-              <span data-de="Lauf fehlgeschlagen">Run failed</span>
+              <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+              ><span data-de="Lauf fehlgeschlagen">Run failed</span>
             </h3>
-            <p data-de="Die Verbindung zum Modell wurde während der Antwort unterbrochen.">
-              The model connection closed during the answer.
+            <p data-de="Die Verbindung zum Modell ist während der Antwort abgebrochen.">
+              The connection to the model broke during the answer.
             </p>
             <div class="wf-spec-actions">
-              <button type="button" class="wf-spec-btn" data-de="Erneut versuchen">Retry</button>
-              <button type="button" class="wf-spec-btn" data-de="Änderungen prüfen">
-                Review changes
+              <span class="wf-btn ghost"
+                ><span data-de="Was tun?">What to do</span
+                ><span class="ico" data-licon="chevron" data-size="13" aria-hidden="true"></span
+              ></span>
+              <button type="button" class="wf-spec-btn wf-spec-primary">
+                <span data-de="Erneut versuchen">Try again</span></button
+              ><button type="button" class="wf-spec-btn">
+                <span data-de="Änderungen ansehen">Review changes</span>
               </button>
             </div>
           </div>
         </div>
+        <h3 style="margin-top: 28px">Every reason, one text</h3>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Reason today</th>
+              <th>The person reads</th>
+              <th>One action</th>
+              <th>Level</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>waiting-for-trust</code></td>
+              <td>
+                You have not allowed this project&#x27;s build files yet.<br /><span lang="de"
+                  >Du hast die Build-Dateien dieses Projekts noch nicht erlaubt.</span
+                >
+              </td>
+              <td>
+                Check again; What to do: Check again. Keiko asks once more when the check starts;
+                allow the build files there. The permission is given in one place only, the decision
+                card.<br /><span lang="de"
+                  >Erneut prüfen; Was tun?: Prüfe erneut. Keiko fragt beim Start der Prüfung noch
+                  einmal; erlaube die Build-Dateien dort.</span
+                >
+              </td>
+              <td>Amber</td>
+            </tr>
+            <tr>
+              <td><code>isolation-unavailable</code></td>
+              <td>
+                Keiko could not start the check on this computer.<br /><span lang="de"
+                  >Keiko konnte die Prüfung auf diesem Computer nicht starten.</span
+                >
+              </td>
+              <td>
+                Check again; What to do: Ask your IT to allow Keiko&#x27;s helper program. Then
+                check again.<br /><span lang="de"
+                  >Erneut prüfen; Was tun?: Bitte deine IT, Keikos Hilfsprogramm freizugeben. Dann
+                  prüfe erneut.</span
+                >
+              </td>
+              <td>Amber</td>
+            </tr>
+            <tr>
+              <td><code>scripts-refused</code></td>
+              <td>
+                Windows did not run a script file this check needs.<br /><span lang="de"
+                  >Windows hat eine Skriptdatei nicht ausgeführt, die diese Prüfung braucht.</span
+                >
+              </td>
+              <td>
+                Check again; What to do: Usually a rule of your organization prevents that. Run the
+                check where script files are allowed, for example in your build pipeline.<br /><span
+                  lang="de"
+                  >Erneut prüfen; Was tun?: Meist verhindert das eine Regel deiner Organisation.
+                  Führe die Prüfung dort aus, wo Skriptdateien erlaubt sind, zum Beispiel in deiner
+                  Build-Pipeline.</span
+                >
+              </td>
+              <td>Amber</td>
+            </tr>
+            <tr>
+              <td><code>dependencies-unavailable</code></td>
+              <td>
+                The project&#x27;s dependencies could not be installed.<br /><span lang="de"
+                  >Die Abhängigkeiten des Projekts ließen sich nicht installieren.</span
+                >
+              </td>
+              <td>
+                Check again; What to do: Check the package source in Settings. Then check again.<br /><span
+                  lang="de"
+                  >Erneut prüfen; Was tun?: Prüfe die Paketquelle in den Einstellungen. Dann prüfe
+                  erneut.</span
+                >
+              </td>
+              <td>Amber</td>
+            </tr>
+            <tr>
+              <td><code>verificationGap.check-not-started</code></td>
+              <td>
+                The reason of the check itself, from the rows above; if none is known: The check
+                could not be carried out.<br /><span lang="de"
+                  >Der Grund der Prüfung selbst, aus den Zeilen oben; ist keiner bekannt: Die
+                  Prüfung ließ sich nicht durchführen.</span
+                >
+              </td>
+              <td>Check again<br /><span lang="de">Erneut prüfen</span></td>
+              <td>Amber</td>
+            </tr>
+            <tr>
+              <td><code>not-run</code></td>
+              <td>
+                A step was skipped, denied or stopped.<br /><span lang="de"
+                  >Ein Schritt wurde übersprungen, abgelehnt oder abgebrochen.</span
+                >
+              </td>
+              <td>Check again<br /><span lang="de">Erneut prüfen</span></td>
+              <td>Amber</td>
+            </tr>
+            <tr>
+              <td><code>verificationGap.budget-exhausted</code></td>
+              <td>
+                The run used up its budget before the check.<br /><span lang="de"
+                  >Das Budget des Laufs war vor der Prüfung verbraucht.</span
+                >
+              </td>
+              <td>Continue<br /><span lang="de">Fortsetzen</span></td>
+              <td>Amber</td>
+            </tr>
+            <tr>
+              <td><code>verificationGap.no-check-run</code></td>
+              <td>
+                Keiko ran no check after the last change.<br /><span lang="de"
+                  >Keiko hat nach der letzten Änderung keine Prüfung gestartet.</span
+                >
+              </td>
+              <td>Check now<br /><span lang="de">Jetzt prüfen</span></td>
+              <td>Amber</td>
+            </tr>
+            <tr>
+              <td><code>no-runnable-steps</code></td>
+              <td>
+                Keiko found none for this change. Title "No automatic check"; where another check
+                ran, the title names the missing one: "Type check did not run".<br /><span lang="de"
+                  >Keiko hat für diese Änderung keine gefunden. Titel „Keine automatische Prüfung“;
+                  lief eine andere Prüfung, nennt der Titel die fehlende: „Typprüfung lief
+                  nicht“.</span
+                >
+              </td>
+              <td>none<br /><span lang="de">keine</span></td>
+              <td>Calm, no icon colour</td>
+            </tr>
+            <tr>
+              <td><code>failed-check, verificationGap.check-failed</code></td>
+              <td>
+                Title “Tests failed”, nothing else: the step in the conversation holds the error
+                text<br /><span lang="de"
+                  >Titel „Tests fehlgeschlagen“, sonst nichts: Der Schritt im Gespräch zeigt den
+                  Fehlertext</span
+                >
+              </td>
+              <td>Let Keiko fix it<br /><span lang="de">Beheben lassen</span></td>
+              <td>Red</td>
+            </tr>
+          </tbody>
+        </table>
+        <h3 style="margin-top: 28px">Said once</h3>
+        <p>
+          While the card states how the request ended, the conversation does not say it again: no
+          second message about the same failure or the same missing check above the card. The step
+          itself stays one closed line with its state at the end; opened, it shows the reason from
+          the table above, word for word. A short reason gives way to the opened help where that
+          begins with the reason in full. The receipt of a commit, push or pull request that did not
+          happen is not repeated above the card, except for what the project's own rules found. The
+          other Git steps, a branch or a staged file, have no line in the card: they stay open with
+          their reason. A list of changes the person has open when the run ends stays open. The
+          error report of a failed run is under "What to do" in the card. The full record stays in
+          Technical events.
+        </p>
+        <h3 id="missed" style="margin-top: 28px">A step that did not happen</h3>
+        <p>
+          Title "Not committed", "Not pushed", "Pull request not opened" (<span lang="de"
+            >Nicht committet, Nicht gepusht, Pull Request nicht geöffnet</span
+          >). Amber, because the person can act; red only where Git itself failed. The line needs a
+          try of this request, which includes the turns Keiko continues on its own: what nobody
+          tried is not reported, and a later success removes it.
+        </p>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Reason today</th>
+              <th>The person reads</th>
+              <th>One action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>approval-required</code></td>
+              <td>It was not approved.<br /><span lang="de">Es wurde nicht genehmigt.</span></td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>approval-invalid</code></td>
+              <td>
+                The approval no longer applied.<br /><span lang="de"
+                  >Die Genehmigung galt nicht mehr.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>authority-denied, policy-block</code></td>
+              <td>
+                This run was not allowed to do it. What to do: Do it yourself in the Git window.<br /><span
+                  lang="de"
+                  >Dieser Lauf durfte das nicht. Was tun?: Mach es selbst im Git-Fenster.</span
+                >
+              </td>
+              <td>Open Git<br /><span lang="de">Git öffnen</span></td>
+            </tr>
+            <tr>
+              <td><code>verification-missing, candidate-not-staged</code></td>
+              <td>
+                No passed check covers the change yet.<br /><span lang="de"
+                  >Keine bestandene Prüfung deckt die Änderung ab.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>verification-failed</code></td>
+              <td>A check failed.<br /><span lang="de">Eine Prüfung ist fehlgeschlagen.</span></td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td>
+                <code
+                  >verification-stale, candidate-drift, repository-drift, remote-drift, issue-drift,
+                  payload-changed</code
+                >
+              </td>
+              <td>
+                The files or the branch changed in the meantime.<br /><span lang="de"
+                  >Die Dateien oder der Branch haben sich inzwischen geändert.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>buffers-dirty</code></td>
+              <td>
+                The editor holds unsaved changes. What to do: Save the files in the editor. Then try
+                again.<br /><span lang="de"
+                  >Im Editor sind ungespeicherte Änderungen. Was tun?: Speichere die Dateien im
+                  Editor. Dann versuche es erneut.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>commit-protected-branch</code></td>
+              <td>
+                Keiko does not commit to a protected branch. What to do: Use a branch of its own for
+                the task.<br /><span lang="de"
+                  >Keiko committet nicht auf einen geschützten Branch. Was tun?: Nimm einen eigenen
+                  Branch für die Aufgabe.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>message-policy, issue-directive</code></td>
+              <td>
+                The commit message does not follow the rules of this project.<br /><span lang="de"
+                  >Die Commit-Nachricht entspricht nicht den Regeln dieses Projekts.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>conflict-markers</code></td>
+              <td>
+                Files still hold merge conflicts.<br /><span lang="de"
+                  >In Dateien stehen noch Merge-Konflikte.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>review-incomplete</code></td>
+              <td>
+                The change could not be shown in full for approval. What to do: Review and commit it
+                in the Git window.<br /><span lang="de"
+                  >Die Änderung ließ sich nicht vollständig zur Genehmigung zeigen. Was tun?: Prüfe
+                  und committe sie im Git-Fenster.</span
+                >
+              </td>
+              <td>Open Git<br /><span lang="de">Git öffnen</span></td>
+            </tr>
+            <tr>
+              <td><code>signing-failed</code></td>
+              <td>
+                Git could not sign the commit. What to do: Check the signing setup of Git. Then try
+                again.<br /><span lang="de"
+                  >Git konnte den Commit nicht signieren. Was tun?: Prüfe die Signatur-Einrichtung
+                  von Git. Dann versuche es erneut.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>github-connection-required, github-access-required</code></td>
+              <td>
+                Keiko has no access to GitHub for this project. What to do: Check the GitHub
+                connection in Knowledge Pods and in Settings. Then try again.<br /><span lang="de"
+                  >Keiko hat für dieses Projekt keinen Zugang zu GitHub. Was tun?: Prüfe die
+                  GitHub-Verbindung in Knowledge Pods und in den Einstellungen. Dann versuche es
+                  erneut.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>checkout-busy</code></td>
+              <td>
+                Another run or Git step was using this folder.<br /><span lang="de"
+                  >Ein anderer Lauf oder Git-Schritt hat diesen Ordner gerade benutzt.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>preflight-block, preflight-failed</code></td>
+              <td>
+                Git or a rule of this project did not allow it. What to do: Look at the branch in
+                the Git window.<br /><span lang="de"
+                  >Git oder eine Regel dieses Projekts hat es nicht zugelassen. Was tun?: Sieh dir
+                  den Branch im Git-Fenster an.</span
+                >
+              </td>
+              <td>Open Git<br /><span lang="de">Git öffnen</span></td>
+            </tr>
+            <tr>
+              <td><code>prepared</code></td>
+              <td>
+                Keiko prepared it but did not carry it out.<br /><span lang="de"
+                  >Keiko hat es vorbereitet, aber nicht ausgeführt.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td>
+                <code>in-flight, provider-failed, ambiguous-remote, execution-uncertain</code>
+              </td>
+              <td>
+                Title “Commit not confirmed”, “Push not confirmed” or “Pull request not confirmed”.
+                There is no confirmation that it happened. What to do: Look in the Git window before
+                you try again.<br /><span lang="de"
+                  >Titel „Commit nicht bestätigt“, „Push nicht bestätigt“ oder „Pull Request nicht
+                  bestätigt“. Es gibt keine Bestätigung, dass es geklappt hat. Was tun?: Sieh im
+                  Git-Fenster nach, bevor du es erneut versuchst.</span
+                >
+              </td>
+              <td>Open Git<br /><span lang="de">Git öffnen</span></td>
+            </tr>
+            <tr>
+              <td><code>execution-failed</code></td>
+              <td>
+                Git reported an error. Level red.<br /><span lang="de"
+                  >Git hat einen Fehler gemeldet. Stufe Rot.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td>any other, for example <code>not-done</code></td>
+              <td>
+                Keiko could not carry it out.<br /><span lang="de"
+                  >Keiko konnte es nicht ausführen.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <h3 style="margin-top: 28px">Other moments</h3>
         <table class="wf-tbl">
           <thead>
             <tr>
@@ -2203,29 +3381,26 @@ Please also check empty values.</textarea>
           </thead>
           <tbody>
             <tr>
-              <td>Check did not run (protected area could not start)</td>
-              <td>
-                Warning row: "Not checked: type check – this change is not verified", why in plain
-                words, that the change is saved, what to do; actions Check again and Details (the
-                reason and the next step, readable for a non-developer). The turn summary counts it
-                as "1 not checked" with the warning icon, and the closing sentence says "not fully
-                verified". It is never shown as passed, never as a calm hint.
-              </td>
-              <td>Amber warning (icon and a thin amber rule), never red, never grey</td>
-            </tr>
-            <tr>
               <td>Command exited non-zero, run continues</td>
               <td>Console card opens, "exit 1" tag, output</td>
-              <td>Neutral "exit 1" tag; no tint, no amber</td>
+              <td>
+                Neutral "exit 1" tag; no tint, no amber. A check that failed (tests, types, build)
+                has the red sign and "failed"
+              </td>
             </tr>
             <tr>
               <td>Run stopped by the person</td>
-              <td>Status "Stopped · Took 1 min 21 s"; summary of what changed so far</td>
-              <td>Neutral</td>
+              <td>
+                The result card with what changed so far; its time reads "Stopped after 1 min 21 s"
+              </td>
+              <td>Info</td>
             </tr>
             <tr>
               <td>Run failed (model error, crash)</td>
-              <td>Status names the cause in words; Retry; the summary keeps what changed</td>
+              <td>
+                The cause in words; Try again first; the result card keeps what changed. A report is
+                offered in ⋯, never as the only way out
+              </td>
               <td>Red icon and thin rule</td>
             </tr>
             <tr>
@@ -2316,13 +3491,109 @@ Please also check empty values.</textarea>
             </tr>
             <tr>
               <td>First open while the checkout is read</td>
-              <td>No message at all while the checkout is being read</td>
+              <td>No message at all</td>
               <td>—</td>
             </tr>
           </tbody>
         </table>
       </section>
 
+      <!-- 08b WORDS -->
+      <section class="sec" id="words">
+        <div class="sec-head">
+          <div class="num">08b — WORDS · DRAFT</div>
+          <h2>Say what it means for the person, not how it is built</h2>
+          <p>
+            Counted in the German catalogue of the Workbench: about 200 texts use a word from inside
+            Keiko. One word per thing, the same in conversation, column and settings. Technical
+            names stay in Technical events and in error reports.
+          </p>
+        </div>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Today (German)</th>
+              <th>German</th>
+              <th>English</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td lang="de">Ereignisstrom, Verbindung zum Ereignisstrom wird wiederhergestellt</td>
+              <td lang="de">Verbindung zu Keiko wird wiederhergestellt …</td>
+              <td>Reconnecting to Keiko …</td>
+            </tr>
+            <tr>
+              <td lang="de">Bereitschaftsdetails, Bereitschaftsprüfung</td>
+              <td lang="de">Einrichtung; Modelltest</td>
+              <td>Setup; model test</td>
+            </tr>
+            <tr>
+              <td lang="de">Runtime</td>
+              <td lang="de">Programmierdienst, meist ganz weglassen</td>
+              <td>Coding service, usually left out</td>
+            </tr>
+            <tr>
+              <td lang="de">Verifizierung, verifizieren</td>
+              <td lang="de">Prüfung, prüfen</td>
+              <td>Check</td>
+            </tr>
+            <tr>
+              <td lang="de">Letzter Durchgang</td>
+              <td lang="de">Letzte Anfrage</td>
+              <td>Last request</td>
+            </tr>
+            <tr>
+              <td lang="de">
+                Repository-Übermittlung, Übermittlungsprüfung, Geprüftes Übermittlungsziel
+              </td>
+              <td lang="de">Push; Pull Request</td>
+              <td>Push; pull request</td>
+            </tr>
+            <tr>
+              <td lang="de">Issue-Übergabe, Übergabe-Beobachtung</td>
+              <td lang="de">Stand des Pull Requests</td>
+              <td>State of the pull request</td>
+            </tr>
+            <tr>
+              <td lang="de">CI-Beobachtung ist veraltet</td>
+              <td lang="de">Stand von vor 12 Min.</td>
+              <td>State from 12 min ago</td>
+            </tr>
+            <tr>
+              <td lang="de">Review-Bereitschaft</td>
+              <td lang="de">Bereit zum Review</td>
+              <td>Ready for review</td>
+            </tr>
+            <tr>
+              <td lang="de">Überwachter Workspace</td>
+              <td lang="de">Beaufsichtigt</td>
+              <td>Supervised</td>
+            </tr>
+            <tr>
+              <td lang="de">Genehmigung, Freigabe, Berechtigungsanfrage</td>
+              <td lang="de">Erlauben, ablehnen</td>
+              <td>Allow, deny</td>
+            </tr>
+            <tr>
+              <td lang="de">Aufgabentext ist eine flüchtige Absicht …</td>
+              <td lang="de">(entfällt)</td>
+              <td>(removed)</td>
+            </tr>
+            <tr>
+              <td lang="de">Aufgabenbefugnis, Authority Envelope</td>
+              <td lang="de">Was Keiko in dieser Aufgabe darf</td>
+              <td>What Keiko may do in this task</td>
+            </tr>
+            <tr>
+              <td lang="de">Der Schritt oben zeigt den Grund</td>
+              <td lang="de">Der Grund selbst, ein Satz</td>
+              <td>The reason itself, one sentence</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <!-- /08b WORDS -->
       <!-- 09 LONG SESSIONS -->
       <section class="sec" id="long">
         <div class="sec-head">
@@ -2343,7 +3614,10 @@ Please also check empty values.</textarea>
               </li>
               <li>Body 14 px, line height 1.6; captions 12 px; nothing below 12 px.</li>
               <li>"Latest ↓" sits at the bottom right of the column, never over text.</li>
-              <li>The rail icon of a Workbench that needs the person gets a quiet dot.</li>
+              <li>
+                The rail icon of a Workbench that needs the person carries the amber sign; a quiet
+                dot says that its run has ended or does not get on.
+              </li>
               <li>Light and dark keep the same hierarchy; contrast per accessibility.html.</li>
             </ul>
           </div>
@@ -2351,17 +3625,18 @@ Please also check empty values.</textarea>
             <h3>Keyboard</h3>
             <ul>
               <li>
-                Enter sends, Ctrl/⌘+Enter queues while a run works, Shift+Enter breaks a line, Esc
-                stops a run (asks first unless the step only reads).
+                Enter sends, and while a run works the message is queued for the next action;
+                Shift+Enter breaks a line; Esc stops a run (asks first unless the run has only read
+                so far).
               </li>
               <li>
-                1–4 answer a question from anywhere in the Workbench outside text fields. 1 and 2
-                approve or deny a request only while focus is in its card. Up and Down move between
-                rows, Enter opens one.
+                1–4 answer a question only while the focus is in its card; Shift+Tab leads there
+                from the composer. Up and Down move between rows, Enter opens one.
               </li>
               <li>Ctrl/⌘+Shift+D opens Review, Ctrl/⌘+F finds in the transcript.</li>
               <li>
-                A message queued while the run works is listed above the composer as "Queued".
+                A message queued while the run works is listed above the composer, "Your message is
+                queued".
               </li>
             </ul>
           </div>
@@ -2402,7 +3677,7 @@ Please also check empty values.</textarea>
                 Keiko's own tools open to raw JSON (changeset with hashes, verifier id, evidence
                 object).
               </td>
-              <td><a href="#tools">04</a>: typed presenters; raw under Technical details.</td>
+              <td><a href="#tools">04</a>: typed presenters; raw under Raw data.</td>
             </tr>
             <tr>
               <td>G3</td>
@@ -2448,8 +3723,8 @@ Please also check empty values.</textarea>
               <td><span class="wf-sev medium">Medium</span></td>
               <td>Skipped check reads amber "Cannot run here" plus a paragraph and raw input.</td>
               <td>
-                <a href="#calm">08</a>: warning row "not verified" with reason and actions; the
-                cause is removed by #4878.
+                <a href="#calm">08</a>: one warning with its reason and one action; the cause is
+                removed by #4878.
               </td>
             </tr>
             <tr>
@@ -2464,7 +3739,7 @@ Please also check empty values.</textarea>
               <td>
                 Each answer gets a copy button on its own line; 90 px of air per short answer.
               </td>
-              <td><a href="#turn">03</a>: copy on hover at the end.</td>
+              <td><a href="#turn">03</a>: copy beside the last line.</td>
             </tr>
             <tr>
               <td>G11</td>
@@ -2484,7 +3759,7 @@ Please also check empty values.</textarea>
               <td>G13</td>
               <td><span class="wf-sev medium">Medium</span></td>
               <td>Approved skills strip and Run details sit above every transcript.</td>
-              <td><a href="#space">02</a>: information popover and ⋯.</td>
+              <td><a href="#space">02</a>: overview and ⋯.</td>
             </tr>
             <tr>
               <td>G14</td>
@@ -2493,7 +3768,7 @@ Please also check empty values.</textarea>
                 Readiness details speak engineering ("unverified evaluation runtime … no platform
                 signature").
               </td>
-              <td>Plain words in the information popover.</td>
+              <td>Plain words in the overview.</td>
             </tr>
             <tr>
               <td>G15</td>
@@ -2600,7 +3875,7 @@ Please also check empty values.</textarea>
             <tr>
               <td>Restore a checkpoint to undo a turn's file changes</td>
               <td>Cursor and Grok Build (Restore Checkpoint, /rewind)</td>
-              <td>Adopted as "Undo last turn" on top of the existing Undo.</td>
+              <td>Adopted as "Undo last request" on top of the existing Undo.</td>
             </tr>
             <tr>
               <td>Task list with todo, in progress, done; stop and redirect</td>
@@ -2622,12 +3897,12 @@ Please also check empty values.</textarea>
             <tr>
               <td>Queued follow-up while the agent works</td>
               <td>Claude Code, Grok Build</td>
-              <td>Adopted: listed above the composer as "Queued".</td>
+              <td>Adopted: listed above the composer, "Your message is queued".</td>
             </tr>
             <tr>
               <td>Notification when a session in the background needs you</td>
               <td>Claude Code desktop</td>
-              <td>Adopted in-app: a quiet dot on the rail icon.</td>
+              <td>Adopted in-app: the amber sign on the rail icon.</td>
             </tr>
           </tbody>
         </table>
@@ -2709,7 +3984,7 @@ Please also check empty values.</textarea>
               <td>Per run today; per turn needs turn timestamps</td>
             </tr>
             <tr>
-              <td>Undo last turn</td>
+              <td>Undo last request</td>
               <td>The runtime's snapshot of the newest turn</td>
               <td>Available; one file alone needs new work</td>
             </tr>
@@ -2738,38 +4013,59 @@ Please also check empty values.</textarea>
         var de = new URLSearchParams(location.search).get("lang") === "de";
         if (de) {
           document
-            .querySelectorAll("#wf-mock [data-de], .wf-switch [data-de], .wf-approval [data-de]")
+            .querySelectorAll(".wf-win [data-de], .wf-switch [data-de], .wf-approval [data-de]")
             .forEach(function (n) {
               n.textContent = n.dataset.de;
             });
-          document.querySelectorAll("#wf-mock [data-de-label]").forEach(function (n) {
+          document.querySelectorAll(".wf-win [data-de-label]").forEach(function (n) {
             n.setAttribute("aria-label", n.dataset.deLabel);
           });
-          document.getElementById("wf-mock").setAttribute("lang", "de");
+          document.querySelectorAll(".wf-win").forEach(function (n) {
+            n.setAttribute("lang", "de");
+          });
           document.querySelectorAll(".wf-approval").forEach(function (specimen) {
             specimen.setAttribute("lang", "de");
           });
         }
-        var mock = document.getElementById("wf-mock");
-        function show(state) {
-          mock.dataset.state = state;
-          mock.querySelectorAll("[data-only]").forEach(function (n) {
-            n.classList.toggle("wf-hidden", n.dataset.only !== state);
-          });
-          mock.querySelectorAll("[data-only-not]").forEach(function (n) {
-            n.classList.toggle("wf-hidden", n.dataset.onlyNot === state);
-          });
-          document.querySelectorAll(".wf-switch button").forEach(function (b) {
-            b.setAttribute("aria-pressed", String(b.dataset.state === state));
+        function apply(root, state) {
+          root.dataset.state = state;
+          root.querySelectorAll("[data-only], [data-only-not], [data-show]").forEach(function (n) {
+            var alone = n.dataset.only ? n.dataset.only === state : n.dataset.onlyNot !== state;
+            var shown = n.dataset.show ? n.dataset.show.split(" ").includes(state) : alone;
+            n.classList.toggle("wf-hidden", !shown);
           });
         }
-        document.querySelectorAll(".wf-switch button").forEach(function (b) {
-          b.addEventListener("click", function () {
-            show(b.dataset.state);
+        // Each specimen shows one state; its buttons and the query parameter choose it.
+        function specimen(id, initial) {
+          var mock = document.getElementById(id);
+          var buttons = mock.closest(".wf-stage").querySelectorAll(".wf-switch button");
+          function show(state) {
+            apply(mock, state);
+            buttons.forEach(function (b) {
+              b.setAttribute("aria-pressed", String(b.dataset.state === state));
+            });
+          }
+          var states = Array.from(buttons, function (b) {
+            b.addEventListener("click", function () {
+              show(b.dataset.state);
+            });
+            return b.dataset.state;
           });
+          show(states.includes(initial) ? initial : states[0]);
+          return mock;
+        }
+        var query = new URLSearchParams(location.search);
+        var mock = specimen("wf-mock", query.get("state"));
+        specimen("wf-project", query.get("project") || "red");
+        document.querySelectorAll(".wf-small").forEach(function (box) {
+          var copy = mock.cloneNode(true);
+          copy.removeAttribute("id");
+          copy.setAttribute("aria-label", "Target Coding Workbench in a small window");
+          box.append(copy);
+          apply(copy, "done");
+          var view = copy.querySelector(".wf-scroll");
+          view.scrollTop = view.scrollHeight;
         });
-        var initial = new URLSearchParams(location.search).get("state");
-        show(initial === "ask" || initial === "done" ? initial : "running");
         if (mock.dataset.state === "done") {
           var sc = mock.querySelector(".wf-scroll");
           sc.scrollTop = sc.scrollHeight;

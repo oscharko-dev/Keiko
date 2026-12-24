@@ -41,32 +41,52 @@ does not create a GitHub branch-protection requirement. It invokes `/usr/bin/git
 only repository-relative safe paths, and distinguishes the dedicated debug-launch scope so local
 runs can select the strict DAP configuration without widening an unrelated mutation run.
 
-The scheduled/manual `test:mutation:security` command runs the general critical configuration, the
-dedicated debug-launch configuration, and then both repository-owned ratchets exactly once each.
-It deliberately does not chain those phases with shell `&&`: a Stryker process failure or a
-debug-launch survivor must not prevent the historical-debt baseline from inspecting the generated
-security report.
+The scope is measured in parts: `gateway-1` and `-2`, `stores-1` and `-2`, `authority` and
+`debug-launch-1` to `-3`
+([`security-mutation-parts.mjs`](../../scripts/lib/security-mutation-parts.mjs)). In the workflow
+every part has a machine of its own and ends before the time at which one run of everything lost its
+machine every night (#4814). A part of the general scope runs the tests of its area. Those of
+`keiko-workflows` and `keiko-sandbox` are in none: they load the build of the mutated packages,
+which Stryker does not touch, so they could never find a mutant and only cost time. Every
+debug-launch part runs all tests of its configuration. Within `keiko-server`, `stores` runs the
+tests of `qualityIntelligence` and `authority` those of `editor`; the others, among them all of
+`coding-runtime`, only load the mutated module on the way to other modules. A test that does more
+than that must stay: a mutant that runs while a module loads, and that no other test runs, counts as
+static and is not judged. What the debug-launch configuration judges at 100 percent is not mutated a
+second time by the general one. The sources of an area with several machines are dealt out by size,
+the largest first; a single file is cut between two top-level statements, and the verdict joins its
+halves again.
+
+A part answers only whether it measured. The verdict runs afterwards on a separate machine: it joins
+the reports of each configuration and asks both repository-owned ratchets exactly once each,
+whatever Stryker's own exit code was. If a part left no report, or one about other sources than the
+present ones, the verdict says `NOT MEASURED` with the name of the part, exits 3 and judges nothing,
+because a result for some of the sources must not look like one for all of them. The tracking issue
+carries these lines, so the first missing result is visible the same night; the [process
+control](process-control.md) reports it as well.
 
 ## How to run
 
 ```sh
 npm run test:mutation:security
+node scripts/run-security-mutation-suite.mjs --part stores-1
 npm run test:mutation:debug-launch-security
 ```
 
-The first command is the complete scheduled/manual regression. The second is the focused 100-percent
-debug-launch proof for local repair loops.
+The first command is the complete regression, all parts one after the other. The second measures one
+part. The third is the focused 100-percent debug-launch proof for local repair loops.
 
-The HTML report is written to `reports/mutation/security/index.html`. Temporary worktrees and
-reports are ignored by Git and ESLint.
-The security mutation configuration runs with `concurrency: 16` by default so local reruns and CI
-start with the same bounded worker count instead of relying on ad-hoc CLI overrides.
-The focused Stryker test matrix keeps the hermetic `keiko-sandbox` unit tests but intentionally
-excludes `packages/keiko-sandbox/src/egress.test.ts`: that file is a live host-network proof for
-the regular sandbox CI job, and its nested isolation backend can fail closed before printing the
-expected `BLOCKED`/`TIMEOUT` marker inside Stryker worker sandboxes. Excluding it from mutation
-testing does not weaken the runtime gate; the normal `@oscharko-dev/keiko-sandbox` test job still
-executes the live proof.
+The general parts write an HTML report to `reports/mutation/security/index.html`, so the last one
+stays; the JSON reports are in `reports/mutation/parts/`. Temporary worktrees and reports are
+ignored by Git and ESLint. Both configurations start test runners for 75 percent of the cores, three
+on a hosted machine: a runner and its test process were measured at 1.6 GB together, and a fixed
+number of 16 needed more memory than that machine has. The focused Stryker test matrix keeps the
+hermetic `keiko-sandbox` unit tests but intentionally excludes
+`packages/keiko-sandbox/src/egress.test.ts`: that file is a live host-network proof for the regular
+sandbox CI job, and its nested isolation backend can fail closed before printing the expected
+`BLOCKED`/`TIMEOUT` marker inside Stryker worker sandboxes. Excluding it from mutation testing does
+not weaken the runtime gate; the normal `@oscharko-dev/keiko-sandbox` test job still executes the
+live proof.
 
 The same class applies to
 `packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional.test.ts`. That file
@@ -109,7 +129,7 @@ The dedicated debug-launch configuration has no historical-debt allowance: the r
 no-coverage mutants. Stryker's native `break` value is also 100, so direct focused runs fail at the
 same boundary. The suite orchestrator does not short-circuit on that exit: Stryker writes the JSON
 report before applying its threshold, and `run-security-mutation-suite.mjs` still executes both
-repository-owned ratchets and reports every failed phase.
+repository-owned ratchets and names every failed one.
 
 `coverageAnalysis: "perTest"` limits each mutant to tests that cover it after the focused security
 test matrix has run. The Vitest runner's `related` discovery is intentionally disabled for this

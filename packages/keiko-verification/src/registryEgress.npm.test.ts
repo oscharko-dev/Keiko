@@ -123,6 +123,19 @@ async function npmInstallTree(
   return { code: code ?? -1, output, workspace };
 }
 
+/** One setting as npm itself resolves it under the lane's configuration. */
+async function npmSetting(lane: Lane, name: string, env: NodeJS.ProcessEnv): Promise<string> {
+  const child = spawn("npm", ["config", "get", name], {
+    cwd: mkdtempSync(join(lane.root, "config-")),
+    env: { ...lane.env, ...env },
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  let output = "";
+  child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
+  await once(child, "close");
+  return output.trim();
+}
+
 // Installs one dependency in a fresh workspace.
 function npmInstall(
   lane: Lane,
@@ -171,6 +184,21 @@ describe.skipIf(process.platform === "win32")("npm under the registry egress con
     expect(lane.connections()).toBe(0);
     expect(lane.dialled()).toBe(0);
   }, 60_000);
+
+  // npm passes over an empty variable, so a global `noproxy` once led past the egress proxy.
+  it.each([
+    ["noproxy", "example.test", ""],
+    ["cafile", "/corp/ca.pem", "null"],
+    ["ca", "corp", "null"],
+    ["strict-ssl", "false", "true"],
+  ])("lets no global npm configuration decide %s", async (name, value, expected) => {
+    const file = join(mkdtempSync(join(lane.root, "global-")), "npmrc");
+    writeFileSync(file, `${name}=${value}\n`);
+    // Without the egress configuration the global one decides, so the test sees what it guards.
+    const bare = { npm_config_globalconfig: file, npm_config_userconfig: "/dev/null" };
+    expect(await npmSetting(lane, name, bare)).toBe(value);
+    expect(await npmSetting(lane, name, { npm_config_globalconfig: file })).toBe(expected);
+  });
 
   it("refuses a tarball file before reading it", async () => {
     const before = lane.proxy.counts();

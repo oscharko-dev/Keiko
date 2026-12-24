@@ -18,6 +18,8 @@ export type EmbeddingMigrationPodState = "pending" | "reindexing" | "ready" | "f
 export interface EmbeddingMigrationTarget {
   readonly identity: EmbeddingModelIdentity;
   readonly startedAt: number;
+  // The start that owns this record. Every start writes a new one, also a retry to the same target.
+  readonly runId: string;
 }
 
 export interface EmbeddingMigrationPodRow {
@@ -58,11 +60,20 @@ export function isModelRef(
 export function readMigrationTarget(db: Db): EmbeddingMigrationTarget | undefined {
   const value = readMeta(db, TARGET_KEY);
   if (value === undefined) return undefined;
-  const record = value as { readonly identity?: unknown; readonly startedAt?: unknown };
+  const record = value as {
+    readonly identity?: unknown;
+    readonly startedAt?: unknown;
+    readonly runId?: unknown;
+  };
   if (!isModelRef(record.identity) || typeof record.startedAt !== "number") {
     throw new KnowledgeStoreError(`Corrupt schema_meta for ${TARGET_KEY}.`);
   }
-  return { identity: record.identity as EmbeddingModelIdentity, startedAt: record.startedAt };
+  return {
+    identity: record.identity as EmbeddingModelIdentity,
+    startedAt: record.startedAt,
+    // A record written before runs had an id is still one run: its start time names it.
+    runId: typeof record.runId === "string" ? record.runId : `started-${String(record.startedAt)}`,
+  };
 }
 
 export function countRows(db: Db, sql: string, capsuleId: KnowledgeCapsuleId): number {

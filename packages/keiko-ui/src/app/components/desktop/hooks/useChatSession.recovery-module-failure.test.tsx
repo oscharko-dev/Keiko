@@ -19,6 +19,7 @@ import {
   sendDesktopChatStream,
 } from "@/lib/api";
 import { resetBrowserStreamCapacityForTests } from "@/lib/browser-stream-capacity";
+import { stubFetchWithoutChatPage } from "@/test-utils/chat-page-fixture";
 import { createOriginLocksFixture } from "@/test-utils/origin-locks-fixture";
 import { ATTACHMENT_CLEANUP_DEFERRED_ERROR } from "@/lib/chat-session-error";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -468,7 +469,7 @@ async function useRealStreamTransport(): Promise<ReturnType<typeof vi.fn>> {
   vi.mocked(sendDesktopChatStream).mockImplementationOnce(api.sendDesktopChatStream);
   const post = vi.fn().mockRejectedValue(new TypeError("SYNTHETIC_404"));
   vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
-  vi.stubGlobal("fetch", post);
+  stubFetchWithoutChatPage(post);
   return post;
 }
 

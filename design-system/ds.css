@@ -149,9 +149,11 @@ a {
   background: var(--line-strong);
   flex: none;
 }
-.nav-item.on .ni-dot,
-.nav-item.done .ni-dot {
+.nav-item.on .ni-dot {
   background: var(--accent-text);
+}
+.nav-item.done .ni-dot {
+  background: var(--feedback-success);
 }
 .nav-item.soon {
   color: var(--fg-faint);
@@ -527,9 +529,9 @@ a {
   margin-left: auto;
 }
 .status.ready {
-  color: var(--accent-text);
-  border: 1px solid var(--accent-line);
-  background: var(--accent-dim);
+  color: var(--feedback-success);
+  border: 1px solid color-mix(in oklch, var(--feedback-success) 40%, transparent);
+  background: color-mix(in oklch, var(--feedback-success) 12%, transparent);
 }
 .status.wip {
   color: var(--fg-faint);
@@ -1048,7 +1050,8 @@ a {
 .ds button.c-pill {
   background: var(--surface-inset);
 }
-.ds :is(button, input:not([type="checkbox"], [type="radio"]), select, summary) {
+/* The floor carries no weight: a component that states its own height keeps it. */
+:where(.ds :is(button, input:not([type="checkbox"], [type="radio"]), select, summary)) {
   min-block-size: var(--target-floor);
   min-inline-size: var(--target-floor);
 }
@@ -1063,6 +1066,20 @@ a {
 }
 .ds .main {
   overflow-wrap: anywhere;
+}
+/* A cell breaks between words; only a word longer than the column breaks inside. */
+@media (min-width: 900px) {
+  .ds .main :is(td, th) {
+    overflow-wrap: break-word;
+  }
+}
+/* A token name in a sentence stays whole. */
+.ds .main :is(p, li) > code {
+  display: inline-block;
+  max-inline-size: 100%;
+}
+.ds .main table th {
+  text-align: start;
 }
 .ds :is(.ev-grid2, .ev-anat, .wb-run, .demo-row, .sp-grid, .hub) > * {
   min-inline-size: 0;

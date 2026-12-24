@@ -123,6 +123,21 @@ export const VERIFICATION_DEPENDENCY_REFUSAL_REASONS = [
   // credential). It is never replaced by the public registry, which a network behind an artifact
   // gateway does not reach.
   "registry-unusable",
+  // #4885: the check beside npm's first request found that the registry cannot be reached, so npm was
+  // ended instead of running into its silent retries: its certificate (or the forward proxy's) is not
+  // trusted on this computer, is itself not valid (expired, another host), or no TLS is spoken at an
+  // `https` address; the forward proxy refused the connection or did not answer, or the registry
+  // itself did not answer.
+  "registry-certificate-untrusted",
+  "registry-certificate-invalid",
+  "registry-tls-mismatch",
+  "registry-proxy-refused",
+  "registry-proxy-unreachable",
+  "registry-unreachable",
+  // #4885: a package scope has a registry of its own that cannot be used, or the lockfile names
+  // another registry for the scope than the npm configuration of this computer does.
+  "registry-scope-unusable",
+  "lockfile-registry-mismatch",
 ] as const;
 
 export type VerificationDependencyRefusalReason =
@@ -158,6 +173,11 @@ export interface VerificationDependencySummary {
   /** Private process receipt; workspace files never establish completion provenance. */
   readonly completionReceipt?: "missing" | "changed" | "current";
   readonly completionRecorded?: boolean;
+  /**
+   * For an install over an existing tree: true when Keiko found every package as npm's record of the
+   * sources describes it and renewed that record's time; false when it left the record alone.
+   */
+  readonly recordKept?: boolean;
   readonly state: VerificationDependencyState;
   readonly lockfile: VerificationLockfileState;
   readonly exitCode: number | null;
@@ -573,6 +593,13 @@ function isStatusCounts(
   return true;
 }
 
+// The statuses of a check that ran (or started) and came to a bad end.
+const RED_VERIFICATION_STATUSES: ReadonlySet<VerificationStatus> = new Set([
+  "failed",
+  "timed-out",
+  "resource-exceeded",
+]);
+
 function wasCancelled(
   items: readonly { readonly status: VerificationStatus }[],
   dependencies: Pick<VerificationDependencySummary, "state"> | undefined,
@@ -585,27 +612,33 @@ function wasCancelled(
   );
 }
 
-// The one verdict over a plan's steps (KEIKO-0159): the orchestrator computes a report with it and
-// every wire guard checks a report against it, so a change to what counts as passed cannot drift.
-// Passed means every planned step ran and passed. A step that did not run leaves the report
-// "skipped" (not checked), even beside passed ones: it proves nothing about the change. The
-// parameter is the minimal projected shape, so RedactedVerificationStep is accepted as well.
+/**
+ * The one rule for a report's overall status (ADR-0007 D5), used by the orchestrator that writes a
+ * report and by every guard that reads one. Passed means every planned check ran and passed. A red
+ * check fails the report; without one, a refused check (no isolation on this host, changed scripts)
+ * leaves it `denied` (owner decision, ADR-0137); any skipped check leaves it `skipped`, which means
+ * not fully checked, also beside passed ones. A dependency bootstrap that did not succeed fails the
+ * report whatever its skipped steps say (ADR-0043 D17), and so does a report without any check
+ * (KEIKO-0848).
+ *
+ * The items are the minimal `{ status }` projection, so the agent-facing RedactedVerificationStep
+ * is accepted as well (KEIKO-0159).
+ */
 export function verificationOverallStatus(
   items: readonly { readonly status: VerificationStatus }[],
   dependencies?: Pick<VerificationDependencySummary, "state">,
   cancelled = false,
 ): VerificationStatus {
   if (wasCancelled(items, dependencies, cancelled)) return "cancelled";
-  // A bootstrap that left the steps without their dependencies fails the report whatever the steps
-  // (all skipped) would otherwise say (ADR-0043 D17). An empty plan proved nothing and fails too
-  // (KEIKO-0848): `every` is vacuously true on it.
   if (
     items.length === 0 ||
-    (dependencies !== undefined && VERIFICATION_DEPENDENCY_FAILURE_STATES.has(dependencies.state))
+    (dependencies !== undefined &&
+      VERIFICATION_DEPENDENCY_FAILURE_STATES.has(dependencies.state)) ||
+    items.some((item) => RED_VERIFICATION_STATUSES.has(item.status))
   ) {
     return "failed";
   }
-  if (items.some((item) => item.status !== "passed" && item.status !== "skipped")) return "failed";
+  if (items.some((item) => item.status === "denied")) return "denied";
   return items.every((item) => item.status === "passed") ? "passed" : "skipped";
 }
 
@@ -618,6 +651,16 @@ export function matchesOverallStatus(
   return (
     overallStatus === verificationOverallStatus(items, dependencies, overallStatus === "cancelled")
   );
+}
+
+/**
+ * The words a person reads for a report's outcome. A run in which a check did not run never reads
+ * as a pass: it reads as not verified when a check was refused, and as not fully checked when one
+ * was skipped.
+ */
+export function verificationVerdictText(report: Pick<VerificationReport, "overallStatus">): string {
+  if (report.overallStatus === "denied") return "not verified (denied)";
+  return report.overallStatus === "skipped" ? "not fully checked" : report.overallStatus;
 }
 
 const VERIFICATION_DEPENDENCY_STATES: readonly VerificationDependencyState[] = [
@@ -637,6 +680,24 @@ const VERIFICATION_LOCKFILE_STATE_SET: ReadonlySet<string> = new Set<Verificatio
   "created",
   "absent",
 ]);
+
+/** The outcome of a bootstrap alone, for a surface that must not carry its text or its counts. */
+export type VerificationDependencyOutcome = Pick<
+  VerificationDependencySummary,
+  "state" | "refusalReason"
+>;
+
+/** The two closed fields of a dependency outcome, or null when either holds anything else. */
+export function parseVerificationDependencyOutcome(
+  value: unknown,
+): VerificationDependencyOutcome | null {
+  if (!isRecord(value) || typeof value.state !== "string") return null;
+  if (!VERIFICATION_DEPENDENCY_STATE_SET.has(value.state) || !hasDependencyRefusalReason(value)) {
+    return null;
+  }
+  const { state, refusalReason } = value as unknown as VerificationDependencyOutcome;
+  return { state, ...(refusalReason === undefined ? {} : { refusalReason }) };
+}
 
 function hasDependencySummaryStates(value: Readonly<Record<string, unknown>>): boolean {
   return (
@@ -673,6 +734,7 @@ function isVerificationDependencyEgress(value: unknown): value is VerificationDe
 const COMPLETION_RECEIPTS: ReadonlySet<unknown> = new Set(["missing", "changed", "current"]);
 
 function hasDependencyCompletion(value: Readonly<Record<string, unknown>>): boolean {
+  if (value.recordKept !== undefined && typeof value.recordKept !== "boolean") return false;
   if (value.completionReceipt === undefined && value.completionRecorded === undefined) return true;
   return (
     COMPLETION_RECEIPTS.has(value.completionReceipt) &&
@@ -694,6 +756,7 @@ export function isVerificationDependencySummary(
       "egress",
       "completionReceipt",
       "completionRecorded",
+      "recordKept",
       "refusalReason",
       "consumer",
     ]) &&

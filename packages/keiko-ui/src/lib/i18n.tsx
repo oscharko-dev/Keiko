@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { setServerMessageLocalizer } from "./server-message-localizer";
 import { EN_MESSAGES, type MessageCatalog, type MessageKey } from "./i18n-messages.en";
 
 export const I18N_STORAGE_KEY = "keiko.locale";
@@ -39,6 +40,8 @@ function englishOnlyCatalogs(): Partial<Record<Locale, MessageCatalog>> {
 }
 
 let loadedMessageCatalogs = englishOnlyCatalogs();
+// Arrives with the German catalog; server errors stay English without it.
+let germanServerMessage: Parameters<typeof setServerMessageLocalizer>[0];
 
 const catalogLoads = new Map<Locale, Promise<MessageCatalog>>();
 
@@ -73,6 +76,7 @@ export function loadLocaleMessages(locale: Locale): Promise<MessageCatalog> {
   if (inflight !== undefined) return inflight;
   const promise = import("./i18n-messages.de").then((module) => {
     loadedMessageCatalogs.de = module.DE_MESSAGES;
+    germanServerMessage = module.germanServerMessage;
     return module.DE_MESSAGES;
   });
   catalogLoads.set(locale, promise);
@@ -93,6 +97,7 @@ export function loadLocaleMessages(locale: Locale): Promise<MessageCatalog> {
 export function resetLoadedMessageCatalogs(): void {
   loadedMessageCatalogs = englishOnlyCatalogs();
   catalogLoads.clear();
+  setServerMessageLocalizer(undefined);
 }
 
 export function resolveLocale(input: string | null | undefined): Locale {
@@ -180,6 +185,7 @@ export function I18nProvider({ children }: { readonly children: ReactNode }): Re
 
   useEffect(() => {
     applyDocumentLocale(activeLocale);
+    setServerMessageLocalizer(activeLocale === "de" ? germanServerMessage : undefined);
     persistLocale(locale);
   }, [activeLocale, locale]);
 

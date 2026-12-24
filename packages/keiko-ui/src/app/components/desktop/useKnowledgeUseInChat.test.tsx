@@ -1,9 +1,7 @@
 import { act, render, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
-import {
-  dispatchUseInChat,
-  type LocalKnowledgeConnectorDragPayload,
-} from "@/app/local-knowledge/connector-drag";
+import { type LocalKnowledgeConnectorDragPayload } from "@/app/local-knowledge/connector-drag";
+import { dispatchUseInChat } from "@/app/local-knowledge/use-in-chat-request";
 import {
   resetClientDiagnosticWriter,
   setClientDiagnosticWriter,
@@ -150,6 +148,29 @@ describe("useKnowledgeUseInChat", () => {
     }
   });
 
+  it("keeps a click for later while the workspace cannot open a chat yet", () => {
+    const removeWorkspace = withWorkspace();
+    try {
+      const ports = {
+        wins: [],
+        currentWindowStack: (): [] => [],
+        connect: vi.fn(),
+        placeNode: vi.fn(),
+      };
+      const openChat = vi.fn(() => "chat-1");
+      const hook = renderHook((props: KnowledgeUseInChatPorts) => useKnowledgeUseInChat(props), {
+        initialProps: { ...ports, openChat: undefined } as KnowledgeUseInChatPorts,
+      });
+      act(() => {
+        dispatchUseInChat(PAYLOAD);
+      });
+      hook.rerender({ ...ports, openChat });
+      expect(openChat).toHaveBeenCalledOnce();
+    } finally {
+      removeWorkspace();
+    }
+  });
+
   it("leaves the canvas as it was when the parallel-session limit refuses the chat", () => {
     const cleanup = withWorkspace();
     try {
@@ -196,6 +217,23 @@ describe("useKnowledgeUseInChat", () => {
         "Knowledge Pod use in chat could not place the pod.",
         expect.objectContaining({ correlationId: expect.any(String) }),
       );
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("reports no failure when the chat is connected: the connection records its own outcome", () => {
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    const cleanup = withWorkspace();
+    try {
+      const { rerender } = setup();
+      act(() => {
+        dispatchUseInChat(PAYLOAD);
+      });
+      expect(diagnostic).not.toHaveBeenCalled();
+      rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]);
+      expect(diagnostic).not.toHaveBeenCalled();
     } finally {
       cleanup();
     }

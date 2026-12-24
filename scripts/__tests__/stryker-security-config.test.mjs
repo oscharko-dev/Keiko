@@ -34,8 +34,19 @@ describe("security mutation Stryker configuration", () => {
       ]),
     );
     expect(config.testFiles).not.toContain("packages/keiko-sandbox/src/egress.test.ts");
-    expect(config.concurrency).toBe(16);
   });
+
+  // A fixed 16 started 16 test runners on a hosted machine with four cores and 16 GB. One of them
+  // was measured at 0.9 GB, its test process at 0.7 GB; GitHub lost the machine every night (#4814).
+  it.each(["stryker.security.conf.json", "stryker.debug-launch.security.conf.json"])(
+    "lets %s start test runners by the cores of the machine and leaves one core free",
+    async (path) => {
+      const { concurrency } = JSON.parse(await readFile(path, "utf8"));
+
+      expect(concurrency).toMatch(/^\d+%$/u);
+      expect(Number.parseInt(concurrency, 10)).toBeLessThanOrEqual(75);
+    },
+  );
 
   // The Activity Log writer refuses every claim off the main thread (ADR-0179: a worker shares the
   // pid but not the process-wide owner slot), so a test that opens a writer fails in a worker

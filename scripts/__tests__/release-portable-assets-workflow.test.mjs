@@ -231,15 +231,16 @@ describe("portable release-trust workflow", () => {
     expect(assemble.if).toContain("needs.secure-read-harness.result == 'success'");
     const harness = workflowJob("secure-read-harness");
     expect(harness.if).toBe(workflowJob("stage").if);
-    // Every staged target is attacked exactly once: macos-arm64 inside its stage, the others beside.
+    // Every staged target is attacked exactly once: the macOS targets inside their stage, Windows
+    // beside it.
     const inStage = namedStep(
       workflowJob("stage"),
       "Run executable secure-read adversarial harness",
     );
-    expect(inStage.if).toBe("matrix.platform_target == 'macos-arm64'");
+    expect(inStage.if).toBe("startsWith(matrix.platform_target, 'macos-')");
     expect(harness.strategy.matrix.include).toEqual(
       workflowJob("stage").strategy.matrix.include.filter(
-        (leg) => leg.platform_target !== "macos-arm64",
+        (leg) => !leg.platform_target.startsWith("macos-"),
       ),
     );
     const besideStage = namedStep(harness, "Run executable secure-read adversarial harness");

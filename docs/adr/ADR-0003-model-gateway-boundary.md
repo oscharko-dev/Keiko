@@ -609,6 +609,7 @@ export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
 | `ContextOverflowError` | `GATEWAY_CONTEXT_OVERFLOW` | — | No |
 | `RateLimitError` | `GATEWAY_RATE_LIMIT` | `retryAfterMs: number \| null` | Yes (with delay) |
 | `TimeoutError` | `GATEWAY_TIMEOUT` | — | Yes |
+| `CallerDeadlineError` (a `TimeoutError`) | `GATEWAY_TIMEOUT` | — | No |
 | `CancelledError` | `GATEWAY_CANCELLED` | — | No |
 | `CircuitOpenError` | `GATEWAY_CIRCUIT_OPEN` | — | No |
 | `ProviderError` | `GATEWAY_PROVIDER_ERROR` | `httpStatus: number`, `retryAfterMs: number \| null` | HTTP 500/502/503/504/529 before delivered output |
@@ -670,6 +671,16 @@ are composed: `AbortSignal.any([timeoutSignal, cancellationSignal])` (Node 22 bu
 composed signal is passed to `fetch(url, { signal })`. A signal abort triggered by timeout throws
 `TimeoutError`; triggered by cancellation throws `CancelledError`.
 
+A caller's signal can itself be a deadline (`AbortSignal.timeout` around an auxiliary call). Both
+deadlines fire the same `TimeoutError` DOMException, so the gateway decides by the identity of the
+abort reason (`caller-abort.ts`), never by its name. The caller's deadline throws
+`CallerDeadlineError`: it keeps the code `GATEWAY_TIMEOUT` for the caller, is never retried and never
+counts as a provider failure, because the provider was not given its own time. The waits for a
+retry and for provider admission follow the same rule. Embedding, rerank and voice calls
+still report any end by their caller, an expired limit included, as cancelled. A cooldown the provider stated still holds
+when the caller that heard it has gone. The failure lines record who ended the call in
+`callerEnded`.
+
 **Silence and budget floors (#3591).** The field customer's LiteLLM proxy in front of vLLM answers
 slowly at peak load — 30s, 45s, 120s and longer before the first byte, with stalls between stream
 chunks — and Keiko must stay in the request rather than abort on its own for such delays. Every
@@ -685,7 +696,9 @@ generous configured value passes through unmodified. Embeddings, rerank and the 
 apply their own, smaller per-call floor (`GATEWAY_RETRIEVAL_TIMEOUT_FLOOR_MS` /
 `GATEWAY_VOICE_TIMEOUT_FLOOR_MS`, 2 min) to the actual outbound HTTP deadline only — never to the
 embedding ladder's own bookkeeping deadline, which stays driven by exactly what the caller
-configured (including an intentionally exhausted budget of 0), or the ladder could never expire. The
+configured (including an intentionally exhausted budget of 0), or the ladder could never expire. A
+reranker that reaches this deadline is paused for five minutes by the server (`silent-reranker.ts`,
+one `CircuitBreaker` per reranker with a threshold of one): an answer does not wait for it again. The
 default provider `timeoutMs` (`config.ts`'s `DEFAULT_TIMEOUT_MS`) is 120s.
 
 **Reading a buffered answer over the stream.** A buffered call to a route whose capability streams

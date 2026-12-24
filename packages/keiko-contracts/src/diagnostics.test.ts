@@ -23,6 +23,7 @@ import {
   CLIENT_SESSION_REPAIR_OUTCOMES,
   CLIENT_SESSION_REPAIR_ROUTINE_OUTCOMES,
   CLIENT_SESSION_REPAIR_STREAMS,
+  CLIENT_WITHHELD_READS_MAX,
   CLIENT_SELECT_DISMISSAL_FOCUS_LOCATIONS,
   CLIENT_CODING_REQUEST_DEADLINE_MS_MAX,
   CLIENT_CODING_RUNTIME_CALLS,
@@ -1435,7 +1436,7 @@ describe("client report budgets", () => {
       CLIENT_SESSION_REPAIR_OUTCOMES.filter((outcome) =>
         CLIENT_SESSION_REPAIR_ROUTINE_OUTCOMES.has(outcome),
       ),
-    ).toEqual(["replayed", "stream-repaired", "repair-acknowledged"]);
+    ).toEqual(["replayed", "reads-resumed", "stream-repaired", "repair-acknowledged"]);
   });
 
   it("classifies live, discarded and retry failures as git-client failures", () => {
@@ -1530,6 +1531,8 @@ describe("isClientGitRetryAttemptIngestRequest", () => {
       "branches-read": true,
       "summary-read": true,
       "remotes-read": true,
+      "history-read": true,
+      "diff-read": true,
     };
     for (const operation of Object.keys(retriable)) {
       expect(isClientGitRetryAttemptIngestRequest({ ...attemptRequest(), operation })).toBe(true);
@@ -1604,9 +1607,21 @@ describe("isClientSessionRepairIngestRequest", () => {
     ["an acknowledged repair that names no stream", { outcome: "repair-acknowledged" }],
     ["a stream on a replayed request", { stream: "run-events" }],
     ["a stream on a failed replay", { outcome: "replay-failed", stream: "run-events" }],
+    ["a negative withheld-read count", { withheldReads: -1 }],
+    ["a fractional withheld-read count", { withheldReads: 1.5 }],
+    ["a withheld-read count beyond its bound", { withheldReads: CLIENT_WITHHELD_READS_MAX + 1 }],
+    [
+      "withheld reads on a stream repair",
+      { outcome: "repair-failed", stream: "run-events", withheldReads: 1 },
+    ],
   ])("refuses %s", (_label, patch) => {
     const value = typeof patch === "string" ? patch : { ...repairRequest(), ...patch };
     expect(isClientSessionRepairIngestRequest(value)).toBe(false);
+  });
+
+  it("accepts the reads a window withheld, up to the bound", () => {
+    for (const withheldReads of [0, CLIENT_WITHHELD_READS_MAX])
+      expect(isClientSessionRepairIngestRequest({ ...repairRequest(), withheldReads })).toBe(true);
   });
 
   // #3557 review: every outcome follows a repair attempt whose id the page minted before sending it,

@@ -12,7 +12,8 @@ import type {
 import { StatementSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createCapsule } from "../capsule-lifecycle.js";
+import { capsuleCanAnswer } from "../capsule-answerability.js";
+import { createCapsule, getCapsule } from "../capsule-lifecycle.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
 import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput } from "../_support.js";
 import { createDefaultParserRegistry, syntheticProgressiveExtractor } from "../parsers/index.js";
@@ -31,6 +32,7 @@ import {
 } from "./bounded-indexing.js";
 import { resolveChunkingOptions } from "../chunking/chunker.js";
 import { countVectorsForDocument } from "./vector-persist.js";
+import { countChunksForDocument } from "../chunking/chunker-persist.js";
 import { selectExtractionCheckpoint } from "./checkpoint-persist.js";
 import { deterministicVector, happyAdapter, scriptedAdapter } from "./_support.js";
 import type { IndexingEvent, IndexingOptions } from "./types.js";
@@ -154,6 +156,38 @@ function resumeBoundedEmbedding(
 }
 
 describe("bounded large-document indexing", () => {
+  // A page-windowed document is rebuilt in place. The pod must not answer from half of it.
+  it("answers no question while a changed large document is rebuilt", async () => {
+    const answers = (): boolean => {
+      const capsule = getCapsule(store, capsuleId);
+      return capsule !== undefined && capsuleCanAnswer(store, capsule);
+    };
+    await drain(runIndexingJob(options(syntheticDoc(6, 12))));
+    expect(answers()).toBe(true);
+
+    const seen: boolean[] = [];
+    const happy = happyAdapter();
+    await drain(
+      runIndexingJob(
+        options(`${syntheticDoc(6, 12)} changed`, {
+          batchSize: 1,
+          embeddingAdapter: {
+            ...happy,
+            request: (request) => {
+              if (countVectorsForDocument(store._internal.db, capsuleId, documentId) > 0) {
+                seen.push(answers());
+              }
+              return happy.request(request);
+            },
+          },
+        }),
+      ),
+    );
+
+    expect(seen).toContain(false);
+    expect(answers()).toBe(true);
+  });
+
   it("seeks into the remaining chunks and counts the stored vectors only at the run boundaries", async () => {
     const { vectorCount } = await seedBoundedEmbedding();
     const db = store._internal.db;
@@ -275,6 +309,101 @@ describe("bounded large-document indexing", () => {
     expect(checkpoint?.phase).toBe("complete");
     expect(checkpoint?.embeddedChunkCursor).toBe(checkpoint?.chunkCursor);
   });
+
+  // A store error in the middle of a large document used to end the run and leave its progress. The
+  // document now fails by itself, and the next run must not pay for its first passages again.
+  it("keeps the passages a large document already has when an internal error interrupts it", async () => {
+    const content = syntheticDoc(6, 12);
+    const happy = happyAdapter();
+    const asked: string[] = [];
+    const counting: OpenAIEmbeddingAdapter = {
+      ...happy,
+      request: (request) => {
+        asked.push(request.input);
+        return happy.request(request);
+      },
+    };
+    store._internal.db.exec(
+      "CREATE TRIGGER fail_third BEFORE INSERT ON vectors " +
+        "WHEN (SELECT COUNT(*) FROM vectors) >= 2 BEGIN SELECT RAISE(ABORT, 'injected'); END",
+    );
+    const single = { batchSize: 1, concurrency: 1, embeddingAdapter: counting };
+    const events = await drain(runIndexingJob(options(content, single)));
+    expect(events.find((event) => event.kind === "document-failed")).toBeDefined();
+    expect(countVectorsForDocument(store._internal.db, capsuleId, documentId)).toBe(2);
+
+    store._internal.db.exec(
+      "DROP TRIGGER fail_third; UPDATE extraction_checkpoints SET retry_count = 2",
+    );
+    asked.length = 0;
+    const resumed = await drain(runIndexingJob(options(content, single)));
+    const chunks = countChunksForDocument(store._internal.db, capsuleId, documentId);
+    expect(resumed.at(-1)?.kind).toBe("job-completed");
+    expect(countVectorsForDocument(store._internal.db, capsuleId, documentId)).toBe(chunks);
+    // Only the passages that had no vector yet are embedded, next to the probes of the model.
+    expect(asked.filter((input) => /^[A-Z]+$/u.test(input))).toHaveLength(chunks - 2);
+    // The bound is for a document that brings each run down at once; this one got on.
+    expect(selectExtractionCheckpoint(store._internal.db, capsuleId, documentId)?.retryCount).toBe(
+      0,
+    );
+  });
+
+  // A full rebuild starts over each time, so its first passages are no sign that it gets on.
+  it("ends a forced run that fails at the same place again and again", async () => {
+    const content = syntheticDoc(6, 12);
+    store._internal.db.exec(
+      "CREATE TRIGGER fail_third BEFORE INSERT ON vectors " +
+        "WHEN (SELECT COUNT(*) FROM vectors) >= 2 BEGIN SELECT RAISE(ABORT, 'injected'); END",
+    );
+    const forced = { batchSize: 1, concurrency: 1, force: true };
+    const retries: (number | undefined)[] = [];
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await drain(runIndexingJob(options(content, forced)));
+      retries.push(
+        selectExtractionCheckpoint(store._internal.db, capsuleId, documentId)?.retryCount,
+      );
+    }
+    expect(retries).toEqual([0, 1, 2]);
+
+    // Once a run completes the document, the next trouble starts counting anew.
+    store._internal.db.exec("DROP TRIGGER fail_third");
+    await drain(runIndexingJob(options(content, forced)));
+    expect(selectExtractionCheckpoint(store._internal.db, capsuleId, documentId)).toMatchObject({
+      phase: "complete",
+      retryCount: 0,
+    });
+  });
+
+  it.each([true, false])(
+    "takes a stop while a context is written for a stop, not a failure (strict: %s)",
+    async (strict) => {
+      const controller = new AbortController();
+      const events = await drain(
+        runIndexingJob(
+          options(syntheticDoc(6, 12), {
+            signal: controller.signal,
+            contextualRetrieval: {
+              enabled: true,
+              strict,
+              modelId: "context-model",
+              chatGateway: {
+                chat: () => {
+                  controller.abort();
+                  return Promise.reject(new Error("aborted"));
+                },
+              },
+            },
+          }),
+        ),
+      );
+      expect(events.at(-1)?.kind).toBe("job-cancelled");
+      expect(events.filter((event) => event.kind === "document-failed")).toEqual([]);
+      const degraded = store._internal.db
+        .prepare("SELECT COUNT(*) AS n FROM chunks WHERE context_status = 'degraded'")
+        .get();
+      expect(degraded).toEqual({ n: 0 });
+    },
+  );
 
   it("extracts, chunks, embeds, and checkpoints a large document end-to-end", async () => {
     const content = syntheticDoc(6, 12);

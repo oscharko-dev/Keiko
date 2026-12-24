@@ -2108,10 +2108,13 @@ function parseRerankerSelection(
 }
 
 // The central embedding model must name a configured provider; a dangling id would silently fall
-// back to another model and re-point every pod, so it fails the configuration instead (#4821).
+// back to another model and re-point every pod, so it fails the configuration instead (#4821). A
+// model declared as another kind is the same silent fallback. Only a declared kind
+// refuses: an undeclared model's kind is a guess from its name until discovery reads the catalog.
 function parseRetrievalModelsConfig(
   raw: Record<string, unknown>,
   providers: readonly ModelProviderConfig[],
+  capabilities: readonly ModelCapability[],
 ): { readonly retrieval?: RetrievalModelsConfig } {
   if (raw.retrieval === undefined) return {};
   if (!isRecord(raw.retrieval)) throw new ConfigInvalidError("retrieval must be an object");
@@ -2121,6 +2124,10 @@ function parseRetrievalModelsConfig(
   );
   if (!providers.some((provider) => provider.modelId === embeddingModelId)) {
     throw new ConfigInvalidError("retrieval.embeddingModelId must name a configured provider");
+  }
+  const known = capabilities.find((capability) => capability.id === embeddingModelId);
+  if (known !== undefined && known.kind !== "embedding") {
+    throw new ConfigInvalidError("retrieval.embeddingModelId must name an embedding model");
   }
   return { retrieval: { embeddingModelId } };
 }
@@ -2484,7 +2491,7 @@ function buildGatewayConfig(
     ...(capabilities.length === 0 ? {} : { capabilities }),
     ...(grounding !== undefined ? { grounding } : {}),
     ...rerankerSelection,
-    ...parseRetrievalModelsConfig(raw, providers),
+    ...parseRetrievalModelsConfig(raw, providers, capabilities),
     ...(egress !== undefined ? { egress } : {}),
     ...(figma !== undefined ? { figma } : {}),
     ...(branding !== undefined ? { branding } : {}),

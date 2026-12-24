@@ -2353,7 +2353,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
         adapter,
         { capsuleIds: [capsuleId] },
         "encrypted heading citations",
-        { topK: 3 },
+        { topK: 3, centralEmbeddingModel: undefined },
       );
       expect(outcome.references.some((ref) => ref.citation.sectionPath?.[0] === heading)).toBe(
         true,

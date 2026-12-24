@@ -4,13 +4,16 @@ import {
   hasActiveTextSelection,
   isCanvasPanPointer,
   isEmbeddedClipboardSurfaceTarget,
+  isHandToolKeyIgnoredTarget,
   isInteractiveControlTarget,
   isInteractiveSurfaceTarget,
-  isTextEntryTarget,
-  isTextInputTarget,
   isMacContextClick,
   isPrimaryActivationPointer,
+  isTextEntryTarget,
+  isTextInputTarget,
   isWindowDragPointer,
+  keyEventTarget,
+  takesTextInput,
 } from "./interactionGuards";
 
 const originalPlatform = window.navigator.platform;
@@ -223,5 +226,46 @@ describe("acquireGrabbingBodyStyle", () => {
 
     releaseB();
     expect(document.body.style.cursor).toBe("auto");
+  });
+});
+
+describe("a surface that takes text is left to the person typing (#75)", () => {
+  const guards = [
+    isHandToolKeyIgnoredTarget,
+    isTextInputTarget,
+    isTextEntryTarget,
+    isInteractiveSurfaceTarget,
+    isInteractiveControlTarget,
+    isEmbeddedClipboardSurfaceTarget,
+  ];
+
+  // The code editor in Chromium takes its text through an EditContext on a plain div.
+  it("knows an element with an EditContext, and its children, by that alone", () => {
+    const host = document.createElement("div");
+    Object.defineProperty(host, "editContext", { value: {} });
+    const child = host.appendChild(document.createElement("span"));
+    for (const guard of guards) expect([guard(host), guard(child)]).toEqual([true, true]);
+    expect(takesTextInput(document.createElement("div"))).toBe(false);
+  });
+
+  it("leaves everything inside a code editor alone", () => {
+    const editor = document.createElement("div");
+    editor.setAttribute("data-code-editor", "");
+    const inner = editor.appendChild(document.createElement("div"));
+    for (const guard of guards) expect(guard(inner)).toBe(true);
+  });
+
+  it("finds the element a key went to inside a shadow tree", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const input = host.attachShadow({ mode: "open" }).appendChild(document.createElement("input"));
+    let seen: EventTarget | null = null;
+    const listen = (event: Event): void => {
+      seen = keyEventTarget(event);
+    };
+    window.addEventListener("keydown", listen);
+    input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, composed: true }));
+    window.removeEventListener("keydown", listen);
+    host.remove();
+    expect(seen).toBe(input);
   });
 });

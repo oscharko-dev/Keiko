@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (Issue #1689, 2026-06-30)
+Accepted (Issue #1689, 2026-06-30). Amended 2026-12-22: npm updates are read from the target package,
+installed beside the running version and switched at the restart.
 
 ## Date
 
@@ -28,7 +29,9 @@ This issue closes four gaps:
    modes. If the installation target cannot be attested, the updater must show manual instructions
    only.
 4. Update state, evidence, and recovery artifacts must stay in Keiko-owned local runtime state and
-   must not become a general backup or a shared package cache.
+   must not become a general backup or a shared package cache. An npm update keeps the staged version
+   and its npm cache beside the installed package (below). What is left of an update that ended, or of
+   a version that was only read, is removed by a start of Keiko a day later.
 
 This ADR reuses existing boundaries rather than creating a parallel release system:
 
@@ -56,8 +59,10 @@ Scope boundary for Issue #1689:
 
 Keiko will expose a governed update flow with four rules:
 
-1. Update checks are read-only and may inspect only anonymous public metadata plus local state
-   inventory.
+1. Update checks change nothing that is installed. They send no local inventory and no identifier of
+   the person or the installation. A configured registry receives only the credential the person's npm
+   configuration names for it. A check a person asks for may also download the target package to read
+   what it changes (npm updates below); the check at startup reads version metadata only.
 2. Supported update execution requires an explicit user confirmation inside Keiko.
 3. Supported public releases follow a safe forward-migration path by default.
 4. Emergency breaking exceptions require a separate human-approved path and are excluded from the
@@ -76,7 +81,7 @@ Keiko's reviewed release-impact catalog.
 - `packageName` and `packageVersion` identify the exact package release.
 - `distTag` identifies the release channel used for the candidate and must be `latest` for v1
   automatic eligibility.
-- `registry` identifies the public package registry used for the anonymous metadata lookup.
+- `registry` identifies the public package registry the release was published to.
 - `releaseTag` identifies the Git tag or release label that corresponds to the published package
   version.
 - `publishGates` records the release gates that were satisfied before the package was published,
@@ -169,6 +174,75 @@ must reject changed install facts or release evidence before execution. A reject
 or lost claim requires a new preflight and confirmation; restart must not reconstruct a usable
 execution token from durable state. Execution stays pinned to the consumed candidate if `latest`
 changes afterward. Tokens and raw impact content never enter activity evidence.
+
+### npm updates: read, install beside, switch at the restart
+
+An npm installation could never update itself. The catalog inside the running package ends at its own
+version, so every newer version was refused as `release-impact-missing`; the portable path reads the
+target's catalog from the release, the npm path never did. The refusal itself is right and stays: a
+person learns what an update changes, for example a store migration that rules out going back,
+before anything is installed. What was missing is the step that reads it.
+
+An npm update therefore has three steps, each of which can be interrupted at any moment:
+
+1. **Read.** When a person opens the updates and asks, `npm pack` fetches the exact target version
+   from the person's own registry with their sign-in, proxy and certificate authority, and npm checks
+   it against the registry's integrity value. Keiko reads two files out of the archive, the manifest
+   and the reviewed catalog, and executes nothing of it. A package with another name, version or
+   `keiko` command, without a complete reviewed catalog, or with a failed checksum is refused. The
+   passive check at startup never downloads a package. Before the download Keiko checks that the
+   account may write to the installation and that 1.5 GB are free, and names npm being absent or
+   forbidden, so none of these is found half-way.
+2. **Install beside.** npm installs the target into a prefix of its own,
+   `<node_modules>/.keiko-update/<stage>`, on the same volume as the running version, which is not
+   touched. Installing in place is rejected: npm removes the old version before it has the new one,
+   so an interrupted install left no working Keiko. The staged version must be the target, carry the
+   catalog the person confirmed, and contain every platform runtime the running version has. Ending
+   npm here, by a person, a time limit or a power loss, damages nothing.
+3. **Switch at the restart.** The next `keiko start` or `keiko restart` hands over to `activate.mjs`.
+   That file is a copy outside the folders it renames and imports only Node.js modules. It renames
+   the installed version away and the staged one into place, starts it, and removes the old version
+   only after that start succeeded. Files that protection software holds are waited for up to about 20
+   seconds; then the old version returns. While the installation folder is missing the `keiko` command
+   points to `activate.mjs`, so the next call completes or reverts an interrupted switch. `keiko ui`,
+   which runs in a terminal, never switches: the update waits for the next `keiko start`.
+
+The folder is moved only while no other Keiko runs from it. Every Keiko that listens writes its
+process number and port to `.keiko-update/running/`, whatever its state directory is, and counts as
+running while that process lives and answers on that port. While another one runs, the old version
+starts, the update stays prepared, and the person is told which port to stop. This holds for every Keiko that runs from npm's
+global folder, also for one that pnpm or yarn started and that cannot update itself. Two kinds are not
+seen: a Keiko older than this rule, and one whose account may not write to the installation. Preparing and switching each hold a lock file whose holder
+touches it every two seconds, so two Keikos never prepare or switch at once and a lock left by a power
+loss is recognised after about 20 seconds, although its process number may belong to another program by then.
+
+A new version that does not start is stopped and replaced by the old one. The new version stays, and
+Keiko says why, in three cases: its start changed the schema of a store, which an older Keiko then
+refuses to open; it could not be stopped; or its folder could not be moved away. After the last two the
+next `keiko start` tries the new version and the way back again. The stores are compared after the new
+version was stopped, so a conversion it makes until then counts. A start that left the new Keiko running
+because it has not answered yet did not fail: `keiko start` answers with exit code 76, nothing is stopped
+or moved, and the update stays open: the first start after that Keiko ended proves the new version. A start that launched nothing for a
+reason of its own (another start is running, the port is taken) says nothing about the version: `keiko
+start` answers the switching process with exit code 75 then, and the next start proves the new version.
+Options the old version read and handed over have to be read by the new one too; if they are not, Keiko
+goes back. An account that may not write to the installation starts the version that is there. The schema versions of
+all SQLite stores are recorded before the first start (`stores.json`), so a first start that was
+interrupted after a migration still counts. A conversion that changes the content of a store but not its
+schema is not recognised; a release that makes one has to say so in its reviewed catalog entry.
+
+Every npm call names the prefix of the installation that runs. npm's own Windows default is
+`${APPDATA}\npm`; Keiko's command runner passes a reduced environment, so npm took that text as a
+folder name, installed there and reported success. An update counts as done only when the running
+version is the target, never because npm ended without an error.
+
+The update window can restart Keiko itself. A restart ends running answers and tasks, and the window
+says so first; conversations, tasks and files are stored. The desktop launchers start the command
+file of the installation folder directly, so in the milliseconds between the two renames a power
+loss leaves them without a target until `keiko start` runs once in a terminal.
+
+Yarn installations keep the in-place install. Their updates stay blocked with the manual way, because
+no step reads a newer version's catalog for them.
 
 ### Compatibility and remediation policy
 
@@ -278,8 +352,9 @@ Security review for this feature must cover:
 
 - command execution: fixed argv, no shell, one active session, fail-closed command selection, and
   no guessed commands,
-- external metadata: anonymous registry lookups only, through the shared outbound egress layer and
-  existing proxy/custom-CA configuration, with no browser-direct registry or GitHub fetches,
+- external metadata: registry lookups through the shared outbound egress layer and existing
+  proxy/custom-CA configuration, with no credential but the one configured for that registry and with
+  no browser-direct registry or GitHub fetches,
 - snapshots: local-only recovery artifacts, not packages or general backups,
 - remediation: explicit user confirmation for supported updates, documented human approval for
   emergency breaking exceptions, and user-visible warning text for exception paths,
@@ -297,7 +372,7 @@ Implementation work under this ADR must satisfy these gates before it is conside
 - release-impact metadata is resolved from a reviewed catalog entry bound to the npm `latest`
   package version and release tag,
 - supported public-release updates require explicit confirmation,
-- update checks stay anonymous and do not export local inventory,
+- update checks do not export local inventory,
 - supported public releases prefer forward migration or remediation,
 - remediation uses the closed vocabulary in this ADR and records resumable local status,
 - breaking exceptions require documented human approval and warning text,
@@ -338,7 +413,7 @@ Implementation work under this ADR must satisfy these gates before it is conside
 - ADR-0025: keeps release behavior forward-only.
 - ADR-0027: keeps state ownership local.
 - ADR-0030: keeps command execution governed.
-- ADR-0038: reuses the existing egress, proxy, and CA configuration for anonymous metadata checks.
+- ADR-0038: reuses the existing egress, proxy, and CA configuration for metadata checks.
 - ADR-0047 and ADR-0048: keep local state and evidence confidential and local.
 - ADR-0080, ADR-0083, ADR-0085: preserve the governed mutation, evidence, and publish patterns.
 - ADR-0091 and ADR-0093: reuse the startup reconciliation and failure-recovery posture.

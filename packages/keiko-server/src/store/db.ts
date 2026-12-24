@@ -1,5 +1,6 @@
 import { createPatchCleanupStore } from "./patchCleanup.js";
 import { chatToolTranscriptSize, updateChatToolTranscript } from "./chatToolTranscript.js";
+import { readTurnImages, recordTurnImages, type ChatTurnImage } from "./chatTurnImages.js";
 import { readContinuityCheckpoint, writeContinuityCheckpoint } from "./chatContinuity.js";
 import { createChatToolMutationStore } from "./chatToolMutations.js";
 import { afterCommit, withImmediateTransaction } from "./transaction.js";
@@ -81,6 +82,7 @@ import type {
   WorkspaceManifestRecordRow,
   WorkspaceTrustRecordRow,
   WorkspaceTrustRecordRowInput,
+  ChatMessagePage,
 } from "./types.js";
 import { newReferenceId } from "../reference-id.js";
 import { runMigrations, SCHEMA_VERSION } from "./schema.js";
@@ -122,6 +124,7 @@ import {
   listGatewayMessagesLimited as sqlListGatewayMessagesLimited,
   visitGatewayMessageUnits as sqlVisitGatewayMessageUnits,
   chatHistoryRevision as sqlChatHistoryRevision,
+  listMessagePage as sqlListMessagePage,
   listMessagesLimited as sqlListMessagesLimited,
   listMessagesPrefixLimited as sqlListMessagesPrefixLimited,
   linkAssistantToClientTurn as sqlLinkAssistantToClientTurn,
@@ -960,6 +963,11 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     },
     listMessages: (chatId: string, limit?: number): readonly ChatMessage[] =>
       limit === undefined ? sqlListMessages(db, chatId) : sqlListMessagesLimited(db, chatId, limit),
+    listMessagePage: (
+      chatId: string,
+      limit: number,
+      beforeId?: string,
+    ): ChatMessagePage | undefined => sqlListMessagePage(db, chatId, limit, beforeId),
     listMessagesPrefix: (chatId: string, limit: number): readonly ChatMessage[] =>
       sqlListMessagesPrefixLimited(db, chatId, limit),
     listGatewayMessages: (
@@ -1039,6 +1047,14 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         if (pending.clientTurnId === storedTurnId) stagedTurnAssistants.delete(id);
       }
     },
+    recordTurnImages: (
+      messageId: string,
+      images: readonly ChatTurnImage[],
+      correlationId?: string,
+    ): void => {
+      recordTurnImages(db, messageId, images, options.redactContentString, correlationId);
+    },
+    readTurnImages: (messageId: string): readonly ChatTurnImage[] => readTurnImages(db, messageId),
     discardLegacyTurnUserMessage: (
       chatId: string,
       id: string,

@@ -468,6 +468,9 @@ export type AtlassianConnectionVerificationStatus =
   // A 401 that Jira itself did not author (a sign-in proxy, a captcha check): the token is neither
   // confirmed nor rejected, so nothing is invalidated and the Pod keeps its previous state.
   | "auth-unverified"
+  // Jira (or what stands before it) asked to wait or failed on its side: nothing was learned about
+  // the connection, so the Pod keeps its previous state here too.
+  | "busy"
   | "forbidden"
   | "unreachable"
   | "timeout"
@@ -476,11 +479,17 @@ export type AtlassianConnectionVerificationStatus =
   | "unsupported-version"
   | "tls-failed";
 
+/** An answer that proves nothing about the connection is returned to the person but never stored. */
+export function isUnconfirmedVerification(value: unknown): value is "auth-unverified" | "busy" {
+  return value === "auth-unverified" || value === "busy";
+}
+
 export const ATLASSIAN_CONNECTION_VERIFICATION_STATUSES: readonly AtlassianConnectionVerificationStatus[] =
   Object.freeze([
     "ok",
     "auth-failed",
     "auth-unverified",
+    "busy",
     "forbidden",
     "unreachable",
     "timeout",
@@ -697,7 +706,9 @@ export type AtlassianSyncFailureReason =
   | "scope-exceeded"
   | "bounds-exceeded"
   | "cancelled"
-  | "malformed-payload";
+  | "malformed-payload"
+  // Fetched from Atlassian, but Keiko could not index it: nothing is wrong with the connection.
+  | "indexing-failed";
 
 export const ATLASSIAN_SYNC_FAILURE_REASONS: readonly AtlassianSyncFailureReason[] = Object.freeze([
   "auth-failed",
@@ -710,6 +721,7 @@ export const ATLASSIAN_SYNC_FAILURE_REASONS: readonly AtlassianSyncFailureReason
   "bounds-exceeded",
   "cancelled",
   "malformed-payload",
+  "indexing-failed",
 ] as const satisfies readonly AtlassianSyncFailureReason[]);
 
 // Per-run progress counters. Non-negative integers only; no item content.
@@ -922,6 +934,14 @@ export const ATLASSIAN_CONNECTOR_ACTION_TYPES: readonly AtlassianConnectorAction
 export const JIRA_REQUIREMENT_REFERENCE_CHARS_MAX = 120;
 /** Prefix of an exact requirement identifier on a Jira issue. */
 export const JIRA_REQUIREMENT_LABEL_PREFIX = "keiko-req-";
+/** Prefixes of the document scope, content revision and acceptance criterion an issue derives from. */
+export const JIRA_REQUIREMENT_DOCUMENT_LABEL_PREFIX = "keiko-doc-";
+export const JIRA_REQUIREMENT_REVISION_LABEL_PREFIX = "keiko-rev-";
+export const JIRA_REQUIREMENT_CRITERION_LABEL_PREFIX = "keiko-ac-";
+/** Footer lines that name the source; the writer composes them and the reconciler reads them. */
+export const JIRA_REQUIREMENT_TRACE_REFERENCE_LINE = "Reference: ";
+export const JIRA_REQUIREMENT_TRACE_CRITERION_LINE = "Acceptance criterion: ";
+export const JIRA_REQUIREMENT_TRACE_DIGEST_LINE = "Requirement digest: ";
 export const JIRA_REQUIREMENT_TRACE_FOOTER_START = "----\nKeiko traceability";
 export const JIRA_REQUIREMENT_TRACE_FOOTER_END = "End of Keiko traceability";
 
@@ -2025,6 +2045,8 @@ export {
 } from "./jira-tool-fields.js";
 export { JIRA_READ_TOOL_FAMILIES } from "./jira-read-tools.js";
 export {
+  JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE,
+  JIRA_REJECTED_GUIDANCE,
   JIRA_ENTITY_PROPERTY_MUTATIONS,
   type JiraEntityPropertyMutation,
 } from "./jira-tool-execution.js";

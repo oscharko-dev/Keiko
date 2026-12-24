@@ -72,6 +72,7 @@ import {
 import { ApiError } from "./api-shared-primitives";
 import { newClientCorrelationId } from "./bff-correlation";
 import { bffFetchJson } from "./http";
+import { appSessionRefused } from "./session-read-gate";
 
 // This document's own random reference, minted once per page load (#4068). Tabs and windows of one
 // origin share the session cookie, so only this tells their reports apart in the Activity Log.
@@ -231,6 +232,7 @@ function clientSessionRepairPostBody(
     repairCorrelationId,
     errorKind: report.errorKind,
     stream: report.stream,
+    withheldReads: report.withheldReads,
     documentRef: validCorrelationId(DOCUMENT_REF),
   };
 }
@@ -697,6 +699,11 @@ async function sendClientDiagnosticBody(
   loss: ClientDiagnosticLossCounts | undefined,
   signal?: AbortSignal,
 ): Promise<boolean> {
+  // The server refuses every report of a window without a session; the loss is counted here.
+  if (appSessionRefused()) {
+    recordFailedPost(loss, undefined);
+    return false;
+  }
   try {
     // Delivery failures are counted below, never sent back through their own diagnostic transport.
     await bffFetchJson<undefined>(

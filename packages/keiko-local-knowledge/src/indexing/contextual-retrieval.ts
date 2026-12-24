@@ -190,7 +190,8 @@ export async function contextualizeChunk(
       status: "generated",
     };
   } catch (cause) {
-    if (options.strict === true) {
+    // A stop is no failed context: stored as one, the next run would not ask for it again.
+    if (options.strict === true || input.signal?.aborted === true) {
       throw new ContextualRetrievalError("contextual retrieval generation failed", { cause });
     }
     return {

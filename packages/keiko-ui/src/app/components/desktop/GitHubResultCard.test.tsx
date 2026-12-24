@@ -1855,7 +1855,7 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(window).toHaveTextContent("added line");
     expect(window).toHaveTextContent("removed line");
     expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
-    expect(dialog.getByRole("button", { name: "Copy shown part" })).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Copy the part shown" })).toBeVisible();
     // The keyboard starts in the diff's own scroll pane, so the arrow and page keys scroll it.
     await waitFor(() => {
       expect(dialog.getByRole("region", { name: "Changes" })).toHaveFocus();
@@ -2015,12 +2015,8 @@ describe("GitHub tool receipts in Chat history", () => {
       const dialog = within(screen.getByRole("dialog"));
       // A combined diff GitHub or Keiko cut says so, and keeps saying so after the copy attempt.
       expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
-      await user.click(dialog.getByRole("button", { name: "Copy shown part" }));
-      expect(
-        await dialog.findByText(
-          "The diff could not be copied. Select the text and copy it yourself.",
-        ),
-      ).toBeVisible();
+      await user.click(dialog.getByRole("button", { name: "Copy the part shown" }));
+      expect(await dialog.findByText("Not copied. Select the text and copy it.")).toBeVisible();
       expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
     } finally {
       if (original === undefined) Reflect.deleteProperty(navigator, "clipboard");
@@ -2046,13 +2042,36 @@ describe("GitHub tool receipts in Chat history", () => {
       await user.click(screen.getByRole("button", { name: "Show diff" }));
       const dialog = within(screen.getByRole("dialog"));
       expect(dialog.queryByText(PARTIAL_DIFF)).toBeNull();
-      await user.click(dialog.getByRole("button", { name: "Copy diff" }));
-      expect(await dialog.findByText("Diff copied.")).toBeVisible();
-      expect(writeText).toHaveBeenCalledExactlyOnceWith(patch);
+      await user.click(dialog.getByRole("button", { name: "Copy changes as a patch" }));
+      expect(await dialog.findByRole("button", { name: "Copied" })).toBeVisible();
+      // A patch tool needs the file header GitHub leaves out of one file's patch.
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(
+        `diff --git a/src/fixture.ts b/src/fixture.ts\n--- a/src/fixture.ts\n+++ b/src/fixture.ts\n${patch}\n`,
+      );
     } finally {
       if (original === undefined) Reflect.deleteProperty(navigator, "clipboard");
       else Object.defineProperty(navigator, "clipboard", original);
     }
+  });
+
+  it.each([
+    ["added", "Copy changes as a patch", "@@ -0,0 +1 @@\n+b", "--- /dev/null\n+++ b/a.ts"],
+    ["renamed", "Copy the part shown", "@@ -1 +1 @@\n-a\n+b", "--- a/a.ts\n+++ b/a.ts"],
+    ["copied", "Copy the part shown", "@@ -1 +1 @@\n-a\n+b", "--- a/a.ts\n+++ b/a.ts"],
+  ])("offers one %s file as what it is", async (status, label, patch, header) => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        items: [{ path: "a.ts", status, patch, patchState: "provided" }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: label }));
+    expect(writeText.mock.calls[0]?.[0]).toContain(`${header}\n${patch}\n`);
   });
 
   it("says when only the window shows a part of a complete diff", async () => {
@@ -2073,7 +2092,7 @@ describe("GitHub tool receipts in Chat history", () => {
       dialog.getByText("This window shows only a part of the diff. Copy takes the whole text."),
     ).toBeVisible();
     expect(dialog.queryByText(PARTIAL_DIFF)).toBeNull();
-    expect(dialog.getByRole("button", { name: "Copy diff" })).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Copy changes as a patch" })).toBeVisible();
   });
 
   it("names a changed file mode, with or without changed lines in the same file", async () => {
@@ -2670,6 +2689,11 @@ describe("the failed checks card", () => {
     // A short excerpt is shown whole, without a disclosure.
     expect(card.getByText("##[error]2 problems").tagName).toBe("PRE");
     expect(card.getAllByText("Show the whole excerpt")).toHaveLength(1);
+    // The preview copies the whole excerpt, without opening it first.
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const block = within(preview.parentElement!);
+    await userEvent.click(block.getByRole("button", { name: "Copy output" }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(text);
     expect(card.queryByRole("link", { name: /output line/u })).toBeNull();
     expect(await axe(screen.getByRole("region", { name: "Failed checks" }))).toHaveNoViolations();
   });

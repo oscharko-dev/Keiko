@@ -157,9 +157,10 @@ No affected run was re-run automatically. Examples, not a complete list:
 | `50886421679` | `ci.yml`                              | The macOS job got no runner twice. Attempt 1 also had real failures; only attempt 2 qualifies           |
 | `50950697644` | `coding-workbench-customer-shape.yml` | The lane was not observed; the run waited 28 minutes for a person (02:32 to 03:00 UTC)                  |
 | `50351243111` | `portable-assets.yml`, tag `v1.5.19`  | 2026-12-18, outside the sample: arm64 staging got no runner; the whole build ran again 24 minutes later |
+| `51022576677` | `nightly-test-control.yml`            | Two macOS jobs got no runner; the lane was not eligible, so the night stayed without a verdict          |
 
 This evidence carries the amendments of ADR-0161 of 2026-12-22: the aggregate is no measurement, the
-bound is two re-runs, and the customer-shape and stable tag builds are eligible. The native-boundary
+bound is two re-runs, and the customer-shape, stable tag and nightly control runs are eligible. The native-boundary
 lane had no such run in this sample, but six on 2026-12-17 and 2026-12-18 (ADR-0161). The
 committed fixture `ci-runner-not-acquired.json` is the first of these runs.
 

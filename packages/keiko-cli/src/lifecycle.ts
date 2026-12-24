@@ -107,6 +107,14 @@ import {
   liveIdentityTextHasLaunchId,
   liveProcessHasLaunchId,
 } from "./ui-process-identity.js";
+import {
+  finishedOrSwitched,
+  LEFT_RUNNING_EXIT_CODE,
+  NOTHING_LAUNCHED_EXIT_CODE,
+  PACKAGE_ACTIVATION_ENV,
+  preparedUpdateFor,
+  type LifecycleResult,
+} from "./prepared-update.js";
 import { launchWitnessAddress, launchWitnessHeld } from "./ui-launch-witness.js";
 import { terminateUiProcess, type WindowsTreeKill } from "./ui-process-stop.js";
 import { visibleWindowsHelperSpawnOptions } from "./windows-helper-start.js";
@@ -271,6 +279,8 @@ export interface LifecycleCliDeps {
   readonly readStartupSign?: StartupSignReader | undefined;
   /** Receives the closed reason of a start that ends non-zero (portable launch, #4358). */
   readonly recordFailure?: ((reason: LaunchFailureReason) => void) | undefined;
+  /** A start that ends although its UI lives and was left running. */
+  readonly noteLeftRunning?: (() => void) | undefined;
 }
 
 interface LifecycleRuntimeDeps {
@@ -294,6 +304,8 @@ interface LifecycleRuntimeDeps {
   readonly readCommandLine?: ((pid: number) => string | undefined) | undefined;
   readonly readStartupSign?: StartupSignReader | undefined;
   readonly recordFailure?: ((reason: LaunchFailureReason) => void) | undefined;
+  /** A start that ends although its UI lives and was left running. */
+  readonly noteLeftRunning?: (() => void) | undefined;
 }
 
 /** A start that ends non-zero: the closed reason is recorded for the caller, the exit code is 1. */
@@ -1025,6 +1037,9 @@ function uiProcessEnvironment(
   // long-running UI process must neither inherit the path nor write a note of its own later.
   Reflect.deleteProperty(environment, LAUNCH_FAILURE_NOTE_ENV);
   Reflect.deleteProperty(environment, CODING_APP_SESSION_LAUNCHER_SECRET_ENV);
+  // Set only for the command that starts Keiko after a switch: a restart from within that Keiko
+  // must find the next prepared update.
+  Reflect.deleteProperty(environment, PACKAGE_ACTIVATION_ENV);
   return environment;
 }
 
@@ -1418,6 +1433,7 @@ async function handleStaleRunning(
       `keiko start: a program with process id ${String(running.pid)} still runs that Keiko started earlier, but it could not be confirmed as this Keiko, so nothing was changed. ` +
         "If you started Keiko a moment ago, wait and run `keiko start` again. Otherwise run `keiko stop`; if that does not end it, restart the computer.\n",
     );
+    deps.noteLeftRunning?.();
     return startFailed(deps, "identity-mismatch");
   }
   return actOnTrackedHealth(options, io, deps, running, { health, retries, refusesReplacement });
@@ -1446,9 +1462,9 @@ async function actOnTrackedHealth(
   };
   if (health.version === SDK_VERSION) {
     record("healthy");
-    return keepAlreadyRunningUi(options, io, deps, running)
-      ? 0
-      : startFailed(deps, "browser-handoff");
+    if (keepAlreadyRunningUi(options, io, deps, running)) return 0;
+    deps.noteLeftRunning?.();
+    return startFailed(deps, "browser-handoff");
   }
   // The caller confirmed ownership after the last probe, so a modern launch is verified here. A
   // second identity read would let one transient read failure turn a busy UI into a restart.
@@ -1457,6 +1473,7 @@ async function actOnTrackedHealth(
     io.err(
       `keiko start: Keiko UI (pid ${String(running.pid)}) is running but did not answer its health check in time; it was left running. ${BUSY_SENTENCE}\n`,
     );
+    deps.noteLeftRunning?.();
     return startFailed(deps, "health-timeout");
   }
   // A replacement the placement refuses would leave Keiko stopped, so it is refused first.
@@ -1579,6 +1596,7 @@ function reportStillStarting(
       `Run \`keiko start\` again in a few minutes: it opens Keiko at ${lifecycleBaseUrl(options)}. ` +
       `If that does not help, run \`keiko stop\` first. ${activityLogHint(options)}\n`,
   );
+  deps.noteLeftRunning?.();
   return startFailed(deps, "health-timeout");
 }
 
@@ -1677,7 +1695,7 @@ async function cmdStart(
   env: EnvSource,
   deps: LifecycleRuntimeDeps,
   cwd: string,
-): Promise<number> {
+): Promise<LifecycleResult> {
   const order = options.launchOrder ?? Date.now();
   // npm only warns about `engines`; say it once here and record it on `process.started`. Never a
   // refusal: an installation that runs on another Node.js keeps starting.
@@ -1716,13 +1734,29 @@ function stateDirPlacementRefused(
   }
 }
 
+/** The last checks before this start launches Keiko; a result ends the start here. */
+async function refusedOrSwitched(
+  options: LifecycleOptions,
+  io: CliIo,
+  env: EnvSource,
+  deps: LifecycleRuntimeDeps,
+): Promise<LifecycleResult | undefined> {
+  if (!(await ensureStartPortAvailable(options, io, deps))) return startFailed(deps, "port-in-use");
+  if (!clearStaleShutdownRequest(options.stateDir, io)) {
+    return startFailed(deps, "stale-shutdown-request");
+  }
+  // Nothing of this installation is launched yet: the moment a prepared update is switched in. The
+  // switch runs after this command gave its guard back, because it starts Keiko itself.
+  return preparedUpdateFor(env);
+}
+
 async function startOrReuseUi(
   options: LifecycleOptions,
   io: CliIo,
   env: EnvSource,
   deps: LifecycleRuntimeDeps,
   cwd: string,
-): Promise<number> {
+): Promise<LifecycleResult> {
   const refusesPlacement = (): boolean => stateDirPlacementRefused(options, io, env, cwd, deps);
   const running = runningPidRecord(options, deps.isProcessAlive, deps.securityLogSink);
   if (running !== undefined) {
@@ -1734,10 +1768,8 @@ async function startOrReuseUi(
   }
 
   if (refusesPlacement()) return 1;
-  if (!(await ensureStartPortAvailable(options, io, deps))) return startFailed(deps, "port-in-use");
-  if (!clearStaleShutdownRequest(options.stateDir, io)) {
-    return startFailed(deps, "stale-shutdown-request");
-  }
+  const endsHere = await refusedOrSwitched(options, io, env, deps);
+  if (endsHere !== undefined) return endsHere;
   // After the "already running" and port checks: no Keiko of this state directory holds the
   // configuration in memory now, so the adopted file is the one the UI process reads at boot.
   await applyProvisionedConfig(options, io, env, deps, false);
@@ -2179,7 +2211,7 @@ async function cmdRestart(
   env: EnvSource,
   deps: LifecycleRuntimeDeps,
   cwd: string,
-): Promise<number> {
+): Promise<LifecycleResult> {
   const stopped = await cmdStop(options, io, deps);
   if (stopped !== 0) return stopped;
   return cmdStart(options, io, env, deps, cwd);
@@ -2227,6 +2259,7 @@ function runtimeDeps(
     readCommandLine: deps.readCommandLine,
     readStartupSign: deps.readStartupSign,
     recordFailure: deps.recordFailure,
+    noteLeftRunning: deps.noteLeftRunning,
   };
 }
 
@@ -2276,12 +2309,48 @@ function refusedAtParse(
   return 1;
 }
 
+/** Why a start launched nothing although the installed version may be perfectly fine. */
+const LAUNCHED_NOTHING: ReadonlySet<LaunchFailureReason> = new Set([
+  "port-in-use",
+  "stale-shutdown-request",
+  "invalid-launch-id",
+  "state-dir",
+  "state-dir-in-start-folder",
+  "stop-failed",
+  "lifecycle-busy",
+]);
+
 export async function runLifecycleCli(
   command: LifecycleCommand,
   args: readonly string[],
   io: CliIo,
   env: EnvSource,
   deps: LifecycleCliDeps = {},
+): Promise<number> {
+  if (env[PACKAGE_ACTIVATION_ENV] === undefined) return runLifecycle(command, args, io, env, deps);
+  // An update judges the new version by this start, so it has to know a start that never began and
+  // one whose UI still lives.
+  const noted = { launchedNothing: false, leftRunning: false };
+  const code = await runLifecycle(command, args, io, env, {
+    ...deps,
+    recordFailure: (reason) => {
+      noted.launchedNothing = LAUNCHED_NOTHING.has(reason);
+      deps.recordFailure?.(reason);
+    },
+    noteLeftRunning: () => {
+      noted.leftRunning = true;
+    },
+  });
+  if (code !== 0 && noted.leftRunning) return LEFT_RUNNING_EXIT_CODE;
+  return code !== 0 && noted.launchedNothing ? NOTHING_LAUNCHED_EXIT_CODE : code;
+}
+
+async function runLifecycle(
+  command: LifecycleCommand,
+  args: readonly string[],
+  io: CliIo,
+  env: EnvSource,
+  deps: LifecycleCliDeps,
 ): Promise<number> {
   const cwd = deps.cwd ?? process.cwd();
   const home = (deps.homedir ?? defaultHomedir)();
@@ -2310,21 +2379,38 @@ export async function runLifecycleCli(
     createCliSecurityLogSink(options.stateDir, deps.securityLogSinkFactory, correlationId);
   const fullDeps = runtimeDeps(deps, env, securityLogSink, correlationId);
 
-  const handlers: Readonly<Record<LifecycleCommand, () => Promise<number>>> = {
-    start: () => cmdStart(options, io, env, fullDeps, cwd),
-    stop: () => cmdStop(options, io, fullDeps),
-    status: () => cmdStatus(options, io, fullDeps),
-    restart: () => cmdRestart(options, io, env, fullDeps, cwd),
-  };
-  return guardedLifecycleInvocation(
+  const result = await guardedLifecycleInvocation(
     command,
     options.stateDir,
     io,
     securityLogSink,
-    handlers[command],
+    lifecycleHandlers(options, io, env, fullDeps, cwd)[command],
     home,
     deps.recordFailure,
   );
+  return finishedOrSwitched(result, {
+    args,
+    env: childEnv(env),
+    stateDir: options.stateDir,
+    cwd,
+    err: io.err,
+    spawnFn: deps.spawnFn,
+  });
+}
+
+function lifecycleHandlers(
+  options: LifecycleOptions,
+  io: CliIo,
+  env: EnvSource,
+  deps: LifecycleRuntimeDeps,
+  cwd: string,
+): Readonly<Record<LifecycleCommand, () => Promise<LifecycleResult>>> {
+  return {
+    start: () => cmdStart(options, io, env, deps, cwd),
+    stop: () => cmdStop(options, io, deps),
+    status: () => cmdStatus(options, io, deps),
+    restart: () => cmdRestart(options, io, env, deps, cwd),
+  };
 }
 
 // `--launch-order` belongs to a start (and restart), `--unless-launched-after` to a stop.
@@ -2341,10 +2427,10 @@ async function guardedLifecycleInvocation(
   stateDir: string,
   io: CliIo,
   securityLogSink: SecurityLogSink | undefined,
-  operation: () => Promise<number>,
+  operation: () => Promise<LifecycleResult>,
   home: string,
   recordFailure: ((reason: LaunchFailureReason) => void) | undefined,
-): Promise<number> {
+): Promise<LifecycleResult> {
   try {
     const result = await withUiLifecycleGuard(stateDir, command !== "status", operation, home);
     if (result.kind === "complete") return result.value;

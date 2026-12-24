@@ -1,6 +1,4 @@
-import { closeSync, fstatSync, readSync } from "node:fs";
-import { platform } from "node:os";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 import { canonicalAtlassianConnectorBaseUrl } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
 import {
@@ -13,12 +11,13 @@ import {
   type GitHubRepository,
   type GitHubRepositoryScope,
 } from "@oscharko-dev/keiko-connectors/github-provider";
-import { nullSecurityLogSink, type SecurityLogSink } from "@oscharko-dev/keiko-security";
-import { openSafeArtifactFile } from "@oscharko-dev/keiko-security/fs-hardening";
-import {
-  inspectWindowsOwnerPrivateFiles,
-  windowsOwnerPrivateVerdict,
-} from "@oscharko-dev/keiko-security/windows-owner-private";
+import { InputError, ownerPrivateState } from "@oscharko-dev/keiko-security/owner-private-state";
+
+export { InputError };
+
+/** The shared checks for the private files, with refusals that name the connector. */
+export const { assertPrivateDirectory, readBoundedFile, readPrivateFile, loadConfiguration } =
+  ownerPrivateState("connector");
 
 export type CredentialReference =
   | { readonly kind: "environment"; readonly name: string }
@@ -42,15 +41,6 @@ export interface GitHubConfig extends Configuration {
   readonly scope: GitHubRepositoryScope;
   readonly language: "en" | "de";
   readonly organizationTemplateRepositoryId?: number;
-}
-
-export class InputError extends Error {
-  public constructor(
-    public readonly guidance: string,
-    public readonly kind: "invalid" | "permission" = "invalid",
-  ) {
-    super(guidance);
-  }
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -327,78 +317,4 @@ export function gitHubConfig(value: unknown, base: string): GitHubConfig {
   if (known.length !== setup.repositories.length)
     throw new InputError("Provide the numeric repository ID for each scope member.");
   return settleGitHubSetup(setup, known);
-}
-
-export function readBoundedFile(descriptor: number, limit: number): string {
-  const stat = fstatSync(descriptor);
-  if (!stat.isFile() || stat.size > limit)
-    throw new InputError("Use a regular file within the connector's file size limit.");
-  const buffer = Buffer.alloc(limit + 1);
-  let bytes = 0;
-  while (bytes < buffer.length) {
-    const count = readSync(descriptor, buffer, bytes, buffer.length - bytes, null);
-    if (count === 0) break;
-    bytes += count;
-  }
-  if (bytes > limit) throw new InputError("Use a file within the connector's size limit.");
-  return new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, bytes));
-}
-
-export function readPrivateFile(
-  path: string,
-  limit: number,
-  purpose: "configuration" | "credential",
-  log: SecurityLogSink = nullSecurityLogSink(),
-): string {
-  const descriptor = openSafeArtifactFile(path, {
-    mode: "read",
-    trustedRoot: dirname(path),
-    artifactClass: "integrity-artifact",
-  });
-  try {
-    if (platform() === "win32") {
-      const opened = fstatSync(descriptor, { bigint: true });
-      const { principal, files } = inspectWindowsOwnerPrivateFiles([path], {
-        securityLogSink: log,
-      });
-      const facts = files[0];
-      if (
-        facts === undefined ||
-        windowsOwnerPrivateVerdict(facts, principal, opened, "none").kind !== "owner-private"
-      )
-        throw new InputError(
-          `Keiko could not confirm that the ${purpose} file is private to your account. Limit access to the file to its owner, keep it in a folder that nobody else can change, and try again.`,
-          "permission",
-        );
-    }
-    return readBoundedFile(descriptor, limit);
-  } finally {
-    closeSync(descriptor);
-  }
-}
-
-export function loadConfiguration<T>(
-  args: readonly string[],
-  parse: (value: unknown, base: string) => T,
-): T {
-  const configFile = args[1];
-  if (
-    args.length !== 2 ||
-    args[0] !== "--config" ||
-    configFile === undefined ||
-    !isAbsolute(configFile)
-  )
-    throw new InputError(
-      "Start the connector with --config and an absolute path to the owner-private JSON file.",
-    );
-  const contents = readPrivateFile(configFile, 65_536, "configuration");
-  let value: unknown;
-  try {
-    value = JSON.parse(contents);
-  } catch (error) {
-    if (error instanceof SyntaxError)
-      throw new InputError("Provide valid JSON in the connector configuration file.");
-    throw error;
-  }
-  return parse(value, dirname(configFile));
 }

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
@@ -38,15 +39,17 @@ describe("CodingWorkbenchRevertBar", () => {
   it("offers Undo with the counts of the newest turn, and nothing is sent before a confirmation", async () => {
     const onRevert = renderBar(NEWEST);
 
-    expect(screen.getByRole("region", { name: "Last turn" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Last request" })).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "The last turn changed 3 files (+12 / -4).",
+      "Your last request changed 3 files (+12 / -4).",
     );
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
 
     expect(onRevert).not.toHaveBeenCalled();
-    expect(screen.getByRole("group", { name: /Undo the last turn\?/u })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Undo last turn" })).toBeNull();
+    expect(
+      screen.getByRole("group", { name: /3 files return to the state before your last request/u }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Undo last request" })).toBeNull();
   });
 
   it("drops an open confirmation when a newer turn takes the place of the one it named", async () => {
@@ -55,13 +58,19 @@ describe("CodingWorkbenchRevertBar", () => {
       <CodingWorkbenchRevertBar revert={NEWEST} scope={scope} busy={false} onRevert={onRevert} />
     );
     const { rerender } = render(bar("turn-1"));
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
-    expect(screen.getByRole("group", { name: /Undo the last turn\?/u })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
+    expect(
+      screen.getByRole("group", { name: /3 files return to the state before your last request/u }),
+    ).toBeVisible();
 
     rerender(bar("turn-2"));
 
-    expect(screen.queryByRole("group", { name: /Undo the last turn\?/u })).toBeNull();
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toBeVisible();
+    expect(
+      screen.queryByRole("group", {
+        name: /3 files return to the state before your last request/u,
+      }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Undo last request" })).toBeVisible();
     expect(onRevert).not.toHaveBeenCalled();
   });
 
@@ -74,7 +83,7 @@ describe("CodingWorkbenchRevertBar", () => {
       </>
     );
     const { rerender } = render(view("turn-1"));
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
     await userEvent.click(screen.getByRole("textbox", { name: "Draft" }));
     rerender(view("turn-2"));
     expect(screen.getByRole("textbox", { name: "Draft" })).toHaveFocus();
@@ -85,9 +94,9 @@ describe("CodingWorkbenchRevertBar", () => {
       <CodingWorkbenchRevertBar revert={NEWEST} scope={scope} busy={false} onRevert={vi.fn()} />
     );
     const { rerender } = render(bar("turn-1"));
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
     rerender(bar("turn-2"));
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Undo last request" })).toHaveFocus();
   });
 
   it("keeps focus on Undo through a refresh, and asks nothing meanwhile", async () => {
@@ -96,21 +105,25 @@ describe("CodingWorkbenchRevertBar", () => {
       <CodingWorkbenchRevertBar revert={NEWEST} busy={busy} applying={false} onRevert={onRevert} />
     );
     const { rerender } = render(bar(false));
-    const trigger = screen.getByRole("button", { name: "Undo last turn" });
+    const trigger = screen.getByRole("button", { name: "Undo last request" });
     trigger.focus();
     rerender(bar(true));
     expect(trigger).toHaveFocus();
     await userEvent.click(trigger);
-    expect(screen.queryByRole("group", { name: /Undo the last turn\?/u })).toBeNull();
+    expect(
+      screen.queryByRole("group", {
+        name: /3 files return to the state before your last request/u,
+      }),
+    ).toBeNull();
     expect(onRevert).not.toHaveBeenCalled();
   });
 
   it("offers Undo for a turn that only changed the Git index, and says no file content changed", () => {
     renderBar({ ...NEWEST, fileCount: 0, additions: 0, deletions: 0, indexPathCount: 2 });
 
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Undo last request" })).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "The last turn changed what is staged for 2 files; no file content changed.",
+      "Your last request changed what is staged for 2 files; no file content changed.",
     );
   });
 
@@ -137,9 +150,9 @@ describe("CodingWorkbenchRevertBar", () => {
       />,
     );
     const status = screen.getByRole("status");
-    expect(status).toHaveTextContent("undone for 64 files");
+    expect(status).toHaveTextContent("back to the earlier state for 64 files");
     expect(status).toHaveTextContent("Some staged changes were left in place");
-    expect(status).not.toHaveTextContent("back to the earlier state and no file content changed");
+    expect(status).not.toHaveTextContent("no file content changed");
     unmount();
     render(
       <CodingWorkbenchRevertBar
@@ -153,8 +166,8 @@ describe("CodingWorkbenchRevertBar", () => {
   });
 
   it.each([
-    ["changed-after-turn", "because the Git index changed after the turn"],
-    ["head-moved", "because the turn committed"],
+    ["changed-after-turn", "because the staging changed after the request"],
+    ["head-moved", "because the request made a commit"],
   ] as const)(
     "says an index-only undo took nothing back when the outcome is %s",
     (index, reason) => {
@@ -171,40 +184,40 @@ describe("CodingWorkbenchRevertBar", () => {
     renderBar({ ...NEWEST, fileCount: 1 });
 
     expect(screen.getByRole("status")).toHaveTextContent(
-      "The last turn changed 1 file (+12 / -4).",
+      "Your last request changed 1 file (+12 / -4).",
     );
   });
 
   it("puts focus on Cancel, so a stray Enter never rewrites the workspace", async () => {
     const onRevert = renderBar(NEWEST);
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
 
     const cancel = screen.getByRole("button", { name: "Cancel" });
     expect(cancel).toHaveFocus();
     await userEvent.keyboard("{Enter}");
 
     expect(onRevert).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Undo last request" })).toHaveFocus();
   });
 
   it("cancels with Escape from any control of the confirmation and returns focus to Undo", async () => {
     const onRevert = renderBar(NEWEST);
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
     await userEvent.tab();
-    expect(screen.getByRole("button", { name: "Confirm undo" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Undo now" })).toHaveFocus();
 
     await userEvent.keyboard("{Escape}");
 
     expect(onRevert).not.toHaveBeenCalled();
     expect(screen.queryByRole("group")).toBeNull();
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Undo last request" })).toHaveFocus();
   });
 
   it("sends exactly one undo once it is confirmed from the keyboard", async () => {
     const onRevert = renderBar(NEWEST);
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
     await userEvent.tab();
-    expect(screen.getByRole("button", { name: "Confirm undo" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Undo now" })).toHaveFocus();
 
     await userEvent.keyboard("{Enter}");
 
@@ -217,15 +230,15 @@ describe("CodingWorkbenchRevertBar", () => {
     const { rerender } = render(
       <CodingWorkbenchRevertBar revert={NEWEST} scope="run:5" busy={false} onRevert={onRevert} />,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
-    expect(screen.getByRole("button", { name: "Confirm undo" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
+    expect(screen.getByRole("button", { name: "Undo now" })).toBeVisible();
     rerender(<CodingWorkbenchRevertBar revert={null} busy={false} onRevert={onRevert} />);
-    expect(screen.queryByRole("button", { name: "Confirm undo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Undo now" })).toBeNull();
     rerender(
       <CodingWorkbenchRevertBar revert={NEWEST} scope="run:6" busy={false} onRevert={onRevert} />,
     );
-    expect(screen.queryByRole("button", { name: "Confirm undo" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Undo now" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Undo last request" })).toHaveFocus();
     expect(onRevert).not.toHaveBeenCalled();
   });
 
@@ -233,13 +246,17 @@ describe("CodingWorkbenchRevertBar", () => {
     const onRevert = renderBar(STAGED);
 
     expect(screen.getByRole("status")).toHaveTextContent(
-      "The last turn is undone: 3 files are back to their earlier content.",
+      "3 files are back to the state before your last request.",
     );
-    expect(screen.getByRole("status")).toHaveTextContent("No new task starts in this run");
-    expect(screen.queryByRole("button", { name: "Undo last turn" })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Until then no new task starts in this run",
+    );
+    expect(screen.queryByRole("button", { name: "Undo last request" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Restore changes" }));
-    expect(screen.getByRole("group", { name: /Restore the undone changes\?/u })).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
+    expect(
+      screen.getByRole("group", { name: /The files get back the content Keiko wrote/u }),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Restore now" }));
 
     expect(onRevert).toHaveBeenCalledExactlyOnceWith("restore");
   });
@@ -252,7 +269,7 @@ describe("CodingWorkbenchRevertBar", () => {
         onRevert={vi.fn()}
       />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("are unstaged again");
+    expect(screen.getByRole("status")).toHaveTextContent("is unstaged again");
     unmount();
     render(
       <CodingWorkbenchRevertBar
@@ -269,14 +286,14 @@ describe("CodingWorkbenchRevertBar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Restore changes" }));
 
     expect(screen.getByRole("group")).toHaveTextContent(
-      "If you edited one of these files since the undo, nothing is overwritten",
+      "If you edited one of them since the undo, nothing is overwritten",
     );
   });
 
   it("renders no region when the newest turn changed no file and nothing is staged", () => {
     renderBar({ ...NEWEST, fileCount: 0, additions: 0, deletions: 0 });
 
-    expect(screen.queryByRole("region", { name: "Last turn" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Last request" })).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });
 
@@ -290,7 +307,7 @@ describe("CodingWorkbenchRevertBar", () => {
     render(<CodingWorkbenchRevertBar revert={NEWEST} busy applying={false} onRevert={vi.fn()} />);
 
     expect(screen.getByRole("status")).not.toHaveTextContent("Applying…");
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Undo last request" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
@@ -306,13 +323,13 @@ describe("CodingWorkbenchRevertBar", () => {
       />,
     );
 
-    expect(screen.queryByRole("region", { name: "Last turn" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Last request" })).toBeNull();
   });
 
   it("offers an enabled Undo whenever the newest turn changed a file", () => {
     renderBar({ ...NEWEST, fileCount: 1 });
 
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Undo last request" })).toBeEnabled();
   });
 
   it("still offers Restore for a staged undo without file counts", () => {
@@ -325,11 +342,11 @@ describe("CodingWorkbenchRevertBar", () => {
     const onRevert = renderBar(NEWEST, { busy: true });
 
     expect(screen.getByRole("status")).toHaveTextContent("Applying…");
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Undo last request" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
     expect(onRevert).not.toHaveBeenCalled();
   });
 
@@ -338,11 +355,11 @@ describe("CodingWorkbenchRevertBar", () => {
     const view = render(
       <CodingWorkbenchRevertBar revert={NEWEST} busy={false} onRevert={onRevert} />,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
 
     view.rerender(<CodingWorkbenchRevertBar revert={NEWEST} busy onRevert={onRevert} />);
 
-    expect(screen.getByRole("button", { name: "Confirm undo" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Undo now" })).toBeDisabled();
   });
 
   it("drops a confirmation the server's answer has made obsolete instead of confirming another action", async () => {
@@ -350,7 +367,7 @@ describe("CodingWorkbenchRevertBar", () => {
     const view = render(
       <CodingWorkbenchRevertBar revert={NEWEST} busy={false} onRevert={onRevert} />,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
 
     view.rerender(<CodingWorkbenchRevertBar revert={STAGED} busy={false} onRevert={onRevert} />);
 
@@ -367,12 +384,67 @@ describe("CodingWorkbenchRevertBar", () => {
         <CodingWorkbenchRevertBar revert={NEWEST} busy={false} onRevert={vi.fn()} />
       </div>,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
     outer.mockClear();
 
     fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
 
     expect(outer).not.toHaveBeenCalled();
+  });
+
+  it("says for a settled run how long the undo can be taken back, and stops nothing", async () => {
+    const bar = (revert: CodingWorkbenchRuntimeRevertState): ReactElement => (
+      <CodingWorkbenchRevertBar revert={revert} settled busy={false} onRevert={vi.fn()} />
+    );
+    const { rerender } = render(bar(NEWEST));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
+    expect(screen.getByRole("group")).toHaveAccessibleName(
+      "3 files return to the state before your last request. You can restore the changes until your next request, for at most 30 minutes after the run.",
+    );
+    rerender(bar(STAGED));
+    expect(screen.getByRole("status")).toHaveTextContent("until your next request");
+    expect(screen.getByRole("status")).not.toHaveTextContent("stop the run");
+  });
+
+  it.each([
+    [1, "1 file returns to the state before your last request."],
+    [0, "What your last request staged returns to the earlier state."],
+  ])("asks about %s changed files in fitting words", async (fileCount, lead) => {
+    renderBar({ ...NEWEST, fileCount, indexPathCount: 2 });
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
+    expect(screen.getByRole("group")).toHaveTextContent(lead);
+    expect(screen.getByRole("group")).toHaveTextContent(
+      "If Keiko is still working, it stops first",
+    );
+  });
+
+  describe("inside the result card, which already names the files", () => {
+    const inCard = (revert: CodingWorkbenchRuntimeRevertState, busy = false): ReactElement => (
+      <CodingWorkbenchRevertBar revert={revert} settled inCard busy={busy} onRevert={vi.fn()} />
+    );
+
+    it("is a quiet button that repeats nothing", () => {
+      render(inCard(NEWEST));
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
+      const undo = screen.getByRole("button", { name: "Undo last request" });
+      expect(undo).toHaveTextContent(/^Undo$/u);
+      expect(screen.getByRole("region")).toHaveAttribute("data-wide", "false");
+    });
+
+    it.each([
+      ["an undo in place", STAGED, false, "back to the state before your last request"],
+      [
+        "a change of the staging alone",
+        { ...NEWEST, fileCount: 0, indexPathCount: 1 },
+        false,
+        "1 file",
+      ],
+      ["an undo at work", NEWEST, true, "Applying…"],
+    ] as const)("still says %s", (_name, revert, busy, text) => {
+      render(inCard(revert, busy));
+      expect(screen.getByRole("status")).toHaveTextContent(text);
+      expect(screen.getByRole("region")).toHaveAttribute("data-wide", "true");
+    });
   });
 
   it.each([
@@ -385,7 +457,7 @@ describe("CodingWorkbenchRevertBar", () => {
 
   it("has no accessibility violations while a confirmation is open", async () => {
     const { view } = renderBar(NEWEST);
-    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
 
     expect(await axe(view.container)).toHaveNoViolations();
   });
@@ -415,14 +487,14 @@ describe("revert strings", () => {
         additions: 12,
         deletions: 4,
       }),
-    ).toBe("Der letzte Durchgang hat 3 Dateien geändert (+12 / -4).");
+    ).toBe("Deine letzte Anfrage hat 3 Dateien geändert (+12 / -4).");
     expect(
       translateCodingWorkbench("de", "codingWorkbench.revert.summary.one", {
         count: 1,
         additions: 1,
         deletions: 0,
       }),
-    ).toBe("Der letzte Durchgang hat 1 Datei geändert (+1 / -0).");
+    ).toBe("Deine letzte Anfrage hat 1 Datei geändert (+1 / -0).");
   });
 });
 
@@ -446,7 +518,7 @@ describe("CodingWorkbenchRevertBar unsettled undo", () => {
 
   it("says it in German", () => {
     expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unsettled"]).toContain(
-      "Rückgängig ist ungeklärt",
+      "Das Rückgängigmachen ist nicht abgeschlossen",
     );
   });
 
@@ -468,7 +540,7 @@ describe("CodingWorkbenchRevertBar incomplete index record and flagged entries",
       indexIncomplete: true,
     });
 
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Undo last request" })).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent("could not record every path");
   });
 

@@ -8,6 +8,8 @@ import { buildJiraReport, type JiraReportInput } from "./jira-report-aggregate.j
 import { createJiraReportHttp, type JiraReportHttp } from "./jira-report-http.js";
 import {
   parseJiraReportIssue,
+  jiraReportCarrierOf,
+  jiraReportProjectOf,
   rejectNonParentFields,
   retractRejectedParents,
   type JiraReportFieldPlan,
@@ -15,9 +17,15 @@ import {
 import { jiraReportEstimateOutcome } from "./jira-report-estimate-outcome.js";
 import { resolveJiraReportEpicScope } from "./jira-report-epic.js";
 import { reportJql, jqlClause } from "./jira-report-jql.js";
-import { fetchJiraReportPage } from "./jira-report-page.js";
+import {
+  fetchJiraReportPage,
+  jiraReportCarries,
+  jiraReportDelivers,
+  type JiraReportDelivery,
+} from "./jira-report-page.js";
 import {
   jiraReportEstimateNotApplicableTypes,
+  jiraReportEstimateScreens,
   resolveJiraReportEstimate,
 } from "./jira-report-estimate.js";
 import {
@@ -32,6 +40,7 @@ import type {
   JiraReportCheckerPort,
   JiraReportComplianceChecker,
   JiraReportFieldCatalogEntry,
+  JiraReportScope,
 } from "./jira-report-types.js";
 import {
   jiraReportHierarchyOf,
@@ -40,6 +49,12 @@ import {
   type JiraReportReadDeps,
   type JiraReportSession,
 } from "./jira-report-session.js";
+import {
+  JIRA_REPORT_SPRINTS_DEFAULT,
+  jiraReportSprintClause,
+  readJiraReportSprints,
+  type JiraReportSprintPlan,
+} from "./jira-report-sprints.js";
 
 const GROWTH_STREAK = 4;
 const TRANSIENT_FAILURE_LIMIT = 3;
@@ -77,6 +92,9 @@ function fieldPlan(
       required,
       session.scope.estimateFieldId,
     ),
+    estimateScreens: jiraReportEstimateScreens(required, session.scope.estimateFieldId),
+    estimateDelivery: new Map(),
+    estimateCarriers: new Set(),
     requirementIds: new Set(session.request.requirementIds),
     requiredByType: required.byType,
     checker,
@@ -122,6 +140,9 @@ function reportInput(
     declaredRequirements: request.requirementIds,
     requirementLabels: request.requirementLabels ?? {},
     now: new Date(deps.now()),
+    ...(session.plan?.sprint === undefined || session.request.sprintBoardId === undefined
+      ? {}
+      : { sprint: { boardId: session.request.sprintBoardId, plan: session.plan.sprint } }),
   };
 }
 function finish(
@@ -165,6 +186,16 @@ function checkerState(checker: BoundChecker): JiraReport["compliance"]["checker"
   return typeof checker === "string" ? checker : "applied";
 }
 
+/** Jira's own hours per working day; a report never assumes one when Jira does not say. */
+async function workingHoursPerDay(
+  http: JiraReportHttp,
+): Promise<Pick<JiraReportScope, "workingHoursPerDay" | "workingHoursUnread">> {
+  const read = await http.getRecord("configuration");
+  if (!read.ok) return read.reason === "not-found" ? {} : { workingHoursUnread: true };
+  const hours = asRecord(read.body.timeTrackingConfiguration)?.workingHoursPerDay;
+  return typeof hours === "number" && hours > 0 && hours <= 24 ? { workingHoursPerDay: hours } : {};
+}
+
 /** What keeps a report from being trusted: metadata the figures depend on that could not be read. */
 function initializationProblem(
   session: JiraReportSession,
@@ -204,6 +235,68 @@ async function resolveEpic(
   };
   return undefined;
 }
+/** The figures' estimate fields and Jira's working hours; the estimate read's failure, if any. */
+async function applyEstimate(
+  session: JiraReportSession,
+  http: JiraReportHttp,
+  required: JiraReportRequiredFields,
+  hierarchy: JiraReportHierarchyFields,
+): Promise<JiraReportFailure | undefined> {
+  const { failure, alternate, ...estimate } = await resolveJiraReportEstimate(
+    http,
+    session.request,
+    required,
+    hierarchy.catalog,
+  );
+  const { estimateUnavailableReason: _previousReason, ...scope } = session.scope;
+  session.scope = { ...scope, ...estimate, ...(await workingHoursPerDay(http)) };
+  session.alternateEstimate = alternate;
+  return failure;
+}
+
+type SprintOutcome =
+  | { readonly kind: "plan"; readonly plan: JiraReportSprintPlan }
+  | { readonly kind: "failed"; readonly reason: JiraReportFailure };
+
+/** Jira refuses `key is EMPTY`; a board without a sprint still needs a query that finds nothing. */
+function sprintClauseOf(plan: JiraReportSprintPlan): string {
+  return plan.sprints.length === 0
+    ? "sprint is EMPTY AND sprint is not EMPTY"
+    : jiraReportSprintClause(plan);
+}
+
+/** For a sprint history: the board's sprints, and a query narrowed to the tickets in them. */
+async function applySprints(
+  session: JiraReportSession,
+  http: JiraReportHttp,
+): Promise<SprintOutcome | undefined> {
+  const { sprintBoardId, sprintCount, projectKey, jql } = session.request;
+  if (sprintBoardId === undefined) return undefined;
+  const read = await readJiraReportSprints(
+    http,
+    {
+      boardId: sprintBoardId,
+      count: sprintCount ?? JIRA_REPORT_SPRINTS_DEFAULT,
+      estimateFieldId: session.scope.estimateFieldId,
+      estimateFieldName: session.scope.estimateFieldName,
+      ...(session.alternateEstimate === undefined ? {} : { alternate: session.alternateEstimate }),
+    },
+    session.hierarchy?.catalog,
+  );
+  // An instance without a Sprint field has no sprints to report on.
+  if (read.kind === "failed")
+    return {
+      kind: "failed",
+      reason: read.reason === "no-sprint-field" ? "unavailable" : read.reason,
+    };
+  const clause = jql === undefined ? "" : (jqlClause(jql) ?? "");
+  const sprintClause = sprintClauseOf(read.plan);
+  const narrowed = clause.length === 0 ? sprintClause : `(${clause}) AND ${sprintClause}`;
+  session.jql = reportJql(projectKey, narrowed);
+  session.scope = { ...session.scope, jql: narrowed, sprintBoardId };
+  return read;
+}
+
 async function initialize(
   session: JiraReportSession,
   deps: JiraReportReadDeps,
@@ -230,28 +323,34 @@ async function initialize(
     if (session.initFailures >= INIT_FAILURE_LIMIT) finish(session, deps, "read-failed");
     return;
   }
+  await planReading(session, deps, http, hierarchy, required);
+}
+
+/** The estimate, the sprints and the checker decide which fields the search reads. */
+async function planReading(
+  session: JiraReportSession,
+  deps: JiraReportReadDeps,
+  http: JiraReportHttp,
+  hierarchy: JiraReportHierarchyFields,
+  required: JiraReportRequiredFields,
+): Promise<void> {
   const checker = bindChecker(deps.checker, hierarchy.catalog);
   session.checker = checkerState(checker);
-  const { failure, alternate, ...estimate } = await resolveJiraReportEstimate(
-    http,
-    session.request,
-    required,
-    hierarchy.catalog,
-  );
-  const { estimateUnavailableReason: _previousReason, ...scope } = session.scope;
-  session.scope = { ...scope, ...estimate };
-  session.alternateEstimate = alternate;
+  const estimate = await applyEstimate(session, http, required, hierarchy);
+  const sprints = estimate === undefined ? await applySprints(session, http) : undefined;
+  const failure = estimate ?? (sprints?.kind === "failed" ? sprints.reason : undefined);
   if (failure !== undefined) {
     session.failure = jiraReportFailure(failure, false);
     finish(session, deps, "read-failed");
     return;
   }
-  session.plan = fieldPlan(
+  const plan = fieldPlan(
     session,
     hierarchy,
     required,
     typeof checker === "string" ? undefined : checker,
   );
+  session.plan = sprints?.kind === "plan" ? { ...plan, sprint: sprints.plan } : plan;
   session.failure = undefined;
   session.phase = "reading";
 }
@@ -275,6 +374,8 @@ function readPage(body: Record<string, unknown>, startAt: number): PageRead | un
   return { issues, total };
 }
 type Ingest = "ok" | "invalid" | "repeated" | "budget" | "omitted" | "slice";
+/** How a page ended: a delivery probe that got no answer carries its cause. */
+type Ingested = Ingest | { readonly unanswered: JiraReportFailure };
 type ParsedIssue = Exclude<Awaited<ReturnType<typeof parseJiraReportIssue>>, undefined>;
 /** A hit contributes observations only when it survives the slice and is retained. */
 function issueFieldPlan(plan: JiraReportFieldPlan): JiraReportFieldPlan {
@@ -325,7 +426,74 @@ function sliceAvailable({ deps, deadline, signal }: PageAdmission): boolean {
 function nativeSliceAvailable(plan: JiraReportFieldPlan, admission: PageAdmission): boolean {
   return plan.checker?.requiresNativeEvidence !== true || sliceAvailable(admission);
 }
-/** Sequential issue admission bounds concurrency; each issue's independent parents share the HTTP gate. */
+/** A hit that carries the field, even empty, shows that Jira delivers it in that project. */
+function noteEstimateDelivery(plan: JiraReportFieldPlan, raws: readonly unknown[]): void {
+  const field = plan.estimateFieldId;
+  // Only a custom field has a context; Jira leaves a native one out only where it withholds it.
+  if (field?.startsWith("customfield_") !== true) return;
+  for (const raw of raws) {
+    const key = asRecord(raw)?.key;
+    if (typeof key !== "string" || !jiraReportCarries(raw, field)) continue;
+    plan.estimateDelivery.set(jiraReportProjectOf(key), true);
+    plan.estimateCarriers.add(jiraReportCarrierOf(key, issueTypeIdOf(raw)));
+  }
+}
+function issueTypeIdOf(raw: unknown): unknown {
+  return asRecord(asRecord(asRecord(raw)?.fields)?.issuetype)?.id;
+}
+/** Whether the create screens leave this hit's omission of the estimate field unexplained. */
+function screensLeaveOpen(plan: JiraReportFieldPlan, raw: unknown): boolean {
+  const { failed, types } = plan.estimateScreens;
+  const typeId = issueTypeIdOf(raw);
+  return !failed && typeof typeId === "string" && !types.has(typeId);
+}
+/** What a probe would ask for this hit: nothing where the screens or an earlier answer settle it. */
+function deliveryQuestion(
+  plan: JiraReportFieldPlan,
+  raw: unknown,
+): { readonly field: string; readonly project: string; readonly id: string } | undefined {
+  const field = plan.estimateFieldId ?? "";
+  const id = /^customfield_(\d{1,16})$/u.exec(field)?.[1];
+  const key = asRecord(raw)?.key;
+  if (!plan.omittedFields.has(field) || id === undefined || typeof key !== "string") return;
+  if (!screensLeaveOpen(plan, raw)) return;
+  const project = jiraReportProjectOf(key);
+  return plan.estimateDelivery.has(project) ? undefined : { field, project, id };
+}
+/**
+ * An omission neither the create screens nor any hit explains: ask for one issue of the omitting
+ * issue's project that holds a value. Jira returns the field with it unless it is not delivered.
+ */
+async function askEstimateDelivery(
+  session: JiraReportSession,
+  observed: JiraReportFieldPlan,
+  raw: unknown,
+  { http }: PageAdmission,
+): Promise<JiraReportDelivery | undefined> {
+  const question = deliveryQuestion(observed, raw);
+  if (question === undefined) return undefined;
+  const { field, project, id } = question;
+  session.estimateProbeCount += 1;
+  const jql = reportJql(project, `cf[${id}] is not EMPTY`);
+  const answer = await jiraReportDelivers(http, jql, field);
+  if (answer.kind === "answered") observed.estimateDelivery.set(project, answer.delivered);
+  return answer;
+}
+/** Runs the probe a hit needs and says whether to read that hit again or how to end the page. */
+async function settleEstimateDelivery(
+  session: JiraReportSession,
+  observed: JiraReportFieldPlan,
+  raw: unknown,
+  admission: PageAdmission,
+  index: number,
+): Promise<"delivered" | "slice" | Exclude<Ingested, Ingest> | undefined> {
+  // A probe is a request of its own: past the slice it waits, once this page has kept a hit.
+  if (index > 0 && !sliceAvailable(admission) && deliveryQuestion(observed, raw) !== undefined)
+    return "slice";
+  const answer = await askEstimateDelivery(session, observed, raw, admission);
+  if (answer?.kind === "failed") return { unanswered: answer.reason };
+  return answer?.delivered === true ? "delivered" : undefined;
+}
 /** The configured estimate field Jira withheld on an issue: unreadable, so no fallback may claim it empty. */
 function noteWithheldEstimate(
   session: JiraReportSession,
@@ -336,22 +504,39 @@ function noteWithheldEstimate(
   if (retained === "omitted" && observed.omittedFields.has(plan.estimateFieldId ?? ""))
     session.estimateWithheld = true;
 }
+/** Retains a parsed hit and records what its fields showed. */
+function admitIssue(
+  session: JiraReportSession,
+  parsed: Parameters<typeof retainIssue>[1],
+  plan: JiraReportFieldPlan,
+  observed: JiraReportFieldPlan,
+  admission: PageAdmission,
+): ReturnType<typeof retainIssue> {
+  const retained = retainIssue(session, parsed, observed, admission.deps.memoryBudgetBytes);
+  noteWithheldEstimate(session, plan, observed, retained);
+  if (retained === "ok" || retained === "budget") retainFieldObservations(plan, observed);
+  return retained;
+}
+/** Sequential issue admission bounds concurrency; each issue's independent parents share the HTTP gate. */
 async function ingestPage(
   session: JiraReportSession,
   raws: readonly unknown[],
   plan: JiraReportFieldPlan,
   admission: PageAdmission,
   index = 0,
-): Promise<Ingest> {
+): Promise<Ingested> {
   if (index === raws.length) return "ok";
+  if (index === 0) noteEstimateDelivery(plan, raws);
   if (!nativeSliceAvailable(plan, admission)) return "slice";
   const observed = issueFieldPlan(plan);
   const parsed = await parseJiraReportIssue(raws[index], observed, admission.http.request);
   if (!nativeSliceAvailable(plan, admission)) return "slice";
   if (parsed === undefined) return "invalid";
-  const retained = retainIssue(session, parsed, observed, admission.deps.memoryBudgetBytes);
-  noteWithheldEstimate(session, plan, observed, retained);
-  if (retained === "ok" || retained === "budget") retainFieldObservations(plan, observed);
+  const probed = await settleEstimateDelivery(session, observed, raws[index], admission, index);
+  // Read the same hit again once Jira has shown that it does deliver the field.
+  if (probed === "delivered") return ingestPage(session, raws, plan, admission, index);
+  if (probed !== undefined) return probed;
+  const retained = admitIssue(session, parsed, plan, observed, admission);
   return retained === "ok" ? ingestPage(session, raws, plan, admission, index + 1) : retained;
 }
 function adaptPageSize(session: JiraReportSession, truncated: boolean): void {
@@ -382,6 +567,14 @@ function onPageFailure(
     finish(session, deps, "issue-too-large");
     return;
   }
+  countReadFailure(session, deps, reason);
+}
+/** A passing cause is asked again up to the limit; any other one ends the report. */
+function countReadFailure(
+  session: JiraReportSession,
+  deps: JiraReportReadDeps,
+  reason: JiraReportFailure,
+): void {
   session.transientFailures += 1;
   if (!TRANSIENT.has(reason) || session.transientFailures >= TRANSIENT_FAILURE_LIMIT)
     finish(session, deps, "read-failed");
@@ -435,16 +628,27 @@ async function onPageRead(
   const ingested = await ingestPage(session, fresh, plan, admission);
   rejectNonParentFields(plan);
   session.pageCount += 1;
-  session.transientFailures = 0;
-  session.failure = undefined;
   session.windowTotal = page.total;
   session.total = session.settledTotal + page.total - session.duplicates;
-  if (ingested === "slice") return;
-  adaptPageSize(session, false);
-  if (ingested === "ok") {
-    if (fresh.length === 0 || session.startAt >= page.total) endWindow(session, deps);
+  // A probe that got no answer is a failed read with its own cause, never a refusal.
+  if (typeof ingested !== "string") {
+    session.failure = jiraReportFailure(ingested.unanswered, false);
+    countReadFailure(session, deps, ingested.unanswered);
     return;
   }
+  session.transientFailures = 0;
+  session.failure = undefined;
+  if (ingested === "slice") return;
+  adaptPageSize(session, false);
+  if (ingested !== "ok") finishUnread(session, deps, ingested);
+  else if (fresh.length === 0 || session.startAt >= page.total) endWindow(session, deps);
+}
+/** A hit the report could not take ends it, with the reason and, where there is one, the cause. */
+function finishUnread(
+  session: JiraReportSession,
+  deps: JiraReportReadDeps,
+  ingested: Exclude<Ingest, "ok" | "slice">,
+): void {
   const reasons = {
     invalid: "read-failed",
     omitted: "read-failed",
@@ -487,10 +691,10 @@ async function readNextPage(session: JiraReportSession, admission: PageAdmission
 
 async function pump(session: JiraReportSession, admission: PageAdmission): Promise<void> {
   if (session.phase !== "reading" || !sliceAvailable(admission)) return;
-  const before = session.transientFailures;
+  const { transientFailures } = session;
   await readNextPage(session, admission);
   // A transient failure ends this slice; the next call of the tool resumes at the same offset.
-  if (session.transientFailures > before) return;
+  if (session.transientFailures > transientFailures) return;
   await pump(session, admission);
 }
 

@@ -12,10 +12,10 @@
 // ProjectStore (./store). New (bounded composition): CommandRunnerManager + content-free run evidence.
 
 import { randomUUID } from "node:crypto";
+import { outcomeFromError } from "./failed-command-outcome.js";
 import {
   CommandCancelledError,
   CommandDeniedError,
-  CommandTimeoutError,
   runCommand,
   type CommandResult,
   type RunCommandDeps,
@@ -256,7 +256,7 @@ function discoverTasks(
 
 // ─── Run outcome normalization (one settle path for success and failure) ─────────
 
-interface SettledOutcome {
+export interface SettledOutcome {
   readonly exitCode: number | null;
   readonly durationMs: number;
   readonly truncated: boolean;
@@ -265,6 +265,7 @@ interface SettledOutcome {
   readonly eventKind: CommandRunnerEventKind;
   readonly stdout: string;
   readonly stderr: string;
+  readonly ranInPrivateCopy?: true;
 }
 
 function outcomeFromResult(result: CommandResult): SettledOutcome {
@@ -283,31 +284,35 @@ function outcomeFromResult(result: CommandResult): SettledOutcome {
   };
 }
 
-function deniedFailureReason(error: unknown): CommandFailureReason {
-  if (error instanceof CommandDeniedError && !error.message.includes("not found on PATH")) {
-    return "denied";
-  }
-  return "spawn-error";
+/** What the step scope of one run found out, also when the run then failed, stopped or timed out. */
+export interface StepScopeNotes {
+  startedInPrivateCopy?: boolean;
+  containerEngineStopped?: boolean;
 }
 
-function outcomeFromError(
-  error: unknown,
-  cancelledByUser: boolean,
-  durationMs: number,
-): SettledOutcome {
-  const base = { exitCode: null, durationMs, truncated: false, stdout: "", stderr: "" } as const;
-  if (error instanceof CommandCancelledError || cancelledByUser) {
-    return { ...base, timedOut: false, failureReason: "cancelled", eventKind: "run-cancelled" };
-  }
-  if (error instanceof CommandTimeoutError) {
-    // ADR-0018 D7 — a timeout is a "completed with timedOut=true" outcome, not an infra failure.
-    return { ...base, timedOut: true, failureReason: "timed-out", eventKind: "run-completed" };
-  }
+// A command that started in the private copy lost its file changes with it, however it ended.
+function notingSpawn(spawn: SpawnFn, notes: StepScopeNotes): SpawnFn {
+  return (command, args, options) => {
+    const child = spawn(command, args, options);
+    notes.startedInPrivateCopy = true;
+    return child;
+  };
+}
+
+const CONTAINER_ENGINE_STOPPED_TEXT =
+  "The command was not started: this computer isolates commands with Docker or Podman, and the installed one does not answer on this computer. Start it here (an engine on another computer is not used) and run the command again.\n";
+
+/** The outcome with what its step scope found out; exported for its own test. */
+export function withStepScopeNotes(outcome: SettledOutcome, notes: StepScopeNotes): SettledOutcome {
+  const refusedWithoutEngine =
+    notes.containerEngineStopped === true && outcome.failureReason === "denied";
   return {
-    ...base,
-    timedOut: false,
-    failureReason: deniedFailureReason(error),
-    eventKind: "run-failed",
+    ...outcome,
+    ...(refusedWithoutEngine ? { stderr: CONTAINER_ENGINE_STOPPED_TEXT } : {}),
+    // A refused launch started its supervisor and never the command.
+    ...(notes.startedInPrivateCopy === true && outcome.failureReason !== "denied"
+      ? { ranInPrivateCopy: true }
+      : {}),
   };
 }
 
@@ -688,18 +693,47 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
     };
   }
 
-  // #4878: on Windows without a container runtime only check tasks (tests, builds) run in the step
-  // backend. Their file changes stay in the private copy and are not kept, as for every governed
-  // check; a `run` task (a server, a watcher, a generator) would lose its effects and hold the
-  // workspace's check scope for its whole life, so it keeps its closed refusal.
-  private windowsStepFor(task: CommandTask): typeof withGovernedWindowsStep {
-    if (task.kind !== "run") return this.windowsStep;
-    const scope = this.windowsStep;
-    // Off Windows a `run` task still plans with the host's served backends, never a step copy.
-    return (args, run) =>
-      (args.platform ?? process.platform) === "win32"
-        ? run(undefined)
-        : scope(args, (_step, host) => run(undefined, host));
+  // Runs the task in the step scope of this host. #4878: on Windows without a container runtime only
+  // check tasks (tests, builds) run in the step backend. Their file changes stay in the private copy,
+  // and the result says so (#4885); a `run` task (a server, a watcher, a generator) would lose its
+  // effects and hold the workspace's check scope for its whole life, so it keeps its closed refusal.
+  private async runInStepScope(
+    task: CommandTask,
+    context: CommandSpawnContext,
+    timeoutMs: number,
+    correlationId: string,
+    notes: StepScopeNotes,
+  ): Promise<SettledOutcome> {
+    const { signal } = context;
+    return this.windowsStep(
+      {
+        workspace: context.resolved.workspace,
+        correlationId,
+        activityLog: this.activityLog,
+        diagnostics: this.diagnostics,
+        platform: this.runDeps.platform,
+        keepsFileChanges: task.kind === "run",
+      },
+      async (step, host) => {
+        notes.containerEngineStopped = host?.containerEngineStopped === true;
+        await step?.prepare(signal);
+        const deps = this.stepRunDeps(context, step, correlationId, host);
+        const result = await runCommand(
+          {
+            command: task.executable,
+            args: task.args,
+            cwd: undefined,
+            timeoutMs,
+            signal,
+            onTerminated: (evidence): void => {
+              logCommandTermination(this.activityLog, correlationId, evidence);
+            },
+          },
+          step === undefined ? deps : { ...deps, spawn: notingSpawn(deps.spawn, notes) },
+        );
+        return outcomeFromResult(result);
+      },
+    );
   }
 
   // The task's spawn deps: on the Windows step backend (#4878) the private copy is the workspace the
@@ -844,37 +878,15 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
     const context = { resolved, input, rootIdentity, signal: entry.controller.signal };
     const timeoutMs = clampTimeout(input.timeoutMs, this.policy.defaultTimeoutMs);
     const { correlationId } = entry;
+    const notes: StepScopeNotes = {};
     let outcome: SettledOutcome;
     try {
-      const result = await this.windowsStepFor(task)(
-        {
-          workspace: resolved.workspace,
-          correlationId,
-          activityLog: this.activityLog,
-          diagnostics: this.diagnostics,
-          platform: this.runDeps.platform,
-        },
-        (step, host) =>
-          runCommand(
-            {
-              command: task.executable,
-              args: task.args,
-              cwd: undefined,
-              timeoutMs,
-              signal: entry.controller.signal,
-              onTerminated: (evidence): void => {
-                logCommandTermination(this.activityLog, correlationId, evidence);
-              },
-            },
-            this.stepRunDeps(context, step, correlationId, host),
-          ),
-      );
-      outcome = outcomeFromResult(result);
+      outcome = await this.runInStepScope(task, context, timeoutMs, correlationId, notes);
     } catch (error) {
       this.recordSpawnRefusal(correlationId, error);
       outcome = outcomeFromError(error, entry.cancelledByUser, this.now() - startedAt);
     }
-    return this.finalize(runId, task, input, outcome, startedAt);
+    return this.finalize(runId, task, input, withStepScopeNotes(outcome, notes), startedAt);
   }
 
   private recordSpawnRefusal(correlationId: string, error: unknown): void {
@@ -925,6 +937,7 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
       failureReason: outcome.failureReason,
       stdout: outcome.stdout,
       stderr: outcome.stderr,
+      ...(outcome.ranInPrivateCopy === undefined ? {} : { ranInPrivateCopy: true as const }),
     };
   }
 

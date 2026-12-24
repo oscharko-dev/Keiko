@@ -82,6 +82,17 @@ export type RetrievalNoEvidenceReason =
   | "embedding-failed"
   | "policy-denied";
 
+/** Why the search itself, past scope and question checks, returned no passage. */
+export type SearchEmptyReason = Extract<
+  RetrievalNoEvidenceReason,
+  | "no-vectors"
+  | "incompatible-embedding-identity"
+  | "dense-scan-too-large"
+  | "below-min-score"
+  | "embedding-failed"
+  | "policy-denied"
+>;
+
 export interface RetrievalResult {
   readonly references: readonly RetrievalReference[];
   readonly noEvidence: boolean;
@@ -125,7 +136,7 @@ export interface RetrievalDiagnostics {
   // count/mode-only signal — never which variant or which terms triggered it.
   readonly lexicalOrFallbackUsed: boolean;
   // How many keyword candidates contain only part of the question's term groups, so fusion weighs
-  // them by that share (#4798). A count only — never which terms matched.
+  // them by that share unless they hold a rare exact term (#4798). A count only — never which terms matched.
   readonly lexicalPartialCoverageCount: number;
   // How many dense-lane leaders fusion lifted back to their floor position (#4882). A count only.
   readonly denseLeaderLiftCount: number;

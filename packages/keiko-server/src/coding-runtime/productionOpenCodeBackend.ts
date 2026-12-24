@@ -713,7 +713,7 @@ function composeOpenCodeRun(
     ripgrepVerified: input.ripgrep.outcome === "verified",
     ...(input.processEnv === undefined ? {} : { processEnv: input.processEnv }),
     ...nativeRunInputs(input, run, toolProfile, contextGeometry),
-    ...mappedMcpInputs(input, run),
+    ...mappedMcpInputs(input, run, contextGeometry),
     portable: compositionPortableInput(input),
     stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot),
     contextGeometry,
@@ -809,6 +809,7 @@ function mcpRelayFor(
     withGitHub,
     pods.knowledge.binding,
     pods.knowledge.authority,
+    pods.knowledge.modelWindowTokens,
   );
   const withKnowledge = knowledge ?? withGitHub;
   const { memory } = pods;
@@ -921,11 +922,13 @@ interface BoundKnowledge {
   readonly pods: CodingKnowledgePods;
   readonly authority: CodingJiraRunAuthority;
   readonly binding: CodingKnowledgePodBinding;
+  readonly modelWindowTokens: number;
 }
 
 function boundKnowledge(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
+  geometry: OpenCodeRuntimeCompositionInput["contextGeometry"],
 ): BoundKnowledge | undefined {
   const binding = run.request.knowledgePod;
   if (binding === undefined) return undefined;
@@ -935,7 +938,12 @@ function boundKnowledge(
     run.jiraAuthority === undefined
   )
     throw new Error("knowledge-pod-unavailable");
-  return { pods: input.codingKnowledgePods, binding, authority: run.jiraAuthority };
+  return {
+    pods: input.codingKnowledgePods,
+    binding,
+    authority: run.jiraAuthority,
+    modelWindowTokens: geometry.contextWindowTokens,
+  };
 }
 
 interface BoundMemory {
@@ -973,6 +981,7 @@ function servesMappedMcp(
 function mappedMcpInputs(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
+  contextGeometry: OpenCodeRuntimeCompositionInput["contextGeometry"],
 ): Pick<
   OpenCodeRuntimeCompositionInput,
   | "mappedMcp"
@@ -985,7 +994,7 @@ function mappedMcpInputs(
   if (!servesMappedMcp(input, run.request)) return {};
   const pods: RunPods = {
     github: undefined,
-    knowledge: boundKnowledge(input, run),
+    knowledge: boundKnowledge(input, run, contextGeometry),
     memory: undefined,
   };
   return {
@@ -1215,7 +1224,7 @@ function nativeConnectorInputs(
   const github = boundGitHub(input, run);
   const pods: RunPods = {
     github,
-    knowledge: boundKnowledge(input, run),
+    knowledge: boundKnowledge(input, run, contextGeometry),
     memory: boundMemory(input, run),
   };
   return {

@@ -5,6 +5,7 @@ import type {
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
+  CodingWorkbenchVerificationGap,
 } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 
@@ -65,13 +66,41 @@ export function settledRunState(state: CodingWorkbenchRuntimeStateName): boolean
   return TERMINAL_RUN_STATES.has(state);
 }
 
-export function verificationDidNotStart(
+const UNCHECKED_GAPS: ReadonlySet<CodingWorkbenchVerificationGap> = new Set([
+  "check-not-started",
+  "no-check-run",
+  "budget-exhausted",
+]);
+
+/**
+ * A run that did its work but whose last change no check covered. The server settles it `failed`,
+ * because nothing evidences the change; for the person it is done and unchecked, never a failure
+ * (#4878). A check that ran and failed stays one.
+ */
+export function runEndedUnchecked(
   status: Pick<CodingWorkbenchRuntimeSnapshot, "state" | "failureCode" | "verificationGap"> | null,
 ): boolean {
   return (
     status?.state === "failed" &&
     status.failureCode === "verification-not-evidenced" &&
-    status.verificationGap === "check-not-started"
+    status.verificationGap !== undefined &&
+    UNCHECKED_GAPS.has(status.verificationGap)
+  );
+}
+
+/**
+ * A run that did its work but reached for a commit and has none. The server settles it `failed`,
+ * because nothing evidences the delivery; where a missed step says which one and why, the run is
+ * done with a step open. Without one the settlement stays what it is.
+ */
+export function runLacksDelivery(
+  status: Pick<CodingWorkbenchRuntimeSnapshot, "state" | "failureCode"> | null,
+  missedStepCount: number,
+): boolean {
+  return (
+    missedStepCount > 0 &&
+    status?.state === "failed" &&
+    status.failureCode === "delivery-not-evidenced"
   );
 }
 

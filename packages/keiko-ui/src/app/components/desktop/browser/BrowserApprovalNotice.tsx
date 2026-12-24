@@ -8,7 +8,10 @@ import {
   type MouseEventHandler,
   type ReactNode,
 } from "react";
-import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
+import {
+  notifyCodingAppSessionActive,
+  notifyCodingAppSessionChanged,
+} from "@/lib/coding-app-session-client";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import { openLauncherBrowser } from "@/lib/launcher-browser-client";
 import { inspectBrowserApprovals } from "@/lib/browser-approval-api";
@@ -17,7 +20,15 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { bffRequestErrorKind } from "@/lib/http";
 import { useBrowserApprovalInventory } from "./useBrowserApprovalInventory";
-import styles from "./BrowserApproval.module.css";
+import {
+  onBrowserConnectRequest,
+  publishBrowserConnectState,
+  type BrowserConnectState,
+} from "@/lib/browser-connect-request";
+import { Icons } from "../Icons";
+import { Banner } from "../widgets/shared/Banner";
+import { Button } from "../widgets/shared/Button";
+import { InlineMessage } from "../widgets/shared/InlineMessage";
 
 interface BrowserConnection {
   readonly inventory: ReturnType<typeof useBrowserApprovalInventory>;
@@ -58,13 +69,14 @@ function useBrowserConnection(): BrowserConnection {
     // notice offers the button again.
     setLaunchFailed(launchOpened);
   });
+  // Every fresh read that says "active" ends the wait, also one that already said so before.
   useEffect(() => {
     if (inventory.result?.state !== "active") return;
     // Connected: what an earlier click still answers no longer matters, also after a later loss.
     lastAttempt.current += 1;
     setWorking(false);
     setLaunchFailed(false);
-  }, [inventory.result?.state]);
+  }, [inventory.result]);
   const connect = async (): Promise<void> => {
     const earlier = { failed: launchFailed, answer };
     lastAttempt.current += 1;
@@ -96,11 +108,54 @@ function useBrowserConnection(): BrowserConnection {
   return { inventory, working, launchFailed, launchOpened, connect };
 }
 
+function connectionState({
+  inventory,
+  working,
+  launchFailed,
+}: ReturnType<typeof useBrowserConnection>): BrowserConnectState {
+  if (working) return "connecting";
+  if (launchFailed || inventory.failed) return "failed";
+  const state = inventory.result?.state;
+  if (state === "active") return "connected";
+  return state === "unavailable" ? "disconnected" : "unknown";
+}
+
+/**
+ * The header's notice answers the windows that wait for the browser: one flow, one place, never a
+ * second launch while one is under way. It publishes where that flow stands for their cards.
+ */
+function useWaitingWindows(
+  header: boolean,
+  browser: ReturnType<typeof useBrowserConnection>,
+): void {
+  const latest = useRef(browser);
+  latest.current = browser;
+  useEffect(() => {
+    if (!header) return;
+    return onBrowserConnectRequest(() => {
+      const { working, inventory, connect } = latest.current;
+      // As the header's own button: a check that failed is read again, not launched.
+      if (inventory.failed) inventory.refresh();
+      else if (!working) void connect();
+    });
+  }, [header]);
+  const state = connectionState(browser);
+  useEffect(() => {
+    if (header) publishBrowserConnectState(state);
+  }, [header, state]);
+  useEffect(() => {
+    if (!header) return;
+    return (): void => publishBrowserConnectState("unknown");
+  }, [header]);
+}
+
 function useSessionAvailabilityChange(state: string | undefined): void {
   const previous = useRef(state);
   useEffect(() => {
-    if (previous.current !== undefined && state !== undefined && previous.current !== state)
-      notifyCodingAppSessionChanged();
+    if (previous.current !== undefined && state !== undefined && previous.current !== state) {
+      if (state === "active") notifyCodingAppSessionActive();
+      else notifyCodingAppSessionChanged();
+    }
     previous.current = state;
   }, [state]);
 }
@@ -155,7 +210,9 @@ export function BrowserApprovalNotice({
   /** Shown until the first connection check answers; nothing by default. */
   readonly pending?: ReactNode;
 }): ReactNode {
-  const { inventory, working, launchFailed, launchOpened, connect } = useBrowserConnection();
+  const browser = useBrowserConnection();
+  const { inventory, working, launchFailed, launchOpened, connect } = browser;
+  useWaitingWindows(compact, browser);
   useSessionAvailabilityChange(inventory.result?.state);
   const restarted = useServerRestarted(inventory.result);
   const unavailable = inventory.result?.state === "unavailable";
@@ -215,32 +272,47 @@ function noticeMessageKey(state: {
   return state.restarted ? "browserApproval.restarted" : "browserApproval.launchNotice";
 }
 
+// design-system/messages.html#mapping: "Failed — an action could not complete" (the check or the
+// connect could not start) → Error; otherwise "Waiting on you, or blocked until you act" → Warning.
+function noticeTone(state: {
+  readonly failed: boolean;
+  readonly launchFailed: boolean;
+  readonly launchOpened: boolean;
+}): "warn" | "danger" {
+  return state.failed || (state.launchFailed && !state.launchOpened) ? "danger" : "warn";
+}
+
 /**
- * The compact header keeps its ordinary message visually hidden, but a restart is a rare state the
- * person has to be able to read: it shows one short line there, with the full text as the tooltip.
+ * The application banner (messages.html#banners) says one short line: what happened and what stays.
+ * The full restart text stays the button's tooltip.
  */
-function NoticeMessage({
-  message,
-  compact,
+function bannerText(
+  key: NoticeMessageKey,
+): NoticeMessageKey | "browserApproval.notice" | "browserApproval.restartedCompact" {
+  if (key === "browserApproval.restarted") return "browserApproval.restartedCompact";
+  return key === "browserApproval.launchNotice" ? "browserApproval.notice" : key;
+}
+
+function actionKey(
+  working: boolean,
+  failed: boolean,
+): "browserApproval.retry" | "browserApproval.open" | "browserApproval.working" {
+  if (working) return "browserApproval.working";
+  return failed ? "browserApproval.retry" : "browserApproval.open";
+}
+
+/** The banner's one line; the whole message is its tooltip. */
+function BannerLine({
+  messageKey,
   alert,
-  showRestart,
 }: {
-  readonly message: string;
-  readonly compact: boolean;
+  readonly messageKey: NoticeMessageKey;
   readonly alert: boolean;
-  readonly showRestart: boolean;
 }): ReactNode {
   const t = useTranslate();
-  const roleProps = alert ? { role: "alert" } : {};
-  if (compact && showRestart)
-    return (
-      <span className={styles.cmpCompactMessage} {...roleProps}>
-        {t("browserApproval.restartedCompact")}
-      </span>
-    );
   return (
-    <span className={compact ? "visually-hidden" : undefined} {...roleProps}>
-      {message}
+    <span title={t(messageKey)} {...(alert ? { role: "alert" } : {})}>
+      {t(bannerText(messageKey))}
     </span>
   );
 }
@@ -257,24 +329,40 @@ function BrowserApprovalBanner({
 }: BannerProps): ReactNode {
   const t = useTranslate();
   const messageKey = noticeMessageKey({ failed, launchFailed, launchOpened, restarted });
-  const message = t(messageKey);
-  let buttonKey: "browserApproval.retry" | "browserApproval.open" | "browserApproval.working" =
-    failed || launchFailed ? "browserApproval.retry" : "browserApproval.open";
-  if (working) buttonKey = "browserApproval.working";
-  return (
-    <aside
-      className={`${styles.cmpNotice} ${compact ? styles.cmpCompactNotice : ""}`}
-      aria-label={t("browserApproval.title")}
+  const tone = noticeTone({ failed, launchFailed, launchOpened });
+  const Mark = tone === "danger" ? Icons.error : Icons.alert;
+  const action = (
+    <Button
+      size="sm"
+      variant={compact ? "default" : "primary"}
+      disabled={working}
+      title={t(messageKey)}
+      onClick={failed ? onRetry : onOpen}
     >
-      <NoticeMessage
-        message={message}
-        compact={compact}
-        alert={launchFailed}
-        showRestart={restarted && !failed && !launchFailed}
-      />
-      <button type="button" disabled={working} title={message} onClick={failed ? onRetry : onOpen}>
-        {t(buttonKey)}
-      </button>
-    </aside>
+      {t(actionKey(working, failed || launchFailed))}
+    </Button>
+  );
+  const roleProps = failed || launchFailed ? { role: "alert" } : {};
+  if (compact) {
+    return (
+      <Banner
+        inHeader
+        tone={tone}
+        aria-label={t("browserApproval.title")}
+        icon={<Mark size={17} />}
+        action={action}
+      >
+        <BannerLine messageKey={messageKey} alert={failed || launchFailed} />
+      </Banner>
+    );
+  }
+  return (
+    <InlineMessage
+      tone={tone}
+      icon={<Mark size={26} />}
+      title={t("browserApproval.title")}
+      body={<span {...roleProps}>{t(messageKey)}</span>}
+      actions={action}
+    />
   );
 }

@@ -83,11 +83,6 @@
       "count": 1
     }
   },
-  "src/app/components/desktop/SafeMarkdown.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/ScopeConnectButton.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
       "count": 1
@@ -540,10 +535,10 @@
       "count": 3
     },
     "complexity": {
-      "count": 6
+      "count": 5
     },
     "max-lines-per-function": {
-      "count": 7
+      "count": 6
     }
   },
   "src/app/components/desktop/update/update-copy.ts": {
@@ -789,7 +784,7 @@
   },
   "src/app/components/desktop/widgets/cards/FilesWidget.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 8
+      "count": 7
     },
     "complexity": {
       "count": 3
@@ -1584,11 +1579,6 @@
     },
     "max-lines-per-function": {
       "count": 5
-    }
-  },
-  "src/app/local-knowledge/html-manual-pod-refresh.tsx": {
-    "max-lines-per-function": {
-      "count": 1
     }
   },
   "src/app/local-knowledge/manual-pod-job-progress.tsx": {

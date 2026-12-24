@@ -860,7 +860,20 @@ export interface ChatToolTranscript {
   readonly readGrants?: readonly ChatToolReadGrantView[] | undefined;
 }
 
+/** One file the person sent with a question, as the conversation shows it: never its bytes. */
+export interface ChatMessageAttachmentWire {
+  readonly id: string;
+  readonly kind: "image" | "document";
+  /** Absent for an image sent before names were kept. */
+  readonly name?: string | undefined;
+  readonly sizeBytes: number;
+  /** The document's text was cut when it was read. */
+  readonly truncated?: true | undefined;
+}
+
 export interface ChatMessage {
+  /** What the person sent with this question, in the order pictures, documents. */
+  readonly attachments?: readonly ChatMessageAttachmentWire[] | undefined;
   /** Private stored prompt metadata. Browser response projections omit it; content is the draft. */
   readonly documentContext?: readonly ConversationDocumentContextWire[] | undefined;
   readonly toolTranscript?: ChatToolTranscript | undefined;
@@ -1190,6 +1203,8 @@ export interface PurgeChatRequest {
 
 export interface MessagesResponse {
   readonly messages: readonly ChatMessage[];
+  /** Present while the conversation has rows before this page; read them with `before`. */
+  readonly earlierCursor?: string;
   readonly handoffTurn?: Pick<ChatToolTranscript, "claimNotice" | "turnEnd">;
 }
 
@@ -1523,7 +1538,20 @@ export interface DesktopChatSendResponse {
   readonly usage?: DesktopChatSendUsage;
   readonly memory?: ConversationMemoryResultWire;
   readonly attachmentDeliveries?: readonly ConversationImageDeliveryWire[];
+  /**
+   * What the prompt the model answered really carried of this turn's documents, in request order.
+   * Absent when the turn had none, or when the server no longer knows (a replayed turn).
+   */
+  readonly documentDeliveries?: readonly ConversationDocumentDeliveryWire[];
 }
+
+/** The turn routes a page can carry; each may stay open for as long as its model works. */
+export const CHAT_TURN_CARRIED_PATHS = [
+  "/api/chats/messages/grounded",
+  "/api/desktop/chat",
+  "/api/desktop/chat/regenerate",
+  "/api/desktop/chat/stream",
+] as const;
 
 export const DESKTOP_CHAT_STREAM_EVENT_TYPES = [
   "token",
@@ -1725,6 +1753,16 @@ export interface ConversationAttachmentUploadResponseWire {
 export interface ConversationImageDeliveryWire {
   readonly id: string;
   readonly status: "delivered";
+}
+
+/** `omitted`: the document did not fit the model's input budget, so the model never saw it. */
+export interface ConversationDocumentDeliveryWire {
+  readonly id: string;
+  /** Names the document also to a page that did not submit it, such as one opened after a reload. */
+  readonly displayName: string;
+  /** Its text was cut when it was read. */
+  readonly truncated: boolean;
+  readonly status: "delivered" | "omitted";
 }
 
 // The loopback endpoint every Keiko surface binds/dials (ADR-0011): one host and one
@@ -2771,6 +2809,7 @@ export type BffErrorCode =
   | "CONVERSATION_UNSUPPORTED_MODALITY"
   | "CONVERSATION_UNSUPPORTED_FILE_TYPE"
   | "CONVERSATION_OVERSIZED_CONTEXT"
+  | "CONVERSATION_IMAGE_UNAVAILABLE"
   // A GitHub-issue operation on a repository the workspace has not opened (409): the issue preview
   // and the GitHub issue reader authorization routes answer it, and the Coding Workbench names it.
   | "UNKNOWN_REPOSITORY"
@@ -2878,6 +2917,7 @@ export const CHAT_PATH_ERROR_CODES = [
   "CONVERSATION_UNSUPPORTED_MODALITY",
   "CONVERSATION_UNSUPPORTED_FILE_TYPE",
   "CONVERSATION_OVERSIZED_CONTEXT",
+  "CONVERSATION_IMAGE_UNAVAILABLE",
   "CONVERSATION_UNAVAILABLE_MODEL",
   "CONVERSATION_MODEL_NOT_READY",
   // Pods and the Jira connection.

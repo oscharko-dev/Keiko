@@ -5,6 +5,7 @@ import {
   persistActivityLogEvents,
   reportServerLogFailure,
   resolveServerLogThreshold,
+  serverLogLevelEnabled,
   type ServerLogEvent,
   type ServerLogSink,
 } from "@oscharko-dev/keiko-activity-log";
@@ -289,19 +290,55 @@ export function journalEvidence(log: ServerLogSink): RecordConnectorMutation {
   };
 }
 
-/** Appends each event as its own durable batch, so a process that does not own the writer can log. */
+function isLogged(event: ServerLogEvent): boolean {
+  return serverLogLevelEnabled(event.level ?? "info", resolveServerLogThreshold(process.env));
+}
+
+/**
+ * Appends each event as its own durable batch, so a process that does not own the writer can log.
+ * An event that is not persisted throws, also when the configured level leaves it out: the journal
+ * must not act on evidence that is missing. The batch itself is judged as `info` whatever it holds,
+ * so the event's own level decides here.
+ */
 export function durableLog(directory: string): ServerLogSink {
-  const level = resolveServerLogThreshold(process.env);
   return {
     write: (event): void => {
-      const receipt = appendDurableServerLogBatch(directory, {
-        level,
-        inspect: () => ({ status: "append", events: [event] }),
-      });
-      if (receipt.status !== "appended" || receipt.appendedCount !== 1)
+      if (!isLogged(event) || !persistsDurably(directory, event))
         throw new Error("The standalone journal evidence could not be persisted.");
     },
   };
+}
+
+function persistsDurably(directory: string, event: ServerLogEvent): boolean {
+  const receipt = appendDurableServerLogBatch(directory, {
+    level: "debug",
+    inspect: () => ({ status: "append", events: [event] }),
+  });
+  return receipt.status === "appended" && receipt.appendedCount === 1;
+}
+
+/**
+ * Records what the check of an accepted state directory reported. The log lives in that directory,
+ * so the caller holds the lines until the check has passed. A line that cannot be written is
+ * reported on stderr and counted as lost; it does not fail the caller.
+ */
+export function recordDirectoryInspection(
+  directory: string,
+  events: readonly ServerLogEvent[],
+): void {
+  const log = durableLog(directory);
+  for (const event of events.filter(isLogged)) {
+    try {
+      log.write(event);
+    } catch (error) {
+      recordActivityLogLoss("port-sink-failed");
+      reportServerLogFailure(error, {
+        op: event.op,
+        errorKind: "unavailable",
+        loss: "event-dropped",
+      });
+    }
+  }
 }
 
 export function durableJournalEvidence(directory: string): RecordConnectorMutation {

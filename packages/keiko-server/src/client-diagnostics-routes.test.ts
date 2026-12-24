@@ -3536,6 +3536,7 @@ describe("POST /api/diagnostics/client", () => {
   describe("session repair evidence", () => {
     it.each([
       ["replayed", "client.session-repair.recovered", "info", undefined],
+      ["reads-resumed", "client.session-repair.recovered", "info", undefined],
       ["stream-repaired", "client.session-repair.recovered", "info", "run-events"],
       ["replay-failed", "client.session-repair.failed", "warn", undefined],
       ["replay-skipped", "client.session-repair.failed", "warn", undefined],
@@ -3549,6 +3550,7 @@ describe("POST /api/diagnostics/client", () => {
         correlationId: "ui_denied-read-0001",
         repairCorrelationId: "ui_session-repair-0001",
         stream,
+        ...(stream === undefined ? { withheldReads: 12 } : {}),
       });
 
       expect((await handleClientDiagnosticIngest(context(body))).status).toBe(204);
@@ -3561,6 +3563,7 @@ describe("POST /api/diagnostics/client", () => {
         extra: { outcome, repairCorrelationId: "ui_session-repair-0001" },
       });
       expect(events[0]?.extra?.stream).toBe(stream);
+      expect(events[0]?.extra?.withheldReads).toBe(stream === undefined ? 12 : undefined);
       expect(events[0]?.errorKind).toBe(
         level === "info"
           ? undefined
@@ -4312,8 +4315,8 @@ it.each([
   ["git sync outcome", "settled", "git-sync-outcome"],
   ["git conflict controls blocked", "started", "git-conflict-controls-blocked"],
   ["git conflict controls blocked", "settled", "git-conflict-controls-blocked"],
-  ["markdown copy feedback", "started", "markdown-copy-feedback"],
-  ["markdown copy feedback", "settled", "markdown-copy-feedback"],
+  ["copy feedback", "started", "copy-feedback"],
+  ["copy feedback", "settled", "copy-feedback"],
   ["transcript navigation", "started", "transcript-navigation"],
   ["transcript navigation", "settled", "transcript-navigation"],
   ["modal focus restoration", "started", "modal-focus-restoration"],

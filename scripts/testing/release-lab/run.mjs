@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isLabEntryPoint } from "./entry-point.mjs";
 import { namesConcreteTitle } from "./journey-match.mjs";
 import { parseArgs as parsePrepareArgs, prepareArtifact } from "./prepare-artifact.mjs";
 import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
@@ -231,7 +232,7 @@ export function releaseLabExitCode(result, playwrightStatus) {
   return 0;
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isLabEntryPoint(import.meta.url)) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (error) {

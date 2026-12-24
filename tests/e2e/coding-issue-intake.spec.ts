@@ -152,8 +152,8 @@ function workInCombobox(page: Page): Locator {
 // exact repository+branch+"Work in" pattern against a different fixture). PR #3659 (2026-09-27)
 // then made the Workbench bind the selected checkout itself (useWorkbenchExecutionLocation.ts) and
 // keep the "Code setup" card for the no-repository case only, so a managed worktree is requested
-// through the same "Work in" control a person uses. This fixture wires managed worktrees rather
-// than local checkout provisioning, and the journey reads the run's edit from that worktree.
+// through the same "Work in" control a person uses, and the journey reads the run's edit from that
+// worktree.
 // The fixture checkout has exactly one branch, "main" (coding-runtime-server-shared.mts's
 // `git init -q -b main`), which is also what `resolveGitHubIssue`'s local default-branch read
 // reports for every issue this fixture serves -- selecting it here is what keeps the later

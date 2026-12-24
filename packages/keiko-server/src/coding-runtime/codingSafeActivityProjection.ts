@@ -47,6 +47,7 @@ import {
   isCodingSafeActivityToolPresentation,
   type CodingSafeActivityToolPresentation,
   type CodingSafeActivityAnswerPage,
+  type CodingSafeActivitySentPicture,
   type CodingSafeActivityToolDetail,
   type CodingSafeActivityFullAnswer,
   type CodingSafeActivityMessageOrigin,
@@ -97,6 +98,15 @@ import {
   toolDetailTexts,
   type RetainedToolDetails,
 } from "./codingSafeActivityToolDetails.js";
+import {
+  createSentPictures,
+  heldSentPicture,
+  holdSentPictures,
+  isHeldSentPicture,
+  releaseUnlistedPictures,
+  type HeldSentPicture,
+  type SentPictures,
+} from "./codingSafeActivityPictures.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   DEFAULT_RUNTIME_MAX_DURATION_MINUTES,
@@ -408,6 +418,8 @@ export type CodingSafeActivitySignal =
       readonly origin?: CodingSafeActivityMessageOrigin | undefined;
       /** A `user` message's images and PDFs, by name and kind (never their bytes). */
       readonly attachments?: readonly CodingSafeActivityMessageAttachment[] | undefined;
+      /** The bytes of the pictures among them, held beside the feed and never in it. */
+      readonly pictures?: readonly HeldSentPicture[] | undefined;
       /**
        * An `assistant` message whose turn ended at the model's output limit, read from the runtime
        * message's finish reason. Absent: no such finish was reported.
@@ -567,6 +579,12 @@ export interface CodingSafeActivityProjection {
   ) => CodingSafeActivityAnswerPage | null;
   /** The texts of a listed call, from its row or, when the feed shed them, as held; null when none. */
   readonly toolDetail: (runId: string, callId: string) => CodingSafeActivityToolDetail | null;
+  /** A picture a listed message was sent with; null when there is none or it is not held. */
+  readonly sentPicture: (
+    runId: string,
+    messageId: string,
+    index: number,
+  ) => CodingSafeActivitySentPicture | null;
   readonly subscribeContent: (
     listener: (content: CodingSafeActivityContent | null) => void,
     progress?: ProgressListener,
@@ -626,6 +644,7 @@ interface PriorState {
   readonly toolOwners: Map<string, string> | undefined;
   readonly texts: RetainedTexts | undefined;
   readonly toolDetails: RetainedToolDetails | undefined;
+  readonly pictures: SentPictures["byMessage"] | undefined;
 }
 
 const NO_ROLLBACK: PriorState = {
@@ -634,6 +653,7 @@ const NO_ROLLBACK: PriorState = {
   toolOwners: undefined,
   texts: undefined,
   toolDetails: undefined,
+  pictures: undefined,
 };
 
 function rollbackSnapshot(entry: ProjectionEntry): PriorState {
@@ -643,6 +663,7 @@ function rollbackSnapshot(entry: ProjectionEntry): PriorState {
     toolOwners: new Map(entry.toolOwners),
     texts: cloneRetainedTexts(entry.texts),
     toolDetails: cloneRetainedToolDetails(entry.toolDetails),
+    pictures: new Map(entry.pictures.byMessage),
   };
 }
 
@@ -673,6 +694,8 @@ interface ProjectionEntry {
   readonly texts: RetainedTexts;
   /** The texts of every listed call whose row the feed shed, beside the feed (#4586). */
   readonly toolDetails: RetainedToolDetails;
+  /** The pictures the listed user messages were sent with, beside the feed. */
+  readonly pictures: SentPictures;
   /** The run's failed tool calls: repeated-failure counts and which failures were logged. */
   readonly toolFailures: ToolFailureLedger;
   feed: StoredFeed;
@@ -772,6 +795,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       toolOwners: new Map(),
       texts: createRetainedTexts(this.limits.maxRetainedAnswerChars),
       toolDetails: createRetainedToolDetails(this.limits.maxRetainedToolDetailChars),
+      pictures: createSentPictures(),
       toolFailures: createToolFailureLedger(),
       feed: emptyFeed(input.runId, instant(now)),
       interrupted: false,
@@ -828,7 +852,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
         incrementDroppedCount(entry, this.maxDroppedEventCount, signal.occurredAt, lost),
       ),
     });
-    releaseUnlistedTexts(entry.texts, (messageId) => entry.messageTurns.has(messageId));
+    releaseUnlisted(entry);
     if (finalized) this.recordTextFacts(runId, entry, countsBefore);
     // A call that failed gets its line even when the feed dropped, displaced or refused it.
     this.recordToolFailure(runId, entry);
@@ -935,6 +959,17 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
     return detail === undefined ? null : { schemaVersion: "1", runId, callId, ...detail };
   }
 
+  public sentPicture(
+    runId: string,
+    messageId: string,
+    index: number,
+  ): CodingSafeActivitySentPicture | null {
+    const entry = this.liveEntry(runId);
+    if (entry?.feed.availability !== "available" || !entry.messageTurns.has(messageId)) return null;
+    const held = heldSentPicture(entry.pictures, messageId, index);
+    return held === undefined ? null : { schemaVersion: "1", runId, messageId, ...held };
+  }
+
   private finalizeCapacityDrop(
     runId: string,
     entry: ProjectionEntry,
@@ -978,6 +1013,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       if (prior.toolDetails !== undefined) {
         restoreRetainedToolDetails(entry.toolDetails, prior.toolDetails);
       }
+      if (prior.pictures !== undefined) replaceMap(entry.pictures.byMessage, prior.pictures);
       return this.reject(runId, "capacity-rejected");
     }
     // KEIKO-0878: pre-mutation state was in the safe zone yet validate rejected -- indicates
@@ -1045,6 +1081,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       toolOwners: new Map(),
       texts: createRetainedTexts(0),
       toolDetails: createRetainedToolDetails(0),
+      pictures: createSentPictures(),
       toolFailures: createToolFailureLedger(),
       feed,
       interrupted: false,
@@ -1075,7 +1112,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       if (change !== undefined) {
         this.emitDropMilestones(runId, "capacity-rejected", change.previous, change.next);
       }
-      releaseUnlistedTexts(entry.texts, (messageId) => entry.messageTurns.has(messageId));
+      releaseUnlisted(entry);
       this.notify();
     }
     this.activityLog?.write(
@@ -1513,8 +1550,18 @@ function applyMessage(
   }
   turn.messages.push(newMessage(signal));
   entry.messageTurns.set(signal.messageId, turn.turnId);
+  if (signal.pictures !== undefined) {
+    holdSentPictures(entry.pictures, signal.messageId, signal.pictures);
+  }
   enforceTurnCount(entry, limits.maxTurns);
   return application;
+}
+
+// What the feed no longer lists is no longer held beside it.
+function releaseUnlisted(entry: ProjectionEntry): void {
+  const listed = (messageId: string): boolean => entry.messageTurns.has(messageId);
+  releaseUnlistedTexts(entry.texts, listed);
+  releaseUnlistedPictures(entry.pictures, listed);
 }
 
 function evictOldestAssistantMessage(entry: ProjectionEntry, turn: MutableTurn): boolean {
@@ -2645,6 +2692,16 @@ function validMessageAttachments(
   return signal.role === "user" && isCodingSafeActivityMessageAttachments(signal.attachments);
 }
 
+// A picture's bytes belong to a file the same message names as an image.
+function validSentPictures(
+  signal: Extract<CodingSafeActivitySignal, { readonly kind: "message" }>,
+): boolean {
+  return (signal.pictures ?? []).every(
+    (picture) =>
+      signal.attachments?.[picture.index]?.kind === "image" && isHeldSentPicture(picture),
+  );
+}
+
 // An output limit is the finish of an assistant turn, stated as the closed word `true`.
 function validOutputLimit(
   signal: Extract<CodingSafeActivitySignal, { readonly kind: "message" }>,
@@ -2659,6 +2716,7 @@ function validMessageSignal(
     safeId(signal.messageId) &&
     validMessageOrigin(signal) &&
     validMessageAttachments(signal) &&
+    validSentPictures(signal) &&
     validOutputLimit(signal) &&
     (signal.parentMessageId === undefined || safeId(signal.parentMessageId)) &&
     (signal.nativeRetry === undefined ||
@@ -2756,6 +2814,7 @@ const SIGNAL_KIND_KEYS: Readonly<Record<CodingSafeActivitySignal["kind"], readon
     "role",
     "origin",
     "attachments",
+    "pictures",
     "outputLimit",
     "parentMessageId",
     "nativeRetry",

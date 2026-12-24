@@ -6,15 +6,23 @@
 // audit can still identify the failure (same pattern as memoriaviva/format-error).
 
 import { ApiError } from "@/lib/api";
+import { BROWSER_SESSION_LOST_CODE } from "@/lib/browser-session-wait";
+import { readStoredLocale } from "@/lib/i18n";
+import { isNetworkFailureMessage } from "@/lib/network-failure";
 import { translateLocalKnowledge, type I18nTranslate } from "./local-knowledge-i18n";
 
+// A caller without the interface's own translate still answers in the chosen language.
 const fallbackTranslate: I18nTranslate = (key, values) =>
-  translateLocalKnowledge("en", key, values);
+  translateLocalKnowledge(readStoredLocale(), key, values);
 
 export function formatError(error: unknown, t: I18nTranslate = fallbackTranslate): string {
+  if (error instanceof ApiError && error.code === BROWSER_SESSION_LOST_CODE) return error.message;
   if (error instanceof ApiError) {
     if (error.message.trim().length > 0) return `${error.message} (${error.code})`;
     return t("localKnowledge.error.api", { code: error.code });
+  }
+  if (error instanceof Error && isNetworkFailureMessage(error.message)) {
+    return t("localKnowledge.error.unreachable");
   }
   if (error instanceof Error && error.message.trim().length > 0) return error.message;
   return t("localKnowledge.error.unexpected");

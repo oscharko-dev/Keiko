@@ -348,7 +348,8 @@ describe("startRegistryEgressProxy", () => {
     expect(readFileSync(userconfig, "utf8")).toBe(
       `; keiko-owner-pid=${String(process.pid)}\n` +
         `proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n` +
-        `https-proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n`,
+        `https-proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n` +
+        "noproxy=\ncafile=null\nca=null\nstrict-ssl=true\n",
     );
     if (process.platform !== "win32") {
       expect(statSync(userconfig).mode & 0o777).toBe(0o600);
@@ -657,7 +658,10 @@ describe("startRegistryEgressProxy", () => {
 
 describe("registryEgressEnv", () => {
   it("routes every npm fetch through the proxy, bypasses nothing and refuses what it cannot see", () => {
-    expect(registryEgressEnv("/work/.keiko-npm-x/.npmrc", REGISTRY)).toEqual({
+    expect(registryEgressEnv("/work/.keiko-npm-x/.npmrc", REGISTRY, "/corp/ca.pem")).toEqual({
+      NODE_USE_SYSTEM_CA: "1",
+      npm_config_update_notifier: "false",
+      NODE_EXTRA_CA_CERTS: "/corp/ca.pem",
       npm_config_userconfig: "/work/.keiko-npm-x/.npmrc",
       npm_config_noproxy: "",
       npm_config_allow_git: "none",
@@ -665,6 +669,12 @@ describe("registryEgressEnv", () => {
       npm_config_allow_file: "none",
       npm_config_allow_directory: "root",
       npm_config_registry: REGISTRY,
+    });
+  });
+
+  it("keeps public addresses where a scope reads from the public registry", () => {
+    expect(registryEgressEnv("/work/.npmrc", REGISTRY, undefined, true)).toMatchObject({
+      npm_config_replace_registry_host: "never",
     });
   });
 });

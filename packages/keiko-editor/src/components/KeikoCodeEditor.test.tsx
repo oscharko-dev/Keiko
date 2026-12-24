@@ -147,6 +147,7 @@ vi.mock("@monaco-editor/react", () => {
     language?: string;
     options?: { ariaLabel?: string; readOnly?: boolean } & Record<string, unknown>;
     keepCurrentModel?: boolean;
+    wrapperProps?: Record<string, string>;
     onChange?: (value: string | undefined) => void;
     onMount?: (editor: unknown, monaco: unknown) => void;
   }
@@ -508,6 +509,7 @@ vi.mock("@monaco-editor/react", () => {
         ref={(node): void => {
           props.state.container.current = node;
         }}
+        {...props.editorProps.wrapperProps}
       >
         <textarea
           aria-label={props.editorProps.options?.ariaLabel ?? "Editor"}
@@ -556,6 +558,15 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+});
+
+describe("KeikoCodeEditor host mark", () => {
+  it("marks the element that holds Monaco", async () => {
+    render(<KeikoCodeEditor {...baseProps()} />);
+    const textbox = await screen.findByRole("textbox");
+
+    expect(textbox.closest("[data-code-editor]")).not.toBeNull();
+  });
 });
 
 describe("KeikoCodeEditor — controlled editing", () => {

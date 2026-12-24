@@ -260,7 +260,8 @@ export interface ResolvedCodingRun {
   readonly host: CodingRunHost;
   readonly orchestrator?: CodingWorkbenchRuntimeControl | undefined;
   readonly record?: CodingRuntimeSnapshot | undefined;
-  readonly content?: Pick<CodingAppSessionChannel, "answerPage" | "toolDetail"> | undefined;
+  readonly content?:
+    Pick<CodingAppSessionChannel, "answerPage" | "toolDetail" | "sentPicture"> | undefined;
 }
 
 type SynchronousRunOperations =

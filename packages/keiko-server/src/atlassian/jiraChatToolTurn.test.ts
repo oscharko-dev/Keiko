@@ -2762,6 +2762,54 @@ function assertObservedWrite(f: ReturnType<typeof fixture>): void {
 }
 
 describe("normal Chat write approval and durable outcome", () => {
+  it("says on the card that the same write was already sent after a lost answer (#4905)", async () => {
+    const f = fixture(true, undefined, false);
+    const approvalOfTurn = async (turn: string): Promise<ChatToolWriteApprovalView> => {
+      const pending = send(f, turn);
+      void pending.catch(() => undefined);
+      const approval = await vi.waitFor(
+        () => {
+          const users = f.deps.store.listMessages(f.chatId).filter((m) => m.role === "user");
+          const found = users.at(-1)?.toolTranscript?.exchanges[0]?.approval;
+          if (found?.state !== "pending") throw new Error("Missing pending approval");
+          return found;
+        },
+        { timeout: CONDITION_TIMEOUT_MS },
+      );
+      expect(await postWriteDecision(f, approval, "approve")).toBe(200);
+      await pending;
+      return approval;
+    };
+
+    expect(await approvalOfTurn("lost-answer-first")).not.toHaveProperty("sentBefore");
+    const [first] = f.deps.store.listMessages(f.chatId);
+    expect(first?.toolTranscript?.exchanges[0]?.mutationOutcome).toBe("unknown");
+    expect(await approvalOfTurn("lost-answer-again")).toMatchObject({ sentBefore: true });
+    expect(f.writes()).toBe(2);
+  }, 60_000);
+
+  it("asks a person before repeating an unconfirmed write where the mode sends without asking (#4905)", async () => {
+    const f = fixture(true, undefined, false, false, false, undefined, true);
+    await send(f, "autonomous-lost-first");
+    expect(f.writes()).toBe(1);
+    const pending = send(f, "autonomous-lost-again");
+    void pending.catch(() => undefined);
+    const approval = await vi.waitFor(
+      () => {
+        const users = f.deps.store.listMessages(f.chatId).filter((m) => m.role === "user");
+        const found = users.at(-1)?.toolTranscript?.exchanges[0]?.approval;
+        if (found?.state !== "pending") throw new Error("Missing pending approval");
+        return found;
+      },
+      { timeout: CONDITION_TIMEOUT_MS },
+    );
+    expect(approval).toMatchObject({ sentBefore: true });
+    expect(f.writes()).toBe(1);
+    expect(await postWriteDecision(f, approval, "reject")).toBe(200);
+    await pending;
+    expect(f.writes()).toBe(1);
+  }, 60_000);
+
   it("shows the exact comment target and text in Ask for approval before the first native write", async () => {
     const f = fixture(true);
     const pending = send(f, "claim-exact-preview");
@@ -2972,6 +3020,23 @@ describe("a staged backlog draft of any size is approved once (#4178)", () => {
     holder.reference = staged(f, size);
     return { f, reference: holder.reference };
   }
+
+  it("keeps a staged draft when the token is renewed on the same Jira connection (#4905)", () => {
+    const { f, reference } = stagedFixture({ epics: 1, stories: 2 });
+    const before = connectionOfFixture(f);
+    const custody = f.deps.atlassianConnectorCredentials?.custody;
+    if (custody === undefined) throw new Error("Missing credential owner");
+    vi.mocked(custody.list).mockImplementation(() => [metadata(f.deps, { generation: 2 })]);
+    f.deps.store.updateChat(
+      f.chatId,
+      { jiraPodId: POD },
+      { verifiedJiraPod: { podId: POD, authenticationGeneration: 2 } },
+    );
+    expect(connectionOfFixture(f)).toBe(before);
+    expect(f.deps.connectorDraftStore?.peek(String(reference.draftId), f.chatId)?.fingerprint).toBe(
+      before,
+    );
+  });
 
   it("creates all 1,200 items behind one approval, past any count the old bounds allowed", async () => {
     const { f } = stagedFixture(LARGE);
@@ -5776,6 +5841,7 @@ describe("a clean draft batch is offered for approval by the turn itself (#4173)
         deployment: "data-center",
         baseUrl: credential.baseUrl,
         identity: `${credential.authRef}:${String(credential.generation)}`,
+        draftIdentity: credential.authRef,
         http: credentials.httpBodyPortFactory(credential, context.correlationId, {
           beforeDispatch: () => context.beforeEffect(),
         }),

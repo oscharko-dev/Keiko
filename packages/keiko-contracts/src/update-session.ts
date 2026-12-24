@@ -335,7 +335,13 @@ export type UpdateSessionFailureReason =
   | "portable-activation-failed"
   | "portable-relaunch-failed"
   | "portable-version-verification-failed"
-  | "restart-version-mismatch";
+  | "restart-version-mismatch"
+  | "package-verification-failed"
+  | "package-preparation-failed"
+  | "package-update-elsewhere"
+  | "package-activation-failed"
+  | "package-files-in-use"
+  | "package-replaced-meanwhile";
 
 export const UPDATE_SESSION_FAILURE_REASONS: readonly UpdateSessionFailureReason[] = Object.freeze([
   "none",
@@ -355,6 +361,12 @@ export const UPDATE_SESSION_FAILURE_REASONS: readonly UpdateSessionFailureReason
   "portable-relaunch-failed",
   "portable-version-verification-failed",
   "restart-version-mismatch",
+  "package-verification-failed",
+  "package-preparation-failed",
+  "package-update-elsewhere",
+  "package-activation-failed",
+  "package-files-in-use",
+  "package-replaced-meanwhile",
 ] as const satisfies readonly UpdateSessionFailureReason[]);
 
 export interface UpdateSessionLogPreview {

@@ -960,7 +960,12 @@ function annPipelineMetrics(pipeline) {
 async function evaluateAnnProofStore(store, identity, vectorIndex) {
   const seeded = await seedAnnProofStore(store, identity);
   const pipeline = await runLocalKnowledgeRetrieval(
-    { store, embeddingAdapter: vectorAdapter(QUERY_VECTORS[0]), vectorIndex },
+    {
+      store,
+      embeddingAdapter: vectorAdapter(QUERY_VECTORS[0]),
+      vectorIndex,
+      centralEmbeddingModel: undefined,
+    },
     { text: "m2-ann-query", capsuleId: seeded.capsuleId, topK: TOP_K },
   );
   const capsule = requiredAnnCapsule(store, seeded.capsuleId);

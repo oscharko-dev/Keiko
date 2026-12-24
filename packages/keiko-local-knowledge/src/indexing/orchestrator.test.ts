@@ -1046,13 +1046,10 @@ describe("runIndexingJob — incremental", () => {
     expect(remainingDocuments.n).toBe(1);
   });
 
-  it("does not prune a deleted file's document when another file in the same run fails to re-embed", async () => {
-    // Regression: pruneDeletedSourceDocuments previously ran unconditionally once discovery
-    // completed, even when a document elsewhere in the same run failed to (re-)embed — so a
-    // legitimately-deleted file's document was removed in the same run a failure was reported,
-    // even though the run's discoveredPaths set (and therefore the prune decision) is not a fully
-    // trustworthy picture of a run that did not fully succeed. Mirrors the existing maxFiles guard,
-    // which already refuses to prune on an incomplete discovered-path set for the same reason.
+  it("prunes a deleted file's document although another file in the same run fails to re-embed", async () => {
+    // A failure used to block the prune, so one damaged file kept the text of every deleted file
+    // searchable. The walk is complete either way: a path is discovered before it is processed, so
+    // the failing document is in the set and stays. An incomplete walk is a scope error or the cap.
     await drain(runIndexingJob(buildOptions(fixture)));
     const deletedDocumentId = documentIdFor({
       capsuleId: fixture.capsuleId,
@@ -1089,15 +1086,20 @@ describe("runIndexingJob — incremental", () => {
     expect(secondEvents.some((e) => e.kind === "document-failed")).toBe(true);
     expect(
       readExistingDocumentRow(fixture.store._internal.db, fixture.capsuleId, deletedDocumentId),
+    ).toBeUndefined();
+    const failingDocumentId = documentIdFor({
+      capsuleId: fixture.capsuleId,
+      sourceId: fixture.sourceId,
+      relativePath: "alpha.txt",
+    });
+    expect(
+      readExistingDocumentRow(fixture.store._internal.db, fixture.capsuleId, failingDocumentId),
     ).toBeDefined();
   });
 
-  it("prunes a genuinely deleted document in one source while a failing document in another source blocks that source's own prune", async () => {
-    // Regression: finalizeSourceRun's failedDocumentsThisSource guard is computed from a
-    // per-source snapshot (state.failedDocuments before/after that source's own stream), not
-    // the job-wide counter. A future refactor that widened the snapshot to job-wide scope would
-    // make a failure in ANY source block pruning in EVERY source — this proves source isolation
-    // across a genuine multi-source job, not just within a single source's own run.
+  it("prunes a deleted document in one source while a document in another source fails and stays", async () => {
+    // A failure in one source neither keeps the deleted documents of another one nor takes the
+    // failing document itself out of the pod.
     const multi = buildTwoSourceFixture();
     try {
       await drain(runIndexingJob(buildOptions(multi)));
@@ -1147,7 +1149,7 @@ describe("runIndexingJob — incremental", () => {
       );
 
       expect(events.some((e) => e.kind === "document-failed")).toBe(true);
-      // Source A's failing document is retained — its own prune is blocked by the failure.
+      // Source A's failing document is retained: its file is still there.
       expect(
         readExistingDocumentRow(multi.store._internal.db, multi.capsuleId, failingDocumentId),
       ).toBeDefined();
@@ -1677,7 +1679,7 @@ describe("runIndexingJob — embedding capability preflight", () => {
     expect(countVectorsForCapsule(fixture.store._internal.db, fixture.capsuleId)).toBeGreaterThan(
       0,
     );
-    // The full re-embed route rebinds the pod to the new model before it forces the run.
+    // The pod is on another model than the pre-run vectors the snapshot holds.
     updateCapsuleEmbeddingModelIdentity(fixture.store, fixture.capsuleId, {
       ...DEFAULT_EMBEDDING,
       modelId: "replacement-embedding-model",
@@ -2635,23 +2637,16 @@ describe("runIndexingJob — document snapshot restore atomicity", () => {
       await drain(runIndexingJob(buildOptions(fixture)));
       expect(countVectorsForDocument(db, fixture.capsuleId, documentId)).toBeGreaterThan(1);
 
-      let restoreExpected = false;
-      let restoredChunkInserts = 0;
       let beforeRestore: unknown;
       db.prepare = (sql: string): ReturnType<typeof originalPrepare> => {
-        if (restoreExpected && sql.startsWith("DELETE FROM parsed_units")) {
-          beforeRestore = persistenceState();
-        }
-        if (restoreExpected && sql.startsWith("INSERT INTO chunks")) {
-          restoredChunkInserts += 1;
-          if (restoredChunkInserts === 2) throw new Error("injected restore insert failure");
-        }
+        if (sql.startsWith("DELETE FROM parsed_units")) beforeRestore = persistenceState();
+        if (sql.startsWith("INSERT INTO chunks"))
+          throw new Error("injected restore insert failure");
         return originalPrepare(sql);
       };
       const failingAdapter = scriptedAdapter({
         responder: (request) => {
           if (!isEmbeddingCapabilityProbe(request.input)) {
-            restoreExpected = true;
             return { ok: false, kind: "invalid-response" };
           }
           return {

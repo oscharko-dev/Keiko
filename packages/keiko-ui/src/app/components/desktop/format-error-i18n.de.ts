@@ -19,6 +19,7 @@ export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> =
   "chat.error.scopeChanged.remediation":
     "Prüfe die aktuellen Quellen des Chats und sende deine Anfrage anschließend erneut.",
   "chat.error.jiraAuthentication.title": "Jira-Anmeldung fehlgeschlagen",
+  "chat.error.jiraAuthentication.waitTitle": "Neues Jira-Token nötig",
   "chat.error.jiraAuthentication.message":
     "Jira hat das Token dieser Verbindung abgelehnt. Es ist möglicherweise abgelaufen oder widerrufen worden.",
   "chat.error.jiraAuthentication.remediation":
@@ -78,6 +79,8 @@ export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> =
     "Keiko hat weitere Modellversuche gestoppt, um die Grenzen dieser Anfrage einzuhalten. Ein früherer Versuch kann Tokens verwendet haben, obwohl keine Antwort empfangen wurde.",
   "chat.error.attemptAdmission.remediation":
     "Prüfe das Modell-Gateway, bevor du eine neue Anfrage sendest.",
+  "chat.error.imageUnavailable.message":
+    "Keiko bewahrt ein angehängtes Bild nur kurz auf. Hänge es erneut an und frage noch einmal.",
   "chat.error.attachmentOversized.message":
     "Angehängte Inhalte sind zu groß. Kürze oder entferne sie.",
   "chat.error.group.retry.title": "Bitte versuche es noch einmal",

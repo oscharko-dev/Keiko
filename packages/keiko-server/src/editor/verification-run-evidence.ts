@@ -42,15 +42,17 @@ export interface EditorVerificationInterruptedEvidenceInput {
 
 function verificationRunOutcome(report: VerificationReport): RunOutcome {
   switch (report.overallStatus) {
+    // In these three no check failed. One that did not run is no failure, and the report says why
+    // (owner decision, ADR-0137).
     case "passed":
     case "skipped":
+    case "denied":
       return "completed";
     case "timed-out":
       return "limit-exceeded";
     case "cancelled":
       return "cancelled";
     case "failed":
-    case "denied":
     case "resource-exceeded":
       return "failed";
   }

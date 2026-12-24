@@ -124,20 +124,20 @@ function deferred(): { readonly promise: Promise<void>; readonly resolve: () => 
   return { promise, resolve };
 }
 
-// The window lost its session after its shell loaded: the browser inventory names no connected
-// browser, and the session reads answer the BFF's ingress refusal.
-async function holdLostSessionInventory(page: Page): Promise<{
-  readonly held: Promise<void>;
-  readonly release: () => void;
-}> {
+// The window loses its session once it has read what it shows. From that refusal on it withholds its
+// reads (#4947), so the saved draft and the repository catalog have to be read before it.
+async function loseSessionOnDemand(
+  page: Page,
+): Promise<{ readonly asked: Promise<void>; readonly lose: () => void }> {
   const gate = deferred();
-  const held = deferred();
-  await page.route("**/api/coding-workbench/app-session/browser", async (route) => {
-    held.resolve();
-    await gate.promise;
-    await route.fulfill({ json: { state: "unavailable" } });
-  });
-  return { held: held.promise, release: gate.resolve };
+  await refuseLostSessionReads(page, WORKBENCH_SESSION_READS, gate.promise);
+  await page.route("**/api/coding-workbench/app-session/browser", (route) =>
+    route.fulfill({ json: { state: "unavailable" } }),
+  );
+  const asked = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === "/api/workspaces",
+  );
+  return { asked: asked.then(() => undefined), lose: gate.resolve };
 }
 
 test("active Workbench composer actions fit beside its context controls @smoke", async ({
@@ -369,10 +369,7 @@ for (const mode of MODES) {
       localStorage.setItem("keiko.locale", locale);
     }, mode.locale);
     await installRepositoryCatalog(page);
-    await refuseLostSessionReads(page, WORKBENCH_SESSION_READS);
-    await page.route("**/api/coding-workbench/app-session/browser", (route) =>
-      route.fulfill({ json: { state: "unavailable" } }),
-    );
+    const session = await loseSessionOnDemand(page);
     await page.goto("/");
     const draftRead = savedDraftRead(page);
     await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
@@ -383,6 +380,8 @@ for (const mode of MODES) {
     const trigger = region.getByRole("combobox", { name: mode.choose });
     const draft = region.getByRole("textbox", { name: mode.draft });
     await draftRead();
+    session.lose();
+    await expect(region.getByTestId("coding-runtime-announcement")).toContainText(mode.attention);
     await draft.fill("");
     for (let line = 0; line < 12; line += 1) {
       await draft.press("End");
@@ -413,13 +412,9 @@ for (const mode of MODES) {
       localStorage.setItem("keiko.locale", locale);
     }, mode.locale);
     await installRepositoryCatalog(page);
-    await refuseLostSessionReads(page, WORKBENCH_SESSION_READS);
-    await page.route("**/api/coding-workbench/app-session/browser", (route) =>
-      route.fulfill({ json: { state: "unavailable" } }),
-    );
+    const session = await loseSessionOnDemand(page);
     await page.goto("/");
     await expect(page.getByRole("button", { name: mode.connect, exact: true })).toBeVisible();
-    const pairing = await holdLostSessionInventory(page);
     try {
       const draftRead = savedDraftRead(page);
       await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
@@ -428,7 +423,7 @@ for (const mode of MODES) {
       await expect(
         region.getByRole("alert").filter({ hasText: mode.gitStatusUnavailable }),
       ).toBeVisible();
-      await pairing.held;
+      await session.asked;
       const draft = region.getByRole("textbox", { name: mode.draft });
       await draftRead();
       await stateDraft(
@@ -445,13 +440,13 @@ for (const mode of MODES) {
           return trigger.evaluate(distanceFromScrollEnd);
         })
         .toBeGreaterThan(10);
-      pairing.release();
+      session.lose();
       await expect(region.getByTestId("coding-runtime-announcement")).toContainText(mode.attention);
       await framePainted(page);
       expect(await trigger.evaluate(distanceFromScrollEnd)).toBeGreaterThan(10);
       await draft.fill("");
     } finally {
-      pairing.release();
+      session.lose();
     }
   });
   // The draft lives on the server and outlives a test, so each case states its own. Twelve lines fill
@@ -469,13 +464,9 @@ for (const mode of MODES) {
         localStorage.setItem("keiko.locale", locale);
       }, mode.locale);
       await installRepositoryCatalog(page);
-      await refuseLostSessionReads(page, WORKBENCH_SESSION_READS);
-      await page.route("**/api/coding-workbench/app-session/browser", (route) =>
-        route.fulfill({ json: { state: "unavailable" } }),
-      );
+      const session = await loseSessionOnDemand(page);
       await page.goto("/");
       await expect(page.getByRole("button", { name: mode.connect, exact: true })).toBeVisible();
-      const pairing = await holdLostSessionInventory(page);
       try {
         const draftRead = savedDraftRead(page);
         await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
@@ -493,7 +484,7 @@ for (const mode of MODES) {
         await expect(
           region.getByRole("alert").filter({ hasText: mode.gitStatusUnavailable }),
         ).toBeVisible();
-        await pairing.held;
+        await session.asked;
         const draft = region.getByRole("textbox", { name: mode.draft });
         const text = Array.from({ length: draftLines }, (_, line) => `Line ${String(line)}`).join(
           "\n",
@@ -502,7 +493,7 @@ for (const mode of MODES) {
         await stateDraft(draft, text);
         const announcement = region.getByTestId("coding-runtime-announcement");
         if (timing === "settled-control") {
-          pairing.release();
+          session.lose();
           await expect(announcement).toContainText(mode.attention);
         }
         await framePainted(page);
@@ -511,7 +502,7 @@ for (const mode of MODES) {
         await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
         await page.mouse.down();
         if (timing === "during-press") {
-          pairing.release();
+          session.lose();
           await expect(announcement).toContainText(mode.attention);
         }
         // The pointer is still down.
@@ -550,7 +541,7 @@ for (const mode of MODES) {
         await page.keyboard.press("Escape");
         await expect(menu).toBeHidden();
       } finally {
-        pairing.release();
+        session.lose();
       }
     });
   }

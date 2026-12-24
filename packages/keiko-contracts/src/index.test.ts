@@ -238,6 +238,12 @@ describe("keiko-contracts package surface", () => {
     expect(barrel.validateMemoryRecord).toBeUndefined();
   });
 
+  it("keeps the search model change's request rules out of the type-only barrel", async () => {
+    const barrel: Record<string, unknown> = await import("./index.js");
+    expect(barrel.validateEmbeddingMigrationStartRequest).toBeUndefined();
+    expect(barrel.validateEmbeddingMigrationCancelRequest).toBeUndefined();
+  });
+
   it("exposes the version constant pinned at the package version", () => {
     expect(KEIKO_CONTRACTS_VERSION).toBe(packageVersion);
   });

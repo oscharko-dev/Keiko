@@ -62,14 +62,14 @@ describe("resolveNpmPackageSource", () => {
 
 describe("mergedNpmConfig", () => {
   it.each(["user", "global"])(
-    "counts no separator for an absent layer with a single %s file",
+    "adds nothing for an absent layer and reads a single %s file of any length",
     (layer) => {
       const source = ("registry=" + NEXUS + "\n#").padEnd(262144, "x");
-      const atLimit = mergedNpmConfig({ ...FILES, [layer]: source });
-      expect(atLimit).toHaveLength(source.length);
-      expect(resolveNpmPackageSource(atLimit, {})).toMatchObject({ registryUrl: NEXUS });
-      const overLimit = mergedNpmConfig({ ...FILES, [layer]: source + "x" });
-      expect(resolveNpmPackageSource(overLimit, {})).toMatchObject({ status: "refused" });
+      const merged = mergedNpmConfig({ ...FILES, [layer]: source });
+      expect(merged).toHaveLength(source.length);
+      expect(resolveNpmPackageSource(merged, {})).toMatchObject({ registryUrl: NEXUS });
+      const longer = mergedNpmConfig({ ...FILES, [layer]: source + "x" });
+      expect(resolveNpmPackageSource(longer, {})).toMatchObject({ registryUrl: NEXUS });
     },
   );
 

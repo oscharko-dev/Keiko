@@ -7239,8 +7239,21 @@ function bridgeServicePresentation(
   });
 }
 
-function isGitStepRequest(request: CodingToolActionRequest): boolean {
+type GitStepRequest = Extract<CodingToolActionRequest, { action: "git" | "delivery" }>;
+
+function isGitStepRequest(request: CodingToolActionRequest): request is GitStepRequest {
   return request.action === "git" || request.action === "delivery";
+}
+
+function gitStepPresentation(
+  request: GitStepRequest,
+  result: CodingToolResult,
+): CodingSafeActivityToolPresentation {
+  const intent = request.action === "delivery" ? request.intent : undefined;
+  return {
+    ...codingToolGitPresentation(result, intent),
+    ...codingToolGitProposalPresentation(request, result),
+  };
 }
 
 function governedToolPresentation(
@@ -7249,12 +7262,7 @@ function governedToolPresentation(
 ): CodingSafeActivityToolPresentation {
   if (request.action === "edit") return codingToolEditPresentation(result);
   if (request.action === "verification") return codingToolVerificationPresentation(result);
-  if (isGitStepRequest(request)) {
-    return {
-      ...codingToolGitPresentation(result),
-      ...codingToolGitProposalPresentation(request, result),
-    };
-  }
+  if (isGitStepRequest(request)) return gitStepPresentation(request, result);
   if (result.status !== "completed" || !("read" in result)) return {};
   if (request.action === "discover") {
     return "returnedPathCount" in result.read && typeof result.read.returnedPathCount === "number"

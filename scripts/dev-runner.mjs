@@ -1107,9 +1107,14 @@ export function forwardedUpstreamHeaders(upstreamHeaders, targetPort, options = 
   // KEIKO-0607: apply the dev security header baseline to every proxied response, overriding
   // any upstream-supplied variant (the BFF may set its own; the dev-runner is the last edge
   // that touches the byte stream on its way back to the browser, so it owns the final say).
+  // With the shipped static export there is no Fast Refresh to relax anything for: the BFF's own
+  // policy stays, so a journey meets the policy a customer meets. A relaxed one hid that attached
+  // pictures were blocked in the installed product.
+  const shippedPolicy = options.shippedUi === true ? safe["content-security-policy"] : undefined;
   for (const [name, value] of Object.entries(DEV_SECURITY_HEADERS)) {
     safe[name] = value;
   }
+  if (shippedPolicy !== undefined) safe["content-security-policy"] = shippedPolicy;
   // The BFF owns the capability decision. The dev edge mirrors that decision onto Next.js HTML
   // responses so a voice-capable development deployment can request same-origin microphone access.
   // Omission and every non-boolean value remain fail-closed; the policy is never widened to `*`.
@@ -1168,6 +1173,7 @@ function forwardProxyResponse({ upstreamRes, res, lifecycle, policy, targetPort 
     upstreamRes.statusCode ?? 502,
     forwardedUpstreamHeaders(upstreamRes.headers, targetPort, {
       allowMicrophone: policy.current(),
+      shippedUi: staticUiRoot !== undefined,
     }),
   );
   upstreamRes.pipe(res);

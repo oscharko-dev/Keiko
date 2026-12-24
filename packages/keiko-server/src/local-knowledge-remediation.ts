@@ -4,7 +4,6 @@ import type {
   EmbeddingModelIdentity,
   KnowledgeCapsule,
   KnowledgeCapsuleId,
-  KnowledgeSource,
 } from "@oscharko-dev/keiko-contracts";
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import {
@@ -13,9 +12,9 @@ import {
   getCapsule,
   listCapsuleSources,
   listCapsules,
+  readActiveCentralEmbeddingEpoch,
   runIndexingJob,
   storedEmbeddingProviderMatches,
-  updateCapsuleEmbeddingModelIdentity,
   type KnowledgeStore,
   type KnowledgeStoreKeyProvider,
 } from "@oscharko-dev/keiko-local-knowledge";
@@ -32,16 +31,16 @@ import {
   type OpenAIEmbeddingOutcome,
   type OpenAIEmbeddingRequest,
 } from "@oscharko-dev/keiko-model-gateway";
-import { isDenied } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
-import { latestRunningJobId } from "./local-knowledge-handlers.js";
+import { latestRunningJobId, searchModelReader } from "./local-knowledge-handlers.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import {
   inspectRemediationStore,
   openRemediationStore,
   type LocalKnowledgeRemediationScope,
 } from "./local-knowledge-remediation-store.js";
+import { sourceScopeDenial } from "./local-knowledge-source-access.js";
 
 export type { LocalKnowledgeRemediationScope } from "./local-knowledge-remediation-store.js";
 
@@ -105,23 +104,18 @@ function configuredProviderForCapsule(
     : undefined;
 }
 
+// The verified identity is published by the run itself, together with a complete index.
 async function resolveProviderForCapsule(
   options: CreateLocalKnowledgeRemediationPortOptions,
-  store: KnowledgeStore,
   capsule: KnowledgeCapsule,
 ): Promise<
-  { readonly capsule: KnowledgeCapsule; readonly provider: ModelProviderConfig } | undefined
+  { readonly identity: EmbeddingModelIdentity; readonly provider: ModelProviderConfig } | undefined
 > {
   const config = options.currentConfig();
   const exact = configuredProviderForCapsule(config, capsule);
   if (exact !== undefined) {
     const identity = await probeProvider(options, exact, capsule);
-    return identity === undefined
-      ? undefined
-      : {
-          capsule: updateCapsuleEmbeddingModelIdentity(store, capsule.id, identity),
-          provider: exact,
-        };
+    return identity === undefined ? undefined : { identity, provider: exact };
   }
   if (config === undefined) return undefined;
   for (const provider of config.providers) {
@@ -132,12 +126,7 @@ async function resolveProviderForCapsule(
       continue;
     }
     const identity = await probeProvider(options, provider, capsule);
-    if (identity !== undefined) {
-      return {
-        capsule: updateCapsuleEmbeddingModelIdentity(store, capsule.id, identity),
-        provider,
-      };
-    }
+    if (identity !== undefined) return { identity, provider };
   }
   return undefined;
 }
@@ -198,21 +187,9 @@ function createEmbeddingAdapter(
   };
 }
 
-function sourceRoot(scope: KnowledgeSource["scope"]): string {
-  return scope.kind === "folder" || scope.kind === "files" ? scope.rootPath : scope.repositoryRoot;
-}
-
-function safeRealPath(path: string): string {
-  try {
-    return nodeWorkspaceFs.realPath(path);
-  } catch {
-    return path;
-  }
-}
-
 function assertSourcesAllowed(store: KnowledgeStore, capsule: KnowledgeCapsule): void {
   for (const source of listCapsuleSources(store, capsule.id)) {
-    if (isDenied(safeRealPath(sourceRoot(source.scope)))) {
+    if (sourceScopeDenial(source.scope) !== undefined) {
       throw new Error("A Local Knowledge source path is in a denied location.");
     }
   }
@@ -226,14 +203,15 @@ async function reindexCapsule(
   const capsule = getCapsule(store, capsuleId);
   if (capsule === undefined || capsule.sourceIds.length === 0) return true;
   if (latestRunningJobId(store, capsule.id) !== undefined) return false;
-  const resolved = await resolveProviderForCapsule(options, store, capsule);
+  const modelEpoch = readActiveCentralEmbeddingEpoch(store);
+  const resolved = await resolveProviderForCapsule(options, capsule);
   if (resolved === undefined) return false;
-  assertSourcesAllowed(store, resolved.capsule);
-  const controller = localKnowledgeIndexingRegistry.start(String(resolved.capsule.id));
+  assertSourcesAllowed(store, capsule);
+  const controller = localKnowledgeIndexingRegistry.start(String(capsule.id));
   let completed = false;
   try {
     for await (const event of runIndexingJob({
-      capsuleId: resolved.capsule.id,
+      capsuleId: capsule.id,
       parserRegistry: createDefaultParserRegistry(),
       workspaceFs: nodeWorkspaceFs,
       embeddingAdapter: createEmbeddingAdapter(options, resolved.provider),
@@ -241,18 +219,20 @@ async function reindexCapsule(
       logSink: processServerLogSink(),
       store,
       force: true,
+      replacementIdentity: { identity: resolved.identity, modelEpoch, reembedOnly: false },
+      searchModel: searchModelReader(options.currentConfig, store),
       resume: true,
       largeDocumentPolicy: DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
       signal: controller.signal,
     })) {
       if (event.kind === "job-started") {
-        localKnowledgeIndexingRegistry.attachJobId(String(resolved.capsule.id), event.jobId);
+        localKnowledgeIndexingRegistry.attachJobId(String(capsule.id), event.jobId);
       }
       if (event.kind === "job-completed") completed = true;
       if (event.kind === "job-failed" || event.kind === "job-cancelled") completed = false;
     }
   } finally {
-    localKnowledgeIndexingRegistry.complete(String(resolved.capsule.id));
+    localKnowledgeIndexingRegistry.complete(String(capsule.id));
   }
   return completed;
 }

@@ -51,6 +51,7 @@ import {
   type ChatModelProgress,
   type ChatModelSteps,
 } from "./chat-model-progress.js";
+import { retainDeliveredTurnImages } from "./chat-turn-images.js";
 import {
   endSseStreamIfAuthorityEnded,
   recordSseStreamFrame,
@@ -83,7 +84,7 @@ import {
   buildGatewayAssembly,
   prepareDesktopChatPrompt,
   assemblyWithConversationImages,
-  conversationImageDeliveries,
+  turnDeliveryReceipts,
   buildMemoryResult,
   captureDesktopChatExecutionAdmission,
   desktopChatProviderBoundaryRejectionReason,
@@ -328,13 +329,14 @@ function writeTerminalFrame(ctx: RouteContext, frame: string): void {
 async function persistStreamedTurn(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatSend,
-  memory: ConversationMemoryResultWire,
+  assembly: ReturnType<typeof buildGatewayAssembly>,
   turn: StreamedTurn,
   userMessage: ChatMessage,
   signal: AbortSignal,
   correlationId: string,
 ): Promise<DesktopChatSendResponse | undefined> {
   const { request, chat, modelId, memoryContext: context } = prepared;
+  const memory = memoryAsDelivered(deps, assembly.memory);
   const redactedContent = completedChatContent(deps, turn.response, modelId);
   const actions = await collectMemoryActions(deps, request, context, correlationId, userMessage.id);
   if (signal.aborted) return undefined;
@@ -352,6 +354,7 @@ async function persistStreamedTurn(
     userMessage,
     createdAssistant,
   );
+  retainDeliveredTurnImages(deps, request, correlationId);
   runPostCommitConversationMemorySideEffects(
     deps,
     { ...request, sourceMessageId: userMessage.id },
@@ -365,9 +368,7 @@ async function persistStreamedTurn(
     messages: browserChatMessages([canonicalUser, assistantMessage]),
     usage: turn.response.usage,
     memory: { ...memory, actions },
-    ...(conversationImageDeliveries(request).length === 0
-      ? {}
-      : { attachmentDeliveries: conversationImageDeliveries(request) }),
+    ...turnDeliveryReceipts(request, assembly.documentDeliveries),
   };
 }
 
@@ -491,7 +492,7 @@ async function streamAndPersist(
   const payload = await persistStreamedTurn(
     deps,
     prepared,
-    memoryAsDelivered(deps, assembly.memory),
+    assembly,
     turn,
     userMessage,
     controller.signal,
@@ -743,6 +744,7 @@ async function buildPreparedStreamAssembly(
         turn.gatewayTurn,
         ctx.correlationId,
       ),
+      ctx.correlationId,
     );
   } catch (error) {
     // A summary call that taught Keiko the model's real window is retried with the whole turn:
@@ -1261,7 +1263,7 @@ async function runAdmittedDesktopChatStream(
   if ("status" in resolved) return resolved;
   const { prepared, preflight } = resolved;
   const messageCountBeforeTurn = deps.store.countMessages(prepared.request.chatId);
-  const admission = admitDesktopChatTurn(deps, prepared);
+  const admission = admitDesktopChatTurn(deps, prepared, ctx.correlationId);
   if (admission.kind !== "admitted") return nonAdmittedStreamOutcome(ctx, admission);
   const executionAdmission = captureStreamExecutionAdmission(ctx, deps, resolved);
   if ("status" in executionAdmission) {

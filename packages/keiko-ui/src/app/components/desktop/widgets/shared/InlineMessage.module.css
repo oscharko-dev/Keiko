@@ -14,6 +14,10 @@
   --cmp-message-accent: var(--feedback-info);
 }
 
+.cmpMessage[data-tone="ok"] {
+  --cmp-message-accent: var(--feedback-success);
+}
+
 .cmpMessage[data-tone="warn"] {
   --cmp-message-accent: var(--feedback-warning);
 }

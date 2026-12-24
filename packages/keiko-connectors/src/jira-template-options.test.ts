@@ -68,7 +68,7 @@ describe("Jira template editor options", () => {
   it.each([
     [DENIED, "permission-denied"],
     [object({}), "malformed-payload"],
-    [array(Array.from({ length: 1001 }, () => ({}))), "bounds-exceeded"],
+    [array(Array.from({ length: 5001 }, () => ({}))), "bounds-exceeded"],
   ])("retains the directory refusal for an unavailable response", async (response, reason) => {
     const request = fixture({ project: response });
     expect(await readJiraTemplateOptions(request, {}, INSTANCE)).toEqual({ ok: false, reason });

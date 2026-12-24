@@ -188,6 +188,9 @@ export interface KnowledgePodSummary {
   readonly tags: readonly string[];
   readonly readiness: KnowledgePodReadiness;
   readonly lifecycleState?: CapsuleLifecycleState;
+  // Present while a pod (or a set with such a member) is processed again and still answers from the
+  // index it had before. Absent on a first processing, which has nothing complete to answer from.
+  readonly answersWhileIndexing?: true;
   readonly counts: KnowledgePodCounts;
   readonly setReadiness?: KnowledgePodSetReadinessSummary;
   readonly sourceKinds: readonly KnowledgePodSourceKind[];
@@ -266,6 +269,7 @@ const SUMMARY_KEYS = [
   "tags",
   "readiness",
   "lifecycleState",
+  "answersWhileIndexing",
   "counts",
   "setReadiness",
   "sourceKinds",
@@ -1143,6 +1147,9 @@ function validateSummaryScalars(input: Record<string, unknown>, errors: string[]
     errors.push("summary.readiness is invalid");
   }
   validateLifecycleState(input.lifecycleState, errors);
+  if (input.answersWhileIndexing !== undefined && input.answersWhileIndexing !== true) {
+    errors.push("summary.answersWhileIndexing must be true when present");
+  }
   validateUpdatedAt(input.updatedAt, errors);
   validateOptionalSafeText(
     input.manualSourceFingerprint,

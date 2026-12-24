@@ -20,6 +20,8 @@ export const DE_MESSAGES = {
   "editor.multiRoot.error":
     "Die fokussierte Arbeitsbereichswurzel konnte nicht aktualisiert werden.",
 
+  "browserApproval.windowWaiting":
+    "Der Browser ist nicht verbunden. Verbinde ihn oben und versuche es erneut.",
   "app.skipToContent": "Zum Inhalt springen",
   "app.workspaceHeading": "Keiko-Arbeitsbereich",
   "workspace.zoomOut": "Herauszoomen",
@@ -253,9 +255,6 @@ export const DE_MESSAGES = {
   "activity.kind.open": "Geöffnet",
   "activity.kind.run": "Lauf",
   "activity.kind.delivery": "Auslieferung",
-  "voiceDialog.interrupt.action": "Unterbrechen",
-  "voiceDialog.interrupt.ariaLabel": "Assistenten unterbrechen",
-  "voiceDialog.interrupt.unavailableHint": "Nur verfügbar, während der Assistent spricht",
 
   "window.type.connector.title": "Knowledge Pod",
   "window.type.connector.desc": "Knowledge-Pod-Quelle auswählen",
@@ -299,6 +298,13 @@ export const DE_MESSAGES = {
   "window.placeholder.folderPath": "/absoluter/ordner/pfad",
   "window.placeholder.relativeFilePath": "optionaler relativer Dateipfad",
   "window.default.chatTitle": "Neuer Chat",
+  "window.tip.zoomOut": "Inhalt verkleinern",
+  "window.tip.zoomReset": "Inhalt auf 100 % zurücksetzen",
+  "window.tip.zoomIn": "Inhalt vergrößern",
+  "window.tip.minimize": "Minimieren",
+  "window.tip.restore": "Wiederherstellen",
+  "window.tip.fullscreen": "Vollbild",
+  "window.tip.close": "Schließen",
   "window.zoomOut": "Inhalt von {label} herauszoomen",
   "window.zoomReset": "{percent}% — Zoom des Inhalts von {label} zurücksetzen",
   "window.zoomIn": "Inhalt von {label} hineinzoomen",
@@ -456,17 +462,8 @@ export const DE_MESSAGES = {
   "connection.armTitle": "Einmal klicken, um das Entfernen vorzubereiten.",
   "connection.removeQuestion": "Entfernen?",
   "connection.cancelled": "Entfernen abgebrochen — die Verbindung wurde nicht entfernt.",
-  "chat.grounding.help":
-    "Keiko sucht für quellenbezogene Antworten in den verbundenen Quellen und kennzeichnet allgemeines Wissen als eigene Einschätzung. Das Modell hat keine Datei-Werkzeuge. Öffne eine Datei in Dateien oder erwähne sie mit @, um sie in den Bereich aufzunehmen.",
-  "scope.missing.add": "Datei in den Bereich aufnehmen",
-  "scope.missing.folder": "Verbundener Ordner",
-  "scope.missing.chooseFolder": "Verbundenen Ordner auswählen",
-  "scope.missing.title": "Fehlende Belege",
-  "scope.missing.count": "Keiko hat {count} gemeldete Datei(en) nicht gelesen.",
-  "scope.missing.help": "So funktioniert die Suche in verbundenen Dateien",
   "scope.missing.followUp":
     "Bitte prüfe @{path} und beantworte die vorherige Frage mit dieser Datei.",
-  "scope.missing.failed": "Die Datei konnte nicht in den Bereich aufgenommen werden.",
   "scope.pill.filesInFolder": "{count} Dateien in {name}",
   "scope.pill.accessibleWithPath": "{label} ({path})",
   "scope.disconnect.error": "Scope konnte nicht getrennt werden.",
@@ -588,3 +585,5 @@ export const DE_MESSAGES = {
   "permControl.noteLegacyFull": "Älterer Modus: Der Agent handelt ohne Rückfrage.",
   "permControl.noteLegacyAsk": "Älterer Modus: Sie genehmigen jede privilegierte Aktion.",
 } satisfies MessageCatalog;
+
+export { germanServerMessage } from "./i18n-messages.server.de";

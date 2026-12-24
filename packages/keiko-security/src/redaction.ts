@@ -9,8 +9,10 @@
 // gate green (ADR-0002).
 
 import { privateKeyRegions } from "./redaction-private-key.js";
+import { redactPackageLogins } from "./redaction-package-credentials.js";
 import { maskNonCanonicalGitPathRecords } from "./redaction-diff.js";
 import type { AuditRedactionConfig } from "@oscharko-dev/keiko-contracts";
+import { FIXED_WIRE_VALUES } from "./fixed-wire-values.generated.js";
 import {
   containsIssuerToken,
   replaceIssuerTokens,
@@ -477,7 +479,10 @@ function redactUrlCredentials(input: string): string {
 }
 
 function redactIssuerTokens(input: string): string {
-  let output = replaceIssuerTokens(input.replace(API_KEY_PATTERN, REDACTED), REDACTED);
+  let output = replaceIssuerTokens(
+    redactPackageLogins(input).replace(API_KEY_PATTERN, REDACTED),
+    REDACTED,
+  );
   for (const pattern of BUILTIN_PATTERNS) output = output.replace(pattern, REDACTED);
   return output;
 }
@@ -645,15 +650,32 @@ export function createAuditRedactor(
 // text is a no-op), so it is safe to apply at build time AND again as defense in depth at persist
 // time. This is what makes the audit builder truly redacted-by-construction even for embedded
 // summaries that the audit redactor would otherwise miss.
+export interface DeepRedactOptions {
+  /**
+   * For objects Keiko builds and then checks or stores: a mode, state, kind or name of Keiko's own
+   * stays as it is, so a configured key such as "local" cannot turn "local-only" into a value the
+   * reader refuses. Off by default: foreign data (tool results, connector data) has no fixed values.
+   */
+  readonly keepFixedValues?: boolean | undefined;
+}
+
+/** The configured secrets that are not themselves one of Keiko's fixed words. */
+export function distinctiveSecrets(secrets: readonly string[]): readonly string[] {
+  return secrets.filter((secret) => !FIXED_WIRE_VALUES.has(secret));
+}
+
 export function deepRedactStrings(
   value: unknown,
   redactString: (input: string) => string,
+  options: DeepRedactOptions = {},
 ): unknown {
   if (typeof value === "string") {
-    return redactString(value);
+    return options.keepFixedValues === true && FIXED_WIRE_VALUES.has(value)
+      ? value
+      : redactString(value);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => deepRedactStrings(item, redactString));
+    return value.map((item) => deepRedactStrings(item, redactString, options));
   }
   if (typeof value === "object" && value !== null) {
     // KEIKO-0188: use a null-prototype object so a `__proto__` key surviving from a JSON.parse
@@ -664,7 +686,7 @@ export function deepRedactStrings(
     // a prototype the attacker chose.
     const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const [key, child] of Object.entries(value)) {
-      out[key] = deepRedactStrings(child, redactString);
+      out[key] = deepRedactStrings(child, redactString, options);
     }
     return out;
   }

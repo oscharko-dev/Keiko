@@ -20,7 +20,7 @@ import { createInMemoryManualFetcher } from "./crawl/index.js";
 import { legacyManualFixture, MANUAL_FIXTURE_ORIGIN } from "./crawl/manual-fixtures.js";
 import { createHtmlManualPod } from "./manual-pod.js";
 import { createDefaultParserRegistry } from "./parsers/index.js";
-import { runLocalKnowledgeRetrieval } from "./retrieval/index.js";
+import { runLocalKnowledgeRetrieval } from "./retrieval/_support.js";
 import type { KnowledgeStore } from "./store.js";
 import { scriptedAdapter } from "./testing.js";
 

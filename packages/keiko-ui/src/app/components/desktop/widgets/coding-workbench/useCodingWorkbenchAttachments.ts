@@ -10,6 +10,7 @@ import {
   isCodingWorkbenchPromptAttachmentName,
   type CodingWorkbenchPromptAttachedFile,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { boundedFileName } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
 import type { ModelCapability } from "@/lib/types";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorSummary } from "@/lib/client-error-summary";
@@ -20,7 +21,10 @@ import {
   type ImageReencoder,
 } from "../../composer/composerFiles";
 import type { PendingAttachment } from "../../hooks/useChatSession";
+import type { ShownFile } from "../../files/file-model";
+import { useReadingFiles, type ReadingCards, type ReadingFiles } from "../../files/useReadingFiles";
 import { workbenchTextOf } from "./workbenchAttachmentText";
+import { textNameOf } from "./workbenchTextName";
 
 /**
  * The files a person adds to a Workbench prompt from outside the workspace: by the attach button, a
@@ -36,6 +40,7 @@ import { workbenchTextOf } from "./workbenchAttachmentText";
  * model chosen since takes one of them no longer); closed, so the notice names it without the file.
  */
 type WorkbenchAttachmentRejection =
+  | "empty"
   | "unsupported"
   | "model"
   | "model-changed"
@@ -61,6 +66,10 @@ export interface WorkbenchAttachments {
   readonly enabled: boolean;
   readonly attachments: readonly WorkbenchAttachment[];
   readonly rejection: WorkbenchAttachmentRejection | undefined;
+  /** The files the last intake did not add, by name; the first is the one `rejection` speaks of. */
+  readonly refused: readonly string[];
+  /** The added files still being read or drawn smaller. */
+  readonly reading: readonly ShownFile[];
   /** Whether added files are still being read or drawn smaller; a prompt waits for them. */
   readonly preparing: boolean;
   readonly add: (files: readonly File[]) => void;
@@ -109,7 +118,8 @@ function modelTakes(model: ModelCapability | undefined, medium: Medium): boolean
 
 // A pasted screenshot arrives as `image.png`; a JPEG drawn from it is named for what it now is, and
 // the text of a PDF or a Word file is named for what it now is too (`report.pdf.txt`). The name is
-// sent as one file name the contract admits: no separator, no control character, bounded.
+// sent as one file name the contract admits: no separator, no control character, bounded before its
+// ending.
 function sentName(file: File, sent: Blob, medium: Medium): string {
   const fallback = medium === "image" ? "image" : "document";
   const drawn = sent !== file && sent.type === "image/jpeg";
@@ -118,11 +128,11 @@ function sentName(file: File, sent: Blob, medium: Medium): string {
 }
 
 function safeName(base: string, fallback: string): string {
-  const name = Array.from(base.replace(/[\\/]/gu, "_"))
+  const line = Array.from(base.replace(/[\\/]/gu, "_"))
     .filter((character) => !controlCharacter(character))
-    .slice(0, CODING_WORKBENCH_PROMPT_ATTACHMENT_NAME_MAX_CHARS)
     .join("")
     .trim();
+  const name = boundedFileName(line, CODING_WORKBENCH_PROMPT_ATTACHMENT_NAME_MAX_CHARS);
   return isCodingWorkbenchPromptAttachmentName(name) ? name : fallback;
 }
 
@@ -139,6 +149,7 @@ async function prepared(
   reencode: ImageReencoder | undefined,
   signal: AbortSignal,
 ): Promise<WorkbenchAttachment | WorkbenchAttachmentRejection> {
+  if (file.size === 0) return "empty";
   const medium = mediumOf(file, model);
   if (medium === "text") return await preparedText(file, signal);
   if (!modelTakes(model, medium)) return "model";
@@ -168,7 +179,7 @@ async function preparedText(
   const read = await workbenchTextOf(file, signal);
   if (typeof read === "string") return read;
   const sent = new Blob([read.text], { type: "text/plain" });
-  const name = safeName(read.plain ? file.name : `${file.name}.txt`, "document.txt");
+  const name = safeName(textNameOf(file.name, read.plain), "document.txt");
   const data = await blobBase64(sent);
   sequence += 1;
   return {
@@ -178,6 +189,10 @@ async function preparedText(
     name,
     mimeType: "text/plain",
     sizeBytes: sent.size,
+    ...(read.truncated ? { shortened: true } : {}),
+    ...(name === file.name
+      ? {}
+      : { original: { name: safeName(file.name, "document"), sizeBytes: file.size } }),
     reference: { attached: { name, data } },
   };
 }
@@ -210,20 +225,6 @@ function withinMax(file: File, max: number): Blob | undefined {
   return file.size <= max ? file : undefined;
 }
 
-interface ListTotals {
-  readonly count: number;
-  readonly bytes: number;
-  readonly textBytes: number;
-}
-
-/** Why one more file cannot join the list: the count bound, the run's bytes, the prompt's text. */
-function listRefusal(totals: ListTotals): "too-many" | "run-budget" | "text-budget" | undefined {
-  if (totals.count >= CODING_WORKBENCH_PROMPT_REFERENCES_MAX) return "too-many";
-  if (totals.bytes > CODING_WORKBENCH_PROMPT_RUN_FILES_MAX_BYTES) return "run-budget";
-  if (totals.textBytes > CODING_WORKBENCH_PROMPT_TEXT_MAX_BYTES) return "text-budget";
-  return undefined;
-}
-
 function textBytesOf(attachment: WorkbenchAttachment): number {
   return attachment.medium === "text" ? attachment.sizeBytes : 0;
 }
@@ -232,62 +233,15 @@ function revoke(attachment: WorkbenchAttachment): void {
   if (attachment.previewUrl !== undefined) URL.revokeObjectURL(attachment.previewUrl);
 }
 
-// The files that fit beside the ones already there, in order; the first that does not names why.
+/** The list with one more read file beside the ones there, or why it does not fit. */
 function admitted(
   current: readonly WorkbenchAttachment[],
-  results: readonly (WorkbenchAttachment | WorkbenchAttachmentRejection)[],
-): {
-  readonly next: readonly WorkbenchAttachment[];
-  readonly rejection?: WorkbenchAttachmentRejection;
-} {
-  const next = [...current];
-  let bytes = current.reduce((sum, one) => sum + one.sizeBytes, 0);
-  let textBytes = current.reduce((sum, one) => sum + textBytesOf(one), 0);
-  let rejection: WorkbenchAttachmentRejection | undefined;
-  for (const result of results) {
-    if (typeof result === "string") {
-      rejection ??= result;
-      continue;
-    }
-    const refusal = listRefusal({
-      count: next.length,
-      bytes: bytes + result.sizeBytes,
-      textBytes: textBytes + textBytesOf(result),
-    });
-    if (refusal !== undefined) {
-      revoke(result);
-      rejection ??= refusal;
-      continue;
-    }
-    bytes += result.sizeBytes;
-    textBytes += textBytesOf(result);
-    next.push(result);
-  }
-  return rejection === undefined ? { next } : { next, rejection };
-}
-
-// The files of one intake, read and drawn one after another, so a large batch never decodes many
-// pictures at once. A file is started only while its draft still owns the intake: a draft left
-// meanwhile (New task, another task, a closed composer) stops the rest of the batch.
-async function preparedInTurn(
-  files: readonly File[],
-  model: ModelCapability | undefined,
-  reencode: ImageReencoder | undefined,
-  draft: DraftTurn,
-): Promise<readonly (WorkbenchAttachment | WorkbenchAttachmentRejection)[]> {
-  const results: (WorkbenchAttachment | WorkbenchAttachmentRejection)[] = [];
-  for (const file of files) {
-    if (!draft.owned()) break;
-    results.push(
-      await /* NOSONAR typescript:S9382 -- one file at a time bounds the decode work. */ preparedOrUnreadable(
-        file,
-        model,
-        reencode,
-        draft.signal,
-      ),
-    );
-  }
-  return results;
+  added: WorkbenchAttachment,
+): readonly WorkbenchAttachment[] | WorkbenchAttachmentRejection {
+  const next = [...current, added];
+  const refusal =
+    next.length > CODING_WORKBENCH_PROMPT_REFERENCES_MAX ? "too-many" : budgetRefusal(next);
+  return refusal ?? next;
 }
 
 function preparedOrUnreadable(
@@ -305,25 +259,37 @@ function preparedOrUnreadable(
   });
 }
 
-function revokeAll(list: readonly (WorkbenchAttachment | WorkbenchAttachmentRejection)[]): void {
-  for (const one of list) if (typeof one !== "string") revoke(one);
+function revokeAll(list: readonly WorkbenchAttachment[]): void {
+  for (const one of list) revoke(one);
 }
 
 interface AttachmentList {
   readonly attachments: readonly WorkbenchAttachment[];
   readonly rejection: WorkbenchAttachmentRejection | undefined;
+  readonly refused: readonly string[];
   readonly latest: RefObject<readonly WorkbenchAttachment[]>;
   readonly mounted: RefObject<boolean>;
   readonly show: (
     next: readonly WorkbenchAttachment[],
     rejection: WorkbenchAttachmentRejection | undefined,
   ) => void;
+  /** Shows the files and leaves the last refusal standing. */
+  readonly place: (next: readonly WorkbenchAttachment[]) => void;
+  /** Shows a changed list: why it could not go is old, the files not added stay named. */
+  readonly change: (next: readonly WorkbenchAttachment[]) => void;
+  /** Names files that were not added, beside the ones this round of adding already named. */
+  readonly refuseFiles: (rejection: WorkbenchAttachmentRejection, names: readonly string[]) => void;
+}
+
+interface Refusal {
+  readonly rejection: WorkbenchAttachmentRejection;
+  readonly refused: readonly string[];
 }
 
 // The shown files and the last refusal; their previews end with the composer.
 function useAttachmentList(): AttachmentList {
   const [attachments, setAttachments] = useState<readonly WorkbenchAttachment[]>([]);
-  const [rejection, setRejection] = useState<WorkbenchAttachmentRejection | undefined>(undefined);
+  const [refusal, setRefusal] = useState<Refusal>();
   const latest = useRef(attachments);
   latest.current = attachments;
   const mounted = useRef(true);
@@ -334,33 +300,60 @@ function useAttachmentList(): AttachmentList {
       revokeAll(latest.current);
     };
   }, []);
+  const place = useCallback((next: readonly WorkbenchAttachment[]): void => {
+    latest.current = next;
+    setAttachments(next);
+  }, []);
   const show = useCallback(
     (
       next: readonly WorkbenchAttachment[],
-      refused: WorkbenchAttachmentRejection | undefined,
+      reason: WorkbenchAttachmentRejection | undefined,
     ): void => {
-      latest.current = next;
-      setAttachments(next);
-      setRejection(refused);
+      place(next);
+      setRefusal(reason === undefined ? undefined : { rejection: reason, refused: [] });
+    },
+    [place],
+  );
+  const change = useCallback(
+    (next: readonly WorkbenchAttachment[]): void => {
+      place(next);
+      setRefusal((before) =>
+        before === undefined || before.refused.length === 0 ? undefined : before,
+      );
+    },
+    [place],
+  );
+  const refuseFiles = useCallback(
+    (reason: WorkbenchAttachmentRejection, names: readonly string[]): void => {
+      // The reason shown is the one of the first file named.
+      setRefusal((before) =>
+        before === undefined || before.refused.length === 0
+          ? { rejection: reason, refused: names }
+          : { ...before, refused: [...before.refused, ...names] },
+      );
     },
     [],
   );
-  return { attachments, rejection, latest, mounted, show };
+  const { rejection, refused = NO_NAMES } = refusal ?? {};
+  return { attachments, rejection, refused, latest, mounted, show, place, change, refuseFiles };
 }
+
+const NO_NAMES: readonly string[] = [];
 
 /** The intakes still being prepared, and which draft owner they were started for. */
 interface Intake {
   /** Bumped when the draft's owner changes: an intake of an earlier owner is never shown. */
   readonly generation: RefObject<number>;
-  /** The files being prepared, counted against the list's bound before any is read. */
-  readonly reserved: RefObject<number>;
   /**
    * The one queue every intake of this composer joins: intakes are prepared and admitted in the
    * order they were added, and only one picture is ever decoded at a time.
    */
   readonly queue: RefObject<Promise<void>>;
-  readonly inFlight: number;
-  readonly setInFlight: (update: (count: number) => number) => void;
+  /** The added files being read, shown as cards until they join the list or are refused. */
+  readonly reading: ReadingFiles;
+  /** The PDFs being turned into text because the chosen model stopped reading them. */
+  readonly converting: number;
+  readonly setConverting: (update: (count: number) => number) => void;
   /** Aborted when the draft's owner changes or the composer closes: uploads and parses stop. */
   readonly abort: RefObject<AbortController>;
 }
@@ -385,10 +378,10 @@ function draftTurn(
 
 function useIntake(): Intake {
   const generation = useRef(0);
-  const reserved = useRef(0);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const abort = useRef(new AbortController());
-  const [inFlight, setInFlight] = useState(0);
+  const reading = useReadingFiles();
+  const [converting, setConverting] = useState(0);
   useEffect(() => {
     // A remount (React's StrictMode mounts, unmounts and mounts again) starts with a live signal:
     // the unmount aborted the previous controller for good.
@@ -397,32 +390,45 @@ function useIntake(): Intake {
       abort.current.abort();
     };
   }, []);
-  return { generation, reserved, queue, inFlight, setInFlight, abort };
+  return { generation, queue, reading, converting, setConverting, abort };
 }
 
-/** One intake's files, read in turn and admitted beside the files shown then. */
-async function preparedAndShown(batch: {
-  readonly taken: readonly File[];
-  readonly overflow: WorkbenchAttachmentRejection | undefined;
+/** One added file, read and admitted beside the files shown then. */
+async function preparedAndShown(added: {
+  readonly file: File;
+  readonly id: string;
+  readonly cards: ReadingCards;
   readonly model: ModelCapability | undefined;
   readonly reencode: ImageReencoder | undefined;
   readonly draft: DraftTurn;
-  readonly list: Pick<AttachmentList, "latest" | "show">;
+  readonly list: Pick<AttachmentList, "latest" | "place" | "refuseFiles">;
 }): Promise<void> {
-  const { taken, overflow, model, reencode, draft, list } = batch;
-  const results = await preparedInTurn(taken, model, reencode, draft);
-  // Files read after the composer closed or the task was left are never shown.
-  if (!draft.owned()) {
-    revokeAll(results);
+  const { file, id, cards, model, reencode, draft, list } = added;
+  // A file is started only while its draft still owns the intake (New task, another task or a closed
+  // composer ends it) and its card still stands.
+  if (!draft.owned() || !cards.wanted(id)) return;
+  // Taking the card away stops the upload and the reader, so the files behind it wait for nothing.
+  const signal = AbortSignal.any([draft.signal, cards.signal(id)]);
+  const result = await preparedOrUnreadable(file, model, reencode, signal);
+  if (!draft.owned() || !cards.wanted(id)) {
+    if (typeof result !== "string") revoke(result);
     return;
   }
-  const { next, rejection: refused } = admitted(list.latest.current, results);
-  list.show(next, refused ?? overflow);
+  cards.end(id);
+  // The ready file keeps the id of its card, so the card stays in place and keeps its focus.
+  const next =
+    typeof result === "string" ? result : admitted(list.latest.current, { ...result, id });
+  if (typeof next !== "string") {
+    list.place(next);
+    return;
+  }
+  if (typeof result !== "string") revoke(result);
+  list.refuseFiles(next, [file.name]);
 }
 
-// Files a person adds: only as many as the list still has room for are read at all, one at a time;
-// the rest are refused before any of their bytes is decoded. Each intake waits for the ones added
-// before it, so a later batch never takes the room of an earlier one.
+// Files a person adds: only as many as the list still has room for are read at all, one at a time, so
+// a large batch never decodes many pictures at once; the rest are refused before any of their bytes
+// is decoded. Each file waits for the ones added before it, so a later one never takes their room.
 function useAdd(
   input: { readonly enabled: boolean; readonly model: ModelCapability | undefined },
   reencode: ImageReencoder | undefined,
@@ -430,34 +436,28 @@ function useAdd(
   intake: Intake,
 ): (files: readonly File[]) => void {
   const { enabled, model } = input;
-  const { latest, mounted, show } = list;
-  const { generation, reserved, queue, setInFlight, abort } = intake;
+  const { latest, mounted, show, place, refuseFiles } = list;
+  const { generation, queue, abort } = intake;
+  const { cards } = intake.reading;
   return useCallback(
-    (files: readonly File[]): void => {
-      if (!enabled || files.length === 0) return;
-      const room =
-        CODING_WORKBENCH_PROMPT_REFERENCES_MAX - latest.current.length - reserved.current;
-      const taken = files.slice(0, Math.max(0, room));
-      const overflow: WorkbenchAttachmentRejection | undefined =
-        taken.length < files.length ? "too-many" : undefined;
-      if (taken.length === 0) {
-        show(latest.current, overflow);
-        return;
-      }
-      const owner = generation.current;
+    (added: readonly File[]): void => {
+      if (!enabled || added.length === 0) return;
+      // What one round of adding refused is named together; the next round starts without it.
+      if (!cards.busy()) show(latest.current, undefined);
+      const room = CODING_WORKBENCH_PROMPT_REFERENCES_MAX - latest.current.length - cards.count();
+      const taken = added.slice(0, Math.max(0, room));
+      const overflow = added.slice(taken.length).map(({ name }) => name);
+      if (overflow.length > 0) refuseFiles("too-many", overflow);
       const draft = draftTurn({ generation, abort }, mounted);
-      reserved.current += taken.length;
-      setInFlight((count) => count + 1);
-      const batch = { taken, overflow, model, reencode, draft, list: { latest, show } };
-      const prepareAndShow = (): Promise<void> => preparedAndShown(batch);
-      const settle = (): void => {
-        if (owner !== generation.current) return;
-        reserved.current -= taken.length;
-        if (mounted.current) setInFlight((count) => count - 1);
-      };
-      // `prepareAndShow` never rejects: every file's failure is its own `unreadable` result.
-      const turn = queue.current.then(prepareAndShow, prepareAndShow).finally(settle);
-      queue.current = turn;
+      const ids = cards.begin(taken);
+      const shared = { cards, model, reencode, draft, list: { latest, place, refuseFiles } };
+      taken.forEach((file, at) => {
+        const id = ids[at];
+        if (id === undefined) return;
+        // It never rejects: every file's failure is its own `unreadable` result.
+        const read = (): Promise<void> => preparedAndShown({ file, id, ...shared });
+        queue.current = queue.current.then(read, read);
+      });
     },
     [
       enabled,
@@ -466,10 +466,11 @@ function useAdd(
       latest,
       mounted,
       show,
+      place,
+      refuseFiles,
       generation,
-      reserved,
       queue,
-      setInFlight,
+      cards,
       abort,
     ],
   );
@@ -484,7 +485,8 @@ function useOwnerReset(
   armed: RefObject<readonly string[] | null>,
 ): void {
   const { latest, show } = list;
-  const { generation, reserved, setInFlight, abort } = intake;
+  const { generation, setConverting, abort } = intake;
+  const { cards } = intake.reading;
   const shownOwner = useRef(owner);
   useEffect(() => {
     if (Object.is(shownOwner.current, owner)) return;
@@ -493,12 +495,12 @@ function useOwnerReset(
     // The left draft's uploads and parses stop, so the new draft's files wait behind nothing.
     abort.current.abort();
     abort.current = new AbortController();
-    reserved.current = 0;
     armed.current = null;
-    setInFlight(() => 0);
+    setConverting(() => 0);
+    cards.clear();
     revokeAll(latest.current);
     show([], undefined);
-  }, [owner, latest, show, generation, reserved, setInFlight, abort, armed]);
+  }, [owner, latest, show, generation, setConverting, cards, abort, armed]);
 }
 
 // What a prompt takes along, and the list's answer once that prompt is accepted or refused.
@@ -555,7 +557,7 @@ function needsText(attachment: WorkbenchAttachment, model: ModelCapability | und
 }
 
 interface Conversion {
-  readonly list: Pick<AttachmentList, "latest" | "show">;
+  readonly list: Pick<AttachmentList, "latest" | "show" | "change">;
   readonly draft: DraftTurn;
   /** The model the prompt goes to now, which may have changed while a file was being read. */
   readonly model: () => ModelCapability | undefined;
@@ -694,7 +696,7 @@ function commitConversion(
   // The list changes whole or not at all: a text over the prompt's budget keeps every file as it is
   // and names the budget, never drops one the person added.
   const refusal = budgetRefusal(replaced);
-  if (refusal === undefined) conversion.list.show(replaced, undefined);
+  if (refusal === undefined) conversion.list.change(replaced);
   else conversion.list.show(current, refusal);
 }
 
@@ -716,8 +718,8 @@ function useTextFallback(
   list: AttachmentList,
   intake: Intake,
 ): void {
-  const { attachments, latest, mounted, show } = list;
-  const { generation, abort, queue, setInFlight } = intake;
+  const { attachments, latest, mounted, show, change } = list;
+  const { generation, abort, queue, setConverting } = intake;
   const current = useRef(model);
   current.current = model;
   const texts = useRef(new WeakMap<WorkbenchAttachment, WorkbenchAttachment | "none">());
@@ -728,22 +730,22 @@ function useTextFallback(
     if (!attachments.some((one) => awaitsText(one, model, texts.current))) return;
     const draft = draftTurn({ generation, abort }, mounted);
     const conversion: Conversion = {
-      list: { latest, show },
+      list: { latest, show, change },
       draft,
       model: () => current.current,
       texts: texts.current,
     };
     waiting.current = true;
-    setInFlight((count) => count + 1);
+    setConverting((count) => count + 1);
     const convert = (): Promise<void> => {
       waiting.current = false;
       return convertEach(conversion);
     };
     const settle = (): void => {
-      if (draft.owned()) setInFlight((count) => count - 1);
+      if (draft.owned()) setConverting((count) => count - 1);
     };
     queue.current = queue.current.then(convert, convert).finally(settle);
-  }, [attachments, model, latest, show, mounted, generation, abort, queue, setInFlight]);
+  }, [attachments, model, latest, show, change, mounted, generation, abort, queue, setConverting]);
 }
 
 export function useCodingWorkbenchAttachments(input: {
@@ -765,23 +767,27 @@ export function useCodingWorkbenchAttachments(input: {
   const add = useAdd({ enabled, model }, reencode, list, intake);
   useOwnerReset(input.owner, list, intake, armed);
   useTextFallback(model, list, intake);
-  const { latest, show } = list;
+  const { latest, change } = list;
+  const { files: reading, cards } = intake.reading;
   const remove = useCallback(
     (id: string): void => {
+      if (cards.wanted(id)) {
+        cards.takeAway(id);
+        return;
+      }
       revokeAll(latest.current.filter((one) => one.id === id));
-      show(
-        latest.current.filter((one) => one.id !== id),
-        undefined,
-      );
+      change(latest.current.filter((one) => one.id !== id));
     },
-    [latest, show],
+    [latest, change, cards],
   );
   const { sendable, sent, settled, refuse } = useSentFiles(list, armed, model);
   return {
     enabled,
     attachments: list.attachments,
     rejection: list.rejection,
-    preparing: intake.inFlight > 0,
+    refused: list.refused,
+    reading,
+    preparing: reading.length > 0 || intake.converting > 0,
     add,
     remove,
     sendable,

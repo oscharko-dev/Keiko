@@ -1101,6 +1101,17 @@ are served and never logged. The browser reports a failed read under the run's c
 (`errorKind=unavailable`) and offers a retry on the row; a call the server no longer holds reads
 "details no longer available".
 
+The pictures a person sent with a message are held beside the feed in the same way while the feed
+lists the message, and read back one at a time (`GET .../channel/sent-picture`).
+`coding-app-session.sent-picture.read` writes one line per served read under the run's id:
+`outcome=served` with the picture's size as `pictureBytes` and the message only as
+`messageIdSha256`. A refused read (`outcome=unavailable`) is written under the request's own
+correlation, at its 1st, 2nd, 4th, 8th … occurrence with that running `occurrenceCount`. A picture
+that is gone reads "preview no longer available" on its card. When the read itself fails, the card
+offers it again and the browser reports the failure under the run's correlation
+(`errorKind=unavailable`). The name and the bytes are never logged. Looking at a picture never
+renews the browser session.
+
 A tool update the projection refuses (`event=dropped reason=projection-rejected
 rejection=tool-transition-refused`) names the transition it refused: `refusedFromState` (the call's
 state in the feed, `absent` when the call is not listed), `refusedToState` (the state the update
@@ -1536,13 +1547,20 @@ One change of the central Knowledge Pod embedding model (#4821) shares the corre
 request that started it. `embedding-migration.started` counts the person's choices
 (`reindexPodCount`, `deletePodCount`, `leavePodCount`). `embedding-migration.pod-settled` records
 each re-embedded pod's closed `podState` with its `chunkCount` and `embeddedCount`, and a failed pod's
-`podErrorKind`. `embedding-migration.cut-over` counts the pods moved onto the new model and the pods
+`podErrorKind`. `embedding-migration.waiting` names, by its digest, a pod whose documents are being
+processed: the change goes on when that run has ended. `embedding-migration.cut-over` counts the pods moved onto the new model and the pods
 left on their old index (`movedPodCount`, `leftPodCount`). `embedding-migration.refused` names one
 closed `reason` (`no-central-model`, `migration-not-needed`, `undecided-pods`, `unknown-pod`,
 `target-preflight-failed`, `target-not-configured`, `no-migration`, `pods-not-ready`,
-`already-running`). `embedding-migration.cancelled` counts the dropped shadow vectors, and
+`pods-being-indexed`, `already-running`, `pod-not-left-behind`, `cancelled-while-starting`,
+`target-changed`, `run-changed`). `embedding-migration.cancelled` counts the dropped shadow vectors, and
 `embedding-migration.run-failed` records a run that threw, with its `failureKind`, frames and cause
 chain; the old model stays active. No line carries a model endpoint, a pod name or id, or any text.
+
+Processing a single pod that is still on another model writes `indexing.pod.model-replaced` under the
+run's correlation: `outcome` is `reembedded` (the complete new index took the old one's place) or
+`index-dropped` (the stored text was unreadable, so the pod has no index until the run has extracted
+its documents again), with the `movedVectorCount` and the pod's digest.
 
 ## Knowledge Pods, memory recall and signed runtime admission in a Coding run
 
@@ -1624,6 +1642,42 @@ Workspace transitions that conflict with an admitted run report `RUN_ACTIVE`. Sh
 claims record `coding-runtime.workbench-checkout.refused` with a closed reason such as
 `workbench-run-active` or `git-mutation-in-flight`. A governed commit that meets a held index lock
 records the closed commit refusal cause `index-locked` (class `conflict`).
+
+`chat.turn.carried` ends each Chat turn that used the page's shared connection (ADR-0114 D9), under
+the turn's own correlation: `ending` is `answered`, `cut` (the server destroyed the response before
+its route finished it, for example a streamed answer whose browser session ended), `reader-left`
+(the browser gave the turn up: a stop, a closed window, a switch to another Chat or its own limit
+for a silent stream) or `page-closed` (the page's connection ended with the turn still open, also
+because the browser session ended or the reader stopped reading), and `openTurns` counts the turns the same page still carried.
+The line's `status` is the turn's own; the `request` line shows the 202 of the short request.
+`page-closed` for several turns at the same moment is one lost connection or one ended browser
+session, not several failed turns. A lost connection stops the running turns; an ended browser
+session cuts what already streams, while a turn answered in one piece whose model call was under way
+and needs no further call is still stored. A `status` of 0 means that the turn had no answer head
+yet. A turn that waits for an approval ends its line with its reader and goes on, except a streamed one
+whose browser session ended. A finished turn without this line used a connection of its own.
+
+`chat.attachments.removed` counts the sealed Chat images (`deletedCount`) the store gave up on its
+own. `reason` is `expired` (their 30 minutes ended, or the record was malformed; found by a timer, by
+the first check after a start, by an upload or by the turn that needed the image) or `made-room` (an
+image already used by a turn was displaced by a new upload). A removal found by an upload or a turn
+carries that request's correlation. A question asked with such an image can no longer be regenerated (`attachments-unavailable`).
+
+`chat.turn.image.read` writes one line for each request of a paired browser session for a picture
+sent with a question, under the request's correlation: `outcome` is `served` with the picture's size
+as `sizeBytes`, `gone` (its 30 minutes are over, a newer image displaced it, or it belongs to another
+browser session) or `unknown` (no such question, or no such picture with it). A request without a
+paired session writes none. A picture that does not show is asked for a second time, so it writes
+two lines. The message, the name and the bytes are never logged, and the read never
+renews the browser session. The browser reports a picture it could not read, under the correlation of
+that second request, and one it read and could not draw (`errorKind=unavailable` both times), and
+offers the read again on the card.
+
+`chat.turn.page-refused` says why a page could not be opened (`invalid-key`, `key-in-use`,
+`too-many-pages`) or could not carry a turn (`unknown-page`, `foreign-page`, `turn-running`,
+`page-full`). The browser hears 400 `CHAT_TURN_PAGE_INVALID` for a page that could not be opened and
+409 `CHAT_TURN_PAGE_UNAVAILABLE` for a turn that could not be carried. Such a turn did not start on
+that request; its page sends it once more on a connection of its own.
 
 ## Coding Workbench changes divider (#4869)
 
@@ -1846,6 +1900,12 @@ does nothing, for at most 30 s and never longer than the step had left. `outcome
 `ran` or `inconclusive`, which both leave the step an ordinary failure; `durationMs` is the time of
 the question. Closed values only: never a command, an output or a path.
 
+`editor.verification.container-engine` records, for each installed container engine a governed check
+would have used, how it answered (`engine`: `docker` or `podman`): `engineState` is `answered` (the
+check may use it), `refused` (stopped, or an endpoint that is not local), `unanswered` (no answer in
+time) or `rejected` (it answered with an error, such as one that is still starting). Every state but
+`answered` counts as not installed, and the next backend is chosen.
+
 The `editor.verification.execute` completion line splits the Windows part of `probeDurationMs`
 (#4491): `supervisorAttestationMs` is the supervisor's size and digest check and `stepNodeAttestationMs`
 the step Node.js's digest, both read per verification and never remembered (Windows only);
@@ -1932,6 +1992,9 @@ observation remains usable for the same configuration generation; its age is dia
 (`allowed-fresh` or `allowed-cached`). Conversation requests, page loads, model-list reads and
 Workbench choices never initiate another readiness probe. Configuration replacement invalidates the
 observation; a failed or missing result requires explicit verification in Settings > Models.
+A Knowledge Pod question with a model that has no verified tool calling is answered in plain text when
+the turn needs no other tool (no enabled MCP server, no Jira Pod, no GitHub Pod): `allowed-without-tools`
+records it with the tool-calling `reason`.
 A definitive authentication or missing-model failure on a real model call withdraws that exact
 current observation (`provider-rejected`); a late failure cannot overwrite a replacement generation
 or a newer verification. Rate limits, timeouts and transient provider errors do not erase a proved
@@ -2100,6 +2163,13 @@ facts the question was about, sent once with recall), `retrievedMemoryCount`, `e
 never a fact
 ([MemoriaViva standing profile](../memory/memoria-viva-standing-profile.md)).
 
+With documents on the turn it also counts `documentCandidates` and `documentsDelivered`: fewer
+delivered than offered means the prompt's part for documents had no room for the rest, and the
+answer's receipt says so. A regeneration refused because an image of its question is gone records
+`chat.regeneration.rejected` with the reason `attachments-unavailable`; `attachments-unsupported`
+means that the chosen model cannot take what the question carries. When a person loads earlier
+messages, `chat.messages.projected` carries `earlierRemaining`.
+
 Gateway admission additionally records `imageCount`, optional `documentCount`, the selected
 `imageAccounting` rule, `imageReserveTokens`, `localPromptTokens`, `fallbackPromptTokens`, and,
 when present, `reportedPromptTokens` plus schema-adjusted `providerPromptTokens`. PDF document
@@ -2153,6 +2223,14 @@ to fit the model (`trimmed`) or could not fit a single one (`refused`), with the
 the prompt size and the input budget.
 `client.knowledge-catalog.unavailable` records the six counts of a Knowledge Pod picker that offered
 no usable pod (pods, ready pods, sets, bound, missing, not ready), never a name, path or id.
+`search.knowledge-pod.ranked` records one completed Knowledge Pod search, the question's own or a
+follow-up one, under the correlation its caller passes: mode, strategy and duration, the admitted and
+refused pods, the candidates of both lanes, and what each ranking rule did (weighted terms and
+passages, rare exact terms, lifted dense leaders, reads that ended at their bound). A search without a
+result says why in a closed reason. The weighed terms and passages and the exact-term passages are
+work done, so each part of a question adds its own. A keyword pass that failed raises the line to
+`warn` with a closed error kind; the search then answers from the dense lane and the keyword passes
+that completed. Never a question, a term, a passage or a pod name.
 `search.citations.reconciled` records numeric-reference and file-location reconciliation for
 Knowledge Pod, connected-folder, multi-source and hybrid answers under the request correlation.
 `citationKind` distinguishes `numeric` from `file`; hybrid answers may emit one line of each kind.
@@ -2211,6 +2289,11 @@ The same finish reaches the Coding Workbench timeline as a closed fact on the as
 "The model answered without using any tools" line is a display fact over the run's own feed (a
 settled Build run with no tool call) and writes nothing new.
 
+`gateway.chat.failed` and `gateway.stream.failed` carry `callerEnded`. True means that Keiko's own
+caller ended the call, by a stop or by its own time limit, or that the call's time was already spent
+before the provider was asked (`gateway.retry.budget-exhausted` names that case). The provider is
+not at fault: such a failure never counts toward the circuit breaker (ADR-0003).
+
 ## Chat waiting for a busy model service
 
 `chat.stream.model-status` records each status frame a Chat turn sends while the gateway retries
@@ -2222,7 +2305,7 @@ whose `written` says whether the frame reached the browser (a detached or cancel
 can come after the answer's first tokens. A buffered send, regeneration or knowledge-grounded answer
 records `delivery` `polled-status`: the state is stored under the random status key the Chat window
 sent with that request (`x-keiko-chat-status-key`), `written` says it was stored, and the window
-reads it from `GET /api/desktop/chat/model-status?statusKey=` while the request is open. A stored
+reads it from `GET /api/desktop/chat/model-status?statusKey=` while the turn runs. A stored
 state is not a transmitted one: an outage that clears between two polls is never shown. A settled
 call clears it, and a second request for the same chat never reads another request's state. The
 line carries no prompt, answer, endpoint or model name.
@@ -2748,6 +2831,36 @@ the Windows program that reached its own time limit; the outcome stays `failed` 
 still open, because nothing confirmed it. Only the server's `coding-app-session.browser-open` names
 `opener-output-limit`, an opener it ended because it printed without end, and `browser-unsupported`, a
 browser Keiko cannot open on that system, such as Safari on Linux.
+
+## npm updates
+
+An in-app update of an npm installation (ADR-0099, npm updates) writes one line per step. Each names
+the target version and a closed `reason`, never a path, a registry or npm's own text.
+
+- `update.package.review`: Keiko read what the target version changes, or refused it. `sign-in`,
+  `network`, `checksum`, `not-found`, `disk-full` and `permission` come from npm's own error code;
+  `unavailable` means npm could not be started; `folder-not-writable` and `disk-space-low` were found
+  before any download. `packageBytes` is the archive's size, on a refusal that was found in it.
+- `update.package.stage`: npm installed the target beside the running version (`staged`) or that
+  folder was discarded. Two reasons are written before npm starts: `sign-in` (the registry's login
+  or address names an environment variable, so the update is left to the person) and `npm-configuration` (the
+  npm configuration cannot be resolved safely). It carries the update session's `sessionId` and correlation id.
+- `update.package.activation`: how the switch at the restart ended: `activated`, `not-activated` (the
+  old version was never moved or was put back), `rolled-back` (the new version did not start) or
+  `kept-after-failed-start` (it did not start, but had already migrated a store or could not be stopped
+  or moved away). `failureCode` is the file system's own closed code when moving a folder failed, or when
+  an earlier run of the same switch ended in the middle: `activated` with a code means that it took a
+  second start. The process that
+  switches runs outside Keiko and writes no log. It leaves `result.json`, and the Keiko that starts
+  next with the same state directory records it once under the update's own correlation id. A new
+  version that listened and then failed leaves two lines, `activated` and then `rolled-back`. No line
+  after `staged` has one of these causes: Keiko was not started since, or only with another state
+  directory; it was started while another Keiko of the installation still ran, by an account that may
+  not write to the installation, or with `keiko ui`, so the update still waits; the switch itself
+  ended with an error, which only the terminal showed; or another Keiko or a person replaced the
+  update. `update.session.lifecycle` then still shows no end of that update.
+- `update.session.lifecycle` with `eventKind` `restart-requested`: a person asked for the restart in the
+  update window and it was handed over, which explains the end of the process that follows.
 
 ## Operator capability
 

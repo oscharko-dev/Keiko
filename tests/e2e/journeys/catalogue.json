@@ -444,7 +444,7 @@
       "cases": [
         {
           "spec": "update-ui-1696.spec.ts",
-          "title": "@real-bff-outage preserves accepted update progress and reconnects to durable recovery-required state"
+          "title": "@real-bff-outage preserves accepted update progress and offers the interrupted npm update again"
         }
       ],
       "userFindings": [],

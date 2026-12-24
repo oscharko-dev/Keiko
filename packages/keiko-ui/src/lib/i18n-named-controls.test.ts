@@ -123,7 +123,7 @@ const ROWS: readonly Row[] = [
   },
   { source: "optional", key: "chat.model.notReady", names: [SETTINGS_WINDOW, MODELS_TAB] },
   { source: "optional", key: "chat.error.modelNotReady", names: [SETTINGS_WINDOW, MODELS_TAB] },
-  { source: "core", key: "chat.grounding.help", names: [["core", "window.type.files.title"]] },
+  { source: "optional", key: "chat.grounding.help", names: [["core", "window.type.files.title"]] },
 ];
 
 function sentence(locale: Locale, source: Source, key: string): string {

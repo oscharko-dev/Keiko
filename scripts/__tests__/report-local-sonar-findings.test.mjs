@@ -141,6 +141,9 @@ describe("reporting", () => {
     const rendered = renderFindings([], payload, "changed");
 
     expect(rendered).toContain("local-sonar: PASS");
+    // A PASS must never read as SonarCloud's answer: the report names what stayed unmeasured.
+    expect(rendered).toContain("not measured here: PowerShell, GitHub Actions");
+    expect(rendered).toContain("taint analysis");
     expect(rendered).toContain("the files you changed");
   });
 

@@ -223,7 +223,12 @@ A UI process that is alive but did not answer in time is never ended
 (`still-starting`): `keiko start` names its process id and the address, leaves
 it running and exits with code `1`. Run `keiko start` again in a few minutes;
 it recognises that process and opens Keiko. If that does not help, run
-`keiko stop` first. This also applies to a start that still shows life after
+`keiko stop` first. During an npm update such a start does not take the new
+version back: the update stays open, and the first start after that Keiko ended finishes it.
+If the new version never answers, run `keiko stop` and install the version you
+had with `npm install -g @oscharko-dev/keiko@<version>`; the next start ends the
+open update. An older version does not open a store a newer one already converted.
+This also applies to a start that still shows life after
 fifteen minutes. Fifteen minutes is four
 times the slowest start measured (239 seconds, x64 Node under emulation on
 Windows on ARM); a first start on native x64 hardware has not been measured.
@@ -1173,6 +1178,12 @@ A push requested in Chat that is refused before its card because of its address
 ---
 
 A repository that cannot be opened because it holds a large untracked tree (an un-ignored `node_modules`) — "The selected checkout could not be opened." or "Could not load the repository status." — is covered in [Open a repository with many untracked files](git-status-many-untracked-files.md), including the `.gitignore` advice.
+
+---
+
+A verification run whose packages could not be installed (`registry-*` or
+`lockfile-registry-mismatch`) is covered in
+[A governed check cannot install the project's packages](./governed-check-package-registry.md).
 
 ---
 

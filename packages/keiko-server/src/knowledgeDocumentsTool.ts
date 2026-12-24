@@ -3,6 +3,7 @@ import {
   KNOWLEDGE_DOCUMENTS_CONTRACT_VERSION,
   KNOWLEDGE_DOCUMENTS_TOOL_ID,
 } from "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage";
+import { GATEWAY_BUFFERED_BUDGET_FLOOR_MS } from "@oscharko-dev/keiko-model-gateway/internal/resilience";
 import { REQUIREMENT_DOCUMENT_SCOPE_SCHEMA } from "@oscharko-dev/keiko-quality-intelligence";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
@@ -610,7 +611,9 @@ function knowledgeDocumentsDescriptor(
       maxArgumentBytes: 2048,
       maxResultBytes: KNOWLEDGE_TOOL_RESULT_BYTES_MAX,
       maxResultCount: PAGE_DOCUMENTS,
-      maxDurationMs: SEARCH_DURATION_MS,
+      // A follow-up search waits for the reranker as a grounded answer does; the literal search
+      // keeps its own scan deadline.
+      maxDurationMs: GATEWAY_BUFFERED_BUDGET_FLOOR_MS,
     },
     idempotency: "server-key-required",
     cancellation: "before-effect",

@@ -470,6 +470,11 @@ export interface JiraChatToolWriteApprovalView {
    * `customfield_10112`), read by the server when the approval was requested. Display only.
    */
   readonly fields?: readonly JiraApprovalNamedId[];
+  /**
+   * An earlier write of this kind in this Chat went to Jira and no confirmation came back, so the
+   * change may be there already (#4905). Such a write always asks a person.
+   */
+  readonly sentBefore?: true;
 }
 export const CHAT_GIT_WRITE_OPERATIONS = [
   "git.stage",
@@ -756,6 +761,7 @@ const JIRA_OPTIONAL_APPROVAL_KEYS = [
   "projects",
   "transition",
   "fields",
+  "sentBefore",
 ] as const;
 function validateWriteApprovalOptionals(value: Record<string, unknown>, errors: string[]): void {
   if (Object.hasOwn(value, "excludedItemRefs")) {
@@ -763,6 +769,8 @@ function validateWriteApprovalOptionals(value: Record<string, unknown>, errors: 
     if (value.operation !== "jira.draft") errors.push("chatWriteApproval.operation is invalid");
   }
   if (Object.hasOwn(value, "attachment")) validateWriteApprovalAttachment(value, errors);
+  if (Object.hasOwn(value, "sentBefore") && value.sentBefore !== true)
+    errors.push("chatWriteApproval.sentBefore is invalid");
   if (Object.hasOwn(value, "projects") && !isJiraApprovalProjects(value.projects))
     errors.push("chatWriteApproval.projects is invalid");
   validateWriteApprovalNames(value, errors);

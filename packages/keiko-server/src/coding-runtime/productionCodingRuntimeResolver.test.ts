@@ -2294,6 +2294,15 @@ describe("production coding runtime resolver", () => {
       });
       expect(started).toMatchObject({ ok: true, runId: request.runId, status: "ready" });
       expect(createRun.mock.calls[0]?.[0].request.knowledgePod).toEqual(bound);
+      // Every message handed to the run goes past the Pods, which open a new search turn for it.
+      const searchTurns = vi.spyOn(knowledge.native, "newSearchTurn");
+      await host.taskDispatcher.dispatch({
+        runId: request.runId,
+        requestId: "knowledge-follow-up",
+        expectedRevision: 1,
+        taskIntent: "and what about the other requirement?",
+      });
+      expect(searchTurns).toHaveBeenCalledExactlyOnceWith(request.runId);
       expect(await manager.stop(request.runId)).toMatchObject({ ok: true, status: "stopped" });
       const lines = knowledge.activity.events.filter(
         ({ op }) => op === "coding-runtime.knowledge-pod",

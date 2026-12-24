@@ -13,13 +13,20 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-contracts";
+import type {
+  EmbeddingModelIdentity,
+  KnowledgeCapsuleId,
+  KnowledgeSourceId,
+} from "@oscharko-dev/keiko-contracts";
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import {
   addSourceToCapsule,
   createCapsule,
+  getCapsule,
   openKnowledgeStore,
+  readActiveCentralEmbeddingEpoch,
   resolveKnowledgeStorePath,
+  type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
 import type {
   GatewayConfig,
@@ -139,6 +146,34 @@ function seedWorkspace(): { readonly runtimeStateDir: string; readonly docsRoot:
   return { runtimeStateDir, docsRoot };
 }
 
+function inRemediationStore<T>(runtimeStateDir: string, work: (store: KnowledgeStore) => T): T {
+  const store = openKnowledgeStore({ dbPath: resolveKnowledgeStorePath({ runtimeStateDir }) });
+  try {
+    return work(store);
+  } finally {
+    store.close();
+  }
+}
+
+function remediatedPod(runtimeStateDir: string): EmbeddingModelIdentity | undefined {
+  return inRemediationStore(
+    runtimeStateDir,
+    (store) => getCapsule(store, "cap-remediation" as KnowledgeCapsuleId)?.embeddingModelIdentity,
+  );
+}
+
+function completeSearchModelChange(runtimeStateDir: string): void {
+  inRemediationStore(runtimeStateDir, (store) => {
+    const epoch = readActiveCentralEmbeddingEpoch(store) + 1;
+    store._internal.db
+      .prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (:k, :v)")
+      .run({
+        k: "central_embedding:active",
+        v: JSON.stringify({ modelId: MODEL_ID, provider: "openai", epoch }),
+      });
+  });
+}
+
 function capture(): BufferedServerLogSink {
   const sink = createBufferedServerLogSink();
   setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -167,6 +202,40 @@ describe("local knowledge remediation wires the process activity log", () => {
     // that stalls mid-flush leaves the same blank window as the original incident.
     const embeddingLines = sink.events.filter((event) => event.category === "embedding");
     expect(embeddingLines.length).toBeGreaterThan(0);
+  });
+
+  // Repair keeps the pod on its own model and publishes the identity it verified with the finished
+  // run. A change of the search model that completes while the repair checks its model wins over it.
+  it("publishes the verified identity, unless the search model changed during the check", async () => {
+    const { runtimeStateDir } = seedWorkspace();
+    const repair = async (dimensions: number, onProbe: () => void): Promise<string> => {
+      const answer = (input: string): { vector: Float32Array; modelId: string } => ({
+        vector: vectorFor(input).slice(0, dimensions),
+        modelId: MODEL_ID,
+      });
+      const port = createLocalKnowledgeRemediationPort({
+        runtimeStateDir,
+        currentConfig: () => config(),
+        embeddingRequest: (request) =>
+          Promise.resolve({ ok: true as const, value: answer(request.input) }),
+        embeddingBatchRequest: (request) => {
+          onProbe();
+          return Promise.resolve({ ok: true as const, value: request.inputs.map(answer) });
+        },
+      });
+      return (await port.reindexAll()).status;
+    };
+
+    expect(await repair(DIMENSIONS, () => undefined)).toBe("completed");
+    const verified = remediatedPod(runtimeStateDir);
+    expect(verified?.embeddingSpaceFingerprint).toMatch(/^keiko-embedding-space-fingerprint-v1:/u);
+
+    expect(
+      await repair(768, () => {
+        completeSearchModelChange(runtimeStateDir);
+      }),
+    ).toBe("failed");
+    expect(remediatedPod(runtimeStateDir)).toEqual(verified);
   });
 
   it("puts a rejected capability probe on the record through the real embedding transport", async () => {

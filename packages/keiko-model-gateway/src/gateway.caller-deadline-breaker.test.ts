@@ -2,11 +2,17 @@ import { describe, expect, it } from "vitest";
 import { Gateway } from "./gateway.js";
 import { OpenAiAdapter } from "./openai-adapter.js";
 import { createScriptedGatewayClock } from "./replay.js";
-import { TimeoutError } from "@oscharko-dev/keiko-security/errors/gateway";
+import {
+  RateLimitError,
+  TimeoutError,
+  TransportError,
+} from "@oscharko-dev/keiko-security/errors/gateway";
 import type {
+  Clock,
   GatewayRequest,
   GatewayStreamChunk,
   ModelProviderConfig,
+  NormalizedResponse,
   ProviderAdapter,
 } from "./types.js";
 
@@ -194,5 +200,77 @@ describe("caller deadlines and the circuit breaker", () => {
       state: "open",
       consecutiveFailures: PARALLEL,
     });
+  });
+
+  // One failure opens this breaker; its clock only moves when a call waits or a test moves it.
+  function singleFailureGateway(call: ProviderAdapter["call"]): {
+    readonly gateway: Gateway;
+    readonly clock: Clock;
+  } {
+    const clock = createScriptedGatewayClock();
+    const gateway = new Gateway(
+      {
+        providers: [provider()],
+        circuitBreaker: { failureThreshold: 1, cooldownMs: 30_000, halfOpenProbes: 1 },
+      },
+      { adapter: { call }, clock },
+    );
+    return { gateway, clock };
+  }
+
+  const answer: NormalizedResponse = {
+    modelId: MODEL,
+    content: "answer",
+    finishReason: "stop",
+    toolCalls: [],
+    structuredOutput: null,
+    usage: {
+      requestId: "r",
+      promptTokens: 1,
+      completionTokens: 1,
+      latencyMs: 1,
+      costClass: "high",
+    },
+  };
+
+  it("a probe its caller abandons leaves the half-open breaker ready for the next one", async () => {
+    let calls = 0;
+    const { gateway, clock } = singleFailureGateway((request) => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new TransportError("refused"));
+      return calls === 2 ? timeoutOnAbort(request.cancellationSignal) : Promise.resolve(answer);
+    });
+    await expect(gateway.chat(REQUEST)).rejects.toBeInstanceOf(TransportError);
+    expect(gateway.circuitStatus(MODEL)).toMatchObject({ state: "open" });
+    await clock.sleep(30_000);
+
+    const deadline = callerDeadline();
+    const probe = gateway
+      .chat({ ...REQUEST, cancellationSignal: deadline.signal })
+      .catch((error: unknown) => error);
+    await waitFor(() => calls === 2);
+    expireCallerDeadline(deadline);
+    expect(await probe).toBeInstanceOf(TimeoutError);
+    expect(gateway.circuitStatus(MODEL)).toMatchObject({ state: "half-open" });
+
+    await expect(gateway.chat(REQUEST)).resolves.toMatchObject({ content: "answer" });
+    expect(gateway.circuitStatus(MODEL)).toMatchObject({ state: "closed" });
+  });
+
+  it("keeps the wait a provider asked for although the caller that heard it had left", async () => {
+    const deadline = callerDeadline();
+    let calls = 0;
+    const { gateway, clock } = singleFailureGateway(() => {
+      calls += 1;
+      if (calls > 1) return Promise.resolve(answer);
+      expireCallerDeadline(deadline);
+      return Promise.reject(new RateLimitError("busy", 12_000));
+    });
+    await expect(
+      gateway.chat({ ...REQUEST, cancellationSignal: deadline.signal }),
+    ).rejects.toBeInstanceOf(RateLimitError);
+    expect(gateway.circuitStatus(MODEL)).toMatchObject({ state: "closed", consecutiveFailures: 0 });
+    await gateway.chat(REQUEST);
+    expect(clock.now()).toBeGreaterThanOrEqual(12_000);
   });
 });

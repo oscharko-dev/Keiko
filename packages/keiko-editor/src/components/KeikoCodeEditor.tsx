@@ -15,6 +15,7 @@
  * the host's job (#1196).
  */
 import { Editor } from "@monaco-editor/react";
+import { CODE_EDITOR_HOST_PROPS } from "./code-editor-host.js";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
 
 import { inferMonacoLanguageId } from "../monaco/language-inference.js";
@@ -307,6 +308,8 @@ function ReadyEditorSurface(props: {
       path={editorProps.fileModel.identity.uri}
       theme={`keiko-editor-${editorProps.themeVariant ?? "dark"}`}
       height={EDITOR_HEIGHT}
+      // The host's workspace keys leave a marked editor alone.
+      wrapperProps={CODE_EDITOR_HOST_PROPS}
       loading={<EditorLoadingBox />}
       options={props.options}
       keepCurrentModel

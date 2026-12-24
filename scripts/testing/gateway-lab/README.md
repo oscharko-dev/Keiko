@@ -1,7 +1,7 @@
 # Gateway-only lab
 
 The gateway-only profile of the all-round lab (#4857), built for #4877. It runs Keiko's own code
-with real clients (npm, pip, uv) against a real Sonatype Nexus Repository, in a network where the
+with real clients (npm, pip, uv, Maven, Gradle) against a real Sonatype Nexus Repository, in a network where the
 only way to a package is the gateway.
 
 ```bash
@@ -29,29 +29,34 @@ GATEWAY_LAB_USER=<reader> GATEWAY_LAB_PASSWORD=<password> \
 
 ## Cases
 
-| Id                 | What it proves                                                                           |
-| ------------------ | ---------------------------------------------------------------------------------------- |
-| `update-check`     | The update check reads the latest Keiko release from the gateway                         |
-| `in-app-update`    | The in-app update (`npm install --global`) installs that release from the gateway        |
-| `verifier-install` | A governed check's dependency install reads the project's packages from the gateway      |
-| `coding-run-npm`   | `npm install` in a Coding run reads through Keiko's repository relay from the gateway    |
-| `coding-run-pip`   | `pip install` in a Coding run reads through Keiko's repository relay from the gateway    |
-| `coding-run-uv`    | `uv pip install` in a Coding run reads through Keiko's repository relay from the gateway |
+| Id                                 | What it proves                                                                            |
+| ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| `update-check`                     | The update check reads the latest Keiko release from the gateway                          |
+| `in-app-update`                    | The in-app update (`npm install --global`) installs that release from the gateway         |
+| `verifier-install`                 | A governed check's dependency install reads the project's packages from the gateway       |
+| `coding-run-npm`                   | `npm install` in a Coding run reads through Keiko's repository relay from the gateway     |
+| `coding-run-pip`                   | `pip install` in a Coding run reads through Keiko's repository relay from the gateway     |
+| `coding-run-uv`                    | `uv pip install` in a Coding run reads through Keiko's repository relay from the gateway  |
+| `coding-run-gradle`                | Gradle in a Coding run resolves a build that names no repository through the Maven mirror |
+| `coding-run-maven-wrapper`         | The Maven wrapper in a Coding run downloads Maven through the same mirror (needs `mvn`)   |
+| `coding-run-maven-unusable-login`  | Maven in a Coding run says why a repository login cannot be used (needs `mvn` and Java)   |
+| `coding-run-gradle-unusable-login` | The same for Gradle, which reads Maven repositories through the relayed mirror            |
 
 ## The gateway
 
 The lab reaches the gateway over plain `http` (`--nexus http://...`), because its tap records
 requests and cannot read TLS.
 
-The lab needs three repositories. With `--setup` and `GATEWAY_LAB_ADMIN_USER` /
+The lab needs four repositories. With `--setup` and `GATEWAY_LAB_ADMIN_USER` /
 `GATEWAY_LAB_ADMIN_PASSWORD` it creates the ones that are absent through the Nexus REST API and
 changes nothing else; the report lists what it created.
 
-| Repository             | Type       | Remote                       |
-| ---------------------- | ---------- | ---------------------------- |
-| `keiko-lab-npm-proxy`  | npm proxy  | `https://registry.npmjs.org` |
-| `keiko-lab-npm-group`  | npm group  | `keiko-lab-npm-proxy`        |
-| `keiko-lab-pypi-proxy` | PyPI proxy | `https://pypi.org`           |
+| Repository             | Type        | Remote                            |
+| ---------------------- | ----------- | --------------------------------- |
+| `keiko-lab-npm-proxy`  | npm proxy   | `https://registry.npmjs.org`      |
+| `keiko-lab-npm-group`  | npm group   | `keiko-lab-npm-proxy`             |
+| `keiko-lab-pypi-proxy` | PyPI proxy  | `https://pypi.org`                |
+| `keiko-lab-maven`      | Maven proxy | `https://repo1.maven.org/maven2/` |
 
 `--use-nexus-truststore` sets the proxies to trust Nexus's own truststore, for a gateway whose
 outbound traffic passes a TLS-inspecting proxy.

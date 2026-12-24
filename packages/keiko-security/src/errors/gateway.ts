@@ -181,7 +181,16 @@ export class RateLimitError extends GatewayError {
 
 export class TimeoutError extends GatewayError {
   readonly code = ERROR_CODES.TIMEOUT;
-  readonly retryable = true;
+  readonly retryable: boolean = true;
+}
+
+/**
+ * The time the CALLER allowed ran out, such as the short limit around an optional query rewrite. The
+ * provider was not given its own time to answer, so this says nothing about the provider: it is
+ * never retried and never counts against the model.
+ */
+export class CallerDeadlineError extends TimeoutError {
+  override readonly retryable = false;
 }
 
 export class CancelledError extends GatewayError {

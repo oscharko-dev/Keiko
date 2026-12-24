@@ -35,6 +35,8 @@ import {
   boundScopesNeedRecovery,
   capsuleNameWithState,
   clearKnowledgeCatalogCacheForTests,
+  isReadyCapsule,
+  isReadyCapsuleSet,
   loadKnowledgeCatalog,
   markKnowledgeCatalogStale,
   useKnowledgeCatalog,
@@ -73,6 +75,17 @@ function wireCapsule(
     sourceCount: 1,
     updatedAt: 1,
   };
+}
+
+const REPROCESSED: NonNullable<CapsuleListEntry["knowledgePod"]> = {
+  readiness: "indexing",
+  reindexRecommended: false,
+  queryEmbeddingAllowed: true,
+  answersWhileIndexing: true,
+};
+
+function processedAgain(id: string): CapsuleListEntry {
+  return { ...wireCapsule(id, "Again", "indexing"), knowledgePod: REPROCESSED };
 }
 
 function capsuleScope(id: string): ChatLocalKnowledgeScope {
@@ -380,14 +393,29 @@ describe("boundScopeAvailability", () => {
         [capsuleScope("cap-ready"), capsuleScope("cap-indexing"), capsuleScope("cap-gone")],
         snapshot,
       ),
-    ).toEqual({ bound: 3, missing: 1, notReady: 1 });
+    ).toEqual({ bound: 3, missing: 1, notReady: 1, processedAgain: 0 });
+  });
+
+  it("keeps re-reading a pod that answers while it is processed again, without calling it unusable", () => {
+    const again: KnowledgeCatalogSnapshot = {
+      ...snapshot,
+      capsules: [processedAgain("cap-again")],
+    };
+    const availability = boundScopeAvailability([capsuleScope("cap-again")], again);
+    expect(availability).toEqual({ bound: 1, missing: 0, notReady: 0, processedAgain: 1 });
+    expect(boundScopesNeedRecovery(availability, again)).toBe(true);
   });
 
   it("claims nothing before the first load or without a bound source", () => {
     expect(
       boundScopeAvailability([capsuleScope("cap-gone")], { ...snapshot, loadedAt: 0 }),
-    ).toEqual({ bound: 0, missing: 0, notReady: 0 });
-    expect(boundScopeAvailability([], snapshot)).toEqual({ bound: 0, missing: 0, notReady: 0 });
+    ).toEqual({ bound: 0, missing: 0, notReady: 0, processedAgain: 0 });
+    expect(boundScopeAvailability([], snapshot)).toEqual({
+      bound: 0,
+      missing: 0,
+      notReady: 0,
+      processedAgain: 0,
+    });
   });
 
   it("needs recovery for a not-ready or missing source or a failed load, never for a ready one", () => {
@@ -401,6 +429,32 @@ describe("boundScopeAvailability", () => {
   });
 });
 
+describe("which sources can be asked", () => {
+  it("offers a pod and a collection that keep answering while they are processed again", () => {
+    expect(isReadyCapsule(processedAgain("cap-again"))).toBe(true);
+    expect(isReadyCapsule(wireCapsule("cap-first", "First run", "indexing"))).toBe(false);
+    const set = { id: "set-1" as never, displayName: "Set", capsuleCount: 2, composedAt: 1 };
+    expect(isReadyCapsuleSet({ ...set, knowledgePod: REPROCESSED })).toBe(true);
+    const { answersWhileIndexing: _answers, ...firstRun } = REPROCESSED;
+    void _answers;
+    expect(isReadyCapsuleSet({ ...set, knowledgePod: firstRun })).toBe(false);
+    expect(isReadyCapsuleSet({ ...set, capsuleCount: 0, knowledgePod: REPROCESSED })).toBe(false);
+  });
+});
+
+describe("a pod left on an earlier search model", () => {
+  const leftBehind = (state: WireCapsule["lifecycleState"]): CapsuleListEntry => ({
+    ...wireCapsule("cap-left", "Left", state),
+    knowledgePod: { ...REPROCESSED, embeddingCompatibilityStatus: "incompatible" },
+  });
+
+  it("is not offered and says that it needs processing", () => {
+    expect(isReadyCapsule(leftBehind("ready"))).toBe(false);
+    expect(isReadyCapsule(leftBehind("indexing"))).toBe(false);
+    expect(capsuleNameWithState(leftBehind("ready"), t)).toBe("Left (needs processing)");
+  });
+});
+
 describe("capsuleNameWithState", () => {
   it("names a ready pod bare and any other pod with its real state", () => {
     const entry = (state: WireCapsule["lifecycleState"]): CapsuleListEntry =>
@@ -410,6 +464,10 @@ describe("capsuleNameWithState", () => {
     expect(capsuleNameWithState(entry("indexing"), t)).toBe("test (processing)");
     expect(capsuleNameWithState(entry("error"), t)).toBe("test (failed)");
     expect(capsuleNameWithState(entry("stale"), t)).toBe("test (needs processing)");
+    const latestRun = { status: "failed", lastErrorCode: "SEARCH_MODEL_CHANGED" } as never;
+    expect(capsuleNameWithState({ ...entry("error"), latestRun }, t)).toBe(
+      "test (needs processing)",
+    );
     expect(capsuleNameWithState(entry("draft"), t)).toBe("test (not processed)");
     expect(capsuleNameWithState(entry("deleting"), t)).toBe("test (deleting)");
     expect(capsuleNameWithState(entry("indexing"), t, (name) => `Knowledge Pod: ${name}`)).toBe(
@@ -928,6 +986,46 @@ describe("useKnowledgeCatalog seeds from an aged cache", () => {
     });
     expect(result.current.refreshing).toBe(false);
   });
+
+  // A chat opened with Use in chat right after processing starts from the list read during it.
+  it.each([
+    ["is processed", wireCapsule("cap-1", "known", "indexing")],
+    [
+      "is on an earlier search model",
+      {
+        ...wireCapsule("cap-1", "known", "ready"),
+        knowledgePod: { ...REPROCESSED, embeddingCompatibilityStatus: "incompatible" as const },
+      },
+    ],
+  ])(
+    "does not repeat as current that a pod %s until the list is read again",
+    async (_state, pod) => {
+      vi.useFakeTimers();
+      fetchCapsulesMock.mockResolvedValueOnce({ capsules: [pod] });
+      await loadKnowledgeCatalog();
+      let settle: (response: CapsulesResponse) => void = () => undefined;
+      fetchCapsulesMock.mockReturnValueOnce(
+        new Promise<CapsulesResponse>((resolve) => {
+          settle = resolve;
+        }),
+      );
+      const bound: readonly ChatLocalKnowledgeScope[] = [capsuleScope("cap-1")];
+
+      const { result } = renderHook(() => useKnowledgeCatalog(bound));
+      const label = (): string =>
+        result.current.capsules.map((capsule) => capsuleNameWithState(capsule, t)).join();
+
+      // Known by name at once, its state open; the list is read without waiting for the backoff.
+      expect(label()).toBe("known");
+      expect(fetchCapsulesMock).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        settle({ capsules: [wireCapsule("cap-1", "known", "indexing")] });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      // Read just now, it really is being processed, and says so.
+      expect(label()).toBe("known (processing)");
+    },
+  );
 
   it("does not seed from a failed cached snapshot", async () => {
     vi.useFakeTimers();

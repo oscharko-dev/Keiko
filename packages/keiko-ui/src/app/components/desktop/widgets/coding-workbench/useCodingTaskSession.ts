@@ -106,6 +106,8 @@ interface SessionInput {
   readonly waitingForDraft?: boolean | undefined;
   /** The composer holds neither text nor files and its saved draft is read: nothing to hold. */
   readonly draftEmpty?: boolean | undefined;
+  /** The composer holds typed text or added files right now. */
+  readonly draftWritten?: boolean | undefined;
   /** Names the task a carried draft belongs to; undefined once it belongs to no task any more. */
   readonly onDraftHeld?: ((taskId: string | undefined) => void) | undefined;
   readonly onSelectionHandled?: (() => void) | undefined;
@@ -1275,6 +1277,8 @@ interface DraftOwnership {
   readonly draftOwner: { current: string | undefined };
   readonly slotTask: { readonly current: string | undefined };
   readonly forgetDraftOwner: () => void;
+  /** The last task seen at home in a workspace this window had read; none but it owns typed text. */
+  readonly atHome: { readonly current: string | undefined };
 }
 
 /** Binds the draft to the task it was written for, before another task is read. */
@@ -1290,10 +1294,10 @@ function claimDraft(ownership: DraftOwnership, id: string | undefined): void {
 }
 
 function useSwitchTo(load: LoadTask, ownership: DraftOwnership): LoadTask {
-  const { latest, shown, left, draftOwner, slotTask, forgetDraftOwner } = ownership;
+  const { latest, shown, left, draftOwner, slotTask, forgetDraftOwner, atHome } = ownership;
   return useCallback<LoadTask>(
     async (id, activate, followed) => {
-      claimDraft({ latest, shown, left, draftOwner, slotTask, forgetDraftOwner }, id);
+      claimDraft({ latest, shown, left, draftOwner, slotTask, forgetDraftOwner, atHome }, id);
       const accept = (): void => {
         const owner = draftOwner.current;
         if (owner !== undefined && id !== owner) reportTaskLeft(latest.current);
@@ -1307,7 +1311,7 @@ function useSwitchTo(load: LoadTask, ownership: DraftOwnership): LoadTask {
         accept();
       return outcome;
     },
-    [latest, shown, left, draftOwner, slotTask, forgetDraftOwner, load],
+    [latest, shown, left, draftOwner, slotTask, forgetDraftOwner, atHome, load],
   );
 }
 
@@ -1365,15 +1369,20 @@ function useSyncScope(
   awaitsPlace: AwaitedPlace,
   ownership: DraftOwnership,
 ): TaskSwitch["syncScope"] {
-  const { latest, shown, left, draftOwner, forgetDraftOwner } = ownership;
+  const { latest, shown, left, draftOwner, forgetDraftOwner, atHome } = ownership;
   const leave = useCallback(
     (task: CodingHistoryDetail): void => {
       if (task === left.current) return;
       left.current = task;
       forgetDraftOwner();
-      reportTaskLeft(latest.current);
+      // A restored task that was never at home here takes nothing the person wrote with it.
+      const current = latest.current;
+      const keepsText = current.draftWritten === true && atHome.current !== task.task.id;
+      // Nor does that task keep holding it: a held draft would leave Start refused.
+      if (keepsText) current.onDraftHeld?.(undefined);
+      reportTaskLeft(keepsText ? { ...current, onDraftReset: undefined } : current);
     },
-    [forgetDraftOwner, latest, left],
+    [atHome, forgetDraftOwner, latest, left],
   );
   // What the person typed beside Keiko's own question goes on with their answer to it.
   const keepDraft = useCallback(
@@ -1395,6 +1404,20 @@ function useSyncScope(
     } else if (answered) keepDraft(task);
     else leave(task);
   }, [awaitsPlace, draftOwner, keepDraft, latest, leave, left, shown]);
+}
+
+function useTaskAtHome(
+  input: SessionInput,
+  detail: CodingHistoryDetail | null,
+): { readonly current: string | undefined } {
+  const atHome = useRef<string | undefined>(undefined);
+  if (
+    detail !== null &&
+    input.workspace?.loading !== true &&
+    taskScopeMatches(detail, input, false)
+  )
+    atHome.current = detail.task.id;
+  return atHome;
 }
 
 /** Clear a carried draft only after a different task was read and its workspace accepted. */
@@ -1419,7 +1442,16 @@ function useTaskSwitch(
     draftOwner.current = undefined;
     showOwnerChange();
   }, []);
-  const ownership = { latest, shown, left, draftOwner, slotTask, forgetDraftOwner };
+  const atHome = useTaskAtHome(latest.current, controller.detail);
+  const ownership = {
+    latest,
+    shown,
+    left,
+    draftOwner,
+    slotTask,
+    forgetDraftOwner,
+    atHome,
+  };
   const switchTo = useSwitchTo(controller.load, ownership);
   const releaseDraftOf = useReleaseDraftOf(latest, draftOwner, forgetDraftOwner);
   const syncScope = useSyncScope(awaitsPlace, ownership);

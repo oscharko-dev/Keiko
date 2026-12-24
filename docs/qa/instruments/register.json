@@ -230,7 +230,7 @@
       "releaseCritical": false,
       "judgedByModel": false,
       "status": "blocked",
-      "statusReason": "Last green run 2026-07-14; every scheduled run since 2026-10-18 fails about three minutes in, before mutation work starts (#4814).",
+      "statusReason": "Last green run 2026-07-14. No scheduled run from 2026-12-06 to 2026-12-22 gave a verdict, and all but two of them lost their machine; since then the suite runs in parts, and its baseline of July 2026 has not been measured again (#4814).",
       "trackingIssue": 4814,
       "reference": {
         "knownGood": null,
@@ -291,7 +291,7 @@
         "scripts/testing/release-lab/prepare-artifact.mjs",
         "tests/e2e/journeys/catalogue.json"
       ],
-      "versionSource": "labVersion in result.json: the catalogue's labVersion number plus a digest of the tracked sources under tests/e2e/ and scripts/testing/release-lab/; productVersion and install source next to it",
+      "versionSource": "labVersion in result.json: the catalogue's labVersion number plus a digest of the tracked sources under tests/e2e/ and scripts/testing/release-lab/; productVersion and install source next to it. qualify.mjs tier writes the same instrument as instrumentId in its receipt, with the subject instead of the install source. The labVersion of that receipt covers more inputs, so the two values are not comparable",
       "releaseCritical": false,
       "judgedByModel": false,
       "status": "provisional",

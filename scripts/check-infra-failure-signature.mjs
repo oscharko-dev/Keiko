@@ -71,12 +71,15 @@ export const OBSERVER_WORKFLOW_PATH = ".github/workflows/infra-failure-retry.yml
 // their macOS arm64 jobs without a runner, and each waited for a person (28 minutes on run
 // 50950697644) although no step had run. All three judge one committed tree, except where a person
 // dispatches them with other inputs; a dispatched run is therefore never re-run.
+// The nightly full control joined after its run 51022576677 waited in vain for two macOS machines
+// (2026-12-22): it calls ci.yml for one commit, and without a finished night no proof may be reused.
 const PORTABLE_ASSETS_WORKFLOW_PATH = ".github/workflows/portable-assets.yml";
 export const RERUN_ELIGIBLE_WORKFLOW_PATHS = new Set([
   ".github/workflows/ci.yml",
   ".github/workflows/workflow-hygiene.yml",
   ".github/workflows/coding-workbench-customer-shape.yml",
   ".github/workflows/macos-native-boundary.yml",
+  ".github/workflows/nightly-test-control.yml",
   PORTABLE_ASSETS_WORKFLOW_PATH,
 ]);
 
@@ -86,12 +89,16 @@ export const RERUN_ELIGIBLE_WORKFLOW_PATHS = new Set([
 // nothing but a macOS job without a runner and this aggregate). Once it executed a step it never makes
 // a run eligible by itself: at least one other job must have failed, and all of those must carry the
 // signature. The re-run executes it again.
-// The nightly full control calls ci.yml, so its aggregate carries the caller's name. That lane is never
-// re-run from here; the process control asks whether its red night judged anything.
+// The nightly full control calls ci.yml, so its aggregate carries the caller's name. The process
+// control also asks whether its red night judged anything.
 const AGGREGATE_JOB_NAMES = new Map([
   [".github/workflows/ci.yml", new Set(["ci"])],
   [".github/workflows/nightly-test-control.yml", new Set(["Nightly full control / ci"])],
 ]);
+
+/** Whether a job only joins the results of others. */
+export const isAggregateJob = (workflowPath, name) =>
+  AGGREGATE_JOB_NAMES.get(workflowPath)?.has(name) === true;
 
 // The bound per run: the original attempt and at most two more. GitHub can leave the same macOS job
 // without a runner twice in a row (run 50886421679, 2026-12-21), and a person's re-run counts as an
@@ -302,10 +309,9 @@ function classifyJobs(run, observation) {
   const jobs = completeJobList(observation);
   if (jobs === undefined) return decisionFor(GENUINE, "job list is missing or incomplete", run);
   const failed = jobs.filter(isFailedJob);
-  const aggregates = AGGREGATE_JOB_NAMES.get(run.workflowPath);
   // An aggregate that itself got no runner is judged like every other job: it reported nothing.
   const measuring = failed.filter(
-    (job) => aggregates?.has(job?.name) !== true || (executedStepCount(job) ?? 0) === 0,
+    (job) => !isAggregateJob(run.workflowPath, job?.name) || (executedStepCount(job) ?? 0) === 0,
   );
   const infra = measuring
     .map((job) => classifyJob(job, annotationsOf(observation, job)))
@@ -552,14 +558,33 @@ export function sweptRunId(target, io = {}) {
   return age < SWEEP_WINDOW_MS ? newest.id : undefined;
 }
 
+/** A commit that holds this file has release code that accepts stages of earlier attempts. */
+const EARLIER_STAGE_SUPPORT = "scripts/lib/portable-stage-attempt.mjs";
+
 /**
- * Re-runs the failed jobs of a run, except for a portable build: the npm root and the portable
- * bundle of a release must come from one attempt (docs/release/release-publish-workflow.md), so a tag
- * build and a rehearsal are re-run whole.
+ * Whether a re-run may keep what succeeded. The release code runs from the tagged commit, not from
+ * dev, so only a stable tag build of a commit that accepts earlier attempts may. Unreadable means no.
+ */
+function keepsEarlierStages(run, io) {
+  if (!isStableTagBuild(run) || !COMMIT_SHA.test(String(run.head_sha))) return false;
+  const repository = requireRepositorySlug(io.repository ?? process.env.GITHUB_REPOSITORY);
+  const path = `repos/${repository}/contents/${EARLIER_STAGE_SUPPORT}?ref=${run.head_sha}`;
+  try {
+    return requestFor(io)(path)?.type === "file";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Re-runs the failed jobs of a run. A portable build is re-run whole unless it is a stable tag build
+ * that keeps its earlier stages (docs/release/release-publish-workflow.md), so that a rehearsal
+ * decides again whether it still owns a build.
  */
 export function requestRerun(runId, workflowPath, io = {}) {
   const repository = requireRepositorySlug(io.repository ?? process.env.GITHUB_REPOSITORY);
-  const scope = workflowPath === PORTABLE_ASSETS_WORKFLOW_PATH ? "rerun" : "rerun-failed-jobs";
+  const whole = workflowPath === PORTABLE_ASSETS_WORKFLOW_PATH && io.keepsEarlierStages !== true;
+  const scope = whole ? "rerun" : "rerun-failed-jobs";
   const path = `repos/${repository}/actions/runs/${requireRunId(runId)}/${scope}`;
   return requestFor(io)(path, "POST");
 }
@@ -645,7 +670,11 @@ export function runObserver(options, io = {}) {
       ? decisionFor(GENUINE, "no recent portable build to sweep")
       : classifyRun(observation);
   const acted = decision.decision === RERUN && options.mode === ENFORCE;
-  if (acted) (io.rerun ?? requestRerun)(decision.runId, decision.workflowPath, io);
+  if (acted) {
+    const keeps = keepsEarlierStages(observation.run, io);
+    const rerunIo = { ...io, keepsEarlierStages: keeps };
+    (io.rerun ?? requestRerun)(decision.runId, decision.workflowPath, rerunIo);
+  }
   return { decision, acted };
 }
 

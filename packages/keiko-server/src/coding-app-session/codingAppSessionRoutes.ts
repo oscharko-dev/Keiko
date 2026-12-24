@@ -17,9 +17,11 @@ import {
   codingAppSessionAcknowledgement,
   contentFreeCodingAppSessionAnswerResponse,
   contentFreeCodingAppSessionChannelSnapshot,
+  contentFreeCodingAppSessionSentPictureResponse,
   contentFreeCodingAppSessionToolDetailResponse,
   type CodingAppSessionAnswerResponse,
   type CodingAppSessionChannelSnapshot,
+  type CodingAppSessionSentPictureResponse,
   type CodingAppSessionToolDetailResponse,
 } from "./channelContract.js";
 import type { UiHandlerDeps } from "../deps.js";
@@ -27,6 +29,7 @@ import type {
   CodingAppSessionAnswerRequest,
   CodingAppSessionChannel,
   CodingAppSessionPairDenialReason,
+  CodingAppSessionSentPictureRequest,
   CodingAppSessionToolDetailRequest,
 } from "./sessionChannel.js";
 import {
@@ -42,6 +45,7 @@ import {
 } from "../correlation.js";
 import {
   CODING_SAFE_ACTIVITY_TEXT_PARTS,
+  isCodingSafeActivityAttachmentIndex,
   isCodingSafeActivityIdentifier,
   type CodingSafeActivityTextPart,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
@@ -782,11 +786,40 @@ function answerRequest(url: URL): CodingAppSessionAnswerRequest | undefined {
   return { runId, messageId, part, offset: Number(offset) };
 }
 
+// One read of a picture a person sent with a message, body-free: its size, the message only as a
+// digest. A refused or unknown read is recorded at its 1st, 2nd, 4th, 8th … occurrence.
+const CODING_APP_SESSION_SENT_PICTURE_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-app-session.sent-picture.read",
+  category: "http",
+  owner: "keiko-server",
+  emitter: "coding-app-session.codingAppSessionRoutes.handleCodingAppSessionSentPicture",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["served", "unavailable"],
+    },
+    pictureBytes: { type: "integer", dataClass: "count", required: true },
+    messageIdSha256: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    // Refused or unknown reads so far in this server process.
+    occurrenceCount: { type: "integer", dataClass: "count", required: false },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-app-session-channel"],
+  proofIds: ["coding-app-session.sent-picture.read.outcome"],
+  releaseImpact: "patch",
+});
+
 function isTextPart(value: string): value is CodingSafeActivityTextPart {
   return (CODING_SAFE_ACTIVITY_TEXT_PARTS as readonly string[]).includes(value);
 }
 
-type RunContent = Pick<CodingAppSessionChannel, "answerPage" | "toolDetail">;
+type RunContent = Pick<CodingAppSessionChannel, "answerPage" | "toolDetail" | "sentPicture">;
 
 function readRunContent<Request extends { readonly runId: string }, Response>(
   deps: UiHandlerDeps,
@@ -800,8 +833,9 @@ function readRunContent<Request extends { readonly runId: string }, Response>(
     request: Request,
     observation: { correlationId: string },
   ) => Response,
+  authority?: { readonly refreshInactivity: boolean },
 ): Response {
-  if (request === undefined || resolveAppSessionReadAuthority(deps, req) === undefined)
+  if (request === undefined || resolveAppSessionReadAuthority(deps, req, authority) === undefined)
     return unavailable();
   const channel = deps.resolveCodingRun?.(request.runId)?.content;
   if (channel === undefined) return unavailable();
@@ -964,6 +998,81 @@ function writeToolDetailLine(
         detailChars: servedDetailChars(detail),
         callIdSha256: createHash("sha256").update(detail.callId).digest("hex"),
       },
+    ),
+  );
+}
+
+const SENT_PICTURE_QUERY_KEYS: ReadonlySet<string> = new Set(["runId", "messageId", "index"]);
+
+/** The picture a request names, or undefined for any other query shape. */
+function sentPictureRequest(url: URL): CodingAppSessionSentPictureRequest | undefined {
+  const params = url.searchParams;
+  if ([...params.keys()].some((key) => !SENT_PICTURE_QUERY_KEYS.has(key))) return undefined;
+  const runId = uniqueQueryValue(params, "runId");
+  const messageId = uniqueQueryValue(params, "messageId");
+  const digits = uniqueQueryValue(params, "index") ?? "";
+  if (runId === undefined || messageId === undefined || !/^\d{1,2}$/u.test(digits)) {
+    return undefined;
+  }
+  const index = Number(digits);
+  const valid =
+    isCodingSafeActivityIdentifier(runId) &&
+    isCodingSafeActivityIdentifier(messageId) &&
+    isCodingSafeActivityAttachmentIndex(index);
+  return valid ? { runId, messageId, index } : undefined;
+}
+
+/**
+ * GET /channel/sent-picture — a picture the person sent with a message, for a paired session. Fail
+ * closed: an unpaired caller, a malformed query and a picture there is none of read the same
+ * picture-free response, so the reply never reveals whether a session or a message exists.
+ */
+export function handleCodingAppSessionSentPicture(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): RouteResult {
+  const response = readRunContent(
+    deps,
+    ctx.req,
+    sentPictureRequest(ctx.url),
+    contentFreeCodingAppSessionSentPictureResponse,
+    (channel) => channel.sentPicture,
+    { refreshInactivity: false },
+  );
+  writeSentPictureLine(deps, response.picture, ctx.correlationId);
+  return { status: 200, body: response };
+}
+
+const unavailableSentPictureReads = new WeakMap<UiHandlerDeps, { count: number }>();
+
+function writeSentPictureLine(
+  deps: UiHandlerDeps,
+  picture: CodingAppSessionSentPictureResponse["picture"],
+  correlationId: string | undefined,
+): void {
+  if (picture !== null) {
+    appSessionActivity(deps).write(
+      activityLogEvent(
+        CODING_APP_SESSION_SENT_PICTURE_OPERATION,
+        { correlationId: correlationIdOrUnknown(picture.runId) },
+        {
+          outcome: "served",
+          pictureBytes: Buffer.byteLength(picture.base64, "base64"),
+          messageIdSha256: createHash("sha256").update(picture.messageId).digest("hex"),
+        },
+      ),
+    );
+    return;
+  }
+  const counter = unavailableSentPictureReads.get(deps) ?? { count: 0 };
+  unavailableSentPictureReads.set(deps, counter);
+  counter.count += 1;
+  if ((counter.count & (counter.count - 1)) !== 0) return;
+  appSessionActivity(deps).write(
+    activityLogEvent(
+      CODING_APP_SESSION_SENT_PICTURE_OPERATION,
+      { correlationId: correlationIdOrUnknown(correlationId) },
+      { outcome: "unavailable", pictureBytes: 0, occurrenceCount: counter.count },
     ),
   );
 }
@@ -1194,6 +1303,12 @@ export const CODING_APP_SESSION_ROUTE_GROUP: readonly RouteDefinition[] = [
     method: "GET",
     pattern: "/api/coding-workbench/app-session/channel/tool-detail",
     handler: handleCodingAppSessionToolDetail,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/coding-workbench/app-session/channel/sent-picture",
+    handler: handleCodingAppSessionSentPicture,
   },
   {
     authority: "human",

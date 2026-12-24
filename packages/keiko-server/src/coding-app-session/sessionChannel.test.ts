@@ -228,6 +228,32 @@ describe("createCodingAppSessionChannel", () => {
     expect(live.subscribers()).toBe(0);
   });
 
+  it("reads a sent picture for a live session only and never extends its idle expiry", () => {
+    let now = 1_000;
+    const picture = {
+      schemaVersion: "1",
+      runId: "run-1",
+      messageId: "msg-1",
+      index: 0,
+      mime: "image/png",
+      base64: "iVBORw0KGgo=",
+    } as const;
+    const channel = createCodingAppSessionChannel({
+      registry: createSessionRegistry({ now: () => now, idleTtlMs: 100, absoluteTtlMs: 1_000 }),
+      pairingPort: createFakeSessionPairingPort(),
+      contentSource: { contentFor: () => null, sentPictureFor: () => picture },
+    });
+    const paired = channel.pair(fakePairingRequestBody());
+    if (!paired.paired) throw new Error("expected pairing");
+    const read = (token: string): unknown =>
+      channel.sentPicture(token, { runId: "run-1", messageId: "msg-1", index: 0 }).picture;
+    expect(read("forged")).toBeNull();
+    now += 80;
+    expect(read(paired.cookieToken)).toEqual(picture);
+    now += 21;
+    expect(read(paired.cookieToken)).toBeNull();
+  });
+
   it("rejects excess live streams before allocating a source subscription", () => {
     const live = liveSource();
     const { channel, cookieToken } = pairedChannel(live.source);
