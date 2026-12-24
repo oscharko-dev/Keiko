@@ -686,6 +686,8 @@ export interface GovernedWindowsStep {
   readonly prepare: PrivateStepWorkspace["prepare"];
   /** The private copy the command runs in. */
   readonly workspace: () => WorkspaceInfo;
+  /** An installed container engine is not served, so the step stands in for it (#4947). */
+  readonly containerEngineStopped?: true;
 }
 
 /**
@@ -797,7 +799,7 @@ export interface WorkflowVerificationStepScopeDeps {
   readonly prepareStepWorkspace?: PrivateStepWorkspace["prepare"] | undefined;
   readonly stepsShareHostTree?: boolean | undefined;
   readonly enforcedNetworkAvailable?: boolean | undefined;
-  /** The only container engine is installed and does not answer (#4947). */
+  /** An installed container engine is not served, so the checks do not use it (#4947). */
   readonly containerEngineStopped?: true | undefined;
 }
 
@@ -824,6 +826,7 @@ export function workflowVerificationStepScope(
                 enforcedNetworkAvailable: true,
                 stepWorkspace: step.workspace,
                 prepareStepWorkspace: step.prepare,
+                ...(step.containerEngineStopped ? { containerEngineStopped: true as const } : {}),
               },
         ),
     );
@@ -848,6 +851,7 @@ async function runInGovernedStepCopy<T>(
       },
       prepare: copy.prepare,
       workspace: copy.workspace,
+      ...(onlyEngineStopped(timed) ? { containerEngineStopped: true as const } : {}),
     });
   } finally {
     await copy.dispose();

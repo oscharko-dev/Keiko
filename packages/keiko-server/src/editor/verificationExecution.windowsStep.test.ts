@@ -416,6 +416,30 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     expect(resolution.calls).toEqual(["wf-1"]);
   });
 
+  // A Docker running Windows containers was passed over without a word as soon as the helper served.
+  it("says that the step stands in for an installed engine that is not served (#4947)", async () => {
+    const isolation = {
+      probe: { available: true, backend: "windows-appcontainer" },
+      durationMs: 1,
+      installed: { ...DOCKER_INSTALLED, windowsAppContainer: true },
+    };
+    const seen = await withGovernedWindowsStep({ workspace: workspace(), isolation }, (step) =>
+      Promise.resolve(step),
+    );
+    expect(seen?.containerEngineStopped).toBe(true);
+  });
+
+  it("hands that to a workflow's verify stage, which is what keiko verify reads (#4947)", async () => {
+    vi.mocked(sandbox.probeBackends).mockReturnValue(DOCKER_INSTALLED);
+    // An engine on another computer is never asked and never used, so no socket is touched.
+    vi.stubEnv("DOCKER_HOST", "tcp://192.0.2.1:2375");
+    const stopped = await workflowVerificationStepScope("wf-3")(workspace(), (deps) =>
+      Promise.resolve(deps?.containerEngineStopped),
+    );
+    expect(stopped).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
   // FU-1218-04.3: a verify stage took its network availability from a second, synchronous probe,
   // which can disagree with the served one that chose the backend.
   it("states the network availability of the backend it chose", async () => {
