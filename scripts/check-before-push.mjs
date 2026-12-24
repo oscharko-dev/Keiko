@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The quick check before a push (docs/qa/local-ci.md): the repository checks of the pull request's Linux
-// jobs that need no container, its secret scan, the tests that only read the repository, and the tests
+// jobs that need no container, the record of the local review, its secret scan, the tests that only read the repository, and the tests
 // of every package the change reaches, in this checkout.
 //
 //   npm run check:before-push              # build once, then every quick check
@@ -24,6 +24,7 @@ import { stripVTControlCharacters } from "node:util";
 import { parse } from "yaml";
 
 import { affectedIn, suiteRuns } from "./lib/affected-tests.mjs";
+import { judgeReview, NOTE } from "./lib/review-record/check.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
@@ -303,8 +304,19 @@ function runSecretScan(base, { cwd }) {
   return result.code === 0 ? [] : [SECRET_SCAN];
 }
 
+const REVIEW_RECORD = "the record of the local review";
+
+/** Red unless a review is recorded for exactly what would be pushed; it says nothing on its quality. */
+function runReviewRecord(base, { cwd }) {
+  const result = judgeReview({ cwd, base });
+  report({ ...result, command: REVIEW_RECORD });
+  if (result.hint !== undefined) console.log(result.hint);
+  console.log(NOTE);
+  return result.code === 0 ? [] : [REVIEW_RECORD];
+}
+
 function printPlan({ run, leftOut }, { reading, others, marked }, { suites, untested }) {
-  console.log(`run       ${SECRET_SCAN}`);
+  for (const own of [REVIEW_RECORD, SECRET_SCAN]) console.log(`run       ${own}`);
   for (const command of [...PREPARATION, ...run]) console.log(`run       ${command}`);
   const count = `${String(reading.length + marked.length)} test files that only read the repository`;
   const windows = process.platform === "win32";
@@ -521,8 +533,9 @@ async function judge(planned, { base, affected, elsewhere, evidence, git, cwd })
   const alone = planned.run.filter((command) => runsAlone(command, cwd));
   const later = alone.filter((command) => SECOND_STAGE.test(command));
   const early = alone.filter((command) => !later.includes(command));
-  // First: it takes seconds, and needs no build.
-  const failed = runSecretScan(base, context);
+  // First: they take seconds, and need no build.
+  const failed = runReviewRecord(base, context);
+  failed.push(...runSecretScan(base, context));
   failed.push(...(await runAll([...PREPARATION, ...early], context, 1)));
   // A type check needs up to 4 GB, so the number of checks at once stays small.
   const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));

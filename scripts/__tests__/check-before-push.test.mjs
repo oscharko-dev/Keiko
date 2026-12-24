@@ -30,6 +30,7 @@ import {
 } from "../check-before-push.mjs";
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
+import { judgeReview } from "../lib/review-record/check.mjs";
 import { secretScan } from "../lib/secret-scan.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
 
@@ -45,6 +46,12 @@ vi.mock("node:child_process", async (load) => {
   };
   return { ...real, spawn };
 });
+
+// review-record.test.mjs covers the check itself; these fixtures carry no review.
+vi.mock("../lib/review-record/check.mjs", async (load) => ({
+  ...(await load()),
+  judgeReview: vi.fn(() => ({ code: 0, output: "", ms: 0 })),
+}));
 
 // The scan downloads its scanner; secret-scan.test.mjs covers it. Without a job there is none.
 vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) }));
@@ -309,6 +316,21 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain("✔ npm run check:a");
     expect(printed).toContain("NOT RUN here:");
     expect(printed).toContain("1 other commands of the Linux jobs");
+  }, 30_000);
+
+  it("is red without a review record, and only hints for a contributor", async () => {
+    checkout();
+    const missing = "  there is no review record";
+    judgeReview.mockReturnValueOnce({ code: 1, output: missing, ms: 0 });
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("✘ the record of the local review");
+    expect(printed).toContain(missing);
+    expect(printed).toContain("not that it was good");
+    expect(judgeReview).toHaveBeenLastCalledWith({ cwd: root, base: git("rev-parse", "HEAD") });
+
+    judgeReview.mockReturnValueOnce({ code: 0, hint: "Hint: no record", output: "", ms: 0 });
+    expect(await main([], root)).toBe(0);
+    expect(printed).toContain("Hint: no record");
   }, 30_000);
 
   it("is red for a value it does not know and for a check that was killed", async () => {

@@ -43,9 +43,10 @@ the triggered workflows is accounted for. With `--job`, the jobs left out are on
 
 ## The quick check
 
-`npm run check:before-push` runs in this checkout the repository checks of the same workflows that need
-no container, except lint, then their secret scan, the tests that only read the repository and the
-tests of every package the change reaches. On a 16-core Mac a run takes a quarter of an hour or more. A caller that runs the complete package and interface tests itself adds `-- --without-suites`: the run then names those tests as not run instead of running them twice. The tests that only read the repository are the test files in
+`npm run check:before-push` is red unless the local review of exactly the pushed content is recorded
+([`pre-push-review.md`](pre-push-review.md), "The record"). It also runs in this checkout the repository checks
+of the same workflows that need no container, except lint, then their secret scan, the tests that only read the repository and the
+tests of every package the change reaches. On a 16-core Mac a run takes a quarter of an hour or more. A caller that runs the complete package and interface tests itself adds `-- --without-suites`: the run then names those tests as not run. The tests that only read the repository are the test files in
 `scripts/__tests__`, `tests/architecture`, `tests/design-system`, `tests/qa` and `tests/scripts` that
 themselves import no socket module and start no program but Git (a helper they import may), so a new guard
 is included by itself, and every test file whose head says `// quick-check: guard`, which a guard does that

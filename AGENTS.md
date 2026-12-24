@@ -347,7 +347,8 @@ contribute; this section binds everyone who does, every maintainer included, per
 
 ### Review before every push
 
-- **No push without an independent review.** A reviewer who did not write the change checks the
+- **No push without an independent review.** It is recorded per file content; without that record the quick
+  check is red ([`docs/qa/pre-push-review.md`](docs/qa/pre-push-review.md), "The record"). A reviewer who did not write the change checks the
   whole system, not only the diff: entry paths and callers, architecture (§4), security and
   privacy, logging (§8), tests that would fail without the change, UI/UX against
   [`design-system/`](design-system/index.html) (every function reachable unless an owner decision
