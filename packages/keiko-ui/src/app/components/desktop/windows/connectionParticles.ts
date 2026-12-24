@@ -17,8 +17,10 @@ export interface Emission {
 const SAMPLES = 32;
 // A long line is crossed in this time at most, so the movement ends soon after the delivery.
 const MAX_TRAVEL_MS = 2200;
-// Each moving point is its own compositor layer; many delivering lines share this budget.
+// Each moving point is its own compositor layer; many delivering lines share this budget. A line
+// takes a quarter of what is left, and never less than a few points: a delivering line must move.
 export const MAX_LIVE_POINTS = 180;
+const MIN_POINTS = 3;
 let livePoints = 0;
 
 // More passages send more points, closer together and faster; both ends are bounded so a very
@@ -128,14 +130,20 @@ export function emitParticles(
   const { count, gapMs, speedPxPerSecond } = emissionFor(passages);
   const duration = travelMs(points, speedPxPerSecond);
   const frames = keyframes(points);
-  for (let i = 0; i < count && livePoints < MAX_LIVE_POINTS; i += 1) {
+  const share = Math.floor((MAX_LIVE_POINTS - livePoints) / 4);
+  const sent = Math.min(count, Math.max(MIN_POINTS, share));
+  // Fewer points are spread over the same time, so the line stays in motion until it calms.
+  const spacing = (gapMs * (count - 1)) / (sent - 1);
+  for (let i = 0; i < sent; i += 1) {
     const particle = document.createElement("span");
     particle.className = className;
     if (typeof particle.animate !== "function") return;
     layer.append(particle);
-    const animation = particle.animate(frames, { duration, delay: i * gapMs });
+    const animation = particle.animate(frames, { duration, delay: i * spacing });
     livePoints += 1;
     animation.onfinish = (): void => {
+      // A cleared line has already given its points back.
+      if (particle.parentNode !== layer) return;
       livePoints -= 1;
       particle.remove();
     };

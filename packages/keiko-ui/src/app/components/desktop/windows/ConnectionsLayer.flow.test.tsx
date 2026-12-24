@@ -151,6 +151,15 @@ describe("a connection moves only while its source delivers", () => {
     expect(animate.mock.calls.length).toBeLessThanOrEqual(MAX_LIVE_POINTS);
   });
 
+  it("still moves a further line when other lines hold the whole budget", () => {
+    renderLayer();
+    for (let i = 0; i < 12; i += 1) deliver("conversation-1", "cap-a", 24);
+    const before = animate.mock.calls.length;
+    deliver("conversation-1", "cap-b", 24);
+
+    expect(animate.mock.calls.length - before).toBeGreaterThanOrEqual(3);
+  });
+
   it("shows a still direction instead of movement when motion is reduced", () => {
     reducedMotion = true;
     renderLayer();

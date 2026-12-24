@@ -365,7 +365,7 @@
               for (var c = 0; row[3] && c < 3; c += 1) {
                 var chevron = document.createElement("span");
                 chevron.className = "flow-chevron";
-                chevron.style.left = 30 + c * 20 + "%";
+                chevron.style.left = [8, 17, 89][c] + "%";
                 track.appendChild(chevron);
               }
               el.appendChild(label);

@@ -365,10 +365,11 @@ const FlowStream = memo(function FlowStream({
   return <div ref={layer} className={styles["cmpFlowStream"]} aria-hidden="true" />;
 });
 
-// With reduced motion the direction is shown standing still: three chevrons towards Keiko.
+// With reduced motion the direction is shown standing still: chevrons towards Keiko, near the
+// ends, where the label in the middle leaves the line free.
 function StillDirection({ d }: { readonly d: string }): ReactNode {
   const points = samplePath(d);
-  return [0.3, 0.5, 0.7].map((part) => {
+  return [0.08, 0.17, 0.9].map((part) => {
     const point = points[Math.round(part * (points.length - 1))];
     if (point === undefined) return null;
     return (
@@ -445,6 +446,10 @@ export function connectionBadgeAriaLabel(
   return label;
 }
 
+function badgeClass(active: boolean): string {
+  return active ? `conn-badge ${styles["cmpBadgeDelivering"] ?? ""}` : "conn-badge";
+}
+
 // GEN-PERF-WORKSPACE-006 — memoized badge; same identity contract as ConnectionEdge
 // (the arm/disarm/remove callbacks are referentially stable in the parent).
 const ConnectionBadge = memo(function ConnectionBadge({
@@ -461,7 +466,7 @@ const ConnectionBadge = memo(function ConnectionBadge({
   return (
     <button
       type="button"
-      className="conn-badge"
+      className={badgeClass(active)}
       data-active={active ? "true" : undefined}
       data-intensity={active ? intensity : undefined}
       data-armed={armed ? "true" : undefined}
