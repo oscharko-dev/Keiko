@@ -272,15 +272,22 @@ describe("depth on demand", () => {
     expect(faultsOf(parse(html)).join("\n")).toContain(fault);
   });
 
-  it("starts the label of a quiet first button on the text edge of its level", () => {
-    const css = read("components.css");
+  it("starts every quiet label and every boxed button on the text edge of its level", () => {
+    const css = `${read("components.css")}\n${read("fold-page.css")}`;
+    const rules = [...css.matchAll(/^([^\n{}/]*\.c-fold-actions[^\n{}]*) \{([^}]*)\}/gm)];
     const rule = (selector: string): string => css.split(`\n${selector} {`)[1]?.split("}")[0] ?? "";
-    const border = /border: (\d+)px/.exec(rule(".c-btn"))?.[1];
-    const padding = /padding: 0 (\d+)px/.exec(rule(".c-btn--sm"))?.[1];
-    const pull = /margin-inline-start: -(\d+)px/.exec(
-      rule(".c-fold-actions:has(> .c-btn--ghost:first-child)"),
-    )?.[1];
-    expect(Number(pull)).toBe(Number(border) + Number(padding));
+    const px = (selector: string, property: RegExp): number =>
+      Number(property.exec(rule(selector))?.[1] ?? Number.NaN);
+    const inset = px(".c-btn", /border: (\d+)px/) + px(".c-btn--sm", /padding: 0 (\d+)px/);
+    const boxed = ".c-fold-actions > .c-btn:not(.c-btn--ghost)";
+    expect(inset).toBeGreaterThan(0);
+    // No other rule may move the row, at any width.
+    expect(rules.map((found) => found[1])).toEqual([".c-fold-actions", boxed]);
+    expect(px(".c-fold-actions", /padding: \d+px (\d+)px/)).toBe(
+      px(".c-fold-say", /padding: \d+px (\d+)px/),
+    );
+    expect(px(".c-fold-actions", /margin-inline-start: -(\d+)px/)).toBe(inset);
+    expect(px(boxed, /margin-inline-start: (\d+)px/)).toBe(inset);
   });
 
   it("opens and closes its own line from the name and from the arrow, never from a button", () => {

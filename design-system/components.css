@@ -1512,10 +1512,12 @@ output > .c-msg-tx {
   flex-wrap: wrap;
   gap: 4px 8px;
   padding: 4px 6px 2px;
-}
-/* A quiet button has no box to see, so its label starts on the text edge: pull by its border and padding. */
-.c-fold-actions:has(> .c-btn--ghost:first-child) {
   margin-inline-start: -11px;
+}
+/* A quiet button has no box to see: the row is pulled back by its border and padding, so that its
+   label starts on the text edge on every wrapped row, and a boxed button takes the inset back. */
+.c-fold-actions > .c-btn:not(.c-btn--ghost) {
+  margin-inline-start: 11px;
 }
 .c-fold-pick {
   display: flex;
