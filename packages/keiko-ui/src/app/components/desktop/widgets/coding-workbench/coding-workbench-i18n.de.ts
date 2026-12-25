@@ -1844,6 +1844,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Startprüfung des Programms, das Projektprüfungen abschirmt, bekam innerhalb einer Minute keine Antwort. Die Projektprüfungen hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Ein Ja gilt für alle Projektprüfungen in jedem Fenster, bis Keiko neu gestartet wird. Der Lauf wartet auf deine Antwort.",
   "codingWorkbench.unprotectedChoice.lost":
     "Deine Antwort kam nicht bei Keiko an. Bitte antworte noch einmal.",
+  "codingWorkbench.unprotectedChoice.late.title": "Eine Projektprüfung lief schon",
+  "codingWorkbench.unprotectedChoice.late.body":
+    "Ein anderes Fenster hat sie vor deiner Antwort erlaubt. Sie wird nicht abgebrochen und hat die Datei- und Netzwerkrechte deines Kontos. Weitere Projektprüfungen dieses Laufs starten nicht ohne Windows-Sandbox.",
   "codingWorkbench.unprotectedChoice.allow": "Ohne Sandbox ausführen",
   "codingWorkbench.unprotectedChoice.run.decline": "Nicht starten",
   "codingWorkbench.unprotectedChoice.check.decline": "Nicht ausführen",

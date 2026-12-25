@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import {
+  noteUnguardedCheckBegun,
   openUnguardedCheckQuestion,
   requireUnguardedRunChoice,
   resetUnguardedChoice,
@@ -86,6 +87,23 @@ describe("the person's answer to working without the Windows sandbox", () => {
     expect((await put({ ...decline, runId: "run-1" })).status).toBe(200);
     expect(unguardedCheckAnswer("run-1")).toBe("decline");
     expect(unguardedAllowed("check")).toBe(false);
+  });
+
+  it("tells a no that came after another window's yes when a check had started", async () => {
+    const choice = { subject: "check", runId: "run-1" };
+    openUnguardedCheckQuestion("run-1", "spawn-refused", log);
+    await put({ ...choice, decision: "allow" });
+    noteUnguardedCheckBegun("run-1");
+    expect(await put({ ...choice, decision: "decline" })).toMatchObject({
+      status: 200,
+      body: { answered: true, checkBegun: true },
+    });
+    expect(unguardedCheckAnswer("run-1")).toBe("decline");
+
+    // Nothing had started yet: the no stops every check of the run.
+    openUnguardedCheckQuestion("run-2", "spawn-refused", log);
+    const inTime = await put({ subject: "check", decision: "decline", runId: "run-2" });
+    expect(inTime.body).toEqual({ answered: true });
   });
 
   it("takes a run id at the length limit", async () => {

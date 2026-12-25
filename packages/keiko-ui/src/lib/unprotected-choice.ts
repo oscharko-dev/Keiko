@@ -1,6 +1,10 @@
 import type { CodingWorkbenchUnprotectedReason } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchRuntimeState } from "./coding-workbench-live-state";
-import { sendUnprotectedAnswer, type UnprotectedDecision } from "./unprotected-choice-api";
+import {
+  sendUnprotectedAnswer,
+  type UnprotectedAnswerOutcome,
+  type UnprotectedDecision,
+} from "./unprotected-choice-api";
 
 // A start the server holds back until the person has said whether it may work without the Windows
 // sandbox. The start stays pending in its own window, and every one of them waits here, because the
@@ -44,13 +48,13 @@ export function waitForUnprotectedAnswer(
 /**
  * Sends the person's answer and lets what waited for it go on: a yes for every start of this page,
  * a no only for the start that asked. A yes given elsewhere never starts what the person just said no
- * to. Resolves to whether Keiko took the answer; `false` where it no longer asked. Rejects when the
- * answer did not reach Keiko; the question then stays open.
+ * to. Resolves to what became of the answer. Rejects when it did not reach Keiko; the question then
+ * stays open.
  */
 export async function answerUnprotectedQuestion(
   question: UnprotectedQuestion,
   decision: UnprotectedDecision,
-): Promise<boolean> {
+): Promise<UnprotectedAnswerOutcome> {
   if (question.subject === "check")
     return sendUnprotectedAnswer({ subject: "check", decision, runId: question.runId });
   if (decision === "decline") return declineStart(question.requestId);
@@ -59,7 +63,7 @@ export async function answerUnprotectedQuestion(
   return taken;
 }
 
-async function declineStart(requestId: string): Promise<boolean> {
+async function declineStart(requestId: string): Promise<UnprotectedAnswerOutcome> {
   declining.add(requestId);
   try {
     const taken = await sendUnprotectedAnswer({ subject: "run", decision: "decline" });

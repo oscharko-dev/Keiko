@@ -39,7 +39,10 @@ import {
   RunProtectionFact,
   type RunProtection,
 } from "./CodingWorkbenchProtectionNotice";
-import { CodingWorkbenchUnprotectedChoice } from "./CodingWorkbenchUnprotectedChoice";
+import {
+  CodingWorkbenchLateNoNotice,
+  CodingWorkbenchUnprotectedChoice,
+} from "./CodingWorkbenchUnprotectedChoice";
 import { useProtectionNotice } from "./protectionNoticeState";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
@@ -388,6 +391,38 @@ export function runProtection(
   return run.processGuardUnanswered === true ? "windows-unanswered" : "windows";
 }
 
+// The question to the person, and what a no that came late left to say once the question is gone.
+function UnprotectedAnswer({
+  question,
+  runId,
+  statusRef,
+}: {
+  readonly question: ReturnType<typeof openUnprotectedQuestion>;
+  readonly runId: string | undefined;
+  readonly statusRef: RefObject<HTMLElement | null>;
+}): ReactNode {
+  // The question leaves before Keiko's reply is here, so what the reply says is kept beside it.
+  const [lateNoRun, setLateNoRun] = useState<string>();
+  return (
+    <>
+      {question === undefined ? null : (
+        <CodingWorkbenchUnprotectedChoice
+          key={question.subject === "run" ? question.requestId : question.runId}
+          question={question}
+          focusAfter={statusRef}
+          onLateNo={() => setLateNoRun(runId)}
+        />
+      )}
+      {lateNoRun !== undefined && lateNoRun === runId ? (
+        <CodingWorkbenchLateNoNotice
+          focusAfter={statusRef}
+          onClose={() => setLateNoRun(undefined)}
+        />
+      ) : null}
+    </>
+  );
+}
+
 // The notice and the details that keep its words after it is closed. Where the information panel
 // holds the details, the focus goes to the status line of the run the notice was about.
 function ProtectionAndReadiness({
@@ -410,13 +445,7 @@ function ProtectionAndReadiness({
   const question = openUnprotectedQuestion(state);
   return (
     <>
-      {question === undefined ? null : (
-        <CodingWorkbenchUnprotectedChoice
-          key={question.subject === "run" ? question.requestId : question.runId}
-          question={question}
-          focusAfter={statusRef}
-        />
-      )}
+      <UnprotectedAnswer question={question} runId={state.run.value?.runId} statusRef={statusRef} />
       {protection !== undefined && notice.open && question === undefined ? (
         <CodingWorkbenchProtectionNotice
           protection={protection}

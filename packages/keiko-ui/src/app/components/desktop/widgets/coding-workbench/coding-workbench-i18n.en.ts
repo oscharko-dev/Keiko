@@ -1770,6 +1770,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.unprotectedChoice.check.unanswered":
     "The start check of the program that isolates project checks got no answer within a minute, so they would have your account’s file and network access. A yes holds for all project checks in every window until Keiko is started again. The run waits for your answer.",
   "codingWorkbench.unprotectedChoice.lost": "Your answer didn’t reach Keiko. Please answer again.",
+  "codingWorkbench.unprotectedChoice.late.title": "A project check had already started",
+  "codingWorkbench.unprotectedChoice.late.body":
+    "Another window allowed it before your answer, so it isn’t stopped and has your account’s file and network access. No further project check of this run starts without the Windows sandbox.",
   "codingWorkbench.unprotectedChoice.allow": "Run without sandbox",
   "codingWorkbench.unprotectedChoice.run.decline": "Don’t start",
   "codingWorkbench.unprotectedChoice.check.decline": "Don’t run",

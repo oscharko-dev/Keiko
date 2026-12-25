@@ -18,12 +18,16 @@ import { useFocusHandover } from "./CodingWorkbenchProtectionNotice";
 // leaves with the answer, or with the start or the check that waits for it.
 
 const WarningIcon = Icons.warning;
+const InfoIcon = Icons.info;
 
 /**
  * Sends one answer at a time. A taken answer is final: the buttons stay off until the question leaves
  * with it. An answer that got lost leaves the question open and says so.
  */
-function useAnswer(question: UnprotectedQuestion): {
+function useAnswer(
+  question: UnprotectedQuestion,
+  onLateNo: () => void,
+): {
   readonly sending: boolean;
   readonly lost: boolean;
   readonly answer: (decision: UnprotectedDecision) => void;
@@ -33,7 +37,10 @@ function useAnswer(question: UnprotectedQuestion): {
     if (phase === "sending") return;
     setPhase("sending");
     answerUnprotectedQuestion(question, decision).then(
-      (taken) => setPhase(taken ? "sending" : "open"),
+      (outcome) => {
+        setPhase(outcome === "not-asked" ? "open" : "sending");
+        if (outcome === "late") onLateNo();
+      },
       (error: unknown) => {
         const correlationId = correlationIdOf(error);
         reportClientDiagnostic("[keiko] coding workbench unprotected choice not received", {
@@ -52,14 +59,17 @@ function useAnswer(question: UnprotectedQuestion): {
 export function CodingWorkbenchUnprotectedChoice({
   question,
   focusAfter,
+  onLateNo,
 }: {
   readonly question: UnprotectedQuestion;
+  /** The person's no found a check that had already started. This question is gone by then. */
+  readonly onLateNo: () => void;
   /** Takes the focus over when the question leaves with it. */
   readonly focusAfter: RefObject<HTMLElement | null>;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const id = useId();
-  const { sending, lost, answer } = useAnswer(question);
+  const { sending, lost, answer } = useAnswer(question, onLateNo);
   useFocusHandover(id, focusAfter);
   const { subject, reason } = question;
   return (
@@ -92,6 +102,35 @@ export function CodingWorkbenchUnprotectedChoice({
           </Button>
         </>
       }
+    />
+  );
+}
+
+/**
+ * A no to checks came after another window's yes had started one. It holds for the checks to come,
+ * and the person hears that the started one was not stopped (design-system/messages.html#in-product).
+ */
+export function CodingWorkbenchLateNoNotice({
+  focusAfter,
+  onClose,
+}: {
+  readonly focusAfter: RefObject<HTMLElement | null>;
+  readonly onClose: () => void;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const id = useId();
+  useFocusHandover(id, focusAfter);
+  return (
+    <InlineMessage
+      id={id}
+      tone="info"
+      compact
+      announce
+      data-testid="coding-runtime-unprotected-late-no"
+      icon={<InfoIcon size={18} />}
+      title={t("codingWorkbench.unprotectedChoice.late.title")}
+      body={t("codingWorkbench.unprotectedChoice.late.body")}
+      close={{ label: t("codingWorkbench.protection.close"), onClose }}
     />
   );
 }

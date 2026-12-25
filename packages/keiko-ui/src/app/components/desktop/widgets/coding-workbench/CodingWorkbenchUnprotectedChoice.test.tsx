@@ -30,6 +30,8 @@ const keiko = {
   reason: "blocked" as unknown,
   asked: false,
   allowed: false,
+  /** A check of the run started before this window's answer. */
+  checkBegun: false,
   offline: false,
   noticeClosed: true,
   /** A status the answer is refused with, before Keiko looks at it. */
@@ -59,7 +61,7 @@ function answerRequest(init: RequestInit | undefined): Response {
     return json({ error: { code: "UNPROTECTED_CHOICE_NOT_ASKED", message: "Not asked" } }, 409);
   keiko.answers.push(answer);
   if (answer.decision === "allow") keiko.allowed = true;
-  return json({ answered: true });
+  return json({ answered: true, ...(keiko.checkBegun ? { checkBegun: true } : {}) });
 }
 
 function startRequest(init: RequestInit | undefined): Response {
@@ -178,6 +180,7 @@ beforeEach(() => {
     reason: "blocked",
     asked: false,
     allowed: false,
+    checkBegun: false,
     offline: false,
     noticeClosed: true,
     refuses: undefined,
@@ -566,6 +569,41 @@ describe("the question before project checks work without the Windows sandbox", 
     expect(button("Don’t run")).toHaveAttribute("aria-disabled", "true");
     await waitFor(() => expect(button("Don’t run")).toHaveAttribute("aria-disabled", "false"));
     expect(keiko.answers).toEqual([]);
+  });
+
+  it("tells the person whose no came after a check had started", async () => {
+    keiko.asked = true;
+    keiko.checkBegun = true;
+    let release = (): void => undefined;
+    keiko.declineGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { container, rerender } = render(runStatus({ unprotectedCheck: "blocked" }));
+    fireEvent.click(button("Don’t run"));
+    // The other window's yes takes the question away before the reply is here.
+    rerender(runStatus({}));
+    expect(screen.queryByTestId(CHOICE)).toBeNull();
+    release();
+    const notice = await screen.findByTestId("coding-runtime-unprotected-late-no");
+    expect(notice).toHaveAttribute("data-tone", "info");
+    expect(notice).toHaveAccessibleName("A project check had already started");
+    expect(notice).toHaveTextContent("so it isn’t stopped");
+    expect(notice).toHaveTextContent("No further project check of this run starts");
+    expect(await axe(container)).toHaveNoViolations();
+    rerender(runStatus({ runId: "run-2" }));
+    expect(screen.queryByTestId("coding-runtime-unprotected-late-no")).toBeNull();
+    rerender(runStatus({}));
+    fireEvent.click(button("Close notice"));
+    expect(screen.queryByTestId("coding-runtime-unprotected-late-no")).toBeNull();
+  });
+
+  it("says nothing more after a no that came in time", async () => {
+    keiko.asked = true;
+    render(runStatus({ unprotectedCheck: "blocked" }));
+    fireEvent.click(button("Don’t run"));
+    await waitFor(() => expect(keiko.answers).toHaveLength(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(screen.queryByTestId("coding-runtime-unprotected-late-no")).toBeNull();
   });
 
   it("keeps a start in another Workbench waiting after a yes to checks", async () => {

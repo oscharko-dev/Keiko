@@ -3,6 +3,7 @@ import {
   answerUnguardedChoice,
   openUnguardedCheckQuestion,
   resetUnguardedChoice,
+  unguardedCheckBegun,
 } from "../coding-runtime/unguardedRunChoice.js";
 // Issue #2215 fix-up (Epic #2092) — the single governed spawn boundary (executeVerificationEnforced
 // composed with probeNetworkIsolation) had ZERO test coverage from any test exercising the editor
@@ -1721,6 +1722,7 @@ describe("Windows Workbench step availability", () => {
     const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
     const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-declined-")));
     const notify = vi.fn();
+    const onPlanStart = vi.fn();
     const run = (codingRunId: string, steps: VerificationPlan["steps"] = []): Promise<unknown> =>
       executeVerificationEnforced({
         plan: { workspaceRoot: root, steps },
@@ -1729,6 +1731,7 @@ describe("Windows Workbench step availability", () => {
         activityLog: { write: () => undefined },
         windowsWorkbenchHost: () => true,
         onWindowsWorkbenchHost: notify,
+        onPlanStart,
         codingRunId,
         isolation: {
           probe: { available: true, backend: "windows-appcontainer" },
@@ -1739,6 +1742,8 @@ describe("Windows Workbench step availability", () => {
     try {
       await expect(run("run-no")).rejects.toMatchObject({ outcome: "missing" });
       expect(notify).not.toHaveBeenCalled();
+      // A check that waits for the person wrote nothing: no other turn shares its folder with it.
+      expect(onPlanStart).not.toHaveBeenCalled();
       const workspace = detectWorkspaceAt(root);
       const plan = buildVerificationPlan(workspace, detectScripts(workspace), { only: ["lint"] });
       const [step] = plan.steps;
@@ -1747,8 +1752,11 @@ describe("Windows Workbench step availability", () => {
         report: { results: [{ status: "skipped" }] },
       });
       expect(notify).not.toHaveBeenCalled();
+      expect(unguardedCheckBegun("run-yes")).toBe(false);
       await expect(run("run-yes")).resolves.toBeDefined();
       expect(notify).toHaveBeenCalledOnce();
+      expect(unguardedCheckBegun("run-yes")).toBe(true);
+      expect(unguardedCheckBegun("run-no")).toBe(false);
     } finally {
       platform.mockRestore();
       await rm(root, { recursive: true, force: true });

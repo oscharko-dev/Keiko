@@ -65,6 +65,7 @@ import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/m
 import type { WindowsLaunchRefusal } from "../coding-runtime/windowsProgramProbe.js";
 import { recordProcessGuardUnavailable } from "../coding-runtime/windowsUnguardedRuntime.js";
 import {
+  noteUnguardedCheckBegun,
   unguardedCheckAnswer,
   type UnguardedOutcome,
 } from "../coding-runtime/unguardedRunChoice.js";
@@ -567,7 +568,9 @@ export interface ExecuteVerificationArgs {
   readonly windowsWorkbenchNarrow?: (() => boolean) | undefined;
   readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   // Told once, as the plan starts: after the queue and the probe, before the dependencies and the
-  // steps. A run that is refused or cancelled earlier wrote nothing and never tells it.
+  // steps. A run that is refused or cancelled earlier wrote nothing and never tells it; the question
+  // about the missing sandbox ends a run before this, too. A run that loses its sandbox only at a
+  // step has told it: by then its dependencies may be installed, and the steps before it have run.
   readonly onPlanStart?: (() => void) | undefined;
   // The coding run these checks belong to: a no to unguarded checks holds for that run alone.
   readonly codingRunId?: string | undefined;
@@ -1017,6 +1020,7 @@ function recordWorkbenchHost(
   if (!unguardedCheckAllowed(args)) throw new UnguardedCheckChoiceError(reason);
   recordProcessGuardUnavailable(log, args.correlationId ?? UNKNOWN_CORRELATION_ID, reason);
   workspaceAdmission(args, "windows-workbench-host");
+  noteUnguardedCheckBegun(args.codingRunId);
   args.onWindowsWorkbenchHost?.();
 }
 

@@ -2,6 +2,7 @@ import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionR
 import {
   answerUnguardedChoice,
   UNGUARDED_DECISIONS,
+  unguardedCheckBegun,
   type UnguardedAnswer,
   type UnguardedDecision,
 } from "./coding-runtime/unguardedRunChoice.js";
@@ -48,6 +49,15 @@ function refused(status: number, code: string, message: string, ctx: RouteContex
   return { status, body: errorBody(code, message, ctx.correlationId) };
 }
 
+/** A no that came after a check had started without the sandbox: it holds for the checks to come. */
+function lateNo(answer: UnguardedAnswer): { readonly checkBegun?: true } {
+  const late =
+    answer.subject === "check" &&
+    answer.decision === "decline" &&
+    unguardedCheckBegun(answer.runId);
+  return late ? { checkBegun: true } : {};
+}
+
 export async function handlePutUnprotectedChoice(
   ctx: RouteContext,
   deps: ChoiceDeps,
@@ -61,5 +71,9 @@ export async function handlePutUnprotectedChoice(
     return refused(400, "BAD_REQUEST", "The answer must allow or decline one question.", ctx);
   if (!answerUnguardedChoice(answer, deps.activityLog))
     return refused(409, "UNPROTECTED_CHOICE_NOT_ASKED", "Keiko is not asking this.", ctx);
-  return { status: 200, body: { answered: true }, headers: { "Cache-Control": "no-store" } };
+  return {
+    status: 200,
+    body: { answered: true, ...lateNo(answer) },
+    headers: { "Cache-Control": "no-store" },
+  };
 }
