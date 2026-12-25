@@ -10,13 +10,38 @@ const END = "End of record.";
 const CONTINUE =
   "End of record. It includes the steps already taken for the request below; continue with it.";
 
+// The coding runtime hands over an image a tool read as a user message without a word of its own. It
+// belongs to the steps of the turn; the person's request stands before it.
+function isImageOfAStep(messages: readonly ChatMessage[], index: number): boolean {
+  const message = messages[index];
+  if (message?.role !== "user" || message.content.trim() !== "") return false;
+  let before = index - 1;
+  while (messages[before]?.role === "user" && messages[before]?.content.trim() === "") before -= 1;
+  return messages[before]?.role === "tool";
+}
+
+function requestIndex(messages: readonly ChatMessage[]): number {
+  let index = lastUserIndex(messages);
+  while (isImageOfAStep(messages, index)) index = lastUserIndex(messages.slice(0, index));
+  return index;
+}
+
+function afterImagesOfSteps(messages: readonly ChatMessage[], cut: number): number {
+  let end = cut;
+  while (isImageOfAStep(messages, end)) end += 1;
+  return end;
+}
+
 function lastUserIndex(messages: readonly ChatMessage[]): number {
   return messages.map((message) => message.role).lastIndexOf("user");
 }
 
 // One JSON line per entry: text inside it cannot pass for a line or a speaker of its own.
 function entries(message: ChatMessage): readonly string[] {
-  if (message.role === "user") return [JSON.stringify({ from: "person", text: message.content })];
+  if (message.role === "user")
+    return message.content.trim() === ""
+      ? []
+      : [JSON.stringify({ from: "person", text: message.content })];
   if (message.role === "tool")
     return [
       JSON.stringify({ from: "tool_result", call: message.toolCallId, text: message.content }),
@@ -58,11 +83,12 @@ function record(
 }
 
 /**
- * `messages` with everything before `cut` told as text. The system messages and the request of the
- * running turn keep their words; `cut` must not split a tool call from its results.
+ * `messages` with everything before `gap` told as text. The system messages and the request of the
+ * running turn keep their words; `gap` must not split a tool call from its results.
  */
-export function foldHistory(messages: readonly ChatMessage[], cut: number): readonly ChatMessage[] {
-  const request = lastUserIndex(messages);
+export function foldHistory(messages: readonly ChatMessage[], gap: number): readonly ChatMessage[] {
+  const cut = afterImagesOfSteps(messages, gap);
+  const request = requestIndex(messages);
   const system = messages.slice(0, cut).filter((message) => message.role === "system");
   if (cut <= request) {
     const next = messages[cut]?.role === "user" ? messages[cut] : undefined;
@@ -85,7 +111,10 @@ export function endOfStep(messages: readonly ChatMessage[], index: number): numb
   return end;
 }
 
-/** Whether the request holds an assistant message of a turn before the running one, none of this one. */
+/**
+ * Whether every assistant message stands before the last user message. That is the provider's view: an
+ * image of a step counts as a user message there, so a rejection does ask for what stands before it.
+ */
 export function atStartOfLaterTurn(messages: readonly ChatMessage[]): boolean {
   const request = lastUserIndex(messages);
   return (

@@ -301,7 +301,8 @@ function retainable(
 }
 
 /** Bounded protocol state only: completed responses, scoped to a caller-owned session and model.
- * Runtime-echoed reasoning is never trusted. No disk, logs, exports or model-name heuristics. */
+ * Runtime-echoed reasoning is never trusted. No reasoning reaches disk, logs or exports; `demands` may
+ * keep on disk which deployment wants its reasoning back. No model-name heuristics. */
 export class GatewayReasoningHistory {
   private parent: GatewayReasoningHistory | undefined;
   private readonly entries = new Map<string, RetainedReasoning>();
@@ -319,8 +320,9 @@ export class GatewayReasoningHistory {
   // Deployments that have sent reasoning through this generation: only for them, or where the
   // rejection names reasoning, is a rejected request worth repeating as text.
   private readonly reasoned = new Set<string>();
-  // The turn that is still running in each scope; its reasoning does not expire while it waits.
-  private readonly openTurns = new Map<string, { turn: string; since: number }>();
+  // The turns still running, with the time of their last tool request; their reasoning does not expire
+  // while they wait. A scope can hold several: a title, a compaction or a subagent calls beside it.
+  private readonly openTurns = new Map<string, number>();
   // A folded request's original messages: keys are always taken from the original conversation.
   private readonly origins = new WeakMap<readonly ChatMessage[], readonly ChatMessage[]>();
 
@@ -467,7 +469,7 @@ export class GatewayReasoningHistory {
   /**
    * The turn of this request has ENDED (a final answer, a failure or a cancellation): whatever was
    * kept for that turn alone is dropped (#4351). Deployments with a setting or learned keep their
-   * own, longer-lived state and are untouched.
+   * own, longer-lived state; its idle time starts now.
    */
   endTurn(request: GatewayCallRequest, provider: ModelProviderConfig): void {
     const root = this.root();
@@ -477,7 +479,7 @@ export class GatewayReasoningHistory {
     }
     const current = this.currentTurnOnly(request, provider);
     if (current === undefined) return;
-    this.openTurns.delete(current.scope);
+    this.openTurns.delete(current.turn);
     for (const [key, entry] of this.entries) {
       if (entry.owner?.scope !== current.scope || entry.owner.turn !== current.turn) continue;
       // The idle time starts when the turn ends, not when this entry was written.
@@ -538,7 +540,10 @@ export class GatewayReasoningHistory {
         continue;
       const retained = this.retainedFor(request, provider, messages, index);
       if (retained === undefined) {
+        // What stands before the gap goes as text, so its reasoning is not sent.
         cut = endOfStep(messages, index);
+        count = 0;
+        bytes = 0;
         continue;
       }
       messages[index] = { ...message, reasoningContent: sent(retained, request, provider) };
@@ -633,13 +638,13 @@ export class GatewayReasoningHistory {
   ): void {
     const current = this.currentTurnOnly(request, provider);
     if (current === undefined) return;
-    if (response.finishReason !== "tool_calls") this.openTurns.delete(current.scope);
+    if (response.finishReason !== "tool_calls") this.openTurns.delete(current.turn);
     else this.openTurn(current);
   }
 
   private openTurn(current: TurnIdentity): void {
-    this.openTurns.delete(current.scope);
-    this.openTurns.set(current.scope, { turn: current.turn, since: this.now() });
+    this.openTurns.delete(current.turn);
+    this.openTurns.set(current.turn, this.now());
     const [oldest] = this.openTurns.keys();
     if (this.openTurns.size > REASONING_HISTORY_MAX_ENTRIES && oldest !== undefined)
       this.openTurns.delete(oldest);
@@ -729,7 +734,8 @@ export class GatewayReasoningHistory {
     for (const deployment of other.served) target.served.add(deployment);
     for (const deployment of other.reasoned) target.reasoned.add(deployment);
     for (const deployment of other.assumed) target.assumed.add(deployment);
-    for (const [scope, open] of other.openTurns) target.openTurns.set(scope, open);
+    for (const [turn, since] of other.openTurns)
+      target.openTurns.set(turn, Math.max(since, target.openTurns.get(turn) ?? since));
     other.entries.clear();
     other.calls.clear();
     other.bytes = 0;
@@ -816,9 +822,8 @@ export class GatewayReasoningHistory {
 
   private turnStillOpen(owner: TurnIdentity | undefined): boolean {
     if (owner === undefined) return false;
-    const open = this.openTurns.get(owner.scope);
-    if (open?.turn !== owner.turn) return false;
-    return open.since + REASONING_HISTORY_OPEN_TURN_MS > this.now();
+    const since = this.openTurns.get(owner.turn);
+    return since !== undefined && since + REASONING_HISTORY_OPEN_TURN_MS > this.now();
   }
 
   private remove(key: string): void {

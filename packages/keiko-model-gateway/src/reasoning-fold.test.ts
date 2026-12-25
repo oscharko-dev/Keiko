@@ -56,6 +56,30 @@ describe("foldHistory", () => {
     const folded = foldHistory(MESSAGES, 4);
     expect(folded.slice(-2)).toEqual(MESSAGES.slice(4));
   });
+
+  // The coding runtime hands over an image a tool read as a user message without a word.
+  const image: ChatMessage = {
+    role: "user",
+    content: "",
+    contentParts: [{ type: "image_url", image_url: { url: "data:image/png;base64,BB==" } }],
+  };
+
+  it.each([
+    ["behind the image", 5],
+    ["ahead of the image", 4],
+  ])("keeps the person's request open after a read image, cut %s", (_where, gap) => {
+    const folded = foldHistory([...MESSAGES.slice(0, 4), image], gap);
+    expect(folded.map((message) => message.role)).toEqual(["system", "user"]);
+    expect(folded[1]?.content).toContain("continue with it.\n\nLook at this.");
+    expect(folded[1]?.content).not.toContain('{"from":"person"');
+    expect(folded[1]?.contentParts?.filter((part) => part.type === "image_url")).toHaveLength(2);
+  });
+
+  it("takes a person's picture without words as their request", () => {
+    const folded = foldHistory([...MESSAGES.slice(0, 5), image], 6);
+    expect(folded[1]?.content).toContain('{"from":"person","text":"Look at this."}');
+    expect(folded[1]?.content).toContain("End of record.\n\n");
+  });
 });
 
 describe("a rejection that names reasoning", () => {

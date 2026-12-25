@@ -152,6 +152,21 @@ describe("transient completed reasoning state", () => {
     expect(sent.messages.some((message) => message.reasoningContent !== undefined)).toBe(true);
   });
 
+  it.each([
+    ["a title that ends", { ...ANSWER, content: "Title", toolCalls: [], finishReason: "stop" }],
+    ["a subagent's tool round", { ...ANSWER, toolCalls: [{ ...CALL, id: "child" }] }],
+    ["a call that fails", undefined],
+  ] as const)("keeps an open turn's reasoning beside %s in the same scope", (_name, answer) => {
+    const f = fixture();
+    f.history.remember(INITIAL, PROVIDER, ANSWER);
+    const beside = { ...INITIAL, messages: [{ role: "user" as const, content: "Another call." }] };
+    if (answer !== undefined) f.history.remember(beside, PROVIDER, answer);
+    if (answer?.finishReason !== "tool_calls") f.history.endTurn(beside, PROVIDER);
+    f.advance(2 * REASONING_HISTORY_TTL_MS);
+    const sent = f.history.prepare(followup(), PROVIDER);
+    expect(sent.messages.some((message) => message.reasoningContent !== undefined)).toBe(true);
+  });
+
   it("lets an abandoned turn's reasoning go", () => {
     const f = fixture();
     f.history.remember(INITIAL, PROVIDER, ANSWER);

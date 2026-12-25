@@ -909,13 +909,10 @@ function buildBody(request: ProviderGatewayRequest, config: ModelProviderConfig)
   assertValidGatewaySamplingParameters(request);
   return {
     model: request.modelId,
+    // The gateway has removed every echo it could not prove, so reasoning that is still here is sent,
+    // also to a deployment without a setting that only showed by a rejection that it wants it back.
     messages: request.messages.map((message) =>
-      openAiCompatiblePromptMessage(
-        message,
-        config.reasoningHistoryField,
-        config.reasoningContinuation === "required-with-tools" ||
-          config.reasoningHistory !== undefined,
-      ),
+      openAiCompatiblePromptMessage(message, config.reasoningHistoryField),
     ),
     ...toolsField(request.tools),
     ...responseFormatField(request),
