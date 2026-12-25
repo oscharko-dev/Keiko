@@ -202,6 +202,11 @@ export function fetchProof(ref, cwd) {
 export function fromDev(base, cwd) {
   try {
     git(["fetch", "--quiet", "--no-tags", "origin", "refs/heads/dev"], cwd);
+  } catch {
+    // A question without an answer, not a refusal: a wait asks again.
+    return { refusal: "dev could not be read", unread: true };
+  }
+  try {
     git(["merge-base", "--is-ancestor", base, "FETCH_HEAD"], cwd);
     const show = (path) => git(["show", `FETCH_HEAD:${path}`], cwd);
     return { register: JSON.parse(show(REGISTER_PATH)), workflow: show(WORKFLOW_PATH) };
@@ -289,7 +294,7 @@ export function inspect({ base, cwd, pushed, now = Date.now(), log: write = cons
       workflowRefusal(dev.workflow, cwd);
     if (refused !== undefined) {
       log(`No proof is accepted: ${refused}.`);
-      return { applies: false, covered: [], pending: [] };
+      return { applies: false, covered: [], pending: [], ...(dev.unread && { unread: true }) };
     }
     const tree = git(["rev-parse", "HEAD^{tree}"], cwd).trim();
     const context = { ...dev, tree, base, now, cwd };
@@ -325,7 +330,8 @@ const CLOCK = { now: Date.now, pause: sleep };
 function awaitProof(check, minutes, question, clock) {
   const until = clock.now() + Math.min(minutes, LONGEST_WAIT_MINUTES) * 60_000;
   const quiet = () => inspect({ ...question, now: clock.now(), log: () => undefined });
-  while (clock.now() < until && quiet().pending.includes(check)) clock.pause(POLL_MS);
+  const open = ({ pending, unread }) => unread === true || pending.includes(check);
+  while (clock.now() < until && open(quiet())) clock.pause(POLL_MS);
 }
 
 const valueOf = (argv, name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);

@@ -601,6 +601,22 @@ posix("the wait for a proof", () => {
     expect(waiting(pullRequest(), args).pauses).toBe(0);
   });
 
+  it("waits on when the repository cannot be reached for a moment", () => {
+    const pr = pullRequest();
+    const address = git(work, "remote", "get-url", "origin");
+    const late = (pause) => {
+      if (pause === 1) git(work, "remote", "set-url", "origin", join(root, "nowhere"));
+      if (pause === 3) {
+        git(work, "remote", "set-url", "origin", address);
+        publishText(pr, JSON.stringify(statementFor(pr, now())));
+      }
+    };
+    expect(waiting(pr, WAIT, late)).toMatchObject({
+      pauses: 3,
+      output: `applies=true\ncovered=["${CHECK}"]\n`,
+    });
+  });
+
   it("does not wait where no proof could count", () => {
     const pr = changingWorkflow("echo other", "echo changed");
     expect(waiting(pr)).toMatchObject({ pauses: 0, output: "applies=false\ncovered=[]\n" });
