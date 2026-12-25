@@ -322,6 +322,8 @@ the pull request had analysed every changed file and nothing waited for the resu
 
 ## Amendment 2026-12-22 — an early SonarCloud answer that decides nothing
 
+The first three points below are replaced by the amendment of 2026-12-25.
+
 The changed-file verdict of the 2026-12-05 amendment arrives behind the coverage shards, and the
 local scan cannot carry every SonarCloud rule (no `githubactions`, shell, `powershelldre` or taint
 rules). A finding of those rules therefore surfaced only at the end of a run.
@@ -340,6 +342,22 @@ rules). A finding of those rules therefore surfaced only at the end of a run.
 - The final gate now also requires that SonarCloud's latest analysis was made after its own scan
   started. A head's commit alone no longer identifies an analysis, because the early one carries the
   same commit and no coverage. The thresholds of the Banking Grade gate are unchanged.
+
+## Amendment 2026-12-25 — only an analysis with coverage is published
+
+The early analysis of 2026-12-22 ran with coverage excluded. SonarCloud publishes such an analysis
+like any other: the pull request showed the quality gate as passed with 0.0 % coverage, and it has no
+setting that keeps one analysis off the pull request. A verdict without coverage must not look like a
+pass.
+
+- The `Sonar early signal` job runs the local SonarJS analyzer on the new lines, for every pull
+  request against `dev`, as it did for forks. It asks SonarCloud nothing and holds no credential.
+  SonarCloud's taint, GitHub Actions and PowerShell findings arrive with `coverage-sonar`.
+- `coverage-sonar` no longer waits for the job. The requirement that SonarCloud's latest analysis be
+  made after the gate's own scan started stays, and a run that cannot name that start is refused.
+- The pull-request gate is also red when this run's coverage reports recorded new lines and
+  SonarCloud judged none, or when no report is there to compare with. An analysis made without
+  coverage has no rate to fail, and SonarCloud's own gate calls it passed.
 
 ## Amendment 2026-12-24 — the night counts the whole project
 

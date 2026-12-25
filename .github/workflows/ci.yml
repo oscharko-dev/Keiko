@@ -706,31 +706,22 @@ jobs:
 
   # #4931: the Sonar findings of this pull request within minutes. The analysis in `coverage-sonar`
   # needs the coverage shards, so its findings arrive after about 50 minutes; a run red only at that
-  # step was the most expensive kind of red. This job asks SonarCloud about the changed files at
-  # once. It is a signal and is not part of the required `ci` result: coverage-sonar decides. Without
-  # a SonarCloud credential (fork, Dependabot) and in the hotfix lane it runs the local SonarJS
-  # analyzer on new lines, which lacks SonarCloud's taint, GitHub Actions and PowerShell rules
-  # (docs/qa/local-sonar.md).
+  # step was the most expensive kind of red. This job runs the local SonarJS analyzer on the new
+  # lines at once. It is a signal and is not part of the required `ci` result: coverage-sonar
+  # decides. It lacks SonarCloud's taint, GitHub Actions and PowerShell rules
+  # (docs/qa/local-sonar.md). It asks SonarCloud nothing: an analysis without coverage is published
+  # on the pull request as passed with 0.0 % coverage.
   sonar-early:
     name: Sonar early signal
     needs: [change-scope, verified-tree, coverage-first]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.base_ref == 'dev' && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.outputs.tree-verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # The same group as coverage-sonar (ADR-0157 D5): one SonarCloud analysis of a pull request at a
-    # time.
-    concurrency:
-      group: ci-sonar-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-      cancel-in-progress: false
     # A red signal must not turn the workflow run red: a merge group and other integration branches
     # reuse only a successful run (ADR-0178), and SonarCloud, not this job, decides.
     continue-on-error: true
     permissions:
       contents: read
-    env:
-      # GitHub gives fork and Dependabot pull requests no SonarCloud credential, and an admitted
-      # hotfix has no coverage-sonar run to follow: all three keep the local analyzer below.
-      SONARCLOUD_ANSWERS: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -753,89 +744,10 @@ jobs:
           path: ~/.npm
           key: npm-cache-${{ runner.os }}-node26.13.1-${{ hashFiles('package-lock.json') }}
       - run: npm ci --ignore-scripts
-      # SonarCloud itself, on the changed files, so it answers minutes into the run. No coverage
-      # exists yet, so it is excluded from this analysis instead of counting as zero. It decides
-      # nothing: coverage-sonar analyses the same head again, with coverage, and its gate accepts
-      # only an analysis made after its own scan started.
-      - name: Scope the early SonarCloud analysis to the changed files
-        if: ${{ env.SONARCLOUD_ANSWERS == 'true' }}
-        id: early-scope
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SONAR_TOKEN_AVAILABLE: ${{ secrets.SONAR_TOKEN != '' }}
-          SONAR_TOKEN_EXPECTED: "true"
-        run: >-
-          node scripts/sonar-pull-request-scope.mjs
-          --base "$BASE_SHA"
-          --head "$HEAD_SHA"
-          --directory "$RUNNER_TEMP/sonar-pull-request-scope"
-          --without-coverage
-      - name: Restore the pinned Sonar Scanner CLI archive
-        if: ${{ steps.early-scope.outputs.scan == 'true' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/sonar-scanner-cli.zip
-          key: sonar-scanner-cli-8.1.0.6389-linux-x64-bb8f709f9cb73352f8d1260a3b3c506c0f41146754bc630762c126d795499d0b
-      - name: Download Sonar Scanner CLI
-        if: ${{ steps.early-scope.outputs.scan == 'true' }}
-        run: |
-          set -euo pipefail
-          scanner_zip="$RUNNER_TEMP/sonar-scanner-cli.zip"
-          if [ ! -f "$scanner_zip" ]; then
-            curl --proto '=https' -sSfL -o "$scanner_zip" "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-8.1.0.6389-linux-x64.zip"
-          fi
-          echo "bb8f709f9cb73352f8d1260a3b3c506c0f41146754bc630762c126d795499d0b  $scanner_zip" | sha256sum --check
-          unzip -q "$scanner_zip" -d "$RUNNER_TEMP"
-          echo "SONAR_SCANNER_HOME=$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64" >> "$GITHUB_ENV"
-      - name: Analyse the changed files with SonarCloud
-        if: ${{ steps.early-scope.outputs.scan == 'true' }}
-        id: early-scan
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SONAR_SCANNER_OPTS: "-Xmx512m"
-          SONAR_SCANNER_JAVA_OPTS: "-Xmx6144m"
-        run: |
-          set -euo pipefail
-          sudo fallocate -l 8G /sonar-extra.swap
-          sudo chmod 600 /sonar-extra.swap
-          sudo mkswap /sonar-extra.swap >/dev/null
-          sudo swapon /sonar-extra.swap
-          scope_args=()
-          while IFS= read -r scope_arg; do
-            scope_args+=("$scope_arg")
-          done < "$RUNNER_TEMP/sonar-pull-request-scope/scanner.args"
-          case "${scope_args[0]:-}" in
-            -Dsonar.inclusions=?*) ;;
-            *)
-              echo "The pull-request analysis has no changed-file scope; refusing a whole-project scan."
-              exit 1
-              ;;
-          esac
-          timeout --kill-after=30s 15m "$SONAR_SCANNER_HOME/bin/sonar-scanner" \
-            -Dsonar.projectBaseDir="$GITHUB_WORKSPACE" \
-            -Dsonar.coverage.exclusions='**/*' \
-            -Dsonar.projectVersion="$(node -p "require('./package.json').version")" \
-            -Dsonar.scm.revision="${SONAR_HEAD_SHA}" \
-            -Dsonar.analysisCache.enabled=false \
-            -Dsonar.sensor.cache.enable=false \
-            -Dsonar.working.directory="$RUNNER_TEMP/sonar-early-work" \
-            "${scope_args[@]}"
-      - name: Report the open SonarCloud issues
-        if: ${{ !cancelled() && steps.early-scope.outputs.scan == 'true' }}
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SONAR_PULL_REQUEST: ${{ github.event.pull_request.number }}
-          SONAR_REPORT_TASK: ${{ runner.temp }}/sonar-early-work/report-task.txt
-        run: node scripts/check-sonar-early-issues.mjs
       # The analyzer resolves workspace imports through the built type declarations.
       - name: Build the packages for the local analyzer
-        if: ${{ env.SONARCLOUD_ANSWERS != 'true' }}
         run: npm run build:packages
       - name: Report Sonar findings on new lines
-        if: ${{ env.SONARCLOUD_ANSWERS != 'true' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -1400,8 +1312,6 @@ jobs:
       - coverage-packages
       - coverage-scripts
       - coverage-ui
-      # Order only: the early analysis of the same head is finished before this one starts.
-      - sonar-early
     runs-on: ubuntu-latest
     # One SonarCloud analysis per pull request at a time (ADR-0157 D5). SonarCloud refuses a report
     # whose analysis is older than one it has already processed for the pull request: on PR #3679 a

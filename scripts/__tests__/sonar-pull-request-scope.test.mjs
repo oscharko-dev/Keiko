@@ -390,21 +390,6 @@ describe("runPullRequestScope", () => {
     expect(run.read("checkout/coverage/sonar-pull-request/lcov-none.info")).toBe("");
   });
 
-  it("reads no coverage report before coverage exists and names the empty one", async () => {
-    const run = harness({ input: { withoutCoverage: true } });
-    const read = run.input.read;
-    run.input.read = (path) => {
-      if (path.endsWith("lcov.info")) throw new Error("no coverage exists yet");
-      return read(path);
-    };
-
-    await expect(runPullRequestScope(run.input)).resolves.toMatchObject({ scan: true });
-    expect(run.read("scope/scanner.args").split("\n")).toContain(
-      "-Dsonar.javascript.lcov.reportPaths=coverage/sonar-pull-request/lcov-none.info",
-    );
-    expect(run.read("checkout/coverage/sonar-pull-request/lcov-none.info")).toBe("");
-  });
-
   it.each([
     ["an abbreviated base", { base: "abc1234" }],
     ["a missing head", { head: undefined }],
@@ -548,23 +533,9 @@ describe("executePullRequestScopeCli", () => {
         head,
         selection: null,
         tokenAvailable: true,
-        withoutCoverage: false,
       },
     ]);
     expect(exitCodes).toEqual([]);
-  });
-
-  it("reads --without-coverage from its arguments", async () => {
-    const calls = [];
-    await executePullRequestScopeCli({
-      argv: ["--without-coverage"],
-      env: {},
-      run: (input) => {
-        calls.push(input.withoutCoverage);
-        return Promise.resolve();
-      },
-    });
-    expect(calls).toEqual([true]);
   });
 
   it.each([

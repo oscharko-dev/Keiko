@@ -3,7 +3,7 @@
 import { pathToFileURL } from "node:url";
 
 import {
-  evaluateSonarPullRequest,
+  evaluateSonarAnalysis,
   measuresFromPayload,
   sonarJson,
 } from "./check-sonar-pr-quality-gate.mjs";
@@ -20,7 +20,7 @@ function finiteNumber(value) {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-// Every figure of the pull-request evaluation counts new code only (`sinceLeakPeriod`,
+// Every figure of the shared evaluation counts new code only (`sinceLeakPeriod`,
 // `new_violations`). A finding in old code, for example in files that a configuration change makes
 // SonarCloud read for the first time, appears in none of them: `dev` showed 27 open issues while this
 // gate passed. `dev` must hold none, so this gate counts the whole project. The stored measure comes with
@@ -81,7 +81,7 @@ async function fetchMainEvidence(token, load) {
 export async function runSonarMainGate({ headSha, load = sonarJson, log = console.log, token }) {
   const evidence = await fetchMainEvidence(token, load);
   const failures = [
-    ...evaluateSonarPullRequest({ ...evidence, headSha }),
+    ...evaluateSonarAnalysis({ ...evidence, headSha }),
     ...wholeProjectFailures(evidence.wholeProject),
   ];
   if (failures.length > 0) throw new Error(failures.join(" "));
