@@ -1,6 +1,5 @@
 import type { ChatToolExchange } from "./bff-wire.js";
 import { canonicalise } from "./canonical-json.js";
-import { JIRA_DRAFT_DIGEST_PATTERN, JIRA_DRAFT_ID_PATTERN } from "./jira-tool-execution.js";
 
 export const KNOWLEDGE_REVIEW_FAILURE_STAGES = [
   "model-output-invalid",
@@ -106,6 +105,8 @@ interface Stream {
   readonly callId: string;
   readonly cursor: string | undefined;
   readonly continuous: boolean;
+  /** Where a retry's own listing ends: the open chain may also go on from there. */
+  readonly relistedCursor?: string;
   /** Position of the exchange that last advanced this chain. */
   readonly seq: number;
 }
@@ -132,6 +133,8 @@ interface Tally {
   readonly missingCriteria: Set<string>;
   readonly reviewed: Map<string, ReviewCoverage>;
   readonly streams: Map<string, Stream>;
+  /** Keiko's own listings among the observed calls. */
+  readonly incidentalCalls: ReadonlySet<string>;
   /** The latest draft batch's coverage of the whole collection; undefined when it covered less. */
   batchCovered: number | undefined;
   /** Exchange position of the batch behind `batchCovered`. */
@@ -159,6 +162,28 @@ export interface KnowledgeTurnCoverage {
   readonly draftBatchCoveredRequirementCount?: number;
 }
 
+function openStream(stream: Stream): boolean {
+  return stream.cursor !== undefined || !stream.continuous;
+}
+/** A retry lists the sources again; the listing the model has open stays the one to finish. */
+function relistsOpenStream(
+  tally: Tally,
+  callId: string,
+  previous: Stream | undefined,
+): previous is Stream {
+  return (
+    previous !== undefined &&
+    openStream(previous) &&
+    !tally.incidentalCalls.has(previous.callId) &&
+    tally.incidentalCalls.has(callId)
+  );
+}
+
+function continuesStream(previous: Stream | undefined, cursor: unknown): boolean {
+  if (previous === undefined) return false;
+  return cursor === previous.relistedCursor || (previous.continuous && previous.cursor === cursor);
+}
+
 /** A cursor is only a position; cumulative coverage requires an observed, continuous page chain. */
 function observeStream(
   tally: Tally,
@@ -169,11 +194,15 @@ function observeStream(
   const selection = effectiveSelection(exchange.call.arguments, data);
   const key = `${exchange.result?.toolRef?.canonicalId ?? ""}|${canonicalise(selection)}`;
   const previous = tally.streams.get(key);
+  const nextCursor = typeof data.nextCursor === "string" ? data.nextCursor : undefined;
+  if (nextCursor !== undefined && relistsOpenStream(tally, exchange.call.id, previous)) {
+    tally.streams.set(key, { ...previous, relistedCursor: nextCursor });
+    return;
+  }
   tally.streams.set(key, {
     callId: exchange.call.id,
-    cursor: typeof data.nextCursor === "string" ? data.nextCursor : undefined,
-    continuous:
-      cursor === undefined || (previous?.continuous === true && previous.cursor === cursor),
+    cursor: nextCursor,
+    continuous: cursor === undefined || continuesStream(previous, cursor),
     seq: tally.seq,
   });
 }
@@ -348,130 +377,54 @@ function settledByBatch(tally: Tally, key: string, stream: Stream): boolean {
     key.startsWith(`${REQUIREMENTS_TOOL}|`)
   );
 }
-function pendingPageCount(tally: Tally, incidentalCalls: ReadonlySet<string>): number {
+/**
+ * Keiko's own listing is supporting metadata, never work the model left unfinished. A page the
+ * model opens itself, also a continuation of that listing, counts. A review works through the
+ * listed documents one by one, so there the rest of the listing is work the turn has not seen.
+ */
+function incidentalStream(tally: Tally, stream: Stream): boolean {
+  return tally.reviewTargets.size === 0 && tally.incidentalCalls.has(stream.callId);
+}
+function pendingPageCount(tally: Tally): number {
   return [...tally.streams].filter(
     ([key, stream]) =>
-      (stream.cursor !== undefined || !stream.continuous) &&
-      !settledByBatch(tally, key, stream) &&
-      !incidentalCalls.has(stream.callId),
+      openStream(stream) && !settledByBatch(tally, key, stream) && !incidentalStream(tally, stream),
   ).length;
 }
 
-const DRAFT_ID = new RegExp(JIRA_DRAFT_ID_PATTERN, "u");
-const DRAFT_DIGEST = new RegExp(JIRA_DRAFT_DIGEST_PATTERN, "u");
-function namedDraft(value: Readonly<Record<string, unknown>>): boolean {
+/** Keiko lists the attached sources itself before the model's first round, under this call id. */
+export const KEIKO_INVENTORY_CALL_ID_PREFIX = "runtime-inventory-";
+
+/** The first page: Keiko never continues its own listing. */
+function isInventoryStart(exchange: ChatToolExchange): boolean {
   return (
-    typeof value.draftId === "string" &&
-    DRAFT_ID.test(value.draftId) &&
-    typeof value.draftDigest === "string" &&
-    DRAFT_DIGEST.test(value.draftDigest)
-  );
-}
-function positiveCount(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-function completedStage(data: Readonly<Record<string, unknown>>): boolean {
-  return (
-    namedDraft(data) &&
-    positiveCount(data.itemCount) &&
-    positiveCount(data.pageCount) &&
-    data.unresolvedRefCount === 0 &&
-    Array.isArray(data.unresolvedRefs) &&
-    data.unresolvedRefs.length === 0
-  );
-}
-function completedDraft(
-  exchange: ChatToolExchange,
-  data: Readonly<Record<string, unknown>>,
-): boolean {
-  const settled = [data.createdCount, data.existingCount, data.excludedCount];
-  return (
-    namedDraft(exchange.call.arguments) &&
-    settled.every(
-      (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
-    ) &&
-    settled.some((value) => positiveCount(value)) &&
-    [data.failedCount, data.uncertainCount, data.skippedCount, data.pendingCount].every(
-      (value) => value === 0,
-    )
-  );
-}
-/** A named replay can finish every item without dispatching another Jira write. */
-function completedDraftReplay(
-  exchange: ChatToolExchange,
-  data: Readonly<Record<string, unknown>>,
-): boolean {
-  return (
-    exchange.result?.toolRef?.canonicalId === "keiko.jira.draft" &&
-    exchange.mutationOutcome === "not-dispatched" &&
-    data.outcome === "not-dispatched" &&
-    data.createdCount === 0 &&
-    completedDraft(exchange, data)
-  );
-}
-function successfulCreationData(
-  exchange: ChatToolExchange,
-): Readonly<Record<string, unknown>> | undefined {
-  const result = exchange.result;
-  if (result?.status !== "completed") return undefined;
-  const data = record(result.data);
-  if (data !== undefined && completedDraftReplay(exchange, data)) return data;
-  if (exchange.mutationOutcome !== undefined && exchange.mutationOutcome !== "succeeded")
-    return undefined;
-  return data?.outcome === "succeeded" ? data : undefined;
-}
-function completedIssue(data: Readonly<Record<string, unknown>>): boolean {
-  return (
-    typeof data.issueId === "string" &&
-    data.issueId.length > 0 &&
-    typeof data.issueKey === "string" &&
-    data.issueKey.length > 0
-  );
-}
-function completedCreation(exchange: ChatToolExchange): boolean | undefined {
-  const data = successfulCreationData(exchange);
-  switch (exchange.result?.toolRef?.canonicalId) {
-    case "keiko.jira.create":
-      return data !== undefined && completedIssue(data);
-    case "keiko.jira.draft.stage":
-      return data !== undefined && completedStage(data);
-    case "keiko.jira.draft":
-      return data !== undefined && completedDraft(exchange, data);
-    default:
-      return undefined;
-  }
-}
-function outsideCreationTask(exchange: ChatToolExchange): boolean {
-  const complete = completedCreation(exchange);
-  return (
-    exchange.result?.toolRef?.canonicalId === DRAFT_BATCH_TOOL ||
-    complete === false ||
-    (exchange.mutationOutcome !== undefined && complete !== true)
-  );
-}
-function attestedInventory(exchange: ChatToolExchange, calls: ReadonlySet<string>): boolean {
-  return (
-    calls.has(exchange.call.id) &&
-    exchange.result?.toolRef?.canonicalId === "keiko.knowledge.documents" &&
+    exchange.call.arguments.cursor === undefined &&
+    exchange.result?.toolRef?.canonicalId === KNOWLEDGE_DOCUMENTS_TOOL_ID &&
     exchange.call.arguments.view === "inventory" &&
     record(exchange.result.data)?.view === "inventory"
   );
 }
 
-/** Runtime inventory is supporting metadata, not a model-requested collection task. */
+/**
+ * Keiko's own listings in a stored transcript, which keeps no call origin. For display and logs
+ * only: a provider could choose the same id, so an answer is corrected by the ids the turn minted.
+ */
+export function keikoInventoryCallIds(exchanges: readonly ChatToolExchange[]): readonly string[] {
+  return exchanges
+    .map((exchange) => exchange.call.id)
+    .filter((id) => id.startsWith(KEIKO_INVENTORY_CALL_ID_PREFIX));
+}
+
 function incidentalInventoryCalls(
   exchanges: readonly ChatToolExchange[],
   callIds: readonly string[] | undefined,
 ): ReadonlySet<string> {
   const calls = new Set(callIds);
-  if (calls.size === 0 || !exchanges.some((exchange) => completedCreation(exchange) === true))
-    return new Set<string>();
-  if (exchanges.some((exchange) => outsideCreationTask(exchange))) return new Set<string>();
-  const requestedCoverage = exchanges.some(
-    (exchange) =>
-      TOOLS.has(exchange.result?.toolRef?.canonicalId ?? "") && !attestedInventory(exchange, calls),
+  return new Set(
+    exchanges
+      .filter((exchange) => calls.has(exchange.call.id) && isInventoryStart(exchange))
+      .map((exchange) => exchange.call.id),
   );
-  return requestedCoverage ? new Set<string>() : calls;
 }
 
 function observe(tally: Tally, exchange: ChatToolExchange): void {
@@ -546,11 +499,11 @@ export function knowledgeTurnCoverage(
     batchCovered: undefined,
     batchSeq: 0,
     seq: 0,
+    incidentalCalls: incidentalInventoryCalls(exchanges, context?.incidentalReadCallIds),
   };
   for (const exchange of exchanges) observeExchange(tally, exchange);
   if (!tally.observed) return undefined;
   const covered = tally.batchCovered;
-  const incidentalCalls = incidentalInventoryCalls(exchanges, context?.incidentalReadCallIds);
   return {
     documentCount: tally.documents,
     requirementCount: tally.requirements,
@@ -563,7 +516,7 @@ export function knowledgeTurnCoverage(
     failedOperationCount: tally.failedOperations,
     omittedRequirementCount: tally.omittedRequirements,
     truncatedRequirementCount: tally.truncatedRequirements.size,
-    pendingPageCount: pendingPageCount(tally, incidentalCalls),
+    pendingPageCount: pendingPageCount(tally),
     ...(covered === undefined ? {} : { draftBatchCoveredRequirementCount: covered }),
   };
 }

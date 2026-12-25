@@ -1,4 +1,5 @@
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash, createPublicKey, randomBytes, randomInt, verify } from "node:crypto";
 import {
   BROWSER_APPROVAL_CHALLENGE_TTL_MS,
@@ -9,6 +10,7 @@ import {
   BROWSER_APPROVAL_VERSION,
   browserApprovalChallengeText,
   isBrowserApprovalOrigin,
+  isBrowserApprovalPublicKey,
   validateBrowserApprovalChallenge,
   validateBrowserApprovalChallengeInput,
   validateBrowserApprovalDecisionInput,
@@ -26,6 +28,16 @@ import {
 import type { BrowserApprovalStore, StoredBrowserApproval } from "../store/browserApprovals.js";
 import type { SessionMint, SessionProofObservation, SessionRegistry } from "./sessionRegistry.js";
 import { APP_SESSION_COOKIE_MAX_AGE_SECONDS } from "./sessionCookie.js";
+import {
+  createWindowGrants,
+  windowApprovalId,
+  WINDOW_GRANT_QUIET_LIMIT_MS,
+  windowRenewalCookieName,
+  type WindowGrants,
+} from "./windowGrants.js";
+
+// Each renewed session keeps the registry's usual absolute bound.
+const WINDOW_SESSION_LIFETIME_MS = APP_SESSION_COOKIE_MAX_AGE_SECONDS * 1_000;
 
 interface ApprovedDecision {
   readonly approvalId: string;
@@ -50,6 +62,7 @@ interface ApprovalState {
   readonly requests: Map<string, PendingRequest>;
   readonly challenges: Map<string, BrowserApprovalChallenge>;
   readonly now: () => number;
+  readonly windows: WindowGrants;
   lastObservedAtMs: number;
 }
 
@@ -60,7 +73,22 @@ export type BrowserApprovalCompletion =
       readonly mint: SessionMint;
       readonly maxAgeSeconds: number;
       readonly approval?: BrowserApprovalDescriptor;
+      /** The renewal cookie to keep in the browser, after a window renewal. */
+      readonly windowRenewal?: WindowRenewalCookie;
     };
+
+export interface WindowRenewalCookie {
+  readonly name: string;
+  readonly token: string;
+}
+
+/** The cookies the proving browser sent along. */
+export interface PresentedCookies {
+  readonly session?: string | undefined;
+  readonly named: (name: string) => string | undefined;
+}
+
+const NO_COOKIES: PresentedCookies = { named: () => undefined };
 
 /** Extends the existing app-session owner; no task, mode, or tool authority is granted. */
 export interface BrowserApprovalService {
@@ -79,12 +107,23 @@ export interface BrowserApprovalService {
     input: unknown,
     origin: string,
     correlationId?: string,
+    cookies?: PresentedCookies,
   ) => BrowserApprovalCompletion;
   readonly revoke: (
     cookie: string | undefined,
     approvalId: string,
     observation?: SessionProofObservation,
   ) => boolean;
+  /** Binds the key a launcher-paired window presented to the session that pairing opened. */
+  readonly adoptWindow: (
+    mint: SessionMint,
+    key: unknown,
+    origin: string,
+  ) => WindowRenewalCookie | undefined;
+  readonly noteUse: (sessionId: string) => void;
+  readonly endWindow: (sessionId: string) => void;
+  /** The browser holding this renewal cookie signs out or receives another session. */
+  readonly retireHeldWindow: (token: string, reason: "signed-out" | "replaced") => void;
 }
 
 function randomId(prefix: string): string {
@@ -245,7 +284,8 @@ function approveRequest(
   const request = requestForDecision(state, parsed.value);
   if (request === undefined) return false;
   const decision: ApprovedDecision = {
-    approvalId: randomId("bra"),
+    // A session-only approval is its window's grant, named by the key that window holds.
+    approvalId: parsed.value.remember ? randomId("bra") : windowApprovalId(request.publicKey),
     approvedAtMs: now,
     expiresAtMs:
       now +
@@ -279,6 +319,10 @@ function completionReadiness(
   return request.decision === undefined ? "pending" : "ready";
 }
 
+function renewalOrigin(state: ApprovalState, id: string, now: number): string | undefined {
+  return state.windows.current(id)?.origin ?? currentApproval(state, id, now)?.origin;
+}
+
 function issueChallenge(
   state: ApprovalState,
   input: unknown,
@@ -290,7 +334,7 @@ function issueChallenge(
   if (parsed.value.purpose === "complete") {
     const readiness = completionReadiness(state, parsed.value.subjectId, origin, now);
     if (readiness !== "ready") return { state: readiness };
-  } else if (currentApproval(state, parsed.value.subjectId, now)?.origin !== origin) {
+  } else if (renewalOrigin(state, parsed.value.subjectId, now) !== origin) {
     return { state: "unavailable" };
   }
   const challenge = newChallenge(state, parsed.value.purpose, parsed.value.subjectId, origin, now);
@@ -321,6 +365,31 @@ function verifyProof(
   );
 }
 
+function grantWindow(
+  state: ApprovalState,
+  approvalId: string,
+  publicKey: BrowserApprovalPublicKey,
+  origin: string,
+  mint: SessionMint,
+): WindowRenewalCookie {
+  const token = state.windows.add({
+    approvalId,
+    publicKey,
+    origin,
+    sessionId: mint.session.sessionId,
+  });
+  return { name: windowRenewalCookieName(origin), token };
+}
+
+function withRenewalCookie(
+  result: BrowserApprovalCompletion,
+  windowRenewal: WindowRenewalCookie | undefined,
+): BrowserApprovalCompletion {
+  return result.state === "active" && windowRenewal !== undefined
+    ? { ...result, windowRenewal }
+    : result;
+}
+
 function finishRequest(
   state: ApprovalState,
   request: PendingRequest,
@@ -338,8 +407,11 @@ function finishRequest(
       : state.registry.rotate(request.sessionId, { onlyIfIdle: true, correlationId });
   if (mint === undefined) return { state: "unavailable" };
   request.sessionId = mint.session.sessionId;
+  const windowRenewal = decision.remember
+    ? undefined
+    : grantWindow(state, decision.approvalId, request.publicKey, request.origin, mint);
   const touched = approval === undefined ? undefined : { ...approval, lastUsedAtMs: now };
-  return completion(state, mint, touched, correlationId);
+  return withRenewalCookie(completion(state, mint, touched, correlationId), windowRenewal);
 }
 
 function completeRequest(
@@ -409,11 +481,83 @@ function renewApproval(
   );
 }
 
+function renewWindow(
+  state: ApprovalState,
+  challenge: BrowserApprovalChallenge,
+  signature: string,
+  now: number,
+  correlationId: string,
+  cookies: PresentedCookies,
+): BrowserApprovalCompletion {
+  const grant = state.windows.current(challenge.subjectId);
+  const name = windowRenewalCookieName(challenge.origin);
+  const token = cookies.named(name);
+  if (
+    grant?.origin !== challenge.origin ||
+    token === undefined ||
+    !state.windows.holdsRenewal(grant.approvalId, token) ||
+    !verifyProof(grant.publicKey, challenge, signature)
+  )
+    return { state: "unavailable" };
+  // A session still alive under this grant is rotated, never doubled.
+  const live = state.registry.inspectSession(grant.sessionId) !== undefined;
+  const mint = live
+    ? state.registry.rotate(grant.sessionId, { onlyIfIdle: true, correlationId })
+    : state.registry.mintForApproval(
+        "Open window",
+        { approvalId: grant.approvalId, expiresAtMs: now + WINDOW_SESSION_LIFETIME_MS },
+        grant.sessionId,
+      );
+  if (mint === undefined) return { state: "unavailable" };
+  grant.sessionId = mint.session.sessionId;
+  return withRenewalCookie(completion(state, mint, undefined, correlationId), { name, token });
+}
+
+function renew(
+  state: ApprovalState,
+  challenge: BrowserApprovalChallenge,
+  signature: string,
+  now: number,
+  correlationId: string,
+  cookies: PresentedCookies,
+): BrowserApprovalCompletion {
+  return state.windows.current(challenge.subjectId) === undefined
+    ? renewApproval(state, challenge, signature, now, correlationId)
+    : renewWindow(state, challenge, signature, now, correlationId, cookies);
+}
+
+function adoptWindow(
+  state: ApprovalState,
+  mint: SessionMint,
+  key: unknown,
+  origin: string,
+): WindowRenewalCookie | undefined {
+  if (!isBrowserApprovalPublicKey(key) || !isBrowserApprovalOrigin(origin) || !usableKey(key))
+    return undefined;
+  return grantWindow(state, windowApprovalId(key), { x: key.x, y: key.y }, origin, mint);
+}
+
+// A browser that receives a session no longer needs what renews the one it held before.
+function retireReplaced(
+  state: ApprovalState,
+  result: BrowserApprovalCompletion,
+  origin: string,
+  cookies: PresentedCookies,
+): BrowserApprovalCompletion {
+  if (result.state !== "active") return result;
+  const held = cookies.named(windowRenewalCookieName(origin));
+  // A window renewal keeps the cookie it presented; any other new session gives it up.
+  if (held !== undefined && held !== result.windowRenewal?.token)
+    state.windows.retireHeld(held, "replaced");
+  return result;
+}
+
 function proveApproval(
   state: ApprovalState,
   input: unknown,
   origin: string,
   correlationId: string,
+  cookies: PresentedCookies,
 ): BrowserApprovalCompletion {
   const parsed = validateBrowserApprovalProofInput(input);
   const now = observedTime(state);
@@ -423,7 +567,7 @@ function proveApproval(
   if (challenge?.origin !== origin || now < challenge.issuedAtMs) return { state: "unavailable" };
   return challenge.purpose === "complete"
     ? completeRequest(state, challenge, parsed.value.signature, now, correlationId)
-    : renewApproval(state, challenge, parsed.value.signature, now, correlationId);
+    : renew(state, challenge, parsed.value.signature, now, correlationId, cookies);
 }
 
 function managementSnapshot(
@@ -445,25 +589,53 @@ function managementSnapshot(
 }
 
 function sessionApprovalDescriptors(state: ApprovalState): readonly BrowserApprovalDescriptor[] {
-  const approvals: BrowserApprovalDescriptor[] = [];
-  for (const request of state.requests.values()) {
-    const decision = request.decision;
-    if (decision?.remember !== false) continue;
-    const session =
-      request.sessionId === undefined
-        ? undefined
-        : state.registry.inspectSession(request.sessionId);
-    if (request.sessionId !== undefined && session === undefined) continue;
-    approvals.push({
-      approvalId: decision.approvalId,
-      remembered: false,
-      approvedAtMs: decision.approvedAtMs,
-      expiresAtMs: decision.expiresAtMs,
-      lastUsedAtMs: session?.lastSeenAtMs ?? decision.approvedAtMs,
-      publicKeyFingerprint: request.descriptor.publicKeyFingerprint,
-    });
+  const windows = state.windows.list().map((grant) => ({
+    approvalId: grant.approvalId,
+    remembered: false,
+    approvedAtMs: grant.grantedAtMs,
+    expiresAtMs: grant.lastUseAtMs + WINDOW_GRANT_QUIET_LIMIT_MS,
+    lastUsedAtMs: grant.lastUseAtMs,
+    publicKeyFingerprint: fingerprint(grant.publicKey),
+  }));
+  return [...windows, ...openSessionDecisions(state)];
+}
+
+// Approved here and not yet completed by its browser: visible and revocable already.
+function openSessionDecisions(state: ApprovalState): readonly BrowserApprovalDescriptor[] {
+  return [...state.requests.values()].flatMap(({ decision, sessionId, descriptor }) =>
+    decision?.remember !== false || sessionId !== undefined
+      ? []
+      : [
+          {
+            approvalId: decision.approvalId,
+            remembered: false,
+            approvedAtMs: decision.approvedAtMs,
+            expiresAtMs: decision.expiresAtMs,
+            lastUsedAtMs: decision.approvedAtMs,
+            publicKeyFingerprint: descriptor.publicKeyFingerprint,
+          },
+        ],
+  );
+}
+
+function revokeWindow(state: ApprovalState, id: string): boolean {
+  const sessionId = state.windows.revoke(id);
+  if (sessionId !== undefined) state.registry.revoke(sessionId);
+  return sessionId !== undefined;
+}
+
+// The requests and open challenges of a revoked approval; returns how many requests went.
+function forgetApprovalRequests(state: ApprovalState, id: string): number {
+  const subjects = new Set([id]);
+  for (const [requestId, request] of state.requests) {
+    if (request.decision?.approvalId !== id) continue;
+    state.requests.delete(requestId);
+    subjects.add(requestId);
   }
-  return approvals;
+  for (const [challengeId, challenge] of state.challenges) {
+    if (subjects.has(challenge.subjectId)) state.challenges.delete(challengeId);
+  }
+  return subjects.size - 1;
 }
 
 function revokeApproval(
@@ -475,27 +647,31 @@ function revokeApproval(
   if (state.registry.verify(cookie, observation) === undefined || observedTime(state) === undefined)
     return false;
   const removed = state.store.remove(id);
+  const endedWindow = revokeWindow(state, id);
   const revokedSessions = state.registry.revokeApproval(id);
-  const revokedSubjects = new Set([id]);
-  for (const [requestId, request] of state.requests) {
-    if (request.decision?.approvalId !== id) continue;
-    state.requests.delete(requestId);
-    revokedSubjects.add(requestId);
-  }
-  for (const [challengeId, challenge] of state.challenges) {
-    if (revokedSubjects.has(challenge.subjectId)) state.challenges.delete(challengeId);
-  }
-  return removed || revokedSessions > 0 || revokedSubjects.size > 1;
+  const forgottenRequests = forgetApprovalRequests(state, id);
+  return removed || endedWindow || revokedSessions > 0 || forgottenRequests > 0;
 }
 
 export function createBrowserApprovalService(deps: {
   readonly registry: SessionRegistry;
   readonly store: BrowserApprovalStore;
   readonly now?: () => number;
+  /** Whether anything in this process is working; open windows do not go quiet meanwhile. */
+  readonly isWorking?: () => boolean;
+  readonly activityLog?: ServerLogSink | undefined;
 }): BrowserApprovalService {
+  const now = deps.now ?? Date.now;
   const state: ApprovalState = {
-    ...deps,
-    now: deps.now ?? Date.now,
+    registry: deps.registry,
+    store: deps.store,
+    now,
+    windows: createWindowGrants({
+      now,
+      isWorking: deps.isWorking ?? ((): boolean => false),
+      maxGrants: BROWSER_APPROVAL_MAX_RECORDS,
+      activityLog: deps.activityLog,
+    }),
     lastObservedAtMs: 0,
     installationId: deps.store.installationId(),
     serverInstanceId: randomBytes(16).toString("hex"),
@@ -510,8 +686,20 @@ export function createBrowserApprovalService(deps: {
       approveRequest(state, cookie, input, observation),
     challenge: (input, origin): BrowserApprovalChallengeResult =>
       issueChallenge(state, input, origin),
-    prove: (input, origin, correlationId = UNKNOWN_CORRELATION_ID): BrowserApprovalCompletion =>
-      proveApproval(state, input, origin, correlationId),
+    prove: (
+      input,
+      origin,
+      correlationId = UNKNOWN_CORRELATION_ID,
+      cookies = NO_COOKIES,
+    ): BrowserApprovalCompletion => {
+      const result = proveApproval(state, input, origin, correlationId, cookies);
+      return retireReplaced(state, result, origin, cookies);
+    },
     revoke: (cookie, id, observation): boolean => revokeApproval(state, cookie, id, observation),
+    adoptWindow: (mint, key, origin): WindowRenewalCookie | undefined =>
+      adoptWindow(state, mint, key, origin),
+    noteUse: state.windows.noteUse,
+    endWindow: state.windows.revokeSession,
+    retireHeldWindow: state.windows.retireHeld,
   };
 }

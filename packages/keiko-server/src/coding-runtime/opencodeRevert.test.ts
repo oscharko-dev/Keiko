@@ -54,6 +54,9 @@ import {
 } from "../../../../tests/support/symlink-fixture.js";
 import {
   beginOpenCodeTurnImages,
+  endOpenCodeTurn,
+  noteOpenCodeUnnamedWrite,
+  resumeOpenCodeTurn,
   createOpenCodeRevertRunPort,
   newestTurnBoundary,
   noteOpenCodeEditTargets,
@@ -242,6 +245,15 @@ async function agentWrote(
   noteOpenCodeEditTargets(run, key, files);
   recordOpenCodeEditSettled(run, key, undefined);
   await run.agentImages?.work;
+}
+
+/** The runtime's own restore: it writes every named file back whole. */
+function restoring(root: string, files: readonly string[]): () => Promise<never> {
+  return () => {
+    for (const file of files) writeFileSync(join(root, file), "before\n");
+    const staged = { messageId: "msg_turn_user", files: files.map((file) => diff(file)) };
+    return Promise.resolve(staged as never);
+  };
 }
 
 describe("newestTurnBoundary", () => {
@@ -470,6 +482,70 @@ describe("undo of the newest turn", () => {
       reason: "workspace-changed",
     });
     expect(client.stageRevert).not.toHaveBeenCalled();
+  });
+
+  // Two windows may work in one folder on purpose, and a person may edit there: the runtime's turn
+  // diff is the whole folder's, so it lists their files too, and it restores whole files.
+  it("never undoes a file somebody else wrote while the turn ran", async () => {
+    const root = workspace({ "a.txt": "before\n", "b.txt": "before\n" });
+    const { port, run, settled } = subject({
+      root,
+      image: false,
+      files: [diff("a.txt"), diff("b.txt")],
+      stage: restoring(root, ["a.txt", "b.txt"]),
+    });
+    beginOpenCodeTurnImages(run);
+    const key = openCodeNativeCallKey("msg_turn_reply", "call_edit");
+    noteOpenCodeEditTargets(run, key, ["a.txt"]);
+    writeFileSync(join(root, "a.txt"), "this turn's edit\n");
+    recordOpenCodeEditSettled(run, key, undefined);
+    writeFileSync(join(root, "b.txt"), "the other window's work\n");
+    recordOpenCodeTurnImage(run, createBufferedServerLogSink());
+    await settled;
+    await run.turnImage;
+    const outcome = await port.revertTurn(RUN_ID, "undo");
+
+    expect(readFileSync(join(root, "b.txt"), "utf8")).toBe("the other window's work\n");
+    expect(outcome).toEqual({ ok: false, reason: "workspace-changed" });
+  });
+
+  it.each([
+    ["its own command wrote", "nobody", true],
+    ["a command wrote while another turn worked in the folder", "turn", false],
+    ["a command wrote while a person saved a file", "person", false],
+  ])("undoes what %s only when nobody else was at work", async (_name, who, undone) => {
+    const root = workspace({ "a.txt": "before\n" });
+    const stage = restoring(root, ["a.txt"]);
+    const { port, run } = subject({ root, image: false, stage });
+    beginOpenCodeTurnImages(run);
+    const other: OpenCodeRevertRun = { ...run, runId: "run-other", agentImages: undefined };
+    if (who === "turn") beginOpenCodeTurnImages(other);
+    noteOpenCodeUnnamedWrite(run);
+    if (who === "person") await runHumanWorkspaceWrite(root, () => Promise.resolve());
+    writeFileSync(join(root, "a.txt"), "written by a command\n");
+    recordOpenCodeTurnImage(run, createBufferedServerLogSink());
+    await run.turnImage;
+    endOpenCodeTurn(other);
+    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: undone });
+  });
+
+  it("counts what was saved between a turn and the step that continues it", async () => {
+    const root = workspace({ "a.txt": "before\n" });
+    const { port, run } = subject({ root, image: false, stage: restoring(root, ["a.txt"]) });
+    beginOpenCodeTurnImages(run);
+    noteOpenCodeUnnamedWrite(run);
+    recordOpenCodeTurnImage(run, createBufferedServerLogSink());
+    await run.turnImage;
+    await runHumanWorkspaceWrite(root, () => {
+      writeFileSync(join(root, "a.txt"), "saved by a person\n");
+      return Promise.resolve();
+    });
+    resumeOpenCodeTurn(run);
+    recordOpenCodeTurnImage(run, createBufferedServerLogSink());
+    await run.turnImage;
+
+    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: false });
+    expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("saved by a person\n");
   });
 
   it("undoes a turn in flight whose changed files its own native edits wrote", async () => {

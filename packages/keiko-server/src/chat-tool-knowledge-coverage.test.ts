@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { knowledgeTurnCoverage as sharedKnowledgeTurnCoverage } from "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage";
+import {
+  KEIKO_INVENTORY_CALL_ID_PREFIX,
+  keikoInventoryCallIds,
+  knowledgeTurnCoverage as sharedKnowledgeTurnCoverage,
+} from "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   CatalogJsonObject,
@@ -403,7 +407,7 @@ describe("a completed draft batch covers the requirements it drafted (#4292)", (
   });
 });
 
-describe("incidental Knowledge inventory while creating a named complete draft (#4321)", () => {
+describe("Keiko's own Knowledge listing is never the model's unfinished read (#4321)", () => {
   const context = { incidentalReadCallIds: ["runtime-inventory"] };
   const partialRead: ChatToolExchange = {
     ...exchange(
@@ -489,7 +493,17 @@ describe("incidental Knowledge inventory while creating a named complete draft (
     expect(knowledgeCoverageReceipt(partialRead)).toMatchObject({ nextCursor: "inventory-next" });
   });
 
-  it("keeps an existing-only replay strict when unnamed or durably uncertain", () => {
+  /** The same page opened by the model itself: whatever settles Keiko's listing, this one stays. */
+  const modelPage: ChatToolExchange = {
+    ...partialRead,
+    call: { ...partialRead.call, id: "model-inventory" },
+  };
+  function expectOnlyModelPagePending(...others: readonly ChatToolExchange[]): void {
+    expect(knowledgeTurnCoverage([partialRead, ...others], context)?.pendingPageCount).toBe(0);
+    expect(knowledgeTurnCoverage([modelPage, ...others], context)?.pendingPageCount).toBe(1);
+  }
+
+  it("settles only its own listing, whether a replay is unnamed or durably uncertain", () => {
     const produced = draftResult("https://jira.example.invalid", [
       { ref: "task", state: "existing", issueKey: "SYN-1" },
     ]);
@@ -502,12 +516,12 @@ describe("incidental Knowledge inventory while creating a named complete draft (
       mutationOutcome: "unknown",
     };
 
-    expect(knowledgeTurnCoverage([partialRead, unnamed], context)?.pendingPageCount).toBe(1);
-    expect(knowledgeTurnCoverage([partialRead, uncertain], context)?.pendingPageCount).toBe(1);
+    expectOnlyModelPagePending(unnamed);
+    expectOnlyModelPagePending(uncertain);
   });
 
   it.each(["pending", "uncertain"] as const)(
-    "keeps a real existing-item replay strict with another %s item",
+    "settles only its own listing for a replay with another %s item",
     (state) => {
       const produced = draftResult("https://jira.example.invalid", [
         { ref: "first", state: "existing", issueKey: "SYN-1" },
@@ -528,7 +542,7 @@ describe("incidental Knowledge inventory while creating a named complete draft (
         mutationOutcome: state === "pending" ? "not-dispatched" : "unknown",
       };
 
-      expect(knowledgeTurnCoverage([partialRead, replay], context)?.pendingPageCount).toBe(1);
+      expectOnlyModelPagePending(replay);
     },
   );
 
@@ -560,9 +574,74 @@ describe("incidental Knowledge inventory while creating a named complete draft (
     },
   );
 
-  it("keeps the same unfinished inventory pending without successful creation or staging", () => {
-    expect(knowledgeTurnCoverage([partialRead], context)?.pendingPageCount).toBe(1);
-    expect(knowledgeTurnCoverage([partialRead])?.pendingPageCount).toBe(1);
+  it("does not ask for the rest of Keiko's own listing after an ordinary question", () => {
+    const coverage = requiredCoverage([partialRead]);
+    expect(knowledgeCoverageCorrection(coverage)).toContain("same selection");
+    const ordinary = knowledgeTurnCoverage([partialRead], context);
+    expect(ordinary).toEqual({ ...coverage, pendingPageCount: 0 });
+    expect(ordinary === undefined ? "" : knowledgeCoverageCorrection(ordinary)).toBeUndefined();
+    expectOnlyModelPagePending();
+  });
+
+  it("counts a listing the model continued itself until its last page", () => {
+    const page = (id: string, cursor: string, nextCursor?: string): ChatToolExchange => ({
+      ...exchange(
+        {
+          outcome: "succeeded",
+          view: "inventory",
+          items: [],
+          ...(nextCursor === undefined ? {} : { nextCursor }),
+        },
+        {},
+        "keiko.knowledge.documents",
+      ),
+      call: { id, name: "knowledge_documents", arguments: { view: "inventory", cursor } },
+    });
+    const second = page("model-second", "inventory-next", "inventory-last");
+    const last = page("model-last", "inventory-last");
+    expect(knowledgeTurnCoverage([partialRead, second], context)?.pendingPageCount).toBe(1);
+    expect(knowledgeTurnCoverage([partialRead, second, last], context)?.pendingPageCount).toBe(0);
+  });
+
+  it("keeps a page the model left open when a retry lists the sources again", () => {
+    const relisted: ChatToolExchange = {
+      ...partialRead,
+      call: { ...partialRead.call, id: "runtime-inventory-retry" },
+    };
+    const retry = { incidentalReadCallIds: ["runtime-inventory", "runtime-inventory-retry"] };
+    const pending = (...exchanges: readonly ChatToolExchange[]): number | undefined =>
+      knowledgeTurnCoverage(exchanges, retry)?.pendingPageCount;
+    expect(pending(partialRead, relisted)).toBe(0);
+    expect(pending(partialRead, modelPage, relisted)).toBe(1);
+    const page = (cursor: string, nextCursor?: string): ChatToolExchange =>
+      exchange(
+        { outcome: "succeeded", view: "inventory", items: [], nextCursor },
+        { view: "inventory", cursor },
+        "keiko.knowledge.documents",
+      );
+    const second = page("inventory-next", "inventory-last");
+    expect(pending(partialRead, second, relisted)).toBe(1);
+    const last = page("inventory-last");
+    expect(pending(partialRead, second, relisted, last)).toBe(0);
+    expect(pending(partialRead, second, relisted, second)).toBe(1);
+    expect(pending(partialRead, second, relisted, second, last)).toBe(0);
+    expect(pending(partialRead, second, relisted, page("elsewhere"))).toBe(1);
+  });
+
+  it("exempts only the first page, whatever id a later one carries", () => {
+    const forged: ChatToolExchange = {
+      ...partialRead,
+      call: { ...partialRead.call, arguments: { view: "inventory", cursor: "inventory-next" } },
+    };
+    expect(knowledgeTurnCoverage([forged], context)?.pendingPageCount).toBe(1);
+  });
+
+  it("recognises Keiko's listing in a stored transcript by its call id alone", () => {
+    const stored: ChatToolExchange = {
+      ...partialRead,
+      call: { ...partialRead.call, id: `${KEIKO_INVENTORY_CALL_ID_PREFIX}1` },
+    };
+    expect(keikoInventoryCallIds([stored, modelPage])).toEqual([stored.call.id]);
   });
 
   it("does not infer incidental origin from a call ID, display alias or missing context", () => {
@@ -586,7 +665,7 @@ describe("incidental Knowledge inventory while creating a named complete draft (
       tool: "keiko.knowledge.review",
       args: { documentScope: "aaaaaaaa" },
     },
-  ])("retains every strict stream when the model requests $name", ({ tool, args }) => {
+  ])("keeps the stream of the model's own $name pending", ({ tool, args }) => {
     const requested = exchange(
       { outcome: "succeeded", view: args.view ?? "review", nextCursor: "model-next" },
       args,
@@ -596,32 +675,30 @@ describe("incidental Knowledge inventory while creating a named complete draft (
     const observed = knowledgeTurnCoverage([partialRead, requested, stage], context);
 
     expect(strict.pendingPageCount).toBe(2);
-    expect(observed).toEqual(strict);
+    // A review works through the listed documents, so the unseen rest of the listing stays open.
+    const pendingPageCount = tool === "keiko.knowledge.review" ? 2 : 1;
+    expect(observed).toEqual({ ...strict, pendingPageCount });
     expect(knowledgeCoverageCorrection(strict)).toContain("same selection");
   });
 
-  it("keeps the inventory required even after a completed model-origin page", () => {
+  it("requires nothing more after a completed model-origin page", () => {
     const requested = exchange({ outcome: "succeeded", view: "units", items: [] });
-    expect(knowledgeTurnCoverage([partialRead, requested, stage], context)?.pendingPageCount).toBe(
-      1,
-    );
+    expectOnlyModelPagePending(requested, stage);
   });
 
   it.each([
     { name: "another Jira mutation", tool: "keiko.jira.comment" },
     { name: "a foreign write", tool: "external.write" },
-  ])("keeps incidental inventory pending when a create is mixed with $name", ({ tool }) => {
+  ])("settles only its own listing when a create is mixed with $name", ({ tool }) => {
     const otherWrite: ChatToolExchange = {
       ...exchange({ outcome: "succeeded" }, {}, tool),
       mutationOutcome: "succeeded",
     };
 
-    expect(
-      knowledgeTurnCoverage([partialRead, create, otherWrite], context)?.pendingPageCount,
-    ).toBe(1);
+    expectOnlyModelPagePending(create, otherWrite);
   });
 
-  it("keeps incidental inventory pending when a whole-Pod batch precedes a named draft", () => {
+  it("settles only its own listing when a whole-Pod batch precedes a named draft", () => {
     const batch = exchange(
       {
         outcome: "succeeded",
@@ -634,7 +711,7 @@ describe("incidental Knowledge inventory while creating a named complete draft (
     );
     const coverage = knowledgeTurnCoverage([partialRead, batch, draft], context);
 
-    expect(coverage?.pendingPageCount).toBe(1);
+    expectOnlyModelPagePending(batch, draft);
     expect(coverage?.draftBatchCoveredRequirementCount).toBe(1);
   });
 
@@ -661,8 +738,8 @@ describe("incidental Knowledge inventory while creating a named complete draft (
       value: exchange({ ...draftData, pendingCount: 1 }, reference, "keiko.jira.draft"),
     },
     { name: "unnamed draft", value: exchange(draftData, {}, "keiko.jira.draft") },
-  ])("does not discharge the inventory for $name", ({ value }) => {
-    expect(knowledgeTurnCoverage([partialRead, value], context)?.pendingPageCount).toBe(1);
+  ])("settles only its own listing for $name", ({ value }) => {
+    expectOnlyModelPagePending(value);
   });
 
   it("never exempts a requirements read merely because its ID was attested", () => {

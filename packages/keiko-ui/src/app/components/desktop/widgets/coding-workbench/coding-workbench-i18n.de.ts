@@ -779,7 +779,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.blocked.pairing":
     "Keiko prüft noch, ob diese Browsersitzung gekoppelt ist.",
   "codingWorkbench.composer.blocked.unpaired":
-    "Diese Browsersitzung ist nicht gekoppelt; Keiko kann hier keinen Coding-Lauf starten. Öffne Keiko über den Launcher und versuche es erneut.",
+    "Dieser Browser ist nicht verbunden; Keiko kann hier keinen Coding-Lauf starten. Wähle „Browser verbinden“ und versuche es erneut.",
   "codingWorkbench.composer.blocked.modelSource": "Keiko prüft noch die Modellquelle.",
   "codingWorkbench.composer.blocked.workspace": "Keiko prüft noch den Task-Workspace.",
   "codingWorkbench.composer.blocked.runtime": "Keiko prüft noch die Coding-Runtime.",
@@ -812,8 +812,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.questions.submitting": "Deine Antwort wird übermittelt…",
   "codingWorkbench.questions.terminal": "Der Coding-Lauf ist beendet.",
   "codingWorkbench.questions.unpaired":
-    "Dieses Fenster ist nicht für Frageinhalte gekoppelt. Starte Keiko über den Launcher neu, um eine neue App-Sitzung zu koppeln.",
-  "codingWorkbench.pairing.unpaired": "Workbench nicht gekoppelt. Keiko über den Launcher öffnen.",
+    "Dieser Browser ist nicht verbunden, daher kann die Frage nicht angezeigt werden. Wähle „Browser verbinden“, um weiterzuarbeiten.",
+  "codingWorkbench.pairing.unpaired":
+    "Dieser Browser ist nicht verbunden. Wähle „Browser verbinden“, um weiterzuarbeiten.",
   "codingWorkbench.questions.answerFailed":
     "Deine Antwort wurde nicht angenommen ({code}). Die Frage ist weiterhin offen — sende sie erneut.",
   "codingWorkbench.questions.answerRejected":
@@ -896,7 +897,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeMultiRoot":
     "Dieses Repository ist ein Ordner eines Arbeitsbereichs mit mehreren Ordnern und lässt sich hier nicht entfernen. Entferne es zuerst in Dateien aus diesem Arbeitsbereich.",
   "codingWorkbench.repository.removeNotPaired":
-    "Zum Löschen des Coding-Verlaufs muss dieses Fenster mit Keiko gekoppelt sein, daher wurde nichts entfernt. Öffne Keiko über den Launcher und entferne das Repository dort.",
+    "Zum Löschen des Coding-Verlaufs muss dieser Browser verbunden sein, daher wurde nichts entfernt. Schließe diesen Dialog, wähle „Browser verbinden“ und entferne das Repository erneut.",
   "codingWorkbench.repository.removeRunActive":
     "Ein Coding-Lauf dieses Repositorys ist noch aktiv. Öffne diesen Lauf in der Coding Workbench und wähle „Lauf anhalten“ und entferne das Repository dann. Wird kein Lauf angezeigt, starte Keiko neu.",
   "codingWorkbench.repository.removeOptionHint": "{path} · wähle es, um es aus Keiko zu entfernen",
@@ -1116,9 +1117,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Aufgaben-Workspace-Bindung des Laufs ist nicht mehr verfügbar. Es wird kein Diff angezeigt.",
   "codingWorkbench.changes.unavailable": "Änderungen sind nicht verfügbar",
   "codingWorkbench.changes.unavailableLine":
-    "Die App-Sitzung muss möglicherweise erneut gekoppelt werden; es wird kein veralteter Diff angezeigt.",
+    "Dieser Browser ist möglicherweise nicht verbunden; es wird kein veralteter Diff angezeigt.",
   "codingWorkbench.changes.unpaired":
-    "Browserfenster nicht gekoppelt — öffne Keiko über den Launcher, um den Aufgaben-Workspace dieses Laufs zu lesen. Es wird kein Diff angezeigt.",
+    "Dieser Browser ist nicht verbunden, daher wird kein Diff angezeigt. Wähle „Browser verbinden“, um den Aufgaben-Workspace dieses Laufs zu lesen.",
   "codingWorkbench.changes.error": "Änderungen konnten nicht aktualisiert werden",
   "codingWorkbench.changes.asOf": "Stand {head}",
   "codingWorkbench.changes.empty":
@@ -1412,7 +1413,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.research.requestLine": "Angefragter Pfad und Suchtext",
   "codingWorkbench.approval.research.loading": "Ziel wird geladen …",
   "codingWorkbench.approval.research.unavailable":
-    "Ziel nicht abrufbar. Fenster erneut koppeln, um es vor der Entscheidung zu sehen.",
+    "Ziel nicht abrufbar. Ist dieser Browser nicht verbunden, wähle „Browser verbinden“, um es vor der Entscheidung zu sehen.",
   "codingWorkbench.approval.research.retry": "Ziel erneut laden",
   "codingWorkbench.draftDelivery.title": "Repository-Übermittlung",
   "codingWorkbench.draftDelivery.phase.push-proposed": "Push wartet auf Freigabe",
@@ -1642,7 +1643,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Zeilenzahlen sind nicht verfügbar, weil eine Datei zu groß zum Zählen ist.",
   "codingWorkbench.approval.changes.loading": "Geänderte Dateien werden geladen …",
   "codingWorkbench.approval.changes.unavailable":
-    "Geänderte Dateien nicht abrufbar. Fenster erneut koppeln, um sie vor der Entscheidung zu sehen.",
+    "Geänderte Dateien nicht abrufbar. Ist dieser Browser nicht verbunden, wähle „Browser verbinden“, um sie vor der Entscheidung zu sehen.",
   "codingWorkbench.approval.changes.retry": "Geänderte Dateien erneut laden",
   "codingWorkbench.approval.help":
     "Unverarbeitete Befehle, Prompts, Diffs und Dateiinhalte bleiben verborgen.",
@@ -1694,7 +1695,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Genehmigung ist gesperrt, weil diese Anfrage weder Befehl noch Pfad noch Adresse nennt. Ablehnen lässt den Agenten weiterarbeiten.",
   "codingWorkbench.approval.native.loading": "Angeforderte Aktion wird geladen…",
   "codingWorkbench.approval.native.unavailable":
-    "Die angeforderte Aktion ist nicht abrufbar. Fenster erneut koppeln, um sie vor der Entscheidung zu sehen.",
+    "Die angeforderte Aktion ist nicht abrufbar. Ist dieser Browser nicht verbunden, wähle „Browser verbinden“, um sie vor der Entscheidung zu sehen.",
   "codingWorkbench.approval.native.retry": "Angeforderte Aktion erneut laden",
   "codingWorkbench.approval.native.permission.shell": "Shell-Befehl",
   "codingWorkbench.approval.native.permission.edit": "Dateiänderung",
@@ -1813,6 +1814,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.protection.windows.body":
     "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
   "codingWorkbench.protection.windows.detail": String.raw`Keikos Hilfsprogramm für die Sandbox, keiko-runtime-supervisor.exe, ist auf diesem Computer nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Du musst nichts tun. Falls deine Organisation das Programm blockiert, kann deine IT es über den Hash der Datei freigeben, der sich mit einem Update ändern kann. Die Datei liegt im Ordner runtime\native der Keiko-Installation. Keiko startet eine geprüfte Kopie davon aus einem temporären Ordner, deshalb reicht eine Regel für den Pfad nicht.`,
+  "codingWorkbench.protection.unanswered.body":
+    "Die Prüfung vor dem Start des Sandbox-Hilfsprogramms bekam innerhalb einer Minute keine Antwort. Der Lauf hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter.",
+  "codingWorkbench.protection.unanswered.detail": String.raw`Keikos Prüfung vor dem Start des Sandbox-Hilfsprogramms hat innerhalb einer Minute keine Antwort bekommen. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Du musst nichts tun: Sobald das Hilfsprogramm die Prüfung richtig beantwortet, nutzt der nächste Lauf wieder die Sandbox. Bleibt es dabei, frag deine IT, ob die Anwendungskontrolle keiko-runtime-supervisor.exe im Ordner runtime\native der Keiko-Installation oder Windows PowerShell aufhält.`,
   "codingWorkbench.protection.macos.title": "Die macOS-Sandbox grenzt diesen Lauf ein",
   "codingWorkbench.protection.macos.body":
     "Keiko kann nicht unabhängig bestätigen, wann die Prozesse des Laufs enden. Du musst nichts tun.",
@@ -1885,10 +1889,21 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.native-mcp-starting-changed": "MCP-Serverstart aktualisiert",
   "codingWorkbench.event.native-agent-models-refused":
     "Agenten-Modelleinstellungen nicht verwendet",
+  "codingWorkbench.event.native-project-agents-refused": "Projekt-Agenten nicht angeboten",
+  "codingWorkbench.projectAgents.restriction":
+    "In diesem Lauf nicht angeboten: {names}. Der Projekt-Agent legt eigene Berechtigungs- oder Werkzeugregeln fest, die Keiko nicht umsetzen kann. Entferne diese Einstellungen beim Agenten, um ihn zu nutzen; dann bestimmt der Modus des Laufs, was er darf.",
+  "codingWorkbench.projectAgents.reserved-name":
+    "In diesem Lauf nicht verwendet: {names}. Der Name ist reserviert. Gib deinem Agenten im Projekt einen anderen Namen, um ihn zu nutzen.",
+  "codingWorkbench.projectAgents.invalid-name":
+    "In diesem Lauf nicht angeboten: {names}. Ein Agentenname beginnt mit einem Buchstaben und darf Kleinbuchstaben, Ziffern und einzelne Bindestriche enthalten, höchstens 48 Zeichen. Benenne ihn im Projekt um.",
+  "codingWorkbench.projectAgents.limit":
+    "In diesem Lauf nicht angeboten: {names}. Ein Lauf übernimmt nur eine begrenzte Anzahl und Größe von Projekt-Agenten. Entferne die, die du nicht brauchst.",
+  "codingWorkbench.projectAgents.unreadable":
+    "In diesem Lauf nicht angeboten: {names}. Keiko konnte die Definition des Agenten nicht lesen. Prüfe seine Einstellungen im Projekt und starte dann eine neue Aufgabe.",
   "codingWorkbench.event.agentModelsRefused":
-    "{count} Agenten-Modelleinstellungen in der Konfiguration wurden nicht verwendet: Entweder ist ein Agentenname ungültig, oder eine Einstellung nennt ein Modell, das das Keiko-Gateway nicht bereitstellt. Diese Agenten behalten das Modell, das eine andere Einstellung oder der Lauf ihnen gibt.",
+    "{count} Agenten-Modelleinstellungen in der Konfiguration wurden nicht verwendet: Entweder ist ein Agentenname ungültig, oder eine Einstellung nennt ein Modell, das das Keiko-Gateway nicht bereitstellt. Diese Agenten behalten das Modell, das eine andere Einstellung oder der Lauf ihnen gibt. Auch eine Einstellung für einen Agenten, den es in diesem Lauf nicht gibt, wird nicht verwendet.",
   "codingWorkbench.event.agentModelsRefused.one":
-    "1 Agenten-Modelleinstellung in der Konfiguration wurde nicht verwendet: Entweder ist der Agentenname ungültig, oder die Einstellung nennt ein Modell, das das Keiko-Gateway nicht bereitstellt. Dieser Agent behält das Modell, das eine andere Einstellung oder der Lauf ihm gibt.",
+    "1 Agenten-Modelleinstellung in der Konfiguration wurde nicht verwendet: Entweder ist der Agentenname ungültig, oder die Einstellung nennt ein Modell, das das Keiko-Gateway nicht bereitstellt. Dieser Agent behält das Modell, das eine andere Einstellung oder der Lauf ihm gibt. Auch eine Einstellung für einen Agenten, den es in diesem Lauf nicht gibt, wird nicht verwendet.",
   "codingWorkbench.event.model-gateway-retrying": "Modell-Gateway nicht erreichbar, neuer Versuch",
   "codingWorkbench.event.model-gateway-recovered": "Modell-Gateway antwortet wieder",
   "codingWorkbench.event.model-gateway-retry-stopped": "Wiederholung beim Modell-Gateway beendet",

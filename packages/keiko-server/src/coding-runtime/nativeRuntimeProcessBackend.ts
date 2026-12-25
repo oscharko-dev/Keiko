@@ -8,7 +8,10 @@ import {
   type HelperUnavailable,
 } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
-import { releaseAfterWindowsProbe } from "./windowsProgramProbe.js";
+import {
+  noteWindowsStartCheckUnanswered,
+  releaseAfterWindowsProbe,
+} from "./windowsProgramProbe.js";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -246,8 +249,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     let prepared: PreparedNativeHelper | undefined;
     try {
       const source = await prepareWindowsSupervisor(this.options, admission.signal, request.runId);
-      if ("unavailable" in source)
-        return this.unguardedFallback(request, source.unavailable, admission);
+      if ("unavailable" in source) return this.fallbackFor(request, source.unavailable, admission);
       const { copy } = source;
       prepared = preparedNativeHelper(copy, request.runId, admission);
       if (copy === undefined) return this.spawnConfined(request, sandbox, prepared);
@@ -261,7 +263,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       admission.signal.throwIfAborted();
       if (outcome !== "started") {
         prepared.discard();
-        return this.unguardedFallback(request, outcome, admission);
+        return this.fallbackFor(request, outcome, admission);
       }
       return await this.launchProbedTree(request, sandbox, prepared, admission);
     } catch (error) {
@@ -326,6 +328,16 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     )
       rememberWindowsProgramRefusal(prepared.copy.source, verdict);
     return native;
+  }
+
+  private fallbackFor(
+    request: RuntimeSupervisorLaunchRequest,
+    outcome: Parameters<typeof recordProcessGuardUnavailable>[2],
+    admission: RuntimeSpawnAdmission,
+  ): WindowsUnguardedRuntimeTree {
+    const tree = this.unguardedFallback(request, outcome, admission);
+    if (outcome === "probe-waiting") noteWindowsStartCheckUnanswered(request.runId);
+    return tree;
   }
 
   // #4931 (ADR-0043 D21): application control that blocks the supervisor copy must not block the

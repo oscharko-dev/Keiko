@@ -62,7 +62,7 @@ import {
   KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX,
 } from "./knowledge-tool-execution.js";
 import { buildRedactor } from "./deps.js";
-import { KNOWLEDGE_RESULT_SCHEMA } from "./knowledgeDocumentsTool.js";
+import { inventoryNextStep, KNOWLEDGE_RESULT_SCHEMA } from "./knowledgeDocumentsTool.js";
 import {
   createKnowledgeRetrievalTurn,
   knowledgeCitationReadout,
@@ -423,8 +423,26 @@ describe("managed scoped document access", () => {
       documentsNotExtracted: 1,
       documentsOmitted: 0,
     });
+    expect(pages.slice(0, 2)).toMatchObject([
+      { nextStep: expect.stringContaining("documents 1 to 20 of 65") as unknown },
+      { nextStep: expect.stringContaining("documents 21 to 40 of 65") as unknown },
+    ]);
+    expect(pages.at(-1)).not.toHaveProperty("nextStep");
     expect(pages.at(-1)?.coverage).toMatchObject({ atEnd: true, inventoryComplete: false });
     expect(pages.flatMap(items).some((item) => item.extractionStatus === "unsupported")).toBe(true);
+  });
+
+  it("never lets a page pass for the whole list, the last reachable one included", () => {
+    const first = inventoryNextStep({ offset: 0, next: 20, listable: 65 }, 65, false);
+    expect(first).toContain("Never present it as the complete list");
+    expect(first).toContain("continue with nextCursor to the last page");
+    const last = { offset: 9_980, next: 10_000, listable: 10_000 };
+    expect(inventoryNextStep(last, 10_050, false)).toContain("9981 to 10000 of 10050");
+    expect(inventoryNextStep(last, 10_050, false)).toContain("Only the first 10000");
+    expect(inventoryNextStep(last, 10_050, false)).not.toContain("nextCursor");
+    expect(inventoryNextStep(last, 10_000, false)).toBeUndefined();
+    expect(inventoryNextStep(last, 10_000, true)).toContain("could not be read");
+    expect(inventoryNextStep({ offset: 0, next: 0, listable: 0 }, 0, false)).toBeUndefined();
   });
 
   it("reads successive immutable source ranges and refuses stale, foreign and revoked references", async () => {

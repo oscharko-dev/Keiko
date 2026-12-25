@@ -22,6 +22,7 @@ import {
   type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
 import {
+  keikoInventoryCallIds,
   knowledgeTurnCoverage,
   knowledgeCoverageIssues,
   type KnowledgeCoverageIssue,
@@ -85,6 +86,15 @@ function coverageIssueText(issue: KnowledgeCoverageIssue, t: OptionalWidgetTrans
     : t(COVERAGE_ISSUE_MESSAGES[issue.kind], { count: issue.count });
 }
 
+/** Keiko's own listing of the attached sources is no read the model left open. */
+function transcriptCoverageIssues(
+  exchanges: readonly ChatToolExchange[],
+): ReturnType<typeof knowledgeCoverageIssues> {
+  return knowledgeCoverageIssues(
+    knowledgeTurnCoverage(exchanges, { incidentalReadCallIds: keikoInventoryCallIds(exchanges) }),
+  );
+}
+
 /** Existing immutable receipts carry the same caveat through SSE, reconciliation and reload. */
 function KnowledgeCoverageNotice({
   transcript,
@@ -94,7 +104,7 @@ function KnowledgeCoverageNotice({
   readonly turnState: ChatTurnState | undefined;
 }): ReactNode {
   const t = useTranslate();
-  const issues = knowledgeCoverageIssues(knowledgeTurnCoverage(transcript?.exchanges ?? []));
+  const issues = transcriptCoverageIssues(transcript?.exchanges ?? []);
   if (turnState === "pending" || issues.length === 0) return null;
   return (
     <div className="grounded-uncertainty" role="alert">
@@ -705,8 +715,7 @@ function visibleToolCards(
         reads.cards.has(exchange.call.id) ||
         toolCardHasContent(exchange, turnState)),
   );
-  const notice =
-    turnState !== "pending" && knowledgeCoverageIssues(knowledgeTurnCoverage(all)).length > 0;
+  const notice = turnState !== "pending" && transcriptCoverageIssues(all).length > 0;
   return { exchanges, cards: exchanges.length > 0 || notice };
 }
 export function JiraChatTools({

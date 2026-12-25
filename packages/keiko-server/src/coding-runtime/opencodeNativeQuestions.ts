@@ -10,6 +10,7 @@ import type { OpenCodeNativeSessionRelation } from "./opencodeNativePolicy.js";
 import { admitNativeChildren, type NativeSessionTreeRun } from "./opencodeNativeSessionTree.js";
 import { answerOpenCodeV2Form, projectOpenCodeV2Form, v2FormId } from "./opencodeV2Questions.js";
 import type { OpenCodeV2HttpClient } from "./opencodeV2HttpClient.js";
+import { syncChildQuestions } from "./codingRuntimeSnapshotStore.js";
 
 /**
  * The human's side of a native run's questions (#3897 review, PR #4064). A native question belongs
@@ -178,6 +179,12 @@ async function listQuestions(
     const routing = await routeForms(deps);
     if (!deps.open()) return [];
     noteListed(deps, routing);
+    syncChildQuestions(
+      deps.runId,
+      routing.routed.flatMap(({ relation, sessionId }) =>
+        relation === "child" ? [sessionId] : [],
+      ),
+    );
     // One form at a time: the Activity Log records each refused form's dismissal right after its
     // refusal, so the evidence of every form stays together.
     const represent = async (

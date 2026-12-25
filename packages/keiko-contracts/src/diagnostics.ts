@@ -2744,6 +2744,7 @@ export const CLIENT_CODING_WORKBENCH_HELD_NOTICES = [
   "activity",
   "questions",
   "editor-bridge",
+  "checkout",
 ] as const;
 export type ClientCodingWorkbenchHeldNotice = (typeof CLIENT_CODING_WORKBENCH_HELD_NOTICES)[number];
 

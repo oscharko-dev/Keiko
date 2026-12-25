@@ -2019,6 +2019,14 @@
     "en": "chat only, no tools",
     "de": "nur Chat, keine Tools"
   },
+  "settings.models.metaToolsUnchecked": {
+    "en": "tools not checked yet",
+    "de": "Tools noch nicht geprüft"
+  },
+  "settings.models.metaToolsRecheck": {
+    "en": "tool check needed again",
+    "de": "Tool-Prüfung erneut nötig"
+  },
   "settings.models.metaEmbeddingRole": {
     "en": "The embedding model of every Knowledge Pod",
     "de": "Das Embedding-Modell jedes Knowledge Pods"

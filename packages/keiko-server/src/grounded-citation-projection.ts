@@ -3,6 +3,7 @@ import type {
   GroundedCitationDocumentFormat,
   GroundedEvidenceCitation,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { compareEvidencePosition } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 
 import {
   buildPackCitationIndex,
@@ -39,10 +40,10 @@ export function buildPackCitations(
   pack: ConnectedContextPack,
   redact: CitationRedactor,
 ): readonly GroundedEvidenceCitation[] {
-  const citations = pack.files.flatMap((file) =>
-    file.excerpts.map((excerpt) => citationForAtom(excerpt.atom, redact)),
-  );
-  return citations.sort((a, b) => b.score - a.score || a.stableId.localeCompare(b.stableId));
+  return pack.files
+    .flatMap((file) => file.excerpts.map((excerpt) => excerpt.atom))
+    .sort((a, b) => b.score - a.score || compareEvidencePosition(a, b))
+    .map((atom) => citationForAtom(atom, redact));
 }
 
 function rangeSpan(range: LineRange | undefined): number {
@@ -53,7 +54,7 @@ function compareBareCitations(a: GroundedEvidenceCitation, b: GroundedEvidenceCi
   return (
     rangeSpan(a.lineRange) - rangeSpan(b.lineRange) ||
     b.score - a.score ||
-    a.stableId.localeCompare(b.stableId)
+    compareEvidencePosition(a, b)
   );
 }
 

@@ -158,7 +158,7 @@ describe("current prompt semantic compaction", () => {
           }, 40_000);
         });
       const completed = expect(compactCurrentChatPrompt({ ...input, call })).rejects.toMatchObject({
-        code: "GATEWAY_TIMEOUT",
+        code: "GATEWAY_CALLER_DEADLINE",
       });
       await vi.advanceTimersByTimeAsync(90_100);
       await completed;

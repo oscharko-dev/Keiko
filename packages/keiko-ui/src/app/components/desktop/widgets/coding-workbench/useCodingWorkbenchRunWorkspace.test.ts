@@ -251,4 +251,38 @@ describe("useCodingWorkbenchRunWorkspace", () => {
     });
     expect(result.current.bound).toStrictEqual(UNBOUND);
   });
+
+  // A reopened window reads the workspace pointer and the runtime's projection separately. Where the
+  // projection came second, a run paused for the trust decision never offered it (board #82).
+  it("takes the projection and trust target that resolve after the root, in a reopened window", () => {
+    const early = { ...WORKSPACE_A, workspace: null, trust: null };
+    const { result, rerender } = renderRunWorkspace({
+      runId: "run-1",
+      live: early,
+      bindingPending: false,
+    });
+    expect(result.current.bound).toStrictEqual(early);
+
+    rerender({ runId: "run-1", live: WORKSPACE_A, bindingPending: false });
+
+    expect(result.current.bound).toStrictEqual(WORKSPACE_A);
+  });
+
+  it("never takes another checkout's facts for the bound run", () => {
+    const early = { ...WORKSPACE_A, workspace: null, trust: null };
+    const { result, rerender } = renderRunWorkspace({
+      runId: "run-1",
+      live: early,
+      bindingPending: false,
+    });
+    rerender({ runId: "run-1", live: WORKSPACE_B, bindingPending: false });
+    rerender({
+      runId: "run-1",
+      live: { ...WORKSPACE_A, root: "/worktrees/other" },
+      bindingPending: false,
+    });
+    rerender({ runId: "run-1", live: WORKSPACE_A, bindingPending: true });
+
+    expect(result.current.bound).toStrictEqual(early);
+  });
 });

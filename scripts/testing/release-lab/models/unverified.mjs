@@ -150,7 +150,7 @@ async function assertUnavailableStart(page, modelId, repository, reason) {
 
 async function assertWorkbenchActivationHint(frame, modelId, reason) {
   const hint = frame.getByTestId("coding-workbench-setup-hint");
-  const status = hint.getByRole("status");
+  const status = hint;
   await expect(status.getByText("Activate a model to get started", { exact: true })).toBeVisible();
   if (reason === "conversation-not-ready") {
     await expect(status).toContainText(modelId + " is not activated yet in this session.");
@@ -498,7 +498,7 @@ const NAMED_PROBES = ["basic", "format", "tool"];
 const discoveryCompletionDeadlineMs = 120_000;
 const completionObservationMarginMs = 2_000;
 const setupDeadlineCodes = new Map([
-  ["timeout", "GATEWAY_TIMEOUT"],
+  ["timeout", "GATEWAY_CALLER_DEADLINE"],
   ["cancelled", "GATEWAY_CANCELLED"],
 ]);
 
@@ -865,6 +865,7 @@ async function visibleSetupWarning(page, { warningKey }) {
   } catch (cause) {
     check(false, "setup-unverified-warning-missing", { cause });
   }
+  await setupDialog(page).getByRole("button", { name: "Continue", exact: true }).click();
   await expect(setupDialog(page)).toBeHidden();
   await expect(page.locator("main.workspace")).toBeVisible();
   const cleared = await page.waitForFunction(
@@ -1269,7 +1270,7 @@ export async function verifySetupNoVerdict(desktop, gateway, configPath, artifac
   await expect(chat.region.getByTestId("chat-setup-hint")).toBeVisible();
   await refuseUnverifiedSetupSend(chat, gateway, SETUP_DEFAULT);
   const beforeWorkbench = gateway.state.calls.length;
-  await passiveWorkbench({ ...desktop, modelId: SETUP_DEFAULT }, "no-tool-calling");
+  await passiveWorkbench({ ...desktop, modelId: SETUP_DEFAULT }, "conversation-not-ready");
   check(
     callsAfter(gateway, beforeWorkbench, "probe").length === 0 &&
       callsAfter(gateway, beforeWorkbench, "turn").length === 0,
@@ -1631,7 +1632,7 @@ export async function verifyUntrustedSetup({ desktop, configPath }, gateway, pro
   const requests = gateway.state.tlsRequests.length;
   const result = await submitSetup(page, gateway, `${gateway.origin}/v1`);
   const message =
-    "Credentials could not be verified. candidate 1: Provider verification failed without exposing upstream response details.";
+    "Credentials could not be verified. candidate 1: This computer does not trust the gateway's certificate. Add your company's CA certificate (egress.caBundlePath in keiko.config.json, or NODE_EXTRA_CA_CERTS), restart Keiko and try again.";
   check(
     result.status === 502 && result.body.error?.code === "GATEWAY_SETUP_FAILED",
     "setup-tls-untrusted-admitted",

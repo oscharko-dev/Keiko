@@ -449,6 +449,8 @@ describe("discoverGatewayContextWindow", () => {
     >;
     expect(body.max_tokens).toBe(1_000_000_000);
     expect(body.model).toBe(PROVIDER.modelId);
+    // A GPT-5 class model refuses a temperature before it looks at the allocation.
+    expect(body).not.toHaveProperty("temperature");
   });
 
   // PR #3678 audit: a non-streaming probe answered only after generation, so a provider that accepts

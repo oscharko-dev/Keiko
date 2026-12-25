@@ -18,7 +18,7 @@ import {
 } from "./update-copy";
 
 const InfoIcon = Icons.info;
-const ActivityIcon = Icons.activity;
+const WarningIcon = Icons.warning;
 
 function noticeBody(
   report: UpdatePreflightReport,
@@ -71,7 +71,7 @@ function NoticeActions({
   t,
 }: UpdateStartupNoticeContentProps & { readonly t: I18nTranslate }): ReactNode {
   return (
-    <div className="update-notice-actions">
+    <div className={`update-notice-actions ${noticeStyles.cmpNoticeActions}`}>
       <button
         type="button"
         className={`update-notice-primary ${noticeStyles.cmpNoticeAction}`}
@@ -108,10 +108,13 @@ export function UpdateStartupNoticeContent(props: UpdateStartupNoticeContentProp
       aria-live={critical ? "assertive" : "polite"}
       aria-label={t("updates.notice.aria")}
     >
-      <span className={`update-notice-icon ${noticeStyles.cmpNoticeText}`} aria-hidden="true">
-        {critical ? <InfoIcon size={17} /> : <ActivityIcon size={17} />}
+      <span
+        className={`update-notice-icon ${noticeStyles.cmpNoticeIcon} ${noticeStyles.cmpNoticeText}`}
+        aria-hidden="true"
+      >
+        {critical ? <WarningIcon size={17} /> : <InfoIcon size={17} />}
       </span>
-      <div className="update-notice-body">
+      <div className={`update-notice-body ${noticeStyles.cmpNoticeBody}`}>
         <strong className={noticeStyles.cmpNoticeText}>
           {t(NOTICE_TITLE_KEYS[startupUpdateNoticeKind(report)])}
         </strong>

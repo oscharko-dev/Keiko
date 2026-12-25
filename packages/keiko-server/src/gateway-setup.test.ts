@@ -41,7 +41,6 @@ import {
 } from "./conversation-readiness-admission.js";
 import { openProviderCredentialVault, providerSecretRef } from "./credentialVault.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
-import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import {
   ERROR_CODES,
   assumedChatCapability,
@@ -90,6 +89,7 @@ import {
 } from "./gateway-readiness.js";
 import { recommendQiModelPolicy } from "./qualityIntelligence/modelSelection.js";
 import type { RouteContext } from "./routes.js";
+import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -1321,7 +1321,7 @@ describe("handleGatewaySetup", () => {
       for (const diagnostic of smokeProbeDiagnostics) {
         expect(diagnostic).toMatchObject({
           errorClass: "CallerDeadlineError",
-          code: ERROR_CODES.TIMEOUT,
+          code: ERROR_CODES.CALLER_DEADLINE,
         });
       }
       const verificationDiagnostic = diagnostics.find(
@@ -1331,7 +1331,7 @@ describe("handleGatewaySetup", () => {
       // instead of failed closed (see the derivation above).
       expect(verificationDiagnostic).toMatchObject({
         errorClass: "Error",
-        code: ERROR_CODES.TIMEOUT,
+        code: ERROR_CODES.CALLER_DEADLINE,
       });
       expect(
         diagnostics.find((record) => record.source === "gateway-setup.discovery"),
@@ -14525,5 +14525,129 @@ it("preserves qualified reasoning policy and wire spelling through an unrelated 
   expect(parseGatewayConfig(rawConfigFromCurrent(config, undefined)).providers[0]).toMatchObject({
     reasoningHistory: "current-turn",
     reasoningHistoryField: "reasoning",
+  });
+});
+
+async function freshSetupDeps(
+  prefix: string,
+  overrides: Partial<Parameters<typeof createUiHandlerDeps>[0]> = {},
+): Promise<UiHandlerDeps> {
+  const uiDir = await tempDir(`${prefix}-ui-`);
+  return buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: await tempDir(`${prefix}-ev-`),
+    env: { ...MOCK_FETCH_EGRESS_ENV },
+    uiDbPath: join(uiDir, "keiko-ui.db"),
+    ...overrides,
+  });
+}
+
+describe("gateway setup says what to do next", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // The two names one certificate failure arrives under: the transport's and the gateway adapter's.
+  it.each(["TLS_CA_FAILURE", "GATEWAY_TLS_CA_FAILURE"])(
+    "names an untrusted certificate for %s instead of a network or verification failure",
+    async (code) => {
+      // The log knew the cause while the person was told to check their VPN.
+      const failure = Object.assign(new Error("TLS certificate verification failed"), { code });
+      const records: ServerDiagnosticRecord[] = [];
+      const deps = await freshSetupDeps("keiko-gw-untrusted-ca", {
+        diagnostics: { record: (record) => records.push(record) },
+        gatewaySetupTester: () => Promise.reject(failure),
+        gatewayModelDiscovery: () => Promise.resolve(["internal-chat"]),
+      });
+      const result = await handleGatewaySetup(
+        ctx({ baseUrl: "https://gateway.example.com/v1", apiKey: "test-token" }, "corr-tls"),
+        deps,
+      );
+      expect(result.status).toBe(502);
+      expect(JSON.stringify(result.body)).toContain("does not trust the gateway's certificate");
+      expect(JSON.stringify(result.body)).not.toContain("VPN");
+      expect(records).toContainEqual(expect.objectContaining({ correlationId: "corr-tls", code }));
+    },
+  );
+
+  it("names a rejected key on an Azure address instead of asking for deployment names", async () => {
+    vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0]) =>
+      Promise.resolve(
+        new Response("{}", { status: fetchInputUrl(url).includes("/openai/v1") ? 401 : 404 }),
+      ),
+    );
+    const deps = await freshSetupDeps("keiko-gw-azure-wrong-key");
+    const result = await handleGatewaySetup(
+      ctx({ baseUrl: "https://lab.openai.azure.com", apiKey: "wrong" }),
+      deps,
+    );
+    expect(result.body).toMatchObject({ error: { code: "GATEWAY_SETUP_FAILED" } });
+    expect(JSON.stringify(result.body)).toContain("rejected the credential");
+  });
+
+  it.each(["https://lab.openai.azure.com", "https://lab.openai.azure.com/openai"])(
+    "looks under /openai/v1 for the Azure resource address %s",
+    async (baseUrl) => {
+      // The address from the portal was only tried under /v1.
+      // As Azure behaves: the model list names base models, and no deployment bears those names.
+      const asked: string[] = [];
+      vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0]) => {
+        const target = fetchInputUrl(url);
+        asked.push(target);
+        const listed = target.endsWith("/openai/v1/models");
+        const body = listed ? { data: [{ id: "base-model" }] } : { error: { code: "404" } };
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: listed ? 200 : 404,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      });
+      const deps = await freshSetupDeps("keiko-gw-azure-openai-v1");
+      const result = await handleGatewaySetup(ctx({ baseUrl, apiKey: "azure-token" }), deps);
+      expect(asked).toContain("https://lab.openai.azure.com/openai/v1/models");
+      expect(result.body).toMatchObject({ error: { code: "GATEWAY_DEPLOYMENTS_REQUIRED" } });
+    },
+  );
+
+  it.each([500, 503])(
+    "names no missing deployments when /openai/v1 answers %s after a bare 404",
+    async (status) => {
+      vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0]) =>
+        Promise.resolve(
+          new Response("{}", {
+            status: fetchInputUrl(url).includes("/openai/v1") ? status : 404,
+          }),
+        ),
+      );
+      const deps = await freshSetupDeps("keiko-gw-azure-outage");
+      const result = await handleGatewaySetup(
+        ctx({ baseUrl: "https://lab.openai.azure.com", apiKey: "azure-token" }),
+        deps,
+      );
+      expect(result.body).toMatchObject({ error: { code: "GATEWAY_SETUP_FAILED" } });
+    },
+  );
+
+  // Each step of the walk is its own probe round: an earlier failure must not be lost behind a
+  // later rejection.
+  it("names no missing deployments when one model failed otherwise before the rejections", async () => {
+    vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const listed = fetchInputUrl(url).endsWith("/openai/v1/models");
+      const first = typeof init?.body === "string" && init.body.includes('"base-a"');
+      const body = listed ? { data: [{ id: "base-a" }, { id: "base-b" }] } : { error: {} };
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: listed ? 200 : first ? 501 : 404,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    const deps = await freshSetupDeps("keiko-gw-azure-walk");
+    const result = await handleGatewaySetup(
+      ctx({ baseUrl: "https://lab.openai.azure.com/openai/v1", apiKey: "azure-token" }),
+      deps,
+    );
+    expect(result.body).toMatchObject({ error: { code: "GATEWAY_SETUP_FAILED" } });
   });
 });

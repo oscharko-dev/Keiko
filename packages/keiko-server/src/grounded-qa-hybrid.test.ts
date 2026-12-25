@@ -1,4 +1,7 @@
-import { buildGroundedAnswerContextPackSummary } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  buildGroundedAnswerContextPackSummary,
+  DEFAULT_GROUNDING_LIMITS,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { reliableCitationRuntime } from "../../../tests/support/reliable-citation-runtime.js";
 import { citationBehaviourFor } from "./grounded-citation-capability.js";
 import { failInvalidOmissionAssembly } from "../../../tests/support/invalid-context-assembly.js";
@@ -1181,6 +1184,100 @@ describe("hybrid grounded ask — folder evidence the window fit left out", () =
 });
 
 // ─── Case 1: Mixed — 1 folder + 1 connector ──────────────────────────────────
+
+describe("hybrid grounded ask — equal folder passages", () => {
+  const PATHS = Array.from({ length: 8 }, (_, index) => `part-${String(index)}.ts`);
+
+  // The production ids are a hash over the chat, so each chat brings them in another order.
+  function equalPassagesPack(chat: string, prefix: string, better = 0): ConnectedContextPack {
+    const files = PATHS.flatMap((path, index) => {
+      const id = createHash("sha256").update(`${chat}|${prefix}|${path}`).digest("hex");
+      return folderPack(`src/${prefix}/${path}`, index < better ? 0.9 : 0.5, id).files;
+    });
+    const pack = folderPack("src/unused.ts", 0.5, `${prefix}-${chat}`);
+    const excerptBytes = files
+      .flatMap((file) => file.excerpts)
+      .reduce((total, excerpt) => total + excerpt.contentBytes, 0);
+    return { ...pack, files, usage: { ...pack.usage, filesRead: files.length, excerptBytes } };
+  }
+
+  async function citedPaths(
+    chatName: string,
+    folders: readonly string[],
+    betterInFirst = 0,
+  ): Promise<string[]> {
+    const { capsuleId } = await seedReadyCapsule(`Equal Passages ${chatName}`);
+    const scopes = folders.map((name): ChatConnectedScope => ({
+      kind: "directory",
+      root: tempRoot(`${name}-${chatName}`),
+      relativePaths: [name],
+      connectedAtMs: NOW,
+    }));
+    const chat = store.findChatById(
+      makeHybridChat(scopes, [{ kind: "capsule", capsuleId, connectedAtMs: NOW }]),
+    );
+    if (chat === undefined) throw new TypeError("expected chat");
+    let prompt = "";
+    const result = await runHybridGroundedAsk({
+      chat,
+      content: "How does it work?",
+      modelId: CHAT_MODEL,
+      contextProfile: undefined,
+      deps: hybridDeps({
+        config: {
+          ...rerankerGatewayConfig(),
+          reranker: undefined,
+          grounding: { ...DEFAULT_GROUNDING_LIMITS, hybridMaxCandidates: 5 },
+        },
+        configPresent: true,
+      }),
+      signal: new AbortController().signal,
+      folderRetriever: folderRetrieverFor(
+        new Map(
+          folders.map((name, index) => [
+            name,
+            equalPassagesPack(chatName, name, index === 0 ? betterInFirst : 0),
+          ]),
+        ),
+      ),
+      connectorRetrieve: singleConnectorRetrieve(capsuleId),
+      answer: (_system, user) => {
+        prompt = user;
+        return Promise.resolve("ok");
+      },
+    });
+    expect(result.status).toBe(200);
+    return [...prompt.matchAll(/evidence for (\S+)/gu)].map((match) => match[1] ?? "");
+  }
+
+  it("sends the first places of the folder in every chat", async () => {
+    for (const chatName of ["one", "two", "three", "four"]) {
+      expect(await citedPaths(chatName, ["alpha"])).toEqual(
+        PATHS.slice(0, 4).map((path) => `src/alpha/${path}`),
+      );
+    }
+  });
+
+  it("lets folders take turns among equal passages when one folder also has better ones", async () => {
+    expect(await citedPaths("one", ["zeta", "alpha"], 2)).toEqual([
+      "src/zeta/part-0.ts",
+      "src/zeta/part-1.ts",
+      "src/zeta/part-2.ts",
+      "src/alpha/part-0.ts",
+    ]);
+  });
+
+  it("lets two folders take turns in every chat", async () => {
+    for (const chatName of ["one", "two", "three", "four"]) {
+      expect(await citedPaths(chatName, ["zeta", "alpha"])).toEqual([
+        "src/zeta/part-0.ts",
+        "src/alpha/part-0.ts",
+        "src/zeta/part-1.ts",
+        "src/alpha/part-1.ts",
+      ]);
+    }
+  });
+});
 
 describe("hybrid grounded ask — 1 folder + 1 connector", () => {
   it("forwards validated assistant continuity hints to hybrid folder retrieval", async () => {

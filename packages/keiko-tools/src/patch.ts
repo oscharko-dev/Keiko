@@ -33,6 +33,7 @@ import {
 import {
   discardCommittedWrites,
   reportPendingAliases,
+  storeFailureReporter,
   type PatchCleanupStore,
   type PatchCleanupReporter,
 } from "./patch-cleanup.js";
@@ -1427,6 +1428,11 @@ function withDurableCleanup(
   return result === undefined || cleanup === undefined ? result : { ...result, cleanup };
 }
 
+function publicationSkipped(deps: ApplyDeps): never {
+  const error = new Error("patch staging did not invoke publication");
+  return notifyRollback(error, "not-written", deps.onRollback);
+}
+
 function publishWindowsPatch(
   local: ReturnType<typeof createContainedNodeWorkspaceWriter> | undefined,
   plans: readonly PlannedWrite[],
@@ -1443,23 +1449,27 @@ function publishWindowsPatch(
     const records = local.prepareWindows(plans, requireEffect, temps, deps.onCleanup);
     requireEffect();
     try {
-      store.windows.run(records, (afterDurableCommit) => {
-        publication.started = true;
-        const releaseTemps = (): void => {
-          temps.dispose();
-          forgetAbsentReservations(records, store);
-        };
-        try {
-          result = publish((finish) => {
-            afterDurableCommit(() => {
-              result = withDurableCleanup(result, finish());
+      store.windows.run(
+        records,
+        (afterDurableCommit) => {
+          publication.started = true;
+          const releaseTemps = (): void => {
+            temps.dispose();
+            forgetAbsentReservations(records, store);
+          };
+          try {
+            result = publish((finish) => {
+              afterDurableCommit(() => {
+                result = withDurableCleanup(result, finish());
+              });
             });
-          });
-        } catch (error) {
-          preservePublicationFailure(error, releaseTemps, deps.onCleanup);
-        }
-        releaseTemps();
-      });
+          } catch (error) {
+            preservePublicationFailure(error, releaseTemps, deps.onCleanup);
+          }
+          releaseTemps();
+        },
+        storeFailureReporter(deps.onCleanup),
+      );
     } catch (error) {
       if (!publication.started) reportReservationFailure(deps.onCleanup, error);
       throw error;
@@ -1469,13 +1479,7 @@ function publishWindowsPatch(
     if (publication.started) throw error;
     return notifyRollback(error, "not-written", deps.onRollback);
   }
-  if (!result)
-    return notifyRollback(
-      new Error("patch staging did not invoke publication"),
-      "not-written",
-      deps.onRollback,
-    );
-  return result;
+  return result ?? publicationSkipped(deps);
 }
 
 // Applies a validated patch atomically. Fail-closed: no write unless applyEnabled === true.

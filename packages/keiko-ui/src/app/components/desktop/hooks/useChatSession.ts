@@ -635,8 +635,7 @@ function restoreSavedModel(previous: SessionState, saved: SavedModelChoice): Ses
   return {
     ...previous,
     activeChat: restore(previous.activeChat),
-    selectedModel: saved.selectedModel,
-    selectedModelElected: saved.elected,
+    ...selectSessionModel(saved.selectedModel, saved.elected, previous.models),
     chats,
   };
 }
@@ -1154,18 +1153,19 @@ function resolveSelection(
   current: string | undefined,
   models: readonly ModelCapability[],
 ): ResolvedSelection {
-  if (isPreservedSelection(current, models)) return { id: current, elected: false };
-  return { id: pickChatModelId(models), elected: true };
+  return {
+    id: resolveSelectedModelId(current, models),
+    elected: !isPreservedSelection(current, models),
+  };
 }
 
-// Reopened chats can persist a model id that is no longer present in the
-// current eligible model list. Fail closed to a live usable model, or to
-// undefined so the UI blocks sends with the no-model alert.
+// The model a list yields when nobody's choice has to be held: the current one while it is usable,
+// else a live usable model, else undefined so the UI blocks sends with the no-model alert.
 export function resolveSelectedModelId(
   current: string | undefined,
   models: readonly ModelCapability[],
 ): string | undefined {
-  return resolveSelection(current, models).id;
+  return isPreservedSelection(current, models) ? current : pickChatModelId(models);
 }
 
 // The sources `POST /api/chats/messages/grounded` answers from: a connected folder or a Knowledge
@@ -2164,11 +2164,8 @@ function sessionAfterChatCreate(
     earlierMessages: undefined,
     activeProject: created.project,
     activeChat: created.chat,
-    selectedModel: created.chat.selectedModel,
-    selectedModelElected: !preservedSelection,
-    // A freshly created chat starts a new selection scope: no pending-refresh memo.
-    restorableModelId: undefined,
-    restorableModelElected: false,
+    // The list may have changed while the chat was created, so its model is judged like any other.
+    ...selectSessionModel(created.chat.selectedModel, !preservedSelection, state.models),
   };
 }
 
@@ -2179,11 +2176,7 @@ function applyChatUpsert(previous: SessionState, chat: Chat): SessionState {
   const selection =
     !active || sameChoice
       ? sessionModelSelection(previous)
-      : selectionForChatSwitch(
-          chat.selectedModel,
-          previous.models,
-          previous.unreadyConversationModelIds,
-        );
+      : selectionForChatSwitch(chat.selectedModel, previous.models);
   return {
     ...previous,
     chats: upsertChatIntoList(previous.chats, chat),
@@ -2920,11 +2913,7 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
   const latestChat = pickResumableChat(sortedChats);
   if (project !== undefined && latestChat !== undefined) {
     const messagePayload = await sharedFetchChatMessages(latestChat.id, project.path);
-    const selection = selectionForChatSwitch(
-      latestChat.selectedModel,
-      chatModels,
-      catalog.unreadyConversationModelIds,
-    );
+    const selection = selectionForChatSwitch(latestChat.selectedModel, chatModels);
     return {
       ...catalog,
       ...selection,
@@ -2972,9 +2961,8 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
   notifyChatUpsert(created.chat);
   return {
     ...catalog,
-    selectedModel: created.chat.selectedModel,
     // The server's walk elected this model for the auto-created chat; no user chose it.
-    selectedModelElected: true,
+    ...selectSessionModel(created.chat.selectedModel, true, catalog.models),
     projects: Array.from(created.projects),
     activeProject: created.project,
     chats: sortChats(created.chats),
@@ -3034,18 +3022,22 @@ function sessionModelSelection(state: SessionState): SessionModelSelection {
   };
 }
 
+// A person's choice is replaced only by that person. Whenever the list does not offer it (the list
+// is still loading or could not be read, the model is not ready, or it was removed) the choice is
+// held: nothing is sent to another model, and it comes back as soon as the list offers it again.
 function selectSessionModel(
   remembered: string | undefined,
   elected: boolean,
   models: readonly ModelCapability[],
-  unreadyIds: readonly string[],
 ): SessionModelSelection {
-  if (!elected && remembered !== undefined && unreadyIds.includes(remembered)) {
+  // A choice Keiko elected may fall back, but only to a model of a list that is there.
+  const mayFallBack = elected && models.length > 0;
+  if (remembered !== undefined && !mayFallBack && !isPreservedSelection(remembered, models)) {
     return {
       selectedModel: undefined,
       selectedModelElected: false,
       restorableModelId: remembered,
-      restorableModelElected: false,
+      restorableModelElected: elected,
     };
   }
   const selection = resolveSelection(remembered, models);
@@ -3089,18 +3081,48 @@ export function sessionCatalogState(
   };
 }
 
-function sessionSelectionUnavailable(state: SessionState): boolean {
-  return (
-    state.restorableModelId !== undefined &&
-    !state.restorableModelElected &&
-    state.unreadyConversationModelIds.includes(state.restorableModelId)
-  );
+// Why a held choice cannot be used: the model is listed but not ready, or a list that was read no
+// longer offers it. Only a list that was read can say a model is gone; without one, the last list
+// still says which models were not ready.
+function heldSelectionReason(state: SessionState): "unready" | "removed" | undefined {
+  const { restorableModelId: id } = state;
+  if (id === undefined || state.restorableModelElected) return undefined;
+  if (state.unreadyConversationModelIds.includes(id)) return "unready";
+  return state.modelCatalogStatus === "ready" ? "removed" : undefined;
 }
 
+function sessionSelectionUnavailable(state: SessionState): boolean {
+  return heldSelectionReason(state) !== undefined;
+}
+
+function heldSelectionText(
+  reason: ReturnType<typeof heldSelectionReason>,
+  t: ReturnType<typeof useTranslate>,
+): string {
+  return t(reason === "removed" ? "chat.modelSelectionRemoved" : "chat.modelSelectionUnavailable");
+}
+
+// A removed model stays the open chat's choice, but a new chat cannot start with it: that chat
+// begins with an automatic choice, as it does when nobody chose a model. The last list that was
+// read decides, also while the next one loads or after it failed; before the first one, the choice is
+// automatic too.
+function newChatModelId(state: SessionState): string | undefined {
+  const { id } = rememberedSessionSelection(state);
+  return state.catalogCapabilities.some(
+    (model) => model.id === id && isConversationEligibleModel(model),
+  )
+    ? id
+    : undefined;
+}
+
+function newChatModelMissing(state: SessionState): boolean {
+  if (currentSessionModelId(state) !== undefined) return false;
+  return heldSelectionReason(state) !== "removed" || state.models.length === 0;
+}
+
+// The model a request may use now. Only `selectSessionModel` elects: a use never replaces the choice.
 function currentSessionModelId(state: SessionState): string | undefined {
-  return sessionSelectionUnavailable(state)
-    ? undefined
-    : resolveSelectedModelId(state.selectedModel, state.models);
+  return isPreservedSelection(state.selectedModel, state.models) ? state.selectedModel : undefined;
 }
 
 function refreshSessionModels(
@@ -3113,12 +3135,7 @@ function refreshSessionModels(
     ...previous,
     ...catalog,
     startupReadinessPending: result.startupReadinessPending === true,
-    ...selectSessionModel(
-      remembered.id,
-      remembered.elected,
-      catalog.models,
-      catalog.unreadyConversationModelIds,
-    ),
+    ...selectSessionModel(remembered.id, remembered.elected, catalog.models),
   };
 }
 
@@ -3186,7 +3203,6 @@ function hydrateBootstrapModels(
       remembered.id ?? previous.activeChat?.selectedModel,
       remembered.id !== undefined && remembered.elected,
       catalog.models,
-      catalog.unreadyConversationModelIds,
     ),
   };
 }
@@ -3214,9 +3230,8 @@ function sessionAfterOpenedChat(
 function selectionForChatSwitch(
   persistedModelId: string | undefined,
   models: readonly ModelCapability[],
-  unreadyIds: readonly string[],
 ): SessionModelSelection {
-  return selectSessionModel(persistedModelId, false, models, unreadyIds);
+  return selectSessionModel(persistedModelId, false, models);
 }
 
 function reportSessionSelection(
@@ -3244,6 +3259,8 @@ interface SessionSelectionEvidenceState {
   readonly id: string | undefined;
   readonly held: boolean;
   readonly elected: boolean;
+  /** Whether the open chat stores another model than the one in use; undefined without a chat. */
+  readonly replaced: boolean | undefined;
   readonly key: string;
 }
 
@@ -3254,6 +3271,7 @@ function selectionEvidenceState(state: SessionState): SessionSelectionEvidenceSt
     id,
     held,
     elected: state.selectedModelElected,
+    replaced: state.activeChat === undefined ? undefined : state.activeChat.selectedModel !== id,
     key: JSON.stringify([state.activeChat?.id, id, held, state.selectedModelElected]),
   };
 }
@@ -3264,8 +3282,8 @@ function selectionEvidenceOutcome(
 ): "held" | "restored" | "fallback" | undefined {
   if (next.held) return "held";
   if (previous?.held === true && previous.id === next.id) return "restored";
-  if (next.elected && previous !== undefined && previous.id !== next.id) return "fallback";
-  return undefined;
+  const replaced = next.replaced ?? (previous !== undefined && previous.id !== next.id);
+  return next.elected && replaced ? "fallback" : undefined;
 }
 
 function useSessionSelectionEvidence(state: SessionState): void {
@@ -3281,11 +3299,7 @@ function useSessionSelectionEvidence(state: SessionState): void {
 }
 
 function selectionForPersistedChat(state: SessionState, chat: Chat): SessionModelSelection {
-  return selectionForChatSwitch(
-    chat.selectedModel,
-    state.models,
-    state.unreadyConversationModelIds,
-  );
+  return selectionForChatSwitch(chat.selectedModel, state.models);
 }
 
 // Pending-refresh variant: empties the picker so a stale model cannot be selected mid-refresh,
@@ -3354,8 +3368,15 @@ function isPermanentRefusal(error: ApiError): boolean {
   return [400, 404, 413, 422].includes(error.status) && !MODEL_SETUP_REFUSALS.has(error.code);
 }
 
+// Refused before admission: nothing was stored, so the text never left this window. The same
+// refusal after admission is reconciled, because the server then holds the question.
+function refusedAtTheDoor(error: ApiError): boolean {
+  return error.code === "BROWSER_SESSION_REQUIRED" && error.preBodySessionDenied === true;
+}
+
 function canonicalTurnInProgressFailure(error: unknown): FailedSendOutcome {
   if (!(error instanceof ApiError)) return { status: "failed" };
+  if (refusedAtTheDoor(error)) return undispatchedFailure(error.correlationId);
   if (error.code === "CHAT_TURN_IN_PROGRESS") {
     return { status: "failed", canonicalTurnInProgress: true };
   }
@@ -3401,20 +3422,11 @@ function resolveSendMessageAdmission(input: {
   readonly draft: string;
   readonly activeChat: Chat | undefined;
   readonly selectedModel: string | undefined;
-  readonly models: readonly ModelCapability[];
   readonly pendingAttachmentCount: number;
   readonly sendInFlight: boolean;
   readonly selectionUnavailable: boolean;
 }): SendMessageAdmission {
-  const {
-    options,
-    draft,
-    activeChat,
-    selectedModel,
-    models,
-    pendingAttachmentCount,
-    sendInFlight,
-  } = input;
+  const { options, draft, activeChat, selectedModel, pendingAttachmentCount, sendInFlight } = input;
   const canonicalTarget = options?.canonicalVoiceTarget;
   const chat = canonicalTarget?.chat ?? activeChat;
   if (
@@ -3429,7 +3441,7 @@ function resolveSendMessageAdmission(input: {
   }
   const content = (options?.text ?? draft).trim();
   const project = canonicalTarget?.project ?? (chat && canonicalProjectTarget(chat));
-  const modelId = canonicalTarget?.modelId ?? resolveSelectedModelId(selectedModel, models);
+  const modelId = canonicalTarget?.modelId ?? selectedModel;
   if (
     content.length === 0 ||
     chat === undefined ||
@@ -3710,6 +3722,11 @@ interface TypedDraftRecovery extends SentAttachmentContext {
   readonly text: string;
 }
 
+/** The turn was cancelled and the server holds it, so its text is in the conversation. */
+function cancelledButHeld(input: TypedDraftRecovery): boolean {
+  return input.terminal.status === "cancelled" && input.persistence === "persisted";
+}
+
 function needsTranscriptRecovery(input: TypedDraftRecovery, voice: boolean): boolean {
   return !voice && (input.pending === true || input.persistence === "unknown");
 }
@@ -3893,6 +3910,26 @@ function synchronizeRenderedIdentity(
   renderedRef.current = next;
 }
 
+async function readStoppedTurn(
+  session: { readonly activeChat: Chat | undefined },
+  stop: {
+    readonly chatId: string;
+    readonly canonicalTurnRef: string;
+    readonly correlationId: string | undefined;
+    readonly ownsTransport: boolean;
+  },
+): Promise<SettledStopTurn | "unconfirmed" | undefined> {
+  const recovery = await loadChatTurnRecovery(stop.correlationId);
+  const settled = await recovery?.readSettledStopTurn(
+    session.activeChat,
+    stop.chatId,
+    stop.canonicalTurnRef,
+    stop.correlationId,
+  );
+  // A send that still owns its transport is presented as stopped, as its transport is aborted. A
+  // turn this window only restored has nothing to abort: without a saved end it was not stopped.
+  return stop.ownsTransport && settled === "unconfirmed" ? undefined : settled;
+}
 function awaitsToolDecision(message: ChatMessage): boolean {
   return (
     message.toolTranscript?.exchanges.some(
@@ -3981,10 +4018,11 @@ function pendingStopTarget(
       chatId: live.chatId,
       reference: canonicalTurnReferenceForClient(live.chatId, live.clientTurnId),
     };
-  if (uncertain !== null && uncertain.chatId === input.activeChatId)
-    return { chatId: uncertain.chatId, reference: Promise.resolve(uncertain.canonicalTurnRef) };
+  // The turn saved as waiting is the one waiting now; an unconfirmed target may name an earlier one.
   if (saved?.canonicalTurnRef !== undefined)
     return { chatId: saved.chatId, reference: Promise.resolve(saved.canonicalTurnRef) };
+  if (uncertain !== null && uncertain.chatId === input.activeChatId)
+    return { chatId: uncertain.chatId, reference: Promise.resolve(uncertain.canonicalTurnRef) };
   return undefined;
 }
 /** Tells the server to stop a leased turn the browser has already detached from. */
@@ -4525,6 +4563,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     sendSlotWaitersRef.current.clear();
   }, []);
 
+  // The turn ended elsewhere: a Stop that could not be confirmed has nothing left to report.
+  const clearUnconfirmedStop = useCallback((): void => {
+    const stale = t("chat.pendingCancellation.unconfirmed");
+    setReportedError((current) => (current === stale ? undefined : current));
+  }, [t]);
   const publishRestoredToolTurn = useCallback(
     (message: ChatMessage, persisted?: readonly ChatMessage[]): void => {
       if (activeChatIdRef.current !== message.chatId || sendControllerRef.current !== null) return;
@@ -4550,11 +4593,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         stoppedToolTurnRef.current === message.canonicalTurnRef
       )
         return;
+      if (message.turnState !== "pending") clearUnconfirmedStop();
       updateSendStatus(restoredToolTurnStatus(message));
     },
-    [updateSendStatus],
+    [updateSendStatus, clearUnconfirmedStop],
   );
   useEffect(() => {
+    // A Stop presented in another visit of this Chat must not hide a turn that is still waiting.
+    stoppedToolTurnRef.current = undefined;
     if (sendControllerRef.current === null) updateSendStatus("idle");
   }, [state.activeChat?.id, updateSendStatus]);
   const onObservationAbandoned = useCallback((): void => {
@@ -4947,12 +4993,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     });
     if (chat === undefined) return;
     const pending = pendingChoicesRef.current;
+    // A held choice is remembered as well: a failed save must bring it back, not elect another.
+    const before = rememberedSessionSelection(session);
     const choice: PendingModelChoice = {
       selectedModel: id,
       saved: pending.get(chat.id)?.saved ?? {
         chat,
-        selectedModel: session.selectedModel,
-        elected: session.selectedModelElected,
+        selectedModel: before.id,
+        elected: before.elected,
       },
     };
     pending.set(chat.id, choice);
@@ -4970,25 +5018,27 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   }, []);
 
   const selectedSessionModelId = currentSessionModelId(state);
-  const selectionUnavailable = sessionSelectionUnavailable(state);
+  const heldReason = heldSelectionReason(state);
+  const selectionUnavailable = heldReason !== undefined;
   useSessionSelectionEvidence(state);
   const refuseHeldSelection = useCallback((): void => {
-    setReportedError(t("chat.modelSelectionUnavailable"));
+    setReportedError(heldSelectionText(heldReason, t));
     reportSessionSelection(sessionStateRef.current, "refused");
-  }, [t]);
+  }, [heldReason, t]);
 
-  const { id: rememberedModelId, elected: rememberedModelElected } =
-    rememberedSessionSelection(state);
+  const { elected: rememberedModelElected } = rememberedSessionSelection(state);
+  const creationModelId = newChatModelId(state);
   const creationModelChoice = useMemo(
     (): ChatCreationModelChoice =>
       currentChatCreationModelChoice(
         selectedSessionModelId,
         rememberedModelElected,
-        rememberedModelId,
+        creationModelId,
         state.models,
       ),
-    [selectedSessionModelId, rememberedModelElected, rememberedModelId, state.models],
+    [selectedSessionModelId, rememberedModelElected, creationModelId, state.models],
   );
+  const creationModelMissing = newChatModelMissing(state);
   const openNewChat = useCallback(
     async (
       projectOverride?: ProjectWithAvailability,
@@ -4997,8 +5047,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       originalModelChoice?: ChatCreationModelChoice,
     ): Promise<Chat | undefined> => {
       const current = beginChatNavigation(navigationOwnerRef, mountedRef);
-      if (originalModelChoice === undefined && selectedSessionModelId === undefined) {
-        if (selectionUnavailable) refuseHeldSelection();
+      if (originalModelChoice === undefined && creationModelMissing) {
+        if (heldReason === "unready") refuseHeldSelection();
         else setReportedError(NO_CONVERSATION_MODEL_MESSAGE);
         return undefined;
       }
@@ -5047,10 +5097,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     },
     [
       resetComposerForConversationSwitch,
-      selectionUnavailable,
+      heldReason,
       refuseHeldSelection,
       creationModelChoice,
-      selectedSessionModelId,
+      creationModelMissing,
       state.activeProject,
     ],
   );
@@ -5994,6 +6044,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     (owner: PendingToolStopOwner, attempt: PendingToolStopAttempt, failed: boolean): void => {
       attempt.pending = false;
       if (!ownsStoppedTurn(owner, attempt)) return;
+      // The observed turn may have ended while this Stop was still reading it.
+      if (failed && !isInFlight(sendStatusRef.current)) return;
+      // An unconfirmed Stop keeps its target, so that the next Stop asks the server again, and
+      // the observed turn may show as waiting again.
+      if (failed) {
+        stoppedToolTurnRef.current = undefined;
+        setReportedError(t("chat.pendingCancellation.unconfirmed"));
+      } else unconfirmedStopTargetRef.current = null;
       const controller = attempt.controller;
       if (failed && controller !== null && latestSendSignalRef.current === controller.signal)
         unconfirmedStopSignalRef.current = controller.signal;
@@ -6001,7 +6059,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       releaseCancelledSendController();
       if (failed) updateSendStatus("awaiting-decision");
     },
-    [releaseCancelledSendController, updateSendStatus, ownsStoppedTurn],
+    [releaseCancelledSendController, updateSendStatus, ownsStoppedTurn, t],
   );
 
   const presentSettledStop = useCallback(
@@ -6039,42 +6097,36 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const predecessor = owner.attempt;
       let attempt: PendingToolStopAttempt | undefined;
       let failed = false;
-      let settled: SettledStopTurn | undefined;
+      let settled: SettledStopTurn | "unconfirmed" | undefined;
       try {
         const canonicalTurnRef = await reference;
         attempt = claimStoppedTurn(owner, predecessor, { chatId, controller, canonicalTurnRef });
         if (attempt === undefined) return;
         stoppedToolTurnRef.current = canonicalTurnRef;
         unconfirmedStopTargetRef.current = { chatId, canonicalTurnRef };
-        // The server answers every authenticated Stop with 200. `cancelled: false` means no
-        // worker of this session is running that turn any more, which is the Stop's goal.
+        // The server answers every authenticated Stop with 200. `cancelled: false` means this
+        // window steers no running worker of that turn; only the saved turn says whether it ended.
         const outcome = await cancelDesktopChatTurn({ chatId, canonicalTurnRef });
-        if (ownsStoppedTurn(owner, attempt)) {
-          unconfirmedStopTargetRef.current = null;
-          setReportedError(undefined);
-        }
+        if (ownsStoppedTurn(owner, attempt)) setReportedError(undefined);
         // No running worker: the review may have been decided elsewhere, so show the saved state.
         if (!outcome.cancelled)
-          settled = await loadChatTurnRecovery(correlationId).then((recovery) =>
-            recovery?.readSettledStopTurn(
-              sessionStateRef.current.activeChat,
-              chatId,
-              canonicalTurnRef,
-              correlationId,
-            ),
-          );
+          settled = await readStoppedTurn(sessionStateRef.current, {
+            chatId,
+            canonicalTurnRef,
+            correlationId,
+            ownsTransport: controller !== null,
+          });
+        failed = settled === "unconfirmed";
       } catch (error_) {
         failed = true;
         attempt ??= claimStoppedTurn(owner, predecessor, { chatId, controller });
-        if (attempt !== undefined && ownsStoppedTurn(owner, attempt))
-          setReportedError(t("chat.pendingCancellation.unconfirmed"));
         reportChatWorkFailure("Chat pending turn cancellation failed.", error_, correlationId);
       } finally {
         if (attempt !== undefined) settleStoppedToolTurn(owner, attempt, failed);
-        if (settled !== undefined) presentSettledStop(owner, settled);
+        if (typeof settled === "object") presentSettledStop(owner, settled);
       }
     },
-    [claimStoppedTurn, settleStoppedToolTurn, ownsStoppedTurn, presentSettledStop, t],
+    [claimStoppedTurn, settleStoppedToolTurn, ownsStoppedTurn, presentSettledStop],
   );
 
   const cancelSend = useCallback(() => {
@@ -6212,7 +6264,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (
         input.persistence !== "persisted" ||
         input.pending === true ||
-        input.failedCanonicalTurn === true ||
+        (input.failedCanonicalTurn === true && !cancelledButHeld(input)) ||
         input.draftRevision !== draftRevisionRef.current
       )
         return undefined;
@@ -6239,7 +6291,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       voice: boolean,
     ): void => {
       const observing = needsTranscriptRecovery(input, voice);
-      if (!ownsSubmittedTurn(input, observing)) return;
+      // A stopped turn that the chat holds is done with: its draft must not come back on reload.
+      if (!ownsSubmittedTurn(input, observing || cancelledButHeld(input))) return;
       const draftRevision = settleSubmittedDraft(input);
       if (input.confirmedAssistantId !== undefined) {
         // Grounded and reconciled turns already loaded the committed transcript.
@@ -6302,8 +6355,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           options,
           draft: draftState,
           activeChat: state.activeChat,
-          selectedModel: state.selectedModel,
-          models: state.models,
+          selectedModel: selectedSessionModelId,
           selectionUnavailable,
           pendingAttachmentCount: attachmentSnapshot.length,
           sendInFlight: isInFlight(sendStatusRef.current),
@@ -6456,8 +6508,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       selectionUnavailable,
       presentSendAdmissionRefusal,
       state.activeChat,
-      state.selectedModel,
-      state.models,
+      selectedSessionModelId,
       pendingAttachments,
       clearAdmittedDraft,
       executeSendAttempt,

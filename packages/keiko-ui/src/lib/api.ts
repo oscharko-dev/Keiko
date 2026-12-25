@@ -188,6 +188,7 @@ import { readStoredLocale, translate } from "./i18n";
 import {
   buildBffHeaders,
   CORRELATION_HEADER,
+  personActionHeaders,
   newClientCorrelationId,
   recordResponseCorrelationId,
   responseCorrelationIdOf,
@@ -340,6 +341,7 @@ function fetchJsonHeaders(
     Accept: "application/json",
     ...(isStateChanging ? { "Content-Type": "application/json" } : {}),
     ...(isStateChanging ? { "X-Keiko-CSRF": "1" } : {}),
+    ...personActionHeaders(),
     ...init?.headers,
   };
 }
@@ -388,8 +390,10 @@ export async function bffFailure(res: Response, method = "GET", path?: string): 
   let message = `HTTP ${res.status.toString()}`;
   let envelopeCorrelationId: string | undefined;
   let keptClone: GitCloneKept | undefined;
+  let preBodySessionDenied = false;
   try {
     const envelope = (await res.json()) as BffError & {
+      readonly preBodySessionDenied?: unknown;
       readonly error: { readonly correlationId?: unknown; readonly keptClone?: unknown };
     };
     code = envelope.error.code;
@@ -397,11 +401,13 @@ export async function bffFailure(res: Response, method = "GET", path?: string): 
     envelopeCorrelationId =
       typeof envelope.error.correlationId === "string" ? envelope.error.correlationId : undefined;
     keptClone = isGitCloneKept(envelope.error.keptClone) ? envelope.error.keptClone : undefined;
+    preBodySessionDenied = envelope.preBodySessionDenied === true;
   } catch {
     // parse failure — keep generic message, never log body
   }
   const error = serverApiError(code, message, res.status);
   if (keptClone !== undefined) error.keptClone = keptClone;
+  if (preBodySessionDenied) error.preBodySessionDenied = true;
   const correlationId = res.headers.get(CORRELATION_HEADER) ?? envelopeCorrelationId;
   if (correlationId !== undefined) error.correlationId = correlationId;
   await reinspectSessionAfterMutationRefusal(error, method, path);

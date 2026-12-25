@@ -1,4 +1,12 @@
-import { createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import type { ReactElement } from "react";
@@ -24,6 +32,7 @@ import {
   fetchEditorLocalHistoryEntry,
   setEditorLocalHistoryPinned,
 } from "../../../../../lib/api";
+import { notifyCodingAppSessionEstablished } from "../../../../../lib/coding-app-session-client";
 import { I18nProvider } from "../../../../../lib/i18n";
 import {
   buildEditorHistoryDiffModel,
@@ -222,7 +231,16 @@ describe("EditorFileHistoryPanel failure surfaces", () => {
   it("shows the unpaired-session projection and the load-error retry path", async () => {
     vi.mocked(fetchEditorLocalHistory).mockResolvedValueOnce({ session: "unpaired", entries: [] });
     renderPanel();
-    expect(await screen.findByText(/pair|session/iu)).toBeInTheDocument();
+    expect(
+      await screen.findByText("Choose Connect browser to read file history."),
+    ).toBeInTheDocument();
+    // Connecting the browser reads the history again without reopening the panel.
+    vi.mocked(fetchEditorLocalHistory).mockResolvedValueOnce({ session: "active", entries: [] });
+    act(() => notifyCodingAppSessionEstablished());
+    expect(
+      await screen.findByText("No restore points exist for this file yet."),
+    ).toBeInTheDocument();
+    cleanup();
 
     vi.mocked(fetchEditorLocalHistory).mockRejectedValueOnce(new Error("offline"));
     vi.mocked(fetchEditorLocalHistory).mockResolvedValueOnce({
@@ -233,6 +251,19 @@ describe("EditorFileHistoryPanel failure surfaces", () => {
     const retry = await screen.findByRole("button", { name: /retry|erneut/iu });
     fireEvent.click(retry);
     expect(await screen.findAllByText(/agent/iu)).not.toHaveLength(0);
+  });
+
+  it("keeps a shown list while the history is read again after a reconnect", async () => {
+    vi.mocked(fetchEditorLocalHistory).mockResolvedValueOnce({
+      session: "active",
+      entries: [entry(2, "agent-apply")],
+    });
+    renderPanel();
+    expect(await screen.findAllByText(/agent/iu)).not.toHaveLength(0);
+    vi.mocked(fetchEditorLocalHistory).mockRejectedValueOnce(new Error("offline"));
+    await act(async () => notifyCodingAppSessionEstablished());
+    expect(screen.getAllByText(/agent/iu)).not.toHaveLength(0);
+    expect(screen.queryByRole("button", { name: /retry/iu })).not.toBeInTheDocument();
   });
 
   it("prunes a checkpoint whose read 404s and notices other read failures", async () => {

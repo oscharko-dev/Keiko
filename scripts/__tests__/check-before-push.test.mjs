@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   LEFT_OUT,
+  gitIn as checkGit,
   main,
   plan,
   PREPARATION,
@@ -52,6 +53,16 @@ vi.mock("../lib/review-record/check.mjs", async (load) => ({
   ...(await load()),
   judgeReview: vi.fn(() => ({ code: 0, output: "", ms: 0 })),
 }));
+
+// A test may claim to be on Windows; npm is still started as this machine starts it.
+vi.mock("../lib/host-npm-invocation.mjs", async (load) => {
+  const real = await load();
+  const platform = process.platform;
+  return {
+    hostNpmInvocation: (executable, options) =>
+      real.hostNpmInvocation(executable, { ...options, platform }),
+  };
+});
 
 // The scan downloads its scanner; secret-scan.test.mjs covers it. Without a job there is none.
 vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) }));
@@ -258,6 +269,13 @@ describe("the commands read from the workflows", () => {
     );
   });
 
+  it("runs the checks that otherwise first fail on the release pull request", () => {
+    const { run } = plan(workflowCommands(FILES), "x64");
+    expect(run).toContain("node scripts/check-release-pr-evidence.mjs");
+    const derived = join(REPOSITORY, "scripts", "generate-support-registry-history.mjs");
+    expect(existsSync(derived)).toBe(true);
+  });
+
   it("names every command it does not run, and holds no unused exception", () => {
     const commands = workflowCommands(FILES);
     for (const command of ["npm ci --ignore-scripts", "npm run lint", "npm run smoke:install"]) {
@@ -289,8 +307,10 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     writeFileSync(join(root, "generated.txt"), "old\n");
     git = gitIn(root);
     git("init", "--quiet", "--initial-branch=dev");
-    // A machine that signs every commit must not hide a fixture commit that needs a signature.
+    // A machine that signs every commit or tag must not fail a fixture that has no signing key.
     git("config", "commit.gpgsign", "false");
+    git("config", "tag.gpgsign", "false");
+    git("config", "tag.forceSignAnnotated", "false");
     git("add", ".");
     git("commit", "--quiet", "-m", "base");
     git("update-ref", "refs/remotes/origin/dev", "HEAD");
@@ -316,6 +336,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain("✔ npm run check:a");
     expect(printed).toContain("NOT RUN here:");
     expect(printed).toContain("1 other commands of the Linux jobs");
+    // It is no workflow command, so no list of those would name it.
+    expect(printed).toContain("SonarSource's analyzer (npm run gates:sonar, needs Docker)");
   }, 30_000);
 
   it("is red without a review record, and only hints for a contributor", async () => {
@@ -405,8 +427,10 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     git("add", ".");
     commitSigned();
     vi.spyOn(process, "arch", "get").mockReturnValue("arm64");
-    expect(await main([], root)).toBe(0);
-    expect(printed).toContain(`Only partly checked: ${run} (it needs an x64 processor)`);
+    expect(await main([], root)).toBe(3);
+    expect(printed).toContain(`INCOMPLETE, so not green. Could not be checked here:`);
+    expect(printed).toContain(`${run}, in full (it needs an x64 processor)`);
+    expect(printed).not.toContain("passed");
   }, 30_000);
 
   it("prints the end of a long failure", async () => {
@@ -968,6 +992,147 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain("Nothing was checked");
     expect(printed).not.toContain("passed");
   }, 30_000);
+
+  it("is red when ci.yml names the scanner and no scan is found in it", async () => {
+    checkout();
+    const renamed = workflow("npm run check:a\necho gitleaks");
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), renamed);
+    git("add", ".");
+    commitSigned();
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("RED:\n  the pull request's secret scan");
+  }, 30_000);
+
+  /** A clone of a repository that derives a file from its release tags, with `origin` beside it. */
+  function withReleases() {
+    checkout();
+    mkdirSync(join(root, "scripts"));
+    writeFileSync(join(root, "scripts", "generate-support-registry-history.mjs"), "");
+    git("add", ".");
+    commitSigned();
+    git("tag", "v1.0.0", "HEAD~1");
+    git("tag", "--annotate", "--message", "release", "v1.1.0", "HEAD");
+    const origin = `${root}-origin`;
+    execFileSync("git", ["clone", "--quiet", "--mirror", root, origin]);
+    git("remote", "add", "origin", origin);
+    return origin;
+  }
+
+  it("goes on when the release tags of the clone equal origin's", async () => {
+    const origin = withReleases();
+    try {
+      expect(await main([], root)).toBe(0);
+    } finally {
+      rmSync(origin, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it.each([
+    ["misses a release", ["tag", "--delete", "v1.1.0"], "missing here: v1.1.0"],
+    ["has a release of its own", ["tag", "v1.2.0"], "only here: v1.2.0"],
+    [
+      "has a release on another commit",
+      ["tag", "--force", "v1.0.0"],
+      "another commit here: v1.0.0",
+    ],
+  ])(
+    "checks nothing when the clone %s",
+    async (_name, change, line) => {
+      const origin = withReleases();
+      try {
+        git(...change);
+        expect(await main([], root)).toBe(2);
+        expect(printed).toContain(line);
+        expect(printed).not.toContain("✔");
+      } finally {
+        rmSync(origin, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+
+  it("checks nothing when origin cannot be asked for its tags", async () => {
+    rmSync(withReleases(), { recursive: true, force: true });
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("The release tags cannot be compared");
+    expect(printed).not.toContain("✔");
+  }, 60_000);
+
+  it("compares with the repository the manifest names, not with a fork that lacks the release", async () => {
+    const published = withReleases();
+    const fork = `${root}-fork`;
+    try {
+      git("tag", "--delete", "v1.1.0");
+      execFileSync("git", ["clone", "--quiet", "--mirror", root, fork]);
+      git("remote", "set-url", "origin", fork);
+      const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+      const repository = { url: `git+${published}` };
+      writeFileSync(join(root, "package.json"), JSON.stringify({ ...manifest, repository }));
+      git("add", ".");
+      commitSigned();
+      expect(await main([], root)).toBe(2);
+      expect(printed).toContain("missing here: v1.1.0");
+      expect(printed).toContain(`git fetch ${published} --tags --force`);
+    } finally {
+      rmSync(published, { recursive: true, force: true });
+      rmSync(fork, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("is not green on Windows, where it cannot run the tests it should", async () => {
+    packages()("packages/keiko-contracts/src/codes.ts");
+    mkdirSync(join(root, "scripts", "__tests__"), { recursive: true });
+    writeFileSync(join(root, "scripts", "__tests__", "a.test.mjs"), "");
+    git("add", ".");
+    commitSigned();
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    expect(await main([], root, CAPABLE)).toBe(3);
+    const [, missed] = printed.split("Could not be checked here:");
+    expect(missed).toContain("the tests that only read the repository (they are not proven");
+    expect(missed).toContain("the tests of the packages the change reaches (");
+  }, 60_000);
+
+  it("runs the release-only checks and hands them the base", async () => {
+    checkout();
+    const release = "node scripts/check-release-pr-evidence.mjs";
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(release));
+    mkdirSync(join(root, "scripts"));
+    const base = git("rev-parse", "refs/remotes/origin/dev").trim();
+    const script = `process.exit(process.env.KEIKO_PR_BASE_SHA === "${base}" ? 1 : 0);`;
+    writeFileSync(join(root, "scripts", "check-release-pr-evidence.mjs"), script);
+    git("add", ".");
+    commitSigned();
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain(`✘ ${release}`);
+  }, 30_000);
+
+  it("shows the warning of a check that passed", async () => {
+    checkout({
+      "check:a": "node -e \"console.log('quiet'); console.log('::warning::stale soon')\"",
+    });
+    expect(await main([], root, CAPABLE)).not.toBe(1);
+    expect(printed).toContain("::warning::stale soon");
+    expect(printed).not.toContain("quiet");
+  }, 30_000);
+
+  it("is incomplete when the only reading tests are ones it leaves to the full runs", async () => {
+    checkout();
+    mkdirSync(join(root, "scripts", "__tests__"), { recursive: true });
+    writeFileSync(join(root, "scripts", "__tests__", "s.test.mjs"), 'import "node:net";\n');
+    git("add", ".");
+    commitSigned();
+    expect(await main([], root, CAPABLE)).toBe(3);
+  }, 30_000);
+
+  it("asks Git without a prompt and with a time limit", () => {
+    // A machine that already sets it must not hide that the runner stopped setting it.
+    vi.stubEnv("GIT_TERMINAL_PROMPT", "1");
+    const calls = [];
+    const spawn = (_executable, _args, options) => (calls.push(options), { status: 0, stdout: "" });
+    checkGit(process.cwd(), spawn)("ls-remote");
+    expect(calls[0].env.GIT_TERMINAL_PROMPT).toBe("0");
+    expect(calls[0].timeout).toBe(120_000);
+  });
 
   it("lists the plan without running anything", async () => {
     checkout();

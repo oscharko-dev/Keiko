@@ -556,10 +556,17 @@ and a search reports how many documents it could not search
 Before synthesis, a turn with selected Knowledge Pods obtains one bounded metadata inventory page
 through the existing catalog offer, binder and dispatch path. It consumes the same authority and
 tool budget as a model-requested read; no extra synthesis allowance or semantic review is implicit.
-The persisted call carries `origin: "runtime"`, and the gateway receives its result as untrusted
+The persisted call is marked by its call id, and the gateway receives its result as untrusted
 context before the actual human message, never as an invented model tool call. History selection
 and token accounting retain that observation. Counts, cursors and partial coverage remain explicit;
 metadata alone neither satisfies content-evidence admission nor suppresses uncited-content warnings.
+The unread pages of this listing are never the model's unfinished work, so an ordinary question about a
+Pod of any size is not asked again. A page the model opens itself still counts, and so does the rest
+of the listing once the turn reviews documents. The stored transcript keeps no call origin, so the
+coverage notice and the log of an early-ended turn recognise the listing by its call id prefix.
+A page that does not hold the whole rest of the list tells the model which documents of how many it
+holds and what is missing, and that a request for the list itself needs the further pages; the tool
+card shows the person both numbers.
 
 **Per-Chat and per-run connector selection (owner decision 2026-11-02).** The person picks, in the
 Chat composer's Connectors menu, which centrally configured MCP servers and which Jira Pod a Chat

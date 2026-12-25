@@ -1821,3 +1821,39 @@ describe("logRequestOnClose", () => {
     }
   });
 });
+
+describe("Windows start checks follow the server", () => {
+  it("begins them when the server starts to listen", async () => {
+    const warm = vi.fn();
+    const root = await mkdtemp(join(tmpdir(), "keiko-server-warm-"));
+    const listening = createFixtureServer({
+      staticRoot: root,
+      csp: buildCspHeader([]),
+      port: 0,
+      handlerDeps: {
+        config: undefined,
+        configPresent: false,
+        evidenceStore: {
+          put: () => "",
+          list: () => [],
+          get: () => undefined,
+          delete: () => undefined,
+        },
+        env: {},
+        redactor: buildRedactor({}),
+        registry: createRunRegistry(),
+        modelPortFactory: () => undefined,
+        store: createInMemoryUiStore(),
+        codingRuntimeWarmWindowsSupervisor: warm,
+      },
+    });
+    try {
+      expect(warm).not.toHaveBeenCalled();
+      await new Promise<void>((resolve) => listening.listen(0, "127.0.0.1", resolve));
+      expect(warm).toHaveBeenCalledOnce();
+    } finally {
+      await new Promise((resolve) => listening.close(resolve));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

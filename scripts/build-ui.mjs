@@ -16,8 +16,10 @@ import { fileURLToPath } from "node:url";
 import { extractInlineScriptHashes } from "@oscharko-dev/keiko-server";
 import { checkUiStaticJavaScriptCompatibility } from "./check-ui-static-js-compat.mjs";
 import { resolveHostExecutable, shellCommandForTrustedExecutable } from "./lib/host-executable.mjs";
+import { uiInputDigest, writeUiInputStamp } from "./lib/ui-output-freshness.mjs";
 import { transpileUiStaticJavaScript } from "./transpile-ui-static-js.mjs";
 import { removeRuntimeJavaScriptSourceMaps } from "./ui-static-cleanup.mjs";
+import { compileUiDependencies } from "./lib/ui-dependency-build.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const uiDir = join(repoRoot, "packages", "keiko-ui");
@@ -92,6 +94,9 @@ async function waitForExportDir() {
 }
 
 async function main() {
+  // Taken before anything is compiled: a source that changes meanwhile leaves the export outdated.
+  const inputDigest = uiInputDigest(repoRoot);
+  compileUiDependencies(repoRoot);
   run("npm", ["run", "build", "--workspace", "@oscharko-dev/keiko-ui"]);
   await waitForExportDir();
   await rm(staticDir, { recursive: true, force: true });
@@ -104,6 +109,8 @@ async function main() {
   await transpileUiStaticJavaScript(staticDir);
   await checkUiStaticJavaScriptCompatibility(staticDir);
   await writeCspHashes();
+  // Last, so that a build that failed on the way leaves no stamp.
+  writeUiInputStamp(repoRoot, inputDigest);
 }
 
 await main();
