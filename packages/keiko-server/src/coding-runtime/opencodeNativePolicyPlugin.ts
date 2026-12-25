@@ -300,7 +300,7 @@ function editNoteSource(): readonly string[] {
     "function editNote(event) {",
     '  if (event.tool === "patch") return { reindented: true };',
     '  const content = event.tool === "write" ? event.input?.content : undefined;',
-    '  return typeof content === "string" && content.startsWith("\\uFEFF") ? { byteOrderMark: true } : undefined;',
+    String.raw`  return typeof content === "string" && content.startsWith("\uFEFF") ? { byteOrderMark: true } : undefined;`,
     "}",
     "function noteEdit(event) {",
     "  const note = editNote(event);",

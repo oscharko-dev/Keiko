@@ -225,6 +225,7 @@ function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): Re
 // Where the system has no Undo (design-system/messages.html#mapping).
 function UndoUnavailableNotice(): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const InfoIcon = Icons.info;
   return (
     <section
       className={styles.cmpRevert}
@@ -235,7 +236,7 @@ function UndoUnavailableNotice(): ReactNode {
         tone="info"
         compact
         announce
-        icon={<Icons.info size={18} />}
+        icon={<InfoIcon size={18} />}
         title={t("codingWorkbench.revert.unavailable.windows")}
       />
     </section>

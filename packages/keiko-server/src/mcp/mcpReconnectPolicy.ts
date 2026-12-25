@@ -51,7 +51,7 @@ export class McpReconnectPolicy {
 
   /** Reports and forgets every open window, for a relay that closes. */
   public close(): void {
-    for (const name of [...this.#refused.keys()]) this.#endWindow(name);
+    for (const name of this.#refused.keys()) this.#endWindow(name);
   }
 
   // The first refusal of a window already has its own line; only the repeats need the count.

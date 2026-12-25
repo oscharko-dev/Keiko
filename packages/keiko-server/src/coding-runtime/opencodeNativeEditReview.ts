@@ -224,10 +224,14 @@ function namesFile(header: string, file: string): boolean {
 function displayPath(path: string, workspaceRoot: string): string {
   const inside = isAbsolute(path) ? relative(resolve(workspaceRoot), path) : path;
   const name = inside === "" || inside === ".." || inside.startsWith(`..${sep}`) ? path : inside;
-  return visibleFormatChars(
-    name
-      .split(sep)
-      .join("/")
-      .replaceAll(/^\s+|\s+$|\p{Cc}/gu, (hidden) => Array.from(hidden, codePoint).join("")),
-  );
+  return visibleFormatChars(writtenOut(name.split(sep).join("/")));
+}
+
+// Cut at the edges by trimming: a pattern anchored at the end takes quadratic time on many spaces.
+function writtenOut(name: string): string {
+  const start = name.length - name.trimStart().length;
+  const end = Math.max(start, name.trimEnd().length);
+  const codes = (hidden: string): string => Array.from(hidden, codePoint).join("");
+  const inner = name.slice(start, end).replaceAll(/\p{Cc}/gu, codes);
+  return `${codes(name.slice(0, start))}${inner}${codes(name.slice(end))}`;
 }

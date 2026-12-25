@@ -14,13 +14,13 @@ const pendingSourceWrites = new Map<string, Promise<Chat | undefined>>();
 
 export function trackSourceWrite(chatId: string, write: Promise<SourceWriteReply>): void {
   const earlier = pendingSourceWrites.get(chatId) ?? Promise.resolve(undefined);
-  const settled: Promise<Chat | undefined> = earlier.then(async (before) => {
-    const reply = await write.then(
-      (response) => ("chat" in response ? response.chat : undefined),
-      () => undefined,
-    );
-    return reply ?? before;
-  });
+  const reply = write.then(
+    (response) => ("chat" in response ? response.chat : undefined),
+    () => undefined,
+  );
+  const settled: Promise<Chat | undefined> = Promise.all([earlier, reply]).then(
+    ([before, latest]) => latest ?? before,
+  );
   pendingSourceWrites.set(chatId, settled);
   void settled.then(() => {
     if (pendingSourceWrites.get(chatId) === settled) pendingSourceWrites.delete(chatId);

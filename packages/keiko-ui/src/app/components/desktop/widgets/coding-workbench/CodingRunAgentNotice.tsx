@@ -47,7 +47,11 @@ export function CodingRunAgentNotice({
   // The region stands before the notice does, so that a screen reader hears the notice arrive;
   // while it is empty it takes no room in the transcript.
   return (
-    <div role="status" className={text.length === 0 ? "sr-only" : undefined}>
+    <div
+      aria-live="polite"
+      aria-atomic="true"
+      className={text.length === 0 ? "sr-only" : undefined}
+    >
       {text.length === 0 ? null : (
         <InlineMessage
           tone="info"

@@ -345,11 +345,10 @@ export function SendAttachmentWarning({
 }): ReactNode {
   const t = useFileText();
   if (warning === undefined) return null;
-  const text =
-    warning.kind === "text"
-      ? warning.text
-      : t(warning.kind === "grounded-refused" ? "grounded.refused" : "grounded.dropped");
-  return <ComposerNotice tone="warning">{text}</ComposerNotice>;
+  if (warning.kind === "text")
+    return <ComposerNotice tone="warning">{warning.text}</ComposerNotice>;
+  const key = warning.kind === "grounded-refused" ? "grounded.refused" : "grounded.dropped";
+  return <ComposerNotice tone="warning">{t(key)}</ComposerNotice>;
 }
 
 // ─── OmittedDocumentsNote (Issue #148) ────────────────────────────────────────

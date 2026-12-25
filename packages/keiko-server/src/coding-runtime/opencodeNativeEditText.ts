@@ -96,7 +96,8 @@ export function projectNativeEditHunks(hunks: readonly NativeEditHunk[]): {
   const everyReturn = !keepsWindowsLineEndings(lines);
   const text = lines.map(({ sign }, index) => {
     const lineEnd = lines[index + 1]?.sign !== "\\";
-    const shown = visibleLine(contents[index] ?? "", lineEnd && !everyReturn);
+    const show = lineEnd && !everyReturn ? lineKeepingReturn : visibleFormatChars;
+    const shown = show(contents[index] ?? "");
     return sign === "@" || sign === "\\" ? shown : sign + shown;
   });
   return {
@@ -269,8 +270,8 @@ export function codePoint(char: string): string {
 }
 
 /** The carriage return of a Windows line ending is only news where the line endings differ. */
-function visibleLine(content: string, plainReturn: boolean): string {
-  return plainReturn && content.endsWith("\r")
+function lineKeepingReturn(content: string): string {
+  return content.endsWith("\r")
     ? `${visibleFormatChars(content.slice(0, -1))}\r`
     : visibleFormatChars(content);
 }

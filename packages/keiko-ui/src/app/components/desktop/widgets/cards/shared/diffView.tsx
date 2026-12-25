@@ -459,13 +459,12 @@ export function DiffFileSection({
             {labels?.previousPath(file.oldPath) ?? ` (was ${file.oldPath})`}
           </span>
         )}
-        {labels?.fileState === undefined ? (
+        {labels?.fileState === undefined && (
           <span className="rv-sr-only">
             {file.status} {fileLabel}
           </span>
-        ) : fileState === undefined ? null : (
-          <span className="rv-oldpath">{fileState}</span>
         )}
+        {fileState !== undefined && <span className="rv-oldpath">{fileState}</span>}
         <span className="spacer" />
         {labels?.noLines !== undefined && file.hunks.length === 0 ? null : (
           <>

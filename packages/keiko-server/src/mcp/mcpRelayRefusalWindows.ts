@@ -32,7 +32,7 @@ export class McpRelayRefusalWindows {
 
   /** Reports and forgets every open window, for a server that stops. */
   public flush(): void {
-    for (const key of [...this.#open.keys()]) this.#end(key);
+    for (const key of this.#open.keys()) this.#end(key);
   }
 
   #end(key: string): void {

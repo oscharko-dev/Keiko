@@ -1,4 +1,3 @@
-import type { CodingToolBudgetOutcome } from "./codingToolFacadePorts.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { isWriterStagingName } from "../gitPorcelainStatus.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -19,6 +18,7 @@ import type {
 import {
   EDIT_PREPARE_CAUSES,
   EDIT_READ_REASONS,
+  type CodingToolBudgetOutcome,
   type CodingToolDelegatePort,
   type CodingToolMutationGuard,
   type EditPrepareCause,
