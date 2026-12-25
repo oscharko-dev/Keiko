@@ -15,6 +15,8 @@ export type UnprotectedQuestion = { readonly reason: CodingWorkbenchUnprotectedR
 type Settle = (decision: UnprotectedDecision) => void;
 
 const waiting = new Map<string, Settle>();
+/** Starts whose no is on its way to Keiko. */
+const declining = new Set<string>();
 
 /** Waits for the person. Rejects with the signal's reason when the start is given up meanwhile. */
 export function waitForUnprotectedAnswer(
@@ -41,20 +43,31 @@ export function waitForUnprotectedAnswer(
 
 /**
  * Sends the person's answer and lets what waited for it go on: a yes for every start of this page,
- * a no only for the start that asked. Rejects when the answer did not reach Keiko; the question
- * then stays open.
+ * a no only for the start that asked. A yes given elsewhere never starts what the person just said no
+ * to. Resolves to whether Keiko took the answer; `false` where it no longer asked. Rejects when the
+ * answer did not reach Keiko; the question then stays open.
  */
 export async function answerUnprotectedQuestion(
   question: UnprotectedQuestion,
   decision: UnprotectedDecision,
-): Promise<void> {
-  if (question.subject === "check") {
-    await sendUnprotectedAnswer({ subject: "check", decision, runId: question.runId });
-    return;
+): Promise<boolean> {
+  if (question.subject === "check")
+    return sendUnprotectedAnswer({ subject: "check", decision, runId: question.runId });
+  if (decision === "decline") return declineStart(question.requestId);
+  const taken = await sendUnprotectedAnswer({ subject: "run", decision });
+  for (const [requestId, settle] of [...waiting]) if (!declining.has(requestId)) settle(decision);
+  return taken;
+}
+
+async function declineStart(requestId: string): Promise<boolean> {
+  declining.add(requestId);
+  try {
+    const taken = await sendUnprotectedAnswer({ subject: "run", decision: "decline" });
+    waiting.get(requestId)?.("decline");
+    return taken;
+  } finally {
+    declining.delete(requestId);
   }
-  await sendUnprotectedAnswer({ subject: "run", decision });
-  if (decision === "allow") for (const settle of [...waiting.values()]) settle(decision);
-  else waiting.get(question.requestId)?.(decision);
 }
 
 /** The open question of this Workbench: about its pending start, or about the checks of its run. */

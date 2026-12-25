@@ -36,6 +36,8 @@ const keiko = {
   refuses: undefined as number | undefined,
   /** Holds back the response to a start until the test lets it go. */
   startGate: undefined as Promise<void> | undefined,
+  /** Holds back the response to a no until the test lets it go. */
+  declineGate: undefined as Promise<void> | undefined,
   starts: [] as string[],
   answers: [] as unknown[],
 };
@@ -76,7 +78,11 @@ function startRequest(init: RequestInit | undefined): Response {
 
 async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const path = input instanceof Request ? input.url : String(input);
-  if (path === "/api/coding-workbench/unprotected-choice") return answerRequest(init);
+  if (path === "/api/coding-workbench/unprotected-choice") {
+    const response = answerRequest(init);
+    if (String(init?.body).includes("decline")) await keiko.declineGate;
+    return response;
+  }
   if (
     path === "/api/coding-workbench/runtime/runs" ||
     path === "/api/coding-workbench/runtime/runs/run-1/retry"
@@ -176,6 +182,7 @@ beforeEach(() => {
     noticeClosed: true,
     refuses: undefined,
     startGate: undefined,
+    declineGate: undefined,
     starts: [],
     answers: [],
   });
@@ -196,7 +203,7 @@ describe("the question before a run works without the Windows sandbox", () => {
     expect(choice).toHaveAttribute("data-tone", "warn");
     expect(choice).toHaveAccessibleName("Run without the Windows sandbox?");
     expect(within(choice).getByRole("status")).toHaveTextContent(
-      "keiko-runtime-supervisor.exe doesn’t start on this computer, so the run would have your account’s file and network access. Your mode still applies. If the file is blocked, your IT team can allow it.",
+      "keiko-runtime-supervisor.exe doesn’t start on this computer, so the run would have your account’s file and network access. Your mode still applies. A yes holds for every run in every window until Keiko is started again. If the file is blocked, your IT team can allow it.",
     );
     expect(within(choice).getAllByRole("button")).toHaveLength(2);
     expect(screen.queryByRole("alert")).toBeNull();
@@ -463,6 +470,32 @@ describe("the question before a run works without the Windows sandbox", () => {
     expect(benches[0].state?.run.value).toBeNull();
   });
 
+  it("starts nothing the person said no to when another Workbench's yes comes first", async () => {
+    let release = (): void => undefined;
+    keiko.declineGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const [declined, allowed] = [workbench(), workbench()];
+    render(
+      <>
+        <Bench bench={declined} />
+        <Bench bench={allowed} />
+      </>,
+    );
+    await start(declined);
+    await start(allowed);
+    await waitFor(() => expect(screen.getAllByTestId(CHOICE)).toHaveLength(2));
+    fireEvent.click(screen.getAllByRole("button", { name: "Don’t start" })[0] as HTMLElement);
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Run without sandbox" })[1] as HTMLElement,
+    );
+    await waitFor(() => expect(allowed.state?.run.value?.runId).toBe("run-new"));
+    release();
+    await waitFor(() => expect(declined.state?.mutation).toMatchObject({ cancelled: true }));
+    expect(declined.state?.run.value).toBeNull();
+    expect(keiko.starts).toHaveLength(3);
+  });
+
   // A server that names a reason this page does not know must not leave the start hanging.
   it("ends the start as a refusal when the reason is unknown", async () => {
     keiko.reason = "something-else";
@@ -511,6 +544,28 @@ describe("the question before project checks work without the Windows sandbox", 
     await waitFor(() =>
       expect(keiko.answers).toEqual([{ subject: "check", decision: "decline", runId: "run-1" }]),
     );
+    expect(choice).toHaveTextContent(
+      "A yes holds for all project checks in every window until Keiko is started again.",
+    );
+  });
+
+  it("takes one answer: the buttons stay off until the question leaves with it", async () => {
+    keiko.asked = true;
+    render(runStatus({ unprotectedCheck: "blocked" }));
+    fireEvent.click(button("Run without sandbox"));
+    await waitFor(() => expect(keiko.answers).toHaveLength(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(button("Don’t run")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(button("Don’t run"));
+    expect(keiko.answers).toHaveLength(1);
+  });
+
+  it("can be answered again when Keiko no longer asked", async () => {
+    render(runStatus({ unprotectedCheck: "blocked" }));
+    fireEvent.click(button("Run without sandbox"));
+    expect(button("Don’t run")).toHaveAttribute("aria-disabled", "true");
+    await waitFor(() => expect(button("Don’t run")).toHaveAttribute("aria-disabled", "false"));
+    expect(keiko.answers).toEqual([]);
   });
 
   it("keeps a start in another Workbench waiting after a yes to checks", async () => {

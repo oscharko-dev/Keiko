@@ -87,6 +87,7 @@ import type {
   GatewayReadinessReport,
   ProjectWithAvailability,
 } from "@/lib/types";
+import { WsContext } from "../../context/WsContext";
 import type { RepositoryBranchState } from "../../hooks/useRepositoryBranchState";
 import {
   boundCheckoutBranch,
@@ -6637,6 +6638,49 @@ describe("CodingWorkbenchWindow", () => {
       expect(screen.queryByText("Starting a fresh run…")).toBeNull();
       expect(screen.queryByRole("button", { name: "Starting…" })).toBeNull();
     });
+
+    // The left rail shows it, so a minimized or covered Workbench does not wait unseen.
+    it.each(["a start", "a check", "nothing"])(
+      "reports to the rail that %s waits for the answer about the sandbox",
+      (waits) => {
+        const state = recoveryState();
+        const mutation = {
+          ...state.mutation,
+          kind: "retry",
+          status: "pending",
+          requestId: "retry-1",
+          unprotectedReason: "blocked",
+        } as const;
+        const registerWorkbenchAttention = vi.fn(() => (): void => undefined);
+        const run = state.run.value;
+        if (run === null) throw new Error("expected a run");
+        runtimeHookMock.mockReturnValue({
+          state: {
+            ...state,
+            ...(waits === "a start" ? { mutation } : {}),
+            ...(waits === "a check"
+              ? {
+                  run: {
+                    ...state.run,
+                    value: { ...run, state: "running", unprotectedCheck: "blocked" },
+                  },
+                }
+              : {}),
+          },
+          actions: actions(),
+        });
+        render(
+          <WsContext.Provider value={{ active: null, winCount: 1, registerWorkbenchAttention }}>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </WsContext.Provider>,
+        );
+        if (waits === "nothing") expect(registerWorkbenchAttention).not.toHaveBeenCalled();
+        else
+          expect(registerWorkbenchAttention).toHaveBeenCalledExactlyOnceWith(
+            "A Workbench needs your attention",
+          );
+      },
+    );
 
     // #4698 review: a run with nothing to inherit offers no Retry and points at a new task.
     it("offers a new task instead of a Retry when the run's start selection is unreadable", async () => {

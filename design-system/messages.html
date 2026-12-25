@@ -1226,7 +1226,8 @@
                       <span class="c-msg-tx" data-copy="warn.guard.tx"
                         >keiko-runtime-supervisor.exe doesn’t start on this computer, so the run
                         would have your account’s file and network access. Your mode still applies.
-                        If the file is blocked, your IT team can allow it.</span
+                        A yes holds for every run in every window until Keiko is started again. If
+                        the file is blocked, your IT team can allow it.</span
                       >
                     </output>
                     <div class="c-msg-act">
@@ -1274,7 +1275,8 @@
                       <span class="c-msg-tx" data-copy="warn.guard.wait.tx"
                         >The check of keiko-runtime-supervisor.exe got no answer within a minute, so
                         the run would have your account’s file and network access. Your mode still
-                        applies. If the program still answers correctly, later starts use the
+                        applies. A yes holds for every run in every window until Keiko is started
+                        again. If the program still answers correctly, later starts use the
                         sandbox.</span
                       >
                     </output>
@@ -1322,8 +1324,9 @@
                       >
                       <span class="c-msg-tx" data-copy="warn.checks.tx"
                         >This computer doesn’t start the program that isolates project checks, so
-                        they would have your account’s file and network access. The run waits for
-                        your answer.</span
+                        they would have your account’s file and network access. A yes holds for all
+                        project checks in every window until Keiko is started again. The run waits
+                        for your answer.</span
                       >
                     </output>
                     <div class="c-msg-act">
@@ -1371,7 +1374,8 @@
                       <span class="c-msg-tx" data-copy="warn.checks.wait.tx"
                         >The start check of the program that isolates project checks got no answer
                         within a minute, so they would have your account’s file and network access.
-                        The run waits for your answer.</span
+                        A yes holds for all project checks in every window until Keiko is started
+                        again. The run waits for your answer.</span
                       >
                     </output>
                     <div class="c-msg-act">
@@ -1420,7 +1424,8 @@
                         ><span data-copy="warn.guard.tx"
                           >keiko-runtime-supervisor.exe doesn’t start on this computer, so the run
                           would have your account’s file and network access. Your mode still
-                          applies. If the file is blocked, your IT team can allow it.</span
+                          applies. A yes holds for every run in every window until Keiko is started
+                          again. If the file is blocked, your IT team can allow it.</span
                         >
                         <span data-copy="warn.answer.lost"
                           >Your answer didn’t reach Keiko. Please answer again.</span
@@ -2244,14 +2249,14 @@
             "info.guard.link": "So schützt Keiko Läufe",
             "warn.guard.tt": "Ohne Windows-Sandbox ausführen?",
             "warn.guard.tx":
-              "keiko-runtime-supervisor.exe startet auf diesem Rechner nicht, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ist die Datei blockiert, kann deine IT sie erlauben.",
+              "keiko-runtime-supervisor.exe startet auf diesem Rechner nicht, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ein Ja gilt für jeden Lauf in jedem Fenster, bis Keiko neu gestartet wird. Ist die Datei blockiert, kann deine IT sie erlauben.",
             "warn.guard.wait.tx":
-              "Die Prüfung von keiko-runtime-supervisor.exe bekam innerhalb einer Minute keine Antwort, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Antwortet das Programm noch richtig, nutzen spätere Starts die Sandbox.",
+              "Die Prüfung von keiko-runtime-supervisor.exe bekam innerhalb einer Minute keine Antwort, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ein Ja gilt für jeden Lauf in jedem Fenster, bis Keiko neu gestartet wird. Antwortet das Programm noch richtig, nutzen spätere Starts die Sandbox.",
             "warn.checks.tt": "Projektprüfungen ohne Windows-Sandbox ausführen?",
             "warn.checks.tx":
-              "Dieser Rechner startet das Programm nicht, das Projektprüfungen abschirmt. Sie hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Der Lauf wartet auf deine Antwort.",
+              "Dieser Rechner startet das Programm nicht, das Projektprüfungen abschirmt. Sie hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Ein Ja gilt für alle Projektprüfungen in jedem Fenster, bis Keiko neu gestartet wird. Der Lauf wartet auf deine Antwort.",
             "warn.checks.wait.tx":
-              "Die Startprüfung des Programms, das Projektprüfungen abschirmt, bekam innerhalb einer Minute keine Antwort. Die Projektprüfungen hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Der Lauf wartet auf deine Antwort.",
+              "Die Startprüfung des Programms, das Projektprüfungen abschirmt, bekam innerhalb einer Minute keine Antwort. Die Projektprüfungen hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Ein Ja gilt für alle Projektprüfungen in jedem Fenster, bis Keiko neu gestartet wird. Der Lauf wartet auf deine Antwort.",
             "warn.answer.lost": "Deine Antwort kam nicht bei Keiko an. Bitte antworte noch einmal.",
             "act.unguarded": "Ohne Sandbox ausführen",
             "act.nostart": "Nicht starten",

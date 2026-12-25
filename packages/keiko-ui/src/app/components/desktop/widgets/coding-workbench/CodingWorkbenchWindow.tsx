@@ -177,6 +177,7 @@ import {
   type CodingWorkbenchRuntimeState,
   type CodingWorkbenchWorkspaceProjection,
 } from "@/lib/coding-workbench-live-state";
+import { openUnprotectedQuestion, type UnprotectedQuestion } from "@/lib/unprotected-choice";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { useCodingWorkbenchQuestions } from "@/lib/useCodingWorkbenchQuestions";
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
@@ -3833,11 +3834,11 @@ function dockWaitsFor(
   pendingDecision: boolean,
   asksWhereToWork: boolean,
   decisionKey: string,
+  unprotected: UnprotectedQuestion | undefined,
 ): Pick<WorkbenchDecisionDock, "dockDecision"> & { readonly waitingKey: string | undefined } {
   if (pendingDecision) return { dockDecision: "true", waitingKey: decisionKey };
-  return asksWhereToWork
-    ? { dockDecision: "notice", waitingKey: "start-place" }
-    : { dockDecision: "false", waitingKey: undefined };
+  if (asksWhereToWork) return { dockDecision: "notice", waitingKey: "start-place" };
+  return { dockDecision: "false", waitingKey: unprotected && JSON.stringify(unprotected) };
 }
 
 function useWorkbenchDecisionDock({
@@ -3860,8 +3861,10 @@ function useWorkbenchDecisionDock({
   const questionCount = canWaitForDecision ? questions.questions.length : 0;
   const pendingDecision =
     runPendingPermission(state) !== undefined || questionCount > 0 || pendingReview !== null;
+  // A start that waits for its answer has no run yet, so this one counts whatever the run does.
+  const unprotected = openUnprotectedQuestion(state);
   useReportWorkbenchAttention(
-    canWaitForDecision && pendingDecision,
+    unprotected !== undefined || (canWaitForDecision && pendingDecision),
     t("codingWorkbench.attention"),
   );
   const decisionKey = JSON.stringify([
@@ -3870,7 +3873,12 @@ function useWorkbenchDecisionDock({
     pendingReview?.actionId,
   ]);
   const dock = useDockScroll(dockResetIdentity(decisionKey, actionNotice));
-  const { dockDecision, waitingKey } = dockWaitsFor(pendingDecision, asksWhereToWork, decisionKey);
+  const { dockDecision, waitingKey } = dockWaitsFor(
+    pendingDecision,
+    asksWhereToWork,
+    decisionKey,
+    unprotected,
+  );
   const dockEnd = useDockEnd(waitingKey);
   return { pendingReview, questionCount, dockDecision, decisionKey, dock, dockEnd };
 }

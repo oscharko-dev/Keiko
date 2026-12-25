@@ -1760,15 +1760,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
   "codingWorkbench.unprotectedChoice.run.title": "Run without the Windows sandbox?",
   "codingWorkbench.unprotectedChoice.run.blocked":
-    "keiko-runtime-supervisor.exe doesn’t start on this computer, so the run would have your account’s file and network access. Your mode still applies. If the file is blocked, your IT team can allow it.",
+    "keiko-runtime-supervisor.exe doesn’t start on this computer, so the run would have your account’s file and network access. Your mode still applies. A yes holds for every run in every window until Keiko is started again. If the file is blocked, your IT team can allow it.",
   "codingWorkbench.unprotectedChoice.run.unanswered":
-    "The check of keiko-runtime-supervisor.exe got no answer within a minute, so the run would have your account’s file and network access. Your mode still applies. If the program still answers correctly, later starts use the sandbox.",
+    "The check of keiko-runtime-supervisor.exe got no answer within a minute, so the run would have your account’s file and network access. Your mode still applies. A yes holds for every run in every window until Keiko is started again. If the program still answers correctly, later starts use the sandbox.",
   "codingWorkbench.unprotectedChoice.check.title":
     "Run project checks without the Windows sandbox?",
   "codingWorkbench.unprotectedChoice.check.blocked":
-    "This computer doesn’t start the program that isolates project checks, so they would have your account’s file and network access. The run waits for your answer.",
+    "This computer doesn’t start the program that isolates project checks, so they would have your account’s file and network access. A yes holds for all project checks in every window until Keiko is started again. The run waits for your answer.",
   "codingWorkbench.unprotectedChoice.check.unanswered":
-    "The start check of the program that isolates project checks got no answer within a minute, so they would have your account’s file and network access. The run waits for your answer.",
+    "The start check of the program that isolates project checks got no answer within a minute, so they would have your account’s file and network access. A yes holds for all project checks in every window until Keiko is started again. The run waits for your answer.",
   "codingWorkbench.unprotectedChoice.lost": "Your answer didn’t reach Keiko. Please answer again.",
   "codingWorkbench.unprotectedChoice.allow": "Run without sandbox",
   "codingWorkbench.unprotectedChoice.run.decline": "Don’t start",

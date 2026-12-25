@@ -1833,15 +1833,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.agent.plan": "Plan-Agent",
   "codingWorkbench.unprotectedChoice.run.title": "Ohne Windows-Sandbox ausführen?",
   "codingWorkbench.unprotectedChoice.run.blocked":
-    "keiko-runtime-supervisor.exe startet auf diesem Rechner nicht, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ist die Datei blockiert, kann deine IT sie erlauben.",
+    "keiko-runtime-supervisor.exe startet auf diesem Rechner nicht, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ein Ja gilt für jeden Lauf in jedem Fenster, bis Keiko neu gestartet wird. Ist die Datei blockiert, kann deine IT sie erlauben.",
   "codingWorkbench.unprotectedChoice.run.unanswered":
-    "Die Prüfung von keiko-runtime-supervisor.exe bekam innerhalb einer Minute keine Antwort, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Antwortet das Programm noch richtig, nutzen spätere Starts die Sandbox.",
+    "Die Prüfung von keiko-runtime-supervisor.exe bekam innerhalb einer Minute keine Antwort, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ein Ja gilt für jeden Lauf in jedem Fenster, bis Keiko neu gestartet wird. Antwortet das Programm noch richtig, nutzen spätere Starts die Sandbox.",
   "codingWorkbench.unprotectedChoice.check.title":
     "Projektprüfungen ohne Windows-Sandbox ausführen?",
   "codingWorkbench.unprotectedChoice.check.blocked":
-    "Dieser Rechner startet das Programm nicht, das Projektprüfungen abschirmt. Sie hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Der Lauf wartet auf deine Antwort.",
+    "Dieser Rechner startet das Programm nicht, das Projektprüfungen abschirmt. Sie hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Ein Ja gilt für alle Projektprüfungen in jedem Fenster, bis Keiko neu gestartet wird. Der Lauf wartet auf deine Antwort.",
   "codingWorkbench.unprotectedChoice.check.unanswered":
-    "Die Startprüfung des Programms, das Projektprüfungen abschirmt, bekam innerhalb einer Minute keine Antwort. Die Projektprüfungen hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Der Lauf wartet auf deine Antwort.",
+    "Die Startprüfung des Programms, das Projektprüfungen abschirmt, bekam innerhalb einer Minute keine Antwort. Die Projektprüfungen hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Ein Ja gilt für alle Projektprüfungen in jedem Fenster, bis Keiko neu gestartet wird. Der Lauf wartet auf deine Antwort.",
   "codingWorkbench.unprotectedChoice.lost":
     "Deine Antwort kam nicht bei Keiko an. Bitte antworte noch einmal.",
   "codingWorkbench.unprotectedChoice.allow": "Ohne Sandbox ausführen",

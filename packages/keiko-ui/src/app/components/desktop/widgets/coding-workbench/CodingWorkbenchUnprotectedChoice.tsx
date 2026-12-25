@@ -19,7 +19,10 @@ import { useFocusHandover } from "./CodingWorkbenchProtectionNotice";
 
 const WarningIcon = Icons.warning;
 
-/** Sends one answer at a time. An answer that got lost leaves the question open and says so. */
+/**
+ * Sends one answer at a time. A taken answer is final: the buttons stay off until the question leaves
+ * with it. An answer that got lost leaves the question open and says so.
+ */
 function useAnswer(question: UnprotectedQuestion): {
   readonly sending: boolean;
   readonly lost: boolean;
@@ -30,7 +33,7 @@ function useAnswer(question: UnprotectedQuestion): {
     if (phase === "sending") return;
     setPhase("sending");
     answerUnprotectedQuestion(question, decision).then(
-      () => setPhase("open"),
+      (taken) => setPhase(taken ? "sending" : "open"),
       (error: unknown) => {
         const correlationId = correlationIdOf(error);
         reportClientDiagnostic("[keiko] coding workbench unprotected choice not received", {
