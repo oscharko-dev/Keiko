@@ -191,12 +191,14 @@ export interface CodingWorkbenchRuntimeApiError {
 }
 
 /** Only the closed undo-refusal vocabulary can cross the browser's boundary. */
-function runtimeRevertRefusal(value: unknown): CodingWorkbenchRevertRefusalReason | undefined {
-  if (typeof value !== "object" || value === null || !("revertRefusalReason" in value))
-    return undefined;
-  return CODING_WORKBENCH_REVERT_REFUSAL_REASONS.find(
+function revertRefusalFacts(value: unknown): {
+  readonly revertRefusalReason?: CodingWorkbenchRevertRefusalReason;
+} {
+  if (typeof value !== "object" || value === null || !("revertRefusalReason" in value)) return {};
+  const revertRefusalReason = CODING_WORKBENCH_REVERT_REFUSAL_REASONS.find(
     (reason) => reason === value.revertRefusalReason,
   );
+  return revertRefusalReason === undefined ? {} : { revertRefusalReason };
 }
 
 /** Only the closed Retry-field vocabulary (#4698) can cross the browser's boundary. */
@@ -237,7 +239,6 @@ function runtimeRefusalFacts(
   const issueBindingFailure = runtimeIssueFailure(error);
   const modelRefusalReason = runtimeModelRefusal(error);
   const widenedSelectionField = runtimeWidenedSelectionField(error);
-  const revertRefusalReason = runtimeRevertRefusal(error);
   const slotHold =
     code === "CODING_RUNTIME_ACTIVE_RUN_CONFLICT" &&
     typeof error === "object" &&
@@ -252,7 +253,7 @@ function runtimeRefusalFacts(
     ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
     ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
     ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
-    ...(revertRefusalReason === undefined ? {} : { revertRefusalReason }),
+    ...revertRefusalFacts(error),
   };
 }
 

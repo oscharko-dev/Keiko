@@ -1342,6 +1342,15 @@ function revertRefusalKey(
   return `codingWorkbench.revert.refused.${mutationError.revertRefusalReason ?? "other"}`;
 }
 
+// messages.html: an undo that can't work is a calm hint; nothing failed and nothing waits.
+function mutationTone(
+  mutationError: CodingWorkbenchClientError,
+  operation: CodingWorkbenchMutationKind | null,
+): WorkbenchNoticeTone {
+  if (revertRefusalKey(mutationError, operation) !== undefined) return "hint";
+  return workbenchRunRefusalTone(mutationError.code) ?? "error";
+}
+
 function mutationFailureAlert(
   mutationError: CodingWorkbenchClientError,
   operation: CodingWorkbenchMutationKind | null,
@@ -1387,11 +1396,7 @@ export function visibleWorkbenchNotice(
   if (mutationError) {
     return {
       message: mutationFailureAlert(mutationError, state.mutation.kind, t, checkoutBranchChangedTo),
-      // messages.html: an undo that can't work is a calm hint; nothing failed and nothing waits.
-      tone:
-        revertRefusalKey(mutationError, state.mutation.kind) !== undefined
-          ? "hint"
-          : (workbenchRunRefusalTone(mutationError.code) ?? "error"),
+      tone: mutationTone(mutationError, state.mutation.kind),
       failure: mutationError,
     };
   }
