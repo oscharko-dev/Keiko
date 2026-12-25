@@ -41,6 +41,8 @@ const HISTORY_OPERATION = defineActivityLogOperation({
         "unavailable",
         "capacity-exceeded",
         "learned",
+        "learned-kept",
+        "learned-until-restart",
         "unlearned",
         "folded",
       ],
@@ -120,7 +122,11 @@ type HistoryState =
   | "retained"
   | "unavailable"
   | "capacity-exceeded"
+  /** The current turn's reasoning, for this instance. */
   | "learned"
+  /** The reasoning of earlier turns: handed to `demands`, or held by this instance only. */
+  | "learned-kept"
+  | "learned-until-restart"
   | "unlearned"
   | "folded";
 
@@ -487,9 +493,10 @@ export class GatewayReasoningHistory {
     // Folding also cures unrelated rejections; only one that names reasoning is persisted.
     if (!atStartOfLaterTurn(request.messages)) return;
     const deployment = toolCallingConfigurationFingerprint(provider);
-    if (namesReasoning(rejection)) this.demands.add(deployment, request.logContext?.correlationId);
+    const kept = namesReasoning(rejection);
+    if (kept) this.demands.add(deployment, request.logContext?.correlationId);
     else this.assumed.add(deployment);
-    this.record(request, "learned", 0, 0);
+    this.record(request, kept ? "learned-kept" : "learned-until-restart", 0, 0);
   }
 
   /**
@@ -525,11 +532,13 @@ export class GatewayReasoningHistory {
   }
 
   /** Whether Keiko learned that this deployment returns its reasoning on tool turns. */
-  isLearned(provider: ModelProviderConfig): boolean {
+  isLearned(provider: ModelProviderConfig, correlationId?: string): boolean {
     const deployment = toolCallingConfigurationFingerprint(provider);
     const root = this.root();
     return (
-      root.learned.has(deployment) || root.demands.has(deployment) || root.assumed.has(deployment)
+      root.learned.has(deployment) ||
+      root.demands.has(deployment, correlationId) ||
+      root.assumed.has(deployment)
     );
   }
 

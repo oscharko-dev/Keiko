@@ -171,7 +171,10 @@ describe("transient completed reasoning state", () => {
     const f = fixture();
     f.history.remember(INITIAL, PROVIDER, ANSWER);
     f.advance(REASONING_HISTORY_OPEN_TURN_MS);
-    expectAsText(f.history.prepare(followup(), PROVIDER));
+    // Asserted here, not through expectAsText: the release-lab audit counts only a test's own expect.
+    const sent = f.history.prepare(followup(), PROVIDER).messages;
+    expect(sent.some((message) => message.reasoningContent !== undefined)).toBe(false);
+    expect(sent.some((message) => message.role === "assistant")).toBe(false);
   });
 
   it("expires an ended turn's state and goes on as text", () => {
@@ -504,13 +507,30 @@ describe("a reasoning demand the rejection did not name", () => {
     history.prepare(request, { ...PROVIDER, reasoningHistory: undefined });
     history.learnDemand(request, PROVIDER, named);
     history.unlearn(request, PROVIDER);
+    history.isLearned(PROVIDER, "request-2");
 
     expect(asked).toEqual([
       ["has", "request-1"],
       ["add", "request-1"],
       ["has", "request-1"],
       ["delete", "request-1"],
+      ["has", "request-2"],
     ]);
+  });
+
+  it("records whether a demand is kept beyond a restart", () => {
+    const named = new Error("provider returned HTTP 400");
+    noteReasoningRejection(named, { message: "reasoning_content is required" });
+    const learnedFrom = (rejection: Error): unknown => {
+      const f = fixture();
+      f.history.learnDemand(laterTurn, PROVIDER, rejection);
+      return f.events.map((event) => event.extra?.state);
+    };
+    expect(learnedFrom(named)).toEqual(["learned-kept"]);
+    expect(learnedFrom(unnamed)).toEqual(["learned-until-restart"]);
+    const f = fixture();
+    f.history.learn(INITIAL, PROVIDER);
+    expect(f.events.map((event) => event.extra?.state)).toEqual(["learned"]);
   });
 
   it("folds a rejection for a deployment seen reasoning, also after a join, and for no other", () => {

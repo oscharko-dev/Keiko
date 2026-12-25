@@ -21,10 +21,10 @@ function isMissing(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-/** The deployments a file names; what is no fingerprint is left out. Throws for damaged JSON. */
+/** The deployments a file names; what is no fingerprint is left out. Throws for anything but a list. */
 function parsed(content: string): readonly string[] {
   const stored: unknown = JSON.parse(content);
-  if (!Array.isArray(stored)) return [];
+  if (!Array.isArray(stored)) throw new TypeError("The stored reasoning demands are no list.");
   return stored.filter(
     (entry): entry is string => typeof entry === "string" && DEPLOYMENT.test(entry),
   );

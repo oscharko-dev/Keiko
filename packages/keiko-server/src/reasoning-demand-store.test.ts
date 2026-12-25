@@ -77,6 +77,19 @@ describe("reasoning demand store", () => {
     expect(createReasoningDemandStore(state).has(DEPLOYMENT)).toBe(false);
   });
 
+  it.each(["not json", '{"a":1}', "null", '"text"'])(
+    "reports %s as damaged before the next change replaces it",
+    (content) => {
+      const state = directory();
+      writeFileSync(join(state, FILE), content);
+      const { records, sink } = recorder();
+      const store = createReasoningDemandStore(state, sink);
+      store.add(DEPLOYMENT, "request-1");
+      expect(records).toEqual([["reasoning-demands.read", "request-1"]]);
+      expect(stored(state)).toEqual([DEPLOYMENT]);
+    },
+  );
+
   // The folder in the file's place is a file that is there and cannot be read.
   it("never replaces a file it cannot read, and saves the demand once it can", () => {
     const state = directory();

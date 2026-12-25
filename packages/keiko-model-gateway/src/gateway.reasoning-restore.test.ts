@@ -407,7 +407,8 @@ describe("an unrelated 400 on a tool continuation with retained reasoning", () =
     expect(
       events
         .filter((event) => event.op === "gateway.reasoning-history")
-        .map((event) => event.extra?.state),
+        .map((event) => event.extra?.state)
+        .join(),
     ).not.toContain("learned");
   });
 });

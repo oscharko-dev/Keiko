@@ -110,7 +110,8 @@ export function handleModels(
             ...(isToolCallingRenewalPending(config, model.id)
               ? { toolCallingRenewalPending: true as const }
               : {}),
-            ...(currentGateway(deps)?.learnedReasoningOnToolTurns(model.id) === true
+            ...(currentGateway(deps)?.learnedReasoningOnToolTurns(model.id, ctx.correlationId) ===
+            true
               ? { reasoningOnToolTurns: "detected" as const }
               : {}),
           };

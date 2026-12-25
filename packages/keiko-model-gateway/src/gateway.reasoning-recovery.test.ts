@@ -268,7 +268,7 @@ describe.each(["chat:one", "coding:one"])(
         h.restart();
       });
       expect(h.states()).toContain("folded");
-      expect(h.states()).not.toContain("learned");
+      expect(h.states().join()).not.toContain("learned");
       expect(h.demands.size).toBe(0);
     });
 
@@ -314,7 +314,7 @@ describe.each(["chat:one", "coding:one"])(
       await h.turn("two");
       expect(h.demands.size).toBe(1);
       expect(h.states()).toContain("folded");
-      expect(h.states()).toContain("learned");
+      expect(h.states()).toContain("learned-kept");
       // The thought of the repaired answer is found again under the original conversation.
       expect(thoughts(h.sent.at(-1))).toContain("thought 3");
     });

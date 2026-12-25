@@ -440,7 +440,13 @@ it("lists what Keiko learned about a deployment's reasoning, only when it learne
   await started(deps, gateway);
   const read = (): readonly { readonly id: string; readonly reasoningOnToolTurns?: string }[] =>
     (
-      handleModels({ url: new URL("http://127.0.0.1/api/models") } as RouteContext, deps).body as {
+      handleModels(
+        {
+          url: new URL("http://127.0.0.1/api/models"),
+          correlationId: "corr-models-read",
+        } as RouteContext,
+        deps,
+      ).body as {
         models: readonly { readonly id: string; readonly reasoningOnToolTurns?: string }[];
       }
     ).models;
@@ -452,6 +458,7 @@ it("lists what Keiko learned about a deployment's reasoning, only when it learne
     const listed = read();
     expect(listed.find((model) => model.id === CHAT_A)?.reasoningOnToolTurns).toBe("detected");
     expect(listed.find((model) => model.id === CHAT_B)?.reasoningOnToolTurns).toBeUndefined();
+    expect(learned).toHaveBeenCalledWith(CHAT_A, "corr-models-read");
   } finally {
     learned.mockRestore();
   }

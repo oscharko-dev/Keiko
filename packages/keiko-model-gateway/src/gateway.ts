@@ -1763,9 +1763,9 @@ export class Gateway {
   }
 
   /** Whether Keiko learned that this deployment returns its reasoning on tool turns (#4351). */
-  learnedReasoningOnToolTurns(modelId: string): boolean {
+  learnedReasoningOnToolTurns(modelId: string, correlationId?: string): boolean {
     const provider = this.providers.get(modelId);
-    return provider !== undefined && this.reasoningHistory.isLearned(provider);
+    return provider !== undefined && this.reasoningHistory.isLearned(provider, correlationId);
   }
 
   private prepareRequest(
