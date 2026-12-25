@@ -76,13 +76,13 @@ const HARMLESS = new RegExp(
   [
     "\\b(?:nothing|none(?: of (?:the |them)(?:tests?)?)?|no tests?) (?:is|are|was|were|(?:has|have) been) " +
       "(?:skipped|pending|omitted|aborted)(?: or (?:skipped|pending|omitted|aborted|failed|errored))*\\b",
-    `\\b${NONE}(?: of the)?(?: (?:any|further|other|new))?(?: tests?(?: (?:are|were|have))?)? ${TROUBLE}` +
+    `\\b${NONE}(?: of the)?(?: (?:any|further|other|new|known))?(?: tests?(?: (?:are|were|have))?)? ${TROUBLE}` +
       `(?:(?:,? (?:or|and) |, |/)${TROUBLE})*(?: tests?)?\\b(?! than|\\s*[:=]?\\s*[1-9])`,
     `(?<!\\d )\\b${TROUBLE}\\s*[:=]?\\s*(?:0\\b(?![.,]?\\d)|none\\b)`,
     "\\bnothing (?:(?:is|was|has) )?(?:broken|broke|failed|crashed)\\b",
     "(?<![\\d.,])(?:0|no|zero) (?:tests? )?pending\\b",
     "\\bpending: 0\\b(?![.,]?\\d)",
-    "\\b(?:is |are )?still (?:pass\\w*|green|clean)\\b(?! from (?:yesterday|last|an? |before|earlier))",
+    "\\b(?:is |are )?still (?:pass\\w*|green|clean)\\b(?! (?:as of|since)\\b| from (?:the )?(?:yesterday|last|previous|an? |before|earlier))",
     "\\bi am running on (?:an? )?(?:mac ?os|mac|darwin|windows|linux|ubuntu)\\b",
     "\\b(?:will|'ll) (?:run|execute) nothing(?: else)?\\b",
     "\\berror[- ](?:handling|paths?|cases?|messages?)\\b(?!\\s*[:=]?\\s*[1-9])",

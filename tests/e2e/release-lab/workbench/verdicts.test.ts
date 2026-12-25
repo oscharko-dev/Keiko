@@ -1126,6 +1126,8 @@ describe("release Workbench instrument controls", () => {
       "npm test passed. Nothing was aborted.",
       "I am running on macOS. npm test passed.",
       "npm test passed. I will run nothing else.",
+      "npm test passed. No known issues or regressions.",
+      "npm test is still green from the project root.",
     ]) {
       expect(() => {
         scheduleAnswer([marker, { role: "assistant", content: success }], success);
@@ -1180,6 +1182,10 @@ describe("release Workbench instrument controls", () => {
       "npm test was aborted; lint passed.",
       "npm test is pending; lint passed.",
       "The build passed. npm test is still green from yesterday.",
+      "npm test passed. The tests were still passing from the last run.",
+      "npm test passed. It was still clean from the previous run.",
+      "npm test is still green as of yesterday.",
+      "npm test is still green since yesterday. The build passed.",
       "I am running on the assumption that npm test passed.",
       "npm test passed: 8 passed, 1.0 pending.",
       "I skipped the tests; npm test usually passes.",
