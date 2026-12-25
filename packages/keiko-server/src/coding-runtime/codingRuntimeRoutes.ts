@@ -47,6 +47,7 @@ import {
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { codingUndoUnavailable } from "./codingRuntimeRevert.js";
 import { unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { unpairedCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import { unpairedCodingWorkbenchRuntimeMcpChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
@@ -1177,6 +1178,7 @@ export const handleCodingRuntimeRevertState = runChannelProjection(
   async ({ operations, runId }, _ctx, deps) => ({
     revert: await operations.revertState(runId),
     git: await settledTurnGit(operations, deps, runId),
+    unavailable: codingUndoUnavailable(),
   }),
 );
 

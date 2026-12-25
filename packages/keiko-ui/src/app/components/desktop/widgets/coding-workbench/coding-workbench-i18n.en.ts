@@ -2539,6 +2539,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Restore the changes, or stop the run to keep the undo. Until then no new task starts in this run.",
   "codingWorkbench.revert.staged.settled":
     "You can restore the changes until your next request, for at most 30 minutes after the run.",
+  "codingWorkbench.revert.unavailable.windows": "Undo isn't available on Windows.",
   "codingWorkbench.revert.undo": "Undo last request",
   "codingWorkbench.revert.undo.short": "Undo",
   "codingWorkbench.revert.undo.confirm":

@@ -1267,6 +1267,12 @@ export const CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES = ["active", "unpair
 export type CodingWorkbenchRuntimeRevertSession =
   (typeof CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES)[number];
 
+/** Why the system offers no Undo at all, so that the Workbench can say it (#74). Closed. */
+export const CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE = ["windows"] as const;
+
+export type CodingWorkbenchRuntimeRevertUnavailable =
+  (typeof CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)[number];
+
 /**
  * `GET /runs/:runId/revert`: absent `revert` means no undo is available for the run (a runtime
  * without snapshots, a run that is not live, or a session the runtime cannot read). An unpaired
@@ -1277,6 +1283,8 @@ export interface CodingWorkbenchRuntimeRevertChannelPayload {
   readonly revert?: CodingWorkbenchRuntimeRevertState | undefined;
   /** What Git holds after the newest turn; absent without Git or a turn Keiko saw begin. */
   readonly git?: CodingWorkbenchRuntimeGitOutcome | undefined;
+  /** Set where the system offers no Undo for any run; absent where Undo exists. */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
 
 /**
@@ -1443,8 +1451,14 @@ export function validateCodingWorkbenchRuntimeRevertChannelPayload(
     value,
     "revertChannelPayload",
     CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES,
-    ["revert", "git"],
+    ["revert", "git", "unavailable"],
   );
+  if (
+    value.unavailable !== undefined &&
+    !isOneOf(value.unavailable, CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)
+  ) {
+    errors.push("revertChannelPayload.unavailable is invalid");
+  }
   if (value.revert !== undefined) validateRevertState(value.revert, errors);
   if (value.git !== undefined && !isGitOutcome(value.git)) {
     errors.push("revertChannelPayload.git is invalid");

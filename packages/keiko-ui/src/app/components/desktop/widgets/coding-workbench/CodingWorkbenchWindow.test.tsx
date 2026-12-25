@@ -13469,6 +13469,29 @@ describe("the result card of the window", () => {
   const changesList = (): HTMLElement | null =>
     screen.queryByText(/changed files?$/u, { selector: "summary" });
 
+  // Windows runs offer no Undo (#74): the card says so where Undo would be, on every mount.
+  it("says after a turn that changed files that the system has no Undo, also after a reload", async () => {
+    revertHookMock.mockReturnValue({
+      revert: null,
+      unavailable: "windows",
+      scope: "read",
+      refreshing: false,
+    });
+    for (let mount = 0; mount < 2; mount += 1) {
+      show();
+      expect(await screen.findByText("Undo isn't available on Windows.")).toBeVisible();
+      cleanup();
+    }
+  });
+
+  it("says nothing of Undo where the system offers it", async () => {
+    revertHookMock.mockReturnValue({ revert: null, scope: "read", refreshing: false });
+    show();
+
+    expect((await screen.findAllByText(/parser\.ts/u)).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Undo isn't available on Windows.")).toBeNull();
+  });
+
   it("lists the files itself, and opens the review on the one that was chosen", async () => {
     revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
     show();

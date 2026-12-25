@@ -586,3 +586,28 @@ describe("CodingWorkbenchRevertBar refused send while unsettled", () => {
     expect(screen.queryByText(/Sending is blocked/u)).toBeNull();
   });
 });
+
+describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
+  it("says so in one calm line, politely announced, with nothing to press", async () => {
+    const view = render(
+      <CodingWorkbenchRevertBar revert={null} unavailable busy={false} onRevert={vi.fn()} />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("Undo isn't available on Windows.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("says it in German", () => {
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unavailable.windows"]).toBe(
+      "Unter Windows gibt es kein Rückgängig.",
+    );
+  });
+
+  it("says nothing where Undo is offered or the reason is missing", () => {
+    const view = render(<CodingWorkbenchRevertBar revert={null} busy={false} onRevert={vi.fn()} />);
+
+    expect(view.container).toBeEmptyDOMElement();
+  });
+});

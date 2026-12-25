@@ -1390,6 +1390,30 @@ describe("coding runtime routes", () => {
       expect((answer.body as { git?: unknown }).git).toEqual(asked === 1 ? git : undefined);
     });
 
+    // Windows runs have the direct tool set, which records no snapshots (#74).
+    it.each([
+      ["win32", "windows"],
+      ["darwin", undefined],
+      ["linux", undefined],
+    ] as const)("says on %s why a paired operator gets no Undo: %s", async (platform, reason) => {
+      const session = pairedAppSession();
+      const deps = runtime({ codingAppSessionChannel: session.channel });
+      (deps.codingRuntimeOrchestrator as unknown as { revertState: unknown }).revertState = () =>
+        Promise.resolve(undefined);
+      const actual = process.platform;
+      Object.defineProperty(process, "platform", { value: platform });
+      try {
+        const answer = await handleCodingRuntimeRevertState(
+          context("", { runId: "run-1" }, runPath, session.cookie),
+          deps,
+        );
+
+        expect((answer.body as { unavailable?: unknown }).unavailable).toBe(reason);
+      } finally {
+        Object.defineProperty(process, "platform", { value: actual });
+      }
+    });
+
     it("reports no undo for a run the runtime cannot revert", async () => {
       const session = pairedAppSession();
       const deps = runtime({ codingAppSessionChannel: session.channel });

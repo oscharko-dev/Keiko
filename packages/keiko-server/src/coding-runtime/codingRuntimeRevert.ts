@@ -6,6 +6,7 @@ import {
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES,
   isCodingWorkbenchTurnFilePath,
   type CodingWorkbenchRuntimeRevertIndexOutcome,
+  type CodingWorkbenchRuntimeRevertUnavailable,
   type CodingWorkbenchRuntimeTurnFile,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
@@ -151,4 +152,14 @@ export function revertRefusalReason(
   reason: CodingRuntimeRevertRefusal,
 ): CodingWorkbenchRevertRefusalReason | undefined {
   return REVERT_REFUSAL_REASONS[reason] ?? undefined;
+}
+
+/**
+ * Why no run on this system offers Undo. Windows runs have the direct tool set, which records no
+ * snapshots (#74); a test pins this to `productionOpenCodeToolProfile`.
+ */
+export function codingUndoUnavailable(
+  platform: NodeJS.Platform = process.platform,
+): CodingWorkbenchRuntimeRevertUnavailable | undefined {
+  return platform === "win32" ? "windows" : undefined;
 }

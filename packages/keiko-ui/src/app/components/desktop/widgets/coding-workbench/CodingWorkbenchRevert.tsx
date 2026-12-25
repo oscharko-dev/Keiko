@@ -14,7 +14,9 @@ import type {
   CodingWorkbenchRuntimeRevertState,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
+import { Icons } from "../../Icons";
 import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
 import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
@@ -41,6 +43,8 @@ export interface CodingWorkbenchRevertBarProps {
   readonly onRevert: (action: CodingWorkbenchRuntimeRevertAction) => void;
   /** The last send was refused as an invalid intent; while a revert is unsettled this is why. */
   readonly sendRefused?: boolean;
+  /** The newest turn changed files and the system offers no Undo for them. */
+  readonly unavailable?: boolean;
 }
 
 // What an undo of an index-only turn did, said as it happened: the paths it put back, and the
@@ -218,6 +222,20 @@ function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): Re
   );
 }
 
+// Where the system has no Undo (design-system/messages.html#mapping).
+function UndoUnavailableNotice(): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <InlineMessage
+      tone="info"
+      compact
+      announce
+      icon={<Icons.info size={18} />}
+      title={t("codingWorkbench.revert.unavailable.windows")}
+    />
+  );
+}
+
 /**
  * Undo last request / Restore changes (B3, S04). One action is offered at a time: Restore while an
  * undo is staged, Undo otherwise. Each asks for a confirmation first, because both rewrite
@@ -227,8 +245,10 @@ function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): Re
  */
 export function CodingWorkbenchRevertBar({
   sendRefused,
+  unavailable,
   ...row
 }: CodingWorkbenchRevertBarProps): ReactNode {
+  if (row.revert === null && unavailable === true) return <UndoUnavailableNotice />;
   // Nothing is offered while the files settle neither state: the notice names the two ways out.
   return row.revert?.unsettled === true ? (
     <UnsettledNotice sendRefused={sendRefused === true} />
@@ -245,7 +265,7 @@ function RevertRow({
   busy,
   applying = busy,
   onRevert,
-}: Omit<CodingWorkbenchRevertBarProps, "sendRefused">): ReactNode {
+}: Omit<CodingWorkbenchRevertBarProps, "sendRefused" | "unavailable">): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const action: CodingWorkbenchRuntimeRevertAction = revert?.staged === true ? "restore" : "undo";
   const confirmation = useRevertConfirmation(action, scope, revert !== null, busy);

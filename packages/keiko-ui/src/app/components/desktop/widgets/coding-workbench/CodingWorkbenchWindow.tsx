@@ -3912,7 +3912,10 @@ function WorkbenchTurnUndo({
   actions,
   revert,
   inCard,
+  changedFiles,
 }: {
+  /** The settled turn's card lists files it changed. */
+  readonly changedFiles: boolean;
   readonly inCard: boolean;
   readonly state: CodingWorkbenchRuntimeState;
   readonly actions: WorkbenchColumnsProps["actions"];
@@ -3921,6 +3924,7 @@ function WorkbenchTurnUndo({
   return (
     <CodingWorkbenchRevertBar
       revert={revert.revert}
+      unavailable={revert.unavailable !== undefined && changedFiles}
       settled={!activeRunState(state.run.value?.state)}
       inCard={inCard}
       scope={revert.scope}
@@ -4325,7 +4329,13 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     revert: revert.revert !== null || turnGitLineShown(revert.git),
   });
   const undo = (
-    <WorkbenchTurnUndo state={state} actions={actions} revert={revert} inCard={showsTurnSummary} />
+    <WorkbenchTurnUndo
+      state={state}
+      actions={actions}
+      revert={revert}
+      inCard={showsTurnSummary}
+      changedFiles={!runIsActive && turnFiles.kind === "open" && turnFiles.files.length > 0}
+    />
   );
   const scopedActions = [
     summaryTarget !== undefined,
