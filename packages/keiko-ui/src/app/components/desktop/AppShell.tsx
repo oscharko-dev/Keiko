@@ -104,7 +104,6 @@ import {
   type ChatCreationModelChoice,
 } from "./hooks/chatCreationModelChoice";
 import { I18nProvider, useTranslate } from "@/lib/i18n";
-import type { I18nTranslate } from "@/lib/i18n";
 import { DEFAULT_GROUNDING_LIMITS } from "@/lib/types";
 import type {
   Chat,
