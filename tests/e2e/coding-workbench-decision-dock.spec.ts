@@ -91,7 +91,7 @@ interface Decision {
 }
 
 const DECISIONS: readonly Decision[] = [
-  { name: "push", state: "awaiting-approval", title: "Push", answers: ["Approve once", "Deny"] },
+  { name: "push", state: "awaiting-approval", title: "Push", answers: ["Allow once", "Deny"] },
   {
     name: "long edit",
     state: "running",
@@ -104,7 +104,7 @@ const DECISIONS: readonly Decision[] = [
     state: "awaiting-approval",
     nativeEdit: NATIVE_EDIT,
     title: "May Keiko change these 3 files?",
-    answers: ["Approve once", "Deny"],
+    answers: ["Allow once", "Deny"],
   },
   {
     name: "question with many answers",

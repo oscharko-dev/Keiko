@@ -83,8 +83,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.shortcuts.queue": "Nachricht einreihen, während ein Lauf arbeitet",
   "codingWorkbench.shortcuts.answer":
     "Eine Frage mit Einzelauswahl beantworten, außerhalb von Textfeldern",
-  "codingWorkbench.shortcuts.decide":
-    "Genehmigen oder ablehnen, solange die Freigabe den Fokus hat",
+  "codingWorkbench.shortcuts.decide": "Erlauben oder ablehnen, solange die Freigabe den Fokus hat",
   "codingWorkbench.shortcuts.line": "Zeilenumbruch einfügen",
   "codingWorkbench.shortcuts.confirmStop":
     "Dateien werden möglicherweise gerade geändert. Diesen Lauf anhalten?",
@@ -1478,7 +1477,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.draftDelivery.reason.preflight-failed":
     "Die Voraussetzungen für die Übermittlung waren nicht erfüllt.",
   "codingWorkbench.draftDelivery.pendingApprovalHint":
-    "Reagiere auf die ausstehende Berechtigungsanfrage, um diese Übermittlung freizugeben oder abzulehnen.",
+    "Reagiere auf die ausstehende Berechtigungsanfrage, um diese Übermittlung zu erlauben oder abzulehnen.",
   "codingWorkbench.draftDelivery.pullRequest": "Pull Request #{number}",
   "codingWorkbench.draftDelivery.remoteState": "Zuletzt beobachteter PR-Status",
   "codingWorkbench.draftDelivery.remoteHead": "Zuletzt beobachteter PR-Commit",
@@ -1764,7 +1763,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.label.native-schedule": "Nativer Zeitplan",
   "codingWorkbench.approval.evidenceRequired":
     "Die Genehmigung bleibt gesperrt, bis geladen ist, was diese Anfrage berühren würde. Wiederhole diesen Abruf oder lehne die Anfrage ab.",
-  "codingWorkbench.approval.approve": "Einmal genehmigen",
+  "codingWorkbench.approval.approve": "Einmal erlauben",
   "codingWorkbench.approval.deny": "Ablehnen",
   "codingWorkbench.changesetReview.eyebrow": "Änderungsprüfung",
   "codingWorkbench.changesetReview.title": "Vorgeschlagene Dateiänderung prüfen",

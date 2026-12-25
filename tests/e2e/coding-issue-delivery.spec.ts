@@ -168,7 +168,7 @@ async function readyProposal(
     if (proposalId === undefined) throw new Error(`Expected ready ${actionKind} proposal`);
     expect(proposed.result).toHaveProperty("approvalDisposition", "ready");
     expect((await snapshot(page)).pendingPermission).toBeUndefined();
-    await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
     return { proposed, proposalId };
   }
   const pending = await startPendingProposal(page, operation, actionKind);
@@ -308,11 +308,9 @@ async function startVerified(
       async () => {
         const current = await snapshot(page);
         if (current.pendingPermission !== undefined) {
-          await expect(
-            page.getByRole("button", { name: "Approve once", exact: true }),
-          ).toBeEnabled();
+          await expect(page.getByRole("button", { name: "Allow once", exact: true })).toBeEnabled();
           approved.add(current.pendingPermission.actionKind ?? "missing");
-          await page.getByRole("button", { name: "Approve once", exact: true }).click();
+          await page.getByRole("button", { name: "Allow once", exact: true }).click();
         }
         return observe().phase;
       },
@@ -336,8 +334,8 @@ async function startVerified(
     "propose",
     "commit",
     async () => {
-      await page.getByRole("button", { name: "Approve once", exact: true }).click();
-      await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+      await page.getByRole("button", { name: "Allow once", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
     },
     async () => {
       await expect(
@@ -363,9 +361,9 @@ async function approveDelivery(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Reviewed delivery target" })).toContainText(
     DELIVERY_REPOSITORY,
   );
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Approve once", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Allow once", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
 }
 async function review(
   page: Page,
@@ -811,7 +809,7 @@ test("#3387 @coding-issue-delivery uncertain push is reconciled without another 
   recordFor(await control("push-execute", proposalId), "recovery-required");
   expect(provider().pushes).toBe(before.pushes + 1);
   await page.reload();
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   setProviderMode("normal");
   recordFor(await control("reconcile"), "pushed");
   expect(provider()).toMatchObject({ pushes: before.pushes + 1, creates: before.creates });
@@ -841,7 +839,7 @@ test("#3387 @coding-issue-delivery unknown PR after response loss is not adopted
   recordFor(await control("pr-propose"), "recovery-required");
   expect(provider()).toMatchObject({ pushes: before.pushes + 1, creates: before.creates + 1 });
   await page.reload();
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   await finish(page);
 });
 

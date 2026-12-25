@@ -311,7 +311,7 @@ export function snapshot(fixture: RuntimeFixtureState): CodingWorkbenchRuntimeSn
  * through mocked snapshots, so no such run ever exists server-side and the route would otherwise
  * 404 forever, leaving `evidenceBound` (CodingWorkbenchWindow.tsx) permanently false and the
  * Approve control permanently disabled (release-smoke failure on coding-workbench-1992.spec.ts:
- * locator.click timed out waiting for "Approve once" to become enabled).
+ * locator.click timed out waiting for "Allow once" to become enabled).
  */
 function pushDeliveryRecord(): DraftDeliveryRecord {
   return {

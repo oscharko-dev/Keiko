@@ -79,7 +79,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.shortcuts.send": "Send the message or start the run",
   "codingWorkbench.shortcuts.queue": "Queue the message while a run is working",
   "codingWorkbench.shortcuts.answer": "Answer a single-choice question, outside text fields",
-  "codingWorkbench.shortcuts.decide": "Approve or deny, while the approval has focus",
+  "codingWorkbench.shortcuts.decide": "Allow or deny, while the approval has focus",
   "codingWorkbench.shortcuts.line": "Insert a line break",
   "codingWorkbench.shortcuts.confirmStop": "File changes may be in progress. Stop this run?",
   "codingWorkbench.shortcuts.cancelStop": "Keep running",
@@ -1417,7 +1417,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.draftDelivery.reason.preflight-failed":
     "Delivery prerequisites were not satisfied.",
   "codingWorkbench.draftDelivery.pendingApprovalHint":
-    "Respond to the pending permission request to approve or deny this delivery.",
+    "Respond to the pending permission request to allow or deny this delivery.",
   "codingWorkbench.draftDelivery.pullRequest": "Pull request #{number}",
   "codingWorkbench.draftDelivery.remoteState": "Last observed PR state",
   "codingWorkbench.draftDelivery.remoteHead": "Last observed PR commit",
@@ -1693,7 +1693,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.label.native-schedule": "Native schedule",
   "codingWorkbench.approval.evidenceRequired":
     "Approval stays unavailable until what this request would touch has loaded. Retry that read, or deny the request.",
-  "codingWorkbench.approval.approve": "Approve once",
+  "codingWorkbench.approval.approve": "Allow once",
   "codingWorkbench.approval.deny": "Deny",
   "codingWorkbench.changesetReview.eyebrow": "Change review",
   "codingWorkbench.changesetReview.title": "Review the proposed file change",
