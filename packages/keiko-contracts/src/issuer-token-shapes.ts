@@ -65,6 +65,8 @@ const APART_SOURCES: readonly string[] = [
   String.raw`dp\.(?:pt|st|ct|sa|scim|audit)\.(?:[a-z][a-z0-9_-]{0,34}\.)?[A-Za-z0-9]{40,}`,
   "pul-[a-f0-9]{40,}",
   "oy2[a-z0-9]{43}(?![A-Za-z0-9])",
+  // Figma: `configd_…` is an ordinary name.
+  String.raw`figd_[\w-]{40,}`,
 ];
 const ISSUER_TOKEN_SOURCES: readonly string[] = [
   // GitHub, npm, GitLab
@@ -103,7 +105,6 @@ const ISSUER_TOKEN_SOURCES: readonly string[] = [
   "shp(?:at|ca|pa|ss|ua)_[a-fA-F0-9]{32,}",
   "glsa_[A-Za-z0-9]{32}_[a-f0-9]{8}",
   "lin_api_[A-Za-z0-9]{40,}",
-  String.raw`figd_[\w-]{40,}`,
   "PMAK-[a-f0-9]{24}-[a-f0-9]{34,}",
   String.raw`dt0[a-z][0-9]{2}\.[A-Z0-9]{24}\.[A-Z0-9]{64,}`,
   "NRAK-[A-Z0-9]{27,}",

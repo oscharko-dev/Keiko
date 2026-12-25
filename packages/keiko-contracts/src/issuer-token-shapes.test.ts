@@ -16,6 +16,7 @@ const LETTERS = "aBcDEfgHiJkLmNOpqRsTuVwXyZabcdefghij";
 const HEX = "0a1b2c3d4e5f60718293a4b5c6d7e8f9".repeat(2);
 const BASE32 = "A2B3C4D5E6F7G2H3I4J5K6L7M2N3O4P5".repeat(2);
 const LONG = BODY.repeat(4);
+const SMALL = "abcdefghijklmnopqrstuvwxyz".repeat(2);
 const jwt = (start: string): string =>
   [`${start}${LONG.slice(0, 40)}`, `eyJ${LONG.slice(0, 200)}`, LONG.slice(0, 86)].join(".");
 // Each row: the name, the prefix in pieces, the rest of the token.
@@ -93,6 +94,54 @@ const FURTHER_TOKENS: readonly (readonly [string, readonly string[], string])[] 
   ["RubyGems", ["ruby", "gems_"], HEX.slice(0, 48)],
   ["NuGet", ["oy", "2"], `${HEX.slice(0, 40)}xyz`],
   ["Heroku", ["HR", "KU-"], `AA${LONG.slice(0, 58)}`],
+  // One row per further prefix and per form that only its own alternative finds.
+  ...["o", "u", "s", "r"].map(
+    (kind) => [`GitHub gh${kind}`, ["gh", `${kind}_`], BODY.slice(0, 36)] as const,
+  ),
+  ["GitHub classic of small letters", ["gh", "p_"], SMALL.slice(0, 36)],
+  [
+    "GitHub fine-grained of small letters",
+    ["github", "_pat_"],
+    `${SMALL.slice(0, 22)}_${SMALL}${SMALL.slice(0, 7)}`,
+  ],
+  ["npm of small letters", ["np", "m_"], SMALL.slice(0, 36)],
+  ...["BI", "CC"].map((kind) => [`AWS A${kind}A`, ["A", `${kind}A`], BASE32.slice(0, 16)] as const),
+  ...["rtr", "jsrt", "ft", "imt", "wt", "oas", "soat", "ffct", "hcat"].map(
+    (kind) => [`GitLab gl${kind}`, ["gl", `${kind}-`], BODY.slice(0, 20)] as const,
+  ),
+  ["GitLab deploy, routable", ["gl", "dt-"], `${BODY.slice(0, 27)}.01.0w1a2b3c4`],
+  ["GitLab CI job, JSON Web Token with a cell", ["glc", "bt-64_"], jwt(`eyJ`)],
+  ...["b", "r", "s"].map(
+    (kind) => [`Vault hv${kind} of small letters`, ["h", `v${kind}.`], HEX.repeat(2)] as const,
+  ),
+  ["Databricks OAuth secret", ["do", "se"], HEX.slice(0, 32)],
+  ["Azure storage, newer", [LONG.slice(0, 76), "AC", "Db"], `${BODY.slice(0, 6)}==`],
+  ...["rk_live", "sk_test", "rk_test"].map(
+    (kind) =>
+      [`Stripe ${kind}`, [kind.slice(0, 2), `${kind.slice(2)}_`], BODY.slice(0, 24)] as const,
+  ),
+  ...["pt", "ct", "sa", "scim", "audit"].map(
+    (kind) => [`Doppler ${kind}`, ["dp", `.${kind}.`], BODY.slice(0, 43)] as const,
+  ),
+  ...["o", "r", "s"].map((kind) => [`DigitalOcean do${kind}`, ["do", `${kind}_v1_`], HEX] as const),
+  ["Atlassian access", ["ATC", "TT3"], `${LONG.slice(0, 180)}=${HEX.slice(0, 8)}`],
+  ...["a", "b", "p"].map(
+    (kind) => [`SonarQube sq${kind}`, ["sq", `${kind}_`], HEX.slice(0, 40)] as const,
+  ),
+  ["Docker organization", ["dckr", "_oat_"], BODY.slice(0, 27)],
+  ...["ca", "pa", "ss", "ua"].map(
+    (kind) => [`Shopify shp${kind}`, ["shp", `${kind}_`], HEX.slice(0, 32)] as const,
+  ),
+  ["Sentry organization", ["sntr", "ys_ey", "J"], LONG.slice(0, 200)],
+  ["Slack refresh", ["xox", "r-"], `1-1234567890-${SMALL.slice(0, 24)}`],
+  ...["workflows", "triggers"].map(
+    (kind) =>
+      [
+        `Slack ${kind}`,
+        ["hooks.slack", `.com/${kind}/`],
+        `T0A1B2C3D/B0A1B2C3D/${BODY.slice(0, 24)}/${BODY.slice(0, 24)}`,
+      ] as const,
+  ),
 ];
 
 describe("issuer-prefixed access tokens", () => {
@@ -196,6 +245,20 @@ describe("issuer-prefixed access tokens", () => {
     "mcp_hf_SearchIncidentDeploymentDeployment_7213cc525016",
     "mcp_hf_createdeploymentdashboardpipeline17_fe0b21bd1625",
     "mcp_api_org_executedashboarddeploymentcomments_e24d71919a2e",
+    // Each of these is refused by one guard alone.
+    "configd_get_network_configuration_for_all_active_interfaces",
+    "import de.hvs.Iso20022PaymentInitiationService;",
+    "hvs.lookup-2024-table-for-tenants",
+    "hvs.PortalAuthenticationConfiguration",
+    `hf_${BASE32.slice(0, 34)}`,
+    "ghs_installationtokenexpired",
+    "ghs_installationtoken2024cache",
+    "ghs_installationTokenRefreshService",
+    ["gldt", "RELEASE-NOTES-2024-ARCHIVE"].join("-"),
+    ["gldt", "deploytokenrotationrunbook"].join("-"),
+    ["glagent", "kubernetes-cluster-production-europe-west-configuration-map"].join("-"),
+    `${LONG.slice(0, 76)}${["AZ", "DO"].join("")}${BODY.slice(0, 5)}`,
+    `${["oy", "2"].join("")}${HEX.slice(0, 44)}`,
   ])("leaves the ordinary text as it is: %s", (text) => {
     expect(replaceIssuerTokens(text, "[X]")).toBe(text);
     expect(containsIssuerToken(text)).toBe(false);
@@ -231,6 +294,11 @@ describe("issuer-prefixed access tokens", () => {
     for (const after of [".localhost:8080", ".backup001", ".example.com", ". Next sentence"]) {
       expect(replaceIssuerTokens(`${token}${after}`, "[X]")).toBe(`[X]${after}`);
     }
+  });
+
+  it.each(["glpat", "gldt"])("reads a longer word after a %s token as text", (prefix) => {
+    const token = [prefix, BODY.slice(0, 27)].join("-");
+    expect(replaceIssuerTokens(`${token}.environment`, "[X]")).toBe("[X].environment");
   });
 
   it("answers the same on every call", () => {
