@@ -1500,6 +1500,34 @@ describe("CodingWorkbenchTimeline", () => {
     expect(row).toHaveAttribute("data-severity", "warning");
   });
 
+  it.each(["model-turn-failed", "envelope-duration-exhausted"] as const)(
+    "advises on a too long conversation only when the run ended on it (%s)",
+    (code) => {
+      const overflow: CodingWorkbenchRuntimeSseEvent = {
+        ...event(5),
+        kind: "runtime-event",
+        eventKind: "failure-redacted",
+        failureCode: "context-overflow",
+      };
+      const ended: CodingWorkbenchRuntimeSseEvent = {
+        ...event(6),
+        kind: "status",
+        state: "failed",
+        failureCode: code,
+      };
+      const { container } = render(
+        <Timeline
+          events={[overflow, ended]}
+          activity={activityLike(feedWithRepeatedTools())}
+          questions={IDLE_QUESTIONS}
+        />,
+      );
+      expect(container.textContent.includes("Start a new coding task")).toBe(
+        code === "model-turn-failed",
+      );
+    },
+  );
+
   // F9 (#3873, live Gemma qualification): a run its time limit ended read "The model or a
   // Workbench guard rejected this turn" and then "The coding run ended with an internal error". The
   // settled failure now names the exhausted time limit with its next step, and nothing on the

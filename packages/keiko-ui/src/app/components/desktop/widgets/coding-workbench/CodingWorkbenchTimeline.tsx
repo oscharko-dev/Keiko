@@ -944,6 +944,14 @@ function verifierKey(event: CodingWorkbenchRuntimeSseEvent): string | undefined 
   return `${event.runId}\u0000${event.verificationSummary.verifierId}`;
 }
 
+// A too long conversation the runtime shortened is not why a later failure ended the run (#54).
+function endedRunNamesIt(
+  event: CodingWorkbenchRuntimeSseEvent,
+  settled: CodingWorkbenchRuntimeSseEvent,
+): boolean {
+  return event.failureCode !== "context-overflow" || settled.failureCode === "model-turn-failed";
+}
+
 function turnFailureProgress(
   event: CodingWorkbenchRuntimeSseEvent,
   newest: CodingWorkbenchRuntimeSseEvent | undefined,
@@ -952,7 +960,9 @@ function turnFailureProgress(
 ): TurnFailureProgress {
   if (newest === undefined) return "finished";
   if (settledRunState(newest.state)) {
-    return newest.state === "failed" && event.cursor === lastFailureCursor
+    return newest.state === "failed" &&
+      event.cursor === lastFailureCursor &&
+      endedRunNamesIt(event, newest)
       ? "terminal"
       : "finished";
   }
