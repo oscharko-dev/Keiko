@@ -257,6 +257,20 @@ describe("TurnGitOutcomeLedger", () => {
     await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "unreadable" });
   });
 
+  it("says unknown when a Git call throws before it returns a promise", async () => {
+    let broken = false;
+    const turns = ledger((args, options) => {
+      if (broken) throw new Error("no process", { cause: new TypeError("closed") });
+      return defaultGitProcessRunner(args, options);
+    });
+    await begin(turns);
+    broken = true;
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "unreadable" });
+    const captured = await turns.capture("run-00000002");
+    expect(captured?.root).toBe(root);
+    expect(captured?.before).toBeUndefined();
+  });
+
   it("answers nothing for a plain folder or a turn it did not see begin", async () => {
     const turns = ledger();
     await expect(turns.outcome("run-00000001")).resolves.toBeUndefined();

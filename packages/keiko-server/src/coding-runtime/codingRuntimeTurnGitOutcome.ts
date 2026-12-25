@@ -157,7 +157,7 @@ const failed = (error: unknown): Observation => ({
   thrown: { frames: [...keikoStackFrames(error)], causeChain: [...causeChain(error)] },
 });
 
-async function read(
+function read(
   git: GitProcessRunner,
   root: string,
   args: readonly string[],
