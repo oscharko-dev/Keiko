@@ -610,7 +610,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.help.indexStatus":
     "Index status shows whether Keiko has processed the connected sources and whether this Knowledge Pod is ready for search.",
   "localKnowledge.detail.help.indexedDocuments":
-    "Shows how many documents Keiko could read and add to the index. Failed documents need attention.",
+    "Shows how many documents Keiko could read and add to the index. Failed documents need attention. A document that was not processed is not at fault: process the pod again once the search model works.",
   "localKnowledge.detail.help.vectors":
     "Vectors are search fingerprints for text passages. They help Keiko find relevant content by meaning, not only exact words.",
   "localKnowledge.detail.help.latestJob":
@@ -1003,7 +1003,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.notDeleted":
     "These pods could not be deleted and stay as they are: {names}.",
   "localKnowledge.migration.discarded": "The change was discarded.",
-  "localKnowledge.migration.noticeClose": "Close",
+  "localKnowledge.migration.noticeClose": "Close notice",
   "localKnowledge.migration.alreadyEnded": "This change had already ended.",
   "localKnowledge.migration.choose.apply": "Apply choices",
   "localKnowledge.migration.progress": "Progress",
@@ -1014,6 +1014,9 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.state.ready": "Ready",
   "localKnowledge.migration.state.stopped": "Stopped",
   "localKnowledge.migration.state.failed": "Failed: {reason}",
+  "localKnowledge.migration.state.notProcessed": "Not processed: {reason}",
+  "localKnowledge.migration.notProcessedSummary":
+    "Knowledge Pods not processed with {to}: {count}. Each one says why. The change completes once every pod is ready, deleted or left as it is.",
   "localKnowledge.migration.state.left": "Left as is: needs processing before it can answer",
   "localKnowledge.migration.state.leftAnswering":
     "Left as is: answers until the change is complete, then needs processing",

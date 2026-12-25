@@ -1179,6 +1179,28 @@ function RoleRow({
 
 type RoleSettings = ReturnType<typeof useRoleSettings>;
 
+function ChatRoleRow({
+  newChatModelId,
+  known,
+}: {
+  readonly newChatModelId: string | undefined;
+  readonly known: boolean;
+}): ReactNode {
+  const t = useTranslate();
+  const value = known
+    ? (newChatModelId ?? t("settings.models.roleChatValue"))
+    : t("settings.models.roleUnknown");
+  return (
+    <RoleRow
+      glyph={Icons.llm}
+      name={t("settings.models.roleChat")}
+      meta={t("settings.models.roleChatHint")}
+      value={value}
+      testId="model-role-chat"
+    />
+  );
+}
+
 function SearchRoleRow({
   settings,
   publish,
@@ -1328,13 +1350,7 @@ function RolesSection({
         description={t("settings.models.sectionRolesHint")}
       />
       <ul className={styles.cmpModelList}>
-        <RoleRow
-          glyph={Icons.llm}
-          name={t("settings.models.roleChat")}
-          meta={t("settings.models.roleChatHint")}
-          value={(known ? newChatModelId : undefined) ?? t("settings.models.roleChatValue")}
-          testId="model-role-chat"
-        />
+        <ChatRoleRow known={known} newChatModelId={newChatModelId} />
         <SearchRoleRow
           known={known}
           embeddingModelId={embeddingModelId}

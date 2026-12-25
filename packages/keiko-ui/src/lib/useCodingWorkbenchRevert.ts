@@ -42,7 +42,10 @@ export interface UseCodingWorkbenchRevertResult {
   readonly scope?: string;
   /** Counts the re-reads the person caused, so that other Git views of the card read along. */
   readonly returns: number;
-  /** The counts are being read again, so they may be a moment old: nothing may act on them. */
+  /**
+   * The counts are being read again after the run's state moved, so they may be a moment old:
+   * nothing may act on them. A re-read the person caused keeps the last answer usable.
+   */
   readonly refreshing: boolean;
 }
 

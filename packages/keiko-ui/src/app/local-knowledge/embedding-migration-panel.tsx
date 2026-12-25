@@ -90,13 +90,23 @@ function podsToDecide(
 // A run that was ended from outside, not by anything wrong with a pod: amber, never red
 // (design-system/messages.html: interrupted).
 const ENDED_FROM_OUTSIDE = new Set(["interrupted", "target-changed", "target-not-configured"]);
+// A pod Keiko may not process is no failure either (design-system/messages.html: blocked is never
+// red): denied by its own settings is info, a source that waits on the person is amber.
+const NOT_PROCESSED = new Set(["policy-denied", "source-refused"]);
 
 function errorCount(status: EmbeddingMigrationStatusResponse): number {
   return status.pods.filter(
     (pod) =>
       pod.state === "failed" &&
       pod.errorCode !== "cancelled" &&
-      !ENDED_FROM_OUTSIDE.has(pod.errorCode ?? ""),
+      !ENDED_FROM_OUTSIDE.has(pod.errorCode ?? "") &&
+      !NOT_PROCESSED.has(pod.errorCode ?? ""),
+  ).length;
+}
+
+function notProcessedCount(status: EmbeddingMigrationStatusResponse): number {
+  return status.pods.filter(
+    (pod) => pod.state === "failed" && NOT_PROCESSED.has(pod.errorCode ?? ""),
   ).length;
 }
 
@@ -279,10 +289,14 @@ function failedStateText(
   view: ProgressView,
   t: I18nTranslate,
 ): string {
+  const reason = failureReason(pod.errorCode, view, t);
+  if (NOT_PROCESSED.has(pod.errorCode ?? "")) {
+    return t("localKnowledge.migration.state.notProcessed", { reason });
+  }
   const key = ENDED_FROM_OUTSIDE.has(pod.errorCode ?? "")
     ? "localKnowledge.migration.state.unfinished"
     : "localKnowledge.migration.state.failed";
-  return t(key, { reason: failureReason(pod.errorCode, view, t) });
+  return t(key, { reason });
 }
 
 function podStateText(
@@ -308,6 +322,11 @@ function podStateText(
   return t("localKnowledge.migration.state.pending");
 }
 
+function failedTone(code: string | undefined): "warn" | "danger" | "neutral" {
+  if (code === "policy-denied") return "neutral";
+  return ENDED_FROM_OUTSIDE.has(code ?? "") || NOT_PROCESSED.has(code ?? "") ? "warn" : "danger";
+}
+
 function podTone(
   pod: EmbeddingMigrationPodStatus,
   mode: Mode,
@@ -315,9 +334,7 @@ function podTone(
   if (isCurrentPod(pod, mode)) return "neutral";
   if (pod.choice === "leave") return "warn";
   if (pod.state === "ready") return "ok";
-  if (pod.state === "failed" && pod.errorCode !== "cancelled") {
-    return ENDED_FROM_OUTSIDE.has(pod.errorCode ?? "") ? "warn" : "danger";
-  }
+  if (pod.state === "failed" && pod.errorCode !== "cancelled") return failedTone(pod.errorCode);
   return "neutral";
 }
 
@@ -389,6 +406,18 @@ function retriesSameChange(status: EmbeddingMigrationStatusResponse): boolean {
   return status.run === undefined || status.run.target.modelId === status.target?.modelId;
 }
 
+// A run that left pods unprocessed without failing: blocked pods say so themselves, and trying again
+// alone would not help them.
+function unfailedText(status: EmbeddingMigrationStatusResponse, t: I18nTranslate): string {
+  const blocked = notProcessedCount(status);
+  return blocked === 0
+    ? interruptedText(status, t)
+    : t("localKnowledge.migration.notProcessedSummary", {
+        ...runValues(status),
+        count: blocked.toString(),
+      });
+}
+
 // A promise to continue holds only while the model and its connection are the ones of the open
 // change.
 function interruptedText(status: EmbeddingMigrationStatusResponse, t: I18nTranslate): string {
@@ -414,7 +443,7 @@ function changeBannerText(status: EmbeddingMigrationStatusResponse, t: I18nTrans
   }
   const failed = errorCount(status);
   if (failed === 0 && failedPodCount(status) > 0) {
-    return interruptedText(status, t);
+    return unfailedText(status, t);
   }
   if (failed > 0) {
     const counts = {
@@ -451,7 +480,7 @@ function bannerText(
   if (status.running) return t("localKnowledge.migration.runningRepair", runValues(status));
   const failed = errorCount(status);
   if (failed === 0 && failedPodCount(status) > 0) {
-    return interruptedText(status, t);
+    return unfailedText(status, t);
   }
   if (failed > 0) {
     return t("localKnowledge.migration.repairFailed", {
@@ -858,14 +887,18 @@ function ChoiceGroup({
   );
 }
 
+// Whether "for all pods" shows `value`: every pod that offers it has it. A pod that does not offer it
+// cannot take the answer and does not count.
 function allChoice(
   pods: readonly EmbeddingMigrationPodStatus[],
   choices: Choices,
+  offered: readonly EmbeddingMigrationRequestChoice[],
 ): EmbeddingMigrationRequestChoice | undefined {
-  const [first] = pods;
-  if (first === undefined) return undefined;
-  const value = choices[first.capsuleId];
-  return pods.every((pod) => choices[pod.capsuleId] === value) ? value : undefined;
+  return offered.find((value) =>
+    pods.every(
+      (pod) => !optionsFor(pod, offered).includes(value) || choices[pod.capsuleId] === value,
+    ),
+  );
 }
 
 function undecidedCount(pods: readonly EmbeddingMigrationPodStatus[], choices: Choices): number {
@@ -942,21 +975,27 @@ function ChooseStep({
 }): ReactNode {
   const t = useTranslate();
   const options = modeOptions(mode);
+  const offered = options.filter((choice) =>
+    pods.some((pod) => optionsFor(pod, options).includes(choice)),
+  );
+  // A pod that cannot take the answer keeps only "leave": an earlier "delete" never stays unnoticed
+  // beside another answer for all, so that pod is asked again.
   const setAll = (choice: EmbeddingMigrationRequestChoice): void => {
-    const allowed = pods.filter((pod) => optionsFor(pod, options).includes(choice));
-    onChoices({
-      ...choices,
-      ...Object.fromEntries(allowed.map((pod) => [pod.capsuleId, choice])),
-    });
+    onChoices(
+      Object.fromEntries(
+        pods.flatMap((pod) => {
+          if (optionsFor(pod, options).includes(choice)) return [[pod.capsuleId, choice]];
+          return choices[pod.capsuleId] === "leave" ? [[pod.capsuleId, "leave"]] : [];
+        }),
+      ),
+    );
   };
   return (
     <>
       <ChoiceGroup
         legend={t("localKnowledge.migration.choose.all")}
-        options={options.filter((choice) =>
-          pods.some((pod) => optionsFor(pod, options).includes(choice)),
-        )}
-        value={allChoice(pods, choices)}
+        options={offered}
+        value={allChoice(pods, choices, offered)}
         onChange={setAll}
       />
       <PodChoiceList {...{ pods, to, options, choices, onChoices }} />
@@ -1596,8 +1635,10 @@ function Notice({
     <InlineMessage
       tone={notice.tone}
       title={notice.title}
-      headingRef={headingRef}
-      announce
+      // A notice that takes the focus is a heading and is read there. Any other one is announced, and
+      // then holds no heading: an <output> takes phrasing content only.
+      headingRef={notice.focus === true ? headingRef : undefined}
+      announce={notice.focus !== true}
       icon={<LevelGlyph level={notice.tone} />}
       close={{ label: t("localKnowledge.migration.noticeClose"), onClose }}
     />
@@ -1607,9 +1648,14 @@ function Notice({
 interface EmbeddingMigrationPanelProps {
   readonly onPodsChanged: () => void;
   readonly overviewRevision?: number;
+  /** Takes the focus when a notice is closed and no banner is left. */
+  readonly fallbackFocusRef?: RefObject<HTMLElement | null>;
 }
 
-function usePanelNotice(status: EmbeddingMigrationStatusResponse | undefined): {
+function usePanelNotice(
+  status: EmbeddingMigrationStatusResponse | undefined,
+  fallbackFocusRef: RefObject<HTMLElement | null> | undefined,
+): {
   readonly noticeElement: ReactNode;
   readonly bannerRef: RefObject<HTMLHeadingElement | null>;
   readonly say: (next: PanelNotice | undefined) => void;
@@ -1628,9 +1674,12 @@ function usePanelNotice(status: EmbeddingMigrationStatusResponse | undefined): {
   useEffect(() => {
     if (shown?.focus === true) noticeRef.current?.focus();
   }, [shown]);
-  const noticeElement = (
-    <Notice notice={shown} headingRef={noticeRef} onClose={() => setNotice(undefined)} />
-  );
+  // The close button leaves with its notice: focus goes to what stays, never to the top of the page.
+  const close = (): void => {
+    (bannerRef.current ?? fallbackFocusRef?.current)?.focus();
+    setNotice(undefined);
+  };
+  const noticeElement = <Notice notice={shown} headingRef={noticeRef} onClose={close} />;
   return { noticeElement, bannerRef, say: setNotice };
 }
 
@@ -1725,11 +1774,12 @@ function PanelDialog({
 export function EmbeddingMigrationPanel({
   onPodsChanged,
   overviewRevision = 0,
+  fallbackFocusRef,
 }: EmbeddingMigrationPanelProps): ReactNode {
   const t = useTranslate();
   const state = useMigrationStatus(onPodsChanged, overviewRevision);
   const { status, reload } = state;
-  const { noticeElement, bannerRef, say } = usePanelNotice(status);
+  const { noticeElement, bannerRef, say } = usePanelNotice(status, fallbackFocusRef);
   const mode = status === undefined ? undefined : modeOf(status);
   const { dialog, open, close, refusal, setRefusal, setStarting } = usePanelDialog(state, mode);
   if (status === undefined || mode === undefined) {

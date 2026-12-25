@@ -884,7 +884,7 @@ describe("EmbeddingMigrationPanel", () => {
     expect(await screen.findByText("The change was discarded.")).toBeVisible();
     expect(screen.getByRole("heading", { name: "The change was discarded." })).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Discard this change" })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close notice" }));
     expect(container).toBeEmptyDOMElement();
   });
 
@@ -1248,5 +1248,64 @@ describe("EmbeddingMigrationPanel", () => {
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
     expect(await screen.findByText(/keep their content on this computer/)).toBeVisible();
     expect(screen.queryByText(/Choose one in Settings/)).toBeNull();
+  });
+
+  const LOCAL: EmbeddingMigrationStatusResponse = {
+    ...NEEDED,
+    pods: [NEEDED.pods[0]!, { ...NEEDED.pods[1]!, externalEmbeddingsDenied: true }],
+  };
+
+  it("shows a 'for all pods' answer although one pod cannot take it", async () => {
+    fetchMock.mockResolvedValue(LOCAL);
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const all = screen.getByRole("group", { name: "For all pods" });
+    const beta = screen.getByRole("group", { name: /^Beta/ });
+
+    await user.click(within(all).getByRole("radio", { name: "Delete" }));
+    expect(within(beta).getByRole("radio", { name: "Delete" })).toBeChecked();
+    await user.click(within(all).getByRole("radio", { name: "Process again" }));
+
+    expect(within(all).getByRole("radio", { name: "Process again" })).toBeChecked();
+    // The pod that cannot be processed does not keep the earlier "delete".
+    expect(within(beta).getByRole("radio", { name: "Delete" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Start processing" })).toBeDisabled();
+  });
+
+  it.each([
+    ["policy-denied", "neutral"],
+    ["source-refused", "warn"],
+  ])("shows a pod blocked by %s calmly, never as failed", async (errorCode, tone) => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      pods: [
+        { ...NEEDED.pods[0]!, choice: "reindex", state: "failed", errorCode },
+        NEEDED.pods[1]!,
+      ],
+    });
+    const { container } = render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const state = await screen.findByText(/^Not processed: /);
+    expect(state.closest("li")).toHaveAttribute("data-tone", tone);
+    expect(container.querySelector("section")).toHaveAttribute("data-tone", "warn");
+    expect(screen.getByText(/not processed with qwen3-embedding-8b: 1\./)).toBeVisible();
+    expect(screen.queryByText(/failed for/)).toBeNull();
+  });
+
+  it("hands the focus of a closed notice to the banner and keeps its markup valid", async () => {
+    fetchMock.mockResolvedValue(NEEDED);
+    startMock.mockResolvedValue({ ...RUNNING, notDeleted: ["Beta"] });
+    const { container } = render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const all = screen.getByRole("group", { name: "For all pods" });
+    await user.click(within(all).getByRole("radio", { name: "Process again" }));
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
+    expect(await screen.findByText(/could not be deleted/)).toBeVisible();
+    expect(container.querySelector("output h2")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Close notice" }));
+
+    expect(screen.getByRole("heading", { name: "Search model change" })).toHaveFocus();
   });
 });

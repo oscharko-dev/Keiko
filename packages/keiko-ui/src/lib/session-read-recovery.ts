@@ -89,12 +89,15 @@ function dueNow(): void {
  */
 async function resumeOnReturn(): Promise<void> {
   if (!unanswered || settling !== undefined) return;
+  const startedAt = performance.now();
   const repair = await repairLocalCodingAppSessionWithEvidence();
-  if (!repair.repaired || repair.confirmed !== true) return;
+  // An overlapping return that shared this repair may have told the readers already.
+  if (!unanswered || !repair.repaired || repair.confirmed !== true) return;
   const session = ended;
   ended = undefined;
   if (session === undefined) {
-    tellReaders();
+    // A restore that renewed an approval announced the session itself.
+    tellReadersUnlessTold(startedAt);
     return;
   }
   report(session.refusal.correlationId, "reads-resumed", repair.correlationId);

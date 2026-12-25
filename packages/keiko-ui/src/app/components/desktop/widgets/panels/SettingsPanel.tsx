@@ -849,13 +849,17 @@ export function SettingsPanel({
   }, [advanceConfigGeneration]);
 
   useEffect(() => {
+    // A Chat's model pick or answered turn changes the default a new Chat starts with. Every such
+    // change is published as a chat upsert (`notifyChatUpsert`), so the row never names an earlier one.
     const onModelReadinessUpdated = (): void => {
       resetModelRequestCache();
       setReloadTick((tick) => tick + 1);
     };
     window.addEventListener(GATEWAY_MODEL_READINESS_UPDATED_EVENT, onModelReadinessUpdated);
+    window.addEventListener("keiko:chat-upsert", onModelReadinessUpdated);
     return (): void => {
       window.removeEventListener(GATEWAY_MODEL_READINESS_UPDATED_EVENT, onModelReadinessUpdated);
+      window.removeEventListener("keiko:chat-upsert", onModelReadinessUpdated);
     };
   }, []);
 

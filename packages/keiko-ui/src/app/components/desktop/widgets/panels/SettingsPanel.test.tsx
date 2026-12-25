@@ -12,6 +12,9 @@ import { ApiError } from "@/lib/api-shared-primitives";
 import { I18nProvider, loadLocaleMessages, translate } from "@/lib/i18n";
 import type { GatewayReadinessReport, ModelCapability, SafeGatewayConfig } from "@/lib/types";
 import { SettingsPanel, formatGatewayReadinessReport } from "./SettingsPanel";
+import { notifyChatUpsert } from "../../hooks/useChatSession";
+import { GATEWAY_CONFIG_UPDATED_EVENT } from "../shared/gatewaySetupBus";
+import type { Chat } from "@/lib/types";
 import settingsMessages from "./settings-i18n.messages.json";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./model-retrieval-navigation";
 import type {
@@ -2401,5 +2404,51 @@ describe("SettingsPanel model roles and calm states", () => {
     expect(rowButtons.length).toBeGreaterThanOrEqual(5);
     const sizes = new Set(rowButtons.map((button) => button.getAttribute("data-size")));
     expect([...sizes]).toEqual(["sm"]);
+  });
+});
+
+describe("SettingsPanel default for new chats", () => {
+  const listing = (newChatModelId: string): Record<string, unknown> => ({
+    models: [chatCapability("test-chat-1"), chatCapability("test-chat-2")],
+    newChatModelId,
+  });
+
+  it("names the new default after a Chat changed it beside the open window", async () => {
+    fetchConfigMock.mockResolvedValue({ config: safeConfig("test-chat-1"), configPresent: true });
+    fetchModelsMock.mockResolvedValue(listing("test-chat-1"));
+    render(<SettingsPanel />);
+    await waitFor(() =>
+      expect(screen.getByTestId("model-role-chat")).toHaveTextContent(/^test-chat-1$/),
+    );
+
+    fetchModelsMock.mockResolvedValue(listing("test-chat-2"));
+    act(() => {
+      notifyChatUpsert({ id: "chat-1", selectedModel: "test-chat-2" } as Chat);
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("model-role-chat")).toHaveTextContent(/^test-chat-2$/),
+    );
+  });
+
+  it.each([
+    ["the models", (): unknown => fetchModelsMock.mockRejectedValue(new Error("unavailable"))],
+    ["the role settings", (): unknown => readRoles.mockRejectedValue(new Error("unavailable"))],
+  ])("says Not loaded after a failed read of %s", async (_label, fail) => {
+    fetchConfigMock.mockResolvedValue({ config: safeConfig("test-chat-1"), configPresent: true });
+    fetchModelsMock.mockResolvedValue(listing("test-chat-1"));
+    render(<SettingsPanel />);
+    await waitFor(() =>
+      expect(screen.getByTestId("model-role-chat")).toHaveTextContent(/^test-chat-1$/),
+    );
+
+    fail();
+    act(() => {
+      window.dispatchEvent(new CustomEvent(GATEWAY_CONFIG_UPDATED_EVENT));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("model-role-chat")).toHaveTextContent(/^Not loaded$/),
+    );
   });
 });

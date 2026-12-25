@@ -619,7 +619,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.help.indexStatus":
     "Der Indexstatus zeigt, ob Keiko die verbundenen Quellen bereits verarbeitet hat und ob dieser Knowledge Pod für die Suche bereit ist.",
   "localKnowledge.detail.help.indexedDocuments":
-    "Zeigt, wie viele Dokumente Keiko lesen und in den Index aufnehmen konnte. Fehlgeschlagene Dokumente benötigen Aufmerksamkeit.",
+    "Zeigt, wie viele Dokumente Keiko lesen und in den Index aufnehmen konnte. Fehlgeschlagene Dokumente benötigen Aufmerksamkeit. An einem nicht eingelesenen Dokument liegt es nicht: Lies den Pod erneut ein, sobald das Suchmodell funktioniert.",
   "localKnowledge.detail.help.vectors":
     "Vektoren sind Such-Fingerabdrücke für Textabschnitte. Damit findet Keiko passende Inhalte nach Bedeutung, nicht nur nach exakten Wörtern.",
   "localKnowledge.detail.help.latestJob":
@@ -1024,7 +1024,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.notDeleted":
     "Diese Pods konnten nicht gelöscht werden und bleiben unverändert: {names}.",
   "localKnowledge.migration.discarded": "Der Wechsel wurde verworfen.",
-  "localKnowledge.migration.noticeClose": "Schließen",
+  "localKnowledge.migration.noticeClose": "Hinweis schließen",
   "localKnowledge.migration.alreadyEnded": "Dieser Wechsel war bereits beendet.",
   "localKnowledge.migration.choose.apply": "Auswahl übernehmen",
   "localKnowledge.migration.progress": "Fortschritt",
@@ -1037,6 +1037,9 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.state.ready": "Fertig",
   "localKnowledge.migration.state.stopped": "Angehalten",
   "localKnowledge.migration.state.failed": "Fehlgeschlagen: {reason}",
+  "localKnowledge.migration.state.notProcessed": "Nicht eingelesen: {reason}",
+  "localKnowledge.migration.notProcessedSummary":
+    "Mit {to} nicht eingelesene Knowledge Pods: {count}. Bei jedem steht der Grund. Die Umstellung ist abgeschlossen, sobald jeder Pod bereit, gelöscht oder unverändert belassen ist.",
   "localKnowledge.migration.state.current": "Bereits mit {to} eingelesen: antwortet weiter",
   "localKnowledge.migration.state.leftAnswering":
     "Unverändert: antwortet, bis die Änderung abgeschlossen ist, und muss dann erneut eingelesen werden",

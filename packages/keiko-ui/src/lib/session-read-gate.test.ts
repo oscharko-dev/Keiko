@@ -645,6 +645,35 @@ describe("session-bound reads of a window whose session is gone", () => {
     expect(appSessionChangedAt()).toBe(before);
   });
 
+  it("tells the readers once when two returns share one repair", async () => {
+    const { read, client } = await transports();
+    const { act, renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    await Promise.allSettled([read(0)]);
+    const told = result.current;
+
+    paired = true;
+    let release = (): void => undefined;
+    repairAnswered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.advanceTimersByTime(10);
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    await act(async () => {
+      release();
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    await vi.waitFor(() => {
+      expect(result.current).toBeGreaterThan(told);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(result.current).toBe(told + 1);
+  });
+
   it("asks nothing on a return to a window that was never refused", async () => {
     paired = true;
     const { read } = await transports();
