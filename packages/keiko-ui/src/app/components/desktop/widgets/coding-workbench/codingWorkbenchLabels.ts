@@ -769,6 +769,7 @@ const MODEL_STEP_FAILURES = [
   "output-exhausted",
   "empty-answer",
   "invalid-tool-call",
+  "context-overflow",
 ] as const;
 
 /** Why a model step failed and what helps, for the codes that have a sentence of their own. */

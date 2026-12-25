@@ -62,6 +62,7 @@ const TURN_FAILURE_CAUSES = [
   "output-exhausted",
   "empty-answer",
   "invalid-tool-call",
+  "context-overflow",
   "provider-unavailable",
   "time-limit",
   "edits-refused",

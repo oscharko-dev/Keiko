@@ -322,6 +322,7 @@ describe("eventDetail auxiliary outcome", () => {
     "output-exhausted",
     "empty-answer",
     "invalid-tool-call",
+    "context-overflow",
   ] as const)("shows the actionable %s cause for a redacted gateway failure", (failureCode) => {
     expect(eventDetail(runtimeEvent({ eventKind: "failure-redacted", failureCode }), t)).toBe(
       `codingWorkbench.event.turnFailure.${failureCode}`,

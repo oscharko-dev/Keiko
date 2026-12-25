@@ -83,7 +83,7 @@ export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> =
   "chat.error.contextOverflow.message":
     "Die Anfrage überschreitet das Kontextfenster des Modells. Meldet der Anbieter sein Fenster, übernimmt Keiko es.",
   "chat.error.contextOverflow.remediation":
-    "Kürze die Nachricht oder wähle ein Modell mit größerem Kontextfenster.",
+    "Kürze die Nachricht, beginne einen neuen Chat oder wähle ein Modell mit größerem Kontextfenster.",
   "chat.error.attemptAdmission.title": "Versuchsgrenze der Anfrage erreicht",
   "chat.error.attemptAdmission.message":
     "Keiko hat weitere Modellversuche gestoppt, um die Grenzen dieser Anfrage einzuhalten. Ein früherer Versuch kann Tokens verwendet haben, obwohl keine Antwort empfangen wurde.",

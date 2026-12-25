@@ -79,7 +79,7 @@ export const ERROR_TEXT_EN_MESSAGES = {
   "chat.error.contextOverflow.message":
     "The request exceeds the model's context window. If the provider reports its window, Keiko adopts it.",
   "chat.error.contextOverflow.remediation":
-    "Shorten the message or choose a model with a larger context window.",
+    "Shorten the message, start a new chat, or choose a model with a larger context window.",
   "chat.error.attemptAdmission.title": "Request attempt limit reached",
   "chat.error.attemptAdmission.message":
     "Keiko stopped further model attempts to stay within this request's limits. An earlier attempt may have used tokens even though no answer was received.",

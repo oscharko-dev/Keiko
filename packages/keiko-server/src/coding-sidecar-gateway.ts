@@ -775,6 +775,7 @@ const CODING_SIDECAR_GATEWAY_TURN_FAILED_OPERATION = defineActivityLogOperation(
         "output-exhausted",
         "empty-answer",
         "invalid-tool-call",
+        "context-overflow",
       ],
     },
     published: { type: "boolean", dataClass: "closed-enum", required: true },
@@ -3011,9 +3012,10 @@ function reportGatewayTurnRejection(
   deps: UiHandlerDeps,
   runId: string,
   answer: RouteResult,
+  failureCode: CodingWorkbenchTurnFailureCode = "turn-rejected",
 ): void {
   reportGatewayTurnFailure(ctx, deps, runId, {
-    failureCode: "turn-rejected",
+    failureCode,
     runtimeRetry: runtimeRetryForStatus(answer.status),
   });
 }
@@ -3293,8 +3295,8 @@ function modelTurnFailureCode(error: unknown): CodingWorkbenchTurnFailureCode | 
   // rejected the turn, whether or not a tool was called, so it is no invalid tool call and keeps
   // its error-level diagnostic (PR #3617 review). It extends MalformedToolCallError, so it is named
   // before that check.
+  if (error instanceof ContextOverflowError) return "context-overflow";
   if (
-    error instanceof ContextOverflowError ||
     error instanceof CallerAttemptAdmissionError ||
     error instanceof ModelRefusalError ||
     error instanceof ResponseRedactionError
@@ -3371,6 +3373,8 @@ function runtimeRetryFor(
   if (gatewaySpendRejectionReason(error) !== undefined) return "refused";
   if (error instanceof BoundSkillAttemptRefused) return "refused";
   if (error instanceof ResponseRedactionError) return "refused";
+  // The identical request overflows again; only the compacted one can pass.
+  if (error instanceof ContextOverflowError) return "refused";
   if (repairFailedAgain(error, failureCode)) return "refused";
   // The gateway already owns bounded schema/transport correction. Repeating the identical
   // malformed turn in OpenCode adds no correction and can loop without an attempt limit.
@@ -3506,7 +3510,13 @@ function providerRejectionMessage(error: unknown): string {
   return PROVIDER_REJECTION_MESSAGE;
 }
 
+const CONTEXT_OVERFLOW_MESSAGE = "The conversation exceeds the model's context window.";
+
+// The runtime compacts the history and asks again only when it reads `context_length_exceeded`
+// (keiko-lab #54, shown on the pinned runtime), so a provider's overflow says what our own bound does.
 function providerRejectionError(error?: unknown): RouteResult {
+  if (error instanceof ContextOverflowError)
+    return contextOverflowRequest(CONTEXT_OVERFLOW_MESSAGE);
   return { status: 400, body: errorBody("BAD_REQUEST", providerRejectionMessage(error)) };
 }
 
@@ -5891,11 +5901,11 @@ function settleBufferedOpenAiStreamRejection(
 // as HTTP 400, then the stream's end.
 function writeStreamRejection(stream: OpenAiSseStreamIdentity, error?: unknown): void {
   const { ctx, transport } = stream;
-  writeOpenAiSse(
-    ctx,
-    { error: { ...PROVIDER_REJECTION_CHUNK.error, message: providerRejectionMessage(error) } },
-    transport,
-  );
+  const chunk: Readonly<Record<string, unknown>> =
+    error instanceof ContextOverflowError
+      ? { ...openAiCompatibleContextOverflowBody(CONTEXT_OVERFLOW_MESSAGE) }
+      : { error: { ...PROVIDER_REJECTION_CHUNK.error, message: providerRejectionMessage(error) } };
+  writeOpenAiSse(ctx, chunk, transport);
   if (!ctx.res.writableEnded && !ctx.res.destroyed) ctx.res.end("data: [DONE]\n\n");
 }
 
@@ -6891,7 +6901,14 @@ function logChatRequestRejection(
       : undefined;
   logGatewayRejection(ctx, runId, validationError.status, reason, boundedEvidence);
   refuseReadinessChallenge(deps, runId, observed?.parsed);
-  reportGatewayTurnRejection(ctx, deps, runId, validationError);
+  const overflow = reason === "input-messages-exceeded" || reason === "prompt-tokens-exceeded";
+  reportGatewayTurnRejection(
+    ctx,
+    deps,
+    runId,
+    validationError,
+    overflow ? "context-overflow" : undefined,
+  );
 }
 
 interface ValidatedChatRequest {

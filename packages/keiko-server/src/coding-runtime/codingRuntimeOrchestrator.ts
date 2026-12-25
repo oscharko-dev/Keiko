@@ -846,6 +846,7 @@ const CODING_RUNTIME_RUN_SETTLED_OPERATION = defineActivityLogOperation({
         "output-exhausted",
         "empty-answer",
         "invalid-tool-call",
+        "context-overflow",
       ],
     },
     refusalReasonCode: {

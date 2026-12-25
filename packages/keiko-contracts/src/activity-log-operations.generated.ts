@@ -18924,6 +18924,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "output-exhausted",
           "empty-answer",
           "invalid-tool-call",
+          "context-overflow",
         ],
       },
       refusalReasonCode: {
@@ -22716,6 +22717,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "output-exhausted",
           "empty-answer",
           "invalid-tool-call",
+          "context-overflow",
         ],
       },
       published: {

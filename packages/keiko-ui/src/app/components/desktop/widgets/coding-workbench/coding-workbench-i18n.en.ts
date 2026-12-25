@@ -207,6 +207,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.failureWhy.stream-incomplete":
     "The connection to the model broke during the answer.",
   "codingWorkbench.turnSummary.failureWhy.turn-rejected": "The model did not accept the request.",
+  "codingWorkbench.turnSummary.failureWhy.context-overflow":
+    "The conversation was too long for the model.",
   "codingWorkbench.turnSummary.failureWhy.output-exhausted":
     "The model used up its answer length before it was done.",
   "codingWorkbench.turnSummary.failureWhy.empty-answer": "The model sent an empty answer.",
@@ -1981,6 +1983,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The model finished this turn without any text or tool call. The provider answered, so this is not a connection problem. Retry the turn; if it repeats, rephrase the task or choose another model.",
   "codingWorkbench.event.turnFailure.invalid-tool-call":
     "The model made no valid tool call on any attempt: it either sent arguments that do not match the tool or wrote the call as plain text. The provider answered, so this is not a connection problem. Retry the turn; if it repeats, rephrase the task or choose another model.",
+  "codingWorkbench.event.turnFailure.context-overflow":
+    "The conversation is too long for this model. Keiko shortens the history and goes on. If the run ends here, start a new coding task, shorten the task or its attachments, or choose a model with a larger context window.",
+  "codingWorkbench.event.turnCause.context-overflow":
+    "The conversation is too long for this model.",
   "codingWorkbench.event.turnCause.provider-failed":
     "The model gateway did not complete this step.",
   "codingWorkbench.event.turnCause.stream-incomplete":

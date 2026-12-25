@@ -223,6 +223,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Verbindung zum Modell ist während der Antwort abgebrochen.",
   "codingWorkbench.turnSummary.failureWhy.turn-rejected":
     "Das Modell hat die Anfrage nicht angenommen.",
+  "codingWorkbench.turnSummary.failureWhy.context-overflow":
+    "Das Gespräch war für das Modell zu lang.",
   "codingWorkbench.turnSummary.failureWhy.output-exhausted":
     "Das Modell hat seine Antwortlänge verbraucht, bevor es fertig war.",
   "codingWorkbench.turnSummary.failureWhy.empty-answer":
@@ -2059,6 +2061,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das Modell hat diesen Schritt ohne Text und ohne Werkzeugaufruf beendet. Der Anbieter hat geantwortet, es ist also kein Verbindungsproblem. Versuche den Schritt erneut; wiederholt es sich, formuliere die Aufgabe um oder wähle ein anderes Modell.",
   "codingWorkbench.event.turnFailure.invalid-tool-call":
     "Das Modell hat bei keinem Versuch ein Werkzeug gültig aufgerufen: Entweder passten die Argumente nicht zum Werkzeug, oder es hat den Aufruf nur als Text geschrieben. Der Anbieter hat geantwortet, es ist also kein Verbindungsproblem. Versuche den Schritt erneut; wiederholt es sich, formuliere die Aufgabe um oder wähle ein anderes Modell.",
+  "codingWorkbench.event.turnFailure.context-overflow":
+    "Das Gespräch ist für dieses Modell zu lang. Keiko kürzt den Verlauf und macht weiter. Endet der Run hier, starte eine neue Coding-Aufgabe, kürze die Aufgabe oder ihre Anhänge oder wähle ein Modell mit größerem Kontextfenster.",
+  "codingWorkbench.event.turnCause.context-overflow": "Das Gespräch ist für dieses Modell zu lang.",
   "codingWorkbench.event.turnCause.provider-failed":
     "Das Modell-Gateway hat diesen Schritt nicht abgeschlossen.",
   "codingWorkbench.event.turnCause.stream-incomplete":

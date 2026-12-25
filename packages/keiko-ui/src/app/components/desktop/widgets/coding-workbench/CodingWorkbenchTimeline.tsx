@@ -3363,6 +3363,7 @@ const TURN_FAILURE_CAUSE_KEYS: Readonly<Partial<Record<string, CodingWorkbenchMe
   "output-exhausted": "codingWorkbench.event.turnCause.output-exhausted",
   "empty-answer": "codingWorkbench.event.turnCause.empty-answer",
   "invalid-tool-call": "codingWorkbench.event.turnCause.invalid-tool-call",
+  "context-overflow": "codingWorkbench.event.turnCause.context-overflow",
 };
 
 function timelineEventDetail(
