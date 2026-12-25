@@ -1008,36 +1008,6 @@
   color: var(--fg-faint);
   font-size: 12px;
 }
-.wf-fail {
-  display: grid;
-  gap: 6px;
-}
-.wf-fail pre {
-  margin: 0;
-  padding: 8px 10px;
-  overflow-x: auto;
-  border-radius: var(--radius-sm);
-  background: var(--inset);
-  font: 12px/1.5 var(--font-mono);
-}
-.wf-fail .src {
-  margin: 0;
-  color: var(--fg-muted);
-  font-size: 12px;
-}
-.wf-side .acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 4px 0;
-}
-.wf-side .acts .wf-btn {
-  padding: 0 9px;
-}
-.wf-from {
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line-soft);
-}
 @container (max-width: 880px) {
   .wf-proj {
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
