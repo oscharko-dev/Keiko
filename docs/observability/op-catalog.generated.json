@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5edb969617d6771fcd9d805fb5a29cc3d55b150e441ec59147620bda69d0f157",
+    "catalogDigest": "f7fe635a22966a8d427092febc647443deb2a3f3128e0fe35e0f315cd6416f28",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -21953,11 +21953,11 @@
         "failureClasses": ["coding-runtime-turn-git-outcome"],
         "proofIds": ["coding-runtime.turn-git-outcome.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeTurnGitOutcome.ts:31",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeTurnGitOutcome.ts:32",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeTurnGitOutcome.ts:363",
-          "packages/keiko-server/src/coding-runtime/codingRuntimeTurnGitOutcome.ts:373",
-          "packages/keiko-server/src/coding-runtime/codingRuntimeTurnGitOutcome.ts:452"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeTurnGitOutcome.ts:371",
+          "packages/keiko-server/src/coding-runtime/codingRuntimeTurnGitOutcome.ts:381",
+          "packages/keiko-server/src/coding-runtime/codingRuntimeTurnGitOutcome.ts:461"
         ]
       },
       {
@@ -153578,7 +153578,7 @@
     {
       "op": "coding-runtime.turn-git-outcome",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeTurnGitOutcome.ts:34",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeTurnGitOutcome.ts:35",
       "package": "keiko-server"
     },
     {
