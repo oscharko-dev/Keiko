@@ -21,7 +21,7 @@ const GATEWAY_LOG_DEPS = { log: processServerLogSink() };
 
 type ContextWindowReporter = (report: ContextWindowReport) => void;
 
-// Where learned reasoning demands are kept; the server names its state directory at start.
+// Where learned reasoning demands are kept; the server names the folder of its UI database at start.
 let reasoningDemands: ReasoningDemandStore | undefined;
 
 export function configureReasoningDemands(store: ReasoningDemandStore): void {

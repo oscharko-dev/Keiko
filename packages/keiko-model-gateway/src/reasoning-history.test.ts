@@ -412,6 +412,29 @@ describe("a reasoning demand the rejection did not name", () => {
     expect(f.history.isLearned(PROVIDER)).toBe(false);
   });
 
+  it("asks the store under the request's correlation, for its failure diagnostics", () => {
+    const asked: [string, string | undefined][] = [];
+    const history = new GatewayReasoningHistory({ write: (): void => undefined }, () => 0, {
+      has: (_, correlationId): boolean => asked.push(["has", correlationId]) > 0,
+      add: (_, correlationId): void => void asked.push(["add", correlationId]),
+      delete: (_, correlationId): void => void asked.push(["delete", correlationId]),
+    });
+    const request = { ...laterTurn, logContext: { correlationId: "request-1" } };
+    const named = new Error("provider returned HTTP 400");
+    noteReasoningRejection(named, { message: "reasoning_content is required" });
+
+    history.prepare(request, { ...PROVIDER, reasoningHistory: undefined });
+    history.learnDemand(request, PROVIDER, named);
+    history.unlearn(request, PROVIDER);
+
+    expect(asked).toEqual([
+      ["has", "request-1"],
+      ["add", "request-1"],
+      ["has", "request-1"],
+      ["delete", "request-1"],
+    ]);
+  });
+
   it("survives a join of two instances of one generation", () => {
     const old = fixture();
     const next = fixture();

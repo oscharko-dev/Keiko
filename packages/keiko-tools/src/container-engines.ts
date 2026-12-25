@@ -70,7 +70,7 @@ function pingAnswer(socketPath: string, timeoutMs: number): Promise<ContainerEng
       timeout: timeoutMs,
     });
     ping.on("response", (response) => {
-      // The answer is taken from the status alone; a body cut short afterwards changes nothing.
+      // The answer is taken from the status and the headers; a body cut short afterwards changes nothing.
       response.on("error", () => {
         resolve("rejected");
       });

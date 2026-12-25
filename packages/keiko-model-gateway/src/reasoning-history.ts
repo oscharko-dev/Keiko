@@ -54,12 +54,13 @@ const HISTORY_OPERATION = defineActivityLogOperation({
 
 /**
  * Deployments whose provider demands the reasoning of EARLIER turns, remembered beyond a restart.
- * A key is the deployment's configuration fingerprint; no reasoning is ever stored.
+ * A key is the deployment's configuration fingerprint; no reasoning is ever stored. The correlation
+ * id is that of the request which asks, for the diagnostic of a store that cannot answer it.
  */
 export interface ReasoningDemandStore {
-  readonly has: (deployment: string) => boolean;
-  readonly add: (deployment: string) => void;
-  readonly delete: (deployment: string) => void;
+  readonly has: (deployment: string, correlationId?: string) => boolean;
+  readonly add: (deployment: string, correlationId?: string) => void;
+  readonly delete: (deployment: string, correlationId?: string) => void;
 }
 
 interface TurnIdentity {
@@ -123,11 +124,12 @@ function historyModeOf(
   provider: ModelProviderConfig,
   learned: ReadonlySet<string>,
   demands: ReasoningDemandStore,
+  correlationId: string | undefined,
 ): HistoryMode | undefined {
   if (provider.reasoningHistory !== undefined) return provider.reasoningHistory;
   if (provider.reasoningContinuation !== undefined) return undefined;
   const deployment = toolCallingConfigurationFingerprint(provider);
-  if (demands.has(deployment)) return "required-with-tools";
+  if (demands.has(deployment, correlationId)) return "required-with-tools";
   return learned.has(deployment) ? "current-turn" : undefined;
 }
 
@@ -332,16 +334,19 @@ export class GatewayReasoningHistory {
     private readonly demands: ReasoningDemandStore = demandsInMemory(),
   ) {}
 
-  private modeOf(provider: ModelProviderConfig): ReturnType<typeof historyModeOf> {
+  private modeOf(
+    request: GatewayCallRequest,
+    provider: ModelProviderConfig,
+  ): ReturnType<typeof historyModeOf> {
     if (this.assumed.has(toolCallingConfigurationFingerprint(provider)))
       return "required-with-tools";
-    return historyModeOf(provider, this.learned, this.demands);
+    return historyModeOf(provider, this.learned, this.demands, request.logContext?.correlationId);
   }
 
   prepare(request: GatewayCallRequest, provider: ModelProviderConfig): GatewayCallRequest {
     const root = this.root();
     if (root !== this) return root.prepare(request, provider);
-    const mode = this.modeOf(provider);
+    const mode = this.modeOf(request, provider);
     if (mode === undefined) this.endEndedTurn(request, provider);
     if (mode === undefined || !needsHistory(request, mode))
       return { ...request, messages: request.messages.map(withoutReasoning) };
@@ -357,7 +362,7 @@ export class GatewayReasoningHistory {
   canRestoreCurrentTurn(request: GatewayCallRequest, provider: ModelProviderConfig): boolean {
     const root = this.root();
     if (root !== this) return root.canRestoreCurrentTurn(request, provider);
-    if (this.modeOf(provider) !== undefined) return false;
+    if (this.modeOf(request, provider) !== undefined) return false;
     if (request.toolCatalog === undefined || request.reasoningScope === undefined) return false;
     this.prune();
     const restored = this.restore(request, provider, "current-turn");
@@ -395,7 +400,7 @@ export class GatewayReasoningHistory {
     if (root !== this) return root.canWithholdCurrentTurn(request, provider);
     return (
       provider.reasoningHistory === undefined &&
-      root.modeOf(provider) !== undefined &&
+      root.modeOf(request, provider) !== undefined &&
       request.toolCatalog !== undefined &&
       request.messages.some(
         (message) => message.role === "assistant" && message.reasoningContent !== undefined,
@@ -417,8 +422,9 @@ export class GatewayReasoningHistory {
     }
     const deployment = toolCallingConfigurationFingerprint(provider);
     const assumed = this.assumed.delete(deployment);
-    const demanded = this.demands.has(deployment) || assumed;
-    this.demands.delete(deployment);
+    const correlationId = request.logContext?.correlationId;
+    const demanded = this.demands.has(deployment, correlationId) || assumed;
+    this.demands.delete(deployment, correlationId);
     if (this.learned.delete(deployment) || demanded) this.record(request, "unlearned", 0, 0);
   }
 
@@ -461,7 +467,7 @@ export class GatewayReasoningHistory {
     // Folding also cures unrelated rejections; only one that names reasoning is persisted.
     if (!atStartOfLaterTurn(request.messages)) return;
     const deployment = toolCallingConfigurationFingerprint(provider);
-    if (namesReasoning(rejection)) this.demands.add(deployment);
+    if (namesReasoning(rejection)) this.demands.add(deployment, request.logContext?.correlationId);
     else this.assumed.add(deployment);
     this.record(request, "learned", 0, 0);
   }
@@ -579,7 +585,7 @@ export class GatewayReasoningHistory {
       root.remember(request, provider, response);
       return;
     }
-    const mode = this.modeOf(provider);
+    const mode = this.modeOf(request, provider);
     this.noteResponse(request, provider, response);
     if (!retainable(request, mode, response)) return;
     const message = completedAssistant(response);

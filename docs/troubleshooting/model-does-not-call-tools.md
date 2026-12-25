@@ -102,7 +102,8 @@ next, per outcome:
 - A provider that also demands the reasoning of earlier turns rejects the first request of a later
   turn. Keiko sends the earlier steps once as text (`reason: reasoning-fold-repair`) and from then on
   returns the reasoning of all turns. When the rejection names reasoning, the demand is remembered
-  across restarts (`reasoning-demands.json` in the state directory, fingerprints only).
+  across restarts (`reasoning-demands.json` beside the UI database, by default in `~/.keiko`;
+  fingerprints only).
 - An explicit `reasoningHistory` or `reasoningContinuation` setting is only needed for a deployment that
   must not be detected (for the native Coding path, see
   [DeepSeek thinking with tool continuations](./litellm-production-gateway.md)). Preserve the
