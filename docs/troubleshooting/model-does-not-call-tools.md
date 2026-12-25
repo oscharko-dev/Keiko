@@ -34,8 +34,9 @@ reasoning back on every tool round (`reasoning_content`) and answer the next rou
 it is missing. Keiko detects that by itself: it answers such a rejection once with the current turn's
 reasoning restored (the retry reason `reasoning-restore-repair`), remembers for that deployment that
 the model wants its reasoning back, and shows "Returns its reasoning on tool turns: detected" for the
-model in Settings > Models. The fact is held in memory only, bound to the configuration generation,
-and never persisted; the reasoning text never enters logs, evidence, exports or the repository. An
+model in Settings > Models. That fact about the current turn is held in memory only, bound to the
+configuration generation, and never persisted (a demand for the reasoning of earlier turns can be,
+see below); the reasoning text never enters logs, evidence, exports or the repository. An
 explicit `reasoningHistory` or `reasoningContinuation` in the provider entry always wins and disables
 the detection.
 

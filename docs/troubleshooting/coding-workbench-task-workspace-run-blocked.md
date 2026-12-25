@@ -407,10 +407,11 @@ location.
 
 - `WORKSPACE_LOCATION_UNSUPPORTED`: select a Git repository and keep "New local worktree" as the work
   location. An ordinary folder cannot run on Windows yet.
-- `WORKSPACE_VOLUME_UNSUPPORTED`: set `KEIKO_STATE_DIR` to a folder on the Windows drive and restart
-  Keiko. A development checkout on another drive (`npm run dev:start`) needs the same, for example
-  `KEIKO_STATE_DIR=C:\Users\<you>\.keiko-dev`. The repository itself may stay on any drive: only the
-  worktree Keiko creates for the task must be on the Windows drive.
+- `WORKSPACE_VOLUME_UNSUPPORTED`: set `KEIKO_STATE_DIR` to a folder inside your home folder on the
+  Windows drive and restart Keiko. Keiko does not move your existing data there, and refuses a
+  folder outside the home folder. A development checkout on another drive (`npm run dev:start`)
+  needs the same, for example `KEIKO_STATE_DIR=C:\Users\<you>\.keiko-dev`. The repository itself may
+  stay on any drive: only the worktree Keiko creates for the task must be on the Windows drive.
 
 ---
 

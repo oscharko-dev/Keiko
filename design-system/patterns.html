@@ -859,8 +859,9 @@
           <h2>Changing the embedding model</h2>
           <p>
             Every Knowledge Pod answers with one central embedding model. When the configured model
-            differs from the one the pods were indexed with, the Knowledge Pods hub shows a quiet,
-            neutral notice above the pod list: <span class="cls">EmbeddingMigrationPanel</span> in
+            differs from the one the pods were indexed with, the Knowledge Pods hub shows a quiet
+            notice above the pod list, amber while it waits for the person:
+            <span class="cls">EmbeddingMigrationPanel</span> in
             <span class="cls">app/local-knowledge/</span>. It names both models and states the
             consequence in words. While the old model is still configured, the pods indexed with it
             keep answering. Once it is gone, they cannot answer until they are re-indexed.
@@ -877,10 +878,10 @@
             accent colour. A Back button returns to the first step. Start stays disabled until every
             pod has a choice, and a caption under the choices says why: how many are still open, or
             that the deletion still needs its confirmation; the disabled button is described by it.
-            A delete choice adds a neutral confirmation that names the pods, says they are deleted
-            as soon as the change starts and that stopping does not bring them back, and a checkbox
-            that must be ticked first. With a delete choice the start button names the number of
-            pods it deletes.
+            A delete choice adds a red confirmation, because the pods are lost, that names the pods,
+            says they are deleted as soon as the change starts and that stopping does not bring them
+            back, and a checkbox that must be ticked first. With a delete choice the start button
+            names the number of pods it deletes.
           </p>
           <p>
             While the change runs, the notice lists every pod with its state in words: waiting,

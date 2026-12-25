@@ -373,7 +373,8 @@ local or external; the location of the pod store does not determine provider loc
 API and connector create requests that omit the policy receive the same `standard` default.
 When you connect a source, a typed path that names one file (in Add documents or through the API)
 becomes a source with that file only. A typed path with include or exclude globs stays a folder
-source. A path that does not exist, or that Keiko cannot look up, is refused with "Source path does
+source, and a repository source is not converted: a path that names one file is refused there. A
+path that does not exist, or that Keiko cannot look up, is refused with "Source path does
 not exist or is not accessible."
 Existing explicit policies and their enforcement remain supported. Legacy persisted rows
 without an explicit policy resolve as `sealed-local`; removing the creation choices does

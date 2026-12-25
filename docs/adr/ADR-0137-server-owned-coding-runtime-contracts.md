@@ -1548,7 +1548,8 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   of a gateway call) and by a request of a new turn, and it is kept beyond the turn only for a
   configured or learned deployment. A turn that ends outside the gateway (a Chat round cap, a tool
   error with no further model call) makes no more requests, so its entries wait for the session's
-  next turn or, at the latest, the open-turn ceiling and the entry and byte caps. The learned fact is one content-free flag per deployment fingerprint, lives with the
+  next turn or, at the latest, the open-turn ceiling and the entry and byte caps. The learned
+  current-turn fact is one content-free flag per deployment fingerprint, lives with the
   gateway instance (so it is gone with a configuration generation change), is never persisted and is
   never logged beyond the closed `gateway.reasoning-history` states `learned` and `unlearned`. An explicit provider
   setting always wins. Settings > Models shows the fact as "Returns its reasoning on tool turns:
@@ -1559,10 +1560,12 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   generation changes start independent state (old admitted references stay pinned). Required state
   that is missing after a restart, expiry or capacity eviction is not replaced by an invented
   placeholder: the steps up to the gap go on as one marked record in a user message, one JSON line
-  per entry, without reasoning (state `folded`). A deployment without a setting whose rejection
-  names reasoning is answered once that way (`reasoning-fold-repair`); when that happens at the start
-  of a later turn and succeeds, the demand for earlier turns' reasoning is remembered beyond a
-  restart as a configuration fingerprint, and the deployment behaves as `"required-with-tools"`.
+  per entry, without reasoning (state `folded`). A deployment without a setting that
+  has sent reasoning through this gateway, or whose rejection names reasoning, is answered once that
+  way (`reasoning-fold-repair`); when that happens at the start of a later turn and succeeds, the
+  deployment behaves as `"required-with-tools"`. The demand for earlier turns' reasoning is
+  remembered beyond a restart, as a configuration fingerprint, where the rejection names reasoning;
+  otherwise it lasts until the configuration changes or Keiko restarts.
   Full-history providers still use the existing fresh Coding session/history replay path for native
   resume and fork requests.
   A full-history provider's startup handshake also uses a scratch session on a fresh run, so a

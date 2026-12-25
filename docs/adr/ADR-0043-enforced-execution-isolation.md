@@ -1588,7 +1588,8 @@ container takes precedence as above. The next execution resolves available backe
   (#4842), so where a backend serves, its checks now run without network access. With neither a container runtime nor a usable supervisor its steps are denied with the D9/D20 reason: it reads
   "not verified", names the supervisor and the Coding Workbench as the ways that work, records
   `cli.verify.not-verified` and exits 3, so a refusal is never read as a pass or a failed check. It
-  never gets the Workbench's host step. The editor's assured pre-filter still has no supervisor:
+  never gets the Workbench's host step. Where no container runtime serves, the editor's assured
+  pre-filter still has no supervisor:
   its steps are denied and the run reads "not verified", never passed, skipped or failed (#4885). The `windows-governed-checks` lane proves the verifier and the command on a hosted
   Windows runner whose Docker is stopped and taken off PATH, and fails on any skipped test.
   A check task's file changes stay in the private copy and are not kept, as for every governed
@@ -1948,7 +1949,8 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     create the private Node.js probe, or the probe exits without identifying itself or gives no
     answer within the startup bound, a Workbench project check with a confirmed supervisor can
     select the existing host route for that check. The host route still requires the person's script
-    trust in every mode. A creation refusal is evaluated again for the next check. A probe without
+    trust in every mode and, since 1.25, the person's yes to checks without the sandbox. A creation
+    refusal is evaluated again for the next check. A probe without
     an answer is not ended: later checks share it, so no second program starts, and a slow but
     genuine Node.js that identifies itself late brings the next check back into its boundary.
     A probe that fails for another reason, such as a lack of resources, never selects the host

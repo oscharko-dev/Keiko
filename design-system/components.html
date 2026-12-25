@@ -842,7 +842,7 @@
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed: Fast, about 23 tokens per second."
+                      aria-label="Model speed: Fast, about 23 tokens per second. First output after 1.2 s."
                       data-copy-label="sp.aria.fast"
                       aria-describedby="sp-t1-foot"
                     >
@@ -928,7 +928,7 @@
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed: Moderate, about 11 tokens per second."
+                      aria-label="Model speed: Moderate, about 11 tokens per second. First output after 2.4 s."
                       data-copy-label="sp.aria.moderate"
                       aria-describedby="sp-t2-foot"
                     >
@@ -994,7 +994,7 @@
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed: Slow, about 3 tokens per second."
+                      aria-label="Model speed: Slow, about 3 tokens per second. First output after 9.8 s."
                       data-copy-label="sp.aria.slow"
                       aria-describedby="sp-t3-foot"
                     >
@@ -1113,7 +1113,8 @@
                         class="ft"
                         style="display: block"
                         data-copy="sp.rest.ft"
-                        >Shown live while the model answers.</span
+                        >Shown live while the model answers. Fast from 20 tokens/s, moderate from 5,
+                        slow below 5. Estimated from the text the model streams.</span
                       ></span
                     >
                   </span>
@@ -1195,24 +1196,25 @@
                 <td>
                   The rate is estimated from the text the model streams (about four characters per
                   token), per model step, eased with hysteresis so it never flickers at a bound. A
-                  tool call or a thinking pause holds the needle still; the dial never reads a pause
-                  as a slow model. A gap counts as a pause only when it is more than three times as
-                  long as the usual interval between updates; a model that delivers its text in
-                  large blocks keeps that rhythm and is measured. Until the first text arrives, the
-                  dial stays at rest.
+                  tool call or a thinking pause holds the needle still. A gap counts as a pause only
+                  when it is longer than 2 s and more than three times as long as the usual interval
+                  between updates; a model that delivers its text in large blocks keeps that rhythm
+                  and is measured, and with it a shorter stall lowers the rate. Until the first text
+                  arrives, the dial stays at rest.
                 </td>
               </tr>
               <tr>
                 <th scope="row" class="fgw">Details</th>
                 <td>
                   Level as a word, the rate with its unit, the time to the first output, and the
-                  bounds. The accessible name says the level, the rate and the first output; the
-                  description adds only the bounds, so nothing is read twice. Opens on hover and on
-                  keyboard focus, closes on leave, blur or Escape with focus kept; the pointer can
-                  move onto the details. Opens above the composer, aligned to the gauge's start.
-                  Place it below when space above runs out. Keep the entire reading in the viewport.
-                  On touch, a tap opens and a second tap or a tap elsewhere closes. Never opens by
-                  itself.
+                  bounds. While measuring, the accessible name says the level, the rate and the
+                  first output, and the description adds only the bounds, so nothing is read twice.
+                  At rest the name says the last measured rate, or why there is none, and the
+                  description is the live hint and the bounds. Opens on hover and on keyboard focus,
+                  closes on leave, blur or Escape with focus kept; the pointer can move onto the
+                  details. Opens above the composer, aligned to the gauge's start. Place it below
+                  when space above runs out. Keep the entire reading in the viewport. On touch, a
+                  tap opens and a second tap or a tap elsewhere closes. Never opens by itself.
                 </td>
               </tr>
               <tr>
@@ -1338,15 +1340,19 @@
           "sp.ft":
             "Schnell ab 20 Token/s, mäßig ab 5, langsam unter 5. Geschätzt aus dem Text, den das Modell streamt.",
           "sp.rest.last": "Letzte Antwort: 31 Token/s",
-          "sp.rest.ft": "Live, während das Modell antwortet.",
+          "sp.rest.ft":
+            "Live, während das Modell antwortet. Schnell ab 20 Token/s, mäßig ab 5, langsam unter 5. Geschätzt aus dem Text, den das Modell streamt.",
           "sp.cap.rest": "In Ruhe",
           "sp.cap.fast": "Zügig",
           "sp.cap.moderate": "Mäßig",
           "sp.cap.slow": "Langsam",
           "sp.aria.rest": "Modellgeschwindigkeit. Letzte Antwort: etwa 31 Token pro Sekunde.",
-          "sp.aria.fast": "Modellgeschwindigkeit: Zügig, etwa 23 Token pro Sekunde.",
-          "sp.aria.moderate": "Modellgeschwindigkeit: Mäßig, etwa 11 Token pro Sekunde.",
-          "sp.aria.slow": "Modellgeschwindigkeit: Langsam, etwa 3 Token pro Sekunde.",
+          "sp.aria.fast":
+            "Modellgeschwindigkeit: Zügig, etwa 23 Token pro Sekunde. Erste Ausgabe nach 1,2 s.",
+          "sp.aria.moderate":
+            "Modellgeschwindigkeit: Mäßig, etwa 11 Token pro Sekunde. Erste Ausgabe nach 2,4 s.",
+          "sp.aria.slow":
+            "Modellgeschwindigkeit: Langsam, etwa 3 Token pro Sekunde. Erste Ausgabe nach 9,8 s.",
         };
         var scope = document.getElementById("speed");
         if (!scope) return;

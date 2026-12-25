@@ -1847,10 +1847,10 @@ or loss of the supervisor before START. A reply or a missing acknowledgement fro
 supervisor never authorizes switching to the host. A launch probe that failed for
 another reason than Windows, the program or its silence leaves the isolated backend selected, and
 `editor.verification.workspace` records `probe-failed` on that correlation. A supervisor that is
-refused, exits without its answer or stays silent for 60 seconds leads to the person's question
-(`runtime.process-guard.choice-asked`, subject `check`) unless they have already allowed it. After a
-yes the same line records `windows-workbench-host`, and `runtime.process-guard.unavailable` names
-the reason.
+refused, answers wrongly, exits without its answer or stays silent for 60 seconds leads to the
+person's question (`runtime.process-guard.choice-asked`, subject `check`) unless they have already
+allowed it. After a yes the same line records `windows-workbench-host`, and
+`runtime.process-guard.unavailable` names the reason.
 
 `editor.verification.windows-step-toolchain-roots` records `omittedCount` when the launcher
 leaves out admitted toolchain directories or narrows the grants after an access refusal.
@@ -2532,20 +2532,21 @@ prior reasoning is omitted. A qualified provider can explicitly select `reasonin
 `current-turn` restores only assistants after the latest user message. The gateway restores only
 completed responses from bounded, session- and provider-bound transient state, independently of
 `codingReasoningDisplay`; `reasoningHistoryField` selects `reasoning_content` (default) or `reasoning`.
-Where required state is missing (a restart, an ended turn idle for 30 minutes, another scope) or
-ambiguous, the steps up to the gap go on as one marked user message without reasoning (state
-`folded`); images and files stay with it. The reasoning of the turn that is still running does not
-expire while the turn waits. Same-generation context refinements
-share state; a configuration generation change starts independent state. Full-history providers use a fresh
-native Coding session and the existing history replay instead of resuming/forking incomplete
-protocol state. `gateway.reasoning-history` records only closed state and counts; reasoning never
-enters evidence, logs, history exports or repository files. Identifying echoed reasoning requires
-the runtime to preserve part types: reasoning already relabelled as ordinary text cannot be identified from
-the wire body. ADR-0137 D8 records the pinned runtime's interrupted-reasoning qualification limit.
-A deployment with no such setting is detected, not configured (#4351): an unattributed HTTP 400 on a
-tool-turn continuation is answered once with the current turn's retained reasoning restored (the closed
-retry reason `reasoning-restore-repair`; the model request only, never a re-run tool, never a replayed
-write; a stream only before its first chunk); only a successful retry marks the deployment as wanting
+Where required state is missing (a restart, an ended turn idle for 30 minutes, another scope, the
+size limit reached) or ambiguous, the steps up to the gap go on as one marked user message without
+reasoning (state `folded`); images and files stay with it. The reasoning of the turn that is still
+running does not expire while the turn waits, for at most 24 hours. Same-generation context
+refinements share state; a configuration generation change starts independent state. Full-history
+providers use a fresh native Coding session and the existing history replay instead of
+resuming/forking incomplete protocol state. `gateway.reasoning-history` records only closed state
+and counts; reasoning never enters evidence, logs, history exports or repository files. Identifying
+echoed reasoning requires the runtime to preserve part types: reasoning already relabelled as
+ordinary text cannot be identified from the wire body. ADR-0137 D8 records the pinned runtime's
+interrupted-reasoning qualification limit. A deployment with no such setting is detected, not
+configured (#4351): an unattributed HTTP 400 on a tool-turn continuation is answered once with the
+current turn's retained reasoning restored (the closed retry reason `reasoning-restore-repair`; the
+model request only, never a re-run tool, never a replayed write; a stream only before its first
+chunk); only a successful retry marks the deployment as wanting
 its reasoning back, held in memory for the gateway instance (gone with a generation change, never
 persisted or logged beyond the closed states `learned` and `unlearned`) and shown in Settings > Models;
 a second rejection surfaces the original error; an explicit setting always wins; the current turn's

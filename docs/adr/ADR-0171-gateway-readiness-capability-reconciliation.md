@@ -54,13 +54,14 @@ and a person's models must survive that. The check has no answer when it could n
 it ran but could not inspect this file: both say nothing about the file, and leaving the second case
 unused would keep an entry on disk that a later start could bring back after the person deactivated
 the model. The files hold digests only. An activation counts only while the installation, the
-connection and the credential match, a choice only while its model is configured and activated, and in
-the default location whoever can write these files can also write `keiko.config.json` beside them. A
-file the check found not private is refused as before, and so is every other file that needs the check.
-A file that could not be read just now, for example because a virus scanner holds it, is read again
-and left as it is: the record of activated models is read again before the next change of the
-activated set. Only when it is still unreadable then, and that change must reach the disk (an
-activation, a failed check, Deactivate, or a removed or changed connection), is it replaced, so that no model comes back that failed or
+connection and the credential match, a choice only while its model is configured and, where the
+check gave no answer, also activated, and in the default location whoever can write these files can
+also write `keiko.config.json` beside them. A file the check found not private is refused as before,
+and so is every other file that needs the check. A file that could not be read just now, for example
+because a virus scanner holds it, is read again and left as it is: the record of activated models is
+read again before the next change of the activated set. Only when it is still unreadable then, and
+that change must reach the disk (an activation, a failed check, Deactivate, or a removed or changed
+connection), is it replaced, so that no model comes back that failed or
 was deactivated. A choice that could not be read, or that is held back because its model must be
 activated first, is replaced by a model the person picked, not by a turn with the default that stood
 in for it, and not by a new Chat that only carries that default over from the open one. Once a new Chat

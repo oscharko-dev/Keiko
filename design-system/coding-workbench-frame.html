@@ -1109,11 +1109,12 @@
                 were so before the turn, how many ("3 files not committed, 1 of them from before").
                 With more files than Keiko reads: "too many uncommitted files to count" in their
                 place. If Git does not answer: "Git did not answer, so the commit state is unknown."
-                A commit on a branch that was switched away from since is named without the branch.
-                A plain fact in secondary text: no icon, no colour, no banner. No line in a folder
-                without Git, or for a turn that changed nothing. Nothing is said twice: a commit
-                step that has its own line drops "No commit from this turn", and the card of "N open
-                changes" does not count the files again.
+                When the checked-out branch no longer holds the commit, it is named without a
+                branch; otherwise the branch checked out now is named. A plain fact in secondary
+                text: no icon, no colour, no banner. No line in a folder without Git, or for a turn
+                that changed nothing. Nothing is said twice: a commit step that has its own line
+                drops "No commit from this turn", and the card of "N open changes" does not count
+                the files again.
               </li>
               <li>
                 One filled button, the next step: Review changes. When a check failed: Let Keiko fix
@@ -3975,7 +3976,8 @@ received "1.0 s"</pre>
           <p>
             Approved here and not built yet: "Allow for this task" and "Deny and tell Keiko…" on the
             decision card, the scope switch "This turn · Whole task", "Revert file", free-text line
-            comments, collapsed earlier turns and the single tool-name catalog.
+            comments, collapsed earlier turns, the single tool-name catalog and the waiting count of
+            the Inbox entry.
           </p>
         </div>
         <table class="wf-tbl">

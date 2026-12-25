@@ -2242,26 +2242,26 @@
                 <tr>
                   <td>The run ended and the change is still open</td>
                   <td>
-                    Each open pod says why. A change of the search model settings and an
-                    interruption of Keiko are amber (messages.html, interrupted). A pod Keiko may
-                    not process reads “Not processed” and is never red: info when its settings keep
-                    its content local, amber when a source waits on the person, and the notice
-                    counts these pods apart from failed ones. Every other reason is red, among them
-                    an error of Keiko’s own and the new model failing on the pod. While the model
-                    and its connection are still the ones of the open change, a new try checks the
-                    model and keeps the passages already processed if they still fit. When they
-                    changed, another model is configured and the run was only interrupted, the
-                    notice says that processing starts over; with no model configured it only says
-                    that the change did not finish, and offers no new choice. When processing starts
-                    over, and when a pod failed after such a change, the person chooses again. With
-                    nothing left to choose no pod list is shown, and the notice names the change
-                    without saying the pods answer when their model is not configured. Discard says
-                    what it drops and is followed by “The change was discarded.”, which can be
-                    closed. Each closable notice of this panel names its button “Close notice” and
-                    hands the focus to the panel's banner, or to the Knowledge Pods heading when no
-                    banner is left.
+                    Each open pod says why. A change of the search model settings, a pod that
+                    changed while it was processed and an interruption of Keiko are amber
+                    (messages.html, interrupted). A pod Keiko may not process reads “Not processed”
+                    and is never red: info when its settings keep its content local, amber when a
+                    source waits on the person, and the notice counts these pods apart from failed
+                    ones. Every other reason is red, among them an error of Keiko’s own and the new
+                    model failing on the pod. While the model and its connection are still the ones
+                    of the open change, a new try checks the model and keeps the passages already
+                    processed if they still fit. When they changed, a model is configured and the
+                    run was only interrupted, the notice says that processing starts over; with no
+                    model configured it only says that the change did not finish, and offers no new
+                    choice. When processing starts over, and when a pod failed after such a change,
+                    the person chooses again. With nothing left to choose no pod list is shown, and
+                    the notice names the change without saying the pods answer when their model is
+                    not configured. Discard says what it drops and is followed by “The change was
+                    discarded.”, which can be closed. Each closable notice of this panel names its
+                    button “Close notice” and hands the focus to the panel's banner, or to the
+                    Knowledge Pods heading when no banner is left.
                   </td>
-                  <td>Try again or choose again, or Discard this change</td>
+                  <td>Retry or choose again, or Discard this change</td>
                 </tr>
                 <tr>
                   <td>A pod chosen for deletion could not be deleted</td>
@@ -2318,12 +2318,15 @@
                 <div class="c-msg-bd">
                   <b class="c-msg-tt" data-copy="mc.t">Search model change</b>
                   <div class="c-msg-tx" data-copy="mc.run">
-                    Processing Knowledge Pods again with qwen3-embedding-8b.
+                    Processing Knowledge Pods again with qwen3-embedding-8b. Until every chosen pod
+                    is ready, pods processed with text-embedding-3-large keep answering with it.
+                    Then ready pods answer with qwen3-embedding-8b. Pods left on another model need
+                    to be processed again before they can answer.
                   </div>
                   <div class="kp-prog" style="margin-top: 14px">
                     <span style="display: flex; justify-content: space-between; gap: 12px">
                       <b data-copy="mc.name">Product sheets</b>
-                      <span data-copy="mc.pod">Processing: 620 of 1,840 passages</span>
+                      <span data-copy="mc.pod">Processing: 620 of 1840 passages</span>
                     </span>
                     <div class="kp-prog-bar">
                       <span style="width: 34%; background: var(--feedback-info)"></span>
@@ -2334,6 +2337,11 @@
                       Stop processing
                     </button>
                   </div>
+                  <small data-copy="mc.stopNote"
+                    >Stopping keeps text-embedding-3-large for every pod and drops what this change
+                    already processed with qwen3-embedding-8b. Stopping does not bring deleted pods
+                    back.</small
+                  >
                 </div>
               </div>
               <div class="c-msg c-msg--warn">
@@ -2361,9 +2369,10 @@
           </div>
           <p class="kp-cap">
             <b>Model change in the hub</b> · blue while it runs, with a bar only for the pod being
-            processed. Amber when the change waits for the person, red once a pod has failed for a
-            reason other than an interruption or a changed setting, while something is left to
-            choose.
+            processed. Amber when the change waits for the person. Red as soon as a pod has failed,
+            also while the others are still processed; an interruption, a changed setting, a changed
+            pod and a pod Keiko may not process are no failure, and a banner with nothing left to
+            choose is not red.
           </p>
         </div>
 
@@ -3151,9 +3160,12 @@
             "tech.last": "Letztes Einlesen",
             "tech.last.v": "Erfolgreich",
             "mc.t": "Wechsel des Suchmodells",
-            "mc.run": "Knowledge Pods werden mit qwen3-embedding-8b neu eingelesen.",
+            "mc.run":
+              "Die Knowledge Pods werden mit qwen3-embedding-8b neu eingelesen. Bis jeder gewählte Pod fertig ist, antworten Pods, die mit text-embedding-3-large eingelesen wurden, weiter mit diesem Modell. Danach antworten fertige Pods mit qwen3-embedding-8b. Unverändert gelassene Pods mit einem anderen Modell müssen neu eingelesen werden, bevor sie wieder antworten.",
+            "mc.stopNote":
+              "Beim Anhalten bleibt text-embedding-3-large für jeden Pod erhalten, und das bei diesem Wechsel mit qwen3-embedding-8b Eingelesene wird verworfen. Gelöschte Pods kommen durch das Anhalten nicht zurück.",
             "mc.name": "Produktblätter",
-            "mc.pod": "Wird eingelesen: 620 von 1.840 Abschnitten",
+            "mc.pod": "Wird eingelesen: 620 von 1840 Abschnitten",
             "mc.stop": "Einlesen anhalten",
             "mc.open":
               "Ein Wechsel zu qwen3-embedding-8b wurde nicht abgeschlossen. Deine Knowledge Pods antworten wie bisher.",

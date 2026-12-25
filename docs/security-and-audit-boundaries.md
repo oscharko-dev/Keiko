@@ -42,12 +42,16 @@ required.
 With the Windows sandbox, the folder a run works in must be on the drive Windows runs from, usually
 `C:`. A run in a folder on another drive or on a network share is refused. This also applies to the
 worktrees Keiko creates: if Keiko's state folder is on another drive, set `KEIKO_STATE_DIR` to a
-folder on the Windows drive and restart Keiko. The repository itself may stay on another drive when
-the run works in a new worktree.
+folder inside your home folder on the Windows drive, for example
+`C:\Users\<you>\.keiko-c`, and restart Keiko. Keiko does not move your existing data there. If your
+home folder is on another drive, `KEIKO_STATE_DIR` cannot point to the Windows drive: start
+`keiko start` from a folder on that drive without the variable, so the state folder is `.keiko` in it.
+The npm folder package and the portable app cannot run a task with the sandbox then. The repository
+itself may stay on another drive when the run works in a new worktree.
 
 A project check or governed command ends together with the processes it started, so a dev server
-that a script leaves running is stopped when that step ends. On Windows without the sandbox, Keiko
-can only end the processes it has seen.
+that a script leaves running is stopped when that step ends. On Windows without the sandbox this is
+not so: a process that a check leaves running can keep running, and you end it yourself.
 
 Chat and Knowledge Pods give the model no shell. An MCP server that a person adds runs as its own
 program, outside this confinement, under that person's configuration.
@@ -76,8 +80,9 @@ When Windows does not start the supervisor, the Coding Workbench asks before the
 without the Windows sandbox?”. Nothing starts without the sandbox until a person has answered. A yes
 holds for every window and task until Keiko is started again. After a no the prompt stays in the
 composer, and the next start asks again. If a run has its sandbox and only its project checks would
-have none, the run waits while the Coding Workbench asks about the checks. A no there ends only the
-check. Only a paired browser window can answer; no run, model or tool can.
+have none, the run waits while the Coding Workbench asks about the checks. A no there stops the
+checks of that run; the run itself goes on. Only a paired browser window can answer; no run, model
+or tool can.
 
 A run that then works without the supervisor says so once: “This run works without the Windows sandbox”. Closing the notice closes it in every window, task and browser
 tab until Keiko is started again. The details of the run keep the full explanation.

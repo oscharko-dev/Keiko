@@ -41,7 +41,9 @@ and launch evidence records the actual selected executable and policy through it
 Install the admitted MSVC and Windows SDK with `scripts/install-windows-runtime-toolchain.ps1`
 before staging Windows portable assets or closing the protected Windows generation. The launcher,
 its generation rebuild, the setup bootstrap and the runtime helpers use the same pinned compiler,
-linker and SDK. The launcher and setup also verify that `rc.exe` resolves inside the admitted SDK's
+linker and SDK. Run the script with PowerShell 7 as administrator. It refuses a machine that already
+has other Visual Studio Build Tools in the same channel; remove them first or use a clean machine.
+The launcher and setup also verify that `rc.exe` resolves inside the admitted SDK's
 x64 tools directory before compiling.
 
 ## Contributor migration
