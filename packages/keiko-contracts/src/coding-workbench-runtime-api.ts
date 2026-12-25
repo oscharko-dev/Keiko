@@ -1281,9 +1281,9 @@ export interface CodingWorkbenchRuntimeRevertChannelPayload {
 /**
  * Git's own answer after a turn: the commit Keiko made in it, if any, and the files that are not
  * committed, with those that already were so before the turn. `uncounted` states that there were
- * too many of those files to list, before the turn or after it, or that Git did not answer when the
- * run ended and its files can no longer be told from later ones; `unreadable` that Git did not
- * answer. So the Workbench never guesses.
+ * too many of those files to list, before the turn or after it, or that the read at the end of the
+ * run failed, in Git or on a file, so that its files can no longer be told from later ones;
+ * `unreadable` that this read of Git or of a file failed. So the Workbench never guesses.
  */
 export type CodingWorkbenchRuntimeGitOutcome =
   | {

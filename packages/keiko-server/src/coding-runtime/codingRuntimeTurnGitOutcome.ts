@@ -125,10 +125,11 @@ interface TurnBaseline {
    */
   changed?: Promise<boolean> | undefined;
   /**
-   * The read at the end of the run decided nothing: from then on nobody can tell the turn's edits from
-   * later ones, so the files stay uncounted.
+   * The read at the end of the run is over. Without a decision nobody can tell the turn's edits from
+   * later ones any more, so the files stay uncounted, also when the decision of an overlapping read
+   * fails only afterwards.
    */
-  undecidedAtEnd?: true;
+  readAtEnd?: true;
 }
 
 interface Unread {
@@ -301,13 +302,13 @@ async function commitSince(
   return sha === undefined || sha === before ? undefined : turnCommit(ports.git, root, sha);
 }
 
-// The files this turn's are told apart from. None once the read at the end of the run decided nothing:
-// what has changed since may be the person's own.
+// The files this turn's are told apart from. None once the read at the end of the run is over and
+// nothing is decided: what has changed since may be the person's own.
 function knownBefore(
-  { undecidedAtEnd, changed }: TurnBaseline,
+  { readAtEnd, changed }: TurnBaseline,
   before: NonNullable<TurnBaseline["before"]>,
 ): NonNullable<TurnBaseline["before"]>["dirty"] {
-  return undecidedAtEnd === true && changed === undefined ? undefined : before.dirty;
+  return readAtEnd === true && changed === undefined ? undefined : before.dirty;
 }
 
 async function observe(
@@ -424,7 +425,7 @@ export class TurnGitOutcomeLedger {
     const baseline = this.baselines.get(runId);
     if (baseline === undefined) return;
     void this.outcome(runId).then(() => {
-      if (baseline.changed === undefined) baseline.undecidedAtEnd = true;
+      baseline.readAtEnd = true;
     });
   }
 

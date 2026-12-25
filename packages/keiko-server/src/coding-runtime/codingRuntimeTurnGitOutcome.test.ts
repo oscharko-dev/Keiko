@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -330,6 +338,43 @@ describe("TurnGitOutcomeLedger", () => {
       await expect(turns.outcome("run-00000001")).resolves.toMatchObject({ changed: false });
     },
   );
+
+  it("counts no files when the decision of an overlapping read fails after the end of the run", async () => {
+    mkdirSync(join(root, "folder"));
+    write("folder/new.txt", "one\n");
+    let listings = 0;
+    const turns = ledger(async (args, options) => {
+      if (args.includes("status") && ++listings === 3) {
+        // The read at the end of the run gets no answer while the other one still looks at the file.
+        // Only settled promises pass until then, so that look cannot have come back.
+        for (let step = 0; step < 100; step += 1) await Promise.resolve();
+        return {
+          stdout: "",
+          stderr: "",
+          exitCode: 1,
+          signal: null,
+          truncated: false,
+          timedOut: true,
+        };
+      }
+      const result = await defaultGitProcessRunner(args, options);
+      if (listings === 2) {
+        rmSync(join(root, "folder"), { recursive: true });
+        // A link to itself: a file below it can neither be read nor be told absent.
+        symlinkSync("folder", join(root, "folder"));
+        turns.settled("run-00000001");
+      }
+      return result;
+    });
+    await begin(turns);
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "unreadable" });
+    expect(listings).toBe(3);
+    rmSync(join(root, "folder"));
+    mkdirSync(join(root, "folder"));
+    write("folder/new.txt", "the person's own\n");
+
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "uncounted" });
+  });
 
   it("keeps the first of two overlapping answers", async () => {
     const held = deferred();
