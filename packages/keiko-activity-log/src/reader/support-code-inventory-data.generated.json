@@ -1621,6 +1621,7 @@
     "keiko-security/redaction-java-parser",
     "keiko-security/redaction-package-credentials",
     "keiko-security/redaction-private-key",
+    "keiko-security/redaction-prose-line",
     "keiko-security/redaction-source-map",
     "keiko-security/redaction-spelling",
     "keiko-security/redaction-stream",
