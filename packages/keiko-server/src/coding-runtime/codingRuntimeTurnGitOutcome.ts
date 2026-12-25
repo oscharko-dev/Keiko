@@ -15,11 +15,13 @@ import {
   GIT_BASE_ARGS,
   classifyGitFailure,
   defaultGitProcessRunner,
+  type GitProcessOptions,
   type GitProcessResult,
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { correlationIdOrUnknown } from "../correlation.js";
-import { observedGitRunner } from "../gitProcessActivity.js";
+import { logGitProcessOutcome } from "../gitProcessActivity.js";
+import { startLogTimer } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { CodingRuntimeTaskDispatcher } from "./productionCodingRuntimeHost.js";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
@@ -121,6 +123,8 @@ interface TurnBaseline {
   readonly missing?: Unread | undefined;
   /** The answer last written to the Activity Log, so repeated reads add no lines. */
   logged?: string | undefined;
+  /** The causes of failed Git calls already written for this turn, for the same reason. */
+  readonly toldCauses: Set<string>;
   /**
    * Decided once, by the first answer after the turn, which the end of the run asks for: later edits
    * are not the turn's. Overlapping reads share the one decision.
@@ -159,14 +163,14 @@ async function read(
   root: string,
   args: readonly string[],
   // Every other exit code is a failure and writes its `git.process.failed` line.
-  expectedExitCodes: readonly number[] = [],
+  expected: Pick<GitProcessOptions, "expectedExitCodes" | "expectedTruncation"> = {},
   maxBytes = 1024,
 ): Promise<GitProcessResult> {
   return git([...GIT_BASE_ARGS, "-C", root, ...args], {
     cwd: root,
     maxBytes,
     timeoutMs: GIT_TIMEOUT_MS,
-    expectedExitCodes,
+    ...expected,
   });
 }
 
@@ -198,7 +202,8 @@ async function dirtyPaths(
     root,
     // Only the folder the run works in, also when it is a subfolder of a larger repository.
     ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."],
-    [],
+    // A listing too long to read is an answer: the files stay uncounted.
+    { expectedTruncation: true },
     STATUS_MAX_BYTES,
   );
   return gapOf(status) ?? porcelainPaths(status.stdout);
@@ -213,8 +218,7 @@ async function workTreeTop(
   git: GitProcessRunner,
   root: string,
 ): Promise<{ readonly top: string } | GitGap | "no-repository"> {
-  // 128 is how Git says that a folder is no repository.
-  const probe = await read(git, root, ["rev-parse", "--show-toplevel"], [128], STATUS_MAX_BYTES);
+  const probe = await read(git, root, ["rev-parse", "--show-toplevel"], {}, STATUS_MAX_BYTES);
   const gap = gapOf(probe);
   if (gap === undefined) return { top: probe.stdout.replace(/\r?\n$/u, "") };
   return foundNoRepository(probe) ? "no-repository" : gap;
@@ -268,7 +272,9 @@ const UNSHOWABLE = /[\p{Cc}\p{Cf}]/u;
 
 async function headBranch(git: GitProcessRunner, root: string): Promise<string | undefined> {
   // The full name: Git's own short form of a branch that shares its name with a tag is "heads/x".
-  const head = await read(git, root, ["symbolic-ref", "--quiet", "HEAD"], [1]);
+  const head = await read(git, root, ["symbolic-ref", "--quiet", "HEAD"], {
+    expectedExitCodes: [1],
+  });
   const ref = gapOf(head) === undefined ? head.stdout.trim() : "";
   const name = ref.startsWith(BRANCH_REF) ? ref.slice(BRANCH_REF.length) : "";
   return name === "" || name.length > MAX_BRANCH_LENGTH || UNSHOWABLE.test(name) ? undefined : name;
@@ -288,7 +294,9 @@ async function turnCommit(
   root: string,
   sha: string,
 ): Promise<TurnCommit | GitGap> {
-  const held = await read(git, root, ["merge-base", "--is-ancestor", sha, "HEAD"], [1]);
+  const held = await read(git, root, ["merge-base", "--is-ancestor", sha, "HEAD"], {
+    expectedExitCodes: [1],
+  });
   const short = sha.slice(0, SHORT_SHA_LENGTH);
   if (held.exitCode === 1 && held.timedOut !== true) return { sha: short };
   const gap = gapOf(held);
@@ -362,6 +370,35 @@ async function changedOnce(
   }
 }
 
+/**
+ * Git observed under the run's correlation id: each cause of a failed call is written once per turn,
+ * also when a window asks again at every focus. A folder that is no repository is an ordinary answer,
+ * which the ledger's own line states; Git gives the same exit code for a folder of another owner, a
+ * broken configuration and lost worktree data, whose causes are written.
+ */
+function observedTurnGit(
+  run: GitProcessRunner,
+  sink: ServerLogSink,
+  runId: string,
+  toldCauses: Set<string>,
+): GitProcessRunner {
+  const onceEach: ServerLogSink = {
+    write: (event) => {
+      const cause = JSON.stringify([event.op, event.extra?.subcommand, event.extra?.failureKind]);
+      if (toldCauses.has(cause)) return;
+      toldCauses.add(cause);
+      sink.write(event);
+    },
+  };
+  return async (args, options) => {
+    const elapsed = startLogTimer();
+    const result = await run(args, options);
+    if (!args.includes("rev-parse") || !foundNoRepository(result))
+      logGitProcessOutcome(onceEach, runId, args, result, elapsed(), options);
+    return result;
+  };
+}
+
 function reportOutcome(sink: ServerLogSink, runId: string, seen: Observation): void {
   const { outcome, unread, thrown } = seen;
   const correlationId = correlationIdOrUnknown(runId);
@@ -399,13 +436,14 @@ export class TurnGitOutcomeLedger {
    * the turn it describes. Absent for a folder that is no Git repository.
    */
   public async capture(runId: string): Promise<TurnBaseline | undefined> {
+    const toldCauses = new Set<string>();
     let root: string | undefined;
     try {
       root = this.ports.root(runId);
-      return root === undefined ? undefined : await this.note(runId, root);
+      return root === undefined ? undefined : await this.note(runId, root, toldCauses);
     } catch (error) {
       reportOutcome(this.sink(), runId, failed(error));
-      return { root: root ?? "" };
+      return { root: root ?? "", toldCauses };
     }
   }
 
@@ -423,7 +461,12 @@ export class TurnGitOutcomeLedger {
   public async outcome(runId: string): Promise<CodingWorkbenchRuntimeGitOutcome | undefined> {
     const baseline = this.baselines.get(runId);
     if (baseline === undefined) return undefined;
-    const seen = await observe(this.ports, this.git(runId), runId, baseline).catch(failed);
+    const seen = await observe(
+      this.ports,
+      this.git(runId, baseline.toldCauses),
+      runId,
+      baseline,
+    ).catch(failed);
     this.record(runId, baseline, seen);
     return seen.outcome;
   }
@@ -437,22 +480,26 @@ export class TurnGitOutcomeLedger {
     });
   }
 
-  private async note(runId: string, root: string): Promise<TurnBaseline | undefined> {
-    const git = this.git(runId);
+  private async note(
+    runId: string,
+    root: string,
+    toldCauses: Set<string>,
+  ): Promise<TurnBaseline | undefined> {
+    const git = this.git(runId, toldCauses);
     const tree = await workTreeTop(git, root);
     if (tree === "no-repository") {
       this.recordNoRepository(runId);
       return undefined;
     }
     if (typeof tree === "string")
-      return { root, missing: { reason: "baseline-repository", gitGap: tree } };
+      return { root, toldCauses, missing: { reason: "baseline-repository", gitGap: tree } };
     const { top } = tree;
     const listing = await dirtyPaths(git, root);
     if (typeof listing === "string" && listing !== "too-long")
-      return { root, missing: { reason: "baseline-status", gitGap: listing } };
+      return { root, toldCauses, missing: { reason: "baseline-status", gitGap: listing } };
     const commitSha = succeededSha(this.ports.commitReceipt(runId));
     const dirty = typeof listing === "string" ? undefined : await stamps(top, listing);
-    return { root, before: { top, dirty, commitSha } };
+    return { root, toldCauses, before: { top, dirty, commitSha } };
   }
 
   // Why such a turn has no line at all.
@@ -466,8 +513,9 @@ export class TurnGitOutcomeLedger {
     );
   }
 
-  private git(runId: string): GitProcessRunner {
-    return observedGitRunner(this.ports.git ?? defaultGitProcessRunner, this.sink(), runId);
+  private git(runId: string, toldCauses: Set<string>): GitProcessRunner {
+    const run = this.ports.git ?? defaultGitProcessRunner;
+    return observedTurnGit(run, this.sink(), runId, toldCauses);
   }
 
   private sink(): ServerLogSink {

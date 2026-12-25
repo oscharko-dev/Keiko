@@ -3091,8 +3091,11 @@ data is gone is `unreadable`. `unreadable` names its `reason`
 in `gitGap` whether Git ran out of time, answered too much or refused.
 
 A Git call of these reads that fails also writes its own `git.process.failed` (or `git.process.refused`)
-line under the run's correlation id, just before. Exit code 128 of the repository probe writes none:
-Git answers so for every folder that is no repository.
+line under the run's correlation id, just before; a repeated read writes no second line for the same
+cause in the same turn. Two answers are no failure and write none: a folder that is no repository, and a
+file listing that is too long to read. A repository probe that Git refuses for another reason (a folder
+of another owner, a broken configuration, lost worktree data) does write its line, although the exit
+code is the same.
 
 ## Paths refused from a state file
 

@@ -333,7 +333,10 @@ describe("TurnGitOutcomeLedger", () => {
       await begin(turns);
       turns.settled("run-00000001");
       await vi.waitFor(() => {
-        expect(log.events.map((event) => event.op)).toEqual(FAILED_CALL_THEN_OUTCOME);
+        // A listing that is too long is a handled answer; a Git that ran out of time is a failure.
+        expect(log.events.map((event) => event.op)).toEqual(
+          gap === "too-long" ? ["coding-runtime.turn-git-outcome"] : FAILED_CALL_THEN_OUTCOME,
+        );
       });
       write("a.txt", "the person's own\n");
 
@@ -653,6 +656,63 @@ describe("TurnGitOutcomeLedger", () => {
     await expect(turns.capture("run-00000001")).resolves.toBeUndefined();
 
     expect(failedCalls()).toEqual([]);
+  });
+
+  // Git ends with 128 for each of them, as it does for a folder that is no repository.
+  it.each([
+    ["a broken configuration", "git-error"],
+    ["lost worktree data", "not-a-repository"],
+    ["a folder of another owner", "unsafe-repository"],
+  ])("writes the cause of a refused repository probe: %s", async (state, failureKind) => {
+    const linked = join(root, "linked");
+    if (state === "lost worktree data") {
+      git("worktree", "add", "-q", "-b", "keiko/task/linked", linked);
+      rmSync(join(root, ".git", "worktrees"), { recursive: true });
+    }
+    if (state === "a broken configuration") write(".git/config", "[broken\n");
+    const foreign: GitProcessRunner = () =>
+      Promise.resolve({
+        stdout: "",
+        stderr: `fatal: detected dubious ownership in repository at '${root}'\n`,
+        exitCode: 128,
+        signal: null,
+        truncated: false,
+      });
+    const turns = ledger(
+      state === "a folder of another owner" ? foreign : defaultGitProcessRunner,
+      () => (state === "lost worktree data" ? linked : root),
+    );
+
+    await begin(turns);
+
+    expect(failedCalls()).toEqual([
+      expect.objectContaining({
+        correlationId: "run-00000001",
+        extra: expect.objectContaining({
+          subcommand: "rev-parse",
+          exitCode: 128,
+          failureKind,
+        }) as unknown,
+      }),
+    ]);
+  });
+
+  it("writes one failure line per turn and cause, however often a window asks again", async () => {
+    const turns = ledger();
+    await begin(turns);
+    write(".git/index", "damaged");
+    for (let read = 0; read < 3; read += 1) await turns.outcome("run-00000001");
+    expect(log.events.map((event) => event.op)).toEqual(FAILED_CALL_THEN_OUTCOME);
+
+    rmSync(join(root, ".git"), { recursive: true });
+    for (let read = 0; read < 2; read += 1) await turns.outcome("run-00000001");
+    // Another cause is told once more.
+    expect(failedCalls()).toHaveLength(2);
+
+    git("init", "-q");
+    write(".git/index", "damaged");
+    await begin(turns);
+    expect(failedCalls()).toHaveLength(3);
   });
 
   it("answers for a dirty path whose folder was replaced by a file", async () => {

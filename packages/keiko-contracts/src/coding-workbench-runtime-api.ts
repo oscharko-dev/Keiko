@@ -1283,7 +1283,8 @@ export interface CodingWorkbenchRuntimeRevertChannelPayload {
  * committed, with those that already were so before the turn. `uncounted` states that there were
  * too many of those files to list, before the turn or after it, or that the read at the end of the
  * run failed, in Git or on a file, so that its files can no longer be told from later ones;
- * `unreadable` that this read of Git or of a file failed. So the Workbench never guesses.
+ * `unreadable` that this read of Git or of a file failed, or the one before the turn, without which
+ * nothing can be stated about it. So the Workbench never guesses.
  */
 export type CodingWorkbenchRuntimeGitOutcome =
   | {
