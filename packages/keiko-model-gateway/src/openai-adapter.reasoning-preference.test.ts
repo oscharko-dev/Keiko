@@ -518,7 +518,7 @@ describe("OpenAiAdapter reasoningPreference low", () => {
     expect(sentEfforts(seen)).toEqual([undefined, "low"]);
   });
 
-  it("forgets the longest-unused deployment once the memo is full", async () => {
+  it("forgets the first observed deployment once the memo is full", async () => {
     const scope = {};
     const h = harness(() => reasoned("tokens"), scope);
     const askModel = (modelId: string, request: GatewayRequest): Promise<unknown> =>

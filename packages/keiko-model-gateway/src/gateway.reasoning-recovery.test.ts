@@ -6,6 +6,7 @@ import { ProviderError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { gatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import { Gateway, type GatewayCallRequest } from "./gateway.js";
 import { noteReasoningRejection } from "./reasoning-fold.js";
+import type { ModelGatewayLogEvent } from "./observability.js";
 import type { ReasoningDemandStore } from "./reasoning-history.js";
 import type { ChatMessage, GatewayConfig, ProviderAdapter } from "./types.js";
 
@@ -72,10 +73,12 @@ function rejected(): ProviderError {
 interface Harness {
   readonly sent: (readonly ChatMessage[])[];
   readonly demands: Set<string>;
-  readonly states: unknown[];
+  readonly events: ModelGatewayLogEvent[];
+  readonly states: () => readonly unknown[];
   now: number;
   refuseReasoning: () => void;
-  stream: (text: string) => Promise<void>;
+  /** Sends every later request as a stream. */
+  streaming: boolean;
   restart: () => void;
   turn: (text: string, waitInside?: () => void) => Promise<void>;
 }
@@ -95,7 +98,7 @@ function harness(
   };
   let step = 0;
   let refusing = false;
-  const states: unknown[] = [];
+  const events: ModelGatewayLogEvent[] = [];
   const call: ProviderAdapter["call"] = (input) => {
     sent.push(input.messages);
     if (refusing && input.messages.some((message) => message.reasoningContent !== undefined))
@@ -125,7 +128,7 @@ function harness(
       clock: { now: () => state.now, sleep: () => Promise.resolve() },
       random: () => 0.5,
       reasoningDemands: store,
-      log: { write: (event) => void states.push(event.extra?.state) },
+      log: { write: (event) => void events.push(event) },
     });
   const messages: ChatMessage[] = [{ role: "system", content: "Be brief." }];
   let gateway: Gateway;
@@ -136,22 +139,25 @@ function harness(
       toolCatalog: gatewayCatalogAdvertisement(state.now),
       reasoningScope: scope,
       answerRepair: "steered",
+      logContext: { correlationId: "recovery-request" },
     };
   };
-  const send = (): ReturnType<Gateway["chat"]> => gateway.chat(prepared());
+  const send = async (): ReturnType<Gateway["chat"]> => {
+    if (!state.streaming) return gateway.chat(prepared());
+    for await (const chunk of gateway.chatStream(prepared()))
+      if (chunk.type === "done") return chunk.response;
+    throw new Error("the stream ended without an answer");
+  };
   const state: Harness = {
     sent,
     demands,
-    states,
+    events,
+    states: () => events.map((event) => event.extra?.state),
     now: 1_700_000_000_000,
     refuseReasoning: () => {
       refusing = true;
     },
-    stream: async (text) => {
-      messages.push({ role: "user", content: text });
-      const chunks: unknown[] = [];
-      for await (const chunk of gateway.chatStream(prepared())) chunks.push(chunk);
-    },
+    streaming: false,
     restart: () => {
       gateway = create();
     },
@@ -190,6 +196,22 @@ const PAUSES: Readonly<Record<string, (h: Harness) => void>> = {
 const allText = (messages: readonly ChatMessage[]): string =>
   messages.map((message) => message.content).join("\n");
 
+// The fixture numbers its answers, and each carries the thought of the same number.
+const thoughts = (messages: readonly ChatMessage[] | undefined): readonly unknown[] =>
+  (messages ?? []).flatMap(({ reasoningContent }) =>
+    reasoningContent === undefined ? [] : [reasoningContent],
+  );
+
+const thoughtsFrom = (first: number): readonly string[] =>
+  Array.from({ length: 6 - first }, (_, index) => `thought ${String(first + index)}`);
+
+// What the last request of three turns carries when nothing was lost: a deployment without a
+// setting is learned from inside the first turn on, so only that turn's first thought is gone.
+function carriedThoughts(demand: Demand, setting: Setting): readonly string[] {
+  if (setting === "required-with-tools") return thoughtsFrom(1);
+  return thoughtsFrom(demand === "all-turns" ? 2 : 5);
+}
+
 describe.each(["chat:one", "coding:one"])(
   "a provider that demands its reasoning back (%s)",
   (scope) => {
@@ -207,8 +229,14 @@ describe.each(["chat:one", "coding:one"])(
                 pause(h);
               };
               await h.turn("two", where === "inside a turn" ? during : undefined);
+              // Only a restart inside the turn loses that turn's own thought.
+              const kept = where === "between turns" || !["a restart", "both"].includes(name);
+              expect(thoughts(h.sent.at(-1)).includes("thought 3")).toBe(kept);
               await h.turn("three");
               const last = h.sent.at(-1) ?? [];
+              expect(thoughts(last).at(-1)).toBe("thought 5");
+              if (name === "nothing")
+                expect(thoughts(last)).toEqual(carriedThoughts(demand, setting));
               expect(allText(last)).toContain("one");
               expect(allText(last)).toContain("result of one");
             });
@@ -228,11 +256,37 @@ describe.each(["chat:one", "coding:one"])(
       await h.turn("two");
       expect(h.demands.size).toBe(1);
       h.restart();
-      await h.turn("three");
       const before = h.sent.length;
-      await h.turn("four");
+      await h.turn("three");
       // No rejected request any more: one provider request per step.
       expect(h.sent.length - before).toBe(2);
+    });
+
+    it("learns no demand for earlier turns from a repair inside a turn", async () => {
+      const h = harness("current-turn", undefined, scope);
+      await h.turn("one", () => {
+        h.restart();
+      });
+      expect(h.states()).toContain("folded");
+      expect(h.states()).not.toContain("learned");
+      expect(h.demands.size).toBe(0);
+    });
+
+    it("records each repair with its reason, its size and the request it belongs to", async () => {
+      const h = harness("all-turns", undefined, scope);
+      await h.turn("one");
+      await h.turn("two");
+      const scheduled = h.events.filter((event) => event.op === "gateway.retry.scheduled");
+      expect(scheduled.map((event) => event.extra?.reason)).toEqual([
+        "reasoning-restore-repair",
+        "reasoning-fold-repair",
+      ]);
+      const folded = h.events.filter((event) => event.extra?.state === "folded");
+      expect(folded).toMatchObject([
+        // The rejected request as a whole, then what stands ahead of the thoughts still held.
+        { correlationId: "recovery-request", extra: { messageCount: 6, reasoningBytes: 0 } },
+        { correlationId: "recovery-request", extra: { messageCount: 4, reasoningBytes: 18 } },
+      ]);
     });
 
     it("never stores reasoning with the remembered demand", async () => {
@@ -256,10 +310,13 @@ describe.each(["chat:one", "coding:one"])(
     it("repairs a streamed call the same way", async () => {
       const h = harness("all-turns", undefined, scope);
       await h.turn("one");
-      await h.stream("two");
+      h.streaming = true;
+      await h.turn("two");
       expect(h.demands.size).toBe(1);
-      expect(h.states).toContain("folded");
-      expect(h.states).toContain("learned");
+      expect(h.states()).toContain("folded");
+      expect(h.states()).toContain("learned");
+      // The thought of the repaired answer is found again under the original conversation.
+      expect(thoughts(h.sent.at(-1))).toContain("thought 3");
     });
 
     it("forgets a demand the deployment no longer makes", async () => {
@@ -282,3 +339,49 @@ describe.each(["chat:one", "coding:one"])(
     });
   },
 );
+
+// Only the adapter sees the provider's words, so the demand has to pass through it.
+describe("a demand in the provider's own response", () => {
+  const ERROR = { message: "The reasoning_content in the thinking mode must be passed back." };
+  const DONE = { choices: [{ index: 0, delta: { content: "Done." }, finish_reason: "stop" }] };
+  const sse = (frame: unknown): Response =>
+    new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`, {
+      headers: { "content-type": "text/event-stream" },
+    });
+
+  it.each([
+    ["an HTTP 400", (): Response => Response.json({ error: ERROR }, { status: 400 })],
+    ["an error frame", (): Response => sse({ error: { ...ERROR, code: "400" } })],
+  ])("is remembered from %s", async (_name, refuse) => {
+    const demands = new Set<string>();
+    let requests = 0;
+    const gateway = new Gateway(configuration(undefined), {
+      fetchImpl: (_url, init): Promise<Response> => {
+        requests += 1;
+        const refused = typeof init?.body === "string" && init.body.includes('"assistant"');
+        return Promise.resolve(refused ? refuse() : sse(DONE));
+      },
+      reasoningDemands: {
+        has: (key): boolean => demands.has(key),
+        add: (key): void => void demands.add(key),
+        delete: (key): void => void demands.delete(key),
+      },
+    });
+    const chunks: string[] = [];
+    for await (const chunk of gateway.chatStream({
+      modelId: MODEL,
+      messages: [
+        { role: "user", content: "one" },
+        { role: "assistant", content: "Done." },
+        { role: "user", content: "two" },
+      ],
+      toolCatalog: gatewayCatalogAdvertisement(Date.now()),
+      reasoningScope: "chat:one",
+      answerRepair: "steered",
+    }))
+      chunks.push(chunk.type);
+    expect(chunks.at(-1)).toBe("done");
+    expect(requests).toBe(2);
+    expect(demands.size).toBe(1);
+  });
+});

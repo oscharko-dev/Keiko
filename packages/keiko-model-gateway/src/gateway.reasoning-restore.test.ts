@@ -244,8 +244,10 @@ describe("a provider that demands its reasoning back, detected from its own reje
 
   it("keeps the reasoning only for the current turn until the deployment is learned", async () => {
     let calls = 0;
-    const gateway = gatewayFor(configuration(), () => {
+    const seen: GatewayCallRequest[] = [];
+    const gateway = gatewayFor(configuration(), (input) => {
       calls += 1;
+      seen.push(input);
       return calls === 1
         ? Promise.resolve(answer(true))
         : Promise.reject(new ProviderError("reasoning_content must be passed back", 400));
@@ -257,11 +259,13 @@ describe("a provider that demands its reasoning back, detected from its own reje
       .chat(request([...afterTool(first), { role: "user", content: "A new question." }]))
       .catch(() => undefined);
     calls = 1;
+    seen.length = 0;
     await expect(gateway.chat(request(afterTool(first)))).rejects.toThrow(
       "reasoning_content must be passed back",
     );
     // The request and one retry as text; no restored retry.
     expect(calls).toBe(3);
+    expect(seen.some(hasReasoning)).toBe(false);
   });
 
   it("answers a stream rejected before its first chunk the same way", async () => {
@@ -446,32 +450,54 @@ describe("what is kept for the current turn alone is dropped when the turn ENDS"
     expect(turn.restored()).toBe(false);
   });
 
-  it("on a failure", async () => {
+  it("when a stream is left before its end", async () => {
+    const turn = await endedBy(async (gateway, first) => {
+      const stream = gateway.chatStream(request(afterTool(first)));
+      await stream.next();
+      await stream.return(undefined);
+    });
+    await expect(turn.replay()).rejects.toThrow("reasoning_content missing");
+    expect(turn.restored()).toBe(false);
+  });
+
+  it.each(["buffered", "streamed"])("on a %s failure", async (kind) => {
     let calls = 0;
     const base = configuration();
     const [provider] = base.providers;
     if (provider === undefined) throw new TypeError("expected a provider");
+    const seen: GatewayCallRequest[] = [];
     // No provider retries, so each request below is one provider call.
-    const gateway = gatewayFor({ ...base, providers: [{ ...provider, maxRetries: 0 }] }, () => {
+    const once = { ...base, providers: [{ ...provider, maxRetries: 0 }] };
+    const gateway = gatewayFor(once, (input) => {
       calls += 1;
+      seen.push(input);
       if (calls === 1) return Promise.resolve(answer(true));
       return Promise.reject(new ProviderError("reasoning_content missing", 400));
     });
     const first = await gateway.chat(request(FIRST));
     // The first rejection is answered by the restore retry, which fails too: the call has failed.
-    await expect(gateway.chat(request(afterTool(first)))).rejects.toThrow();
+    const failing =
+      kind === "buffered"
+        ? gateway.chat(request(afterTool(first)))
+        : gateway.chatStream(request(afterTool(first))).next();
+    await expect(failing).rejects.toThrow();
+    expect(seen.some(hasReasoning)).toBe(true);
     calls = 1;
+    seen.length = 0;
     await expect(gateway.chat(request(afterTool(first)))).rejects.toThrow();
     // The failure ended the turn: the replay is retried once, as text.
     expect(calls).toBe(3);
+    expect(seen.some(hasReasoning)).toBe(false);
     expect(gateway.learnedReasoningOnToolTurns(MODEL)).toBe(false);
   });
 
   it("on a cancellation", async () => {
     let calls = 0;
     const controller = new AbortController();
+    const seen: GatewayCallRequest[] = [];
     const gateway = gatewayFor(configuration(), (input) => {
       calls += 1;
+      seen.push(input);
       if (calls === 1) return Promise.resolve(answer(true));
       if (input.cancellationSignal?.aborted === true) return Promise.reject(new Error("aborted"));
       return Promise.reject(new ProviderError("reasoning_content missing", 400));
@@ -482,10 +508,12 @@ describe("what is kept for the current turn alone is dropped when the turn ENDS"
       gateway.chat({ ...request(afterTool(first)), cancellationSignal: controller.signal }),
     ).rejects.toThrow();
     calls = 1;
+    seen.length = 0;
     await expect(gateway.chat(request(afterTool(first)))).rejects.toThrow(
       "reasoning_content missing",
     );
     expect(calls).toBe(3);
+    expect(seen.some(hasReasoning)).toBe(false);
   });
 });
 

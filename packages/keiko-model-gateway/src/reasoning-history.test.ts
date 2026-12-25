@@ -182,6 +182,17 @@ describe("transient completed reasoning state", () => {
     expectAsText(f.history.prepare(followup(), PROVIDER));
   });
 
+  it("counts the idle time from the end of a long turn, not from its entry", () => {
+    const f = fixture();
+    f.history.remember(INITIAL, PROVIDER, ANSWER);
+    f.advance(1.5 * REASONING_HISTORY_TTL_MS);
+    f.history.endTurn(INITIAL, PROVIDER);
+    f.advance(REASONING_HISTORY_TTL_MS - 1);
+    expect(f.history.prepare(followup(), PROVIDER).messages[1]?.reasoningContent).toBe(
+      ANSWER.reasoning,
+    );
+  });
+
   // Owner decision 2026-11-24: a long run retains up to 16,384 entries and 128 MiB; the TTL is kept.
   it("retains up to 16,384 entries within 128 MiB", () => {
     expect(REASONING_HISTORY_MAX_ENTRIES).toBe(16_384);
@@ -328,6 +339,17 @@ it("joins pre-existing refinement caches and follows late writes from either ori
   ).toBe(ANSWER.reasoning);
 });
 
+it("keeps a turn open across a join of refinement caches", () => {
+  const old = fixture();
+  const next = fixture();
+  old.history.remember(INITIAL, PROVIDER, ANSWER);
+  next.history.join(old.history);
+  next.advance(2 * REASONING_HISTORY_TTL_MS);
+  expect(next.history.prepare(followup(), PROVIDER).messages[1]?.reasoningContent).toBe(
+    ANSWER.reasoning,
+  );
+});
+
 it("refuses conflicts when pre-existing refinement caches join", () => {
   const old = fixture();
   const next = fixture();
@@ -438,6 +460,38 @@ describe("a reasoning demand the rejection did not name", () => {
       ["has", "request-1"],
       ["delete", "request-1"],
     ]);
+  });
+
+  it("folds a rejection for a deployment seen reasoning, also after a join, and for no other", () => {
+    const unset = { ...PROVIDER, reasoningHistory: undefined };
+    const old = fixture();
+    const next = fixture();
+    old.history.remember(INITIAL, unset, ANSWER);
+    expect(next.history.canFold(laterTurn, unset, unnamed)).toBe(false);
+    next.history.join(old.history);
+    expect(next.history.canFold(laterTurn, unset, unnamed)).toBe(true);
+    expect(next.history.canFold({ ...laterTurn, toolCatalog: undefined }, unset, unnamed)).toBe(
+      false,
+    );
+  });
+
+  it("finds the reasoning of an answer to a folded request in the original conversation", () => {
+    const { history } = fixture();
+    const folded = history.fold(laterTurn);
+    expect(folded.messages.some((message) => message.role === "assistant")).toBe(false);
+    history.remember(folded, PROVIDER, ANSWER);
+    const next = [...laterTurn.messages, ...followup().messages.slice(1)];
+    const sent = history.prepare({ ...laterTurn, messages: next }, PROVIDER);
+    expect(sent.messages.map((message) => message.reasoningContent)).toContain(ANSWER.reasoning);
+  });
+
+  it("folds nothing where the provider's own continuation setting decides", () => {
+    const { history } = fixture();
+    const unset = { ...PROVIDER, reasoningHistory: undefined };
+    const continued = { ...unset, reasoningContinuation: "required-with-tools" as const };
+    for (const provider of [unset, continued]) history.remember(INITIAL, provider, ANSWER);
+    expect(history.canFold(laterTurn, unset, unnamed)).toBe(true);
+    expect(history.canFold(laterTurn, continued, unnamed)).toBe(false);
   });
 
   it("survives a join of two instances of one generation", () => {
