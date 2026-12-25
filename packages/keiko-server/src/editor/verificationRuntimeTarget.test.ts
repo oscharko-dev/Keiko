@@ -835,7 +835,7 @@ it.each([
   { target: 0, commands: ["node", "npm"], outcome: "measured" },
   { target: 125, commands: ["node"], outcome: "refused" },
 ])(
-  "measures the target once and installs once beside a Docker with Windows containers: exit $target (#4947)",
+  "measures the target once and installs at most once beside a Docker with Windows containers: exit $target (#4947)",
   async ({ target, commands, outcome }) => {
     const { workspace, plan } = typecheckFixture();
     vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
@@ -858,6 +858,7 @@ it.each([
       DOCKER_ONLY,
     );
     const log = loggedSink();
+    const diagnostic = vi.fn();
     const { report } = await executeVerificationEnforced({
       workspace,
       plan,
@@ -865,7 +866,7 @@ it.each([
       dependencyBootstrap: "auto",
       isolation: { probe, durationMs: 0, windowsStep, installed: DOCKER_ONLY },
       activityLog: log,
-      diagnostics: { record: vi.fn() },
+      diagnostics: { record: diagnostic },
       correlationId: "windows-engine-passed-over",
     });
     expect(probe).toEqual({
@@ -877,9 +878,15 @@ it.each([
     for (const [, deps] of run.mock.calls) {
       expect(deps.sandboxAvailability).toMatchObject({ docker: false, windowsAppContainer: true });
     }
-    expect(persistedTarget(log)).toMatchObject({ runtimeTargetOutcome: outcome });
+    const line = persistedTarget(log);
+    expect(line).toMatchObject({ runtimeTargetOutcome: outcome });
+    // A refused target names no runtime identity.
+    expect(line.runtimeIdentityDigest !== undefined).toBe(outcome === "measured");
     expect(report.dependencies?.state).toBe("failed");
+    expect(diagnostic).toHaveBeenCalledTimes(outcome === "refused" ? 1 : 0);
   },
+  // The install writes its real registry settings, which on Windows sets access rights by PowerShell.
+  60_000,
 );
 
 it("preserves accepted cancellation after the bounded command settles", async () => {
