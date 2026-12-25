@@ -8,7 +8,13 @@ import {
 import { toolCallingConfigurationFingerprint } from "./provider-identity.js";
 import type { GatewayCallRequest } from "./gateway.js";
 import type { ModelGatewayLogSink } from "./observability.js";
-import { atStartOfLaterTurn, endOfStep, foldHistory, namesReasoning } from "./reasoning-fold.js";
+import {
+  atStartOfLaterTurn,
+  endOfStep,
+  foldHistory,
+  namesReasoning,
+  requestIndex,
+} from "./reasoning-fold.js";
 import type { ChatMessage, ModelProviderConfig, NormalizedResponse } from "./types.js";
 
 export const REASONING_HISTORY_MAX_BYTES = 128 * 1024 * 1024;
@@ -194,6 +200,20 @@ function historyKey(
   );
 }
 
+function turnKey(
+  request: GatewayCallRequest,
+  provider: ModelProviderConfig,
+  user: ChatMessage | undefined,
+): string {
+  return sha256Hex(
+    canonicalise([
+      request.reasoningScope,
+      toolCallingConfigurationFingerprint(provider),
+      user === undefined ? null : withoutReasoning(user),
+    ]),
+  );
+}
+
 function callKey(request: GatewayCallRequest, provider: ModelProviderConfig, id: string): string {
   return sha256Hex(
     canonicalise([request.reasoningScope, toolCallingConfigurationFingerprint(provider), id]),
@@ -278,8 +298,8 @@ function completedForRetention(request: GatewayCallRequest, response: Normalized
 // this turn only, so that a provider which rejects the next round for want of it can be answered
 // once. Nothing else is kept for such a deployment. The gateway ends the turn on a final answer, a
 // failed or a cancelled call (`endTurn`). A turn that ends outside the gateway (a Chat round cap, a
-// tool error with no further model call) makes no further request, so its entries go when the
-// session's next turn begins (`dropEndedTurns`) or, at the latest, after
+// tool error with no further model call) makes no further request, so its entries go when a later turn
+// of the same conversation begins (`endCarriedTurns`) or, at the latest, after
 // REASONING_HISTORY_OPEN_TURN_MS plus the idle time, or by the entry and byte caps; they are never
 // persisted.
 function keptForCurrentTurn(request: GatewayCallRequest, response: NormalizedResponse): boolean {
@@ -347,7 +367,7 @@ export class GatewayReasoningHistory {
     const root = this.root();
     if (root !== this) return root.prepare(request, provider);
     const mode = this.modeOf(request, provider);
-    if (mode === undefined) this.endEndedTurn(request, provider);
+    if (mode === undefined) this.endCarriedTurns(request, provider);
     if (mode === undefined || !needsHistory(request, mode))
       return { ...request, messages: request.messages.map(withoutReasoning) };
     this.prune();
@@ -656,52 +676,69 @@ export class GatewayReasoningHistory {
       this.openTurns.delete(oldest);
   }
 
-  /** The turn an unconfigured deployment's reasoning is kept for; a request of a new turn ends the old one. */
+  /** The turn an unconfigured deployment's reasoning is kept for. */
   private turnOnlyFor(
     request: GatewayCallRequest,
     provider: ModelProviderConfig,
     mode: HistoryMode | undefined,
   ): { readonly scope: string; readonly turn: string } | undefined {
-    if (mode !== undefined) return undefined;
-    const turnOnly = this.currentTurnOnly(request, provider);
-    if (turnOnly !== undefined) this.dropEndedTurns(turnOnly);
-    return turnOnly;
+    return mode === undefined ? this.currentTurnOnly(request, provider) : undefined;
   }
 
-  /** The scope and turn an unconfigured deployment's reasoning is kept for: the turn's own user message. */
+  /** The scope and the running turn of a request: the turn's own user message, not an image of a step. */
   private currentTurnOnly(
     request: GatewayCallRequest,
     provider: ModelProviderConfig,
   ): { readonly scope: string; readonly turn: string } | undefined {
     if (request.reasoningScope === undefined) return undefined;
     const messages = this.original(request);
-    let start = messages.length - 1;
-    while (start >= 0 && messages[start]?.role !== "user") start--;
-    const user = start < 0 ? undefined : messages[start];
     return {
       scope: request.reasoningScope,
-      turn: sha256Hex(
-        canonicalise([
-          request.reasoningScope,
-          toolCallingConfigurationFingerprint(provider),
-          user?.role === "user" ? withoutReasoning(user) : null,
-        ]),
-      ),
+      turn: turnKey(request, provider, messages[requestIndex(messages)]),
     };
   }
 
-  /** A request of a new turn ends the turn before it: nothing kept for that turn alone survives. */
-  private endEndedTurn(request: GatewayCallRequest, provider: ModelProviderConfig): void {
+  /**
+   * A request that carries a turn as history ends that turn: what was kept for it alone is dropped. A
+   * title, a compaction or a subagent call beside a waiting turn is no later turn of its conversation:
+   * it offers no tools or carries nothing of that turn, whose reasoning stays.
+   */
+  private endCarriedTurns(request: GatewayCallRequest, provider: ModelProviderConfig): void {
     const current = this.currentTurnOnly(request, provider);
-    if (current !== undefined) this.dropEndedTurns(current);
+    if (current === undefined) return;
+    const others = Array.from(this.entries.values()).filter(
+      ({ turnOnly }) => turnOnly?.scope === current.scope && turnOnly.turn !== current.turn,
+    );
+    if (others.length === 0) return;
+    const carried = this.carriedTurns(request, provider);
+    const ended = new Set(
+      others
+        .filter(({ turnOnly, callKeys }) => {
+          if (turnOnly === undefined || !this.turnStillOpen(turnOnly)) return true;
+          return carried.has(turnOnly.turn) || callKeys.some((key) => carried.has(key));
+        })
+        .map(({ turnOnly }) => turnOnly?.turn),
+    );
+    for (const [key, entry] of this.entries)
+      if (entry.turnOnly !== undefined && ended.has(entry.turnOnly.turn)) this.remove(key);
+    for (const turn of ended) if (turn !== undefined) this.openTurns.delete(turn);
   }
 
-  /** A new user message ends the turn: its reasoning, kept only for that turn, is dropped. */
-  private dropEndedTurns(current: { readonly scope: string; readonly turn: string }): void {
-    for (const [key, entry] of this.entries) {
-      if (entry.turnOnly?.scope === current.scope && entry.turnOnly.turn !== current.turn)
-        this.remove(key);
-    }
+  /** The turns before the running one that a request with tools carries, by user message and call. */
+  private carriedTurns(
+    request: GatewayCallRequest,
+    provider: ModelProviderConfig,
+  ): ReadonlySet<string> {
+    if (request.toolCatalog === undefined) return new Set();
+    const messages = this.original(request);
+    const earlier = messages.slice(0, Math.max(requestIndex(messages), 0));
+    return new Set(
+      earlier.flatMap((message) =>
+        message.role === "user"
+          ? [turnKey(request, provider, message)]
+          : (message.toolCalls ?? []).map((call) => callKey(request, provider, call.id)),
+      ),
+    );
   }
 
   private retain(key: string, entry: RetainedReasoning): "retained" | "capacity-exceeded" {

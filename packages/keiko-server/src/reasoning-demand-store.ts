@@ -59,7 +59,7 @@ function publish(directory: string, deployments: ReadonlySet<string>): void {
 
 /**
  * The file is shared by every Keiko process of this user folder, so a change is applied to what it
- * holds at that moment, never to what this process read earlier.
+ * holds at that moment, never to what this process read earlier; `has` answers from that earlier read.
  */
 class FileReasoningDemandStore implements ReasoningDemandStore {
   private known: Set<string> | undefined;
@@ -78,12 +78,10 @@ class FileReasoningDemandStore implements ReasoningDemandStore {
   }
 
   public add(deployment: string, correlationId?: string): void {
-    if (this.has(deployment, correlationId) && this.unsaved.size === 0) return;
     this.save(deployment, true, correlationId);
   }
 
   public delete(deployment: string, correlationId?: string): void {
-    if (!this.has(deployment, correlationId) && this.unsaved.size === 0) return;
     this.save(deployment, false, correlationId);
   }
 
@@ -92,6 +90,11 @@ class FileReasoningDemandStore implements ReasoningDemandStore {
     this.unsaved.set(deployment, demanded);
     const stored = this.stored(correlationId);
     if (stored === undefined) return;
+    if ([...this.unsaved].every(([changed, kept]) => stored.has(changed) === kept)) {
+      this.known = stored;
+      this.unsaved.clear();
+      return;
+    }
     for (const [changed, kept] of this.unsaved) {
       stored.delete(changed);
       if (kept) stored.add(changed);

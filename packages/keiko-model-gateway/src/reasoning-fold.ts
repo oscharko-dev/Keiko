@@ -20,7 +20,8 @@ function isImageOfAStep(messages: readonly ChatMessage[], index: number): boolea
   return messages[before]?.role === "tool";
 }
 
-function requestIndex(messages: readonly ChatMessage[]): number {
+/** The index of the person's request of the running turn, or -1. */
+export function requestIndex(messages: readonly ChatMessage[]): number {
   let index = lastUserIndex(messages);
   while (isImageOfAStep(messages, index)) index = lastUserIndex(messages.slice(0, index));
   return index;

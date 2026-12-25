@@ -110,6 +110,23 @@ describe("reasoning demand store", () => {
     expect(stored(state)).toEqual([OTHER, DEPLOYMENT]);
   });
 
+  it("applies a change the file needs although this process read it before another one", () => {
+    const state = directory();
+    const first = createReasoningDemandStore(state);
+    const second = createReasoningDemandStore(state);
+    expect(first.has(DEPLOYMENT)).toBe(false);
+    second.add(DEPLOYMENT);
+    first.delete(DEPLOYMENT);
+    expect(stored(state)).toEqual([]);
+
+    first.add(OTHER);
+    expect(second.has(OTHER)).toBe(false);
+    second.add(OTHER);
+    first.delete(OTHER);
+    second.add(OTHER);
+    expect(stored(state)).toEqual([OTHER]);
+  });
+
   it("saves what a failed write left behind with the next change, and leaves no other file", () => {
     const state = directory();
     const { records, sink } = recorder();

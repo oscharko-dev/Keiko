@@ -182,6 +182,20 @@ describe("transient completed reasoning state", () => {
     expectAsText(f.history.prepare(followup(), PROVIDER));
   });
 
+  it("ends the person's turn when its last step read an image", () => {
+    const f = fixture();
+    f.history.remember(INITIAL, PROVIDER, ANSWER);
+    const withImage: GatewayCallRequest = {
+      ...followup(),
+      messages: [...followup().messages, { role: "user", content: "" }],
+    };
+    const final = { ...ANSWER, toolCalls: [], finishReason: "stop" as const };
+    f.history.remember(withImage, PROVIDER, final);
+    f.history.endTurn(withImage, PROVIDER);
+    f.advance(REASONING_HISTORY_TTL_MS);
+    expectAsText(f.history.prepare(followup(), PROVIDER));
+  });
+
   it("counts the idle time from the end of a long turn, not from its entry", () => {
     const f = fixture();
     f.history.remember(INITIAL, PROVIDER, ANSWER);
@@ -391,6 +405,40 @@ describe("what an unconfigured deployment keeps for one turn (#4351)", () => {
     history.remember(INITIAL, UNCONFIGURED, ANSWER);
     expect(history.canRestoreCurrentTurn(followup(), UNCONFIGURED)).toBe(true);
     history.endTurn(followup(), UNCONFIGURED);
+    expect(history.canRestoreCurrentTurn(followup(), UNCONFIGURED)).toBe(false);
+  });
+
+  const beside = (messages: GatewayCallRequest["messages"], tools = true): GatewayCallRequest => ({
+    ...INITIAL,
+    messages,
+    ...(tools ? {} : { toolCatalog: undefined }),
+  });
+  it.each([
+    ["a title", beside([{ role: "user", content: "Name this conversation." }], false)],
+    [
+      "a compaction",
+      beside([...followup().messages, { role: "user", content: "Summarize." }], false),
+    ],
+    ["a subagent", beside([{ role: "user", content: "Search the sources." }])],
+  ])("keeps the waiting turn's reasoning beside %s in the same scope", (_name, side) => {
+    const { history } = fixture();
+    history.remember(INITIAL, UNCONFIGURED, ANSWER);
+    history.prepare(side, UNCONFIGURED);
+    history.remember(side, UNCONFIGURED, { ...ANSWER, toolCalls: [{ ...CALL, id: "child" }] });
+    expect(history.canRestoreCurrentTurn(followup(), UNCONFIGURED)).toBe(true);
+  });
+
+  it.each([
+    ["with its request", followup().messages],
+    [
+      "with its request worded anew",
+      [{ role: "user" as const, content: "Inspect. (shortened)" }, ...followup().messages.slice(1)],
+    ],
+    ["without its steps", INITIAL.messages],
+  ])("drops an abandoned turn's reasoning once a later turn carries it %s", (_name, earlier) => {
+    const { history } = fixture();
+    history.remember(INITIAL, UNCONFIGURED, ANSWER);
+    history.prepare(beside([...earlier, { role: "user", content: "Next." }]), UNCONFIGURED);
     expect(history.canRestoreCurrentTurn(followup(), UNCONFIGURED)).toBe(false);
   });
 
