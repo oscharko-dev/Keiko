@@ -20,8 +20,7 @@ import {
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { correlationIdOrUnknown } from "../correlation.js";
-import { logGitProcessOutcome } from "../gitProcessActivity.js";
-import { startLogTimer } from "../observability/index.js";
+import { observedGitRunner } from "../gitProcessActivity.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { CodingRuntimeTaskDispatcher } from "./productionCodingRuntimeHost.js";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
@@ -383,19 +382,17 @@ function observedTurnGit(
   runId: string,
   toldCauses: Set<string>,
 ): GitProcessRunner {
-  const onceEach: ServerLogSink = {
-    write: (event) => {
+  return async (args, options) => {
+    const told: Parameters<ServerLogSink["write"]>[0][] = [];
+    const observed = observedGitRunner(run, { write: (event) => void told.push(event) }, runId);
+    const result = await observed(args, options);
+    if (args.includes("rev-parse") && foundNoRepository(result)) return result;
+    for (const event of told) {
       const cause = JSON.stringify([event.op, event.extra?.subcommand, event.extra?.failureKind]);
-      if (toldCauses.has(cause)) return;
+      if (toldCauses.has(cause)) continue;
       toldCauses.add(cause);
       sink.write(event);
-    },
-  };
-  return async (args, options) => {
-    const elapsed = startLogTimer();
-    const result = await run(args, options);
-    if (!args.includes("rev-parse") || !foundNoRepository(result))
-      logGitProcessOutcome(onceEach, runId, args, result, elapsed(), options);
+    }
     return result;
   };
 }
