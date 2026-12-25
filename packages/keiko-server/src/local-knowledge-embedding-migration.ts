@@ -535,6 +535,18 @@ type RunEndReason = "target-changed" | "target-not-configured" | "unexpected";
 // Pods that change while the run embeds others are embedded again, at most this many rounds.
 const MAX_MIGRATION_ROUNDS = 3;
 
+// The last round fails the pods that still changed, and each of them is on record with that reason.
+function needsAnotherRound(
+  store: KnowledgeStore,
+  finalRound: boolean,
+  correlationId: string,
+): boolean {
+  const changed = reopenChangedPods(store, { finalRound });
+  if (!finalRound) return changed.length > 0;
+  for (const pod of changed) logPodSettled(correlationId, pod);
+  return false;
+}
+
 async function reembedAndCutOver(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
@@ -565,8 +577,7 @@ async function reembedAndCutOver(
     for (const capsuleId of waitedFor) attempted.delete(capsuleId);
     if (waitedFor.length > 0) continue;
     round += 1;
-    const reopened = reopenChangedPods(store, { finalRound: round === MAX_MIGRATION_ROUNDS });
-    if (reopened === 0 || round === MAX_MIGRATION_ROUNDS) break;
+    if (!needsAnotherRound(store, round === MAX_MIGRATION_ROUNDS, correlationId)) break;
     attempted.clear();
   }
   return publishChange(deps, store, identity, correlationId, runId);

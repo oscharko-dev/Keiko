@@ -639,21 +639,21 @@ function resumeInterruptedPods(store: KnowledgeStore): void {
 
 // A pod that changed after its shadow re-embed (new or removed chunks) is no longer ready. It is
 // reopened as pending so the run embeds it again; on the run's last round it is failed instead, with
-// a reason the person can read. Returns how many pods it reopened or failed.
+// a reason the person can read. Returns the pods it reopened or failed.
 export function reopenChangedPods(
   store: KnowledgeStore,
   options: { readonly finalRound: boolean },
-): number {
+): readonly EmbeddingMigrationPod[] {
   const db = store._internal.db;
   resumeInterruptedPods(store);
   const changed = listEmbeddingMigrationPods(store).filter(
     (pod) => pod.choice === "reindex" && pod.state === "ready" && !podIsReady(db, pod),
   );
-  for (const pod of changed) {
-    if (options.finalRound) settlePod(store, pod, "failed", "changed-during-migration");
-    else settlePod(store, pod, "pending");
-  }
-  return changed.length;
+  return changed.map((pod) =>
+    options.finalRound
+      ? settlePod(store, pod, "failed", "changed-during-migration")
+      : settlePod(store, pod, "pending"),
+  );
 }
 
 // A run that ended leaves no pod waiting or re-indexing that nothing will finish: each is settled with

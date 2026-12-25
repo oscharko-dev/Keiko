@@ -1222,6 +1222,49 @@ describe("central embedding-model migration routes (#4821)", () => {
     ).toHaveLength(2);
   });
 
+  it("records the pod that kept changing until the last round", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+    const sink = capture();
+    const write = sink.write.bind(sink);
+    let changes = 0;
+    // Another process rewrites a passage of the pod each time its re-embed finished.
+    vi.spyOn(sink, "write").mockImplementation((event) => {
+      write(event);
+      if (event.extra?.podState !== "ready") return;
+      changes += 1;
+      inStore(tmp, (store) =>
+        store._internal.db
+          .prepare("UPDATE chunks SET context_prefix = :p WHERE capsule_id = :c")
+          .run({ p: `rewritten ${String(changes)}`, c: capsuleId }),
+      );
+    });
+
+    await handleStartEmbeddingMigration(
+      ctx(
+        "POST",
+        { ...(await confirmedTarget(tmp)), pods: [{ capsuleId, choice: "reindex" }] },
+        "corr-migration-kept-changing",
+      ),
+      depsFor(tmp, NEW_MODEL),
+    );
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+
+    const settled = sink.events.filter((event) => event.op === "embedding-migration.pod-settled");
+    expect(settled.map((event) => event.extra?.podState)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+      "failed",
+    ]);
+    expect(settled.at(-1)).toMatchObject({
+      level: "warn",
+      correlationId: "corr-migration-kept-changing",
+      extra: { podErrorKind: "changed-during-migration" },
+    });
+    expect(podModel(tmp, capsuleId)).toBe(OLD_MODEL);
+  });
+
   // Two processes can share one store: a change recorded over a running one is not this run's to
   // publish, and the run says that it stopped.
   it("publishes nothing once another process recorded its own change", async () => {

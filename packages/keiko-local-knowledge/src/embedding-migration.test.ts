@@ -349,15 +349,15 @@ describe("central embedding-model migration (#4821)", () => {
     const store = await twoPodStoreWithMigration();
     dropOneShadowRowOf(store);
 
-    expect(reopenChangedPods(store, { finalRound: false })).toBe(1);
+    expect(reopenChangedPods(store, { finalRound: false })).toHaveLength(1);
     expect(listEmbeddingMigrationPods(store)[0]).toMatchObject({ state: "pending" });
     await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
-    expect(reopenChangedPods(store, { finalRound: false })).toBe(0);
+    expect(reopenChangedPods(store, { finalRound: false })).toHaveLength(0);
     expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, movedPodCount: 1 });
 
     const again = await twoPodStoreWithMigration();
     dropOneShadowRowOf(again);
-    expect(reopenChangedPods(again, { finalRound: true })).toBe(1);
+    expect(reopenChangedPods(again, { finalRound: true })).toHaveLength(1);
     expect(listEmbeddingMigrationPods(again)[0]).toMatchObject({
       state: "failed",
       errorCode: "changed-during-migration",
@@ -576,7 +576,7 @@ describe("central embedding-model migration (#4821)", () => {
     const store = await twoPodStoreWithMigration();
     settleInterruptedEmbeddingMigration(store);
 
-    expect(reopenChangedPods(store, { finalRound: true })).toBe(0);
+    expect(reopenChangedPods(store, { finalRound: true })).toHaveLength(0);
     expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true });
   });
 
@@ -585,7 +585,7 @@ describe("central embedding-model migration (#4821)", () => {
     dropOneShadowRowOf(store);
     settleInterruptedEmbeddingMigration(store);
 
-    expect(reopenChangedPods(store, { finalRound: false })).toBe(1);
+    expect(reopenChangedPods(store, { finalRound: false })).toHaveLength(1);
     const settled = await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
     expect(settled).toMatchObject({ state: "ready" });
   });
@@ -595,7 +595,7 @@ describe("central embedding-model migration (#4821)", () => {
     dropOneShadowRowOf(store);
     settleInterruptedEmbeddingMigration(store);
 
-    expect(reopenChangedPods(store, { finalRound: true })).toBe(1);
+    expect(reopenChangedPods(store, { finalRound: true })).toHaveLength(1);
     expect(listEmbeddingMigrationPods(store)).toContainEqual(
       expect.objectContaining({ state: "failed", errorCode: "changed-during-migration" }),
     );
@@ -788,14 +788,14 @@ describe("central embedding-model migration (#4821)", () => {
 
   it("reopens a pod whose indexed text changed in place after its shadow re-embed", async () => {
     const store = await twoPodStoreWithMigration();
-    expect(reopenChangedPods(store, { finalRound: false })).toBe(0);
+    expect(reopenChangedPods(store, { finalRound: false })).toHaveLength(0);
     store._internal.db
       .prepare(
         "UPDATE chunks SET context_prefix = 'rewritten' WHERE rowid = (SELECT MIN(rowid) FROM chunks WHERE capsule_id = :c)",
       )
       .run({ c: String(POD_A) });
 
-    expect(reopenChangedPods(store, { finalRound: false })).toBe(1);
+    expect(reopenChangedPods(store, { finalRound: false })).toHaveLength(1);
     expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
   });
 

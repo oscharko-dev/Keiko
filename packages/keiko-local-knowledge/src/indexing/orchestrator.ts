@@ -336,6 +336,8 @@ interface RunState {
   // document's re-processing ends this run in failure.
   readonly restoreSnapshots: Map<string, DocumentVersion>;
   releaseHold?: () => void;
+  // This run wrote the terminal state of its job row; the row is not read again to learn that.
+  jobRowClosed?: true;
   readonly parkedVersions: Map<string, ParkedVersion>;
   // Documents that had a complete index when the run reached them and are not settled yet.
   readonly replacing: Set<DocumentId>;
@@ -4047,9 +4049,7 @@ async function* runToTerminal(run: PreparedRun): AsyncGenerator<IndexingEvent> {
     // finalizes it as INDEXING_INTERRUPTED and the real cause is gone. Every unexpected failure
     // after the row exists therefore closes the job HERE, with a body-free classification. A row
     // that is already terminal (the throw came after finalize wrote it) is never rewritten.
-    if (selectJobById(state.options.store._internal.db, state.jobId)?.status !== "running") {
-      throw error;
-    }
+    if (!jobRowIsOpen(state)) throw error;
     const failure = cancellationRequested(state) ? undefined : unexpectedJobFailure(error);
     if (failure !== undefined) state.lastError = failure;
     // The throw may come from closing a run whose consumer left. That consumer never takes the
@@ -4395,6 +4395,7 @@ function finalize(state: RunState, status: IndexingResult["status"]): IndexingRe
     counters: buildCounters(state),
     ...(state.lastError !== undefined ? { lastError: state.lastError } : {}),
   });
+  state.jobRowClosed = true;
 
   try {
     updateCapsuleState(state.options.store, state.capsule.id, terminalCapsuleState(state, status));
@@ -4405,6 +4406,11 @@ function finalize(state: RunState, status: IndexingResult["status"]): IndexingRe
   const result = buildResult(state, status, finishedAt);
   logJobFinished(state, result);
   return result;
+}
+
+function jobRowIsOpen(state: RunState): boolean {
+  if (state.jobRowClosed === true) return false;
+  return selectJobById(state.options.store._internal.db, state.jobId)?.status === "running";
 }
 
 // Closes the row of a run that ends without finishing: a throw, or a consumer that left. When the
@@ -4426,7 +4432,7 @@ function closeRunJob(state: RunState, thrown: { readonly error: unknown } | unde
 // closing path. Such a row refuses the next start of the pod until the store is opened again, so it
 // ends here, as cancelled or failed, without offering another event.
 function closeOpenJob(state: RunState, thrown: { readonly error: unknown } | undefined): void {
-  if (selectJobById(state.options.store._internal.db, state.jobId)?.status !== "running") return;
+  if (!jobRowIsOpen(state)) return;
   if (thrown !== undefined) state.lastError = unexpectedJobFailure(thrown.error);
   finalize(state, thrown === undefined ? "cancelled" : "failed");
 }

@@ -3029,6 +3029,34 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
     }
   });
 
+  it("keeps the one finished line of a run whose job row cannot be read afterwards", async () => {
+    const { fixture } = await indexedFixture();
+    try {
+      const lines: KnowledgeLogEvent[] = [];
+      const run = runIndexingJob(
+        buildOptions(fixture, {
+          idSource: () => "job-row-unreadable",
+          logSink: {
+            write: (line): void => {
+              lines.push(line);
+            },
+          },
+        }),
+      );
+      for await (const event of run) {
+        if (event.kind !== "job-completed") continue;
+        fixture.store._internal.db.exec("ALTER TABLE indexing_jobs RENAME TO unreadable_jobs");
+      }
+
+      expect(lines.filter((line) => line.op === "indexing.job.finished")).toMatchObject([
+        { correlationId: "job-row-unreadable", extra: { jobStatus: "succeeded" } },
+      ]);
+      expect(isPodBeingIndexed(fixture.capsuleId)).toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it("frees the pod when the consumer left and the previous version cannot be put back", async () => {
     const { fixture } = await indexedFixture();
     try {
