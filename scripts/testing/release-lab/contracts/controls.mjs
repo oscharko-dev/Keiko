@@ -869,15 +869,28 @@ const POLLS = {
   "polled observation of a block": "async () => { if (ready) return read(); return 9; }",
 };
 
+const ASSERTION_BODIES = {
+  "matcher of a negative number": "expect(-1).toBe(-1);",
+  "matcher of a constant sum": "expect(1 + 1).toBe(2);",
+  "polled constant": "await expect.poll(() => 9).toBe(9);",
+  "polled observation": "await expect.poll(() => read()).toBe(9);",
+  "polled constant of a named callback": "const nine = () => 9; await expect.poll(nine).toBe(9);",
+  "polled constant of a declared function":
+    "function nine() { return 9; } await expect.poll(nine).toBe(9);",
+  "polled observation of a declared function":
+    "function nine() { return read(); } await expect.poll(nine).toBe(9);",
+  "polled function of another module": "await expect.poll(read).toBe(9);",
+  "poll wrapped over lines": "await expect\n  .poll(() => read())\n  .toBe(9);",
+  "wrapped loose matcher": "expect({ nine: 9 }).toEqual(expect\n  .any(Object));",
+  "poll without a callback": "await expect.poll().toBe(9);",
+  "soft assertion": "expect.soft(result).toBe(9);",
+};
+
 const aliased = (body) => 'import { check as verify } from "./proof.mjs";\n' + rejecting(body);
 
 function vacuityControls() {
   return [
-    ...Object.entries(CONSTANT_CONDITIONS).map(([name, condition]) => [
-      "check of " + name,
-      installed(rejecting("check(" + condition + ");")),
-    ]),
-    ...Object.entries(OPEN_CONDITIONS).map(([name, condition]) => [
+    ...Object.entries({ ...CONSTANT_CONDITIONS, ...OPEN_CONDITIONS }).map(([name, condition]) => [
       "check of " + name,
       installed(rejecting("check(" + condition + ");")),
     ]),
@@ -888,37 +901,11 @@ function vacuityControls() {
       "aliased check under an unknown condition",
       installed(aliased("if (probe.optional) verify(probe() !== 9);")),
     ],
-    ["matcher of a negative number", changeTest(stub("expect(-1).toBe(-1);"))],
-    ["matcher of a constant sum", changeTest(stub("expect(1 + 1).toBe(2);"))],
-    ["polled constant", changeTest(stub("await expect.poll(() => 9).toBe(9);"))],
-    ["polled observation", changeTest(stub("await expect.poll(() => read()).toBe(9);"))],
     ...Object.entries(POLLS).map(([name, callback]) => [
       name,
       changeTest(stub("await expect.poll(" + callback + ").toBe(9);")),
     ]),
-    [
-      "polled constant of a named callback",
-      changeTest(stub("const nine = () => 9; await expect.poll(nine).toBe(9);")),
-    ],
-    [
-      "polled constant of a declared function",
-      changeTest(stub("function nine() { return 9; } await expect.poll(nine).toBe(9);")),
-    ],
-    [
-      "polled observation of a declared function",
-      changeTest(stub("function nine() { return read(); } await expect.poll(nine).toBe(9);")),
-    ],
-    ["polled function of another module", changeTest(stub("await expect.poll(read).toBe(9);"))],
-    [
-      "poll wrapped over lines",
-      changeTest(stub("await expect\n  .poll(() => read())\n  .toBe(9);")),
-    ],
-    [
-      "wrapped loose matcher",
-      changeTest(stub("expect({ nine: 9 }).toEqual(expect\n  .any(Object));")),
-    ],
-    ["poll without a callback", changeTest(stub("await expect.poll().toBe(9);"))],
-    ["soft assertion", changeTest(stub("expect.soft(result).toBe(9);"))],
+    ...Object.entries(ASSERTION_BODIES).map(([name, body]) => [name, changeTest(stub(body))]),
   ];
 }
 
