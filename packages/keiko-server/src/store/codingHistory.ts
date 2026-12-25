@@ -151,6 +151,8 @@ export interface CodingHistoryStore {
   /** `detail` for a synchronous walk over every page of one task. */
   readonly detailReader: (id: string, operatorDigest: string) => CodingHistoryPageReader;
   readonly forRun: (runId: string) => CodingHistoryTask | undefined;
+  /** The run bound to the same task right before this one. */
+  readonly runBefore: (runId: string) => string | undefined;
   /**
    * The chats of the Coding tasks registered under the repository path: a repository's removal
    * guard, and the task chats it removes besides its ordinary chats (#4667).
@@ -358,6 +360,17 @@ function latestRun(
         latestRunId: latest.run_id,
         ...(latest.rollback_incomplete === 1 ? { rollbackIncomplete: true } : {}),
       };
+}
+
+function runBefore(db: DatabaseSync, runId: string): string | undefined {
+  const before = db
+    .prepare(
+      `SELECT r.run_id FROM coding_history_runs r
+       JOIN coding_history_runs own ON own.chat_id = r.chat_id AND r.sequence < own.sequence
+       WHERE own.run_id = ? ORDER BY r.sequence DESC LIMIT 1`,
+    )
+    .get(runId);
+  return typeof before?.run_id === "string" ? before.run_id : undefined;
 }
 
 function requireTask(db: DatabaseSync, store: UiStore, id: string): CodingHistoryTask {
@@ -1302,6 +1315,7 @@ export function createCodingHistoryStore(
       const row = db.prepare("SELECT chat_id FROM coding_history_runs WHERE run_id = ?").get(runId);
       return typeof row?.chat_id === "string" ? readTask(db, store, row.chat_id) : undefined;
     },
+    runBefore: (runId) => runBefore(db, runId),
     taskChatIdsForProject: (projectPath) => taskChatIdsForProject(db, projectPath),
     intentMessageId: (runId) => readIntentMessageId(db, runId),
     bindNativeTurn: (runId, nativeMessageId, text) =>

@@ -200,10 +200,13 @@ run's decision wait. If steps of that check already ran, their report is kept as
 and a yes runs the whole check again. A yes to runs covers their checks; a yes to checks covers no
 run; a no to checks holds for that run, also when another run allows them. It is taken as long as
 Keiko knows that run was asked, so a no that follows another window's yes still ends every check of
-the run that has not started; a no to a start ends that start alone. The question names this reach. It
+the run that has not started, and the page says so when one had already started; a no to a start
+ends that start alone. The question names this reach. It
 counts as waiting on the person, so the left rail shows it for a Workbench that is out of sight. Each
 start that asked gets the answer into its own timeline, or `withdrawn` when Windows started the
-supervisor first. macOS is unchanged: its Seatbelt confinement stays in place without the process
+supervisor first. A run whose own launch met the question never worked: its cancellation records
+that, never the answer, so its task stands where the run before it left it, also after a restart.
+macOS is unchanged: its Seatbelt confinement stays in place without the process
 guard.
 
 ## Context

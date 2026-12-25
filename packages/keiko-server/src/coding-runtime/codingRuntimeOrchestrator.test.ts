@@ -13051,14 +13051,26 @@ describe("verification truth at task settlement", () => {
   // #4492 (Windows lab): a task's run ended "Changes not checked"; the follow-up the person started
   // with "Run the check now" changed nothing, its check failed, and it settled as succeeded, which
   // erased the warning. A follow-up of an unverified change owes the same evidence.
-  async function followUpOf(prior: Partial<CodingRuntimeSnapshot>) {
+  async function followUpOf(
+    prior: Partial<CodingRuntimeSnapshot>,
+    askedAfterwards: Partial<CodingRuntimeSnapshot>[] = [],
+  ) {
     const history = new CodingRuntimeHistory(createInMemoryUiStore(), () => "operator", undefined);
     vi.spyOn(history, "admits").mockReturnValue(true);
-    vi.spyOn(history, "previousRunId").mockReturnValue("run-prior");
+    const asked = askedAfterwards.map((row, index) => ({
+      ...settledRow(`run-asked-${String(index)}`, "2025-12-31T01:00:00.000Z", 2),
+      ...row,
+    }));
+    const task = ["run-prior", ...asked.map(({ runId }) => runId)];
+    vi.spyOn(history, "previousRunId").mockReturnValue(task.at(-1));
+    vi.spyOn(history, "runBefore").mockImplementation((runId) => task[task.indexOf(runId) - 1]);
     vi.spyOn(history, "begin").mockImplementation(() => undefined);
     vi.spyOn(history, "initialContext").mockReturnValue("HISTORY-CONTEXT");
     const f = fixtureFrom({
-      seededRows: [{ ...settledRow("run-prior", "2025-12-31T00:00:00.000Z", 3), ...prior }],
+      seededRows: [
+        { ...settledRow("run-prior", "2025-12-31T00:00:00.000Z", 3), ...prior },
+        ...asked,
+      ],
       history,
       newRunId: () => "run-1",
     });
@@ -13097,6 +13109,23 @@ describe("verification truth at task settlement", () => {
       failureCode: "verification-not-evidenced",
     });
     await provenFailure(f);
+    finish();
+    await vi.waitFor(() => {
+      expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({
+        state: "failed",
+        failureCode: "verification-not-evidenced",
+      });
+    });
+  });
+
+  // Read from the rows alone, as after a restart: runs that only asked owe nothing and clear nothing.
+  it("owes the check of an unverified change past runs that never worked", async () => {
+    const asked = { state: "cancelled", neverWorked: true } as const;
+    const { f, finish } = await followUpOf(
+      { state: "failed", failureCode: "verification-not-evidenced" },
+      [asked, asked],
+    );
+    await verification(f, "failed");
     finish();
     await vi.waitFor(() => {
       expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({
@@ -15020,14 +15049,36 @@ describe("native session continuity requested by a start", () => {
         predecessorRunId: "run-prior",
       });
       vi.spyOn(history, "previousRunId").mockReturnValue(held.runId);
+      vi.spyOn(history, "runBefore").mockImplementation((runId) =>
+        runId === held.runId ? "run-prior" : undefined,
+      );
 
       // Nothing goes on by itself meanwhile: the task still waits for the person.
       expect(peer.orchestrator.scheduledWakeHost().recoveryPending?.("task-prior")).toBe(true);
       expect(peer.orchestrator.status()).toMatchObject({ runId: "run-prior" });
       // Every start makes its own orchestrator and wakes read another one: all of them know.
       expect(origin.scheduledWakeHost().recoveryPending?.("task-prior")).toBe(true);
-      const resumed = successfulSnapshot(await peer.orchestrator.start(again));
-      expect(resumed.runId).not.toBe(held.runId);
+
+      // A restart of Keiko forgets the question and every orchestrator, never what the run was.
+      resetUnguardedChoice();
+      const restarted = fixtureFrom({
+        history,
+        newRunId: () => "run-restarted",
+        snapshotStore: createCodingRuntimeRunStore(db).forWorkbench(0),
+      }).orchestrator;
+      expect(restarted.scheduledWakeHost().recoveryPending?.("task-prior")).toBe(true);
+      expect(restarted.status()).toMatchObject({ runId: "run-prior", state: "recovery-required" });
+      await restarted.startupReconcile();
+      expect(restarted.status()).toMatchObject({ runId: "run-prior" });
+      const window = createCodingRunWindowView({
+        fallback: restarted,
+        snapshots: ledger.forWorkbench(0),
+        createActor: () => ({ actor: restarted }),
+      });
+      expect(window.control.status()).toMatchObject({ runId: "run-prior" });
+
+      const resumed = successfulSnapshot(await restarted.start(again));
+      expect(resumed.runId).toBe("run-restarted");
       expect(ledger.get(resumed.runId ?? "")?.predecessorRunId).toBe("run-prior");
     });
 

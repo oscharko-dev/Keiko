@@ -108,6 +108,12 @@ const SETTLED = new Set<CodingWorkbenchRuntimeStateName>([
 // and is closed in the same write (ADR-0137 D5). No later run waits for it.
 const CLOSED = new Set<CodingWorkbenchRuntimeStateName>([...SETTLED, "recovery-required"]);
 
+/**
+ * What the `failure_code` column of a `cancelled` run holds when Windows refused the sandbox helper
+ * at its launch and the person had to be asked. No other cancellation stores a code.
+ */
+const NEVER_WORKED_CODE = "runtime-supervisor-refused" satisfies CodingWorkbenchRuntimeFailureCode;
+
 type RunEnd = Pick<CodingRuntimeSnapshot, "state" | "terminalAt">;
 type RunWork = RunEnd & Pick<CodingRuntimeSnapshot, "runId">;
 
@@ -156,6 +162,12 @@ export interface CodingRuntimeSnapshot {
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
   /** What ended a `recovery-required` run first (#4944). Shares the `failure_code` column. */
   readonly recoveryCause?: CodingWorkbenchRuntimeFailureCode | undefined;
+  /**
+   * The launch of this `cancelled` run met the question whether it may work without its sandbox, so
+   * it never worked and its task stands where the run before it left it. Shares the `failure_code`
+   * column (see {@link NEVER_WORKED_CODE}). It says nothing about the person's answer.
+   */
+  readonly neverWorked?: true | undefined;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly terminalAt?: string | undefined;
@@ -214,6 +226,31 @@ export function retryHasNothingToInherit(
   return snapshot.startSelectionUnreadable === true || snapshot.startSelection === undefined;
 }
 
+/** An interrupted run is closed: its end stays open on its own record and holds nothing. */
+export function isInterruptedRun(
+  snapshot: CodingRuntimeSnapshot | undefined,
+): snapshot is CodingRuntimeSnapshot & { readonly state: "recovery-required" } {
+  return snapshot?.state === "recovery-required" && snapshot.terminalAt !== undefined;
+}
+
+/** The interrupted run a run that never worked followed: it is shown again, with its Retry. */
+export function interruptedRunBehind(
+  snapshots: Pick<CodingRuntimeSnapshotStore, "get">,
+  run: CodingRuntimeSnapshot | undefined,
+): CodingRuntimeSnapshot | undefined {
+  if (run?.neverWorked !== true || run.predecessorRunId === undefined) return undefined;
+  const followed = snapshots.get(run.predecessorRunId);
+  return isInterruptedRun(followed) ? followed : undefined;
+}
+
+/** The ended run a window shows while none works, also after a restart. */
+export function latestSettledRun(
+  snapshots: Pick<CodingRuntimeSnapshotStore, "get" | "listAll">,
+): CodingRuntimeSnapshot | undefined {
+  const latest = snapshots.listAll(1).find((row) => row.terminalAt !== undefined);
+  return interruptedRunBehind(snapshots, latest) ?? latest;
+}
+
 export interface CodingRuntimeSnapshotTransition {
   readonly state: CodingWorkbenchRuntimeStateName;
   readonly revision: number;
@@ -229,6 +266,8 @@ export interface CodingRuntimeSnapshotTransition {
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
   // Written on every transition, so only an open recovery names what ended the run first.
   readonly recoveryCause?: CodingWorkbenchRuntimeFailureCode | undefined;
+  // Written with the cancellation itself, so no crash leaves the run ended without the mark.
+  readonly neverWorked?: true | undefined;
   readonly terminalAt?: string | undefined;
   readonly patchByteCount?: number | undefined;
   readonly modelRequestCount?: number | undefined;
@@ -812,6 +851,7 @@ export function createCodingRuntimeRunStore(
         verificationGap: transition.verificationGap,
         stopCause: transition.stopCause,
         recoveryCause: transition.recoveryCause,
+        neverWorked: transition.neverWorked,
         verificationGapDetail: transition.verificationGapDetail,
         terminalAt: CLOSED.has(transition.state)
           ? (transition.terminalAt ?? transition.updatedAt)
@@ -1014,11 +1054,16 @@ function closeInterruptedRuns(
 function storedFailureCode(
   snapshot: CodingRuntimeSnapshot,
 ): CodingWorkbenchRuntimeFailureCode | null {
+  if (snapshot.neverWorked === true) return NEVER_WORKED_CODE;
   return snapshot.recoveryCause ?? snapshot.failureCode ?? null;
 }
 
-function failureFromRow(row: Row): Pick<CodingRuntimeSnapshot, "failureCode" | "recoveryCause"> {
+function failureFromRow(
+  row: Row,
+): Pick<CodingRuntimeSnapshot, "failureCode" | "recoveryCause" | "neverWorked"> {
   if (row.failure_code === null) return {};
+  if (row.state === "cancelled" && row.failure_code === NEVER_WORKED_CODE)
+    return { neverWorked: true };
   return row.state === "recovery-required" && row.failure_code !== "recovery-required"
     ? { failureCode: "recovery-required", recoveryCause: row.failure_code }
     : { failureCode: row.failure_code };
@@ -1459,6 +1504,7 @@ function assertSnapshot(v: CodingRuntimeSnapshot): void {
   assertVerificationGap(v);
   assertStopCause(v);
   assertRecoveryCause(v);
+  assertNeverWorked(v);
   assertVerificationGapDetail(v);
 }
 
@@ -1509,6 +1555,13 @@ function assertRecoveryCause(v: CodingRuntimeSnapshot): void {
   if (v.recoveryCause === undefined) return;
   if (v.state !== "recovery-required" || v.failureCode !== "recovery-required")
     throw new Error("recoveryCause is only valid on a run that requires recovery");
+}
+
+// A cancelled run has no failure of its own, so the code beside it can only be the mark.
+function assertNeverWorked(v: CodingRuntimeSnapshot): void {
+  if (v.neverWorked === undefined) return;
+  if (v.state !== "cancelled" || v.failureCode !== undefined)
+    throw new Error("neverWorked is only valid on a cancelled run without a failure");
 }
 
 function assertOptionalDraftDelivery(snapshot: CodingRuntimeSnapshot): void {

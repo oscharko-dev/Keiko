@@ -23,6 +23,7 @@ import {
   codingRunExecutes,
   createCodingRuntimeRunStore,
   createCodingRuntimeSnapshotStore,
+  latestSettledRun,
   type CodingRuntimeSnapshot,
 } from "./codingRuntimeSnapshotStore.js";
 
@@ -1701,5 +1702,56 @@ describe("a run that went on without its guard because no start check answered",
     expect(s.get("run-unanswered")?.processGuardUnanswered).toBeUndefined();
     noteWindowsStartCheckUnanswered("run-unanswered");
     expect(s.get("run-unanswered")).toMatchObject({ processGuardUnanswered: true });
+  });
+});
+
+describe("a run whose launch met the question about its sandbox", () => {
+  const later = "2026-07-13T10:01:00.000Z";
+  const ended = { state: "cancelled", revision: 1, updatedAt: later } as const;
+
+  it("keeps in the cancellation itself that it never worked, and no failure", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const s = createCodingRuntimeSnapshotStore(db);
+    s.create(snapshot("run-asked"));
+    s.transition("run-asked", { ...ended, neverWorked: true });
+    const reopened = createCodingRuntimeSnapshotStore(db).get("run-asked");
+    expect(reopened).toMatchObject({ state: "cancelled", terminalAt: later, neverWorked: true });
+    expect(reopened?.failureCode).toBeUndefined();
+
+    s.create(snapshot("run-stopped"));
+    s.transition("run-stopped", ended);
+    expect(s.get("run-stopped")?.neverWorked).toBeUndefined();
+  });
+
+  it("is no mark on a run that failed for the same refusal", () => {
+    const s = store();
+    const failureCode = "runtime-supervisor-refused" as const;
+    s.create(snapshot("run-failed"));
+    s.transition("run-failed", { ...ended, state: "failed", failureCode });
+    expect(s.get("run-failed")).toMatchObject({ failureCode });
+    expect(s.get("run-failed")?.neverWorked).toBeUndefined();
+    s.create(snapshot("run-other"));
+    for (const invalid of [{ state: "failed" }, { failureCode }] as const)
+      expect(() => s.transition("run-other", { ...ended, ...invalid, neverWorked: true })).toThrow(
+        "neverWorked",
+      );
+  });
+
+  it("gives its window back to the interrupted run it followed, and to no other run", () => {
+    const s = store();
+    s.create(snapshot("run-before"));
+    s.closeInterruptedRuns(at);
+    s.create({ ...snapshot("run-asked"), predecessorRunId: "run-before" });
+    s.transition("run-asked", { ...ended, neverWorked: true });
+    expect(latestSettledRun(s)?.runId).toBe("run-before");
+
+    s.create(snapshot("run-alone"));
+    s.transition("run-alone", {
+      ...ended,
+      updatedAt: "2026-07-13T10:02:00.000Z",
+      neverWorked: true,
+    });
+    expect(latestSettledRun(s)?.runId).toBe("run-alone");
   });
 });

@@ -140,6 +140,8 @@ interface CheckQuestion {
   readonly reason: CodingWorkbenchUnprotectedReason;
   /** `closed`: nobody waits for the answer any more, also because another window said yes. */
   readonly state: "open" | "closed" | "declined";
+  /** A check of this run started without the sandbox. A later no does not stop that one. */
+  readonly begun?: true;
 }
 
 // The starts whose reason and timeline are kept; the oldest one goes first.
@@ -150,8 +152,6 @@ let runQuestion: RunQuestion | undefined;
 let runRefusals = 0;
 const refusedStarts = new Map<string, RefusedStart>();
 const checkQuestions = new Map<string, CheckQuestion>();
-/** Runs whose launch met the question before they worked, with the task's run before each. */
-const unworkedRuns = new Map<string, string>();
 
 export function unguardedAllowed(subject: UnguardedSubject): boolean {
   return allowed === "run" || (subject === "check" && allowed === "check");
@@ -253,19 +253,6 @@ export function unguardedRunRefusals(): number {
   return runRefusals;
 }
 
-/**
- * A run that ended in the question never worked, so its task still stands where the run before it
- * left it. Every start makes its own orchestrator and wakes read another one: kept for all of them.
- */
-export function noteUnworkedRun(runId: string, runBefore: string): void {
-  unworkedRuns.set(runId, runBefore);
-}
-
-/** The latest run of a task that worked, given the task's latest run. */
-export function latestWorkedRun(runId: string): string {
-  return unworkedRuns.get(runId) ?? runId;
-}
-
 /** Why Keiko asks about runs; undefined before the first refusal and once the question ended. */
 export function unguardedRunQuestion(): CodingWorkbenchUnprotectedReason | undefined {
   return runQuestion?.reason;
@@ -279,6 +266,18 @@ export function unguardedStartReason(
   correlationId: string | undefined,
 ): CodingWorkbenchUnprotectedReason | undefined {
   return refusedStarts.get(correlationId ?? UNKNOWN_CORRELATION_ID)?.reason;
+}
+
+/** A check of this run starts without the sandbox now. */
+export function noteUnguardedCheckBegun(runId: string | undefined): void {
+  const question = runId === undefined ? undefined : checkQuestions.get(runId);
+  if (runId !== undefined && question !== undefined)
+    checkQuestions.set(runId, { ...question, begun: true });
+}
+
+/** Whether a check of this run had started without the sandbox when the person answered. */
+export function unguardedCheckBegun(runId: string): boolean {
+  return checkQuestions.get(runId)?.begun === true;
 }
 
 /** Opens the question about a run's project checks. A run that heard a no is not asked again. */
@@ -337,7 +336,7 @@ function applyAnswer(answer: UnguardedAnswer): void {
   if (answer.subject === "check") {
     const question = checkQuestions.get(answer.runId);
     if (question !== undefined)
-      checkQuestions.set(answer.runId, { reason: question.reason, state: "declined" });
+      checkQuestions.set(answer.runId, { ...question, state: "declined" });
   } else if (runQuestion !== undefined) runQuestion = { ...runQuestion, declined: true };
 }
 
@@ -364,5 +363,4 @@ export function resetUnguardedChoice(): void {
   runRefusals = 0;
   refusedStarts.clear();
   checkQuestions.clear();
-  unworkedRuns.clear();
 }

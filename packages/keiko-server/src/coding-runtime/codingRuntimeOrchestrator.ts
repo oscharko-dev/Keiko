@@ -8,12 +8,7 @@ import {
   type InterruptedWindowsRoot,
   type WindowsRootReconciliation,
 } from "./windowsRuntimeReconciliation.js";
-import {
-  latestWorkedRun,
-  noteUnworkedRun,
-  openUnguardedCheckReason,
-  UnguardedChoiceRequiredError,
-} from "./unguardedRunChoice.js";
+import { openUnguardedCheckReason, UnguardedChoiceRequiredError } from "./unguardedRunChoice.js";
 import { REQUIRED_COUNT_FIELD, REQUIRED_OPAQUE_ID_FIELD } from "../activity-log-field-shapes.js";
 import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
 import { recordFreshHistoryReceipt, type CodingRuntimeHistory } from "./codingRuntimeHistory.js";
@@ -125,6 +120,9 @@ import {
   codingRunExecutes,
   codingRunWorks,
   CodingRuntimeRetryConflict,
+  interruptedRunBehind,
+  isInterruptedRun,
+  latestSettledRun,
   retryHasNothingToInherit,
   type ClosedInterruptedRun,
   type CodingRuntimeSnapshot,
@@ -1969,13 +1967,6 @@ function windowsCleanupOutcome(reason: WindowsRootReconciliation): "done" | "unc
     : "unconfirmed";
 }
 
-/** An interrupted run is closed: its end stays open on its own record and holds nothing. */
-function isInterruptedRun(
-  snapshot: CodingRuntimeSnapshot | undefined,
-): snapshot is CodingRuntimeSnapshot & { readonly state: "recovery-required" } {
-  return snapshot?.state === "recovery-required" && snapshot.terminalAt !== undefined;
-}
-
 type PredecessorSelectionReason =
   "interrupted-run" | "failed-successor-lineage" | "historical-local-draft" | "no-bounded-lineage";
 
@@ -2682,8 +2673,6 @@ export class CodingRuntimeOrchestrator {
    * state and its body-free result instead of an `idle` snapshot with no runId (#3257 Wave 0).
    */
   private settledRunId: string | undefined;
-  /** The latest run that worked in the task the start under way continues. */
-  private taskRunBeforeStart: string | undefined;
   private activeEffectiveMode: CodingWorkbenchMode | undefined;
   private runIdentity: RuntimeRunIdentity | undefined;
   // F66: how many delivery continuations each live run has been given (at most
@@ -2770,7 +2759,7 @@ export class CodingRuntimeOrchestrator {
     // that content-free slot; no adapter turn or productive action is ever replayed.
     this.activeRunId = deps.snapshots.listRecentActive(1)[0]?.runId;
     this.settledRunId =
-      this.activeRunId === undefined ? latestSettledRunId(deps.snapshots) : undefined;
+      this.activeRunId === undefined ? latestSettledRun(deps.snapshots)?.runId : undefined;
   }
 
   /**
@@ -5432,7 +5421,7 @@ export class CodingRuntimeOrchestrator {
     }
     this.pruneSettled();
     this.activeRunId = undefined;
-    this.settledRunId = latestSettledRunId(this.deps.snapshots);
+    this.settledRunId = latestSettledRun(this.deps.snapshots)?.runId;
     this.restoreRecoveryProjection();
   }
 
@@ -5774,10 +5763,16 @@ export class CodingRuntimeOrchestrator {
   }
 
   private latestTaskRun(taskId: string): CodingRuntimeSnapshot | undefined {
-    const latestId = this.deps.history?.previousRunId(taskId);
+    const { history, snapshots } = this.deps;
+    const latestId = history?.previousRunId(taskId);
+    const latest = latestId === undefined ? undefined : snapshots.get(latestId);
     // A run that never worked leaves the task where the run before it left it.
-    const priorId = latestId === undefined ? undefined : latestWorkedRun(latestId);
-    return priorId === undefined ? undefined : this.deps.snapshots.get(priorId);
+    let worked = latest;
+    while (worked?.neverWorked === true) {
+      const beforeId = history?.runBefore(worked.runId);
+      worked = beforeId === undefined ? undefined : snapshots.get(beforeId);
+    }
+    return worked ?? latest;
   }
 
   private scheduledTaskRecoveryPending(taskId: string): boolean {
@@ -6271,7 +6266,6 @@ export class CodingRuntimeOrchestrator {
   private insertStartSnapshot(scope: AdmittedStartScope, snapshot: CodingRuntimeSnapshot): void {
     const { snapshots, history } = this.deps;
     const taskId = scope.request.conversationId;
-    this.taskRunBeforeStart = taskId === undefined ? undefined : this.latestTaskRun(taskId)?.runId;
     if (taskId === undefined || snapshots.createWithHistory === undefined) {
       snapshots.create(snapshot);
       return;
@@ -7377,18 +7371,28 @@ export class CodingRuntimeOrchestrator {
   // The launch itself found the helper blocked: nothing started, and the person is asked. Their
   // answer decides about a run that never worked, so it is not a failed one.
   private askAfterLaunch(runId: string): CodingRuntimeStartResult {
-    const cancelled = this.transitionActive("cancelled");
+    const current = this.current();
+    if (current === undefined) return this.fail("runtime-failed");
+    const cancelled = this.transitionWith(current, "cancelled", {
+      failureCode: undefined,
+      pauseReason: undefined,
+      verificationGap: undefined,
+      verificationGapDetail: undefined,
+      recoveryCause: undefined,
+      allowedMode: undefined,
+      neverWorked: true,
+    });
     if (!cancelled.ok) return cancelled;
-    if (this.taskRunBeforeStart !== undefined) noteUnworkedRun(runId, this.taskRunBeforeStart);
     this.showInterruptedRunAgain(runId);
     return { ok: false, failureCode: "unprotected-choice-required", runId };
   }
 
   /** The interrupted run this start followed keeps its Retry, whatever the person answers. */
   private showInterruptedRunAgain(runId: string): void {
-    const followed = this.deps.snapshots.get(runId)?.predecessorRunId;
-    if (followed === undefined || !isInterruptedRun(this.deps.snapshots.get(followed))) return;
-    this.settledRunId = followed;
+    const { snapshots } = this.deps;
+    const followed = interruptedRunBehind(snapshots, snapshots.get(runId));
+    if (followed === undefined) return;
+    this.settledRunId = followed.runId;
     if (this.deps.retireRunControl !== undefined)
       this.afterRuntimeCleanup(runId, this.deps.retireRunControl);
   }
@@ -8531,13 +8535,6 @@ export function createCodingRuntimeOrchestrator(
   return new CodingRuntimeOrchestrator(deps, description);
 }
 
-/** The most recently updated terminal row, if any — the run a restarted BFF still shows as settled. */
-function latestSettledRunId(
-  snapshots: Pick<CodingRuntimeSnapshotStore, "listAll">,
-): string | undefined {
-  return snapshots.listAll(1).find((row) => row.terminalAt !== undefined)?.runId;
-}
-
 /** A refused wake start's closed cause, as the scheduled-wake line records it. */
 function scheduledWakeRefusal(code: CodingWorkbenchRuntimeStartFailureCode): ScheduledWakeRefusal {
   if (code === "active-run-conflict") return "active-run-conflict";
@@ -8597,12 +8594,15 @@ interface TransitionFacts {
   readonly recoveryCause: CodingWorkbenchRuntimeFailureCode | undefined;
   /** Stated by a Resume: the mode the run is allowed from now on (`lastAllowedCodingRunMode`). */
   readonly allowedMode: CodingWorkbenchMode | undefined;
+  /** The launch met the question about the sandbox, so the run ends without having worked. */
+  readonly neverWorked?: true;
 }
 
 function definedTransitionFacts(facts: TransitionFacts): Partial<TransitionFacts> {
   const { failureCode, pauseReason, verificationGap, verificationGapDetail, allowedMode } = facts;
-  const { recoveryCause } = facts;
+  const { recoveryCause, neverWorked } = facts;
   return {
+    ...(neverWorked === undefined ? {} : { neverWorked }),
     ...(recoveryCause === undefined ? {} : { recoveryCause }),
     ...(failureCode ? { failureCode } : {}),
     ...(pauseReason === undefined ? {} : { pauseReason }),

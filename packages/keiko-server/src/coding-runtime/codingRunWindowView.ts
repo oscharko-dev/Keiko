@@ -21,6 +21,7 @@ import type {
 import {
   codingRunExecutes,
   codingRunWorks,
+  latestSettledRun,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
@@ -101,8 +102,7 @@ function readViewStatus(
   if (current?.workspaceSelectionBlock() !== undefined) return current.status();
   const recent = activeRow(input);
   if (recent === undefined && current !== undefined) return current.status();
-  const displayed =
-    recent ?? input.snapshots.listAll(1).find((row) => row.terminalAt !== undefined);
+  const displayed = recent ?? latestSettledRun(input.snapshots);
   const snapshot =
     displayed === undefined ? undefined : input.fallback.getSnapshot(displayed.runId);
   return snapshot ?? codingRuntimeIdleSnapshot(new Date());
