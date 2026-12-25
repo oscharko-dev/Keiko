@@ -3874,12 +3874,6 @@ export class CodingRuntimeOrchestrator {
     }
   }
 
-  // Nobody saw what this change does, so it is not approved, whatever the client offers.
-  private editIsUnshown(runId: string, challenge: ApprovalChallenge): boolean {
-    const review = this.deps.manager.pendingApprovalReview(runId, challenge.permission.requestId);
-    return isUnshownCodingWorkbenchNativeEdit(review?.nativeAction);
-  }
-
   private validateApprovalDecision(
     runId: string,
     input: unknown,
@@ -3900,11 +3894,8 @@ export class CodingRuntimeOrchestrator {
       !parsed.ok ||
       current?.runId !== runId ||
       current.state !== "awaiting-approval" ||
-      !this.approvalChallengeMatches(challenge, parsed.value) ||
-      (!challenge.permission.actionKind && !isNativeActionPermissionRequest(challenge.permission))
+      !this.answersPendingAsk(runId, challenge, parsed.value)
     )
-      return undefined;
-    if (parsed.value.decision === "approved" && this.editIsUnshown(runId, challenge))
       return undefined;
     return {
       decision: parsed.value.decision,
@@ -3913,6 +3904,27 @@ export class CodingRuntimeOrchestrator {
       actionKind: challenge.permission.actionKind,
       request: parsed.value,
     };
+  }
+
+  private answersPendingAsk(
+    runId: string,
+    challenge: ApprovalChallenge | undefined,
+    answer: CodingWorkbenchRuntimeApprovalDecisionRequest,
+  ): challenge is ApprovalChallenge {
+    if (!this.approvalChallengeMatches(challenge, answer)) return false;
+    const { permission } = challenge;
+    if (!permission.actionKind && !isNativeActionPermissionRequest(permission)) return false;
+    return answer.decision !== "approved" || !this.editIsUnshown(runId, challenge);
+  }
+
+  // Nobody saw what this change does, so it is not approved, whatever the client offers.
+  private editIsUnshown(runId: string, challenge: ApprovalChallenge): boolean {
+    const { requestId, nativePermission = "" } = challenge.permission;
+    const review = this.deps.manager.pendingApprovalReview(runId, requestId);
+    // A review that is gone shows as little as one without its change.
+    return isUnshownCodingWorkbenchNativeEdit(
+      review?.nativeAction ?? { permission: nativePermission, resources: [] },
+    );
   }
 
   private approvalChallengeMatches(

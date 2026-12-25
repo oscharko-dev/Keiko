@@ -6581,12 +6581,22 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.orchestrator.pendingApprovalReview("run-1")).toBeUndefined();
   });
 
-  it("takes only a denial for a file change nobody could see", async () => {
+  const unseen: ReturnType<CodingRuntimeManager["pendingApprovalReview"]> = {
+    requestId: "permission-1",
+    paths: ["src/a.ts"],
+    pathsTruncated: false,
+    fileCount: 1,
+    addedLines: 0,
+    deletedLines: 0,
+    nativeAction: { permission: "edit", resources: ["src/a.ts"] },
+  };
+
+  it.each([
+    ["kept without its change", unseen],
+    ["no longer kept", undefined],
+  ])("takes only a denial for a file change %s", async (_case, review) => {
     const f = fixture();
-    f.manager.pendingApprovalReview.mockReturnValue({
-      requestId: "permission-1",
-      nativeAction: { permission: "edit", resources: ["src/a.ts"] },
-    });
+    f.manager.pendingApprovalReview.mockReturnValue(review);
     await f.orchestrator.start(start);
     await f.orchestrator.ingest({
       schemaVersion: "1",
