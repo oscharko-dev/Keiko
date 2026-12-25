@@ -354,8 +354,8 @@ AssertionError: expected 1190.01 to be 1190
     `<div class="wf-status wr-now wr-asks">${icon("clock", 14)}<span class="tx"><b>${esc(["Your message is queued", "Deine Nachricht wartet"])}</b> <span class="wr-since">${esc(words)}</span></span><span class="right">${button(["Take back", "Zurücknehmen"])}</span></div>`;
   const MESSAGE = ["Write a message…", "Nachricht schreiben…"];
   const AFTER_ANSWER = [
-    "A message is sent after your answer",
-    "Eine Nachricht wird nach deiner Antwort gesendet",
+    "What you write here is sent after your answer",
+    "Was du hier schreibst, wird erst nach deiner Antwort gesendet",
   ];
   const AFTER_RUN = [
     "A message is sent when this run is over",
