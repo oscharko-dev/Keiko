@@ -184,6 +184,24 @@ const withheldChatChoices = new Map<
 >();
 // A person's pick whose write failed, per file: the next turn with that model tries again.
 const unsavedChatPicks = new Map<string, string>();
+// How many picks of a general chat model a person made in this process, per file.
+const chatPicks = new Map<string, number>();
+
+/** Noted when a turn is sent, so that its answer never replaces a pick made since. */
+export function chatModelPicks(deps: Pick<ChoiceDeps, "uiDbPath">): number {
+  return deps.uiDbPath === undefined ? 0 : (chatPicks.get(deps.uiDbPath) ?? 0);
+}
+
+// A turn sent before the person's latest pick, in whichever Chat that was. A turn with the picked
+// model itself still saves a pick that could not be written.
+function precedesPick(
+  deps: ChoiceDeps,
+  path: string,
+  modelId: string,
+  picksAtSend: number,
+): boolean {
+  return picksAtSend < chatModelPicks(deps) && unsavedChatPicks.get(path) !== modelId;
+}
 
 // Whether the model of a turn only stands in for the stored choice. Every pick is saved when it is
 // made, or waits in `unsavedChatPicks`, so while the choice does not count no other model is chosen.
@@ -246,40 +264,61 @@ function outranked(models: readonly ModelCapability[], modelId: string): boolean
  * Remembers the chat model a person worked with last, so the next new Chat starts with it (#4849).
  * Every turn reports its model; only a change is written. While the stored choice does not count,
  * a turn is no pick and does not replace it; nor does a new Chat that only carries the model of the
- * open one over (`modelCarriedOver`). A pick is the model a person selects in a Chat or for a new one.
+ * open one over (`modelCarriedOver`). A pick is the model a person selects in a Chat or for a new one;
+ * a turn sent before it (`picksAtSend`) does not replace it.
  */
 export function rememberChatModelChoice(
   deps: ChoiceDeps,
   modelId: string,
   correlationId: string,
   by: "turn" | "pick" = "turn",
+  picksAtSend: number = chatModelPicks(deps),
 ): void {
-  if (deps.uiDbPath === undefined) return;
-  if (by === "turn" && standsInForWithheldChoice(deps, deps.uiDbPath, modelId, correlationId))
+  const path = deps.uiDbPath;
+  if (path === undefined) return;
+  if (by === "pick") notePick(deps, path, modelId);
+  else if (
+    precedesPick(deps, path, modelId, picksAtSend) ||
+    standsInForWithheldChoice(deps, path, modelId, correlationId)
+  )
     return;
-  if (savedChatChoices.get(deps.uiDbPath) === modelId) {
-    unsavedChatPicks.delete(deps.uiDbPath);
+  if (savedChatChoices.get(path) === modelId) {
+    unsavedChatPicks.delete(path);
     return;
   }
+  saveChatChoice(deps, path, modelId, correlationId);
+}
+
+function notePick(deps: ChoiceDeps, path: string, modelId: string): void {
+  if (outranked(configuredModels(deps, "chat"), modelId)) return;
+  chatPicks.set(path, chatModelPicks(deps) + 1);
+  unsavedChatPicks.set(path, modelId);
+}
+
+function saveChatChoice(
+  deps: ChoiceDeps,
+  path: string,
+  modelId: string,
+  correlationId: string,
+): void {
   const models = configuredModels(deps, "chat");
   if (outranked(models, modelId)) return;
-  if (by === "pick") unsavedChatPicks.set(deps.uiDbPath, modelId);
   const outcome = choiceOf(deps, "chat", correlationId)?.write(
     modelId,
     models.map((model) => model.id),
     correlationId,
   );
   if (outcome !== "saved") return;
-  savedChatChoices.set(deps.uiDbPath, modelId);
+  savedChatChoices.set(path, modelId);
   readAgainst.set(
-    deps.uiDbPath,
+    path,
     chatModelsState(
       deps,
       models.map((model) => model.id),
     ),
   );
-  withheldChatChoices.delete(deps.uiDbPath);
-  unsavedChatPicks.delete(deps.uiDbPath);
+  withheldChatChoices.delete(path);
+  unsavedChatPicks.delete(path);
 }
 
 function choiceWire(read: RememberedChoice | undefined): CodingModelChoiceWire {

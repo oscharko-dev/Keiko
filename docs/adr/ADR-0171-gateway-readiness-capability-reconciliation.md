@@ -66,7 +66,7 @@ was deactivated. A choice that could not be read, or that is held back because i
 activated first, is replaced by a model the person picked, not by a turn with the default that stood
 in for it, and not by a new Chat that only carries that default over from the open one. Once a new Chat
 has read that the choice counts again, or after a restart, the usual rule holds: the model of the last
-answered turn is remembered. A listing that reads it changes nothing about that.
+answered turn is remembered, unless the person picked another model after that turn was sent. A listing that reads it changes nothing about that.
 
 ## Context
 

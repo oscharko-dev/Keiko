@@ -2197,7 +2197,8 @@ installation; when the UI database was created again beside it, the outcome is `
   OCR Chat never replaces the person's general pick. A new Chat without an explicit model starts
   with the remembered model while it is configured and conversation-ready, ahead of the configured
   default model, and never when it sits in a worse conversation-default rank tier than the elected
-  default. An unchanged choice is not written again; a lost or replaced record is written at the
+  default. A turn sent before the person's latest pick, in whichever Chat, does not
+  replace that pick. An unchanged choice is not written again; a lost or replaced record is written at the
   next turn.
 
 `gateway.model-choice.persistence` records each read and write with a closed `surface`

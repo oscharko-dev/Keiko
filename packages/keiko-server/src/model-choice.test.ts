@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -12,7 +12,14 @@ import {
   handlePutCodingModelChoice,
   rememberChatModelChoice,
 } from "./model-choice-handlers.js";
-import { commitChatAfterTurn, handleCreateDesktopChat } from "./chat-handlers.js";
+import type { GatewayStreamChunk, NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
+import {
+  commitChatAfterTurn,
+  handleCreateDesktopChat,
+  handleRegenerateDesktopChat,
+  handleSendDesktopChat,
+} from "./chat-handlers.js";
+import { handleSendDesktopChatStream } from "./chat-stream-handlers.js";
 import { handleUpdateChat } from "./store-handlers.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -306,6 +313,100 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
       // Another window carries the open Chat's model over; that is no pick of its own.
       await newChat(without, { modelId: "chat-a", modelCarriedOver: true });
       expect(await modelOnceConfiguredAgain(without)).toBe("chat-a");
+    });
+  });
+
+  describe("while an answer is running", () => {
+    const answered: NormalizedResponse = {
+      modelId: "chat-a",
+      content: "Hello back",
+      finishReason: "stop",
+      toolCalls: [],
+      structuredOutput: null,
+      usage: {
+        requestId: "req-1",
+        promptTokens: 1,
+        completionTokens: 1,
+        latencyMs: 1,
+        costClass: "low",
+      },
+    };
+
+    // The model answers only after `meanwhile`, as a person acts while an answer is on its way.
+    function answering(deps: UiHandlerDeps, meanwhile: () => Promise<void>): UiHandlerDeps {
+      return {
+        ...deps,
+        modelPortFactory: () => ({
+          call: async (): Promise<NormalizedResponse> => {
+            await meanwhile();
+            return answered;
+          },
+          callStream: async function* (): AsyncGenerator<GatewayStreamChunk> {
+            await meanwhile();
+            yield { type: "delta" as const, token: answered.content };
+            yield { type: "done" as const, response: answered };
+          },
+        }),
+      };
+    }
+
+    function sent(chat: Chat, more: object = {}): RouteContext {
+      const request = context("POST", {
+        chatId: chat.id,
+        projectPath: chat.projectPath,
+        content: "Hello",
+        modelId: "chat-a",
+        ...more,
+      });
+      const res = Object.assign(new EventEmitter(), {
+        writeHead: () => res,
+        write: () => true,
+        end: () => res,
+      });
+      return { ...request, res: res as unknown as ServerResponse };
+    }
+
+    const nothing = (): Promise<void> => Promise.resolve();
+    const answer = async (deps: UiHandlerDeps, chat: Chat): Promise<void> => {
+      expect(await handleSendDesktopChat(sent(chat), deps)).toMatchObject({ status: 200 });
+    };
+    const turns: Record<string, (deps: UiHandlerDeps, chat: Chat) => Promise<unknown>> = {
+      "an answer": answer,
+      "a streamed answer": (deps, chat) => handleSendDesktopChatStream(sent(chat), deps),
+      "a regenerated answer": async (deps, chat) => {
+        const assistantMessageId = deps.store.listMessages(chat.id).at(-1)?.id;
+        const again = sent(chat, { assistantMessageId });
+        expect(await handleRegenerateDesktopChat(again, deps)).toMatchObject({ status: 200 });
+      },
+    };
+
+    it.each(
+      Object.keys(turns).flatMap((turn) => [
+        { turn, where: "in the same Chat" },
+        { turn, where: "in another Chat" },
+      ]),
+    )("keeps a pick made $where during $turn", async ({ turn, where }) => {
+      const deps = start();
+      activate(deps, "chat-a", "chat-b");
+      const chat = await newChat(deps, { modelId: "chat-a" });
+      const other = await newChat(deps, { modelId: "chat-a" });
+      await answer(answering(deps, nothing), chat);
+      const messages = deps.store.listMessages(chat.id).length;
+      const pick = (): Promise<void> =>
+        pickInChat(deps, where === "in the same Chat" ? chat : other, "chat-b");
+      await turns[turn]?.(answering(deps, pick), chat);
+      expect(deps.store.listMessages(chat.id).length).toBeGreaterThanOrEqual(messages);
+      expect(deps.store.listMessages(chat.id).at(-1)?.content).toBe("Hello back");
+      expect(await newChatModel(await restart(deps))).toBe("chat-b");
+    });
+
+    it("remembers the model of a turn sent after the pick", async () => {
+      const deps = start();
+      activate(deps, "chat-a", "chat-b");
+      const chat = await newChat(deps, { modelId: "chat-a" });
+      await pickInChat(deps, await newChat(deps, { modelId: "chat-a" }), "chat-b");
+      await answer(answering(deps, nothing), chat);
+      expect(await newChatModel(await restart(deps))).toBe("chat-a");
     });
   });
 

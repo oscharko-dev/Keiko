@@ -248,7 +248,7 @@ import {
 } from "./memory-turn-enablement.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { defaultChatModelId } from "./chat-default-model.js";
-import { rememberChatModelChoice } from "./model-choice-handlers.js";
+import { chatModelPicks, rememberChatModelChoice } from "./model-choice-handlers.js";
 import {
   logChatCreationOpenedEvent,
   logChatCreationRejectionEvent,
@@ -668,10 +668,13 @@ export type SendDesktopChatRequest = Omit<
         readonly revalidate: () => boolean;
       }
     | undefined;
+  /** How many model picks the person had made when the turn was sent (`chatModelPicks`). */
+  readonly modelPicksAtSend?: number | undefined;
 };
 
 interface RegenerateDesktopChatRequest {
   readonly attachmentAuthority: SendDesktopChatRequest["attachmentAuthority"];
+  readonly modelPicksAtSend: number;
   readonly turnModelOnly: boolean;
   readonly chatId: string;
   readonly projectPath: string;
@@ -999,6 +1002,7 @@ function regenerateRequestFromBody(
   body: Record<string, unknown>,
   ctx: RouteContext,
   deps: UiHandlerDeps,
+  modelPicksAtSend: number,
 ): RegenerateDesktopChatRequest | RouteResult {
   const chatId = typeof body.chatId === "string" ? body.chatId : "";
   const projectPath = typeof body.projectPath === "string" ? body.projectPath : "";
@@ -1017,6 +1021,7 @@ function regenerateRequestFromBody(
     projectPath,
     assistantMessageId,
     attachmentAuthority: chatAttachmentAuthority(deps, ctx.req),
+    modelPicksAtSend,
     turnModelOnly: turnModelOnly(ctx),
     modelId: typeof body.modelId === "string" && body.modelId.length > 0 ? body.modelId : undefined,
     memory,
@@ -2041,8 +2046,9 @@ export function commitChatAfterTurn(
 ): Chat {
   const current = deps.store.findChatById(request.chatId);
   if (current === undefined) throw new UiStoreError("NOT_FOUND", "Chat not found.", 404);
-  // #4849: the model of the last answered turn starts the next new Chat, in every browser.
-  rememberChatModelChoice(deps, modelId, correlationId);
+  // #4849: the model of the last answered turn starts the next new Chat, in every browser, unless the
+  // person picked another one while this turn was running.
+  rememberChatModelChoice(deps, modelId, correlationId, "turn", request.modelPicksAtSend);
   const update = chatUpdateAfterTurn(admittedChat, current, request, modelId);
   return update === undefined ? current : deps.store.updateChat(request.chatId, update);
 }
@@ -2520,6 +2526,7 @@ function regenerateTurnRequest(
     turnModelOnly: request.turnModelOnly,
     documentContext: turn.user.documentContext ?? [],
     ...regeneratedTurnAttachments(deps, turn.user.id, request.attachmentAuthority),
+    modelPicksAtSend: request.modelPicksAtSend,
     memory: request.memory,
     discussionMode: undefined,
   };
@@ -3773,6 +3780,7 @@ export async function parseDesktopChatSend(
   deps: UiHandlerDeps,
   signal?: AbortSignal,
 ): Promise<ParsedDesktopChatSend | RouteResult> {
+  const modelPicksAtSend = chatModelPicks(deps);
   const body = await readJsonObject(ctx.req, signal);
   if (isRouteResult(body)) return body;
   const refusal = attachmentCountRefusal(body, ctx.correlationId);
@@ -3781,8 +3789,11 @@ export async function parseDesktopChatSend(
   if (isRouteResult(parsedRequest)) return parsedRequest;
   const hasImages = parsedRequest.attachments.some((attachment) => attachment.kind === "image");
   const attachmentAuthority = hasImages ? chatAttachmentAuthority(deps, ctx.req) : undefined;
-  const request: SendDesktopChatRequest =
-    attachmentAuthority === undefined ? parsedRequest : { ...parsedRequest, attachmentAuthority };
+  const request: SendDesktopChatRequest = {
+    ...parsedRequest,
+    modelPicksAtSend,
+    ...(attachmentAuthority === undefined ? {} : { attachmentAuthority }),
+  };
   const normalizedProjectPath = normalizeDesktopProjectPath(request.projectPath, deps);
   if (isRouteResult(normalizedProjectPath)) return normalizedProjectPath;
   const chat = findChat(deps, normalizedProjectPath, request.chatId);
@@ -4862,9 +4873,10 @@ async function parseDesktopChatRegenerate(
   deps: UiHandlerDeps,
   signal: AbortSignal,
 ): Promise<ParsedDesktopChatRegenerate | RouteResult> {
+  const modelPicksAtSend = chatModelPicks(deps);
   const body = await readJsonObject(ctx.req, signal);
   if (isRouteResult(body)) return body;
-  const request = regenerateRequestFromBody(body, ctx, deps);
+  const request = regenerateRequestFromBody(body, ctx, deps, modelPicksAtSend);
   if (isRouteResult(request)) return request;
   const normalizedProjectPath = normalizeDesktopProjectPath(request.projectPath, deps);
   if (isRouteResult(normalizedProjectPath)) return normalizedProjectPath;
