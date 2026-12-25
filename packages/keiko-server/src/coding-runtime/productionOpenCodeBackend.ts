@@ -449,7 +449,8 @@ export function createProductionOpenCodeBackend(
 
 type HelperCheckOutcome = HelperLaunchProbeOutcome | HelperUnavailable | undefined;
 
-/** One check of the helper, with the refusals counted when it began: a later one outdates it. */
+/** One check of the helper, with the launches that ended without its proof counted when it began (refused,
+ * stopped or timed out): a later one outdates it. */
 interface HelperCheck {
   readonly launchesBefore: number;
   readonly refusalsBefore: number;
@@ -460,7 +461,7 @@ interface HelperCheck {
 interface HelperChecks {
   /** Still going on. */
   opening?: HelperCheck | undefined;
-  /** The last check started the helper; how many launches had been refused when it began. */
+  /** The last check started the helper; how many launches had ended without its proof then. */
   startedAt?: number | undefined;
 }
 
@@ -615,8 +616,8 @@ function windowsRunProtection(
 /**
  * Waits for a check the opening of the Workbench still has going on instead of making a second copy
  * beside it. A person who gives the start up ends only the wait. Without a verdict, or with a launch
- * refused since it began, also during the wait, that check counts for nothing. The refusal it ends in
- * itself is good enough to ask with.
+ * that ended without the helper's proof since it began, also during the wait, that check counts for
+ * nothing. The refusal it ends in itself is good enough to ask with.
  */
 async function openingAnswer(
   opening: HelperCheck | undefined,

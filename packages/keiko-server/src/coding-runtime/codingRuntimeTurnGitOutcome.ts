@@ -162,7 +162,8 @@ async function read(
   git: GitProcessRunner,
   root: string,
   args: readonly string[],
-  // Every other exit code is a failure and writes its `git.process.failed` line.
+  // Every other exit code is a failure: the first with its cause in a turn writes its
+  // `git.process.failed` line. Only the answer that there is no repository writes none.
   expected: Pick<GitProcessOptions, "expectedExitCodes" | "expectedTruncation"> = {},
   maxBytes = 1024,
 ): Promise<GitProcessResult> {

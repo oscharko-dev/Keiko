@@ -1863,15 +1863,16 @@ removal of every drive mapping, including stranded letters.
 answer it need not check for is recorded in a `coding-runtime.windows-program-probe` line under the
 start's correlation id: the code `START_KNOWN` means that the answer of the last check was used,
 normally the one from the opening of the Workbench, and `OPENING_AWAITED` that the start began to wait
-for that check while it still ran. When that check then ends without a verdict, or a launch outdates
-it meanwhile, the start's own check follows on the same correlation. A start while the previous run's
-Undo is still open asks twice, so it can show its own check and then `START_KNOWN`. After a yes to
-runs a start neither checks nor writes such a line, and a second start at the same time makes its own
-check. The launch then prepares and starts its own copy, so a block since that check appears there: as
+for that check while it still ran. When that check then ends without a verdict, or finds that the
+supervisor starts but a launch outdated it meanwhile, the start's own check follows on the same
+correlation; a refusal it ends in is used to ask at once. A start while the previous run's Undo is
+still open asks twice, so it can show its own check and then `START_KNOWN`. Two starts at the same
+time each make their own check. After a yes to runs a start neither checks nor writes such a line. The launch then prepares and starts its own copy, so a block since that check appears there: as
 `runtime.process-guard.choice-asked` when Windows refuses the copy or its start, or as
 `runtime.confinement.failed` with `probe-silent-exit`, `probe-mismatch` or `probe-timeout` when the
-supervisor starts without proving itself. The run then fails, and the next start checks first and
-asks unless the supervisor starts.
+supervisor starts without proving itself. The run then fails. After a `probe-timeout` the next start
+checks first and asks unless the supervisor starts; after the two others Keiko remembers the refusal
+and the next start asks without starting the supervisor again, until the Workbench is opened anew.
 
 `project.launch-directory.seeded` records whether a start counted as opening its launch folder
 (`registered`) or left a known project as it was (`kept`).
@@ -3102,8 +3103,8 @@ in `gitGap` whether Git ran out of time, answered too much or refused.
 
 A Git call of these reads that fails also writes its own `git.process.failed` (or `git.process.refused`)
 line under the run's correlation id, just before; a repeated read writes no second line for the same
-cause in the same turn. Two answers are no failure and write none: a folder that is no repository, and a
-file listing that is too long to read. A repository probe that Git refuses for another reason (a folder
+cause in the same turn. Expected answers are no failure and write none: a folder that is no repository,
+a file listing that is too long to read, a detached HEAD, and a commit that HEAD no longer reaches. A repository probe that Git refuses for another reason (a folder
 of another owner, a broken configuration, lost worktree data) does write its line, although the exit
 code is the same.
 

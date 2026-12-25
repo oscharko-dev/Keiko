@@ -202,6 +202,8 @@ failed, and the person is asked. If the supervisor starts but does not prove its
 exits, answers wrongly or stays silent for 120 seconds, the run fails as `start-timeout` and nobody
 is asked in that start. Either way, and also when the launch is stopped while it waits for that
 proof, the kept answer is void: the next start checks first and asks unless the supervisor starts.
+A supervisor that exited or answered wrongly is remembered as refused, so the next start asks
+without that check until the Workbench is opened anew.
 The previous run's undo window has ended by then, so a block that Windows sets between the last
 check and a follow-up costs the
 person the Undo of that earlier run, also when they answer no; the files stay as they are. A

@@ -29,7 +29,8 @@ The Workbench keeps its modes, approvals and audit trail.
    remedies.
 3. If a start waits for an answer, `runtime.process-guard.choice-asked` names the reason
    (`blocked` or `unanswered`) and `runtime.process-guard.choice-answered` the decision,
-   or `withdrawn` when Windows started the supervisor before anyone answered.
+   `withdrawn` when Windows started the supervisor before anyone answered, or `superseded` when
+   more than 32 starts waited and this was the oldest.
 4. For an admitted run, look for `runtime.process-guard.unavailable` and the run ID.
    `missing`, `policy-refused` and `spawn-refused` identify the point at which the supervisor
    became unavailable. A failed preparation can mean that Windows PowerShell never reached

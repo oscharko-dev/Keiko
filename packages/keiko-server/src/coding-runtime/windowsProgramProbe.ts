@@ -383,7 +383,8 @@ export function discardWindowsProgramProbe(source: WindowsProbeSource): void {
 /**
  * How a start was spared a check of its own: `START_KNOWN` when it used a finished one,
  * `OPENING_AWAITED` when it began to wait for the one from the opening. When that one ends without a
- * verdict or outdated, the start checks after all, and its own check follows in the log.
+ * verdict, or started the program but is outdated by then, the start checks after all, and its own
+ * check follows in the log. A refusal it ends in is used to ask, without a second check.
  */
 export function recordWindowsStartCheckReuse(
   correlationId: string | undefined,

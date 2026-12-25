@@ -870,9 +870,8 @@ describe("production OpenCode backend composition", () => {
         expect(() => {
           requireUnguardedRunChoice("spawn-refused", "launch");
         }).toThrow();
-        const waiting = confirm(undefined, "corr");
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
         verdict.resolve("started");
-        await expect(waiting).rejects.toMatchObject({ reason: "blocked" });
         expect(copy).toHaveBeenCalledTimes(2);
       });
     });
