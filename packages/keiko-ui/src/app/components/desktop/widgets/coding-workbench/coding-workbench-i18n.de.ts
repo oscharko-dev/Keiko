@@ -131,7 +131,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.git.uncommitted.one": "1 Datei nicht committet",
   "codingWorkbench.turnSummary.git.uncommitted": "{count} Dateien nicht committet",
   "codingWorkbench.turnSummary.git.uncommittedBefore": "davon {count} von vorher",
-  "codingWorkbench.turnSummary.git.uncounted": "zu viele nicht committete Dateien zum Zählen",
+  "codingWorkbench.turnSummary.git.uncounted":
+    "nicht committete Dateien konnten nicht gezählt werden",
   "codingWorkbench.turnSummary.git.unreadable":
     "Git hat nicht geantwortet, der Commit-Stand ist unbekannt.",
   "codingWorkbench.turnSummary.check": "Prüfung",

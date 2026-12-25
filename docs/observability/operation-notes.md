@@ -1875,8 +1875,9 @@ did not start or its start check got no answer (`reason`) and what the check fou
 records the person's `decision`. A question and its answer share one
 correlation id. For checks it is the run's. A question about a run is normally asked before the run
 exists and carries the start request's id; where only the launch met the refused program, it carries
-the run's. Each held start writes its own asked line and an answer belongs to the newest of them,
-and a yes lets every start of the same page go on. An asked line without an answer therefore does
+the run's. Each held start writes its own asked line. The first answer is written once for every start
+that waits; a later one that no start waits for carries the id of its own request. A yes lets every
+start of the same page go on. An asked line without an answer therefore does
 not show that nothing started: look for the run. A yes from earlier in the same Keiko process is not
 recorded again.
 
@@ -3056,8 +3057,11 @@ An inspection that could not run writes
 whether Git answered, whether Keiko's commit of that turn exists, how many files are uncommitted and
 how many of them already were before the turn. It carries counts only, never a path, a branch or a
 commit id, and a repeated read with the same answer writes no second line. The first answer is taken
-when the run settles; `changed` is decided by it and alone decides whether the Workbench shows the
-line. `uncounted` means the file listing was too long to read, and `no-repository`, written before a
-turn, that Git knows no repository there, so the turn gets no line. `unreadable` names its `reason`
+when the run settles. Whether the turn changed files is decided by it; a commit Keiko recorded for the
+turn sets `changed` also when it is read later. For a `read` answer the Workbench shows no line where
+`changed` is false; `uncounted` and `unreadable` always get one. `uncounted` means the file listing
+before or after the turn was too long to read, and `no-repository`, written before a turn, that Git
+found no repository in the folder or above it, so the turn gets no line. A linked worktree whose Git
+data is gone is `unreadable`. `unreadable` names its `reason`
 (`baseline-repository` and `baseline-status` for a Git that did not answer before the turn started) and
 in `gitGap` whether Git ran out of time, answered too much or refused.

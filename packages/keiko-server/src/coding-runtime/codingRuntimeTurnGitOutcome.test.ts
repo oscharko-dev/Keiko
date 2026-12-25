@@ -275,6 +275,21 @@ describe("TurnGitOutcomeLedger", () => {
     });
   });
 
+  // Git names the lost place then, and does not say that it looked through the parents.
+  it("says unknown for a linked worktree whose Git data is gone", async () => {
+    const linked = join(root, "linked");
+    git("worktree", "add", "-q", "-b", "keiko/task/linked", linked);
+    rmSync(join(root, ".git", "worktrees"), { recursive: true });
+    const turns = ledger(defaultGitProcessRunner, () => linked);
+    await begin(turns);
+
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "unreadable" });
+    expect(log.events.at(-1)?.extra).toMatchObject({
+      reason: "baseline-repository",
+      gitGap: "refused",
+    });
+  });
+
   it("decides at the end of the run whether the turn changed anything", async () => {
     const turns = ledger();
     await begin(turns);

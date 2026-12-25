@@ -195,7 +195,8 @@ async function dirtyPaths(
 
 /**
  * The work tree's top folder, or why there is none. Only Git's own word makes it "no repository": a
- * time limit, a broken configuration or a folder of another owner is a Git that did not answer.
+ * time limit, a broken configuration, a folder of another owner or a linked worktree whose Git data is
+ * gone is a Git that did not answer.
  */
 async function workTreeTop(
   git: GitProcessRunner,
@@ -204,7 +205,16 @@ async function workTreeTop(
   const probe = await read(git, root, ["rev-parse", "--show-toplevel"], STATUS_MAX_BYTES);
   const gap = gapOf(probe);
   if (gap === undefined) return { top: probe.stdout.replace(/\r?\n$/u, "") };
-  return classifyGitFailure(probe) === "not-a-repository" ? "no-repository" : gap;
+  return foundNoRepository(probe) ? "no-repository" : gap;
+}
+
+// Git looked through the folder and its parents. Where a `.git` file names Git data that is gone, it
+// says "not a git repository" of that place instead.
+function foundNoRepository(probe: GitProcessResult): boolean {
+  return (
+    classifyGitFailure(probe) === "not-a-repository" &&
+    /not a git repository \(or any /iu.test(probe.stderr)
+  );
 }
 
 // Size and write time: enough to see that an already uncommitted file was written again.

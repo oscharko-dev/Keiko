@@ -604,10 +604,10 @@ describe("the Git line of a turn", () => {
     expect(screen.getByText("Git did not answer, so the commit state is unknown.")).toBeVisible();
   });
 
-  it("names the commit also when there are too many files to count", () => {
+  it("names the commit also when the files could not be counted", () => {
     show({ state: "uncounted", commit: { sha: "04ba63e1c2a9" } });
     expect(
-      screen.getByText("Commit 04ba63e1c2a9 · too many uncommitted files to count"),
+      screen.getByText("Commit 04ba63e1c2a9 · uncommitted files could not be counted"),
     ).toBeVisible();
   });
 
