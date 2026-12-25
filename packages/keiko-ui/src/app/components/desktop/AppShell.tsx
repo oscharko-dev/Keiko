@@ -25,6 +25,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
+  type SetStateAction,
 } from "react";
 import type { ReactNode, SyntheticEvent } from "react";
 // Installs the browser transport for reportClientDiagnostic at module scope, so a diagnostic
@@ -364,6 +366,19 @@ const NewWindowDialog = dynamic(
 );
 
 const waiting = (title: string): ConnectionNotice => ({ tone: "warn", title });
+// A step that succeeds answers the notice that was shown when it began, also when it found the
+// source already connected (messages.html#hints). A notice the step raised itself stays.
+function answering<A extends unknown[], R>(
+  shown: ConnectionNotice | null,
+  setNotice: Dispatch<SetStateAction<ConnectionNotice | null>>,
+  step: (...args: A) => Promise<R>,
+): (...args: A) => Promise<R> {
+  return async (...args: A): Promise<R> => {
+    const result = await step(...args);
+    if (result !== false) setNotice((notice) => (notice === shown ? null : notice));
+    return result;
+  };
+}
 const SourceConnectionNotice = dynamic(
   () => import("./SourceConnectionNotice").then((mod) => mod.SourceConnectionNotice),
   { ssr: false },
@@ -2861,11 +2876,19 @@ function AppShellInner(): ReactNode {
     cameraSmoothness,
     parallelSessionLimit,
     onWindowTypeLimitReached: reportWindowTypeLimit,
-    onScopeBind: handleScopeBind,
+    onScopeBind: answering(sourceConnectionNotice, setSourceConnectionNotice, handleScopeBind),
     onScopeUnbind: handleScopeUnbind,
-    onConnectorBind: handleConnectorBind,
+    onConnectorBind: answering(
+      sourceConnectionNotice,
+      setSourceConnectionNotice,
+      handleConnectorBind,
+    ),
     onConnectorUnbind: handleConnectorUnbind,
-    onGitChangeBind: handleGitChangeBind,
+    onGitChangeBind: answering(
+      sourceConnectionNotice,
+      setSourceConnectionNotice,
+      handleGitChangeBind,
+    ),
     onGitChangeUnbind: handleGitChangeUnbind,
     onWindowLimitReached: reportWindowLimit,
   });

@@ -2696,6 +2696,26 @@ describe("AppShell grounding connections", () => {
     }
   });
 
+  it("drops a notice once a step succeeds, also when its source was already connected", async () => {
+    const source = capsuleScope("connected-source");
+    const initial = chat({ localKnowledgeScopes: [source] });
+    mocks.state.session = { ...mocks.state.session!, activeChat: initial, chats: [initial] };
+    await renderMounted();
+    act(() => {
+      mocks.state.workspaceOptions?.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+    });
+    await waitFor(() => {
+      expect(document.querySelector("[data-connection-notice]")).not.toBeNull();
+    });
+
+    await act(async () => {
+      await mocks.state.workspaceOptions?.onConnectorBind?.("chat-window", source);
+    });
+
+    expect(document.querySelector("[data-connection-notice]")).toBeNull();
+    expect(mocks.updateChatLocalKnowledgeScopes).not.toHaveBeenCalled();
+  });
+
   it("lets the user dismiss the missing-ready-chat source connection notice", async () => {
     const user = userEvent.setup();
     const closedChat = chat({ status: "closed" });
