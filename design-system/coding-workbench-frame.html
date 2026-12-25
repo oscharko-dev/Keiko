@@ -1138,7 +1138,30 @@
                 so. When the person has changed one of these files after the end, or one Keiko
                 edited, Undo is refused and says so. A file that only a command or the person
                 changed while Keiko worked goes back as well; the question names it. Naming the file
-                is new work; the server returns only the reason.
+                is new work; the server returns only the reason. A refused undo or restore is a calm
+                hint under the card, never the sentence of a refused start, and says why no file
+                changed:
+                <ul>
+                  <li>
+                    A file changed since, or another run works on it: "Keiko changed no file: one of
+                    them has changed since, or another run is working on it. Review the changes and
+                    adjust by hand what you need." /
+                    <span lang="de"
+                      >„Keiko hat keine Datei geändert: Eine davon wurde seitdem geändert, oder ein
+                      anderer Lauf arbeitet daran. Sieh dir die Änderungen an und passe von Hand an,
+                      was du brauchst.“</span
+                    >
+                  </li>
+                  <li>The Git index changed: the same, naming the Git index and Git.</li>
+                  <li>
+                    Nothing left: "There is nothing left to undo or restore: it has already
+                    happened, or the state has moved on. No file was changed."
+                  </li>
+                  <li>
+                    Not possible for this run: "Keiko can't undo the changes of this run. No file
+                    was changed; take them back with Git or in the Editor."
+                  </li>
+                </ul>
               </li>
               <li>
                 Actions stay in place while the person types: one that would write into the message

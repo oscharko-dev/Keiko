@@ -18,6 +18,7 @@ import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchRevertRefusalReason,
   CodingWorkbenchRetryWidenedField,
   CodingWorkbenchRuntimeStartFailureCode,
   CodingWorkbenchRuntimeQuestionsChannelPayload,
@@ -457,6 +458,7 @@ function failureResult(
   widenedSelectionField?: CodingWorkbenchRetryWidenedField,
   slotHold?: CodingWorkbenchSlotHold,
   unprotectedReason?: CodingWorkbenchUnprotectedReason,
+  revertRefusalReason?: CodingWorkbenchRevertRefusalReason,
 ): RouteResult {
   const status = failureStatus(failureCode);
   return {
@@ -475,6 +477,7 @@ function failureResult(
       ...(slotHold === undefined ? {} : { slotHold }),
       ...(unprotectedReason === undefined ? {} : { unprotectedReason }),
       ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
+      ...(revertRefusalReason === undefined ? {} : { revertRefusalReason }),
     },
   };
 }
@@ -719,6 +722,7 @@ function runtimeMutationResult(
     result.failureCode === "unprotected-choice-required"
       ? unguardedStartReason(result.runId ?? ctx.correlationId)
       : undefined,
+    result.revertRefusalReason,
   );
 }
 

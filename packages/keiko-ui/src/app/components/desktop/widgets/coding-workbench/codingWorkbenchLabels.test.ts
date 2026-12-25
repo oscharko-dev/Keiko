@@ -1179,6 +1179,50 @@ describe("visibleAlert mutation failures (F-09a)", () => {
   }
 
   it.each([
+    ["files-changed", "Keiko changed no file", "Keiko hat keine Datei geändert"],
+    ["index-changed", "Git index", "Git-Index"],
+    ["nothing-left", "nothing left to undo", "nichts mehr rückgängig"],
+    ["not-possible", "can't undo", "nicht zurücknehmen"],
+    [undefined, "changed in the meantime", "inzwischen geändert"],
+  ] as const)("says why an undo was refused, calmly (%s)", (reason, en, de) => {
+    const base = failedMutationState("undo-support-id", "CODING_RUNTIME_INVALID_INTENT");
+    const state: CodingWorkbenchRuntimeState = {
+      ...base,
+      mutation: {
+        ...base.mutation,
+        kind: "revert",
+        error: {
+          code: "CODING_RUNTIME_INVALID_INTENT",
+          message: "Runtime request was rejected.",
+          retryable: false,
+          ...(reason === undefined ? {} : { revertRefusalReason: reason }),
+        },
+      },
+    } as CodingWorkbenchRuntimeState;
+    const speak =
+      (language: "en" | "de"): CodingWorkbenchTranslate =>
+      (key, values) =>
+        translateCodingWorkbench(language, key, values);
+    const notice = visibleWorkbenchNotice(state, speak("en"), false);
+    expect(notice?.message).toContain(en);
+    // Never the sentence of a start that was refused before it ran.
+    expect(notice?.message).not.toContain("before it ran");
+    expect(notice?.tone).toBe("hint");
+    expect(visibleWorkbenchNotice(state, speak("de"), false)?.message).toContain(de);
+  });
+
+  it("keeps the refused-start sentence for a start with the same code", () => {
+    const state = failedMutationState("start-support-id", "CODING_RUNTIME_INVALID_INTENT");
+    const notice = visibleWorkbenchNotice(
+      state,
+      (key, values) => translateCodingWorkbench("en", key, values),
+      false,
+    );
+    expect(notice?.message).toContain("before it ran");
+    expect(notice?.tone).toBe("warning");
+  });
+
+  it.each([
     ["session-read-unavailable", "SESSION_READ_UNAVAILABLE", "unavailable", "nicht verfügbar"],
     ["session-read-timeout", "SESSION_READ_TIMEOUT", "too long", "zu lange"],
     ["session-read-incomplete", "SESSION_READ_INCOMPLETE", "incomplete", "unvollständig"],

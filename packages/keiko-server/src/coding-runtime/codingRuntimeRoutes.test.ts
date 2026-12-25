@@ -1300,14 +1300,22 @@ describe("coding runtime routes", () => {
         activityLog: { write: (event: unknown) => void records.push(event) },
       });
       (deps.codingRuntimeOrchestrator as unknown as { submitRevert: unknown }).submitRevert = () =>
-        Promise.resolve({ ok: false as const, failureCode: "invalid-intent" as const });
+        Promise.resolve({
+          ok: false as const,
+          failureCode: "invalid-intent" as const,
+          revertRefusalReason: "files-changed" as const,
+        });
 
       const refused = await handleCodingRuntimeRevert(
         context("{}", { runId: "run-1" }, runPath, session.cookie, "revert-correlation-id-2"),
         deps,
       );
 
-      expect(refused).toMatchObject({ status: 400 });
+      // The window learns why no file changed, so it says that instead of a refused start.
+      expect(refused).toMatchObject({
+        status: 400,
+        body: { revertRefusalReason: "files-changed" },
+      });
       expect(records).toMatchObject([
         {
           level: "warn",

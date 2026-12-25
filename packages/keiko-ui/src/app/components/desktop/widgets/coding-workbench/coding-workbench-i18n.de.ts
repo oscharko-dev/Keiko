@@ -2650,6 +2650,16 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Dateien erhalten wieder den Inhalt, den Keiko geschrieben hat. Hast du eine von ihnen seit dem Rückgängigmachen bearbeitet, wird nichts überschrieben und alles bleibt, wie es ist.",
   "codingWorkbench.revert.restore.confirmAction": "Jetzt wiederherstellen",
   "codingWorkbench.revert.cancel": "Abbrechen",
+  "codingWorkbench.revert.refused.files-changed":
+    "Keiko hat keine Datei geändert: Eine davon wurde seitdem geändert, oder ein anderer Lauf arbeitet daran. Sieh dir die Änderungen an und passe von Hand an, was du brauchst.",
+  "codingWorkbench.revert.refused.index-changed":
+    "Keiko hat keine Datei geändert: Der Git-Index wurde seitdem geändert. Sieh dir die Änderungen in Git an und passe von Hand an, was du brauchst.",
+  "codingWorkbench.revert.refused.nothing-left":
+    "Hier gibt es nichts mehr rückgängig zu machen oder wiederherzustellen: Das ist schon geschehen, oder der Stand hat sich geändert. Keine Datei wurde verändert.",
+  "codingWorkbench.revert.refused.not-possible":
+    "Die Änderungen dieses Laufs kann Keiko nicht zurücknehmen. Keine Datei wurde verändert; nimm sie mit Git oder im Editor zurück.",
+  "codingWorkbench.revert.refused.other":
+    "Keiko konnte nichts rückgängig machen oder wiederherstellen, weil sich der Lauf inzwischen geändert hat. Keine Datei wurde verändert. Prüfe den aktuellen Stand und versuche es erneut.",
   "codingWorkbench.revert.busy": "Wird angewendet…",
   "codingWorkbench.revert.unsettled.sendRefused": "Senden ist gesperrt, bis das geklärt ist.",
   "codingWorkbench.revert.unsettled":

@@ -1332,6 +1332,16 @@ function startRefusalSummaryKey(
   );
 }
 
+// A refused undo or restore is not a refused start: it says why no file changed.
+function revertRefusalKey(
+  mutationError: CodingWorkbenchClientError,
+  operation: CodingWorkbenchMutationKind | null,
+): CodingWorkbenchMessageKey | undefined {
+  if (operation !== "revert" || mutationError.code !== "CODING_RUNTIME_INVALID_INTENT")
+    return undefined;
+  return `codingWorkbench.revert.refused.${mutationError.revertRefusalReason ?? "other"}`;
+}
+
 function mutationFailureAlert(
   mutationError: CodingWorkbenchClientError,
   operation: CodingWorkbenchMutationKind | null,
@@ -1349,6 +1359,8 @@ function mutationFailureAlert(
   if (mutationError.widenedSelectionField !== undefined) {
     return actionFailureAlert("codingWorkbench.alert.startRefusedRetryWidened", mutationError, t);
   }
+  const revertKey = revertRefusalKey(mutationError, operation);
+  if (revertKey !== undefined) return actionFailureAlert(revertKey, mutationError, t);
   return actionFailureAlert(
     startRefusalSummaryKey(mutationError.code, operation, mutationError.modelRefusalReason),
     mutationError,
@@ -1375,7 +1387,11 @@ export function visibleWorkbenchNotice(
   if (mutationError) {
     return {
       message: mutationFailureAlert(mutationError, state.mutation.kind, t, checkoutBranchChangedTo),
-      tone: workbenchRunRefusalTone(mutationError.code) ?? "error",
+      // messages.html: an undo that can't work is a calm hint; nothing failed and nothing waits.
+      tone:
+        revertRefusalKey(mutationError, state.mutation.kind) !== undefined
+          ? "hint"
+          : (workbenchRunRefusalTone(mutationError.code) ?? "error"),
       failure: mutationError,
     };
   }

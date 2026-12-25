@@ -676,6 +676,13 @@ output.helpText {
   flex: none;
 }
 
+/* The report control keeps its words: a long sentence beside it must not break its label apart. */
+.cmpStreamNotice > span,
+.alert > span {
+  flex: none;
+  max-inline-size: 18rem;
+}
+
 .alert > svg {
   color: var(--feedback-danger);
 }

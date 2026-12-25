@@ -2250,6 +2250,22 @@ export const CODING_WORKBENCH_RETRY_WIDENED_FIELDS = ["requestedMode"] as const;
 export type CodingWorkbenchRetryWidenedField =
   (typeof CODING_WORKBENCH_RETRY_WIDENED_FIELDS)[number];
 
+/**
+ * Why an undo or restore changed no file, carried beside the `invalid-intent` failure code as
+ * `revertRefusalReason`, so the Workbench can say it instead of the sentence of a refused start:
+ * a file changed since (or another run works on it), the Git index changed, nothing is left to
+ * undo or restore, or this run's changes cannot be taken back.
+ */
+export const CODING_WORKBENCH_REVERT_REFUSAL_REASONS = [
+  "files-changed",
+  "index-changed",
+  "nothing-left",
+  "not-possible",
+] as const;
+
+export type CodingWorkbenchRevertRefusalReason =
+  (typeof CODING_WORKBENCH_REVERT_REFUSAL_REASONS)[number];
+
 /** Closed causes shared by admission, the Activity Log and the Workbench. */
 export const CODING_WORKBENCH_SLOT_HOLDS = [
   "runtime-slot-held",

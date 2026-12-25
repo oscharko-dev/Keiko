@@ -2557,6 +2557,16 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The files get back the content Keiko wrote. If you edited one of them since the undo, nothing is overwritten and everything stays as it is.",
   "codingWorkbench.revert.restore.confirmAction": "Restore now",
   "codingWorkbench.revert.cancel": "Cancel",
+  "codingWorkbench.revert.refused.files-changed":
+    "Keiko changed no file: one of them has changed since, or another run is working on it. Review the changes and adjust by hand what you need.",
+  "codingWorkbench.revert.refused.index-changed":
+    "Keiko changed no file: the Git index has changed since. Review the changes in Git and adjust by hand what you need.",
+  "codingWorkbench.revert.refused.nothing-left":
+    "There is nothing left to undo or restore: it has already happened, or the state has moved on. No file was changed.",
+  "codingWorkbench.revert.refused.not-possible":
+    "Keiko can't undo the changes of this run. No file was changed; take them back with Git or in the Editor.",
+  "codingWorkbench.revert.refused.other":
+    "Keiko could not undo or restore because the run has changed in the meantime. No file was changed. Check the current state and try again.",
   "codingWorkbench.revert.busy": "Applying…",
   "codingWorkbench.revert.unsettled.sendRefused": "Sending is blocked until this undo is settled.",
   "codingWorkbench.revert.unsettled":

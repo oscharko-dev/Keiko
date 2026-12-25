@@ -37,6 +37,7 @@ import {
 } from "./codingRuntimeInbox.js";
 import {
   revertRefusalFailureCode,
+  revertRefusalReason,
   type CodingRuntimeRevertResult,
   type CodingRuntimeRevertState,
 } from "./codingRuntimeRevert.js";
@@ -625,7 +626,11 @@ export class CodingRuntimeOperationCoordinator {
     settleGenerationReservation(generation, result.ok);
     if (!result.ok) {
       operation.reservation.release();
-      return failure(revertRefusalFailureCode(result.reason));
+      const revertReason = revertRefusalReason(result.reason);
+      return {
+        ...failure(revertRefusalFailureCode(result.reason)),
+        ...(revertReason === undefined ? {} : { revertRefusalReason: revertReason }),
+      };
     }
     operation.reservation.commit();
     return this.deps.advanceRevision(operation.current);

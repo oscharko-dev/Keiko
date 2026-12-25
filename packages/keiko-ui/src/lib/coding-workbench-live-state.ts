@@ -17,6 +17,7 @@ import type {
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
   CodingWorkbenchRetryWidenedField,
+  CodingWorkbenchRevertRefusalReason,
   CodingWorkbenchModelSource,
   CodingWorkbenchRuntimePreference,
   CodingWorkbenchRuntimePromptInputs,
@@ -54,6 +55,7 @@ export interface CodingWorkbenchClientError {
   readonly correlationId?: string;
   /** Why a refused start refused the chosen model, when the server named it (#3603). */
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
+  readonly revertRefusalReason?: CodingWorkbenchRevertRefusalReason;
   /** The selection field a refused recovery Retry would have widened (#4698). */
   readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
   readonly slotHold?: CodingWorkbenchSlotHold;
