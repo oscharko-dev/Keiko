@@ -183,6 +183,11 @@ describe("ModelSpeedGauge", () => {
     expect(face()).not.toHaveAccessibleDescription(/tokens\/s Green|24/u);
   });
 
+  it("describes the resting gauge with its thresholds", () => {
+    renderWindow("en", {});
+    expect(face()).toHaveAccessibleDescription(/Green from/u);
+  });
+
   it("distinguishes an unrated output in German and forgets it on a model change", () => {
     const speed = view({ level: undefined, tokensPerSecond: undefined, firstTokenMs: undefined });
     const { rerender } = renderWindow("de", { scope: "run-1", speed });

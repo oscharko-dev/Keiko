@@ -199,12 +199,12 @@ describe("model speed trace", () => {
   });
 
   it("keeps measuring slices after one close pair of updates", () => {
-    let trace = observeModelText(startModelSpeedTrace(0), 40, 1_000);
-    trace = observeModelText(trace, 44, 1_030);
-    for (let at = 4_030; at <= 19_030; at += 3_000) {
-      trace = observeModelText(trace, 44 + ((at - 1_030) / 1000) * 10 * 4, at);
+    // The close pair comes late, so it is still in the trace when the rate is read.
+    let trace = startModelSpeedTrace(0);
+    for (const at of [1_000, 4_000, 7_000, 7_030, 10_030, 13_030]) {
+      trace = observeModelText(trace, at / 25, at);
     }
-    expect(rawTokensPerSecond(trace, 19_030)).toBeCloseTo(10, 6);
+    expect(rawTokensPerSecond(trace, 13_030)).toBeCloseTo(10, 6);
   });
 
   it("still measures afresh after a pause between slices", () => {
@@ -228,11 +228,11 @@ describe("model speed trace", () => {
       steady = observeModelText(steady, ((at - 1_000) / 1000) * 20 * 4 + 40, at);
     }
     const chars = steady.samples.at(-1)?.chars ?? 0;
-    // Seven seconds between three-second slices is a late slice, ten seconds is a pause.
-    const late = observeModelText(steady, chars + 7 * 20 * 4, 17_000);
-    expect(rawTokensPerSecond(late, 17_000)).toBeCloseTo(20, 6);
-    const paused = observeModelText(steady, chars + 10 * 20 * 4, 20_000);
-    expect(rawTokensPerSecond(paused, 20_000)).toBeUndefined();
+    // Nine seconds between three-second slices is still a late slice, anything longer is a pause.
+    const late = observeModelText(steady, chars + 9 * 20 * 4, 19_000);
+    expect(rawTokensPerSecond(late, 19_000)).toBeCloseTo(20, 6);
+    const paused = observeModelText(steady, chars + 9 * 20 * 4, 19_001);
+    expect(rawTokensPerSecond(paused, 19_001)).toBeUndefined();
   });
 
   it("holds the shown rate still while the text pauses", () => {

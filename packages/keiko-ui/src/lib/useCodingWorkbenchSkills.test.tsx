@@ -12,6 +12,7 @@ import {
 } from "./useCodingWorkbenchSkills";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import {
+  notifyCodingAppSessionActive,
   redeemCodingAppSessionPairingNavigation,
   type CodingAppSessionPairingSeams,
 } from "./coding-app-session-client";
@@ -187,17 +188,25 @@ describe("useCodingWorkbenchSkills after a failed read", () => {
   it("keeps the failure while the same run is read again, not for another run", async () => {
     setClientDiagnosticWriter(() => undefined);
     getSkillsMock.mockRejectedValue(new Error("offline"));
+    // Every rendered frame counts: the one before the effect runs would announce the failure again.
+    const seen: string[] = [];
     const { result, rerender } = renderHook(
-      (input: UseCodingWorkbenchSkillsInput) => useCodingWorkbenchSkills(input),
+      (input: UseCodingWorkbenchSkillsInput) => {
+        const state = useCodingWorkbenchSkills(input);
+        seen.push(state.status);
+        return state;
+      },
       { initialProps: RUN },
     );
     await waitFor(() => expect(result.current.status).toBe("unavailable"));
+    const failedAt = seen.length;
 
     getSkillsMock.mockReturnValue(new Promise(() => undefined));
     rerender({ runId: "run-1", revision: 5 });
     expect(result.current.status).toBe("unavailable");
     act(() => result.current.retry());
     expect(result.current.status).toBe("unavailable");
+    expect(seen.slice(failedAt)).not.toContain("loading");
 
     rerender({ runId: "run-2", revision: 5 });
     expect(result.current.status).toBe("loading");
@@ -233,5 +242,29 @@ describe("useCodingWorkbenchSkills after a re-pair that followed a failed read",
     });
 
     expect(result.current.status).toBe("loading");
+  });
+
+  // The frame before the effect runs counts too: it is read out like any other.
+  it("starts over when a new session and a new revision arrive together", async () => {
+    getSkillsMock.mockResolvedValue({ session: "unpaired" });
+    const seen: string[] = [];
+    const { result, rerender } = renderHook(
+      (input: UseCodingWorkbenchSkillsInput) => {
+        const state = useCodingWorkbenchSkills(input);
+        seen.push(state.status);
+        return state;
+      },
+      { initialProps: RUN },
+    );
+    await waitFor(() => expect(result.current.status).toBe("unavailable"));
+    const failedAt = seen.length;
+
+    getSkillsMock.mockReturnValue(new Promise(() => undefined));
+    act(() => {
+      notifyCodingAppSessionActive();
+      rerender({ ...RUN, revision: 5 });
+    });
+
+    expect(seen.slice(failedAt)).not.toContain("unavailable");
   });
 });

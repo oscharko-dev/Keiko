@@ -313,6 +313,14 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     });
     await Promise.resolve();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(reportClientDiagnostic).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          codingWorkbenchInteraction: { interaction: "notice-held", notice: "schedules" },
+        }),
+      );
+    });
   });
 
   it("does not call a browser that has to connect again a failure", async () => {
@@ -329,6 +337,7 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No continuations are scheduled for this task.")).toBeNull();
     rerender(view(false));
     expect(container).toBeEmptyDOMElement();
   });

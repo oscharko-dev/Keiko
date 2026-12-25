@@ -659,6 +659,31 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(container.querySelector('[data-tone="danger"]')).toBeNull();
   });
 
+  it("keeps a file that could not be read red in Technical details", async () => {
+    const user = userEvent.setup();
+    const data: CapsuleDetailData = {
+      ...PARTLY_READ,
+      health: { ...PARTLY_READ.health, chunkCount: 6, vectorCount: 4 } as CapsuleHealth,
+      indexingJobs: [
+        {
+          ...PARTLY_READ_SEARCH_MODEL.indexingJobs[0],
+          status: "succeeded",
+          finishedAt: 2,
+          lastError: { code: "PARSE_FAILED", message: "unreadable" },
+        },
+      ] as unknown as CapsuleDetailData["indexingJobs"],
+    };
+    const { container } = render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    await user.click(await screen.findByText("Technical details"));
+    expect(screen.getByText("2 failed")).toHaveClass("lkd-count-fail");
+    const red = [...container.querySelectorAll('[data-tone="danger"]')].map(
+      (element) => element.className,
+    );
+    // The card of indexed documents, the card of missing vectors, the vector coverage and the
+    // index notice.
+    expect(red).toHaveLength(4);
+  });
+
   it("counts restored documents as not processed in Technical details too", async () => {
     const user = userEvent.setup();
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(MODEL_CHANGED_UNDER_RUN)} />);

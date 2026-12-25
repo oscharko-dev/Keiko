@@ -865,6 +865,7 @@ describe("EmbeddingMigrationPanel", () => {
     ).toBeVisible();
     expect(screen.queryByRole("list")).toBeNull();
     expect(screen.getByRole("button", { name: "Stop processing" })).toBeEnabled();
+    expect(screen.queryByText(/Stopping keeps/)).toBeNull();
   });
 
   it("offers to discard a change that is still open though nothing is left to choose", async () => {
@@ -923,22 +924,25 @@ describe("EmbeddingMigrationPanel", () => {
     expect(screen.getByRole("button", { name: "Choose what happens to each pod" })).toBeEnabled();
   });
 
-  it.each(["changed-during-migration", "interrupted", "target-changed", "target-not-configured"])(
-    "shows a run ended by %s in amber, not as a failure",
-    async (errorCode) => {
-      fetchMock.mockResolvedValue({
-        ...NEEDED,
-        pods: [
-          { ...NEEDED.pods[0]!, choice: "reindex", state: "failed", errorCode },
-          NEEDED.pods[1]!,
-        ],
-      });
-      const { container } = render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
-      const state = await screen.findByText(/^Not finished: /);
-      expect(state.closest("li")).toHaveAttribute("data-tone", "warn");
-      expect(container.querySelector("section")).toHaveAttribute("data-tone", "warn");
-    },
-  );
+  it.each([
+    ["changed-during-migration", /the pod changed during processing/],
+    ["interrupted", /the change was interrupted/],
+    ["target-changed", /search model settings changed/],
+    ["target-not-configured", /search model settings changed/],
+  ])("shows a run ended by %s in amber, not as a failure", async (errorCode, reason) => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      pods: [
+        { ...NEEDED.pods[0]!, choice: "reindex", state: "failed", errorCode },
+        NEEDED.pods[1]!,
+      ],
+    });
+    const { container } = render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const state = await screen.findByText(/^Not finished: /);
+    expect(state).toHaveTextContent(reason);
+    expect(state.closest("li")).toHaveAttribute("data-tone", "warn");
+    expect(container.querySelector("section")).toHaveAttribute("data-tone", "warn");
+  });
 
   it("names an error of Keiko's own instead of blaming the model", async () => {
     fetchMock.mockResolvedValue({
@@ -965,7 +969,12 @@ describe("EmbeddingMigrationPanel", () => {
     });
     startMock.mockResolvedValue(RUNNING);
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
-    await userEvent.click(await screen.findByRole("button", { name: "Process these pods again" }));
+    expect(
+      await screen.findByText(
+        /processed with qwen3-embedding-8b: Beta\. .*keep their content on this computer.*: Alpha\./,
+      ),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Process these pods again" }));
     await userEvent.click(screen.getByRole("button", { name: "Start processing" }));
     expect(startMock).toHaveBeenCalledWith(TARGET, [
       { capsuleId: NEEDED.pods[0]!.capsuleId, choice: "leave" },
@@ -1060,16 +1069,19 @@ describe("EmbeddingMigrationPanel", () => {
     expect(await screen.findByText(/list of Knowledge Pods changed/)).toBeVisible();
   });
 
-  it("shows a run that was interrupted in amber and says it continues where it stopped", async () => {
+  it("shows a run that was interrupted in amber and says what a retry keeps", async () => {
     fetchMock.mockResolvedValue({
       ...RUNNING,
       running: false,
       pods: [{ ...RUNNING.pods[0]!, state: "failed", errorCode: "interrupted" }, RUNNING.pods[1]!],
     });
-    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const { container } = render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
     expect(
-      await screen.findByText(/did not finish. Try again: Keiko checks the model first/),
+      await screen.findByText(
+        "Processing with qwen3-embedding-8b did not finish. Try again: Keiko checks the model first and keeps what was already processed if it still fits.",
+      ),
     ).toBeVisible();
+    expect(container.querySelector("section")).toHaveAttribute("data-tone", "warn");
     expect(screen.getByText(/^Not finished: the change was interrupted/)).toBeVisible();
     expect(screen.queryByText(/failed for/)).toBeNull();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
@@ -1099,6 +1111,7 @@ describe("EmbeddingMigrationPanel", () => {
     expect(await screen.findByText(/A change to qwen3-embedding-8b did not finish/)).toBeVisible();
     expect(container.querySelector("section")).toHaveAttribute("data-tone", "warn");
     expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.queryByText(/still need processing/)).toBeNull();
   });
 
   it("offers to discard a change after it failed", async () => {
@@ -1186,6 +1199,10 @@ describe("EmbeddingMigrationPanel", () => {
     ],
     ["MIGRATION_CANCELLED", "The change was stopped before it started."],
     [
+      "LOCAL_KNOWLEDGE_CONFLICT",
+      "The search model could not be checked, so nothing was changed. Check the model connection and start again.",
+    ],
+    [
       "MIGRATION_TARGET_CHANGED",
       "The search model changed since you chose. Check the change again.",
     ],
@@ -1238,6 +1255,8 @@ describe("EmbeddingMigrationPanel", () => {
     fetchMock.mockResolvedValue(ALL_LOCAL);
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
     await openDialog();
+    const all = screen.getByRole("group", { name: "For all pods" });
+    expect(within(all).queryByRole("radio", { name: "Process again" })).toBeNull();
     expect(screen.getByRole("button", { name: "Apply choices" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Start processing" })).toBeNull();
   });
@@ -1290,6 +1309,103 @@ describe("EmbeddingMigrationPanel", () => {
     expect(container.querySelector("section")).toHaveAttribute("data-tone", "warn");
     expect(screen.getByText(/not processed with qwen3-embedding-8b: 1\./)).toBeVisible();
     expect(screen.queryByText(/failed for/)).toBeNull();
+  });
+
+  it("asks again for a pod that turned local-only since it was chosen to be processed", async () => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      run: RUN,
+      pods: [{ ...FAILED_PODS[0]!, externalEmbeddingsDenied: true }, FAILED_PODS[1]!],
+    });
+    startMock.mockResolvedValue(RUNNING);
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    const start = screen.getByRole("button", { name: "Start processing" });
+    expect(start).toBeDisabled();
+    expect(start).toHaveAccessibleDescription(/Still open: 1\./);
+    const alpha = screen.getByRole("group", { name: "Alpha · 3 documents" });
+    await user.click(within(alpha).getByRole("radio", { name: "Leave as is" }));
+    await user.click(start);
+    expect(startMock).toHaveBeenCalledWith(TARGET, [
+      { capsuleId: "cap-a", choice: "leave" },
+      { capsuleId: "cap-b", choice: "reindex" },
+    ]);
+  });
+
+  it("says why the dialog closed when the search model was removed meanwhile", async () => {
+    fetchMock.mockResolvedValue(NEEDED);
+    startMock.mockRejectedValue(new ApiError("NO_EMBEDDING_MODEL", "server wording", 409));
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const all = screen.getByRole("group", { name: "For all pods" });
+    await user.click(within(all).getByRole("radio", { name: "Leave as is" }));
+    const { target: _target, ...removed } = NEEDED;
+    fetchMock.mockResolvedValue(removed);
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      screen.getByRole("heading", {
+        name: "No search model is configured. Choose one in Settings › Models.",
+      }),
+    ).toHaveFocus();
+  });
+
+  it("says what stopping drops when the previous model is no longer configured", async () => {
+    fetchMock.mockResolvedValue({ ...RUNNING, activeConfigured: false });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(
+      await screen.findByText(
+        /^If you stop, what this change already processed with qwen3-embedding-8b is dropped/,
+      ),
+    ).toBeVisible();
+  });
+
+  it("promises nothing about a later start when no search model is configured", async () => {
+    const { target: _target, ...unconfigured } = NEEDED;
+    fetchMock.mockResolvedValue({
+      ...unconfigured,
+      run: RUN,
+      keepsWork: false,
+      pods: [{ ...FAILED_PODS[0]!, errorCode: "interrupted" }, NEEDED.pods[1]!],
+    });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(await screen.findByText("A change to qwen3-embedding-8b did not finish.")).toBeVisible();
+    expect(screen.queryByText(/processing starts over/)).toBeNull();
+  });
+
+  it("claims no answering pods for an unfinished change without a configured model", async () => {
+    fetchMock.mockResolvedValue({ ...NEEDED, needed: false, activeConfigured: false, run: RUN });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(await screen.findByText("A change to qwen3-embedding-8b did not finish.")).toBeVisible();
+    expect(screen.queryByText(/answer as before/)).toBeNull();
+  });
+
+  it("shows no bar for a pod without passages or one left as it is", async () => {
+    fetchMock.mockResolvedValue({
+      ...RUNNING,
+      pods: [
+        { ...RUNNING.pods[0]!, chunkCount: 0 },
+        { ...RUNNING.pods[1]!, state: "reindexing" },
+      ],
+    });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    await screen.findByRole("list");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("does not carry a failed discard over to the next change", async () => {
+    fetchMock.mockResolvedValue({ ...NEEDED, needed: false, run: RUN });
+    cancelMock.mockRejectedValue(new Error("offline"));
+    const { rerender } = render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Discard this change" }));
+    expect(await screen.findByRole("alert")).toBeVisible();
+
+    fetchMock.mockResolvedValue({ ...NEEDED, needed: false, run: { ...RUN, id: "run-2" } });
+    rerender(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} overviewRevision={1} />);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("button", { name: "Discard this change" })).toBeEnabled();
   });
 
   it("hands the focus of a closed notice to the banner and keeps its markup valid", async () => {

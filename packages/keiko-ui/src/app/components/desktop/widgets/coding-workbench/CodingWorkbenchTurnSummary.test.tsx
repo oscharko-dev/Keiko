@@ -622,6 +622,16 @@ describe("the Git line of a turn", () => {
     expect(screen.getByText("3 files not committed, 1 of them from before")).toBeVisible();
   });
 
+  it("keeps the commit line of a turn that also missed a later commit step", () => {
+    render(
+      card({
+        git: { ...read, commit: { sha: "04ba63e1c2a9" } },
+        missed: [{ step: "commit", cause: "unconfirmed" }],
+      }),
+    );
+    expect(screen.getByText(/^Commit 04ba63e1c2a9 · 3 files not committed/u)).toBeVisible();
+  });
+
   it("does not count the open changes a second time", () => {
     render(card({ git: read, list: { kind: "open", files: [], count: 3 } }));
     expect(screen.getByText("No commit from this turn")).toBeVisible();

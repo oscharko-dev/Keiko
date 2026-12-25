@@ -690,6 +690,13 @@ describe("UpdateWindow", () => {
     expect(screen.getByText("npm install -g @oscharko-dev/keiko")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy npm command" })).toBeInTheDocument();
     expect(screen.queryByText(/Windows/u)).toBeNull();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Check again" })[0] as HTMLElement);
+    expect(
+      await screen.findByText(
+        "Checked just now. Linux archives are no longer published; install Keiko from npm to receive updates.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("uses setup-required copy for unmanaged portable bootstrap installs", async () => {

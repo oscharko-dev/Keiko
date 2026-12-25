@@ -42,9 +42,15 @@ describe("Coding Workbench window frame styles", () => {
       /\.cmpCmdCard\[data-(?:failure-origin="command-failed"|tool-state="exited")\][^{]*\{[^}]*--feedback-danger/u,
     );
     expect(cssBlock('.cmpCmdExit[data-exit="non-zero"]')).not.toContain("--feedback-danger");
-    expect(css).toMatch(
-      /\.cmpCmdCard\[data-failure-origin="timed-out"\],[^{]*\{[^}]*--feedback-danger/u,
-    );
+    for (const failed of [
+      'data-tool-state="failed"',
+      'data-failure-origin="timed-out"',
+      'data-failure-origin="tool-error"',
+    ]) {
+      expect(css).toMatch(
+        new RegExp(`\\.cmpCmdCard\\[${failed}\\][^{}]*\\{[^}]*--feedback-danger`, "u"),
+      );
+    }
   });
 
   it("warns on a refused step the person can free by moving a leftover file", () => {
@@ -103,6 +109,19 @@ describe("Coding Workbench body notice flow", () => {
     expect(columns).toContain("flex: 1 1 0;");
     expect(columns).toContain("min-height: 0;");
     expect(`${body}${notices}${columns}`).not.toMatch(/position:\s*absolute|z-index/u);
+  });
+
+  // #4947: a tall head notice scrolls in itself instead of pushing the input out of a short window.
+  it("lets the head notices shrink and scroll before the conversation loses its rest", () => {
+    const notices = cssBlock("\n.cmpHeadNotices");
+
+    expect(notices).toContain("flex: 0 1 auto;");
+    expect(notices).toContain("min-height: 0;");
+    expect(notices).toContain("overflow-y: auto;");
+    expect(cssBlock(".cmpHeadNotices:empty")).toContain("display: none;");
+    expect(cssBlock(".cmpHeadNotices:not(:empty) ~ .sessionStream")).toContain(
+      "min-height: var(--workbench-stream-floor, 3rem);",
+    );
   });
 
   it("insets the in-place model activation like the alert above it", () => {

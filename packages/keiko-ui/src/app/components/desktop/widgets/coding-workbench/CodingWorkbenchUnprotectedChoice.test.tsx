@@ -33,6 +33,8 @@ const keiko = {
   /** A check of the run started before this window's answer. */
   checkBegun: false,
   offline: false,
+  /** The answer is sent and never answered. */
+  silent: false,
   noticeClosed: true,
   /** A status the answer is refused with, before Keiko looks at it. */
   refuses: undefined as number | undefined,
@@ -44,10 +46,10 @@ const keiko = {
   answers: [] as unknown[],
 };
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
   });
 }
 
@@ -55,7 +57,9 @@ function answerRequest(init: RequestInit | undefined): Response {
   if (keiko.offline) throw new TypeError("offline");
   expect(init).toMatchObject({ method: "PUT", signal: expect.any(AbortSignal) as AbortSignal });
   if (keiko.refuses !== undefined)
-    return json({ error: { code: "REFUSED", message: "Refused" } }, keiko.refuses);
+    return json({ error: { code: "REFUSED", message: "Refused" } }, keiko.refuses, {
+      "x-keiko-correlation-id": "refused-answer-1",
+    });
   const answer = JSON.parse(String(init?.body)) as { decision: string };
   if (!keiko.asked)
     return json({ error: { code: "UNPROTECTED_CHOICE_NOT_ASKED", message: "Not asked" } }, 409);
@@ -81,6 +85,12 @@ function startRequest(init: RequestInit | undefined): Response {
 async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const path = input instanceof Request ? input.url : String(input);
   if (path === "/api/coding-workbench/unprotected-choice") {
+    if (keiko.silent)
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("timed out", "TimeoutError")),
+        );
+      });
     const response = answerRequest(init);
     if (String(init?.body).includes("decline")) await keiko.declineGate;
     return response;
@@ -182,6 +192,7 @@ beforeEach(() => {
     allowed: false,
     checkBegun: false,
     offline: false,
+    silent: false,
     noticeClosed: true,
     refuses: undefined,
     startGate: undefined,
@@ -227,7 +238,7 @@ describe("the question before a run works without the Windows sandbox", () => {
     await start(bench);
     const choice = await screen.findByTestId(CHOICE);
     expect(choice).toHaveTextContent("got no answer within a minute");
-    expect(choice).not.toHaveTextContent(/doesn’t start keiko/u);
+    expect(choice).not.toHaveTextContent(/doesn’t start on this computer|file is blocked/u);
   });
 
   it("starts the run after a yes", async () => {
@@ -411,8 +422,25 @@ describe("the question before a run works without the Windows sandbox", () => {
       expect.objectContaining({
         errorKind: expect.any(String) as string,
         errorEvidence: expect.anything() as unknown,
+        correlationId: "refused-answer-1",
       }),
     );
+  });
+
+  it("gives an answer Keiko never confirms fifteen seconds, then takes the next one", async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    const bench = workbench();
+    render(<Bench bench={bench} />);
+    await start(bench);
+    const choice = await screen.findByTestId(CHOICE);
+    keiko.silent = true;
+    fireEvent.click(button("Run without sandbox"));
+    expect(timeout).toHaveBeenLastCalledWith(15_000);
+    act(() => limit.abort());
+    await waitFor(() => expect(choice).toHaveTextContent("Please answer again."));
+    expect(button("Run without sandbox")).toHaveAttribute("aria-disabled", "false");
+    timeout.mockRestore();
   });
 
   it("keeps the question when the answer got lost, and takes the next one", async () => {

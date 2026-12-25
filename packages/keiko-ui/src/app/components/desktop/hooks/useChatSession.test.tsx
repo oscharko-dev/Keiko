@@ -12223,6 +12223,21 @@ describe("a first load refused while the session was gone", () => {
     expect(rendered.result.current.activeChat?.id).toBe("chosen");
   });
 
+  it("leaves a project the person has opened since, also one without a chat", async () => {
+    serve();
+    vi.mocked(fetchProjects).mockRejectedValueOnce(refused);
+    const rendered = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+    await act(async () => rendered.result.current.openProject(project("/empty")));
+    expect(rendered.result.current.activeChat).toBeUndefined();
+
+    await returnSession();
+
+    expect(fetchProjects).toHaveBeenCalledTimes(1);
+    expect(rendered.result.current.activeProject?.path).toBe("/empty");
+  });
+
   it("is repeated although a new chat was tried and refused meanwhile", async () => {
     serve();
     vi.mocked(fetchModels).mockRejectedValueOnce(refused);

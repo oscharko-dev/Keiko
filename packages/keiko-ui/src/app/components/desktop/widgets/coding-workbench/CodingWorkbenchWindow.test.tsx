@@ -5,6 +5,7 @@ import {
   loadSavedCodingModel,
   rememberCodingModel,
   resetSavedCodingModelForTests,
+  savedCodingModel,
 } from "./codingModelPreference";
 import { descriptionStatusSnapshot } from "./_workbenchDescriptionStatusTestSupport";
 import { journeyFixture } from "./_journeyOutcomeTestSupport";
@@ -7286,6 +7287,18 @@ describe("CodingWorkbenchWindow", () => {
       },
     );
 
+    it("reads the Changes list again when the person returns after the run", async () => {
+      revertHookMock.mockReturnValue({ revert: null, returns: 0 });
+      const feed = feedWithTools([{ tool: "edit", state: "succeeded" }]);
+      const run = mountRun(feed);
+      await waitFor(() => expect(gitStatusMock).toHaveBeenCalledTimes(1));
+
+      revertHookMock.mockReturnValue({ revert: null, returns: 1 });
+      run.rerenderWith(feed);
+
+      await waitFor(() => expect(gitStatusMock).toHaveBeenCalledTimes(2), { timeout: 3_000 });
+    });
+
     it("reads the Changes list again when an undo puts files back and when they are restored", async () => {
       const newest = { staged: false, fileCount: 1, additions: 1, deletions: 1 };
       revertHookMock.mockReturnValue({ revert: newest });
@@ -9049,10 +9062,18 @@ describe("CodingWorkbenchWindow planned continuations (#4947)", () => {
     expect(screen.getByTestId("coding-skills-unread").parentElement).toBe(place);
   });
 
-  it("counts them on the task menu and in its entry", async () => {
+  it.each([
+    [1, "1 scheduled continuation"],
+    [2, "2 scheduled continuations"],
+  ])("counts %s of them on the task menu and in its entry", async (count, described) => {
     vi.mocked(fetchCodingSchedules).mockResolvedValueOnce({
       taskId: "task-7",
-      schedules: [{ id: "aut_one", status: "active", cadence: "in", runCount: 0 }],
+      schedules: Array.from({ length: count }, (_, index) => ({
+        id: `aut_${String(index)}`,
+        status: "active" as const,
+        cadence: "in" as const,
+        runCount: 0,
+      })),
     });
     taskSessionHookMock.mockReturnValue({
       ...defaultTaskSession(),
@@ -9082,11 +9103,11 @@ describe("CodingWorkbenchWindow planned continuations (#4947)", () => {
 
     const menu = screen.getByRole("button", { name: "Task actions" });
     await waitFor(() => {
-      expect(menu).toHaveAccessibleDescription("1 scheduled continuation");
+      expect(menu).toHaveAccessibleDescription(described);
     });
     fireEvent.click(menu);
     expect(
-      screen.getByRole("menuitem", { name: "Scheduled continuations · 1" }),
+      screen.getByRole("menuitem", { name: `Scheduled continuations · ${String(count)}` }),
     ).toBeInTheDocument();
   });
 });
@@ -9286,6 +9307,25 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     expect(screen.queryByText(/is not coding-capable/u)).not.toBeInTheDocument();
   });
 
+  it("keeps the server's reason where the held model's own check found tool calling", () => {
+    // Held while its tool-call proof is renewed: chosen, not usable, and not found unsupported.
+    publishCatalog([
+      { ...MODEL_A, conversationReady: true },
+      { ...HELD_B, conversationReady: true },
+    ]);
+    const base = liveState({ selectedModelId: "model-b" });
+    const value = { ...base.source.value!, available: false } as const;
+    runtimeHookMock.mockReturnValue({
+      state: {
+        ...base,
+        source: { ...base.source, value: { ...value, unavailableReason: "non-coding-capable" } },
+      },
+      actions: actions(),
+    });
+    render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(screen.getByText(/is not coding-capable/u)).toBeInTheDocument();
+  });
+
   it("offers the reasoning efforts of a held model", () => {
     publishCatalog([
       { ...MODEL_A, conversationReady: true },
@@ -9317,6 +9357,40 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     await waitFor(() => {
       expect(liveActions.adoptModel).toHaveBeenLastCalledWith("model-b");
     });
+  });
+
+  it("takes a saved choice read during a run only once the run is over", async () => {
+    codingModelServer.choice = "model-b";
+    resetSavedCodingModelForTests();
+    codingModelServer.readFails = true;
+    publishCatalog([MODEL_A, MODEL_B]);
+    const liveActions = actions();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    await waitFor(() => {
+      expect(liveActions.adoptModel).toHaveBeenLastCalledWith("model-a");
+    });
+    const idle = liveState({ selectedModelId: "model-a" });
+    const running = liveState({
+      selectedModelId: "model-a",
+      run: {
+        status: "ready",
+        value: snapshot({ state: "running", runId: "run-1" }),
+        error: null,
+      },
+    });
+    runtimeHookMock.mockReturnValue({ state: running, actions: liveActions });
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    codingModelServer.readFails = false;
+    fireEvent.focus(window);
+    await waitFor(() => {
+      expect(savedCodingModel()).toBe("model-b");
+    });
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(liveActions.adoptModel).toHaveBeenLastCalledWith("model-a");
+    runtimeHookMock.mockReturnValue({ state: idle, actions: liveActions });
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(liveActions.adoptModel).toHaveBeenLastCalledWith("model-b");
   });
 
   it("keeps a chosen model whose check failed, names it, and leaves the picker to usable ones", async () => {
@@ -11878,10 +11952,17 @@ describe("turn revert (B3, S04)", () => {
     renderWorkbench(runningState());
 
     expect(revertHookMock).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: "run-1", live: true, revision: 4 }),
+      expect.objectContaining({ runId: "run-1", live: true, revision: 4, settled: false }),
     );
+    expect(revertHookMock).not.toHaveBeenCalledWith(expect.objectContaining({ settled: true }));
     expect(screen.queryByRole("region", { name: "Last request" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo last request" })).not.toBeInTheDocument();
+  });
+
+  it("states nothing as settled while there is no run", () => {
+    renderWorkbench(liveState({ run: { status: "ready", value: null, error: null } }));
+
+    expect(revertHookMock).not.toHaveBeenCalledWith(expect.objectContaining({ settled: true }));
   });
 
   // #3904 AC3: the server may still hold a healthy settled run's runtime for the undo window, so its

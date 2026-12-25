@@ -183,6 +183,15 @@ describe("coding model preference (#4849: kept by the server)", () => {
     expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBe("gemma-4-31b-it");
   });
 
+  it("keeps a pick made while the first read was on its way and then failed", async () => {
+    server.readFails = true;
+    const loading = loadSavedCodingModel();
+    rememberCodingModel("gemma-4-31b-it");
+    await loading;
+
+    expect(savedCodingModel()).toBe("gemma-4-31b-it");
+  });
+
   it("never lets an older browser copy overwrite a pick made before the server answered", async () => {
     server.choice = "gpt-5.4";
     window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "old-model");

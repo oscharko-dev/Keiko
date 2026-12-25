@@ -2,6 +2,8 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchRuntimeRevertChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
+import { GIT_REPOSITORY_STATE_INVALIDATED_EVENT } from "@/app/components/desktop/widgets/cards/git-repository-state-events";
+import { notifyWorkspaceFileMutated } from "@/app/components/desktop/widgets/cards/workspace-file-events";
 import {
   CODING_WORKBENCH_REVERT_REFRESH_DEBOUNCE_MS,
   useCodingWorkbenchRevert,
@@ -128,6 +130,42 @@ describe("useCodingWorkbenchRevert", () => {
     await elapse();
 
     expect(result.current.git).toEqual({ ...git, uncommittedCount: 0 });
+  });
+
+  it.each([
+    [
+      "a Git change",
+      (): boolean => window.dispatchEvent(new Event(GIT_REPOSITORY_STATE_INVALIDATED_EVENT)),
+      2,
+    ],
+    [
+      "the person's file save",
+      (): void => notifyWorkspaceFileMutated("/p", { provenance: "local" }),
+      2,
+    ],
+    ["an agent's write", (): void => notifyWorkspaceFileMutated("/p", { provenance: "agent" }), 1],
+  ])("reads a settled run again only for what is the person's: %s", async (_name, emit, reads) => {
+    renderHook(() => useCodingWorkbenchRevert({ ...LIVE, live: false, settled: true }));
+    await elapse();
+
+    act(() => {
+      emit();
+    });
+    await elapse();
+
+    expect(getRevertStateMock).toHaveBeenCalledTimes(reads);
+  });
+
+  it("does not read a live run again when the person returns", async () => {
+    renderHook(() => useCodingWorkbenchRevert(LIVE));
+    await elapse();
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await elapse();
+
+    expect(getRevertStateMock).toHaveBeenCalledOnce();
   });
 
   it("coalesces a burst of revisions and settled tools into one read", async () => {

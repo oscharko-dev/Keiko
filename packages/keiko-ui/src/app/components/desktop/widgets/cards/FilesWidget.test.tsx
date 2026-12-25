@@ -4329,6 +4329,21 @@ describe("Files reads refused while the session was gone", () => {
     expect(screen.queryByText(/not connected/u)).not.toBeInTheDocument();
   });
 
+  it("forgets the refused folders of a root it left", async () => {
+    vi.mocked(fetchFilesTree)
+      .mockReset()
+      .mockRejectedValueOnce(refused)
+      .mockResolvedValue({ root: "/other", path: "", entries: [], truncated: false });
+    const { rerender } = render(<FilesWidget root="/repo" />);
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    rerender(<FilesWidget root="/other" />);
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(2));
+
+    await returnSession();
+
+    expect(fetchFilesTree).toHaveBeenCalledTimes(2);
+  });
+
   it("asks for its starting folder again", async () => {
     vi.mocked(fetchProjects).mockReset().mockRejectedValueOnce(refused).mockResolvedValue({
       projects: [],

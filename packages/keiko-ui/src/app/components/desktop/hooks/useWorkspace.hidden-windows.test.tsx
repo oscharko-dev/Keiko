@@ -165,7 +165,7 @@ describe("a restored layout with a window the interface does not offer", () => {
   });
 
   it("stores it again when another tab wrote a layout without it", async () => {
-    seed([SHOWN, HIDDEN]);
+    seed([SHOWN, HIDDEN], [LINK]);
     render(<Harness />);
     await settle();
 
@@ -177,6 +177,7 @@ describe("a restored layout with a window the interface does not offer", () => {
       "agents-2",
       "quality-1",
     ]);
+    expect(stored<Connection>(CONN_LS)).toContainEqual(expect.objectContaining(LINK));
   });
 
   it("does not apply again what differs only in where the stored list holds it", async () => {
@@ -258,6 +259,19 @@ describe("a restored layout with a window the interface does not offer", () => {
     await settle();
 
     expect(stored<AppWindow>(WS_LS)).toContainEqual(expect.objectContaining(HIDDEN));
+    expect(stored<AppWindow>(WS_LS)).toHaveLength(128);
+  });
+
+  it("still adds a window while the kept one leaves room", async () => {
+    const many = Array.from({ length: 126 }, (_, index) => win({ id: `agents-${String(index)}` }));
+    seed([...many, HIDDEN]);
+    render(<Harness />);
+
+    act(() => {
+      workspace().api.add("files");
+    });
+    await settle();
+
     expect(stored<AppWindow>(WS_LS)).toHaveLength(128);
   });
 

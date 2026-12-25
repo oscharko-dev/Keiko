@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 
@@ -32,7 +32,11 @@ describe("ActionsMenu", () => {
     const trigger = screen.getByTestId("menu");
     expect(trigger).toHaveAccessibleName("More actions");
     expect(trigger).toHaveAccessibleDescription("2 scheduled continuations");
-    expect(container).toHaveTextContent("2");
+    // The number a sighted person reads; the description alone would not show it.
+    expect(within(container).getByText("2", { exact: true })).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
     expect(await axe(container)).toHaveNoViolations();
   });
 
