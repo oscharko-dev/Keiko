@@ -42,15 +42,15 @@ described in the [release policy](docs/release/release-policy.md).
 - Knowledge Pods: A question about a large Knowledge Pod is no longer answered again just because Keiko's own list of its documents had more pages. #4996
 - Settings and models: Models that refuse a temperature setting no longer fail citations, summaries, commit drafts and Jira drafts. #4996
 - Settings and models: Keiko's own time limits and Stop are no longer shown as a failure of the model provider or MCP server. #4996
-- Start and stop: On Windows, Keiko stalls far less during questions and tool calls, because it no longer rechecks an unchanged settings file through PowerShell on every read. #4996
 - Start and stop: Starting Keiko from a folder it already knows no longer switches new chats to that folder. #4996
+- General: On Windows, Keiko stalls far less during questions and tool calls, because it no longer rechecks an unchanged settings file through PowerShell on every read. #4996
 
 ## 1.9.0
 
 ### Before you update
 
 - Stop Keiko and copy your data folder before you update. The first start of this version upgrades the chat database, and Keiko 1.8.x cannot open it afterwards. To go back, restore the copy. #4967
-- If you installed Keiko with npm, update to this version by hand: stop Keiko and run `npm install --global --ignore-scripts @oscharko-dev/keiko@1.9.0` (on Windows `npm.cmd`), because an npm installation of 1.8.x cannot update itself from the app. #4967
+- If you installed Keiko globally with npm, update to this version by hand: stop Keiko and run `npm install --global --ignore-scripts @oscharko-dev/keiko@1.9.0` (on Windows `npm.cmd`), because an npm installation of 1.8.x cannot update itself from the app. #4967
 
 ### Security
 
@@ -68,7 +68,9 @@ described in the [release policy](docs/release/release-policy.md).
 ### Improved
 
 - Chat: Five Chats answering at once no longer make the rest of the page wait. #4905
+- Coding Workbench: The result of a run is now stated once, in one card. #4967
 - Coding Workbench: The result card of a Coding Workbench run now also says when a commit, push or pull request the run tried did not happen or was not confirmed, why, and offers to try again or to open Git. #4967
+- Git: In a narrow window, the list of files and the differences now stand one above the other. #4967
 - Jira: Jira warns before it sends a change again that Jira did not confirm the first time. #4967
 - Jira: Jira says when only part of the issues was created. #4967
 - Jira: Jira offers to renew access when the token no longer works. #4967
@@ -133,8 +135,8 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Fixed
 
-- A verification with a skipped step is no longer reported as passed and does not prove a commit. Its report and `keiko verify` say "not fully checked"; the exit code of `keiko verify` is unchanged.
-- Coding Workbench: a check that ran and failed is no longer replaced by a different check that passes afterwards on the same change. With Ask for approval and Supervised workspace the commit is then refused until the failed check passes, and the commit card names it. With Full access you can still commit, and the failure is recorded. The open checks are kept while Keiko runs; a restart forgets them.
+- A verification with a skipped step is no longer reported as passed and does not prove a commit. Its report and `keiko verify` say "not fully checked"; the exit code of `keiko verify` is unchanged. #4931
+- Coding Workbench: A check that ran and failed is no longer replaced by a different check that passes afterwards on the same change. With Ask for approval and Supervised workspace the commit is then refused until the failed check passes, and the commit card names it. With Full access you can still commit, and the failure is recorded. The open checks are kept while Keiko runs; a restart forgets them. #4931
 
 ## 1.8.0
 
