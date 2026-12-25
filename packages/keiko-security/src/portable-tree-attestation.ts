@@ -554,7 +554,7 @@ const TREE_WIDE_DIFFERENCES = [
 type EntryDifference = Exclude<TreeDifference, (typeof TREE_WIDE_DIFFERENCES)[number]>;
 
 function isEntryDifference(field: TreeDifference): field is EntryDifference {
-  return !TREE_WIDE_DIFFERENCES.some((treeWide) => treeWide === field);
+  return !(TREE_WIDE_DIFFERENCES as readonly TreeDifference[]).includes(field);
 }
 
 function entryDifferences(left: TreeEntrySnapshot, right: TreeEntrySnapshot): TreeDifference[] {
@@ -1134,31 +1134,36 @@ export async function attestPortableSidecarTree(
   operation: PortableTreeKht1Operation,
   selectedRelativePaths?: readonly string[],
 ): Promise<PortableSidecarTreeAttestation> {
-  const confirm = writerCheck(operation);
-  let earlier: TreeLook | undefined;
+  const look = (earlier?: TreeLook): Promise<PortableSidecarTreeAttestation> =>
+    runTreeMachineAsync(
+      portableTreeMachine(root, "sidecar", selectedRelativePath, selectedRelativePaths, earlier),
+      operation,
+    );
   try {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return await runTreeMachineAsync(
-          portableTreeMachine(
-            root,
-            "sidecar",
-            selectedRelativePath,
-            selectedRelativePaths,
-            earlier,
-          ),
-          operation,
-        );
-      } catch (error) {
-        earlier = repeatableLook(error);
-        if (earlier === undefined || confirm === undefined || attempt > MAX_REPEATS) throw error;
-        await assertTrustedWriters(root, earlier, confirm, operation);
-        logAttestationRepeat(operation.securityLogSink, attempt, error);
-      }
-    }
+    return await settledLook(root, operation, look);
   } catch (error) {
     logAttestationFailure(operation.securityLogSink, "async", error);
     throw error;
+  }
+}
+
+/** Looks again where only change times moved and nobody else may write, at most `MAX_REPEATS` times. */
+async function settledLook(
+  root: string,
+  operation: PortableTreeKht1Operation,
+  look: (earlier?: TreeLook) => Promise<PortableSidecarTreeAttestation>,
+  earlier?: TreeLook,
+  attempt = 1,
+): Promise<PortableSidecarTreeAttestation> {
+  try {
+    return await look(earlier);
+  } catch (error) {
+    const repeatable = repeatableLook(error);
+    const confirm = writerCheck(operation);
+    if (repeatable === undefined || confirm === undefined || attempt > MAX_REPEATS) throw error;
+    await assertTrustedWriters(root, repeatable, confirm, operation);
+    logAttestationRepeat(operation.securityLogSink, attempt, error);
+    return settledLook(root, operation, look, repeatable, attempt + 1);
   }
 }
 

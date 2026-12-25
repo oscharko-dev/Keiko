@@ -27,7 +27,7 @@ const TOO_LARGE: RouteResult = {
 };
 
 function isDecision(value: unknown): value is UnguardedDecision {
-  return UNGUARDED_DECISIONS.some((decision) => decision === value);
+  return (UNGUARDED_DECISIONS as readonly unknown[]).includes(value);
 }
 
 function isRunId(value: unknown): value is string {

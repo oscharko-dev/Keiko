@@ -5,7 +5,6 @@
  */
 
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
-import type { CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import type { GitSyncExecuteRequest } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
@@ -195,6 +194,7 @@ import {
   responseCorrelationIdOf,
 } from "./bff-correlation";
 import {
+  CodingModelChoiceWire,
   isGitCloneKept,
   isInconclusiveReadinessProbe,
   type GitCloneKept,

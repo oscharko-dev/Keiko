@@ -59,7 +59,7 @@ export async function answerUnprotectedQuestion(
     return sendUnprotectedAnswer({ subject: "check", decision, runId: question.runId });
   if (decision === "decline") return declineStart(question.requestId);
   const taken = await sendUnprotectedAnswer({ subject: "run", decision });
-  for (const [requestId, settle] of [...waiting]) if (!declining.has(requestId)) settle(decision);
+  for (const [requestId, settle] of waiting) if (!declining.has(requestId)) settle(decision);
   return taken;
 }
 

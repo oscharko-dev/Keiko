@@ -1939,7 +1939,7 @@ async function attemptWithDecisions(
   let attempt = await attemptCheck();
   for (let asked = 0; asked < MAX_DECISIONS_PER_CHECK && attempt.outcome === "threw"; asked += 1) {
     if (!(await settled(attempt.error))) break;
-    attempt = await attemptCheck();
+    attempt = await attemptCheck(); // NOSONAR typescript:S9382 -- each attempt follows the person's answer to the one before
   }
   return attempt;
 }

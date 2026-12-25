@@ -75,6 +75,7 @@ import {
   RUNTIME_CONFINEMENT_UNAVAILABLE_OPERATION,
   RUNTIME_MACOS_SEATBELT_FALLBACK_OPERATION,
   RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION,
+  recordLaunchPhase,
 } from "./codingRuntimeActivityOperations.js";
 import {
   invalidRequest,
@@ -95,7 +96,6 @@ import {
   type WindowsLaunchVerdict,
   type MacosProcessGuardUnavailable,
 } from "./nativeRuntimeProcessTree.js";
-import { recordLaunchPhase } from "./codingRuntimeActivityOperations.js";
 import {
   prepareRuntimeGatewayProcessSandbox,
   recordRuntimeGatewayConfinementSpawned,
