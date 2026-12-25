@@ -526,6 +526,10 @@ describe("POSIX lifecycle security-log wiring (#3532)", () => {
       // Setup reads the registration it replaces: a refused path there leaves its line.
       expect(typeof commandSecurityFactory(commandMocks.portable.mock.calls[1])).toBe("function");
       expect(commandMocks.portable.mock.calls[2]).toEqual([["status"], commandIo, {}]);
+      await expect(
+        Promise.resolve(runCli(["portable", "resolve-root"], commandIo, {})),
+      ).resolves.toBe(43);
+      expect(typeof commandSecurityFactory(commandMocks.portable.mock.calls[3])).toBe("function");
       expect(commandMocks.loadActivityLog).not.toHaveBeenCalled();
     },
   );

@@ -364,6 +364,12 @@ function runAuditCommand(
   );
 }
 
+const LOGGED_PORTABLE_COMMANDS: ReadonlySet<string | undefined> = new Set([
+  "launch",
+  "setup",
+  "resolve-root",
+]);
+
 function runPortableCommand(
   rest: readonly string[],
   io: CliIo,
@@ -375,13 +381,12 @@ function runPortableCommand(
   const layoutEvidence = installLayoutOverrideEvidence(env);
   // `launch` reaches `keiko start`, whose lifecycle evidence is recorded on every platform (#3532):
   // without the sink a macOS or Linux launch left no health, browser-handoff, failure or
-  // provisioned-config line. The other operations emit only on Windows or after a layout override.
-  // `setup` reads the registration it replaces, and a refused path there leaves its line too.
+  // provisioned-config line. `setup` and `resolve-root` read the registration, and a refused path
+  // there leaves its line too. `status` stays free of log lines on every platform.
   const needsDeferredLog =
     layoutEvidence !== undefined ||
     process.platform === "win32" ||
-    command === "launch" ||
-    command === "setup";
+    LOGGED_PORTABLE_COMMANDS.has(command);
   if (!needsDeferredLog || noShortcutOperation) {
     return runPortableCli(rest, io, env);
   }

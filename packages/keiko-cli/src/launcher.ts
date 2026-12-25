@@ -73,6 +73,7 @@ import {
   emitCliWindowsSystemFailure,
   type CliSecurityLogSinkFactory,
 } from "./security-log.js";
+import { safeForTerminal } from "./terminal-text.js";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 
 type LauncherSubcommand = "install" | "remove" | "status";
@@ -431,7 +432,7 @@ function cmdInstall(
 
 type RemoveOutcome = "missing" | "refused" | "would-delete" | "removed";
 
-// F1 remove-time barrier: even though parseEntry filters out-of-bounds entries at load
+// F1 remove-time barrier: even though parseState filters out-of-bounds entries at load
 // time, we repeat the containment check here so a state row that bypassed the parser
 // (e.g. via a future call site without homedir context) cannot reach `unlinkSync` with
 // an attacker-controlled path. The throw is caught by `runLauncherCli` and surfaced as
@@ -444,7 +445,7 @@ function processRemoveEntry(
 ): RemoveOutcome {
   assertRealpathContained(launcherFor(entry.platform).installDirFor(homedir), entry.path);
   if (!existsSync(entry.path)) {
-    io.out(`missing: ${entry.path} (already gone — state cleared)\n`);
+    io.out(`missing: ${safeForTerminal(entry.path)} (already gone — state cleared)\n`);
     return "missing";
   }
   // KEIKO-0795: an unreadable recorded shortcut (directory, permissions, EIO) used to
@@ -454,21 +455,23 @@ function processRemoveEntry(
   try {
     existing = readFileSync(entry.path, "utf8");
   } catch (error) {
-    io.err(`refusing: ${entry.path} (unreadable — ${errorCodeOf(error)}; not deleted)\n`);
+    io.err(
+      `refusing: ${safeForTerminal(entry.path)} (unreadable — ${errorCodeOf(error)}; not deleted)\n`,
+    );
     return "refused";
   }
   if (hashContent(existing) !== entry.contentSha256) {
     io.err(
-      `refusing: ${entry.path} (content does not match the launcher Keiko generated; not deleted)\n`,
+      `refusing: ${safeForTerminal(entry.path)} (content does not match the launcher Keiko generated; not deleted)\n`,
     );
     return "refused";
   }
   if (args.dryRun || args.explain) {
-    io.out(`would-delete: ${entry.path}\n`);
+    io.out(`would-delete: ${safeForTerminal(entry.path)}\n`);
     return "would-delete";
   }
   unlinkSync(entry.path);
-  io.out(`removed: ${entry.path}\n`);
+  io.out(`removed: ${safeForTerminal(entry.path)}\n`);
   return "removed";
 }
 
@@ -555,18 +558,18 @@ function cmdStatus(io: CliIo, deps: RecordedLaunchersContext): number {
   }
   for (const entry of state.entries) {
     if (!existsSync(entry.path)) {
-      io.out(`${entry.path}\tmissing\n`);
+      io.out(`${safeForTerminal(entry.path)}\tmissing\n`);
       continue;
     }
     let existing: string;
     try {
       existing = readFileSync(entry.path, "utf8");
     } catch {
-      io.out(`${entry.path}\tunreadable\n`);
+      io.out(`${safeForTerminal(entry.path)}\tunreadable\n`);
       continue;
     }
     const matches = hashContent(existing) === entry.contentSha256;
-    io.out(`${entry.path}\t${matches ? "ok" : "modified"}\n`);
+    io.out(`${safeForTerminal(entry.path)}\t${matches ? "ok" : "modified"}\n`);
   }
   return 0;
 }

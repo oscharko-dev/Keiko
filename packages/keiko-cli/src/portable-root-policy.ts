@@ -1,9 +1,10 @@
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, parse, relative, resolve, sep, win32 } from "node:path";
+import { dirname, join, relative, resolve, win32 } from "node:path";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import { isSystemManagedPortableRoot } from "@oscharko-dev/keiko-security/portable-root-policy";
 import { assertWindowsLocalVolume } from "@oscharko-dev/keiko-security/windows-local-volume";
+import { entryAt, firstLinkOn } from "./launcher-paths.js";
 import type { PortableTarget } from "./portable-shared.js";
 
 function normalizedPath(path: string): string {
@@ -23,7 +24,7 @@ function pathInsideRepository(root: string, normalized: string): boolean {
   let cursor = resolve(root);
   for (;;) {
     // Asked without following: a `.git` that is a link must not be looked through either.
-    if (lstatSync(join(cursor, ".git"), { throwIfNoEntry: false }) !== undefined) {
+    if (entryAt(join(cursor, ".git")) !== undefined) {
       const repo = normalizedPath(cursor);
       return normalized === repo || normalized.startsWith(`${repo}/`);
     }
@@ -52,18 +53,12 @@ function isVolumeRoot(path: string, target: PortableTarget): boolean {
   return dirname(full) === full;
 }
 
-// Walked from the top, so that nothing beneath a link is ever looked at: the link's target can be a
-// network share, and on Windows looking at it already contacts that host.
+// An install root is written to and later removed, so a folder above it that the system does not let
+// us look at ends the check with that error instead of being passed over.
 function assertNoSymlinkedAncestor(path: string): void {
-  const full = resolve(path);
-  let cursor = parse(full).root;
-  for (const part of relative(cursor, full).split(sep)) {
-    cursor = join(cursor, part);
-    const entry = lstatSync(cursor, { throwIfNoEntry: false });
-    if (entry === undefined) return;
-    if (entry.isSymbolicLink()) {
-      throw new Error("managed install root must not use symlinked ancestors");
-    }
+  const link = firstLinkOn(path, (part) => lstatSync(part, { throwIfNoEntry: false }));
+  if (link !== undefined) {
+    throw new Error("managed install root must not use symlinked ancestors");
   }
 }
 

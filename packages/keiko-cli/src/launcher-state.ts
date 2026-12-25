@@ -32,7 +32,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import {
   atomicPublishRename,
   WINDOWS_ATOMIC_RENAME_BACKOFF_MS,
@@ -42,10 +42,12 @@ import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
   isRealpathContained,
   isSpelledWithin,
+  isSpellingOf,
   resolveWithExistingAncestor,
 } from "./launcher-paths.js";
 import { emitStatePathRefusal } from "./security-log.js";
 import { STAGING_OWNERSHIP_MARKER } from "./state-paths.js";
+import { safeForTerminal } from "./terminal-text.js";
 
 export const LAUNCHER_STATE_VERSION = 1 as const;
 const STATE_FILE_NAME = "launcher-state.json";
@@ -110,16 +112,24 @@ function parseEntryShape(raw: unknown): LauncherStateEntry | null {
   return { path, platform, contentSha256, createdAt };
 }
 
+// A shortcut recorded while the home folder was reached through another link is still Keiko's own.
+// Only a path that ends like a shortcut of this home folder gets that second look.
+function isBelowRespelledHome(homedir: string, approvedDir: string, path: string): boolean {
+  const ending = sep + join(relative(homedir, approvedDir), basename(path));
+  return path.endsWith(ending) && isSpellingOf(homedir, path.slice(0, -ending.length));
+}
+
 function isEntryContained(entry: LauncherStateEntry, options: ParseOptions): boolean {
   if (options.homedir === undefined) return true;
   const approvedDir = launcherFor(entry.platform).installDirFor(options.homedir);
   // The spelling is judged first: the containment check itself reads the file system.
   const spelledInside =
     isSpelledWithin(approvedDir, entry.path) ||
-    isSpelledWithin(resolveWithExistingAncestor(approvedDir), entry.path);
+    isSpelledWithin(resolveWithExistingAncestor(approvedDir), entry.path) ||
+    isBelowRespelledHome(options.homedir, approvedDir, entry.path);
   if (spelledInside && isRealpathContained(approvedDir, entry.path)) return true;
   options.onWarn?.(
-    `keiko launcher: refusing tampered state entry — path is outside the approved directory.\n  approved: ${approvedDir}\n  path:     ${entry.path}\n`,
+    `keiko launcher: refusing tampered state entry — path is outside the approved directory.\n  approved: ${approvedDir}\n  path:     ${safeForTerminal(entry.path)}\n`,
   );
   return false;
 }

@@ -35,6 +35,7 @@ export async function resolveManagedNativeUiRuntime(
   env: EnvSource,
   home: string,
   platform: NodeJS.Platform,
+  securityLogSink?: SecurityLogSink,
 ): Promise<NativeUiRuntime | undefined> {
   if (
     !new Set(["linux", "darwin"]).has(platform) ||
@@ -42,7 +43,7 @@ export async function resolveManagedNativeUiRuntime(
   )
     return undefined;
   const { attestedPortableInstallRecord } = await import("./portable-install.js");
-  const installed = attestedPortableInstallRecord(stateDir, env, home);
+  const installed = attestedPortableInstallRecord(stateDir, env, home, { securityLogSink });
   if (installed?.registration.status !== "managed") return undefined;
   const nativePlatform = nativeUiPlatform(installed.target);
   if (nativePlatform !== platform) return undefined;

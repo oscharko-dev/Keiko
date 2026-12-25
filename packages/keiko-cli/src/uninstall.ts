@@ -687,9 +687,10 @@ function refuseStateRemovalOnCorruptRegistration(
   opts: UninstallOptions,
   io: CliIo,
   stateDir: string,
+  securityLogSink: SecurityLogSink | undefined,
 ): boolean {
   if (!opts.scopes.state) return false;
-  if (!isPortableInstallRegistrationCorrupt(stateDir)) return false;
+  if (!isPortableInstallRegistrationCorrupt(stateDir, securityLogSink)) return false;
   io.err(
     "keiko uninstall: refusing to proceed — portable install registration is corrupt. " +
       "Repair or remove the file at .keiko/portable-install-state.json before retrying.\n",
@@ -709,6 +710,7 @@ function uninstallPreflight(
   opts: UninstallOptions,
   io: CliIo,
   stateDir: string,
+  securityLogSink: SecurityLogSink | undefined,
 ): UninstallPreflight {
   // PR-review follow-up (Codex thread 3771542616): only inspect the state directory when
   // a scope that actually touches it is selected. --scripts alone must not lstat an
@@ -719,7 +721,7 @@ function uninstallPreflight(
   if (stateRoot !== undefined && refuseUnsafeStateRoot(opts, io, stateRoot)) {
     return { refused: true, stateRoot };
   }
-  if (refuseStateRemovalOnCorruptRegistration(opts, io, stateDir)) {
+  if (refuseStateRemovalOnCorruptRegistration(opts, io, stateDir, securityLogSink)) {
     return stateRoot === undefined ? { refused: true } : { refused: true, stateRoot };
   }
   return stateRoot === undefined ? { refused: false } : { refused: false, stateRoot };
@@ -1305,7 +1307,7 @@ async function executeUninstall(
   stateDir: string,
   activity: Extract<PreparedUninstallActivity, { readonly kind: "ready" }>,
 ): Promise<number> {
-  const preflight = uninstallPreflight(opts, io, stateDir);
+  const preflight = uninstallPreflight(opts, io, stateDir, activity.sink);
   if (preflight.refused) {
     emitUninstallFailure(activity, "UninstallPreflightError", "preflight-refused");
     return 1;

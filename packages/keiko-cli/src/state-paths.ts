@@ -64,7 +64,11 @@ import {
 } from "@oscharko-dev/keiko-security";
 import { isLauncherSecretFileName } from "./launcher-secret-file.js";
 import { isSafeArtifactStageFileName } from "@oscharko-dev/keiko-security/fs-hardening";
-import { assertRealpathContained, resolveWithExistingAncestor } from "./launcher-paths.js";
+import {
+  assertRealpathContained,
+  linksStayWithin,
+  resolveWithExistingAncestor,
+} from "./launcher-paths.js";
 import {
   ACTIVITY_LOG_MANIFEST_DIRECTORY_NAME,
   isSegmentManifestFileName,
@@ -175,10 +179,9 @@ export function resolveContainedStateDir(
   const explicit = explicitStateDirSource(env, stateDirArg);
   const selected = explicit ?? { source: "default state directory", value: DEFAULT_STATE_DIR_NAME };
   const resolved = resolve(cwd, selected.value);
-  const workspaceState = resolved === resolve(cwd, DEFAULT_STATE_DIR_NAME);
-  const workspaceBound = explicit === undefined || workspaceState;
+  const workspaceBound = resolved === resolve(cwd, DEFAULT_STATE_DIR_NAME);
   try {
-    assertRealpathContained(workspaceBound ? cwd : home, resolved);
+    assertStateDirContained(cwd, home, resolved);
   } catch (e) {
     if (e instanceof LauncherError && e.code === "PATH_ESCAPE") {
       throw new LauncherError(
@@ -190,6 +193,16 @@ export function resolveContainedStateDir(
     throw e;
   }
   return resolved;
+}
+
+// A cloned folder or an unpacked archive can carry a `.keiko` that is a link. Its text is judged
+// before anything resolves it. A folder the person named is their own choice and may be a link.
+function assertStateDirContained(cwd: string, home: string, stateDir: string): void {
+  const workspaceBound = stateDir === resolve(cwd, DEFAULT_STATE_DIR_NAME);
+  if (workspaceBound && !linksStayWithin(cwd, stateDir)) {
+    throw new LauncherError("PATH_ESCAPE", "keiko: the state directory leads out of its folder.");
+  }
+  assertRealpathContained(workspaceBound ? cwd : home, stateDir);
 }
 
 function foldedForPlatform(value: string, platform: NodeJS.Platform): string {

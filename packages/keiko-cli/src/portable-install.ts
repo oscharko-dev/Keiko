@@ -1667,8 +1667,8 @@ function preparePortableSetup(
 // the file with a new setup-failed record, erasing the locator and hashes the operator
 // needs to recover the pre-existing managed installation. Extracted so setupPortable stays
 // under the max-lines-per-function ceiling.
-function refuseCorruptRegistration(stateDir: string): void {
-  if (!isPortableInstallRegistrationCorrupt(stateDir)) return;
+function refuseCorruptRegistration(options: SetupPortableOptions): void {
+  if (!isPortableInstallRegistrationCorrupt(options.stateDir, options.securityLogSink)) return;
   throw new PortableSetupFailureRecordedError(
     new Error(
       "portable install registration is corrupt; repair or remove " +
@@ -1693,7 +1693,7 @@ export function setupPortable(
   let createdManagedInstall = false;
   let registrationBeforeSetup: PortableInstallRegistration | undefined;
   try {
-    refuseCorruptRegistration(options.stateDir);
+    refuseCorruptRegistration(options);
     registrationBeforeSetup = readSetupRegistration(options);
     assertSamePathSetupAttested(options);
     const source = validatePortableInputRoot(options, options.portableRoot);

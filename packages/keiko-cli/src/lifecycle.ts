@@ -1781,7 +1781,13 @@ async function startOrReuseUi(
   try {
     native =
       deps.nativeUiRuntime ??
-      (await resolveManagedNativeUiRuntime(options.stateDir, env, deps.home, deps.platform));
+      (await resolveManagedNativeUiRuntime(
+        options.stateDir,
+        env,
+        deps.home,
+        deps.platform,
+        deps.securityLogSink,
+      ));
   } catch {
     emitNativeUiOwnership(deps.securityLogSink, "admission", "refused");
     io.err("keiko start: installed native runtime could not be verified.\n");

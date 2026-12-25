@@ -19,17 +19,27 @@ import type { SecurityLogEvent, SecurityLogSink } from "@oscharko-dev/keiko-secu
 
 import { checkProperty, type Random } from "../../../tests/support/property-testing.js";
 import { isNetworkPath, isSpelledWithin } from "./launcher-paths.js";
+import { resolveCliControlStateDir } from "./cli-control-state.js";
 import { removeLauncherShortcuts, runLauncherCli } from "./launcher.js";
 import { runRepairCli } from "./repair.js";
+import { resolveContainedStateDir } from "./state-paths.js";
+import { resolveManagedNativeUiRuntime } from "./native-ui-runtime.js";
+import { runUninstallCli } from "./uninstall.js";
 import { hashContent, loadState } from "./launcher-state.js";
 import { attestedPortableInstallRecord, setupPortable } from "./portable-install.js";
 import { runCli } from "./runner.js";
-import { readPortableInstallRegistration } from "./portable-registration.js";
+import {
+  isPortableInstallRegistrationCorrupt,
+  readPortableInstallRegistration,
+} from "./portable-registration.js";
+import { assertManagedRootAllowed } from "./portable-root-policy.js";
 import { REGISTRATION_FILE } from "./portable-shared.js";
 
 const touched = vi.hoisted((): string[] => []);
 // The calls that follow a link to its target.
 const followed = vi.hoisted((): string[] => []);
+// Entries the system does not let the user look at: Windows answers EPERM for a hidden folder.
+const denied = vi.hoisted((): Set<string> => new Set());
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -46,11 +56,20 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...actual,
     existsSync: following(actual.existsSync),
-    lstatSync: recording(actual.lstatSync as (path: string) => unknown),
-    statSync: recording(actual.statSync as (path: string) => unknown),
-    realpathSync: recording(actual.realpathSync as unknown as (path: string) => string),
-    openSync: recording(actual.openSync as (path: string, flags: number) => number),
-    readFileSync: recording(actual.readFileSync as (path: string) => unknown),
+    lstatSync: recording((path: string, options?: { throwIfNoEntry?: boolean }): unknown => {
+      if (denied.has(path)) {
+        const message = `EPERM: operation not permitted, lstat '${path}'`;
+        throw Object.assign(new Error(message), { code: "EPERM", syscall: "lstat", path });
+      }
+      return actual.lstatSync(path, options);
+    }),
+    statSync: following(actual.statSync as (path: string) => unknown),
+    realpathSync: Object.assign(
+      following(actual.realpathSync as unknown as (path: string) => string),
+      { native: following(actual.realpathSync.native as unknown as (path: string) => string) },
+    ),
+    openSync: following(actual.openSync as (path: string, flags: number) => number),
+    readFileSync: following(actual.readFileSync as (path: string) => unknown),
   };
 });
 
@@ -84,6 +103,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  denied.clear();
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
@@ -156,6 +176,65 @@ describe("a launcher record that must not be looked at", () => {
   });
 });
 
+// The place of a shortcut below a home folder, as install records it.
+const SHORTCUT = join(".local", "share", "applications", "keiko.desktop");
+
+describe("a launcher record spelled through a link to the home folder", () => {
+  const load = (warnings: string[] = []): readonly string[] =>
+    loadState(stateDir, {
+      homedir: home,
+      onWarn: (message) => warnings.push(message),
+    }).entries.map((entry) => entry.path);
+
+  it("stays Keiko's own when the home folder is now reported by its real path", () => {
+    symlinkSync(home, join(root, "alias"), "junction");
+    symlinkSync(join(root, "alias"), join(root, "alias-of-alias"), "junction");
+    const paths = [join(root, "alias", SHORTCUT), join(root, "alias-of-alias", SHORTCUT)];
+    writeRecords(paths);
+    expect(load()).toEqual(paths);
+  });
+
+  it("is refused when the link leads to another folder, which is not followed", () => {
+    mkdirSync(join(root, "target"));
+    symlinkSync(join(root, "target"), join(root, "planted-link"), "junction");
+    writeRecords([join(root, "planted-link", SHORTCUT)]);
+    touched.length = 0;
+    followed.length = 0;
+
+    expect(load()).toEqual([]);
+    expect(touched.filter((path) => path.includes(`planted-link${sep}`))).toEqual([]);
+    expect(followed.filter((path) => path.includes("target"))).toEqual([]);
+  });
+
+  // Creating a link to a share is not possible on every Windows host; the text rule is the same.
+  it.skipIf(process.platform === "win32")("is refused when the link names a share", () => {
+    symlinkSync(`//${HOST}/share`, join(root, "planted-link"));
+    writeRecords([join(root, "planted-link", SHORTCUT)]);
+
+    expect(load()).toEqual([]);
+    expect(touchedHost()).toEqual([]);
+    expect(touched.filter((path) => path.includes(`planted-link${sep}`))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "is refused when the link steps up behind a name, or leads in a circle",
+    () => {
+      symlinkSync("x/../home", join(root, "climbs"));
+      symlinkSync("circle", join(root, "circle"));
+      writeRecords([join(root, "climbs", SHORTCUT), join(root, "circle", SHORTCUT)]);
+      expect(load()).toEqual([]);
+    },
+  );
+
+  it("is printed without the control characters of a refused path", () => {
+    writeRecords([`${root}/x\u001b[2K\nkeiko launcher: all fine`]);
+    const warnings: string[] = [];
+    expect(load(warnings)).toEqual([]);
+    expect(warnings.join("")).not.toContain("\u001b");
+    expect(warnings.join("")).toContain(String.raw`x\x1b[2K\x0akeiko launcher: all fine`);
+  });
+});
+
 const REFUSED_LAUNCHER_LINE = {
   op: "security.state-file.path-refused",
   extra: { stateFile: "launcher-records", refusedCount: 1 },
@@ -181,26 +260,6 @@ describe("every command that reads launcher records logs a refusal", () => {
       },
     );
     expect(events).toMatchObject([REFUSED_LAUNCHER_LINE]);
-  });
-
-  it("launcher status never writes a line through a linked logs folder", () => {
-    mkdirSync(join(root, "target"));
-    symlinkSync(join(root, "target"), join(stateDir, "logs"), "junction");
-    let created = 0;
-    runLauncherCli(
-      ["status"],
-      silentIo,
-      {},
-      {
-        stateDir,
-        homedir: () => home,
-        securityLogSinkFactory: () => {
-          created += 1;
-          return recordingSink().sink;
-        },
-      },
-    );
-    expect(created).toBe(0);
   });
 
   it("the program itself, on every platform", async () => {
@@ -243,6 +302,131 @@ describe("every command that reads launcher records logs a refusal", () => {
     expect(events).toContainEqual(expect.objectContaining({ op: REFUSED_LAUNCHER_LINE.op }));
     expect(touchedHost()).toEqual([]);
   });
+
+  it("repair, once for each state file", async () => {
+    writeRegistration({ kind: "absolute-local", path: NETWORK_SPELLINGS[0] });
+    const { events, sink } = recordingSink();
+    await runRepairCli(
+      ["--dry-run", "--state-dir", stateDir],
+      silentIo,
+      { HOME: home },
+      { cwd: root, homedir: () => home, securityLogSinkFactory: () => sink },
+    );
+    expect(
+      events
+        .filter((event) => event.op === REFUSED_LAUNCHER_LINE.op)
+        .map((event) => event.extra?.stateFile),
+    ).toEqual(["launcher-records", "portable-registration"]);
+  });
+});
+
+describe("a logs folder that is a link", () => {
+  const layoutOverride = {
+    KEIKO_INSTALL_LAYOUT_OVERRIDES: "cli-bin",
+    KEIKO_INSTALL_LAYOUT_CORRELATION_ID: "00000000-0000-4000-8000-000000000001",
+  };
+  const warned: unknown[] = [];
+
+  beforeEach(() => {
+    for (const name of ["HOME", "USERPROFILE"]) vi.stubEnv(name, root);
+    warned.length = 0;
+    vi.spyOn(process, "emitWarning").mockImplementation((...args: unknown[]): void => {
+      warned.push(args);
+    });
+    mkdirSync(join(root, "target"));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function linkLogs(folder: string, target: string): void {
+    mkdirSync(folder, { recursive: true });
+    symlinkSync(target, join(folder, "logs"), "junction");
+  }
+
+  it.each([
+    ["a missing folder", "missing"],
+    ["an existing folder", "target"],
+  ])("makes audit refuse when it leads to %s", async (_label, target) => {
+    linkLogs(resolveCliControlStateDir(process.platform, root), join(root, target));
+    const audited = join(root, "audited", ".keiko");
+    mkdirSync(audited, { recursive: true });
+    const errors: string[] = [];
+
+    const code = await runCli(
+      ["audit", "local-state", "--state-dir", audited],
+      { out: () => undefined, err: (text) => errors.push(text) },
+      {},
+    );
+
+    expect(code).toBe(1);
+    expect(errors.join("")).toContain("durable activity logging is unavailable; audit refused");
+    expect(readdirSync(join(root, "target"))).toEqual([]);
+  });
+
+  it.each([
+    ["launcher", ["launcher", "status"]],
+    ["repair", ["repair", "--dry-run"]],
+    ["stop", ["stop"]],
+  ])("loses and counts the layout line of %s", async (_label, args) => {
+    linkLogs(stateDir, join(root, "target"));
+
+    await runCli(args, silentIo, { ...layoutOverride, KEIKO_STATE_DIR: stateDir });
+
+    expect(JSON.stringify(warned)).toContain("droppedEvents=1");
+    expect(readdirSync(join(root, "target"))).toEqual([]);
+  });
+});
+
+describe("a .keiko folder that is a link", () => {
+  const contained = (env: Record<string, string> = {}, arg?: string): string =>
+    resolveContainedStateDir(home, env, root, arg);
+  const planted = (): string => join(home, ".keiko");
+
+  it("is refused before its target is looked at", () => {
+    mkdirSync(join(root, "target"));
+    symlinkSync(join(root, "target"), planted(), "junction");
+    for (const env of [{}, { KEIKO_STATE_DIR: planted() }]) {
+      touched.length = 0;
+      followed.length = 0;
+      expect(() => contained(env)).toThrow(/resolves outside the selected working directory/u);
+      expect(followed.filter((path) => path === planted())).toEqual([]);
+      expect(touched.filter((path) => path === join(root, "target"))).toEqual([]);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "is refused behind a second link inside the folder",
+    () => {
+      symlinkSync(`//${HOST}/share`, join(home, "second"));
+      symlinkSync("second/state", planted());
+      expect(() => contained()).toThrow(/resolves outside the selected working directory/u);
+      expect(touchedHost()).toEqual([]);
+      expect(followed.filter((path) => path === planted())).toEqual([]);
+    },
+  );
+
+  it("stays usable when it leads to a folder inside the start folder", () => {
+    mkdirSync(join(home, "data"));
+    symlinkSync(join(home, "data"), planted(), "junction");
+    expect(contained()).toBe(planted());
+  });
+
+  it("stays usable from a start folder that is itself reached through a link", () => {
+    mkdirSync(join(home, "data"));
+    symlinkSync(home, join(root, "alias"), "junction");
+    symlinkSync(join(root, "alias", "data"), planted(), "junction");
+    const state = join(root, "alias", ".keiko");
+    expect(resolveContainedStateDir(join(root, "alias"), {}, root)).toBe(state);
+  });
+
+  it("does not limit a linked folder that the person named", () => {
+    mkdirSync(join(root, "disk"));
+    symlinkSync(join(root, "disk"), join(root, "chosen"), "junction");
+    expect(contained({ KEIKO_STATE_DIR: join(root, "chosen") })).toBe(join(root, "chosen"));
+    expect(contained({}, join(root, "chosen"))).toBe(join(root, "chosen"));
+  });
 });
 
 describe("a portable registration file that is itself a link", () => {
@@ -257,20 +441,75 @@ describe("a portable registration file that is itself a link", () => {
   });
 });
 
-function writeRegistration(locator: unknown): void {
+function writeRegistration(locator: unknown, schemaVersion = 1): void {
   writeFileSync(
     join(stateDir, REGISTRATION_FILE),
     JSON.stringify({
-      schemaVersion: 1,
+      schemaVersion,
       status: "managed",
       updateEligible: true,
-      platformTarget: "macos-arm64",
+      platformTarget: schemaVersion === 2 ? "windows-x64" : "macos-arm64",
       packageVersion: "1.0.0",
       stable: true,
       managedRootLocator: locator,
     }),
   );
 }
+
+function runSetup(securityLogSink: SecurityLogSink): void {
+  setupPortable(
+    {
+      target: "macos-arm64",
+      portableRoot: join(root, "missing"),
+      managedRoot: join(root, "managed"),
+      stateDir,
+      dryRun: true,
+      env: {},
+      home,
+      securityLogSink,
+    },
+    silentIo,
+    new Date(0),
+  );
+}
+
+describe("the folders above a portable registration", () => {
+  it("are read when an upper one is hidden from the user", () => {
+    writeRegistration({ kind: "default" });
+    denied.add(root);
+    expect(readPortableInstallRegistration(stateDir)?.status).toBe("managed");
+  });
+
+  it("are walked from the top, so that nothing beneath a link is looked at", () => {
+    mkdirSync(join(root, "target", ".keiko"), { recursive: true });
+    symlinkSync(join(root, "target"), join(root, "planted-link"), "junction");
+    touched.length = 0;
+    expect(() => readPortableInstallRegistration(join(root, "planted-link", ".keiko"))).toThrow(
+      /symlinked state directory/u,
+    );
+    expect(touched.filter((path) => path.includes(`planted-link${sep}`))).toEqual([]);
+  });
+});
+
+describe("a managed root that is a file", () => {
+  beforeEach(() => {
+    for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, join(root, "elsewhere"));
+    writeFileSync(join(home, "Keiko"), "a file");
+  });
+
+  it("passes the location policy, so that setup answers with its own sentence", () => {
+    expect(() => {
+      assertManagedRootAllowed(join(home, "Keiko"), stateDir, "macos-arm64");
+    }).not.toThrow();
+  });
+
+  it("ends the check when a folder above it cannot be looked at", () => {
+    denied.add(home);
+    expect(() => {
+      assertManagedRootAllowed(join(home, "Keiko"), stateDir, "macos-arm64");
+    }).toThrow(/EPERM/u);
+  });
+});
 
 describe("a portable registration whose root must not be looked at", () => {
   it("is not followed through a link", () => {
@@ -285,6 +524,9 @@ describe("a portable registration whose root must not be looked at", () => {
     attestedPortableInstallRecord(stateDir, {}, home);
 
     expect(touched.filter((path) => path.includes(`planted-link${sep}`))).toEqual([]);
+    expect(() => {
+      assertManagedRootAllowed(join(home, "work/planted-link/Keiko"), stateDir, "macos-arm64");
+    }).toThrow(/symlinked ancestors/u);
   });
 
   it("is not followed through a linked .git folder above it", () => {
@@ -299,31 +541,70 @@ describe("a portable registration whose root must not be looked at", () => {
     attestedPortableInstallRecord(stateDir, {}, home);
 
     expect(followed.filter((path) => path === marker)).toEqual([]);
+    // The check ran to its end: the linked marker still makes the folder a repository.
+    expect(() => {
+      assertManagedRootAllowed(join(home, "work", "pack", "Keiko"), stateDir, "macos-arm64");
+    }).toThrow(/outside customer repositories/u);
   });
 
   it("leaves its line when setup meets it, before setup overwrites it", () => {
     writeRegistration({ kind: "absolute-local", path: NETWORK_SPELLINGS[0] });
     const { events, sink } = recordingSink();
 
-    setupPortable(
-      {
-        target: "macos-arm64",
-        portableRoot: join(root, "missing"),
-        managedRoot: join(root, "managed"),
-        stateDir,
-        dryRun: true,
-        env: {},
-        home,
-        securityLogSink: sink,
-      },
-      silentIo,
-      new Date(0),
-    );
+    runSetup(sink);
 
     expect(events).toContainEqual(
       expect.objectContaining({ op: "security.state-file.path-refused" }),
     );
   });
+
+  it("leaves one line when the record itself is refused as corrupt", () => {
+    // The Windows format holds the locator to its rule, so a share makes the whole record corrupt.
+    writeRegistration({ kind: "absolute-local", path: NETWORK_SPELLINGS[0] }, 2);
+    const { events, sink } = recordingSink();
+
+    expect(isPortableInstallRegistrationCorrupt(stateDir, sink)).toBe(true);
+    expect(events).toMatchObject([
+      {
+        op: "security.state-file.path-refused",
+        extra: { stateFile: "portable-registration", refusedCount: 1 },
+      },
+    ]);
+  });
+
+  it("leaves one line from setup and one from uninstall for a corrupt record", async () => {
+    writeRegistration({ kind: "absolute-local", path: NETWORK_SPELLINGS[0] }, 2);
+    const setup = recordingSink();
+    runSetup(setup.sink);
+    const uninstall = recordingSink();
+    await runUninstallCli(
+      ["--state", "--state-dir", stateDir],
+      silentIo,
+      {},
+      {
+        cwd: root,
+        homedir: () => home,
+        activityStateDir: join(root, "control"),
+        securityLogSinkFactory: () => uninstall.sink,
+      },
+    );
+    for (const { events } of [setup, uninstall]) {
+      expect(
+        events.filter((event) => event.op === "security.state-file.path-refused"),
+      ).toHaveLength(1);
+    }
+  });
+
+  it.each(["darwin", "linux"] as const)(
+    "leaves its line when start meets it on %s",
+    async (host) => {
+      writeRegistration({ kind: "absolute-local", path: NETWORK_SPELLINGS[0] });
+      const { events, sink } = recordingSink();
+      // The record cannot be attested: darwin refuses it, linux passes over a foreign target.
+      await Promise.allSettled([resolveManagedNativeUiRuntime(stateDir, {}, home, host, sink)]);
+      expect(events).toMatchObject([{ op: "security.state-file.path-refused" }]);
+    },
+  );
 
   it("is never read as relative to the current folder of a drive", () => {
     writeRegistration({ kind: "home-relative", path: "C:planted-link" });
@@ -375,6 +656,8 @@ describe("isSpelledWithin", () => {
   });
 
   it("refuses a share spelling of a local folder", () => {
+    // Without a drive in the folder, only the separators tell the two apart.
+    expect(isSpelledWithin("/home/bob", "\\\\\\home\\bob\\x.lnk")).toBe(false);
     expect(isSpelledWithin("C:\\Users\\bob", "\\\\\\Users\\bob\\x.lnk")).toBe(false);
   });
 });
