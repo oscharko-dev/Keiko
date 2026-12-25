@@ -58,6 +58,9 @@ function lineFaults(line: Element, name: string): string[] {
 
 function buildFaults(fold: Element, line: Element, body: Element, name: string): string[] {
   const faults: string[] = [];
+  if (!line.querySelector(".ico, .c-live, .c-fold-nosign"))
+    faults.push(`${name}: a line without a sign`);
+  if (ownLevel(body, ".c-fold-say").length > 1) faults.push(`${name}: two sentences on one level`);
   if (!LEVELS.includes(fold.getAttribute("data-level") ?? ""))
     faults.push(`${name}: unknown level`);
   if (!line.querySelector(".c-fold-name") || !line.querySelector(".c-fold-arrow")) {
@@ -200,13 +203,16 @@ describe("depth on demand", () => {
     arrow = '<span class="c-fold-arrow"><i></i></span>',
   } = {}): string => `<div class="c-fold" data-level="${level}" ${attrs}><div class="c-fold-line">
     <button class="c-fold-toggle" aria-expanded="${String(open)}" aria-controls="${id}">
-    <span class="c-fold-name">${id}</span></button>${line}${arrow}</div>
+    <i class="ico"></i><span class="c-fold-name">${id}</span></button>${line}${arrow}</div>
     <div class="c-fold-body" id="${id}" ${open ? "" : "hidden"}>${body}</div></div>`;
   const inner = fold({ id: "c" });
   const two = '<b class="c-btn"></b><b class="c-btn"></b>';
 
   it("finds nothing wrong with a line built as the rule says", () => {
-    const sound = fold({ level: "error", body: fold({ id: "c", level: "warning" }) });
+    const button = '<b class="c-btn"></b>';
+    const below =
+      fold({ id: "c", level: "warning", line: button }) + fold({ id: "d", line: button });
+    const sound = fold({ level: "error", body: below });
     expect(faultsOf(parse(sound))).toEqual([]);
   });
 
@@ -229,6 +235,11 @@ describe("depth on demand", () => {
     ["a line without name or arrow", fold({ arrow: "" })],
     ["a line without name or arrow", fold({}).replace('class="c-fold-name"', 'class="x"')],
     ["a foreign part on the line", fold({ line: "<p>x</p>" })],
+    ["a line without a sign", fold({}).replace('<i class="ico"></i>', "")],
+    [
+      "two sentences on one level",
+      fold({ body: '<p class="c-fold-say"></p><p class="c-fold-say"></p>' }),
+    ],
     ["a question without a button", fold({ attrs: "data-ask", open: true })],
     ["a foreign part on the line", fold({ line: "<button>x</button>" })],
     [
