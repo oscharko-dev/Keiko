@@ -3,7 +3,7 @@
 import type { CodingWorkbenchRuntimeSseEvent } from "@oscharko-dev/keiko-contracts";
 import { useEffect, useReducer } from "react";
 
-import type { MessageKey } from "@/lib/i18n-messages.en";
+import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
 
 type ActivityType =
   "step" | "approval" | "approved" | "rejected" | "stopped" | "open" | "run" | "delivery";
@@ -12,7 +12,7 @@ export interface ActivityEvent {
   id?: string;
   type: ActivityType;
   text?: string;
-  labelKey?: MessageKey;
+  labelKey?: WidgetMessageKey;
   agent?: string;
   tool?: string;
   time: number;
@@ -37,7 +37,7 @@ type RuntimeEvent = Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-eve
 
 const RUNTIME_EVENT_PRESENTATION: Record<
   RuntimeEvent["eventKind"],
-  { type: ActivityType; labelKey: MessageKey }
+  { type: ActivityType; labelKey: WidgetMessageKey }
 > = {
   "runtime-started": { type: "run", labelKey: "activity.event.runtimeStarted" },
   "runtime-stopped": { type: "stopped", labelKey: "activity.event.runtimeStopped" },
@@ -82,7 +82,7 @@ const RUNTIME_EVENT_PRESENTATION: Record<
 // 2026-09-10). The closed outcome vocabulary maps onto the activity kinds it already has.
 const OPERATOR_DECISION_SETTLED: Record<
   NonNullable<RuntimeEvent["auxiliaryOutcome"]>,
-  { type: ActivityType; labelKey: MessageKey }
+  { type: ActivityType; labelKey: WidgetMessageKey }
 > = {
   accepted: { type: "approved", labelKey: "activity.event.operatorDecisionAccepted" },
   denied: { type: "rejected", labelKey: "activity.event.operatorDecisionDenied" },
@@ -93,7 +93,7 @@ const OPERATOR_DECISION_SETTLED: Record<
 
 function runtimeEventPresentation(event: RuntimeEvent): {
   type: ActivityType;
-  labelKey: MessageKey;
+  labelKey: WidgetMessageKey;
 } {
   if (event.eventKind !== "operator-decision" || event.auxiliaryOutcome === undefined) {
     return RUNTIME_EVENT_PRESENTATION[event.eventKind];
