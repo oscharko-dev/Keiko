@@ -991,6 +991,8 @@ export async function saveCodingModelChoice(modelId: string): Promise<void> {
   await fetchJson<{ readonly modelId: string }>("/api/coding-workbench/model-choice", {
     method: "PUT",
     body: JSON.stringify({ modelId }),
+    // The next pick waits for this one's answer (`codingModelPreference.ts`), so it has an end.
+    signal: AbortSignal.timeout(15_000),
   });
 }
 

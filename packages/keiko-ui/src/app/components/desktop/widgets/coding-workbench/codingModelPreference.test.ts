@@ -144,6 +144,34 @@ describe("coding model preference (#4849: kept by the server)", () => {
     await waitFor(() => expect(server.writes).toEqual(["gpt-5.4"]));
   });
 
+  it("sends a pick although the write before it never got an answer", async () => {
+    const { saveCodingModelChoice: realSave } =
+      await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    // The server never answers; as in a browser, only the request's own signal ends the wait.
+    const unanswered = vi.fn(
+      (_path: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(deadline.signal.reason as Error));
+        }),
+    );
+    vi.stubGlobal("fetch", unanswered);
+    onTestFinished(() => void vi.unstubAllGlobals());
+    await loadSavedCodingModel();
+    vi.mocked(saveCodingModelChoice).mockImplementationOnce(realSave);
+    rememberCodingModel("gemma-4-31b-it");
+    rememberCodingModel("gpt-5.4");
+    await waitFor(() => expect(unanswered).toHaveBeenCalledOnce());
+    // The later pick waits its turn, so the two cannot arrive in the wrong order.
+    expect(server.writes).toEqual([]);
+
+    deadline.abort(new DOMException("timed out", "TimeoutError"));
+    await waitFor(() => expect(server.writes).toEqual(["gpt-5.4"]));
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(15_000);
+    expect(savedCodingModel()).toBe("gpt-5.4");
+  });
+
   it("prefers the server's choice over an older browser's and clears the browser copy", async () => {
     server.choice = "gpt-5.4";
     window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "gemma-4-31b-it");
