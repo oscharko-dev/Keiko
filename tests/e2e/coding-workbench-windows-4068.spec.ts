@@ -96,7 +96,7 @@ test("asks before a run works without the Windows sandbox and keeps the draft af
   });
   // The server holds the start back until a yes arrived, and hands it to the runtime after that.
   await page.route("**/api/coding-workbench/runtime/runs", async (route) => {
-    if (JSON.stringify(answers.at(-1))?.includes("allow") === true) return route.fallback();
+    if (JSON.stringify(answers.at(-1) ?? null).includes("allow")) return route.fallback();
     return route.fulfill({
       status: 409,
       json: {
