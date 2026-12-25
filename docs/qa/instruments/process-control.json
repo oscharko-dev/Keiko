@@ -126,6 +126,12 @@
       "pullRequest": 4959,
       "change": "An edited title or description starts no CI run, the whole-repository lint is a job of its own, and a run that failed only for want of a runner is repeated automatically.",
       "switchBack": "Revert the pipeline commits of #4959 in ci.yml and infra-failure-retry.yml."
+    },
+    {
+      "at": "2026-12-23T20:55:58Z",
+      "pullRequest": 4971,
+      "change": "A signed run on the project's own Mac answers the arm64 secure-read check, the dev run repeats no check the pull request proved, and Sonar analyses dev at night.",
+      "switchBack": "Set the repository variable KEIKO_MAC_PROOF to off and choose \"Re-run all jobs\" on the affected run; revert the reuse and the nightly analysis of #4971 in the workflows."
     }
   ],
   "reviewer": {

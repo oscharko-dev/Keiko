@@ -2,9 +2,10 @@ name: macOS native boundary
 
 # #4521: every statement Keiko publishes about the macOS coding sandbox is proven against the real
 # kernel from the shell of a run of the pinned runtime, and a regression of that boundary turns this
-# lane red. It runs on a pull request that touches the boundary, every night, and before every
-# release: release.yml calls it, and the npm publish needs it to succeed. A skipped test certifies
-# nothing, so `check-vitest-report-ran.mjs` fails the lane on any skip.
+# lane red. It runs on a pull request that touches the boundary, every night on which `dev` moved
+# since its last green run, and before every release: release.yml calls it, and the npm publish
+# needs it to succeed. A skipped test certifies nothing, so `check-vitest-report-ran.mjs` fails the
+# lane on any skip.
 on:
   pull_request:
     branches:
@@ -35,8 +36,39 @@ on:
 permissions: {}
 
 jobs:
+  # A night on which dev did not move since this workflow's last green run has nothing to measure.
+  # Only the scheduled start asks; without a clear yes the job runs.
+  nightly-need:
+    name: Is there anything new to measure
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # No `actions: read`: the release call would have to grant it too. The list of runs of a public
+    # repository is readable without it.
+    permissions:
+      contents: read
+    outputs:
+      proven: ${{ steps.need.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Compare this commit with the last run
+        id: need
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/resolve-nightly-need.mjs macos-native-boundary.yml
+
   native-boundary:
     name: macOS native boundary from the model's shell
+    needs: nightly-need
+    if: ${{ !cancelled() && needs.nightly-need.outputs.proven != 'true' }}
     runs-on: macos-26
     timeout-minutes: 45
     permissions:

@@ -341,6 +341,20 @@ rules). A finding of those rules therefore surfaced only at the end of a run.
   started. A head's commit alone no longer identifies an analysis, because the early one carries the
   same commit and no coverage. The thresholds of the Banking Grade gate are unchanged.
 
+## Amendment 2026-12-24 — the night counts the whole project
+
+The dev-evidence verifier counted new code only (`sinceLeakPeriod`, `new_violations`). A change to the
+analysis configuration made SonarCloud read the scripts under `design-system/` for the first time, and
+their findings, all in old code, stayed open on `dev` while every pull request and every night was
+green. A pull request cannot show them: its analysis reports only what its own changes introduce.
+
+- `scripts/check-sonar-main-quality-gate.mjs` is also red when `dev` has an open issue anywhere in the
+  project, by the stored `violations` measure or by the issue list. The red run raises the alarm of the
+  nightly analysis on the notice board.
+- The night analyzes an unchanged commit again while the issue list is not empty.
+- Still open: a pull request that changes what SonarCloud analyses is not measured on the whole
+  project before the merge. The free plan of the organization analyzes no branch but `dev`.
+
 ## Consequences
 
 ### Positive

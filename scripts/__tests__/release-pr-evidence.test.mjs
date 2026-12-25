@@ -68,7 +68,9 @@ function runnerScripts(command) {
 /** Every npm script a pull-request workflow runs, directly, by its command, or through another. */
 function pullRequestCoveredScripts() {
   const texts = readdirSync(workflowsDir)
-    .filter((file) => /\.ya?ml$/u.test(file))
+    // portable-assets.yml builds on a release pull request only and no pull request requires it
+    // (ADR-0178 D10), so it never counts as what a pull request proves.
+    .filter((file) => /\.ya?ml$/u.test(file) && file !== "portable-assets.yml")
     .map(workflowRuns)
     .filter((workflow) => workflow.pullRequest)
     .flatMap((workflow) => workflow.runs);

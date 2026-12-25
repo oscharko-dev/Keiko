@@ -92,7 +92,8 @@ function checkout(inputs, job) {
   return OK;
 }
 
-const MANIFESTS = new Set(["package.json", "package-lock.json", ".npmrc"]);
+// npm ci prefers a shrinkwrap over the lockfile, so it decides what an install writes as well.
+const MANIFESTS = new Set(["package.json", "package-lock.json", "npm-shrinkwrap.json", ".npmrc"]);
 
 /** The rows of `git ls-tree -r` that decide what an install writes. Equal rows, equal install. */
 export function manifestRows(tree) {

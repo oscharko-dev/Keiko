@@ -644,6 +644,54 @@ function saveApproval(f: ReturnType<typeof fixture>, view: ChatToolWriteApproval
   );
 }
 
+// A verdict is kept per message: the same approval text under another message is a new question.
+describe("an approval checked once is not trusted under another message", () => {
+  function secondMessage(f: ReturnType<typeof fixture>): string {
+    return f.store.createMessage({
+      chatId: f.chatId,
+      role: "user",
+      content: "Read Jira",
+      timestamp: 1001,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    }).id;
+  }
+
+  it("refuses a whole stored transcript copied onto another message", () => {
+    const f = fixture();
+    startWrite(f);
+    expect(persistedCall(f.store, f.id)).toBeDefined();
+    const other = secondMessage(f);
+    f.db
+      .prepare(
+        `UPDATE chat_messages SET tool_transcript_json =
+           (SELECT tool_transcript_json FROM chat_messages WHERE id = ?) WHERE id = ?`,
+      )
+      .run(f.id, other);
+    expect(() => f.store.findMessageById(other)).toThrow();
+  });
+
+  it("refuses an exchange copied into another message's transcript", () => {
+    const f = fixture();
+    startWrite(f);
+    expect(persistedCall(f.store, f.id)).toBeDefined();
+    const other = secondMessage(f);
+    f.store.updateChatToolTranscript(other, { kind: "started", call }, "write-transcript");
+    // Appended beside another call, so the whole stored text is one that was never checked.
+    f.db
+      .prepare(
+        `UPDATE chat_messages SET tool_transcript_json = json_insert(tool_transcript_json,
+           '$.exchanges[#]', json((SELECT json_extract(tool_transcript_json, '$.exchanges[0]')
+             FROM chat_messages WHERE id = ?))) WHERE id = ?`,
+      )
+      .run(f.id, other);
+    expect(() => f.store.findMessageById(other)).toThrow();
+  });
+});
+
 type GitHubApprovalView = Extract<
   NonNullable<ChatToolExchange["approval"]>,
   { kind: "mcp-chat-write" }

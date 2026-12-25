@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 // The quick check before a push (docs/qa/local-ci.md): the repository checks of the pull request's Linux
-// jobs that need no container, its secret scan, and the tests that only read the repository, in this
+// jobs that need no container, the record of the local review, the pull request's secret scan, the
+// tests that only read the repository, and the tests of every package the change reaches, in this
 // checkout.
 //
 //   npm run check:before-push              # build once, then every quick check
 //   npm run check:before-push -- --list    # what runs and what does not, without running it
+//   npm run check:before-push -- --without-suites
+//                                          # for a caller that runs the complete package suites itself
 //
 // The commands are read from the `run` steps of the Linux jobs in the pull_request workflows. A check
 // added there runs here as well when its command has one of the forms in CHECKS. LEFT_OUT names the
 // ones that are too long or need something a checkout does not have. This is not
-// the pull request's CI: the other tests, lint and browsers run only in `npm run ci:local` and on
-// GitHub.
+// the pull request's CI: lint, browsers and the tests under tests/ outside its guard folders run only
+// in `npm run ci:local` and on GitHub, and the result names them as not run.
 
 import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
@@ -21,6 +24,8 @@ import { stripVTControlCharacters } from "node:util";
 
 import { parse } from "yaml";
 
+import { affectedIn, suiteRuns } from "./lib/affected-tests.mjs";
+import { judgeReview, NOTE } from "./lib/review-record/check.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
@@ -29,6 +34,7 @@ import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
 import { secretScan } from "./lib/secret-scan.mjs";
 import { GUARD_FOLDERS, readingTests } from "./lib/reading-tests.mjs";
 import { LOCAL_MAX_WORKERS } from "./lib/vitest-workers.mjs";
+import { machineProblems } from "./lib/test-machine.mjs";
 
 const WORKFLOWS = join(".github", "workflows");
 /** What separates the commands of a script, and the words that may stand before one. */
@@ -140,8 +146,10 @@ export function runsAlone(command, cwd) {
   return TIMED.test(command) || rebuildsPackages(command, cwd);
 }
 
-function reasonToLeaveOut(command) {
+function reasonToLeaveOut(command, platform) {
   if (!CHECKS.some((check) => check.test(command))) return "a build, test, lint or setup step";
+  // The workflow runs this on its Windows runners only; elsewhere the compiler it needs is missing.
+  if (platform !== "win32" && /check:native:windows/u.test(command)) return "it needs Windows";
   return LEFT_OUT.find((entry) => entry.command.test(command))?.reason;
 }
 
@@ -149,12 +157,12 @@ function reasonToLeaveOut(command) {
  * Splits the commands into those that run now and those left out, with their reason. `online` names
  * the commands that ask a service.
  */
-export function plan(commands, arch = process.arch, online = []) {
+export function plan(commands, arch = process.arch, online = [], platform = process.platform) {
   const leftOut = [];
   const run = [];
   for (const command of commands.filter((entry) => !PREPARATION.includes(entry))) {
     const service = online.includes(command) ? "it asks GitHub about the pull request" : undefined;
-    const reason = reasonToLeaveOut(command) ?? service;
+    const reason = reasonToLeaveOut(command, platform) ?? service;
     const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);
     if (reason !== undefined) leftOut.push({ command, reason });
     else if (standIn === undefined || arch === "x64") run.push(command);
@@ -230,6 +238,12 @@ async function runReadingTests({ reading, others, marked }, context) {
   const folders = GUARD_FOLDERS.filter((folder) => reading.some((file) => file.startsWith(folder)));
   const filters = [...folders, ...marked, ...left];
   const command = ["node node_modules/vitest/vitest.mjs run", ...filters].join(" ");
+  const count = String(reading.length + marked.length);
+  return runTests(command, `the ${count} test files that only read the repository`, context);
+}
+
+/** One test run, alone on the machine; returns what to name as failed. */
+async function runTests(command, label, context) {
   // Never fewer than the repository's own local default; more on a large machine, the tests run alone.
   const workers = Math.max(LOCAL_MAX_WORKERS, Math.min(8, Math.floor(availableParallelism() / 2)));
   const environment = {
@@ -237,8 +251,6 @@ async function runReadingTests({ reading, others, marked }, context) {
     ...context.environment,
   };
   const result = await execute(command, { ...context, environment });
-  const count = String(reading.length + marked.length);
-  const label = `the ${count} test files that only read the repository`;
   // Vitest names each failed test on a line of its own, far above the end of its output, and colours
   // it also when the output is a pipe.
   const lines = stripVTControlCharacters(result.output).split("\n");
@@ -246,6 +258,14 @@ async function runReadingTests({ reading, others, marked }, context) {
   if (result.code !== 0) console.log([...new Set(failures)].slice(0, 20).join("\n"));
   report({ ...result, command: label });
   return result.code === 0 ? [] : [label];
+}
+
+/** Runs the package suites one after another and returns what to name as failed. */
+async function runSuites(suites, context) {
+  const [suite, ...rest] = suites;
+  if (suite === undefined) return [];
+  const failed = await runTests(suite.command, suite.label, context);
+  return [...failed, ...(await runSuites(rest, context))];
 }
 
 /** Runs the commands, `parallel` at once, prints each result and returns the failed ones. */
@@ -285,12 +305,26 @@ function runSecretScan(base, { cwd }) {
   return result.code === 0 ? [] : [SECRET_SCAN];
 }
 
-function printPlan({ run, leftOut }, { reading, others, marked }) {
-  console.log(`run       ${SECRET_SCAN}`);
+const REVIEW_RECORD = "the record of the local review";
+
+/** Red unless a review is recorded for exactly what would be pushed; it says nothing on its quality. */
+function runReviewRecord(base, { cwd }) {
+  const result = judgeReview({ cwd, base });
+  report({ ...result, command: REVIEW_RECORD });
+  if (result.hint !== undefined) console.log(result.hint);
+  console.log(NOTE);
+  return result.code === 0 ? [] : [REVIEW_RECORD];
+}
+
+function printPlan({ run, leftOut }, { reading, others, marked }, { suites, untested }) {
+  for (const own of [REVIEW_RECORD, SECRET_SCAN]) console.log(`run       ${own}`);
   for (const command of [...PREPARATION, ...run]) console.log(`run       ${command}`);
   const count = `${String(reading.length + marked.length)} test files that only read the repository`;
   const windows = process.platform === "win32";
   console.log(windows ? `left out  ${count}: ${READING_TESTS_UNPROVEN}` : `run       ${count}`);
+  if (suites === undefined) console.log("unknown   the package tests: origin/dev is unknown here");
+  for (const { label } of suites ?? []) console.log(`run       ${label}`);
+  if (untested !== undefined) console.log(`left out  ${untested}`);
   for (const { command, reason } of leftOut) console.log(`left out  ${command}: ${reason}`);
   for (const file of others) console.log(`left out  ${file}: it uses programs or sockets`);
 }
@@ -329,7 +363,9 @@ function unsignedCommits(git, base) {
 
 /** The merge base with `dev`, or a refusal: a reason the result would say nothing about the push. */
 function pushedRange(git) {
-  if (git("rev-parse", "HEAD") === undefined) return { refusal: "This is not a Git checkout." };
+  // Read first: the range, the signatures and the choice of suites are all about this commit.
+  const head = git("rev-parse", "HEAD");
+  if (head === undefined) return { refusal: "This is not a Git checkout." };
   if (uncommitted(git)) {
     return { refusal: "The working tree has uncommitted changes. Commit them first." };
   }
@@ -346,7 +382,7 @@ function pushedRange(git) {
       "Warning: origin/dev has commits this branch lacks. GitHub checks the merge of both.",
     );
   }
-  return { base, refusal: unsignedCommits(git, base) };
+  return { base, head, refusal: unsignedCommits(git, base) };
 }
 
 /** A run that would check nothing is never green. */
@@ -355,34 +391,110 @@ function emptyPlan({ run }) {
   return "Nothing was checked: the workflows name no check this command knows.";
 }
 
-function conclude(failed, leftOut, unchecked) {
-  if (unchecked !== undefined) {
-    console.log(`\nNot checked here: the tests that only read the repository (${unchecked}).`);
+/** What GitHub runs and this did not, so that a green result is never read as more than it is. */
+function notRun({ leftOut, affected, untested }) {
+  const rest = affected.total - affected.packages.length;
+  const guards = GUARD_FOLDERS.join(", ");
+  return [
+    `the tests under tests/ outside ${guards}`,
+    `of the tests in ${guards}, those that use programs or sockets`,
+    untested,
+    rest > 0
+      ? `the tests of the other packages (${String(rest)} of ${String(affected.total)}), ` +
+        "which do not depend on what changed and were not seen to read it"
+      : undefined,
+    "the test configurations that keiko-editor and keiko-sandbox hold themselves",
+    "the browser journeys and lint",
+    `${String(leftOut.length)} other commands of the Linux jobs (--list)`,
+  ].filter(Boolean);
+}
+
+function conclude(failed, result) {
+  if (result.unchecked !== undefined) {
+    const unread = `the tests that only read the repository (${result.unchecked})`;
+    console.log(`\nNot checked here: ${unread}.`);
   }
+  console.log(["\nNOT RUN here:", ...notRun(result).map((entry) => `  ${entry}`)].join("\n"));
   if (failed.length > 0) {
     console.log(["\nRED:", ...failed.map((entry) => `  ${entry}`)].join("\n"));
     return 1;
   }
-  const count = `${String(leftOut.length)} other commands of the Linux jobs`;
-  console.log(`\nQuick checks passed. Not run: ${count}, with the other tests and lint (--list).`);
-  for (const { command, reason } of leftOut.filter(({ partly }) => partly)) {
+  console.log("\nQuick checks passed for what ran.");
+  for (const { command, reason } of result.leftOut.filter(({ partly }) => partly)) {
     console.log(`Only partly checked: ${command} (${reason}).`);
   }
   return 0;
 }
 
-export async function main(argv, cwd) {
+/** The packages whose tests what the branch adds to `dev` can break. */
+function affectedSince(git, cwd, base) {
+  const listed = (...args) => {
+    const names = git(...args);
+    if (names === undefined) throw new Error(`git ${args.join(" ")} failed`);
+    return names.split("\0").filter(Boolean);
+  };
+  const paths = listed("diff", "--name-only", "--no-renames", "-z", base, "HEAD");
+  const tracked = {
+    code: listed(
+      "ls-files",
+      "-z",
+      ...["ts", "tsx", "mts", "mjs"].map((end) => `packages/*.${end}`),
+    ),
+    scripts: listed("ls-files", "-z", "scripts/*.mjs"),
+  };
+  return affectedIn(cwd, paths, tracked);
+}
+
+const WITHOUT_SUITES = "--without-suites";
+
+/** Why this run leaves the package tests out, or nothing when it runs them. */
+function suitesLeftOut(elsewhere) {
+  if (elsewhere) return `left to the caller by ${WITHOUT_SUITES}`;
+  // The package runs have the same limit as the reading tests: they are Linux and macOS runs.
+  return process.platform === "win32" ? READING_TESTS_UNPROVEN : undefined;
+}
+
+export function suitesOf({ packages, total }, elsewhere = false) {
+  const reason = suitesLeftOut(elsewhere);
+  if (reason === undefined) return { suites: suiteRuns(packages) };
+  if (packages.length === 0) return { suites: [] };
+  const count = `${String(packages.length)} of ${String(total)}`;
+  const untested = `the tests of the packages the change reaches (${count}; ${reason})`;
+  return { suites: [], untested };
+}
+
+/** What the machine must offer for this run. keiko-ui's tests start neither Git nor a sandbox. */
+function needed(planned, affected, elsewhere) {
+  const others = affected.packages.some((name) => name !== "keiko-ui");
+  const packages = others && suitesOf(affected, elsewhere).suites.length > 0;
+  const evaluation = planned.run.some((command) => / evaluate /u.test(command));
+  const linuxTools = packages && affected.packages.includes("keiko-sandbox");
+  return { git: packages, linuxTools, sandbox: packages || evaluation };
+}
+
+export async function main(argv, cwd, { machine = machineProblems } = {}) {
   const workflows = readWorkflows(cwd);
   const online = serviceCommands(workflows);
   const planned = plan(workflowCommands(workflows), process.arch, online);
+  const git = gitIn(cwd);
+  const elsewhere = argv.includes(WITHOUT_SUITES);
   if (argv.includes("--list")) {
-    printPlan(planned, readingTests(cwd));
+    const since = git("merge-base", "origin/dev", "HEAD");
+    const listed = since === undefined ? undefined : await affectedSince(git, cwd, since);
+    printPlan(planned, readingTests(cwd), listed === undefined ? {} : suitesOf(listed, elsewhere));
     return 0;
   }
-  const git = gitIn(cwd);
-  const { base, refusal = emptyPlan(planned) } = pushedRange(git);
+  const { base, head, refusal = emptyPlan(planned) } = pushedRange(git);
   if (refusal !== undefined) {
     console.log(refusal);
+    return 2;
+  }
+  // Before minutes of checks, so that a package graph nobody can read stops the run at once, and a
+  // machine whose tests could not judge is told so instead of reporting them red.
+  const affected = await affectedSince(git, cwd, base);
+  const problems = machine(needed(planned, affected, elsewhere));
+  if (problems.length > 0) {
+    console.log(["Nothing was checked:", ...problems.map((line) => `  ${line}`)].join("\n"));
     return 2;
   }
   // Their own folder, as in the workflow: the evaluation would write its evidence into the checkout.
@@ -393,7 +505,7 @@ export async function main(argv, cwd) {
   const interrupt = () => process.exit(130);
   process.once("SIGINT", interrupt);
   try {
-    return await judge(planned, { base, evidence, git, cwd });
+    return await judge(planned, { base, head, affected, elsewhere, evidence, git, cwd });
   } finally {
     process.off("exit", remove);
     process.off("SIGINT", interrupt);
@@ -413,17 +525,23 @@ function summarizeFirstStage(failed, second, started) {
 }
 
 /** Builds, runs every planned command and returns the exit code. */
-async function judge(planned, { base, evidence, git, cwd }) {
+async function judge(planned, { base, head, affected, elsewhere, evidence, git, cwd }) {
   const started = Date.now();
   const environment = { QUALITY_BASE_SHA: base, KEIKO_EVIDENCE_DIR: evidence };
   const context = { cwd, environment };
+  // The package suites get neither of the two: their jobs in the workflow do not set them.
+  const bare = { cwd, environment: {} };
+  const { suites, untested } = suitesOf(affected, elsewhere);
   // A command that builds the packages again would break the ones reading them, so it runs alone.
   const alone = planned.run.filter((command) => runsAlone(command, cwd));
   const later = alone.filter((command) => SECOND_STAGE.test(command));
   const early = alone.filter((command) => !later.includes(command));
-  // First: it takes seconds, and needs no build.
-  const failed = runSecretScan(base, context);
-  failed.push(...(await runAll([...PREPARATION, ...early], context, 1)));
+  // First: they take seconds, and need no build.
+  const failed = runReviewRecord(base, context);
+  failed.push(
+    ...runSecretScan(base, context),
+    ...(await runAll([...PREPARATION, ...early], context, 1)),
+  );
   // A type check needs up to 4 GB, so the number of checks at once stays small.
   const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
   const others = planned.run.filter((command) => !alone.includes(command));
@@ -433,14 +551,22 @@ async function judge(planned, { base, evidence, git, cwd }) {
   // Alone: the test runner uses the machine by itself.
   const tests = readingTests(cwd);
   failed.push(...(await runReadingTests(tests, context)));
-  if (later.length + slow.length > 0) {
-    summarizeFirstStage(failed, [...later, ...slow], started);
+  const second = [...later, ...slow, ...suites.map(({ label }) => label)];
+  if (second.length > 0) {
+    summarizeFirstStage(failed, second, started);
     const failedLater = await runAll(later, context, 1);
-    failed.push(...failedLater, ...(await runAll(slow, context, parallel)));
+    failed.push(
+      ...failedLater,
+      ...(await runAll(slow, context, parallel)),
+      ...(await runSuites(suites, bare)),
+    );
   }
   if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
+  // The review record and the secret scan judged the commits of the start only.
+  if (git("rev-parse", "HEAD") !== head)
+    failed.push("the branch moved while this ran: run it again");
   const unchecked = readingTestsUnchecked(tests.reading.length + tests.marked.length);
-  return conclude(failed, planned.leftOut, unchecked);
+  return conclude(failed, { leftOut: planned.leftOut, unchecked, affected, untested });
 }
 
 if (startedDirectly(import.meta.url))

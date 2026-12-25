@@ -1440,9 +1440,9 @@ describe("native npm runtime qualification", () => {
     const tagBuild = parse(portableWorkflow);
     const stage = tagBuild.jobs["stage-npm-root"];
     expect(stage).toMatchObject({
-      needs: "release-inputs",
+      needs: ["release-files", "release-inputs"],
       "runs-on": "ubuntu-latest",
-      permissions: { contents: "read" },
+      permissions: { actions: "read", contents: "read" },
     });
     expect(stage.environment).toBeUndefined();
     expect(stage.if).toContain("needs.release-inputs.result == 'success'");

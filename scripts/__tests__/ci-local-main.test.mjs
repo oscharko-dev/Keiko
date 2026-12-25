@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,8 +18,8 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { main } from "../ci-local.mjs";
-import { CandidateError, gitIn } from "../lib/ci-local/candidate.mjs";
+import { containerLimits, main } from "../ci-local.mjs";
+import { CandidateError, gitIn, quietGit } from "../lib/ci-local/candidate.mjs";
 
 const LIBRARY = resolve(import.meta.dirname, "..", "lib", "ci-local");
 const WORKFLOW = `
@@ -61,7 +62,11 @@ case "$1" in
   info) [ ! -f "$state/down" ] || exit 1; echo "12 ${String(memory)} aarch64" ;;
   run) case "$*" in *job-agent.mjs*) cat > /dev/null ;; esac ;;
   volume) case "$*" in *"$(cat "$state/in-use" 2>/dev/null || echo none)"*) exit 1 ;; esac ;;
-  cp) case "$2" in *result.json) cp "$state/result.json" "$3" ;; *) [ ! -f "$state/broken" ] ;; esac ;;
+  cp) case "$2" in
+    *result.json) cp "$state/result.json" "$3" ;;
+    keiko-ci-copy-*) [ ! -f "$state/lost" ] ;;
+    *) [ ! -f "$state/broken" ] ;;
+  esac ;;
 esac
 `;
   writeFileSync(path, body);
@@ -136,6 +141,28 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     expect(existsSync("/keiko-ci-local")).toBe(false);
   });
 
+  it("starts no job unless the merge is the tree given as expected", async () => {
+    const other = runMain("--expect-tree", "0".repeat(40));
+    await expect(other).rejects.toThrow("not the tree given as expected");
+    const calls = join(root, "state", "calls");
+    expect(existsSync(calls) ? readFileSync(calls, "utf8") : "").not.toMatch(/^run /mu);
+    const git = gitIn(join(root, "repository"));
+    const tree = git("merge-tree", "--write-tree", "dev", "HEAD");
+    expect(await runMain("--expect-tree", tree)).toBe(0);
+  });
+
+  it("gives the containers fewer processors when a selected job runs beside them", () => {
+    const machine = { cpuCount: 16, memoryBytes: 128 * 2 ** 30, arch: "arm64" };
+    const plan = [
+      { name: "in a container", lane: "linux" },
+      { name: "on this machine", lane: "macos" },
+    ];
+    const all = () => true;
+    const containers = ({ lane }) => lane === "linux";
+    expect(containerLimits(plan, all, machine)).toMatchObject({ processors: 10, arch: "arm64" });
+    expect(containerLimits(plan, containers, machine)).toMatchObject({ processors: 12 });
+  });
+
   it("runs the jobs, reports every one and removes what it created", async () => {
     expect(await runMain()).toBe(0);
     expect(written).toContain("PASSED HERE, BUT NOT COMPLETE");
@@ -156,6 +183,130 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     expect(existsSync(join(root, "work", "run.lock"))).toBe(false);
     const timings = JSON.parse(readFileSync(join(root, "work", "timings.json"), "utf8"));
     expect(Object.keys(timings)).toEqual(["ci.yml/unit"]);
+  });
+
+  it("says so and ends with 2 when the uploads cannot be copied, and keeps the answers", async () => {
+    writeFileSync(join(root, "state", "lost"), "");
+    expect(await runMain("--keep-artifacts")).toBe(2);
+    expect(written).toContain("The uploads could not be kept: ");
+    const [run] = runs();
+    const record = JSON.parse(readFileSync(join(root, "work", run, "result.json"), "utf8"));
+    // The Mac coverage runner signs nothing from a record that names lost uploads.
+    expect(record.lost).toContain("The uploads could not be kept: ");
+    expect(record.jobs.find(({ name }) => name === "Unit tests").result).toBe("success");
+  });
+
+  it("keeps the uploads only when asked, and records outputs, log and image of the run", async () => {
+    const copies = () =>
+      readFileSync(join(root, "state", "calls"), "utf8")
+        .split("\n")
+        .filter((call) => call.startsWith("cp keiko-ci-copy-"));
+    expect(await runMain()).toBe(0);
+    expect(copies()).toEqual([]);
+    expect(await runMain("--keep-artifacts")).toBe(0);
+    expect(copies()).toHaveLength(1);
+    const kept = runs().find((name) => existsSync(join(root, "work", name, "artifacts")));
+    const record = JSON.parse(readFileSync(join(root, "work", kept, "result.json"), "utf8"));
+    const unit = record.jobs.find(({ name }) => name === "Unit tests");
+    expect(unit).toMatchObject({ outputs: {}, log: expect.stringMatching(/-unit\.log$/u) });
+    expect(existsSync(join(root, "work", kept, unit.log))).toBe(true);
+    expect(record.image).toMatch(/^keiko-ci-deps:/u);
+  });
+
+  it("starts no hook of a checkout it reads, wherever the hooks path points", async () => {
+    const directory = join(root, "repository");
+    const git = gitIn(directory);
+    const marker = join(root, "hook-ran");
+    mkdirSync(join(directory, ".githooks"));
+    const hook = join(directory, ".githooks", "post-index-change");
+    writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\n`);
+    chmodSync(hook, 0o755);
+    git("add", ".");
+    git("commit", "--quiet", "-m", "hooks");
+    git("config", "core.hooksPath", ".githooks");
+    // A newer time makes `git status` write the index again, which is what calls the hook.
+    utimesSync(join(directory, "package.json"), new Date(), new Date(Date.now() + 60_000));
+    expect(await runMain("--list")).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("starts no filter the account has configured on a file of the checkout", async () => {
+    const directory = join(root, "repository");
+    const git = gitIn(directory);
+    const marker = join(root, "filter-ran");
+    writeFileSync(join(directory, ".gitattributes"), "package.json filter=marker\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "attributes");
+    git("config", "filter.marker.clean", `touch '${marker}'; cat`);
+    git("config", "filter.marker.required", "true");
+    utimesSync(join(directory, "package.json"), new Date(), new Date(Date.now() + 60_000));
+    expect(await runMain("--list")).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("starts no configured filter process and no file monitor on the checkout", async () => {
+    const directory = join(root, "repository");
+    const git = gitIn(directory);
+    const [filtered, watched] = [join(root, "process-ran"), join(root, "monitor-ran")];
+    writeFileSync(join(directory, ".gitattributes"), "package.json filter=marker\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "attributes");
+    const monitor = join(root, "monitor.sh");
+    writeFileSync(monitor, `#!/bin/sh\ntouch '${watched}'\n`);
+    chmodSync(monitor, 0o755);
+    git("config", "filter.marker.process", `touch '${filtered}'`);
+    git("config", "core.fsmonitor", monitor);
+    utimesSync(join(directory, "package.json"), new Date(), new Date(Date.now() + 60_000));
+    expect(await runMain("--list")).toBe(0);
+    expect(existsSync(filtered)).toBe(false);
+    expect(existsSync(watched)).toBe(false);
+  });
+
+  it.each([
+    [1, "keeps hooks and the file monitor off"],
+    [128, "runs no git command"],
+  ])("when git's filter lookup ends with %i it %s", (code) => {
+    const git = join(root, "git-stub.sh");
+    writeFileSync(git, `#!/bin/sh\nexit ${String(code)}\n`);
+    chmodSync(git, 0o755);
+    const options = () => quietGit(git, root, process.env);
+    if (code === 1) {
+      expect(options()).toEqual(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
+    } else {
+      expect(options).toThrow();
+    }
+  });
+
+  it("runs nothing on this machine itself and reads no other workflow when told so", async () => {
+    const directory = join(root, "repository");
+    const git = gitIn(directory);
+    const workflows = join(directory, ".github", "workflows");
+    const mac = `on: { pull_request: {} }
+jobs:
+  mac: { name: On the Mac, runs-on: macos-latest, steps: [{ run: "true" }] }
+`;
+    writeFileSync(
+      join(workflows, "ci.yml"),
+      `${WORKFLOW}  mac: { name: Mac smoke, runs-on: macos-latest, steps: [{ run: "true" }] }\n`,
+    );
+    writeFileSync(join(workflows, "other.yml"), mac);
+    writeFileSync(join(workflows, "broken.yml"), "on: [");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "workflows");
+    const host = { platform: process.platform, arch: process.arch };
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    Object.defineProperty(process, "arch", { value: "arm64" });
+    try {
+      expect(await runMain("--containers-only", "--workflow", "ci.yml", "--list")).toBe(0);
+    } finally {
+      for (const [name, value] of Object.entries(host)) {
+        Object.defineProperty(process, name, { value });
+      }
+    }
+    expect(written).toContain("Mac smoke");
+    expect(written).toContain("not here");
+    expect(written).not.toContain("On the Mac");
+    expect(written).not.toMatch(/^macos\s/mu);
   });
 
   it("does not start next to another run", async () => {

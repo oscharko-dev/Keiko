@@ -12,6 +12,8 @@ runs in `sonar-dev-analysis.yml`; `coverage-sonar` on `dev` only merges its cove
 Amended 2026-11-21 (owner order to stop paying for runs that cannot tell anything, PR #4513) and
 2026-12-22 (#4931): an edit of a pull request's title or description starts no CI run — see D6.
 Amended 2026-12-23 (owner order, #4947): on `dev` the unit of reuse is one job or matrix leg — see D9.
+Amended 2026-12-23 (#4947): a release pull request builds the release files and the tag run takes them
+over (D10), and a coverage job may restore what the project's Mac measured (switched off, D1).
 
 ## Amends
 
@@ -62,12 +64,17 @@ An integration run (`push` to a protected integration branch, or `merge_group`) 
 gate starts, whether this commit's tree is already bound to complete green evidence. When it is, the
 jobs whose verdict that evidence carries do not run: `semantic-duplication`, `core-quality`,
 `repository-lint`, `sonar-rules-engine`, `coverage-packages`, `coverage-ui`, `coverage-scripts`, `coverage-sonar`, `build-scan-sbom-smoke`,
-`cross-platform-smoke`, `portable-secure-read`, `firefox-smoke`, `webkit-smoke`, and `ui`.
+`cross-platform-smoke`, `portable-secure-read`, `firefox-smoke`, `webkit-smoke`, `ui`, and `ui-journeys`.
 On a push to `dev` this holds job by job (D9): a job without a proof runs.
 
 `repository-lint` left `core-quality` on 2026-12-22 (#4931): the whole-repository lint took 19 to 27
 of that job's 34 to 47 minutes and depends on nothing in it. It is the same required proof in a job of
-its own, and an admitted hotfix skips it as it skipped the step.
+its own, and an admitted hotfix skips it as it skipped the step. Since 2026-12-23 that job is a matrix
+of two legs, proven and reused leg by leg like the other shards.
+
+`ui-journeys` left `ui` on 2026-12-23: the real-server journeys (Jira Chat, updater outage, run and
+verify, debugging, multi-root closeout) ran behind the release smoke. `ui` stays the branch-protection
+context; `ui journeys` reaches it through `ci`, which is required too.
 
 With Node 26 as the sole baseline (owner decision, 2026-11-15), the duplicate
 `node-26-compatibility` matrix is retired. The six package-coverage shards run the complete
@@ -139,6 +146,11 @@ request's run whose code could shape its own coverage; that is the same code tha
 and that every other reused gate already trusts. The release-required
 checks are unaffected: none of the coverage jobs is one, and `ci` still requires the analysis to
 succeed.
+
+**Amendment (2026-12-23, #4947), switched off.** A coverage job of a pull request may restore the
+files the project's own Mac measured and signed for exactly the same tree instead of executing its
+suite. The job still concludes `success` under its name and uploads the same artifacts, so D2 accepts it
+as executed and `dev` may reuse those uploads. Conditions: `docs/qa/local-ci.md`.
 
 ### D2 — Reuse requires a complete, unambiguous evidence chain
 
@@ -313,13 +325,42 @@ job:
 A merge group and a push to another integration branch keep the whole-run rule. Not covered, because
 they are no repetition of a pull-request proof: `dev`'s CodeQL analysis (a pull request reports only on
 its changed lines, and code scanning keeps its alert state per branch), and the portable rehearsal,
-which no pull request runs. `workflow hygiene` does repeat on `dev`: it takes half a minute, as long as
+of which only a release pull request runs a part (D10). `workflow hygiene` does repeat on `dev`: it takes half a minute, as long as
 asking for its proof would. The secret
 scan, the protected branch gate, the change scope and the resolver judge the commit itself.
 
 `scripts/__tests__/dev-run-repeats-nothing.test.mjs` runs the real resolvers, conditions and matrices
 for each single unproven job and for both merges named above. It fails when a proven job of `ci.yml`
 would run again, an unproven one would not, or a new job runs on `dev` without the guard.
+
+### D10 — The release takes the files its release pull request built (#4947)
+
+The stable tag build was the first build of the release files: about 20 to 30 minutes between the
+merge and the publish for work that only needs the released tree. A release pull request (one that
+raises the root package version, from this repository) now runs the stage jobs and the npm root job of
+`portable-assets.yml` on its head, next to its CI. No pull request requires them, and no other pull
+request starts them.
+
+The build ends with one job that lists every built file with its SHA-256 and attests that list with
+the run's identity. It installs no dependency. On the stable tag the build takes the files instead of
+building them only when all of this holds: one merged pull request into `dev` resolves to the commit;
+its head has the byte-identical tree; its newest `portable-assets.yml` run for that pull request and
+base succeeded with every build job; the list is attested by that very run and attempt of
+`portable-assets.yml` on that pull request's merge ref; the attested merge commit merged the released head into a commit that is part of
+the released history; and the downloaded files are exactly the listed ones. Any other answer, a
+failed download or an unreadable one included, builds on the tag as before.
+
+- A run's name, job names and artifacts are written by whatever workflow file it used, and a second
+  pull request from the same head into another branch runs another file. The signed ref and the
+  merge commit's base are what tie the files to reviewed code, so integration into `dev` stays the
+  only way to release bytes, and write access alone is not enough.
+- The native start tests of the npm package, assembly, build provenance attestation, signing and
+  publishing stay after the merge, on the tag, in the protected environments.
+- The files name the pull request's head commit and its run. The publisher binds that commit and run
+  itself before it accepts manifests that name another build than the tag's.
+- A partial re-run of the pull request's build keeps files of an earlier attempt, which cannot be
+  assembled with the new ones: the tag build then builds. Re-run all jobs to keep the reuse.
+- A release pull request merged before its build finished releases as before.
 
 ## Consequences
 

@@ -17,7 +17,6 @@ import {
 import {
   activityLogSchemaDigest,
   activityLogSchemaDigestMaterial,
-  formatGeneratedJson,
   generateActivityLogFailureSurfaceInventory,
   generateOpCatalog,
   generateTypedActivityLogRegistry,
@@ -57,8 +56,10 @@ const INVENTORY_PATH = join(
   "failure-surface-inventory.generated.json",
 );
 
-async function canonicalGeneratedJsonBytes(bytes) {
-  return formatGeneratedJson(JSON.parse(bytes));
+// Content and member order, which is what the generator owns. Running the formatter over both
+// sides proved the same and took most of the test's time limit.
+function orderedJson(value) {
+  return JSON.stringify(value, null, 2);
 }
 // Coverage instrumentation makes a complete repository scan take more than two minutes on the
 // smallest CI workers. This is a harness deadline, not a product latency budget; cache the one
@@ -1160,10 +1161,10 @@ describe("op catalog drift", () => {
     },
     REPOSITORY_SCAN_TEST_TIMEOUT_MS,
   );
-  it("matches the checked-in file in generated order", async () => {
-    const regenerated = await formatGeneratedJson(generateCurrentOpCatalog());
-    const checkedIn = await canonicalGeneratedJsonBytes(readFileSync(CATALOG_PATH, "utf8"));
-    expect(regenerated).toBe(checkedIn);
+  it("matches the checked-in file in generated order", () => {
+    expect(orderedJson(generateCurrentOpCatalog())).toBe(
+      orderedJson(JSON.parse(readFileSync(CATALOG_PATH, "utf8"))),
+    );
   });
 
   // #3532: the failure-surface inventory is a generated view over the same typed registry, pinned
@@ -1171,11 +1172,11 @@ describe("op catalog drift", () => {
   it(
     "matches the checked-in failure-surface inventory in generated order",
     async () => {
-      const generated = await formatGeneratedJson(
-        generateActivityLogFailureSurfaceInventory(repoRoot, generateCurrentTypedRegistry()),
-      );
-      const checkedIn = await canonicalGeneratedJsonBytes(readFileSync(INVENTORY_PATH, "utf8"));
-      expect(generated).toBe(checkedIn);
+      expect(
+        orderedJson(
+          generateActivityLogFailureSurfaceInventory(repoRoot, generateCurrentTypedRegistry()),
+        ),
+      ).toBe(orderedJson(JSON.parse(readFileSync(INVENTORY_PATH, "utf8"))));
     },
     REPOSITORY_SCAN_TEST_TIMEOUT_MS,
   );

@@ -50,7 +50,7 @@ export const STAND_INS = Object.freeze([
 
 /**
  * Commands whose verdict depends on the processor, and what answers part of them elsewhere: the
- * editor evidence records compressed sizes, which differ between x64 and arm64 for the same file.
+ * editor evidence records compressed sizes, which can differ between machines for the same file.
  */
 export const X64_ONLY_COMMANDS = Object.freeze([
   {
@@ -221,6 +221,8 @@ export function placement(job, leg, host) {
       ? { reason: "needs an x64 processor" }
       : { lane };
   }
+  // With --containers-only the platform is "containers": no job runs on the machine itself.
+  if (host.platform === "containers") return { reason: "left out by --containers-only" };
   if (host.platform !== "darwin" || host.arch !== "arm64") {
     return { reason: "needs an Apple silicon Mac" };
   }

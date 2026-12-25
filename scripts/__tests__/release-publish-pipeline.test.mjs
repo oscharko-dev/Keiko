@@ -37,6 +37,7 @@
 //      dist-tag repair genuinely needed on an idempotent re-run must fail with the real recovery
 //      path rather than a bare npm 401.
 
+import { generateKeyPairSync } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -113,6 +114,88 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.stderr).toBe("");
       expect(lastRun.status).toBe(0);
       expect(lastRun.stdout).toContain(`PUBLISH ${RELEASE_SPEC}`);
+    });
+
+    // "Re-run failed jobs" stages only the failed target again, so one release holds two attempts.
+    it("publishes targets of which one was staged again in a later attempt", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody()),
+        initState: { published: false, tagged: true },
+        npmQualificationOptions: { receiptAttempts: { "windows-x64": 2 } },
+        stageAttempt: 1,
+        restagedAttempts: { "windows-x64": 2 },
+      });
+      expect(lastRun.stderr).toBe("");
+      expect(lastRun.status).toBe(0);
+      expect(lastRun.stdout).toContain(`PUBLISH ${RELEASE_SPEC}`);
+    });
+
+    it("publishes portable files a release pull request built", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody()),
+        initState: { published: false, tagged: true },
+        pullRequestBuild: { runAttempt: 1 },
+        stageAttempt: 1,
+      });
+      expect(lastRun.stderr).toBe("");
+      expect(lastRun.status).toBe(0);
+    });
+
+    // The pull-request run was re-run, so its latest attempt is not the tag build's.
+    it("judges a pull request's files by that run's attempt, not by the tag build's", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody()),
+        initState: { published: false, tagged: true },
+        pullRequestBuild: { runAttempt: 2 },
+        stageAttempt: 2,
+      });
+      expect(lastRun.stderr).toBe("");
+      expect(lastRun.status).toBe(0);
+    });
+
+    // The published manifests name the pull request's commit, which a rerun must bind them to.
+    it("verifies a published release whose portable files a pull request built", () => {
+      const signingKeyPair = generateKeyPairSync("ed25519");
+      const inputs = { pullRequestBuild: {}, stageAttempt: 1, signingKeyPair };
+      const first = runPublish({
+        npmBody: npmStub(passthroughViewBody()),
+        initState: { published: false, tagged: true },
+        ...inputs,
+      });
+      expect(first.status, first.stderr).toBe(0);
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: { ...first.state, releasePublished: true },
+        ...inputs,
+      });
+      expect(lastRun.stderr).toBe("");
+      expect(lastRun.status).toBe(0);
+      expect(lastRun.stdout).toContain("portable assets verified and downloaded on published");
+    });
+
+    it("refuses pull-request files that name an attempt their run never had", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        pullRequestBuild: { runAttempt: 1 },
+        stageAttempt: 2,
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("workflow run attempt must be one of the downloaded");
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("refuses files of which some come from the tag build and some from the pull request", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        pullRequestBuild: {},
+        tagBuiltTargets: ["windows-x64"],
+        stageAttempt: 1,
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("every portable target must come from one build");
+      expectNoPublicationSideEffect(lastRun.calls);
     });
 
     it("refuses targets staged in an attempt newer than the authorized one", () => {

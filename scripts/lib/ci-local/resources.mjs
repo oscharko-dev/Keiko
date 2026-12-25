@@ -30,11 +30,13 @@ const LEAST_SPAN_MS = 1_000;
 /**
  * The limits of one job container and of all together inside this Docker machine. Every job container is
  * bound to the same `processors`, so together they never get more than that, however many run: 12 of 16,
- * which leaves the rest of the 90 % for what runs beside them.
+ * which leaves the rest of the 90 % for what runs beside them. macOS jobs have no such limit and reached
+ * 96 % beside 12 (2026-12-23), so a run with them `beside` the containers leaves as much again: 10 of 16.
  * The memory limit is no reservation: `neededMemory` of all running jobs stays within `containerMemory`.
  */
-export function containerBudget({ cpuCount, memoryBytes }, requested) {
-  const outside = Math.floor(cpuCount / OUTSIDE_SHARE);
+export function containerBudget({ cpuCount, memoryBytes }, requested, beside = false) {
+  const share = Math.floor(cpuCount / OUTSIDE_SHARE);
+  const outside = beside ? 2 * share : share;
   const processors = Math.max(1, Math.floor(cpuCount * CEILING) - outside);
   const byCpu = Math.max(1, Math.floor(processors / JOB_CPUS));
   return {
@@ -93,6 +95,8 @@ export class LoadMonitor {
   busy = 1;
   available = 0;
   peak = { cpu: 0, memory: 0, openFiles: 0 };
+  /** The jobs that ran since the last processor reading. */
+  since = new Set();
 
   constructor({
     now = Date.now,
@@ -117,10 +121,17 @@ export class LoadMonitor {
     const total = current.total - this.previous.total;
     if (total > 0) this.busy = 1 - (current.idle - this.previous.idle) / total;
     this.previous = current;
-    this.peak.cpu = Math.max(this.peak.cpu, this.busy);
+    const ran = [...this.since];
+    this.since.clear();
+    if (this.busy <= this.peak.cpu) return;
+    this.peak.cpu = this.busy;
+    // Which jobs ran in the span that was the busiest: the peak alone cannot be acted on.
+    this.peak.cpuWhile = ran;
   }
 
-  sample() {
+  /** `ran` names the jobs that ran since the last call, the ones that have ended included. */
+  sample(ran = []) {
+    for (const name of ran) this.since.add(name);
     this.sampleCpu();
     this.available = this.readMemory();
     this.peak.memory = Math.max(this.peak.memory, 1 - this.available / this.memoryBytes);

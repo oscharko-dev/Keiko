@@ -11,7 +11,7 @@ other macOS releases and the portable `Keiko.app` are not proven here. No workfl
 on Apple silicon: GitHub assigned no such runner when the jobs moved (22 December 2026).
 
 The proofs run in the **macOS native boundary** lane (`.github/workflows/macos-native-boundary.yml`)
-on a pull request that touches the boundary, every night, and before every release, where the npm
+on a pull request that touches the boundary, every night on which `dev` moved since its last green run, and before every release, where the npm
 publish needs it to succeed. The lane runs as a standard account it creates, on a Mac without a
 container runtime. A skipped proof fails the lane (`scripts/check-vitest-report-ran.mjs`).
 

@@ -23,7 +23,7 @@ import {
   portableReleaseAuthorityFailures,
 } from "../check-release-required-workflow-names.mjs";
 import { loadPortableRuntimeApprovals } from "../portable-runtime-approvals.mjs";
-import { stageArgumentsForTarget } from "../run-portable-assets-stage.mjs";
+import { stageArgumentsForTarget, stageRequest } from "../run-portable-assets-stage.mjs";
 import { RUNTIME_ACTIVATION_RELATIVE_PATH } from "../runtime-activation-manifest.mjs";
 import {
   redactedWindowsSigningError,
@@ -132,7 +132,9 @@ describe("portable release-trust workflow", () => {
     expect(manual.if).toBe(
       "${{ github.event_name == 'workflow_dispatch' && !inputs.evaluation_build }}",
     );
-    expect(stable.run).toBe(manual.run + " --release");
+    // The stable stage also names the built commit: a release pull request builds its head (D10).
+    expect(stable.run).toBe(`${manual.run} --commit-sha "$KEIKO_BUILD_SHA" --release`);
+    expect(stable.if).toBe("${{ github.event_name != 'workflow_dispatch' }}");
 
     const script = "scripts/run-portable-assets-stage.mjs";
     expect(manual.run).toBe(`node ${script} --target \${{ matrix.platform_target }}`);
@@ -189,6 +191,8 @@ describe("portable release-trust workflow", () => {
   it("keeps native signing optional and out of the release authority path", () => {
     expect(Object.keys(portableWorkflowDocument.jobs)).toEqual([
       "rehearsal-readiness",
+      "release-files",
+      "attest-release-files",
       "stage",
       "secure-read-harness",
       "release-inputs",
@@ -223,14 +227,50 @@ describe("portable release-trust workflow", () => {
     expect(JSON.stringify(readiness)).not.toMatch(/secrets\.|vars\./u);
   });
 
+  it("takes a pull request's files only after their attestation and every file verified", () => {
+    const job = workflowJob("release-files");
+    for (const [name, value] of Object.entries(job.outputs)) {
+      if (name === "build") continue;
+      expect(value, name).toBe(
+        `\${{ steps.verify.outcome == 'success' && steps.plan.outputs.${name} || '' }}`,
+      );
+    }
+    const verify = namedStep(job, "Verify the attestation and every file");
+    expect(verify.id).toBe("verify");
+    expect(verify.if).toBe("${{ steps.plan.outputs.run-id != '' }}");
+    expect(verify.run).toBe(
+      "node scripts/release-prebuild.mjs --verify prebuilt prebuilt-list/release-files.sha256",
+    );
+    expect(verify.env).toEqual({
+      GITHUB_TOKEN: "${{ github.token }}",
+      KEIKO_PREBUILD_NUMBER: "${{ steps.plan.outputs.number }}",
+      KEIKO_PREBUILD_COMMIT: "${{ steps.plan.outputs.commit-sha }}",
+      KEIKO_PREBUILD_RUN_ID: "${{ steps.plan.outputs.run-id }}",
+      KEIKO_PREBUILD_RUN_ATTEMPT: "${{ steps.plan.outputs.run-attempt }}",
+    });
+    // Without a verified build the tag builds everything itself.
+    expect(workflowJob("stage").if).toContain("needs.release-files.outputs.run-id == ''");
+    const root = workflowJob("stage-npm-root");
+    const packed = namedStep(root, "Stage the checked root release tarball");
+    expect(packed.if).toBe("${{ needs.release-files.outputs.npm-artifact-id == '' }}");
+  });
+
   it("assembles only a complete stable matrix and keeps attestations supplementary", () => {
     const assemble = workflowJob("assemble");
-    expect(assemble.needs).toEqual(["stage", "secure-read-harness", "release-inputs"]);
+    expect(assemble.needs).toEqual([
+      "release-files",
+      "stage",
+      "secure-read-harness",
+      "release-inputs",
+    ]);
     expect(assemble.if).toContain("needs.stage.result == 'success'");
     // #4931: the adversarial harness runs beside staging, and its failure still stops assembly.
     expect(assemble.if).toContain("needs.secure-read-harness.result == 'success'");
     const harness = workflowJob("secure-read-harness");
-    expect(harness.if).toBe(workflowJob("stage").if);
+    // The harness never runs on a pull request: the pull request's CI attacks the helper itself.
+    expect(harness.if).toBe(
+      "${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || (github.ref == 'refs/heads/dev' && needs.rehearsal-readiness.outputs.ready == 'true')))) }}",
+    );
     // Every staged target is attacked exactly once: the macOS targets inside their stage, Windows
     // beside it.
     const inStage = namedStep(
@@ -255,6 +295,7 @@ describe("portable release-trust workflow", () => {
     );
     expect(assemble.if).toContain("!contains(github.ref_name, '-')");
     expect(assemble.permissions).toEqual({
+      actions: "read",
       attestations: "write",
       contents: "read",
       "id-token": "write",
@@ -285,6 +326,21 @@ describe("portable release-trust workflow", () => {
     expect(evaluation.run).toContain("--evaluation");
     expect(ordinary.if).toContain("!inputs.evaluation_build");
     expect(ordinary.run).not.toContain("--evaluation");
+  });
+
+  it("refuses to stage a commit that is not named in full", () => {
+    for (const named of ["abc1234", "HEAD", "A".repeat(40), `${"a".repeat(40)}0`]) {
+      const argv = ["--target", "macos-arm64", "--commit-sha", named];
+      expect(() => stageRequest(argv, {}), named).toThrow("--commit-sha must be a 40-hex");
+    }
+  });
+
+  it("never stages a GITHUB_SHA that is not a commit named in full", () => {
+    for (const named of ["abc1234", "HEAD", "A".repeat(40), `${"a".repeat(40)}0`]) {
+      const { commitSha } = stageRequest(["--target", "macos-arm64"], { GITHUB_SHA: named });
+      expect(commitSha, named).not.toBe(named);
+      expect(commitSha, named).toMatch(/^[a-f0-9]{40}$/u);
+    }
   });
 
   it("keeps the Linux-only isolation action out of the Windows and macOS matrix", () => {
@@ -497,8 +553,9 @@ describe("stable release rehearsal on dev", () => {
     // run or a manual dispatch must never share a group with another run.
     expect(portableWorkflowDocument.concurrency).toEqual({
       group:
-        "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'portable-assets-dev-rehearsal' || format('portable-assets-run-{0}', github.run_id) }}",
-      "cancel-in-progress": "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
+        "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'portable-assets-dev-rehearsal' || github.event_name == 'pull_request' && format('portable-assets-pr-{0}', github.event.pull_request.number) || format('portable-assets-run-{0}', github.run_id) }}",
+      "cancel-in-progress":
+        "${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
     });
   });
 
@@ -570,13 +627,22 @@ describe("stable release rehearsal on dev", () => {
       if (job.uses !== undefined) continue;
       const checkout = job.steps.find((step) => String(step.uses).startsWith("actions/checkout@"));
       expect(checkout, `${jobName} checkout`).toBeDefined();
-      expect(checkout.with?.ref, `${jobName} must check out the event commit`).toBeUndefined();
+      // The two jobs a release pull request shares build its head; on a push that is the event
+      // commit itself (KEIKO_BUILD_SHA falls back to github.sha).
+      const built = ["stage", "stage-npm-root", "attest-release-files"].includes(jobName);
+      expect(checkout.with?.ref, `${jobName} checkout ref`).toBe(
+        built ? "${{ env.KEIKO_BUILD_SHA }}" : undefined,
+      );
     }
+    expect(portableWorkflowDocument.env).toEqual({
+      KEIKO_BUILD_SHA: "${{ github.event.pull_request.head.sha || github.sha }}",
+    });
     for (const jobName of ["stage", "release-inputs", "stage-npm-root"]) {
       const { steps } = workflowJob(jobName);
       const verify = steps.findIndex((step) => step.name === "Verify checked-out commit");
       expect(verify, `${jobName} verifies its commit`).toBeGreaterThan(0);
-      expect(steps[verify].run).toBe('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
+      const commit = jobName === "release-inputs" ? "GITHUB_SHA" : "KEIKO_BUILD_SHA";
+      expect(steps[verify].run).toBe(`test "$(git rev-parse HEAD)" = "$${commit}"`);
       expect(steps[verify].if, `${jobName} verification is unconditional`).toBeUndefined();
       steps.forEach((step, index) => {
         if (index !== verify && String(step.run).includes("GITHUB_SHA")) {
