@@ -1,0 +1,3898 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        if (localStorage.getItem("keiko-ds-contrast") === "more")
+          document.documentElement.dataset.hc = "more";
+      } catch {
+        // Storage can be refused; dark is the documented default, and there is no log sink here.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <title>Results from GitHub and Jira · Keiko Design System</title>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="keiko-ai.css" />
+    <link rel="stylesheet" href="workbench-frame.css" />
+    <link rel="stylesheet" href="fold-page.css" />
+  </head>
+  <body class="ds">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+    <script src="marks.js"></script>
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey" data-de="Muster · Ergebnisse von außen">Patterns · Connector results</div>
+        <h1>
+          <span data-de="Ergebnisse aus GitHub">Results from GitHub</span>
+          <span class="dim"><span data-de="und Jira.">and Jira.</span></span>
+        </h1>
+        <p
+          class="lead"
+          data-de="Vorschlag, nicht gebaut: die Zielform für Pull Requests, Prüfungen, Reviews, Jira-Tickets und Berichte sowie die Schritte, die Keiko nach außen geht, im Chat und in der Coding Workbench. Heute zeigt der Chat für Gelesenes aus GitHub einfachere Karten."
+        >
+          Proposal, not built: the target form for pull requests, checks, reviews, Jira tickets and
+          reports, and the steps Keiko takes outside, in the chat and in the Coding Workbench. Today
+          the chat shows simpler cards for what it reads from GitHub.
+        </p>
+        <p><a href="?lang=de">Deutsch</a> · <a href="?">English</a></p>
+      </header>
+      <section class="sec" id="rules">
+        <div class="sec-head">
+          <div class="num" data-de="01 — REGELN">01 — RULES</div>
+          <h2 data-de="Eine Zeile, dann tiefer">One line, then deeper</h2>
+          <p
+            data-de="Für alles, was Keiko aus GitHub oder Jira zeigt, im Chat und in der Workbench. Die Regel dahinter: patterns.html, Tiefe auf Wunsch."
+          >
+            For everything Keiko shows from GitHub or Jira, in the chat and in the Workbench. The
+            rule behind it: patterns.html, depth on demand.
+          </p>
+        </div>
+        <div class="card" style="padding: 8px 24px">
+          <ul>
+            <li
+              data-de="Zuerst eine Zeile: was es ist, sein wichtigster Zustand, höchstens ein Hauptknopf."
+            >
+              One line first: what it is, its one most important state, at most one main button.
+            </li>
+            <li
+              data-de="Ein Klick zeigt die Liste, der nächste einen Punkt mit einem Satz, der letzte das Original: Protokoll, Diff, Text, Link."
+            >
+              A click shows the list, another one item with one sentence, the last one the original:
+              log, diff, text, link.
+            </li>
+            <li
+              data-de="Das ernsteste Problem steigt von selbst in die geschlossene Zeile, Einzelheiten nie. Ist alles gut, bleibt die Zeile leise."
+            >
+              The most serious problem rises to the closed line by itself; details never do. When
+              all is well, the line is quiet.
+            </li>
+            <li
+              data-de="Kommentare, Protokolle und Beschreibungen aus GitHub oder Jira stehen nur auf der innersten Ebene, zitiert und als solche benannt; Titel und Namen erscheinen wie dort. Nichts davon wird zu deiner Nachricht."
+            >
+              Comments, logs and descriptions written on GitHub or Jira stand only at the innermost
+              level, quoted and named as theirs; titles and names are shown as they are. None of it
+              becomes your message.
+            </li>
+            <li
+              data-de="Ein Schritt, der dich fragt, steht offen mit genau dem, was rausgeht, und die Taste sagt, was geschieht."
+            >
+              A step that asks you stands open with exactly what goes out, and the button says what
+              happens.
+            </li>
+            <li
+              data-de="Unbekanntes wird gesagt. Eine nicht gelesene Prüfung erscheint nie als bestanden, eine gekürzte Zahl sagt das."
+            >
+              Unknown is said. A check that could not be read is never shown as passed, and a count
+              that was cut says so.
+            </li>
+            <li
+              data-de="Jeder Zustand ist ein Wort, mit Zeichen, wo er Aufmerksamkeit braucht oder erledigt ist, nie nur eine Farbe. Die Stufen folgen messages.html. Lange Namen brechen um."
+            >
+              Every state is a word, with a sign where it needs attention or is done, never a colour
+              alone. Levels follow messages.html. Long names wrap.
+            </li>
+          </ul>
+        </div>
+      </section>
+      <section class="sec" id="talk">
+        <div class="sec-head">
+          <div class="num" data-de="02 — IM GESPRÄCH · VORSCHLAG, NICHT GEBAUT">
+            02 — IN THE CONVERSATION · PROPOSAL, NOT BUILT
+          </div>
+          <h2 data-de="Die Antwort, dann eine Zeile">The answer, then one line</h2>
+          <p data-de="Die geschlossene Zeile steht unter der Antwort. Sonst nichts.">
+            The closed line stands under the answer. Nothing else.
+          </p>
+        </div>
+        <div class="ds-fold-cols" id="cr-talk">
+          <div class="card ds-fold-panel">
+            <div class="ds-fold-you">
+              <span data-de="Warum ist PR 412 rot?">Why is PR 412 red?</span>
+            </div>
+            <div class="wf-row">
+              <span class="ic"
+                ><span
+                  class="ico"
+                  data-licon="check"
+                  data-size="12"
+                  aria-hidden="true"
+                ></span></span
+              ><span class="nm" data-de="Pull Request lesen">Read pull request</span
+              ><span class="sub">#412</span>
+            </div>
+            <div class="wf-row">
+              <span class="ic"
+                ><span
+                  class="ico"
+                  data-licon="check"
+                  data-size="12"
+                  aria-hidden="true"
+                ></span></span
+              ><span class="nm" data-de="Protokoll lesen">Read check log</span
+              ><span class="sub">unit-tests (ubuntu)</span>
+            </div>
+            <p
+              class="ds-fold-answer"
+              data-de="Zwei Prüfungen schlagen fehl: ein Unit-Test an der neuen Rundung, und der Windows-Durchlauf hat zu lange gedauert."
+            >
+              Two checks fail: a unit test on the new rounding, and the Windows end-to-end run took
+              too long.
+            </p>
+            <div class="c-fold" data-level="error" id="cr-pr-failed">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f45"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="PR #412">PR #412</span
+                  ><span class="c-fold-state" data-de="2 Prüfungen fehlgeschlagen"
+                    >2 checks failed</span
+                  ></button
+                ><button type="button" class="c-btn c-btn--sm">
+                  <span data-de="Beheben lassen">Fix it</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f45" hidden>
+                <p
+                  class="c-fold-note"
+                  data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
+                >
+                  Show durations under 10 s with one decimal
+                </p>
+                <div class="c-fold" data-level="error">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f38"
+                    >
+                      <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                      ><code class="c-fold-name">unit-tests (ubuntu)</code
+                      ><span class="c-fold-state" data-de="fehlgeschlagen">failed</span></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f38" hidden>
+                    <p
+                      class="c-fold-say"
+                      data-de="Ein Test ist fehlgeschlagen: duration.test.ts, Zeile 41."
+                    >
+                      One test failed: duration.test.ts, line 41.
+                    </p>
+                    <div class="c-fold" data-level="quiet">
+                      <div class="c-fold-line">
+                        <button
+                          type="button"
+                          class="c-fold-toggle"
+                          aria-expanded="false"
+                          aria-controls="f37"
+                        >
+                          <span class="c-fold-nosign" aria-hidden="true"></span
+                          ><span class="c-fold-name" data-de="Protokoll">Log</span></button
+                        ><span class="c-fold-arrow" aria-hidden="true"
+                          ><span
+                            class="ico"
+                            data-licon="chevronR"
+                            data-size="12"
+                            aria-hidden="true"
+                          ></span
+                        ></span>
+                      </div>
+                      <div class="c-fold-body" id="f37" hidden>
+                        <figure class="c-fold-raw">
+                          <figcaption>
+                            <span data-de="Text von GitHub, Protokoll von unit-tests"
+                              >Text from GitHub, log of unit-tests</span
+                            >
+                          </figcaption>
+                          <pre>
+AssertionError: expected '0.42 s' to equal '0.4 s'
+  at src/format/duration.test.ts:41</pre>
+                        </figure>
+                        <div class="c-fold-actions">
+                          <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Kopieren">Copy</span></button
+                          ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="c-fold" data-level="error">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f40"
+                    >
+                      <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                      ><code class="c-fold-name">e2e (windows)</code
+                      ><span class="c-fold-state" data-de="Zeit überschritten"
+                        >timed out</span
+                      ></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f40" hidden>
+                    <p
+                      class="c-fold-say"
+                      data-de="Der Job lief länger als erlaubt und wurde abgebrochen."
+                    >
+                      The job ran longer than allowed and was stopped.
+                    </p>
+                    <div class="c-fold" data-level="quiet">
+                      <div class="c-fold-line">
+                        <button
+                          type="button"
+                          class="c-fold-toggle"
+                          aria-expanded="false"
+                          aria-controls="f39"
+                        >
+                          <span class="c-fold-nosign" aria-hidden="true"></span
+                          ><span class="c-fold-name" data-de="Protokoll">Log</span></button
+                        ><span class="c-fold-arrow" aria-hidden="true"
+                          ><span
+                            class="ico"
+                            data-licon="chevronR"
+                            data-size="12"
+                            aria-hidden="true"
+                          ></span
+                        ></span>
+                      </div>
+                      <div class="c-fold-body" id="f39" hidden>
+                        <figure class="c-fold-raw">
+                          <figcaption>
+                            <span data-de="Text von GitHub, Protokoll von e2e"
+                              >Text from GitHub, log of e2e</span
+                            >
+                          </figcaption>
+                          <pre>
+##[error]The job running on runner has exceeded the maximum execution time of 30 minutes.</pre>
+                        </figure>
+                        <div class="c-fold-actions">
+                          <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Kopieren">Copy</span></button
+                          ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="c-fold" data-level="warning">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f42"
+                    >
+                      <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                      ><span class="c-fold-name" data-de="Kommentar von M. Weber"
+                        >Comment by M. Weber</span
+                      ><span class="c-fold-state" data-de="verlangt eine Änderung"
+                        >asks for a change</span
+                      ></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f42" hidden>
+                    <p class="c-fold-say" data-de="Zu src/format/duration.ts, Zeile 28.">
+                      About src/format/duration.ts, line 28.
+                    </p>
+                    <div class="c-fold" data-level="quiet">
+                      <div class="c-fold-line">
+                        <button
+                          type="button"
+                          class="c-fold-toggle"
+                          aria-expanded="false"
+                          aria-controls="f41"
+                        >
+                          <span class="c-fold-nosign" aria-hidden="true"></span
+                          ><span class="c-fold-name" data-de="Text">Text</span></button
+                        ><span class="c-fold-arrow" aria-hidden="true"
+                          ><span
+                            class="ico"
+                            data-licon="chevronR"
+                            data-size="12"
+                            aria-hidden="true"
+                          ></span
+                        ></span>
+                      </div>
+                      <div class="c-fold-body" id="f41" hidden>
+                        <figure class="c-fold-raw">
+                          <figcaption>
+                            <span data-de="Kommentar von GitHub">Comment from GitHub</span> · M.
+                            Weber
+                          </figcaption>
+                          <blockquote>
+                            Please keep the old format for values above 10 s. The export depends on
+                            it.
+                          </blockquote>
+                        </figure>
+                        <div class="c-fold-actions">
+                          <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Antworten">Reply</span></button
+                          ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="c-fold" data-level="done">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f43"
+                    >
+                      <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                      ><span class="c-fold-name" data-de="12 weitere Prüfungen">12 more checks</span
+                      ><span class="c-fold-state" data-de="bestanden">passed</span></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f43" hidden>
+                    <p class="c-fold-note" data-de="typecheck, lint, build und 9 weitere">
+                      typecheck, lint, build and 9 others
+                    </p>
+                    <div class="c-fold-actions">
+                      <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                        <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="c-fold" data-level="quiet">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f44"
+                    >
+                      <span class="c-fold-nosign" aria-hidden="true"></span
+                      ><span class="c-fold-name" data-de="Änderungen">Changes</span
+                      ><span class="c-fold-state" data-de="2 Dateien, +6 −2"
+                        >2 files, +6 −2</span
+                      ></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f44" hidden>
+                    <p class="c-fold-note" data-de="fix/duration-format → dev">
+                      fix/duration-format → dev
+                    </p>
+                    <div class="c-fold-actions">
+                      <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                        <span data-de="Diff zeigen">Show diff</span></button
+                      ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                        <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                    <span data-de="Fehlgeschlagene Jobs neu starten">Run failed jobs again</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card ds-fold-panel">
+            <div class="ds-fold-you">
+              <span data-de="Welche meiner Tickets in PORTAL sind offen?"
+                >Which of my tickets are open in PORTAL?</span
+              >
+            </div>
+            <p class="ds-fold-answer" data-de="Drei sind offen. Der Export ist am ältesten.">
+              Three are open. The export is the oldest.
+            </p>
+            <div class="c-fold" data-level="quiet" id="cr-jira-search">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f49"
+                >
+                  <span class="c-fold-nosign" aria-hidden="true"></span
+                  ><span data-mark="jira" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="PORTAL">PORTAL</span
+                  ><span class="c-fold-state" data-de="3 offene Tickets"
+                    >3 open tickets</span
+                  ></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f49" hidden>
+                <div class="c-fold" data-level="quiet">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f46"
+                    >
+                      <span class="c-fold-nosign" aria-hidden="true"></span
+                      ><code class="c-fold-name">PORTAL-3</code
+                      ><span class="c-fold-state" data-de="To Do">To Do</span></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f46" hidden>
+                    <p class="c-fold-note" data-de="Export bricht nach 500 Zeilen ab">
+                      Export stops after 500 rows
+                    </p>
+                    <div class="c-fold-actions">
+                      <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                        <span data-de="In Jira öffnen">Open in Jira</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="c-fold" data-level="quiet">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f47"
+                    >
+                      <span class="c-fold-nosign" aria-hidden="true"></span
+                      ><code class="c-fold-name">PORTAL-7</code
+                      ><span class="c-fold-state" data-de="In Progress">In Progress</span></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f47" hidden>
+                    <p class="c-fold-note" data-de="Falsche Summe im Jahresbericht">
+                      Wrong total in the yearly report
+                    </p>
+                    <div class="c-fold-actions">
+                      <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                        <span data-de="In Jira öffnen">Open in Jira</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="c-fold" data-level="quiet">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f48"
+                    >
+                      <span class="c-fold-nosign" aria-hidden="true"></span
+                      ><code class="c-fold-name">PORTAL-12</code
+                      ><span class="c-fold-state" data-de="To Do">To Do</span></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f48" hidden>
+                    <p class="c-fold-note" data-de="Anmeldeseite lädt langsam">
+                      Login page loads slowly
+                    </p>
+                    <div class="c-fold-actions">
+                      <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                        <span data-de="In Jira öffnen">Open in Jira</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <p class="c-fold-note" data-de="Gesucht: offen, dir zugewiesen">
+                  Searched: open, assigned to you
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="sec" id="pull-requests">
+        <div class="sec-head">
+          <div class="num" data-de="03 — PULL REQUESTS UND PRÜFUNGEN · VORSCHLAG, NICHT GEBAUT">
+            03 — PULL REQUESTS AND CHECKS · PROPOSAL, NOT BUILT
+          </div>
+          <h2 data-de="Eine Zeile je Pull Request">One line per pull request</h2>
+          <p data-de="Nur was dich braucht, hat eine Taste.">
+            Only what needs you carries a button.
+          </p>
+        </div>
+        <div class="ds-fold-cols" id="cr-pr-states">
+          <div class="card ds-fold-panel" id="cr-prs">
+            <div class="c-fold" data-level="ok">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f55"
+                >
+                  <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="PR #415">PR #415</span
+                  ><span class="c-fold-state" data-de="bereit zum Zusammenführen"
+                    >ready to merge</span
+                  ></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f55" hidden>
+                <p
+                  class="c-fold-note"
+                  data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
+                >
+                  Show durations under 10 s with one decimal
+                </p>
+                <div class="c-fold" data-level="ok">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f53"
+                    >
+                      <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                      ><span class="c-fold-name" data-de="Prüfungen">Checks</span
+                      ><span class="c-fold-state" data-de="14 von 14 bestanden"
+                        >14 of 14 passed</span
+                      ></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f53" hidden>
+                    <div class="c-fold" data-level="done">
+                      <div class="c-fold-line">
+                        <button
+                          type="button"
+                          class="c-fold-toggle"
+                          aria-expanded="false"
+                          aria-controls="f50"
+                        >
+                          <span
+                            class="ico"
+                            data-licon="check"
+                            data-size="14"
+                            aria-hidden="true"
+                          ></span
+                          ><code class="c-fold-name">typecheck</code
+                          ><span class="c-fold-state" data-de="bestanden">passed</span></button
+                        ><span class="c-fold-arrow" aria-hidden="true"
+                          ><span
+                            class="ico"
+                            data-licon="chevronR"
+                            data-size="12"
+                            aria-hidden="true"
+                          ></span
+                        ></span>
+                      </div>
+                      <div class="c-fold-body" id="f50" hidden>
+                        <div class="c-fold-actions">
+                          <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="c-fold" data-level="done">
+                      <div class="c-fold-line">
+                        <button
+                          type="button"
+                          class="c-fold-toggle"
+                          aria-expanded="false"
+                          aria-controls="f51"
+                        >
+                          <span
+                            class="ico"
+                            data-licon="check"
+                            data-size="14"
+                            aria-hidden="true"
+                          ></span
+                          ><code class="c-fold-name">lint</code
+                          ><span class="c-fold-state" data-de="bestanden">passed</span></button
+                        ><span class="c-fold-arrow" aria-hidden="true"
+                          ><span
+                            class="ico"
+                            data-licon="chevronR"
+                            data-size="12"
+                            aria-hidden="true"
+                          ></span
+                        ></span>
+                      </div>
+                      <div class="c-fold-body" id="f51" hidden>
+                        <div class="c-fold-actions">
+                          <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="c-fold" data-level="done">
+                      <div class="c-fold-line">
+                        <button
+                          type="button"
+                          class="c-fold-toggle"
+                          aria-expanded="false"
+                          aria-controls="f52"
+                        >
+                          <span
+                            class="ico"
+                            data-licon="check"
+                            data-size="14"
+                            aria-hidden="true"
+                          ></span
+                          ><code class="c-fold-name">build</code
+                          ><span class="c-fold-state" data-de="bestanden">passed</span></button
+                        ><span class="c-fold-arrow" aria-hidden="true"
+                          ><span
+                            class="ico"
+                            data-licon="chevronR"
+                            data-size="12"
+                            aria-hidden="true"
+                          ></span
+                        ></span>
+                      </div>
+                      <div class="c-fold-body" id="f52" hidden>
+                        <div class="c-fold-actions">
+                          <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="c-fold-actions">
+                      <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                        <span data-de="11 weitere zeigen">Show 11 more</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="c-fold" data-level="ok">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f54"
+                    >
+                      <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                      ><span class="c-fold-name" data-de="Reviews">Reviews</span
+                      ><span class="c-fold-state" data-de="2 Freigaben">2 approvals</span></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f54" hidden>
+                    <p class="c-fold-note" data-de="M. Weber, J. Novak">M. Weber, J. Novak</p>
+                  </div>
+                </div>
+                <p
+                  class="c-fold-note"
+                  data-de="Kein Konflikt. Keiko fragt vor dem Zusammenführen noch einmal."
+                >
+                  No conflict. Keiko asks again before it merges.
+                </p>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm">
+                    <span data-de="In dev zusammenführen …">Merge into dev …</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="c-fold" data-level="run">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f61"
+                >
+                  <span class="c-live still" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="PR #418">PR #418</span
+                  ><span class="c-fold-state" data-de="Prüfungen laufen"
+                    >checks running</span
+                  ></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f61" hidden>
+                <p class="c-fold-note" data-de="Import der alten Preistabellen">
+                  Import of the old price tables
+                </p>
+                <div class="c-fold" data-level="run">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f60"
+                    >
+                      <span class="c-live still" aria-hidden="true"></span
+                      ><span class="c-fold-name" data-de="Prüfungen">Checks</span
+                      ><span class="c-fold-state" data-de="3 von 9 fertig"
+                        >3 of 9 done</span
+                      ></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f60" hidden>
+                    <div class="c-fold" data-level="done">
+                      <div class="c-fold-line">
+                        <button
+                          type="button"
+                          class="c-fold-toggle"
+                          aria-expanded="false"
+                          aria-controls="f56"
+                        >
+                          <span
+                            class="ico"
+                            data-licon="check"
+                            data-size="14"
+                            aria-hidden="true"
+                          ></span
+                          ><code class="c-fold-name">typecheck</code
+                          ><span class="c-fold-state" data-de="bestanden">passed</span></button
+                        ><span class="c-fold-arrow" aria-hidden="true"
+                          ><span
+                            class="ico"
+                            data-licon="chevronR"
+                            data-size="12"
+                            aria-hidden="true"
+                          ></span
+                        ></span>
+                      </div>
+                      <div class="c-fold-body" id="f56" hidden>
+                        <div class="c-fold-actions">
+                          <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="c-fold" data-level="done">
+                      <div class="c-fold-line">
+                        <button
+                          type="button"
+                          class="c-fold-toggle"
+                          aria-expanded="false"
+                          aria-controls="f57"
+                        >
+                          <span
+                            class="ico"
+                            data-licon="check"
+                            data-size="14"
+                            aria-hidden="true"
+                          ></span
+                          ><code class="c-fold-name">lint</code
+                          ><span class="c-fold-state" data-de="bestanden">passed</span></button
+                        ><span class="c-fold-arrow" aria-hidden="true"
+                          ><span
+                            class="ico"
+                            data-licon="chevronR"
+                            data-size="12"
+                            aria-hidden="true"
+                          ></span
+                        ></span>
+                      </div>
+                      <div class="c-fold-body" id="f57" hidden>
+                        <div class="c-fold-actions">
+                          <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="c-fold" data-level="done">
+                      <div class="c-fold-line">
+                        <button
+                          type="button"
+                          class="c-fold-toggle"
+                          aria-expanded="false"
+                          aria-controls="f58"
+                        >
+                          <span
+                            class="ico"
+                            data-licon="check"
+                            data-size="14"
+                            aria-hidden="true"
+                          ></span
+                          ><code class="c-fold-name">build</code
+                          ><span class="c-fold-state" data-de="bestanden">passed</span></button
+                        ><span class="c-fold-arrow" aria-hidden="true"
+                          ><span
+                            class="ico"
+                            data-licon="chevronR"
+                            data-size="12"
+                            aria-hidden="true"
+                          ></span
+                        ></span>
+                      </div>
+                      <div class="c-fold-body" id="f58" hidden>
+                        <div class="c-fold-actions">
+                          <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="c-fold" data-level="run">
+                      <div class="c-fold-line">
+                        <button
+                          type="button"
+                          class="c-fold-toggle"
+                          aria-expanded="false"
+                          aria-controls="f59"
+                        >
+                          <span class="c-live still" aria-hidden="true"></span
+                          ><code class="c-fold-name">unit-tests</code
+                          ><span class="c-fold-state" data-de="läuft">running</span></button
+                        ><span class="c-fold-arrow" aria-hidden="true"
+                          ><span
+                            class="ico"
+                            data-licon="chevronR"
+                            data-size="12"
+                            aria-hidden="true"
+                          ></span
+                        ></span>
+                      </div>
+                      <div class="c-fold-body" id="f59" hidden>
+                        <div class="c-fold-actions">
+                          <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="c-fold-actions">
+                      <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                        <span data-de="5 weitere zeigen">Show 5 more</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <p class="c-fold-note" data-de="Entwurf, noch kein Review angefragt.">
+                  Draft, no review asked for yet.
+                </p>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                    <span data-de="Zum Review freigeben">Mark ready for review</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="c-fold" data-level="warning">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f62"
+                >
+                  <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="PR #430">PR #430</span
+                  ><span class="c-fold-state" data-de="Konflikt mit dev"
+                    >conflicts with dev</span
+                  ></button
+                ><button type="button" class="c-btn c-btn--sm">
+                  <span data-de="Lösen lassen">Solve it</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f62" hidden>
+                <p
+                  class="c-fold-note"
+                  data-de="Ein sehr langer Pull-Request-Titel behält jedes Wort und bricht an Wortgrenzen um, damit nichts abgeschnitten wird"
+                >
+                  A very long pull request title keeps every word and wraps at word boundaries, so
+                  that nothing is cut off
+                </p>
+                <p
+                  class="c-fold-note"
+                  data-de="12 Commits hinter dev. Zusammenführen geht erst, wenn die Konflikte gelöst sind."
+                >
+                  12 commits behind dev. It can be merged once the conflicts are solved.
+                </p>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                    <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="c-fold" data-level="warning">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f63"
+                >
+                  <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="PR #416">PR #416</span
+                  ><span class="c-fold-state" data-de="Prüfungen nicht lesbar"
+                    >checks unreadable</span
+                  ></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f63" hidden>
+                <p class="c-fold-note" data-de="Altes Format über 10 s behalten">
+                  Keep the old format above 10 s
+                </p>
+                <p
+                  class="c-fold-say"
+                  data-de="GitHub gibt diesem Token nicht alle Prüfergebnisse. Ob alle bestanden sind, ist unbekannt."
+                >
+                  GitHub does not give this token all check results, so whether all passed is
+                  unknown.
+                </p>
+                <p
+                  class="c-fold-note"
+                  data-de="GitHub kann einem feingranularen Token die Check-Läufe verweigern. Ein klassisches Token mit dem Recht repo liest sie, kann aber auch jedes Repository ändern, das du ändern kannst."
+                >
+                  GitHub may refuse check runs to a fine-grained token. A classic token with the
+                  repo scope reads them, but can also change every repository you can.
+                </p>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm">
+                    <span data-de="Token ersetzen">Replace the token</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="c-fold" data-level="warning">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f64"
+                >
+                  <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="PR #420">PR #420</span
+                  ><span class="c-fold-state" data-de="nicht alle Prüfungen gelesen"
+                    >not all checks read</span
+                  ></button
+                ><button type="button" class="c-btn c-btn--sm">
+                  <span data-de="Den Rest lesen">Read the rest</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f64" hidden>
+                <p class="c-fold-note" data-de="Kurse zwischenspeichern">Cache the rates</p>
+                <p
+                  class="c-fold-say"
+                  data-de="Keiko hat 100 von 212 Prüfungen gelesen. Von diesen ist keine fehlgeschlagen; der Rest ist unbekannt."
+                >
+                  Keiko read 100 of 212 checks. None of those failed; the rest is unknown.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="quiet">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f65"
+                >
+                  <span class="c-fold-nosign" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="PR #421">PR #421</span
+                  ><span class="c-fold-state" data-de="keine Prüfungen">no checks</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f65" hidden>
+                <p class="c-fold-note" data-de="Readme aktualisieren">Update the readme</p>
+                <p
+                  class="c-fold-note"
+                  data-de="Zu diesem Commit gibt es keine Prüfungen. Auf GitHub wurde nichts geprüft."
+                >
+                  This commit has no checks. Nothing was tested on GitHub.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="done">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f66"
+                >
+                  <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="PR #401">PR #401</span
+                  ><span class="c-fold-state" data-de="in dev zusammengeführt"
+                    >merged into dev</span
+                  ></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f66" hidden>
+                <p class="c-fold-note" data-de="Wechselkurse eine Stunde zwischenspeichern">
+                  Cache the currency rates for one hour
+                </p>
+                <p class="c-fold-note" data-de="Zusammengeführt am 22. Dezember.">
+                  Merged on 22 December.
+                </p>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                    <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="c-fold" data-level="quiet">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f67"
+                >
+                  <span class="c-fold-nosign" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="PR #397">PR #397</span
+                  ><span class="c-fold-state" data-de="ohne Zusammenführen geschlossen"
+                    >closed without merge</span
+                  ></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f67" hidden>
+                <p class="c-fold-note" data-de="Zweite Datumsbibliothek ausprobieren">
+                  Try a second date library
+                </p>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                    <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card ds-fold-panel" id="cr-checks">
+            <p
+              class="ds-fold-cap"
+              data-de="Jedes Ergebnis einer Prüfung, hier jeweils als eigene Zeile"
+            >
+              Every result a check can have, each drawn as a line of its own
+            </p>
+            <div class="c-fold" data-level="error">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f68"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><code class="c-fold-name">unit-tests (ubuntu)</code
+                  ><span class="c-fold-state" data-de="fehlgeschlagen">failed</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f68" hidden>
+                <p class="c-fold-say" data-de="Ein Test ist fehlgeschlagen.">One test failed.</p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="error">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f69"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><code class="c-fold-name">e2e (windows)</code
+                  ><span class="c-fold-state" data-de="Zeit überschritten">timed out</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f69" hidden>
+                <p class="c-fold-say" data-de="Der Job lief länger als erlaubt.">
+                  The job ran longer than allowed.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="warning">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f70"
+                >
+                  <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                  ><code class="c-fold-name">deploy-preview</code
+                  ><span class="c-fold-state" data-de="wartet auf Freigabe"
+                    >waits for approval</span
+                  ></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f70" hidden>
+                <p class="c-fold-say" data-de="Jemand muss ihn auf GitHub freigeben.">
+                  Someone has to approve it on GitHub.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="run">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f71"
+                >
+                  <span class="c-live still" aria-hidden="true"></span
+                  ><code class="c-fold-name">build (macos)</code
+                  ><span class="c-fold-state" data-de="läuft">running</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f71" hidden>
+                <p class="c-fold-say" data-de="Er läuft seit 3 Minuten.">
+                  It started 3 minutes ago.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="info">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f72"
+                >
+                  <span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                  ><code class="c-fold-name">codeql</code
+                  ><span class="c-fold-state" data-de="eingeplant">queued</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f72" hidden>
+                <p class="c-fold-say" data-de="Er wartet auf eine freie Maschine.">
+                  It waits for a free machine.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="error">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f73"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><code class="c-fold-name">docker-build</code
+                  ><span class="c-fold-state" data-de="nicht gestartet">did not start</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f73" hidden>
+                <p
+                  class="c-fold-say"
+                  data-de="Er konnte nicht starten und zählt als fehlgeschlagen."
+                >
+                  It could not start, which counts as failed.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="error">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f74"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><code class="c-fold-name">security-review</code
+                  ><span class="c-fold-state" data-de="braucht eine Aktion"
+                    >needs action</span
+                  ></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f74" hidden>
+                <p
+                  class="c-fold-say"
+                  data-de="GitHub verlangt dafür eine Aktion, das zählt als fehlgeschlagen."
+                >
+                  GitHub asks for an action on it, which counts as failed.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="quiet">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f75"
+                >
+                  <span class="c-fold-nosign" aria-hidden="true"></span
+                  ><code class="c-fold-name">docs</code
+                  ><span class="c-fold-state" data-de="übersprungen">skipped</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f75" hidden>
+                <p class="c-fold-say" data-de="Seine Bedingung traf nicht zu.">
+                  Its condition did not apply.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="quiet">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f76"
+                >
+                  <span class="c-fold-nosign" aria-hidden="true"></span
+                  ><code class="c-fold-name">coverage-comment</code
+                  ><span class="c-fold-state" data-de="neutral">neutral</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f76" hidden>
+                <p class="c-fold-say" data-de="Er berichtet und bewertet nicht.">
+                  It reports and does not judge.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="error">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f77"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><code class="c-fold-name">nightly</code
+                  ><span class="c-fold-state" data-de="abgebrochen">cancelled</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f77" hidden>
+                <p
+                  class="c-fold-say"
+                  data-de="Er wurde vor dem Ende abgebrochen und zählt als fehlgeschlagen."
+                >
+                  It was stopped before it finished, which counts as failed.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="error">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f78"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><code class="c-fold-name">licence-scan</code
+                  ><span class="c-fold-state" data-de="veraltet">stale</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f78" hidden>
+                <p
+                  class="c-fold-say"
+                  data-de="GitHub hat das Ergebnis als veraltet markiert, das zählt als fehlgeschlagen."
+                >
+                  GitHub marked the result out of date, which counts as failed.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="ok">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f79"
+                >
+                  <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                  ><code class="c-fold-name">typecheck</code
+                  ><span class="c-fold-state" data-de="bestanden">passed</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f79" hidden>
+                <p class="c-fold-say" data-de="Nichts gefunden.">Nothing was found.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="sec" id="reviews">
+        <div class="sec-head">
+          <div class="num" data-de="04 — REVIEWS UND KOMMENTARE · VORSCHLAG, NICHT GEBAUT">
+            04 — REVIEWS AND COMMENTS · PROPOSAL, NOT BUILT
+          </div>
+          <h2 data-de="Wer was entschieden hat und was offen ist">
+            Who decided what, and what is open
+          </h2>
+          <p data-de="Offenes zuerst; Erledigtes ist leise.">
+            Open first; resolved ones are quiet.
+          </p>
+        </div>
+        <div class="card ds-fold-panel" id="cr-review-states">
+          <div class="c-fold" data-level="warning" id="cr-reviews">
+            <div class="c-fold-line">
+              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f85">
+                <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="Reviews zu #412">Reviews of #412</span
+                ><span class="c-fold-state" data-de="1 Änderung verlangt"
+                  >1 change requested</span
+                ></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f85" hidden>
+              <div class="c-fold" data-level="warning">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f80"
+                  >
+                    <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="M. Weber">M. Weber</span
+                    ><span class="c-fold-state" data-de="Änderungen verlangt"
+                      >changes requested</span
+                    ></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f80" hidden>
+                  <p class="c-fold-say" data-de="Verlangt, das alte Format über 10 s zu behalten.">
+                    Asks to keep the old format above 10 s.
+                  </p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="ok">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f81"
+                  >
+                    <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="J. Novak">J. Novak</span
+                    ><span class="c-fold-state" data-de="freigegeben">approved</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f81" hidden>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f82"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="A. Kowalski">A. Kowalski</span
+                    ><span class="c-fold-state" data-de="kommentiert">commented</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f82" hidden>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f83"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="S. Ng">S. Ng</span
+                    ><span class="c-fold-state" data-de="verworfen, zählt nicht mehr"
+                      >dismissed, no longer counts</span
+                    ></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f83" hidden>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="info">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f84"
+                  >
+                    <span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="team-pricing">team-pricing</span
+                    ><span class="c-fold-state" data-de="angefragt, ohne Antwort"
+                      >asked, no answer yet</span
+                    ></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f84" hidden>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p
+                class="c-fold-note"
+                data-de="1 von 2 nötigen Freigaben. Die von M. Weber verlangte Änderung blockiert das Zusammenführen noch."
+              >
+                1 of 2 required approvals. The change M. Weber asked for still blocks the merge.
+              </p>
+            </div>
+          </div>
+          <div class="c-fold" data-level="quiet">
+            <div class="c-fold-line">
+              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f89">
+                <span class="c-fold-nosign" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="Dein Review zu #412">Your review of #412</span
+                ><span class="c-fold-state" data-de="3 Kommentare nicht gesendet"
+                  >3 comments not sent</span
+                ></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f89" hidden>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f86"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><code class="c-fold-name">duration.ts:28</code></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f86" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Dein ausstehender Kommentar">Your pending comment</span>
+                    </figcaption>
+                    <blockquote>Keep the old format above 10 s?</blockquote>
+                  </figure>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f87"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><code class="c-fold-name">duration.ts:41</code></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f87" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Dein ausstehender Kommentar">Your pending comment</span>
+                    </figcaption>
+                    <blockquote>This test needs the rounded value.</blockquote>
+                  </figure>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f88"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><code class="c-fold-name">README.md:12</code></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f88" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Dein ausstehender Kommentar">Your pending comment</span>
+                    </figcaption>
+                    <blockquote>Mention the new format here.</blockquote>
+                  </figure>
+                </div>
+              </div>
+              <p
+                class="c-fold-note"
+                data-de="Als ausstehend auf GitHub gespeichert, nur du siehst sie. Vor dem Senden wählst du: kommentieren, freigeben oder Änderungen verlangen."
+              >
+                Saved on GitHub as pending, only you see them. Before sending you choose: comment,
+                approve or ask for changes.
+              </p>
+              <div class="c-fold-actions">
+                <button type="button" class="c-btn c-btn--sm">
+                  <span data-de="Review senden …">Send review …</span></button
+                ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-de="Die 3 Kommentare löschen …">Delete the 3 comments …</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-fold" data-level="warning">
+            <div class="c-fold-line">
+              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f91">
+                <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><code class="c-fold-name">#412 · duration.ts:28</code
+                ><span class="c-fold-state" data-de="offener Kommentar">open comment</span></button
+              ><button type="button" class="c-btn c-btn--sm">
+                <span data-de="Beheben lassen">Fix it</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f91" hidden>
+              <p class="c-fold-say" data-de="M. Weber verlangt hier eine Änderung.">
+                M. Weber asks for a change here.
+              </p>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f90"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Text">Text</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f90" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Kommentar von GitHub">Comment from GitHub</span> · M. Weber
+                    </figcaption>
+                    <blockquote>
+                      Please keep the old format for values above 10 s. The export depends on it.
+                    </blockquote>
+                  </figure>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Antworten">Reply</span></button
+                    ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub erledigen">Resolve on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="c-fold" data-level="done">
+            <div class="c-fold-line">
+              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f94">
+                <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="Erledigt">Resolved</span
+                ><span class="c-fold-state" data-de="2 Threads">2 threads</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f94" hidden>
+              <div class="c-fold" data-level="done">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f92"
+                  >
+                    <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                    ><code class="c-fold-name">duration.ts:12</code
+                    ><span class="c-fold-state" data-de="erledigt">resolved</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f92" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Kommentar von GitHub, erledigt"
+                        >Comment from GitHub, resolved</span
+                      >
+                      · J. Novak
+                    </figcaption>
+                    <blockquote>Name the constant.</blockquote>
+                  </figure>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="done">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f93"
+                  >
+                    <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                    ><code class="c-fold-name">README.md:3</code
+                    ><span class="c-fold-state" data-de="älterer Stand">older version</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f93" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Kommentar von GitHub, zu einem älteren Stand"
+                        >Comment from GitHub, on an older version</span
+                      >
+                      · M. Weber
+                    </figcaption>
+                    <blockquote>Typo in the heading.</blockquote>
+                  </figure>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="c-fold" data-level="quiet">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f100"
+              >
+                <span class="c-fold-nosign" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="Kommentare">Comments</span
+                ><span class="c-fold-state" data-de="48, die 5 neuesten offenen"
+                  >48, 5 newest open shown</span
+                ></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f100" hidden>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f95"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Kommentar von M. Weber"
+                      >Comment by M. Weber</span
+                    ><span class="c-fold-state" data-de="duration.ts:28"
+                      >duration.ts:28</span
+                    ></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f95" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Kommentar von GitHub">Comment from GitHub</span> · M. Weber
+                    </figcaption>
+                    <blockquote>Please keep the old format above 10 s.</blockquote>
+                  </figure>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f96"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Kommentar von J. Novak"
+                      >Comment by J. Novak</span
+                    ><span class="c-fold-state" data-de="duration.ts:41"
+                      >duration.ts:41</span
+                    ></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f96" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Kommentar von GitHub">Comment from GitHub</span> · J. Novak
+                    </figcaption>
+                    <blockquote>Can the test name the case?</blockquote>
+                  </figure>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f97"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Kommentar von A. Kowalski"
+                      >Comment by A. Kowalski</span
+                    ><span class="c-fold-state" data-de="README.md:12">README.md:12</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f97" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Kommentar von GitHub">Comment from GitHub</span> · A. Kowalski
+                    </figcaption>
+                    <blockquote>Mention the new format.</blockquote>
+                  </figure>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f98"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Kommentar von M. Weber"
+                      >Comment by M. Weber</span
+                    ><span class="c-fold-state" data-de="format.ts:7">format.ts:7</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f98" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Kommentar von GitHub">Comment from GitHub</span> · M. Weber
+                    </figcaption>
+                    <blockquote>This name is hard to read.</blockquote>
+                  </figure>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f99"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Kommentar von J. Novak"
+                      >Comment by J. Novak</span
+                    ><span class="c-fold-state" data-de="format.ts:19">format.ts:19</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f99" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Kommentar von GitHub">Comment from GitHub</span> · J. Novak
+                    </figcaption>
+                    <blockquote>Is this still needed?</blockquote>
+                  </figure>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p class="c-fold-note" data-de="Neueste zuerst.">Newest first.</p>
+              <div class="c-fold-actions">
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-de="43 weitere zeigen">Show 43 more</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="sec" id="into-composer">
+        <div class="sec-head">
+          <div class="num" data-de="05 — IN DIE EINGABE · VORSCHLAG, NICHT GEBAUT">
+            05 — INTO THE COMPOSER · PROPOSAL, NOT BUILT
+          </div>
+          <h2 data-de="Fremder Text in einem eigenen Feld">Their text in its own field</h2>
+          <p
+            data-de="„Beheben lassen“ schreibt nie in deine Nachricht: Der fremde Text kommt als eine Zeile über der Eingabe mit, entfernbar."
+          >
+            &quot;Fix it&quot; never writes into your message: the outside text goes along as one
+            line above the input, removable.
+          </p>
+        </div>
+        <div class="ds-fold-cols" id="cr-composer">
+          <div class="card ds-fold-panel">
+            <div class="c-fold" data-level="quiet">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f101"
+                >
+                  <span class="c-fold-nosign" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="Protokoll von unit-tests"
+                    >Log of unit-tests</span
+                  ><span class="c-fold-state" data-de="2 Zeilen">2 lines</span></button
+                ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-de="Entfernen">Remove</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f101" hidden>
+                <figure class="c-fold-raw">
+                  <figcaption><span data-de="Text von GitHub">Text from GitHub</span></figcaption>
+                  <pre>
+AssertionError: expected '0.42 s' to equal '0.4 s'
+  at src/format/duration.test.ts:41</pre>
+                </figure>
+              </div>
+            </div>
+            <p class="wf-typed" data-de="Behebe das, aber lass das alte Format über 10 s.">
+              Fix it, but keep the old format above 10 s.
+            </p>
+            <div class="c-fold-actions">
+              <button type="button" class="c-btn c-btn--sm">
+                <span data-de="An Keiko senden">Send to Keiko</span>
+              </button>
+            </div>
+          </div>
+          <div class="card ds-fold-panel">
+            <div class="c-fold" data-level="quiet">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f102"
+                >
+                  <span class="c-fold-nosign" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="Kommentar von M. Weber"
+                    >Comment by M. Weber</span
+                  ><span class="c-fold-state" data-de="duration.ts:28">duration.ts:28</span></button
+                ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-de="Entfernen">Remove</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f102" hidden>
+                <figure class="c-fold-raw">
+                  <figcaption><span data-de="Text von GitHub">Text from GitHub</span></figcaption>
+                  <blockquote>
+                    Please keep the old format for values above 10 s. The export depends on it.
+                  </blockquote>
+                </figure>
+              </div>
+            </div>
+            <p class="wf-typed" data-de="Deine Nachricht (optional)">Your message (optional)</p>
+            <div class="c-fold-actions">
+              <button type="button" class="c-btn c-btn--sm">
+                <span data-de="An Keiko senden">Send to Keiko</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="sec" id="jira">
+        <div class="sec-head">
+          <div class="num" data-de="06 — JIRA · VORSCHLAG, NICHT GEBAUT">
+            06 — JIRA · PROPOSAL, NOT BUILT
+          </div>
+          <h2 data-de="Tickets und Berichte">Tickets and reports</h2>
+          <p
+            data-de="Was nicht geprüft werden konnte, wird genannt, nie als Null gezeigt. Felder und Status heißen wie in Jira."
+          >
+            What could not be checked is named, never shown as zero. Fields and states are named as
+            in Jira.
+          </p>
+        </div>
+        <div class="card ds-fold-panel" id="cr-jira">
+          <div class="c-fold" data-level="quiet" id="cr-jira-ticket">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f105"
+              >
+                <span class="c-fold-nosign" aria-hidden="true"></span
+                ><span data-mark="jira" data-size="14" aria-hidden="true"></span
+                ><code class="c-fold-name">PORTAL-3</code
+                ><span class="c-fold-state" data-de="To Do">To Do</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f105" hidden>
+              <p class="c-fold-note" data-de="Export bricht nach 500 Zeilen ab">
+                Export stops after 500 rows
+              </p>
+              <p
+                class="c-fold-note"
+                data-de="Bearbeiter M. Weber · um 10:02 mit allen 12 Kommentaren gelesen"
+              >
+                Assignee M. Weber · read at 10:02 with all 12 comments
+              </p>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f103"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Beschreibung">Description</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f103" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption><span data-de="Text aus Jira">Text from Jira</span></figcaption>
+                    <blockquote>
+                      The export stops after 500 rows. Expected: all rows in one file.
+                    </blockquote>
+                  </figure>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="In Jira öffnen">Open in Jira</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f104"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Kommentare">Comments</span
+                    ><span class="c-fold-state" data-de="12">12</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f104" hidden>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Kommentare zeigen">Show the comments</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="c-fold" data-level="quiet">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f106"
+              >
+                <span class="c-fold-nosign" aria-hidden="true"></span
+                ><span data-mark="jira" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="PORTAL">PORTAL</span
+                ><span class="c-fold-state" data-de="kein Ticket gefunden"
+                  >no ticket found</span
+                ></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f106" hidden>
+              <p
+                class="c-fold-say"
+                data-de="Jira hat geantwortet; kein offenes Ticket von dir passte."
+              >
+                Jira answered; no open ticket of yours matched.
+              </p>
+              <div class="c-fold-actions">
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-de="Alle offenen Tickets suchen">Search all open tickets</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-fold" data-level="quiet">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f114"
+              >
+                <span class="c-fold-nosign" aria-hidden="true"></span
+                ><span data-mark="jira" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="PORTAL">PORTAL</span
+                ><span class="c-fold-state" data-de="mehr als 100 Tickets"
+                  >more than 100 tickets</span
+                ></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f114" hidden>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f107"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><code class="c-fold-name">PORTAL-3</code
+                    ><span class="c-fold-state" data-de="To Do">To Do</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f107" hidden>
+                  <p class="c-fold-note" data-de="Export bricht nach 500 Zeilen ab">
+                    Export stops after 500 rows
+                  </p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="In Jira öffnen">Open in Jira</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f108"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><code class="c-fold-name">PORTAL-7</code
+                    ><span class="c-fold-state" data-de="In Progress">In Progress</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f108" hidden>
+                  <p class="c-fold-note" data-de="Falsche Summe im Jahresbericht">
+                    Wrong total in the yearly report
+                  </p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="In Jira öffnen">Open in Jira</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f109"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><code class="c-fold-name">PORTAL-12</code
+                    ><span class="c-fold-state" data-de="To Do">To Do</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f109" hidden>
+                  <p class="c-fold-note" data-de="Anmeldeseite lädt langsam">
+                    Login page loads slowly
+                  </p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="In Jira öffnen">Open in Jira</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f110"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><code class="c-fold-name">PORTAL-15</code
+                    ><span class="c-fold-state" data-de="Done">Done</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f110" hidden>
+                  <p class="c-fold-note" data-de="Nach Datum sortieren">Sort by date</p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="In Jira öffnen">Open in Jira</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f111"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><code class="c-fold-name">PORTAL-18</code
+                    ><span class="c-fold-state" data-de="Done">Done</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f111" hidden>
+                  <p class="c-fold-note" data-de="Druckansicht">Print view</p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="In Jira öffnen">Open in Jira</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f112"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="95 weitere gelesene"
+                      >95 more read</span
+                    ></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f112" hidden>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Diese zeigen">Show them</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f113"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Mehr in Jira">More in Jira</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f113" hidden>
+                  <p
+                    class="c-fold-note"
+                    data-de="Keiko liest die ersten 100 einer Suche. Jira hat mehr und nennt keine Gesamtzahl."
+                  >
+                    Keiko reads the first 100 of a search. Jira has more and gives no total.
+                  </p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Suche in Jira öffnen">Open the search in Jira</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="c-fold" data-level="warning" id="cr-jira-partial">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f119"
+              >
+                <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                ><span data-mark="jira" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="PORTAL">PORTAL</span
+                ><span class="c-fold-state" data-de="1 Ticket nicht angelegt"
+                  >1 ticket not created</span
+                ></button
+              ><button type="button" class="c-btn c-btn--sm">
+                <span data-de="Anderen Bearbeiter wählen …">Choose another assignee …</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f119" hidden>
+              <div class="c-fold" data-level="warning">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f116"
+                  >
+                    <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Story: Fortschritt eines Exports zeigen"
+                      >Story: Show the progress of an export</span
+                    ><span class="c-fold-state" data-de="nicht angelegt">not created</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f116" hidden>
+                  <p class="c-fold-say" data-de="S. Ng kann in PORTAL keine Tickets bekommen.">
+                    S. Ng cannot be assigned tickets in PORTAL.
+                  </p>
+                  <div class="c-fold" data-level="quiet">
+                    <div class="c-fold-line">
+                      <button
+                        type="button"
+                        class="c-fold-toggle"
+                        aria-expanded="false"
+                        aria-controls="f115"
+                      >
+                        <span class="c-fold-nosign" aria-hidden="true"></span
+                        ><span class="c-fold-name" data-de="Grund von Jira"
+                          >Reason from Jira</span
+                        ></button
+                      ><span class="c-fold-arrow" aria-hidden="true"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="12"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                    <div class="c-fold-body" id="f115" hidden>
+                      <figure class="c-fold-raw">
+                        <figcaption><span data-de="Text aus Jira">Text from Jira</span></figcaption>
+                        <blockquote>User 'S. Ng' cannot be assigned issues in PORTAL.</blockquote>
+                      </figure>
+                      <div class="c-fold-actions">
+                        <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                          <span data-de="In Jira öffnen">Open in Jira</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="ok">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f117"
+                  >
+                    <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                    ><code class="c-fold-name">PORTAL-41</code
+                    ><span class="c-fold-state" data-de="angelegt">created</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f117" hidden>
+                  <p class="c-fold-note" data-de="Export in einer Datei">Export in one file</p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="In Jira öffnen">Open in Jira</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="ok">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f118"
+                  >
+                    <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                    ><code class="c-fold-name">PORTAL-42</code
+                    ><span class="c-fold-state" data-de="angelegt">created</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f118" hidden>
+                  <p class="c-fold-note" data-de="Alle Zeilen exportieren">Export all rows</p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="In Jira öffnen">Open in Jira</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="c-fold" data-level="warning">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f121"
+              >
+                <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                ><span data-mark="jira" data-size="14" aria-hidden="true"></span
+                ><code class="c-fold-name">PORTAL-3</code
+                ><span class="c-fold-state" data-de="Kommentar nicht zugelassen"
+                  >comment not allowed</span
+                ></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f121" hidden>
+              <p
+                class="c-fold-say"
+                data-de="Nichts wurde geändert. Bitte die Jira-Administration von PORTAL um das Recht zu kommentieren."
+              >
+                Nothing was changed. Ask the Jira administrator of PORTAL for the right to comment.
+              </p>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f120"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Grund von Jira"
+                      >Reason from Jira</span
+                    ></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f120" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption><span data-de="Text aus Jira">Text from Jira</span></figcaption>
+                    <blockquote>You do not have permission to comment on this issue.</blockquote>
+                  </figure>
+                </div>
+              </div>
+              <div class="c-fold-actions">
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-de="Text kopieren">Copy the text</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-fold" data-level="warning">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f122"
+              >
+                <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                ><span data-mark="jira" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="Jira">Jira</span
+                ><span class="c-fold-state" data-de="Token nicht mehr angenommen"
+                  >token no longer accepted</span
+                ></button
+              ><button type="button" class="c-btn c-btn--sm">
+                <span data-de="Token ersetzen">Replace the token</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f122" hidden>
+              <p
+                class="c-fold-say"
+                data-de="Ersetze das Token am Jira-Pod. Deine Frage bleibt in der Eingabe."
+              >
+                Replace the token on the Jira Pod. Your question stays in the composer.
+              </p>
+              <div class="c-fold-actions">
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-de="Ausblenden">Dismiss</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-fold" data-level="warning">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f125"
+              >
+                <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                ><span data-mark="jira" data-size="14" aria-hidden="true"></span
+                ><code class="c-fold-name">PORTAL-3</code
+                ><span class="c-fold-state" data-de="Kommentar steht vielleicht schon dort"
+                  >comment may already be there</span
+                ></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f125" hidden>
+              <p
+                class="c-fold-say"
+                data-de="Die Verbindung brach ab, bevor Jira ihn bestätigt hat. Prüfe, bevor du ihn noch einmal sendest."
+              >
+                The connection broke before Jira confirmed it. Check before you send it again.
+              </p>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f123"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Dein Kommentar">Your comment</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f123" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption><span data-de="Dein Text">Your text</span></figcaption>
+                    <blockquote>The export now writes every row.</blockquote>
+                  </figure>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Erneut senden …">Send again …</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f124"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="In Jira">In Jira</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f124" hidden>
+                  <p class="c-fold-note" data-de="Such deinen Kommentar am Ticket.">
+                    Look for your comment on the ticket.
+                  </p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="In Jira prüfen">Check in Jira</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="c-fold" data-level="quiet" id="cr-jira-report">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f129"
+              >
+                <span class="c-fold-nosign" aria-hidden="true"></span
+                ><span data-mark="jira" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="Stand von Sprint 13">Status of sprint 13</span
+                ><span class="c-fold-state" data-de="14 von 17 erledigt"
+                  >14 of 17 done</span
+                ></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f129" hidden>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f126"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Nach Status">By status</span
+                    ><span class="c-fold-state" data-de="To Do 2 · In Progress 1 · Done 14"
+                      >To Do 2 · In Progress 1 · Done 14</span
+                    ></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f126" hidden>
+                  <p class="c-fold-note" data-de="Jeder Status öffnet seine Tickets.">
+                    Each status opens its tickets.
+                  </p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="To Do 2">To Do 2</span></button
+                    ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="In Progress 1">In Progress 1</span></button
+                    ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Done 14">Done 14</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f127"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Aufwand">Effort</span
+                    ><span class="c-fold-state" data-de="Rest unbekannt"
+                      >remaining unknown</span
+                    ></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f127" hidden>
+                  <p class="c-fold-say" data-de="Keines der 3 offenen Tickets ist geschätzt.">
+                    None of the 3 open tickets is estimated.
+                  </p>
+                  <p
+                    class="c-fold-note"
+                    data-de="Erledigt: Sprint 12: 6 Personentage, Sprint 13: 3,5 (je 8 Stunden, aus Jiras Zeiterfassung)."
+                  >
+                    Done: sprint 12: 6 person-days, sprint 13: 3.5 (8 hours each, from Jira's time
+                    tracking).
+                  </p>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f128"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Abdeckung">Coverage</span
+                    ><span class="c-fold-state" data-de="alle 17 gelesen">all 17 read</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f128" hidden>
+                  <p
+                    class="c-fold-note"
+                    data-de="1 Ticket ohne Epic. Pflichtfelder sind nicht geprüft: PORTAL hat keine Vorlagenregel."
+                  >
+                    1 ticket without an epic. Required fields are not checked: PORTAL has no
+                    template rule.
+                  </p>
+                </div>
+              </div>
+              <div class="c-fold-actions">
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-de="Als Markdown exportieren">Export Markdown</span></button
+                ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-de="Als CSV exportieren">Export CSV</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="sec" id="not-shown">
+        <div class="sec-head">
+          <div class="num" data-de="07 — WENN ES NICHT GEHT · VORSCHLAG, NICHT GEBAUT">
+            07 — WHEN IT CANNOT BE SHOWN · PROPOSAL, NOT BUILT
+          </div>
+          <h2 data-de="Was los ist und der nächste Schritt">What happened and the next step</h2>
+          <p data-de="Eine falsche Nummer ist kein fehlendes Recht. Rot nur für echte Fehler.">
+            A wrong number is not a missing right. Red is for failures only.
+          </p>
+        </div>
+        <div class="card ds-fold-panel" id="cr-errors">
+          <div class="c-fold" data-level="quiet" id="cr-not-found">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f130"
+              >
+                <span class="c-fold-nosign" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="PR #99">PR #99</span
+                ><span class="c-fold-state" data-de="gibt es nicht">does not exist</span></button
+              ><button type="button" class="c-btn c-btn--sm">
+                <span data-de="Offene zeigen">Show open ones</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f130" hidden>
+              <p
+                class="c-fold-note"
+                data-de="oscharko-dev/keiko hat keinen Pull Request mit dieser Nummer."
+              >
+                oscharko-dev/keiko has no pull request with this number.
+              </p>
+            </div>
+          </div>
+          <div class="c-fold" data-level="warning">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f131"
+              >
+                <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><code class="c-fold-name">oscharko-dev/kieko</code
+                ><span class="c-fold-state" data-de="nicht gefunden">not found</span></button
+              ><button type="button" class="c-btn c-btn--sm">
+                <span data-de="Pod prüfen">Check the Pod</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f131" hidden>
+              <p
+                class="c-fold-say"
+                data-de="Es gibt es nicht, oder dieses Token darf es nicht sehen. GitHub antwortet auf beides gleich."
+              >
+                It does not exist, or this token may not see it. GitHub answers both the same way.
+              </p>
+            </div>
+          </div>
+          <div class="c-fold" data-level="quiet">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f132"
+              >
+                <span class="c-fold-nosign" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><code class="c-fold-name">oscharko-dev/other</code
+                ><span class="c-fold-state" data-de="nicht im GitHub-Pod"
+                  >not in the GitHub Pod</span
+                ></button
+              ><button type="button" class="c-btn c-btn--sm">
+                <span data-de="Hinzufügen">Add it</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f132" hidden>
+              <p class="c-fold-note" data-de="Keiko liest nur die Repositories des Pods.">
+                Keiko reads only the repositories of the Pod.
+              </p>
+            </div>
+          </div>
+          <div class="c-fold" data-level="warning">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f133"
+              >
+                <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="Kommentar zu #412">Comment on #412</span
+                ><span class="c-fold-state" data-de="nicht gesendet">not sent</span></button
+              ><button type="button" class="c-btn c-btn--sm">
+                <span data-de="Token ersetzen">Replace the token</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f133" hidden>
+              <p
+                class="c-fold-say"
+                data-de="Dieses Token darf Pull Requests lesen, aber nicht kommentieren."
+              >
+                This token may read pull requests but not comment on them.
+              </p>
+              <p class="c-fold-note" data-de="Fehlendes Recht: „Pull requests: Read and write“.">
+                Missing permission: &quot;Pull requests: Read and write&quot;.
+              </p>
+              <div class="c-fold-actions">
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-de="Text kopieren">Copy the text</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-fold" data-level="warning">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f134"
+              >
+                <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="GitHub">GitHub</span
+                ><span class="c-fold-state" data-de="Token nicht mehr angenommen"
+                  >token no longer accepted</span
+                ></button
+              ><button type="button" class="c-btn c-btn--sm">
+                <span data-de="Token ersetzen">Replace the token</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f134" hidden>
+              <p class="c-fold-say" data-de="Deine Frage bleibt in der Eingabe.">
+                Your question stays in the composer.
+              </p>
+            </div>
+          </div>
+          <div class="c-fold" data-level="warning">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f135"
+              >
+                <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="GitHub">GitHub</span
+                ><span class="c-fold-state" data-de="Anmeldung nötig">sign-in needed</span></button
+              ><button type="button" class="c-btn c-btn--sm">
+                <span data-de="Erneut lesen">Read again</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f135" hidden>
+              <p
+                class="c-fold-say"
+                data-de="Statt GitHub hat eine Anmeldeseite deines Netzes geantwortet. Melde dich dort an und lies dann erneut. Das Token bleibt."
+              >
+                A sign-in page of your network answered instead of GitHub. Sign in there, then read
+                again. The token stays.
+              </p>
+            </div>
+          </div>
+          <div class="c-fold" data-level="quiet">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f136"
+              >
+                <span class="c-fold-nosign" aria-hidden="true"></span
+                ><span data-mark="pod" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="GitHub">GitHub</span
+                ><span class="c-fold-state" data-de="nicht verbunden">not connected</span></button
+              ><button type="button" class="c-btn c-btn--sm">
+                <span data-de="GitHub-Pod anlegen">Add GitHub Pod</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f136" hidden>
+              <p class="c-fold-note" data-de="Mit einem GitHub-Pod liest Keiko hier Pull Requests.">
+                With a GitHub Pod, Keiko reads pull requests here.
+              </p>
+            </div>
+          </div>
+          <div class="c-fold" data-level="quiet">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f137"
+              >
+                <span class="c-fold-nosign" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="Keiko">Keiko</span
+                ><span class="c-fold-state" data-de="wartet bis 14:32"
+                  >waits until 14:32</span
+                ></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f137" hidden>
+              <p
+                class="c-fold-say"
+                data-de="GitHub nimmt gerade keine Anfragen mehr an. Gezeigt wird der Stand von 14:20."
+              >
+                GitHub takes no more requests for now. Shown is the state of 14:20.
+              </p>
+            </div>
+          </div>
+          <div class="c-fold" data-level="quiet">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f138"
+              >
+                <span class="c-fold-nosign" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="GitHub">GitHub</span
+                ><span class="c-fold-state" data-de="nicht rechtzeitig geantwortet"
+                  >did not answer in time</span
+                ></button
+              ><button type="button" class="c-btn c-btn--sm">
+                <span data-de="Erneut lesen">Read again</span></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f138" hidden>
+              <p class="c-fold-note" data-de="Nichts wurde geändert.">Nothing was changed.</p>
+            </div>
+          </div>
+          <div class="c-fold" data-level="warning">
+            <div class="c-fold-line">
+              <button
+                type="button"
+                class="c-fold-toggle"
+                aria-expanded="false"
+                aria-controls="f141"
+              >
+                <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                ><span class="c-fold-name" data-de="Kommentar zu #412">Comment on #412</span
+                ><span class="c-fold-state" data-de="steht vielleicht schon dort"
+                  >may already be there</span
+                ></button
+              ><span class="c-fold-arrow" aria-hidden="true"
+                ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+              ></span>
+            </div>
+            <div class="c-fold-body" id="f141" hidden>
+              <p
+                class="c-fold-say"
+                data-de="Die Verbindung brach ab, bevor GitHub ihn bestätigt hat. Prüfe, bevor du ihn noch einmal sendest."
+              >
+                The connection broke before GitHub confirmed it. Check before you send it again.
+              </p>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f139"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Dein Kommentar">Your comment</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f139" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption><span data-de="Dein Text">Your text</span></figcaption>
+                    <blockquote>The rounding now keeps one decimal below 10 s.</blockquote>
+                  </figure>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Erneut senden …">Send again …</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f140"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Auf GitHub">On GitHub</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f140" hidden>
+                  <p class="c-fold-note" data-de="Such deinen Kommentar am Pull Request.">
+                    Look for your comment on the pull request.
+                  </p>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub prüfen">Check on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="sec" id="approvals">
+        <div class="sec-head">
+          <div class="num" data-de="08 — SCHRITTE NACH AUSSEN · VORSCHLAG, NICHT GEBAUT">
+            08 — STEPS OUTSIDE · PROPOSAL, NOT BUILT
+          </div>
+          <h2 data-de="Die Taste sagt, was geschieht">The button says what happens</h2>
+          <p
+            data-de="Eine Erlaubnis für den Agenten beantwortest du mit „Einmal erlauben“. Veröffentlicht ein Schritt etwas unter deinem Namen, nennt die Taste diesen Schritt und hat keine Zifferntaste: Er braucht einen Klick. Bevor etwas geschrieben wird, siehst du den Inhalt, unsichtbare Zeichen markiert; ein Review zeigt auch Commit und Zeilenkommentare."
+          >
+            A permission for the agent is answered with &quot;Allow once&quot;. A step that
+            publishes something in your name names that step on the button and has no number key: it
+            takes a click. Before anything is written, you see its content, invisible characters
+            marked; a review also shows its commit and inline comments.
+          </p>
+        </div>
+        <div class="ds-fold-cols" id="cr-asks">
+          <div class="card ds-fold-panel">
+            <div class="c-fold" data-level="warning" data-ask id="cr-ask-comment">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="true"
+                  aria-controls="f143"
+                >
+                  <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="Kommentar zu #412 senden?"
+                    >Send a comment to #412?</span
+                  ><span class="c-fold-state" data-de="wartet auf dich">waits for you</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f143">
+                <figure class="c-fold-raw">
+                  <figcaption><span data-de="Das geht raus">This goes out</span></figcaption>
+                  <blockquote>
+                    The rounding now keeps one decimal below 10 s. I added the case from your
+                    comment to the tests.
+                  </blockquote>
+                </figure>
+                <p
+                  class="c-fold-note"
+                  data-de="Er erscheint unter deinem GitHub-Konto. Alle mit Zugriff auf oscharko-dev/keiko sehen es."
+                >
+                  It appears under your GitHub account. Everyone with access to oscharko-dev/keiko
+                  sees it.
+                </p>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm">
+                    <span data-de="Kommentar senden">Send comment</span></button
+                  ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                    <span data-de="Nicht senden">Don't send</span>
+                  </button>
+                </div>
+                <div class="c-fold" data-level="quiet">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f142"
+                    >
+                      <span class="c-fold-nosign" aria-hidden="true"></span
+                      ><span class="c-fold-name" data-de="Details">Details</span></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f142" hidden>
+                    <p class="c-fold-note" data-de="Keine unsichtbaren Zeichen im Text.">
+                      No invisible characters in the text.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card ds-fold-panel">
+            <div class="c-fold" data-level="warning" data-ask>
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="true"
+                  aria-controls="f145"
+                >
+                  <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="#415 in dev zusammenführen?"
+                    >Merge #415 into dev?</span
+                  ><span class="c-fold-state" data-de="wartet auf dich">waits for you</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f145">
+                <p
+                  class="c-fold-note"
+                  data-de="14 von 14 Prüfungen bestanden, 2 Freigaben. Stand a81d04e."
+                >
+                  14 of 14 checks passed, 2 approvals. Head a81d04e.
+                </p>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm">
+                    <span data-de="Pull Request zusammenführen">Merge pull request</span></button
+                  ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                    <span data-de="Nicht zusammenführen">Don't merge</span>
+                  </button>
+                </div>
+                <div class="c-fold" data-level="quiet">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f144"
+                    >
+                      <span class="c-fold-nosign" aria-hidden="true"></span
+                      ><span class="c-fold-name" data-de="Details">Details</span></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f144" hidden>
+                    <p
+                      class="c-fold-note"
+                      data-de="Ändert sich der Branch vorher, fragt Keiko neu."
+                    >
+                      If the branch changes first, Keiko asks again.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card ds-fold-panel">
+            <div class="c-fold" data-level="warning" data-ask>
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="true"
+                  aria-controls="f146"
+                >
+                  <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="2 fehlgeschlagene Jobs neu starten?"
+                    >Run the 2 failed jobs again?</span
+                  ><span class="c-fold-state" data-de="wartet auf dich">waits for you</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f146">
+                <p class="c-fold-note" data-de="unit-tests (ubuntu), e2e (windows)">
+                  unit-tests (ubuntu), e2e (windows)
+                </p>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm">
+                    <span data-de="Jobs neu starten">Run failed jobs</span></button
+                  ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                    <span data-de="Nicht starten">Don't run</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card ds-fold-panel">
+            <div class="c-fold" data-level="warning" data-ask>
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="true"
+                  aria-controls="f147"
+                >
+                  <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="jira" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="PORTAL-3 ändern?">Change PORTAL-3?</span
+                  ><span class="c-fold-state" data-de="wartet auf dich">waits for you</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f147">
+                <dl class="wf-spec-facts">
+                  <dt data-de="Priorität">Priority</dt>
+                  <dd><s>Medium</s> → <b>High</b></dd>
+                  <dt data-de="Bearbeiter">Assignee</dt>
+                  <dd><s>M. Weber</s> → <b>J. Novak</b></dd>
+                </dl>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm">
+                    <span data-de="Ticket ändern">Change ticket</span></button
+                  ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                    <span data-de="Nicht ändern">Don't change</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card ds-fold-panel">
+            <div class="c-fold" data-level="warning" data-ask id="cr-jira-create">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="true"
+                  aria-controls="f151"
+                >
+                  <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="jira" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="3 Tickets in PORTAL anlegen?"
+                    >Create 3 tickets in PORTAL?</span
+                  ><span class="c-fold-state" data-de="wartet auf dich">waits for you</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f151">
+                <div class="c-fold-pick">
+                  <input
+                    type="checkbox"
+                    checked
+                    aria-label="Epic: Export in one file"
+                    data-de-label="Epic: Export in einer Datei"
+                  />
+                  <div class="c-fold" data-level="quiet">
+                    <div class="c-fold-line">
+                      <button
+                        type="button"
+                        class="c-fold-toggle"
+                        aria-expanded="true"
+                        aria-controls="f148"
+                      >
+                        <span class="c-fold-nosign" aria-hidden="true"></span
+                        ><span class="c-fold-name" data-de="Epic: Export in einer Datei"
+                          >Epic: Export in one file</span
+                        ></button
+                      ><span class="c-fold-arrow" aria-hidden="true"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="12"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                    <div class="c-fold-body" id="f148">
+                      <p class="c-fold-say" data-de="Ein Export enthält alle Zeilen eines Kontos.">
+                        One export holds every row of an account.
+                      </p>
+                      <p class="c-fold-note" data-de="Priorität Medium, kein Bearbeiter">
+                        Priority Medium, no assignee
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div class="c-fold-pick">
+                  <input
+                    type="checkbox"
+                    checked
+                    aria-label="Story: Export all rows"
+                    data-de-label="Story: Alle Zeilen exportieren"
+                  />
+                  <div class="c-fold" data-level="quiet">
+                    <div class="c-fold-line">
+                      <button
+                        type="button"
+                        class="c-fold-toggle"
+                        aria-expanded="true"
+                        aria-controls="f149"
+                      >
+                        <span class="c-fold-nosign" aria-hidden="true"></span
+                        ><span class="c-fold-name" data-de="Story: Alle Zeilen exportieren"
+                          >Story: Export all rows</span
+                        ></button
+                      ><span class="c-fold-arrow" aria-hidden="true"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="12"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                    <div class="c-fold-body" id="f149">
+                      <p
+                        class="c-fold-say"
+                        data-de="Fertig, wenn 10.000 Zeilen in einer Datei ankommen."
+                      >
+                        Done when 10,000 rows arrive in one file.
+                      </p>
+                      <p class="c-fold-note" data-de="Priorität Medium, kein Bearbeiter">
+                        Priority Medium, no assignee
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div class="c-fold-pick">
+                  <input
+                    type="checkbox"
+                    checked
+                    aria-label="Story: Show the progress of an export"
+                    data-de-label="Story: Fortschritt eines Exports zeigen"
+                  />
+                  <div class="c-fold" data-level="quiet">
+                    <div class="c-fold-line">
+                      <button
+                        type="button"
+                        class="c-fold-toggle"
+                        aria-expanded="true"
+                        aria-controls="f150"
+                      >
+                        <span class="c-fold-nosign" aria-hidden="true"></span
+                        ><span class="c-fold-name" data-de="Story: Fortschritt eines Exports zeigen"
+                          >Story: Show the progress of an export</span
+                        ></button
+                      ><span class="c-fold-arrow" aria-hidden="true"
+                        ><span
+                          class="ico"
+                          data-licon="chevronR"
+                          data-size="12"
+                          aria-hidden="true"
+                        ></span
+                      ></span>
+                    </div>
+                    <div class="c-fold-body" id="f150">
+                      <p class="c-fold-say" data-de="Fertig, wenn man sieht, wie weit er ist.">
+                        Done when the person sees how far it is.
+                      </p>
+                      <p class="c-fold-note" data-de="Priorität Medium, Bearbeiter S. Ng">
+                        Priority Medium, assignee S. Ng
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <p
+                  class="c-fold-note"
+                  data-de="3 von 3 ausgewählt. Ohne das Epic entfallen auch seine Stories."
+                >
+                  3 of 3 selected. Without the epic, its stories are left out too.
+                </p>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm">
+                    <span data-de="In Jira anlegen">Create in Jira</span></button
+                  ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                    <span data-de="Nicht anlegen">Don't create</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card ds-fold-panel">
+            <div class="c-fold" data-level="done">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f152"
+                >
+                  <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="Kommentar zu #412">Comment to #412</span
+                  ><span class="c-fold-state" data-de="nicht gesendet, du hast Nein gesagt"
+                    >not sent, you said no</span
+                  ></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f152" hidden>
+                <p class="c-fold-note" data-de="Nichts ging an GitHub.">Nothing went to GitHub.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="sec" id="fields">
+        <div class="sec-head">
+          <div class="num" data-de="09 — WAS DIE ZEILEN LESEN">09 — WHAT THE LINES READ</div>
+          <h2 data-de="Felder und Grenzen">Fields and limits</h2>
+          <p
+            data-de="Die GitHub-Zeilen nutzen dokumentierte GitHub-Felder, die Keiko größtenteils schon liest. Die Jira-Zeilen nutzen, was der Jira-Pod liest."
+          >
+            The GitHub lines use documented GitHub fields, most of which Keiko reads today. The Jira
+            lines use what the Jira Pod reads.
+          </p>
+        </div>
+        <section
+          class="card wf-wide-table"
+          tabindex="0"
+          aria-label="Fields the cards read"
+          data-de-label="Felder, die die Karten lesen"
+          style="padding: 8px 24px"
+        >
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th data-de="Auf der Karte">On the card</th>
+                <th data-de="GitHub-Feld">GitHub field</th>
+                <th data-de="Keiko liest es in">Keiko reads it in</th>
+                <th data-de="Heute">Today</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-de="Titel, Nummer, Status, Entwurf, zusammengeführt">
+                  Title, number, state, draft, merged
+                </td>
+                <td class="mono">title, number, state, draft, merged</td>
+                <td class="mono">projections.ts</td>
+                <td data-de="heute">today</td>
+              </tr>
+              <tr>
+                <td data-de="Branches, Stand, Konflikt, hinter dem Basisbranch">
+                  Branches, head commit, conflict, behind base
+                </td>
+                <td class="mono">head.ref, head.sha, base.ref, mergeable</td>
+                <td class="mono">git-ci-readiness (conflict, baseCurrency)</td>
+                <td
+                  data-de="heute in der Workbench, ohne die Zahl der Commits dahinter; nicht im Chat"
+                >
+                  today in the Workbench, without the number of commits behind; not in the chat
+                </td>
+              </tr>
+              <tr>
+                <td data-de="Name, Status und Ergebnis der Prüfung">
+                  Check name, status, conclusion
+                </td>
+                <td class="mono">check_runs[].name, status, conclusion</td>
+                <td class="mono">mergeReadiness.ts, checkFailures.ts</td>
+                <td data-de="heute">today</td>
+              </tr>
+              <tr>
+                <td data-de="Fehlerzeilen einer fehlgeschlagenen Prüfung">
+                  Error lines of a failed check
+                </td>
+                <td class="mono">annotations, job log</td>
+                <td class="mono">git-ci-failure-context (32 entries, 16 KB, marked untrusted)</td>
+                <td data-de="heute im Chat; noch nicht in der Workbench">
+                  today in the chat; not yet in the Workbench
+                </td>
+              </tr>
+              <tr>
+                <td data-de="Commit-Status">Commit statuses</td>
+                <td class="mono">statuses[].state: error, failure, pending, success</td>
+                <td class="mono">checkFailures.ts</td>
+                <td data-de="heute">today</td>
+              </tr>
+              <tr>
+                <td data-de="Vorgeschriebene Prüfungen und Freigaben">
+                  Required checks and approvals
+                </td>
+                <td class="mono">branch rules</td>
+                <td class="mono">git-ci-readiness (requiredChecks, humanReview)</td>
+                <td data-de="heute in der Workbench, als Zahlen">
+                  today in the Workbench, as counts
+                </td>
+              </tr>
+              <tr>
+                <td data-de="Review-Status">Review state</td>
+                <td class="mono">
+                  reviews[].state: APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING
+                </td>
+                <td class="mono">GitHubResultCard.tsx</td>
+                <td data-de="heute im Chat">today in the chat</td>
+              </tr>
+              <tr>
+                <td data-de="Threads: offen, erledigt, veraltet">
+                  Threads: open, resolved, outdated
+                </td>
+                <td class="mono">reviewThreads.isResolved, isOutdated</td>
+                <td class="mono">github-provider</td>
+                <td data-de="offen und erledigt heute im Chat; veraltet gelesen, nicht gezeigt">
+                  open and resolved today in the chat; outdated read, not shown
+                </td>
+              </tr>
+              <tr>
+                <td data-de="Anfragelimit: ab wann wieder">Rate limit: when to ask again</td>
+                <td class="mono">retry-after, x-ratelimit-reset</td>
+                <td class="mono">git-delivery-observation (retryAfterMs)</td>
+                <td data-de="teilweise">partly</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+        <p class="wf-spec-meta">
+          <span data-de="Quellen:">Sources:</span>
+          <a href="https://docs.github.com/en/rest/checks/runs">REST check runs</a> (status,
+          conclusion, annotation_level),
+          <a href="https://docs.github.com/en/rest/pulls/reviews">REST reviews</a>,
+          <a href="https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api"
+            >REST troubleshooting</a
+          >
+          (<span data-de="404, Anfragelimits">404, rate limits</span>),
+          <a
+            href="https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits"
+            >repository limits</a
+          >
+          (<span data-de="300 Dateien in einem Diff, 250 Commits"
+            >300 files in a diff, 250 commits</span
+          >).
+        </p>
+      </section>
+    </main>
+    <script src="fold.js"></script>
+    <script src="theme-control.js"></script>
+    <script>
+      // ?lang=de shows the German product copy.
+      if (new URLSearchParams(location.search).get("lang") === "de") {
+        document.querySelectorAll("#main [data-de]").forEach(function (node) {
+          node.textContent = node.dataset.de;
+        });
+        document.querySelectorAll("#main [data-de-label]").forEach(function (node) {
+          node.setAttribute("aria-label", node.dataset.deLabel);
+        });
+        document.documentElement.lang = "de";
+      }
+    </script>
+  </body>
+</html>

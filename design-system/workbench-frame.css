@@ -1031,36 +1031,6 @@
   color: var(--fg-faint);
   font-size: 12px;
 }
-.wf-fail {
-  display: grid;
-  gap: 6px;
-}
-.wf-fail pre {
-  margin: 0;
-  padding: 8px 10px;
-  overflow-x: auto;
-  border-radius: var(--radius-sm);
-  background: var(--inset);
-  font: 12px/1.5 var(--font-mono);
-}
-.wf-fail .src {
-  margin: 0;
-  color: var(--fg-muted);
-  font-size: 12px;
-}
-.wf-side .acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 4px 0;
-}
-.wf-side .acts .wf-btn {
-  padding: 0 9px;
-}
-.wf-from {
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line-soft);
-}
 @container (max-width: 880px) {
   .wf-proj {
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
@@ -1303,11 +1273,18 @@
     grid-column: 2;
     padding: 6px 0;
   }
-  .wf-you > span {
+  /* only the pinned request folds; a later message is read whole */
+  .wf-you:not(.wr-later) > span {
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
+  }
+  .wf-you.wr-later {
+    flex-wrap: wrap;
+  }
+  .wf-you.wr-later > span {
+    flex-basis: 100%;
   }
   .wf-chip.mono {
     display: block;
@@ -1343,7 +1320,8 @@
   .wf-you small {
     flex: none;
   }
-  .wf-you > span {
+  /* only the pinned request folds to one line; a later message is read whole */
+  .wf-you:not(.wr-later) > span {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1374,4 +1352,113 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* A failed result on a card (connector-results.html): red only for a real failure. */
+.wf-spec-error {
+  border-inline-start: 2px solid var(--feedback-danger);
+}
+/* A state is always a sign and a word, never a colour alone. */
+.wf-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-end: 10px;
+}
+.wf-state-error .ico {
+  color: var(--feedback-danger);
+}
+.wf-state-warning .ico {
+  color: var(--feedback-warning);
+}
+.wf-state-ok .ico {
+  color: var(--feedback-success);
+}
+.wf-state-info .ico {
+  color: var(--feedback-info);
+}
+.wf-state-quiet .ico {
+  color: var(--fg-muted);
+}
+.wf-rows {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wf-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+/* Words written on GitHub or Jira: quoted, named as theirs, never the person's own. */
+.wf-outside {
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--line-strong);
+}
+.wf-foreign {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  border-inline-start: 2px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+.wf-spacer {
+  flex: 1;
+}
+.wf-foreign .wf-spec-item {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.wf-foreign .wf-spec-btn {
+  flex: none;
+}
+.wf-typed {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.wf-approval blockquote {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.wf-result-title [data-mark] {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-inline-end: 4px;
+}
+.wf-approval .wf-spec-card {
+  overflow-wrap: break-word;
+}
+
+.wf-wide-table {
+  overflow-x: auto;
+}
+.wf-wide-table .tbl {
+  min-width: 640px;
+}
+
+.wf-pick {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.wf-pick > input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.wf-pick b,
+.wf-pick .wf-spec-meta {
+  display: block;
+}
+
+/* A folded line in the conversation or the column starts on the same edge as the rows around it. */
+.wf-col .c-fold:not(.c-fold .c-fold) {
+  margin-inline: -6px;
 }

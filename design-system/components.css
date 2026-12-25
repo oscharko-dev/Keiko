@@ -1373,3 +1373,199 @@ output > .c-msg-tx {
     content: attr(data-th);
   }
 }
+
+/* ── depth on demand (patterns.html#depth): the same build at every level ─────
+   One line says what it is and its one state, with at most one main button. A click shows the
+   list, another one item, the last one the original. */
+.c-fold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  container: c-fold / inline-size;
+}
+.c-fold-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.c-fold-toggle {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  align-content: center;
+  min-width: 0;
+  min-height: 32px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg);
+  font: 13px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.c-fold-toggle:hover {
+  background: var(--card-2);
+}
+/* Name and state share a baseline; signs and marks sit in the middle of the line. */
+.c-fold-toggle > .ico,
+.c-fold-toggle > .c-live,
+.c-fold-toggle > [data-mark],
+.c-fold-toggle > .c-fold-nosign {
+  flex: none;
+  align-self: center;
+}
+.c-fold-toggle > .ico {
+  color: var(--fg-muted);
+}
+.c-fold-name {
+  min-width: 0;
+  /* A long name wraps beside its sign and mark, never below them. */
+  max-width: calc(100% - 44px);
+  overflow-wrap: anywhere;
+}
+.c-fold-state {
+  margin-left: auto;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.c-fold[data-level="error"] > .c-fold-line > .c-fold-toggle > :is(.ico, .c-fold-state) {
+  color: var(--feedback-danger);
+}
+.c-fold[data-level="warning"] > .c-fold-line > .c-fold-toggle > .ico {
+  color: var(--feedback-warning);
+}
+.c-fold[data-level="ok"] > .c-fold-line > .c-fold-toggle > .ico {
+  color: var(--feedback-success);
+}
+.c-fold-arrow {
+  display: inline-flex;
+  flex: none;
+  padding: 6px 4px;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.c-fold-arrow .ico {
+  transition: rotate 0.13s;
+}
+.c-fold-line:has(> .c-fold-toggle[aria-expanded="true"]) > .c-fold-arrow .ico {
+  rotate: 90deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  .c-fold-arrow .ico {
+    transition: none;
+  }
+}
+.c-fold-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 0 0 6px 12px;
+  padding: 2px 0 2px 12px;
+  border-left: 1px solid var(--line);
+}
+.c-fold-body[hidden] {
+  display: none;
+}
+.c-fold-note {
+  margin: 0;
+  padding: 3px 6px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.c-fold-say {
+  margin: 0;
+  padding: 3px 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.c-fold-raw {
+  margin: 2px 6px;
+}
+.c-fold-raw figcaption {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.c-fold-raw :is(pre, blockquote) {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  background: var(--card-2);
+  color: var(--fg);
+  font: 12px/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.c-fold-raw blockquote {
+  margin: 4px 0 0;
+  font: 13px/1.55 var(--font-ui);
+  white-space: normal;
+}
+.c-fold-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 4px 6px 2px;
+  margin-inline-start: -11px;
+}
+/* A quiet button has no box to see: the row is pulled back by its border and padding, so that its
+   label starts on the text edge on every wrapped row. A boxed button takes the inset back, so it
+   comes first in its row; after a quiet one it would stand apart. */
+.c-fold-actions > .c-btn:not(.c-btn--ghost) {
+  margin-inline-start: 11px;
+}
+.c-fold-pick {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 0 6px;
+}
+.c-fold-pick > input {
+  margin-top: 10px;
+}
+.c-fold-pick > .c-fold {
+  flex: 1;
+}
+
+.c-fold-nosign {
+  width: 14px;
+  flex: none;
+}
+
+/* One edge per level: the room for a sign exists only where some line of the level has one. */
+:not(:has(> .c-fold > .c-fold-line > .c-fold-toggle > :is(.ico, .c-live)))
+  > .c-fold
+  > .c-fold-line
+  > .c-fold-toggle
+  > .c-fold-nosign,
+.c-fold-pick .c-fold-nosign {
+  display: none;
+}
+
+/* Red words stand on the line that raises the alarm; the lines below keep the red sign. */
+.c-fold-body .c-fold[data-level="error"] > .c-fold-line > .c-fold-toggle > .c-fold-state {
+  color: var(--fg-muted);
+}
+
+/* Narrow places: the arrow stays, a long state may wrap below the name, the button takes its own line. */
+@container c-fold (max-width: 440px) {
+  .c-fold-line {
+    flex-wrap: wrap;
+  }
+  .c-fold-line > .c-fold-toggle {
+    flex-basis: calc(100% - 32px);
+  }
+  .c-fold-line > .c-fold-arrow {
+    order: 1;
+  }
+  .c-fold-line > .c-btn {
+    order: 2;
+    margin: 0 0 4px 28px;
+  }
+}

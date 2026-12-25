@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="fold-page.css" />
     <link rel="stylesheet" href="file-types.css" />
     <style>
       .canvas-demo {
@@ -909,8 +910,201 @@
           </p>
         </div>
       </section>
+
+      <section class="sec" id="depth">
+        <div class="sec-head">
+          <div class="num">07 — DEPTH ON DEMAND</div>
+          <h2>One line, then deeper</h2>
+          <p>
+            Everything Keiko can show about a thing is reachable, and nothing is shown before it is
+            asked for. Results from GitHub and Jira, the Overview and every new form are drawn the
+            same way at every depth (proposals, not built) (the Workbench's turn summary and run
+            rows are older and not rebuilt yet): <span class="cls">.c-fold</span> in
+            <span class="cls">components.css</span>, opened by <span class="cls">fold.js</span>.
+          </p>
+          <p>
+            Owner decision 2026-12-25: every result card in Chat and the Workbench takes this form,
+            a step that asks the person included. The form is decided; "not built" above refers to
+            the product code, which follows separately.
+          </p>
+          <ul>
+            <li>
+              Closed, it is one line: a sign, what it is, its one most important state, and at most
+              one main button.
+            </li>
+            <li>
+              One click shows the list. Every item is a line of the same build, with one left edge
+              per level.
+            </li>
+            <li>One more click shows one item, with one plain sentence on what went wrong.</li>
+            <li>
+              The innermost level holds the original: log, diff, text written elsewhere, the link
+              out. Nowhere else.
+            </li>
+            <li>
+              The most serious problem rises to the closed line by itself (<span class="cls"
+                >data-level</span
+              >: error, warning, info, run, ok, done, quiet); details never do. Nothing is said
+              twice. Red words stand only on the line that raises the alarm, the lines below keep
+              the red sign. When all is well the line is quiet.
+            </li>
+            <li>An action stands on the level it belongs to, never all of them on the first.</li>
+            <li>
+              A step that asks the person stands open with exactly what goes out, and its button
+              names the step (<span class="cls">data-ask</span>).
+            </li>
+            <li>
+              Where the place is narrow, the arrow stays where it is, a long state may wrap below
+              the name, and the button takes a line of its own.
+            </li>
+          </ul>
+        </div>
+        <div class="ds-fold-cols">
+          <div class="card ds-fold-panel">
+            <div class="c-fold" data-level="error">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="d1"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name">PR #412</span
+                  ><span class="c-fold-state">2 checks failed</span>
+                </button>
+                <button type="button" class="c-btn c-btn--sm">Fix it</button>
+                <span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="d1" hidden>
+                <div class="c-fold" data-level="error">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="d1a"
+                    >
+                      <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                      ><code class="c-fold-name">unit-tests (ubuntu)</code
+                      ><span class="c-fold-state">failed</span>
+                    </button>
+                    <span class="c-fold-arrow" aria-hidden="true"
+                      ><span class="ico" data-licon="chevronR" data-size="12"></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="d1a" hidden>
+                    <p class="c-fold-say">One test failed: duration.test.ts, line 41.</p>
+                    <figure class="c-fold-raw">
+                      <figcaption>Text from GitHub, log of unit-tests</figcaption>
+                      <pre>
+AssertionError: expected '0.42 s' to equal '0.4 s'
+  at src/format/duration.test.ts:41</pre>
+                    </figure>
+                  </div>
+                </div>
+                <div class="c-fold" data-level="error">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="d1b"
+                    >
+                      <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                      ><code class="c-fold-name">e2e (windows)</code
+                      ><span class="c-fold-state">timed out</span>
+                    </button>
+                    <span class="c-fold-arrow" aria-hidden="true"
+                      ><span class="ico" data-licon="chevronR" data-size="12"></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="d1b" hidden>
+                    <p class="c-fold-say">The job ran longer than allowed and was stopped.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card ds-fold-panel" lang="de">
+            <div class="c-fold" data-level="error">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="d2"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name">PR #412</span
+                  ><span class="c-fold-state">2 Prüfungen fehlgeschlagen</span>
+                </button>
+                <button type="button" class="c-btn c-btn--sm">Beheben lassen</button>
+                <span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="d2" hidden>
+                <div class="c-fold" data-level="error">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="d2a"
+                    >
+                      <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                      ><code class="c-fold-name">unit-tests (ubuntu)</code
+                      ><span class="c-fold-state">fehlgeschlagen</span>
+                    </button>
+                    <span class="c-fold-arrow" aria-hidden="true"
+                      ><span class="ico" data-licon="chevronR" data-size="12"></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="d2a" hidden>
+                    <p class="c-fold-say">
+                      Ein Test ist fehlgeschlagen: duration.test.ts, Zeile 41.
+                    </p>
+                    <figure class="c-fold-raw">
+                      <figcaption>Text von GitHub, Protokoll von unit-tests</figcaption>
+                      <pre>
+AssertionError: expected '0.42 s' to equal '0.4 s'
+  at src/format/duration.test.ts:41</pre>
+                    </figure>
+                  </div>
+                </div>
+                <div class="c-fold" data-level="error">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="d2b"
+                    >
+                      <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                      ><code class="c-fold-name">e2e (windows)</code
+                      ><span class="c-fold-state">Zeit überschritten</span>
+                    </button>
+                    <span class="c-fold-arrow" aria-hidden="true"
+                      ><span class="ico" data-licon="chevronR" data-size="12"></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="d2b" hidden>
+                    <p class="c-fold-say">Der Job lief länger als erlaubt und wurde abgebrochen.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
+    <script src="fold.js"></script>
     <script src="theme-control.js"></script>
   </body>
 </html>
