@@ -12241,11 +12241,16 @@ describe("a first load refused while the session was gone", () => {
   it("is repeated although a new chat was tried and refused meanwhile", async () => {
     serve();
     vi.mocked(fetchModels).mockRejectedValueOnce(refused);
+    vi.mocked(createDesktopChat).mockRejectedValueOnce(refused);
     const rendered = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(rendered.result.current.loading).toBe(false));
     await act(async () => {
-      await rendered.result.current.openNewChat();
+      // As a new Chat window asks: with its own model choice, whatever models are known here.
+      await rendered.result.current.openNewChat(undefined, undefined, undefined, {
+        kind: "automatic",
+      });
     });
+    expect(createDesktopChat).toHaveBeenCalledOnce();
 
     await returnSession();
 

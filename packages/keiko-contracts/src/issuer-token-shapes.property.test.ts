@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  arrayOf,
-  checkProperty,
-  shrinkRecord,
-  shrinkString,
-  type Generator,
-} from "../../../tests/support/property-testing.js";
+import { arrayOf, checkProperty, type Generator } from "../../../tests/support/property-testing.js";
 import { containsIssuerToken, replaceIssuerTokens } from "./issuer-token-shapes.js";
 
 const SMALL = "abcdefghijklmnopqrstuvwxyz";
@@ -172,15 +166,13 @@ function expectWholeTokenRemoved({ before, token, after }: Drawn): void {
   expect(replaceIssuerTokens(`${before}${token}${after}`, "[X]")).toBe(`${before}[X]${after}`);
 }
 
-const shrinkContext = shrinkRecord<Drawn>({ before: shrinkString, after: shrinkString });
-
 describe("issuer token shapes, for any body and any text around it", () => {
+  // Not shrunk: a cut context can end in a letter, where a token that must stand apart is left alone.
   it.each(rows([...ANYWHERE, ...APART]))("removes a whole %s token", async (prefix, shape) => {
     await checkProperty({
       name: `issuer token ${prefix} apart`,
       runs: 40,
       generate: drawn(shape, prefix, BOUNDARIES),
-      shrink: shrinkContext,
       property: expectWholeTokenRemoved,
     });
   });
@@ -207,9 +199,10 @@ describe("issuer token shapes, for any body and any text around it", () => {
   });
 
   it("leaves names of ordinary words as they are, also of words that end like a prefix", async () => {
-    // Joined to long names; `configd`, `task` and `weighs` end in the letters of a prefix.
+    // Joined to long names. `configd` ends in the letters of a prefix, as do `task` and `disk` before
+    // `live` or `test`; the longest word is as long as the body such a prefix needs.
     const words =
-      "configd task disk weighs burgh shelf live test org api token get network all active for the interface pipeline registry production 2024 v2";
+      "configd task_live disk_test task disk weighs burgh shelf live test org api token get network all active for the interface pipeline registry production concurrentconnectionpool 2024 v2";
     await checkProperty<{ readonly parts: readonly string[]; readonly separator: string }>({
       name: "ordinary names are no issuer token",
       runs: 2_000,
