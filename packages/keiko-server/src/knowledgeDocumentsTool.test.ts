@@ -2341,7 +2341,7 @@ describe("what the model reads moves the source's connection", () => {
 
   it("does not count a passage whose text was withheld", async () => {
     const f = await fixture();
-    const documentScope = String((await documentArgs(f)).documentScope);
+    const documentScope = (await documentArgs(f)).documentScope as string;
     const seen = reads("delivery-withheld");
     const reader = { chatId: context(f, {}).chatId, correlationId: "delivery-withheld" };
     const store = openKnowledgeStoreForDeps(f.deps, { recover: false });
