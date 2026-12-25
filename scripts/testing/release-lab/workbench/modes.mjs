@@ -23,7 +23,7 @@ import { activate } from "../chat/session.mjs";
 import { logRows } from "../chat/draft-evidence.mjs";
 import { startInstalledDesktop } from "../desktop/installed-desktop.mjs";
 import { assertTheme } from "../desktop/chat.mjs";
-import { check, mustReject, withCaseCleanup } from "../desktop/proof.mjs";
+import { check, failureCode, mustReject, withCaseCleanup } from "../desktop/proof.mjs";
 import { packagePayloadDigest } from "../qualification/installed.mjs";
 import { fixtureRunPath, fixtureRunState, openWorkbench } from "./chaos.mjs";
 import { registerCodingRepository } from "./repository.mjs";
@@ -152,7 +152,7 @@ const referenceVersion = "1.7.0";
 const referenceNpmIntegrity =
   "sha512-LDZkT6agAK+tbj5VeJpYq6WgWmxzlrqSH/JCxXNzsMchEWYQgn8Ec9tn/KxKmmckTWHSSAG/Kpqubg6ZpKnZnA==";
 // packagePayloadDigest of the published packages. The lock's integrity names the release only;
-// these bind the installed files the lab runs.
+// these bind the package's own files. Dependencies installed beside the package are not covered.
 const referenceNpmPayloadSha256 =
   "51aca8b347d615f0c0660f97d62cd51a5757f4f15f2e9be1cf9fa36e8b71f304";
 const correctedNpmPayloadSha256 =
@@ -570,13 +570,21 @@ function pressureAllocator(minimumBytes, maximumBytes) {
   };
 }
 
-// A worker that exited on critical or unreadable pressure is why the request failed, so what
-// stop() reports leads and the request error is kept beside it.
+const WORKER_VERDICTS = new Set([
+  "workbench-memory-critical-pressure",
+  "workbench-memory-workload-pressure-unavailable",
+]);
+
+// A worker that exited on critical or unreadable pressure is why the request failed, so its verdict
+// leads. Anything else stop() reports can be the result of our own kill, so the request error leads.
 async function stopFailedPressureWorker(failure, stop) {
   try {
     await stop();
-  } catch (verdict) {
-    return withCaseCleanup(Promise.reject(verdict), () => Promise.reject(failure));
+  } catch (stopped) {
+    const [first, second] = WORKER_VERDICTS.has(failureCode(stopped))
+      ? [stopped, failure]
+      : [failure, stopped];
+    return withCaseCleanup(Promise.reject(first), () => Promise.reject(second));
   }
   throw failure;
 }

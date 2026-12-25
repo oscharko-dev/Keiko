@@ -136,6 +136,20 @@ const SLICED = [
   "});",
 ].join("\n");
 
+const COUNT = "const calls = probe.count++;";
+
+// Writes that run when the test file loads. The fingerprint must show every form.
+const LOADED_WRITES = {
+  "new write in a default": "const ready = (probe.state = 1);",
+  "new increment in a declaration": COUNT,
+  "new decrement in a declaration": COUNT.replace("++", "--"),
+  "new compound write in a declaration": COUNT.replace("++", " += 1"),
+  "new deletion in a declaration": "const gone = delete probe.state;",
+  "new write in a function called in place": "const ready = (() => { probe.state = 1; })();",
+  "new write in a function expression called in place":
+    "const ready = (function () { probe.state = 1; })();",
+};
+
 // Change one part of a test file after its proofs were reviewed. Only text that a named proof runs
 // or reads may ask for a new review.
 function proofSliceControls() {
@@ -174,13 +188,13 @@ function proofSliceControls() {
       stale("import { before", "// @vitest-environment jsdom\nimport { before"),
     ],
     ["new module setup", stale("const LIMIT", 'vi.mock("./probe.js");\nconst LIMIT')],
+    ...Object.entries(LOADED_WRITES).map(([name, statement]) => [
+      name,
+      stale("const LIMIT", statement + "\nconst LIMIT"),
+    ]),
     [
-      "new write in a default",
-      stale("const LIMIT", "const ready = (probe.state = 1);\nconst LIMIT"),
-    ],
-    [
-      "new increment in a declaration",
-      stale("const LIMIT", "const calls = probe.count++;\nconst LIMIT"),
+      "new function that writes when called",
+      change("const LIMIT", "const later = () => { probe.state = 1; };\nconst LIMIT"),
     ],
     [
       "whole-file pin on a test",
@@ -667,8 +681,121 @@ function vacuousControls() {
   ];
 }
 
+const rejecting = (body) => "export function rejects() { " + body + " }";
+const asserted = "check(probe() !== 9);";
+
+// Paths that leave the case without the check, whatever form the unread condition has.
+const UNCERTAIN = {
+  "check after a possible return": "if (probe.optional) return; " + asserted,
+  "check in one clause": "switch (probe.kind) { case 1: " + asserted + " }",
+  "check missing in the default":
+    "switch (probe.kind) { case 1: " + asserted + " break; default: work(); }",
+  "check behind a clause that breaks":
+    "switch (probe.kind) { case 1: break; default: " + asserted + " }",
+  "check in a loop over observed rows": "for (const row of probe.rows) check(row);",
+  "check in a loop over spread rows": "for (const row of [...probe.rows]) check(row);",
+  "check in a loop on an observation": "while (probe.more) " + asserted,
+  "check after a possible continue":
+    "do { if (probe.skip) continue; " + asserted + " } while (probe.more);",
+  "check after a break of an endless loop":
+    "while (true) { if (probe.done) break; " + asserted + " }",
+  "check after a labelled break": "done: { if (probe.done) break done; " + asserted + " }",
+  "check before a handler that goes on": "try { " + asserted + " } catch { work(); }",
+  "check after a loop that may return":
+    "do { if (probe.done) return; } while (probe.more); " + asserted,
+  "check dropped by a return in finally": "try { " + asserted + " } finally { return; }",
+  "check only in a handler": "try { probe.run(); } catch { " + asserted + " }",
+  "check dropped by a possible return in finally":
+    "try { " + asserted + " } finally { if (probe.quiet) return; }",
+  "check in a default of a destructured name":
+    "const { value = " + asserted.slice(0, -1) + " } = probe;",
+  "check in a class body": "class Late { value = " + asserted + " }",
+};
+
+// Every path that leaves the case without a failure made the check.
+const CERTAIN = {
+  "check in every clause":
+    "switch (probe.kind) { case 1: " + asserted + " break; default: " + asserted + " }",
+  "check reached by falling through":
+    "switch (probe.kind) { case 1: work(); default: " + asserted + " }",
+  "check after a possible throw": "if (probe.broken) throw new Error(); " + asserted,
+  "check after a possible exit that checks":
+    "if (probe.optional) { " + asserted + " return; } " + asserted,
+  "check before a possible return": asserted + " if (probe.optional) return; work();",
+  "check in a loop over written rows": 'for (const row of ["light", "dark"]) check(probe(row));',
+  "check in a do loop": "do { " + asserted + " } while (probe.more);",
+  "check before the break of an endless loop":
+    "for (;;) { " + asserted + " if (probe.done) break; }",
+  "check behind an endless loop": "for (;;) { if (probe.done) break; } " + asserted,
+  "check at the only break of an endless loop":
+    "for (;;) { if (probe.done) { " + asserted + " break; } }",
+  "check behind a switch": "switch (probe.kind) { case 1: break; default: work(); } " + asserted,
+  "check behind a labelled block": "done: { if (probe.done) break done; } " + asserted,
+  "check in the branch that runs": "if (true) " + asserted,
+  "check in the other branch that runs": "if (false) work(); else " + asserted,
+  "check in a counted loop head": "for (let row = " + asserted + " probe.more; row++) work();",
+  "check in a condition": "if (" + asserted.slice(0, -1) + ") work();",
+  "check in a loop head": "for (const row of rows(" + asserted.slice(0, -1) + ")) work(row);",
+  "check in a switch head": "switch (" + asserted.slice(0, -1) + ") { case 1: work(); }",
+  "check in a returned value": "return " + asserted,
+  "check of a failure that must come":
+    "try { probe.run(); } catch { " + asserted + " return; } throw new Error();",
+  "check in finally": "try { probe.run(); } finally { " + asserted + " }",
+  "check before cleanup": "try { " + asserted + " } finally { work(); }",
+  "check before a handler that throws again":
+    "try { " + asserted + " } catch (error) { throw error; }",
+};
+
+const EXPECT = 'import { expect } from "@playwright/test";\n';
+const observes = "expect(probe()).toBe(9);";
+
+// A matcher follows the same rule as a check.
+const MATCHERS = {
+  "matcher in an installed case": observes,
+  "matcher under an unknown condition": "if (probe.optional) " + observes,
+  "matcher after a possible return": "if (probe.optional) return; " + observes,
+  "matcher on both sides of a condition": "if (probe.optional) " + observes + " else " + observes,
+  "matcher in a condition": "if (" + observes.slice(0, -1) + ") work();",
+};
+
+function flowControls() {
+  const flows = Object.entries({ ...UNCERTAIN, ...CERTAIN });
+  return [
+    ...flows.map(([name, body]) => [name, installed(rejecting(body))]),
+    ...Object.entries(MATCHERS).map(([name, body]) => [name, installed(EXPECT + rejecting(body))]),
+  ];
+}
+
+// What an imported or local helper of the lab must do so that a call of it proves something.
+function helperControls() {
+  const verify = () => undefined;
+  const inspect = (body, helpers = 'import { check } from "./other.mjs";') => {
+    const source = helpers + "\nexport function assertProof(sample) { " + body + " }";
+    const tree = ts.createSourceFile("proof.mjs", source, ts.ScriptTarget.Latest, true);
+    const canReject = exportedAssertion(tree, "assertProof", { matchers: false, verify });
+    return canReject ? [] : ["installed helper has no failure path"];
+  };
+  const refuse = "function refuse() { throw new Error(); }";
+  const report = "function refuse(problem) { if (problem) throw new Error(); }";
+  return [
+    ["helper that checks", inspect("check(sample.value);")],
+    ["helper that checks on a condition", inspect("if (sample.optional) check(sample.value);")],
+    ["helper that refuses on a condition", inspect("if (sample.wrong) refuse();", refuse)],
+    ["helper that may refuse on a condition", inspect("if (sample.on) refuse(sample);", report)],
+    [
+      "unreviewed assertion under a condition",
+      installed(
+        'import { assertAdmission } from "./proof.mjs";\n' +
+          rejecting(asserted + " if (probe.optional) assertAdmission();"),
+      ),
+    ],
+  ];
+}
+
 function conditionalAssertionControls() {
   return [
+    ...flowControls(),
+    ...helperControls(),
     [
       "assertion under an unknown condition",
       installed("export function rejects() { if (probe.optional) check(probe() !== 9); }"),
@@ -720,12 +847,18 @@ const CONSTANT_CONDITIONS = {
   "a function expression": "function () {}",
   "a class": "class {}",
   "a true alternative": "true || probe()",
+  "a written choice": "true ? 1 : 2",
+  infinity: "Infinity",
+  "no number": "NaN",
+  "a comparison with null": "null === null",
+  "a comparison with false": "false === null",
 };
 
 // Conditions that the installed application decides.
 const OPEN_CONDITIONS = {
   "a comparison with a spread": "[1, { ...probe() }] === 0",
   "a template without text": "`${probe()}`",
+  "an observed choice": "probe.ready ? 1 : 0",
 };
 
 const POLLS = {
@@ -736,9 +869,7 @@ const POLLS = {
   "polled observation of a block": "async () => { if (ready) return read(); return 9; }",
 };
 
-const rejecting = (body) => "export function rejects() { " + body + " }";
 const aliased = (body) => 'import { check as verify } from "./proof.mjs";\n' + rejecting(body);
-const asserted = "check(probe() !== 9);";
 
 function vacuityControls() {
   return [
@@ -769,6 +900,23 @@ function vacuityControls() {
       "polled constant of a named callback",
       changeTest(stub("const nine = () => 9; await expect.poll(nine).toBe(9);")),
     ],
+    [
+      "polled constant of a declared function",
+      changeTest(stub("function nine() { return 9; } await expect.poll(nine).toBe(9);")),
+    ],
+    [
+      "polled observation of a declared function",
+      changeTest(stub("function nine() { return read(); } await expect.poll(nine).toBe(9);")),
+    ],
+    ["polled function of another module", changeTest(stub("await expect.poll(read).toBe(9);"))],
+    [
+      "poll wrapped over lines",
+      changeTest(stub("await expect\n  .poll(() => read())\n  .toBe(9);")),
+    ],
+    [
+      "wrapped loose matcher",
+      changeTest(stub("expect({ nine: 9 }).toEqual(expect\n  .any(Object));")),
+    ],
     ["poll without a callback", changeTest(stub("await expect.poll().toBe(9);"))],
     ["soft assertion", changeTest(stub("expect.soft(result).toBe(9);"))],
   ];
@@ -797,6 +945,7 @@ const DEAD_CONDITIONS = {
 const SWALLOWED = {
   "check handled by a second then": "await check(probe()).then(() => {}, () => {});",
   "check collected by allSettled": "await Promise.allSettled([check(probe())]);",
+  "check collected by a voided allSettled": "void Promise.allSettled([check(probe())]);",
   "check collected by a wrapped allSettled": "(await Promise.allSettled([check(probe())]));",
 };
 
@@ -845,7 +994,6 @@ function shadowedNameControls() {
   ];
 }
 
-// One control for each rule of the test-file reader, so that dropping the rule turns it red.
 // A loop variable hides the module switch of the same name.
 const HIDDEN_BY_LOOP = "for (const enabled of flags) { if (enabled) expect(result).toBe(9); }";
 
@@ -856,6 +1004,7 @@ const TEST_BODIES = {
     "const rows = [] as const; keep(rows); for (const row of rows) expect(row).toBe(9);",
   "null condition": "if (null) expect(result).toBe(9);",
   "empty text condition": 'if ("") expect(result).toBe(9);',
+  "unequal text condition": 'if ("a" === "b") expect(result).toBe(9);',
   "zero condition": "if (0) expect(result).toBe(9);",
   "assertion after an or": "done || expect(result).toBe(9);",
   "assertion after a nullish default": "done ?? expect(result).toBe(9);",

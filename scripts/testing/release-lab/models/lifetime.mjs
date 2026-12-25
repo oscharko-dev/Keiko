@@ -51,6 +51,7 @@ async function settingsRow(session, expected, version) {
 }
 
 export async function restoreActivation(session, artifact) {
+  check(session.profiles.length > 0, "model-missing");
   await session.restart({ artifact });
   for (const profile of session.profiles)
     await settingsRow({ ...session, ...profile }, true, artifact.productVersion);

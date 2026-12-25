@@ -623,6 +623,9 @@ it.each([
   [2, "idle", "workbench-memory-critical-pressure"],
   [4, "request", "workbench-memory-workload-pressure-unavailable"],
   [4, "idle", "workbench-memory-workload-pressure-unavailable"],
+  // The stop reports a failed worker (1) or nothing (0). The unanswered request stays the reason.
+  [1, "request", "workbench-memory-workload-command-failed"],
+  [0, "request", "workbench-memory-workload-command-failed"],
 ] as const)(
   "LAB-0412 reports worker exit %i (%s) as the reason of the failed case",
   async (code, on, expected) => {

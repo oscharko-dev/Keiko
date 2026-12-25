@@ -340,7 +340,7 @@
           "labId": "LAB-0154",
           "sha256": "2b3063ca648bfb59976238e48a1e98b850571247ac81d4ad14390211ac2e7869",
           "entryPath": "scripts/testing/release-lab/folders/archives.mjs",
-          "entrySha256": "48763bdef55e03750fb35bfc085f0ab1e922de1fa5b0e97fa1372a7a3f677e77"
+          "entrySha256": "577f0f4535a9480b01ca788f1a64c4d5b76089b583ae09a56bd5dc8b23491c2c"
         },
         "negative": {
           "path": "scripts/testing/release-lab/folders/comparison.mjs",
@@ -349,7 +349,7 @@
           "labId": "LAB-0154",
           "sha256": "2b3063ca648bfb59976238e48a1e98b850571247ac81d4ad14390211ac2e7869",
           "entryPath": "scripts/testing/release-lab/folders/archives.mjs",
-          "entrySha256": "48763bdef55e03750fb35bfc085f0ab1e922de1fa5b0e97fa1372a7a3f677e77"
+          "entrySha256": "577f0f4535a9480b01ca788f1a64c4d5b76089b583ae09a56bd5dc8b23491c2c"
         },
         "breaks": "The authentic managed installation must pass its exact registration and native copy checks. Independently hashed registration damage, changed copied bytes and a hard link must fail.",
         "pathKind": "binary",
@@ -360,14 +360,14 @@
           "path": "scripts/testing/release-lab/folders/archives.mjs",
           "entry": "runNativePortableUpdate",
           "title": "proveNativePortableHandoff",
-          "sha256": "48763bdef55e03750fb35bfc085f0ab1e922de1fa5b0e97fa1372a7a3f677e77",
+          "sha256": "577f0f4535a9480b01ca788f1a64c4d5b76089b583ae09a56bd5dc8b23491c2c",
           "labId": "LAB-0430"
         },
         "negative": {
           "path": "scripts/testing/release-lab/folders/archives.mjs",
           "entry": "runNativePortableUpdate",
           "title": "rejectNativePortableHandoff",
-          "sha256": "48763bdef55e03750fb35bfc085f0ab1e922de1fa5b0e97fa1372a7a3f677e77",
+          "sha256": "577f0f4535a9480b01ca788f1a64c4d5b76089b583ae09a56bd5dc8b23491c2c",
           "labId": "LAB-0430"
         },
         "breaks": "The installed UI starts a same-volume update with the real coordinator. An occupied backup destination must fail before commit and preserve the original generation and registration.",
@@ -402,14 +402,14 @@
           "title": "inspectUnsignedStage",
           "entry": "installedPortableQualification",
           "labId": "LAB-0154",
-          "sha256": "48763bdef55e03750fb35bfc085f0ab1e922de1fa5b0e97fa1372a7a3f677e77"
+          "sha256": "577f0f4535a9480b01ca788f1a64c4d5b76089b583ae09a56bd5dc8b23491c2c"
         },
         "negative": {
           "path": "scripts/testing/release-lab/folders/archives.mjs",
           "title": "checkMetadataControl",
           "entry": "installedPortableQualification",
           "labId": "LAB-0154",
-          "sha256": "48763bdef55e03750fb35bfc085f0ab1e922de1fa5b0e97fa1372a7a3f677e77"
+          "sha256": "577f0f4535a9480b01ca788f1a64c4d5b76089b583ae09a56bd5dc8b23491c2c"
         },
         "breaks": "The unsigned managed release must stage with its authentic signed release metadata. A changed signed manifest must stop preflight before archive transfer. Replayed claims and changed transfer bytes must fail.",
         "pathKind": "binary",
@@ -567,14 +567,14 @@
           "path": "scripts/testing/release-lab/folders/archives.mjs",
           "entry": "publishedStandalone",
           "title": "verifyPublishedPairs",
-          "sha256": "48763bdef55e03750fb35bfc085f0ab1e922de1fa5b0e97fa1372a7a3f677e77",
+          "sha256": "577f0f4535a9480b01ca788f1a64c4d5b76089b583ae09a56bd5dc8b23491c2c",
           "labId": "LAB-0413"
         },
         "negative": {
           "path": "scripts/testing/release-lab/folders/archives.mjs",
           "entry": "publishedStandalone",
           "title": "rejectBrokenStandalonePublication",
-          "sha256": "48763bdef55e03750fb35bfc085f0ab1e922de1fa5b0e97fa1372a7a3f677e77",
+          "sha256": "577f0f4535a9480b01ca788f1a64c4d5b76089b583ae09a56bd5dc8b23491c2c",
           "labId": "LAB-0413"
         },
         "breaks": "Verify all six official archives and bind their companion manifests. Reject mixed release IDs, a missing companion, an extra Linux archive, a cross-version companion and a changed digest for a real captured archive.",
@@ -2087,14 +2087,14 @@
           "path": "scripts/testing/release-lab/models/lifetime.mjs",
           "entry": "modelLifetime",
           "title": "restoreActivation",
-          "sha256": "4d457dd32226b55b71eba1d35dba1374732724f1c84ec8735e06fb830f0ccfbb",
+          "sha256": "16a0b0360ad85b36222d8ec64cf1444d27509b9b54bb497b0d059d3c8350d9a9",
           "labId": "LAB-0009"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/lifetime.mjs",
           "entry": "modelLifetime",
           "title": "deactivateAndRestart",
-          "sha256": "4d457dd32226b55b71eba1d35dba1374732724f1c84ec8735e06fb830f0ccfbb",
+          "sha256": "16a0b0360ad85b36222d8ec64cf1444d27509b9b54bb497b0d059d3c8350d9a9",
           "labId": "LAB-0009"
         },
         "breaks": "After the same real provider survives a restart and an upgrade, explicit deactivation must survive a second restart and fail the active-state check.",
@@ -7700,14 +7700,14 @@
           "path": "scripts/testing/release-lab/workbench/modes.mjs",
           "entry": "operatingModes",
           "title": "assertSelection",
-          "sha256": "de4f80e1a267975f859d90e92a17238bb11c7d2ed6ce20586e761c03cce3a5f1",
+          "sha256": "91b9e0aa2016d7fa5d3be4f1218172315bb28baf1fdf4c5d1027c6227fd556af",
           "labId": "LAB-0178"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/modes.mjs",
           "entry": "operatingModes",
           "title": "rejectWidening",
-          "sha256": "de4f80e1a267975f859d90e92a17238bb11c7d2ed6ce20586e761c03cce3a5f1",
+          "sha256": "91b9e0aa2016d7fa5d3be4f1218172315bb28baf1fdf4c5d1027c6227fd556af",
           "labId": "LAB-0178"
         },
         "breaks": "Exercise all three modes from the default, then restart under both narrower server ceilings. A forged Full access result and a falsely unrestricted deployment must each invalidate the proof.",

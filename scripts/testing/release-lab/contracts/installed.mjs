@@ -131,11 +131,14 @@ const UNARY = new Set([
   ts.SyntaxKind.PlusToken,
 ]);
 
-// An expression that reads nothing at run time has the same result in every installed application.
+const FIXED_NAMES = new Set(["undefined", "NaN", "Infinity"]);
+
+// A call such as `Boolean(1)` counts as an observation, because its function is not followed.
+// Any other expression that reads nothing at run time has the same result in every installed application.
 function isConstant(expression) {
   const value = resolveLocal(expression);
   if (ts.isLiteralExpression(value) || ts.isVoidExpression(value)) return true;
-  if (ts.isIdentifier(value)) return value.text === "undefined";
+  if (ts.isIdentifier(value)) return FIXED_NAMES.has(value.text);
   if (ts.isPrefixUnaryExpression(value))
     return UNARY.has(value.operator) && isConstant(value.operand);
   return constantParts(value)?.every(isConstant) ?? KEYWORDS.has(value.kind);
@@ -158,6 +161,7 @@ function constantParts(value) {
         : (property.expression ?? property.name),
     );
   if (ts.isBinaryExpression(value)) return [value.left, value.right];
+  if (ts.isConditionalExpression(value)) return [value.condition, value.whenTrue, value.whenFalse];
 }
 
 // Objects, functions and type names are truthy whatever they hold.
@@ -236,8 +240,10 @@ const CONDITIONAL = new Set([
   ts.SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
-// The one part of a conditional expression that runs on every path.
+// The one part of a conditional expression that runs on every path. A default of a destructured
+// name runs only when the value is missing.
 function certainPart(node) {
+  if (ts.isBindingElement(node)) return node.name;
   if (ts.isConditionalExpression(node)) return node.condition;
   if (ts.isBinaryExpression(node) && CONDITIONAL.has(node.operatorToken.kind)) return node.left;
   return ts.isOptionalChain(node) ? node.expression : undefined;
@@ -321,7 +327,7 @@ function discarded(node) {
   const { parent } = node;
   if (ts.isAwaitExpression(parent) || ts.isParenthesizedExpression(parent))
     return discarded(parent);
-  return ts.isExpressionStatement(parent);
+  return ts.isExpressionStatement(parent) || ts.isVoidExpression(parent);
 }
 
 // A rejection that a handler or an unread `allSettled` receives never reaches the case.
@@ -442,9 +448,14 @@ function observed(expression) {
   return !isConstant(value) && literalTruth(value) !== false;
 }
 
+// Prettier wraps a long chain, so `expect` and `.poll` can stand on two lines.
+function compactText(node) {
+  return node.getText().replaceAll(/\s/gu, "");
+}
+
 // `expect([200, 204]).toContain(status)` observes its matcher argument. `expect.any(...)` does not.
 function observedArgument(argument) {
-  return !argument.getText().startsWith("expect.") && observed(argument);
+  return !compactText(argument).startsWith("expect.") && observed(argument);
 }
 
 // What a callback can return. A return of a nested function is not its own.
@@ -463,8 +474,10 @@ function returned(body) {
 // `expect.poll` judges what its callback returns, so a callback of constants observes nothing.
 function polled(expression) {
   const value = expression && resolveLocal(expression);
-  if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value)))
-    return returned(value.body).some(observed);
+  const callback = value && ts.isIdentifier(value) ? nearestDeclaration(value) : value;
+  const isLocal = [ts.isArrowFunction, ts.isFunctionExpression, ts.isFunctionDeclaration];
+  if (callback && isLocal.some((applies) => applies(callback)))
+    return returned(callback.body).some(observed);
   return observed(expression);
 }
 
@@ -479,7 +492,7 @@ function matcher(node) {
   let receiver = node.expression;
   while (ts.isPropertyAccessExpression(receiver)) receiver = receiver.expression;
   if (!ts.isCallExpression(receiver)) return false;
-  const judges = RECEIVERS.get(receiver.expression.getText());
+  const judges = RECEIVERS.get(compactText(receiver.expression));
   return (
     judges !== undefined &&
     (judges(receiver.arguments[0]) || (node.parent.arguments ?? []).some(observedArgument))
@@ -524,42 +537,147 @@ function callsOf(body, hidden = boundLocally) {
   return calls;
 }
 
-function branchCalls({ expression, thenStatement, elseStatement }) {
-  const then = certainCalls(thenStatement);
-  const other = elseStatement ? certainCalls(elseStatement) : new Set();
-  const imported = importedAssertions(expression.getSourceFile());
-  const direct = (name) => imported.has(name) || ASSERTION.test(name);
-  const kept = [...then, ...other].filter(
-    (name) => !direct(name) || (then.has(name) && other.has(name)),
-  );
-  return [...callsOf(expression), ...kept];
-}
+// A matcher counts like a call of this name. No function can have it.
+const MATCHER = "expect matcher";
 
-// Calls that run whatever an unknown `if` decides. A guard helper stays; a direct assertion
-// counts only when both sides make it.
-function certainCalls(body) {
-  const calls = new Set();
+// What an expression surely runs.
+function ranBy(expression) {
+  const ran = new Set();
   function visit(node) {
-    if (ts.isIfStatement(node) && literalTruth(node.expression) === undefined) {
-      for (const name of branchCalls(node)) calls.add(name);
-      return;
-    }
+    if (ts.isClassLike(node)) return;
     const name = calledName(node, boundLocally);
-    if (name) calls.add(name);
+    if (name) ran.add(name);
+    if (ts.isCallExpression(node) && matcher(node.expression)) ran.add(MATCHER);
     visitReachable(node, visit);
   }
-  visit(body);
-  return calls;
+  if (expression) visit(expression);
+  return ran;
 }
 
-function certainMatcher(node) {
-  if (ts.isCallExpression(node) && matcher(node.expression)) return true;
-  if (ts.isIfStatement(node) && literalTruth(node.expression) === undefined) {
-    const { expression, thenStatement, elseStatement } = node;
-    if (certainMatcher(expression)) return true;
-    return elseStatement && certainMatcher(thenStatement) && certainMatcher(elseStatement);
+// One rule decides which calls are certain to run. The flow of a statement holds the calls that
+// surely ran when it completes (`next`, undefined when it never does) and at each return or jump
+// out of it (`exits`). Where paths meet, only the calls of every path stay. A path that throws
+// fails the case and needs no call. A condition, loop or clause the checker cannot read may go
+// either way.
+const through = (...expressions) => ({
+  next: new Set(expressions.flatMap((expression) => [...ranBy(expression)])),
+  exits: [],
+});
+
+function meet(paths) {
+  const [first, ...others] = paths.filter((path) => path !== undefined);
+  return first && new Set([...first].filter((name) => others.every((path) => path.has(name))));
+}
+
+function after(ran, { next, exits }) {
+  const add = (path) => new Set([...ran, ...path]);
+  return {
+    next: next && add(next),
+    exits: exits.map(({ jump, path }) => ({ jump, path: add(path) })),
+  };
+}
+
+function anyOf(flows) {
+  return { next: meet(flows.map(({ next }) => next)), exits: flows.flatMap(({ exits }) => exits) };
+}
+
+function sequence(statements) {
+  let next = new Set();
+  const exits = [];
+  for (const statement of statements) {
+    const step = after(next, flowOf(statement));
+    exits.push(...step.exits);
+    next = step.next;
+    if (!next) break;
   }
-  return visitReachable(node, certainMatcher);
+  return { next, exits };
+}
+
+// The jumps that end inside a loop, switch or label lead to the statement behind it.
+function land(construct, { next, exits }) {
+  const caught = ({ jump }) => !ts.isReturnStatement(jump) && catchesJump(construct, jump);
+  const paths = exits.filter(caught).map(({ path }) => path);
+  return { next: meet([next, ...paths]), exits: exits.filter((exit) => !caught(exit)) };
+}
+
+function leave(jump) {
+  return { next: undefined, exits: [{ jump, path: ranBy(jump.expression) }] };
+}
+
+function ifFlow({ expression, thenStatement, elseStatement }) {
+  const condition = literalTruth(expression);
+  const sides = [];
+  if (condition !== false) sides.push(flowOf(thenStatement));
+  if (condition !== true) sides.push(elseStatement ? flowOf(elseStatement) : through());
+  return after(ranBy(expression), anyOf(sides));
+}
+
+function surelyIterates(node) {
+  if (ts.isDoStatement(node)) return true;
+  if (!ts.isForOfStatement(node)) return endless(node);
+  const rows = resolveLocal(node.expression);
+  return ts.isArrayLiteralExpression(rows) && rows.elements.some((row) => !ts.isSpreadElement(row));
+}
+
+function loopHead(node) {
+  if (ts.isDoStatement(node)) return through();
+  return ts.isForStatement(node)
+    ? through(node.initializer, node.condition)
+    : through(node.expression);
+}
+
+function loopFlow(node) {
+  const head = loopHead(node);
+  const { next, exits } = flowOf(node.statement);
+  // Only a break leads behind an endless loop.
+  const loop = land(node, { next: endless(node) ? undefined : next, exits });
+  return after(head.next, surelyIterates(node) ? loop : anyOf([loop, through()]));
+}
+
+function switchFlow(node) {
+  const { clauses } = node.caseBlock;
+  const entries = clauses.map((_, index) =>
+    sequence(clauses.slice(index).flatMap((clause) => [...clause.statements])),
+  );
+  if (!clauses.some(ts.isDefaultClause)) entries.push(through());
+  return after(ranBy(node.expression), land(node, anyOf(entries)));
+}
+
+// A failure of the block leads into the handler, so a handler that goes on is a path of its own. So
+// is a jump out of the cleanup, which drops the failure.
+function tryFlow({ tryBlock, catchClause, finallyBlock }) {
+  const blocks = catchClause ? [tryBlock, catchClause.block] : [tryBlock];
+  const work = anyOf(blocks.map(flowOf));
+  if (!finallyBlock) return work;
+  const cleanup = flowOf(finallyBlock);
+  if (!cleanup.next) return cleanup;
+  const { next, exits } = after(cleanup.next, work);
+  return { next, exits: [...exits, ...cleanup.exits] };
+}
+
+const FLOWS = [
+  [ts.isBlock, ({ statements }) => sequence(statements)],
+  [ts.isIfStatement, ifFlow],
+  [ts.isTryStatement, tryFlow],
+  [ts.isSwitchStatement, switchFlow],
+  [ts.isLabeledStatement, (node) => land(node, flowOf(node.statement))],
+  [(node) => ts.isIterationStatement(node, false), loopFlow],
+  [ts.isThrowStatement, () => ({ next: undefined, exits: [] })],
+  [ts.isReturnStatement, leave],
+  [ts.isBreakStatement, leave],
+  [ts.isContinueStatement, leave],
+];
+
+function flowOf(statement) {
+  const rule = FLOWS.find(([applies]) => applies(statement));
+  return rule ? rule[1](statement) : through(statement);
+}
+
+// The calls on every path that leaves the function without a failure. `undefined` when it always
+// throws: calling it is then a throw, not an assertion.
+function certainCalls(body) {
+  const { next, exits } = flowOf(body);
+  return meet([next, ...exits.map(({ path }) => path)]);
 }
 
 const declarationCache = new WeakMap();
@@ -577,7 +695,6 @@ function declarations(tree) {
       body: statement.body,
       calls: callsOf(statement.body),
       certain: certainCalls(statement.body),
-      matcher: certainMatcher(statement.body),
       throws: throwsFailure(statement.body),
     });
   }
@@ -627,21 +744,26 @@ function importedAssertions(tree) {
   return names;
 }
 
+// `if (problem) refuse(problem)` is a throw under a condition when `refuse` always throws.
+function refuses(functions, body) {
+  return [...(body?.calls ?? [])].some((name) => {
+    const called = functions.get(name);
+    return called !== undefined && called.certain === undefined;
+  });
+}
+
 export function exportedAssertion(tree, name, context) {
   const functions = declarations(tree);
   if (!functions.get(name)?.exported) return false;
   const calls = [...reachable(functions, name, undefined, "certain")];
   const failsLocally = calls.some((called) => {
     const body = functions.get(called);
-    return body?.throws || (context.matchers && body?.matcher);
+    return (
+      body?.throws || refuses(functions, body) || (context.matchers && body?.certain?.has(MATCHER))
+    );
   });
-  const failsThroughImport = verifyImportedAssertions(
-    calls,
-    functions,
-    tree,
-    tree.fileName,
-    context.verify,
-  );
+  verifyImportedAssertions(reachable(functions, name), functions, tree, tree.fileName, context);
+  const failsThroughImport = callsImportedAssertion(calls, functions, tree);
   return failsLocally || failsThroughImport;
 }
 
@@ -656,30 +778,26 @@ export function installedBinding(reference, tree, runner, companion, context) {
   if (!invoked(functions, entry, title, runner))
     throw new Error(`unreachable lab function ${entry} → ${title}`);
   const assertions = [...reachable(functions, title, companion, "certain")];
-  const observed = context.matchers && assertions.some((name) => functions.get(name)?.matcher);
-  const imported = verifyImportedAssertions(assertions, functions, tree, path, context.verify);
+  const observed =
+    context.matchers && assertions.some((name) => functions.get(name)?.certain?.has(MATCHER));
+  verifyImportedAssertions(reachable(functions, title, companion), functions, tree, path, context);
   if (runner) {
     const entries = declarations(runner.tree);
-    verifyImportedAssertions(
-      reachable(entries, entry),
-      entries,
-      runner.tree,
-      runner.path,
-      context.verify,
-    );
+    verifyImportedAssertions(reachable(entries, entry), entries, runner.tree, runner.path, context);
   }
+  const imported = callsImportedAssertion(assertions, functions, tree);
   if (!observed && !imported) throw new Error(`no installed assertion in ${title}`);
   return selected.body;
 }
 
-function verifyImportedAssertions(assertions, functions, tree, path, verify) {
+function callsImportedAssertion(names, functions, tree) {
   const imported = importedAssertions(tree);
-  let observed = false;
-  for (const name of assertions) {
-    const binding = imported.get(name);
-    if (!binding || functions.has(name)) continue;
-    verify(path, binding);
-    observed = true;
-  }
-  return observed;
+  return names.some((name) => imported.has(name) && !functions.has(name));
+}
+
+// Every assertion that can run is reviewed, whether or not it is certain to.
+function verifyImportedAssertions(names, functions, tree, path, { verify }) {
+  const imported = importedAssertions(tree);
+  for (const name of names)
+    if (imported.has(name) && !functions.has(name)) verify(path, imported.get(name));
 }

@@ -103,7 +103,10 @@ reviewed defect still fail.
   so the repository's package graph allowlist must reject the edge itself. Source imports
   remain subject to the architecture gates. Reviewers assess whether an implementation
   change updated the applicable owner documents and replay evidence together.
-- The checker requires both installed functions to reach a check independently. Contract tests
+- The checker requires both installed functions to reach a check independently, on every path that
+  leaves them without a failure. A check behind a condition, a possible return, a switch clause or a
+  loop over observed rows does not count by itself: make the check on every side, or check first that
+  the rows are not empty. Contract tests
   need active registrations, nonempty literal tables and reachable assertions on an observation.
   The checker catches copied bodies with common local renames, indexed or destructured skip calls,
   inactive branches and swallowed failures. Controls change a shared assertion and the document

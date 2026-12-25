@@ -85,6 +85,7 @@ function fileWideDoubles(node, found = []) {
 }
 
 function writes(node) {
+  if (ts.isDeleteExpression(node)) return true;
   if (ts.isBinaryExpression(node)) {
     const { kind } = node.operatorToken;
     return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
@@ -94,12 +95,22 @@ function writes(node) {
   return node.operator === PlusPlusToken || node.operator === MinusMinusToken;
 }
 
+// The body of `(() => { ... })()` runs with the declaration that calls it.
+function calledInPlace(node) {
+  if (!ts.isCallExpression(node)) return;
+  let callee = node.expression;
+  while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
+  return ts.isArrowFunction(callee) || ts.isFunctionExpression(callee) ? callee.body : undefined;
+}
+
 // A declaration can write state, install a spy or run a static block without any test naming it.
 function actsWhenDeclared(node) {
   if (ts.isClassStaticBlockDeclaration(node)) return true;
   if (ts.isFunctionLike(node)) return false;
   if (ts.isIdentifier(node) && node.text === "vi") return true;
   if (writes(node)) return true;
+  const body = calledInPlace(node);
+  if (body && actsWhenDeclared(body)) return true;
   return ts.forEachChild(node, actsWhenDeclared) ?? false;
 }
 
