@@ -57,7 +57,8 @@ for (const refusal of [
   },
   {
     code: "CODING_RUNTIME_WORKSPACE_VOLUME_UNSUPPORTED",
-    sentence: "An operator must set KEIKO_STATE_DIR to a folder on the Windows drive",
+    sentence:
+      "An operator must set KEIKO_STATE_DIR to a folder inside your user folder on the Windows drive",
   },
 ] as const) {
   test(`names what to change when Windows refuses a start with ${refusal.code} @smoke`, async ({
