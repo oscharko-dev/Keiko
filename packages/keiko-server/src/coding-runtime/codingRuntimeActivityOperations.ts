@@ -358,7 +358,7 @@ export const RUNTIME_CONFINEMENT_SPAWNED_OPERATION = defineActivityLogOperation(
       values: ["read-write"],
     },
     // #4068: the directories granted to a confined Windows tree's own SID (private state, the
-    // supervisor copy and, until a launch in this process proved its grants, the runtime and
+    // supervisor copy and, for the one launch that rewrites their entries, the runtime and
     // ripgrep), and whether the workspace was readable through its capability. Counts only.
     windowsTreeGrantCount: { type: "integer", dataClass: "count", required: false },
     windowsWorktreeAccess: {

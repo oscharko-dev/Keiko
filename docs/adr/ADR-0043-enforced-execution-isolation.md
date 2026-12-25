@@ -1254,10 +1254,11 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   change touches the ACL of a worktree or of the runtime. Until 2026-12-24 the runtime root and the
   ripgrep directory were granted to each tree and revoked again; every such edit moves the change
   time of each file below, and a start that attested the runtime at that moment refused it as
-  changed. Until a launch in this Keiko process has proved that its grants were applied, a run also
+  changed. The first launch of a Keiko process also
   grants the runtime and the ripgrep directory to its tree, so that a first capability edit that was cut short is carried to
-  every file again; a first start that failed, was cancelled or was blocked leaves this to the next
-  one, and no run after the proven one does it. On Windows a start's
+  every file again. One launch at a time does this: starts beside it go without, because several such
+  edits could outlast the two repeated reads described next. A launch that ended before its grants were
+  applied hands it to the next launch, and no run after the proven one does it. On Windows a start's
   attestation whose finished look then sees nothing but moved change times reads the tree again, at
   most twice, each time only after the access lists show that no other account may write, delete or
   change permissions of any entry. It accepts the tree only if it matches in everything else and

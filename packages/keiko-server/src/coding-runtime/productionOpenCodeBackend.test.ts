@@ -1007,12 +1007,6 @@ describe("production OpenCode backend composition", () => {
                 ),
               },
               expect.objectContaining({ access: "modify", principal: "tree" }),
-              // The first run of a process writes once more, so a cut-short first grant heals.
-              {
-                path: join(portable.installRoot, portable.sidecar.payloadRootPath),
-                access: "read",
-                principal: "tree",
-              },
             ],
           }),
         );
@@ -1024,27 +1018,36 @@ describe("production OpenCode backend composition", () => {
   );
 
   // #4068 (proposal B1): a Keiko-managed worktree is readable through its own capability only.
-  it("rewrites the runtime's entry until a launch proved it, so a cut-short first grant heals", () => {
+  it("lets one launch at a time rewrite the runtime's entry until one applied it", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-windows-rewrite-grants-"));
     try {
       const portable = windowsDevLaneRuntime(root);
       const path = join(portable.installRoot, portable.sidecar.payloadRootPath);
       const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
       const backend = createProductionOpenCodeBackend(backendInput(root, portable));
-      const composed = (): Parameters<typeof factory>[0] => {
+      const launch = (): nativeBackend.WindowsGrantClaim => {
         backend.createRun(runInput(root));
-        const options = factory.mock.lastCall?.[0];
-        if (options === undefined) throw new Error("expected a composed supervisor");
-        return options;
+        const claim = factory.mock.lastCall?.[0].claimWindowsGrants?.();
+        if (claim === undefined) throw new Error("expected a composed supervisor");
+        return claim;
       };
-      const rewrite = { path, access: "read", principal: "tree" };
+      const rewrite = [{ path, access: "read", principal: "tree" }];
 
-      // The first start never came to its grants: it failed, was cancelled or was blocked.
-      expect(composed().windowsFilesystemGrants).toContainEqual(rewrite);
-      const proven = composed();
-      expect(proven.windowsFilesystemGrants).toContainEqual(rewrite);
-      proven.windowsGrantsApplied?.();
-      expect(composed().windowsFilesystemGrants).not.toContainEqual(rewrite);
+      // Five starts at once: a second edit of the shared folder would reach the attestations of all.
+      const together = [launch(), launch(), launch(), launch(), launch()];
+      expect(together.map(({ grants }) => grants)).toEqual([rewrite, [], [], [], []]);
+      // One that carried no rewrite hands nothing on.
+      together[1]?.ended(false);
+      expect(launch().grants).toEqual([]);
+
+      // The first ended before its grants were applied: failed, cancelled or blocked.
+      together[0]?.ended(false);
+      const second = launch();
+      expect(second.grants).toEqual(rewrite);
+      second.ended(true);
+      // Its later exit takes nothing back.
+      second.ended(false);
+      expect(launch().grants).toEqual([]);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
@@ -1062,24 +1065,22 @@ describe("production OpenCode backend composition", () => {
       onTestFinished(() => {
         resolve.mockRestore();
       });
-      const composed = (ripgrep: OpenCodeRipgrepResolution): Parameters<typeof factory>[0] => {
+      const launch = (ripgrep: OpenCodeRipgrepResolution): nativeBackend.WindowsGrantClaim => {
         resolve.mockReturnValue(ripgrep);
         createProductionOpenCodeBackend(backendInput(root, portable)).createRun(runInput(root));
-        const options = factory.mock.lastCall?.[0];
-        if (options === undefined) throw new Error("expected a composed supervisor");
-        return options;
+        const claim = factory.mock.lastCall?.[0].claimWindowsGrants?.();
+        if (claim === undefined) throw new Error("expected a composed supervisor");
+        return claim;
       };
-      const rewritten = (options: Parameters<typeof factory>[0]): readonly string[] =>
-        (options.windowsFilesystemGrants ?? [])
-          .filter((grant) => grant.principal === "tree" && grant.access === "read")
-          .map((grant) => grant.path);
+      const rewritten = ({ grants }: nativeBackend.WindowsGrantClaim): readonly string[] =>
+        grants.map((grant) => grant.path);
 
-      composed(UNVERIFIED_RIPGREP).windowsGrantsApplied?.();
-      const first = composed(verifiedRipgrep(outside));
+      launch(UNVERIFIED_RIPGREP).ended(true);
+      const first = launch(verifiedRipgrep(outside));
       expect(rewritten(first)).toEqual([outside]);
-      expect(rewritten(composed(verifiedRipgrep(join(runtimeRoot, "rg"))))).toEqual([]);
-      first.windowsGrantsApplied?.();
-      expect(rewritten(composed(verifiedRipgrep(outside)))).toEqual([]);
+      expect(rewritten(launch(verifiedRipgrep(join(runtimeRoot, "rg"))))).toEqual([]);
+      first.ended(true);
+      expect(rewritten(launch(verifiedRipgrep(outside)))).toEqual([]);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }

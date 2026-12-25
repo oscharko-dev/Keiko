@@ -340,7 +340,8 @@ describe("a confined Windows launch", () => {
   // removed; the host records it as counts, and records nothing for a sweep that found nothing.
   function spawnConfined(
     persisted?: ServerLogSink,
-    windowsGrantsApplied?: () => void,
+    grantsEnded: (applied: boolean) => void = () => undefined,
+    spawnRefused?: Error,
   ): {
     readonly helper: FakeHelper;
     readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
@@ -374,13 +375,16 @@ describe("a confined Windows launch", () => {
           runtimeArtifactDigest: "c".repeat(64),
           modelProfileDigest: "d".repeat(64),
         }),
-        windowsFilesystemGrants: [
-          { path: join(paths.runtime, ".."), access: "read", principal: "tree" },
-          { path: paths.state, access: "modify", principal: "tree" },
-        ],
-        windowsGrantsApplied,
+        windowsFilesystemGrants: [{ path: paths.state, access: "modify", principal: "tree" }],
+        claimWindowsGrants: () => ({
+          grants: [{ path: join(paths.runtime, ".."), access: "read", principal: "tree" }],
+          ended: grantsEnded,
+        }),
         activityLog,
-        spawnHelper: () => helper,
+        spawnHelper: () => {
+          if (spawnRefused !== undefined) throw spawnRefused;
+          return helper;
+        },
       }),
       qualifications: [request.qualification],
       planSandbox: planWindowsGatewayRuntimeSandbox,
@@ -411,15 +415,28 @@ describe("a confined Windows launch", () => {
 
   // The supervisor applies every grant before it answers a launch, and a refusal answers none.
   it.each([
-    ["a launch", 1, [0, 0, 0, 0], 1],
-    ["a refusal", 3, undefined, 0],
-  ] as const)("tells after %s whether the grants were applied", async (_, kind, words, told) => {
-    const applied = vi.fn();
-    const { helper } = spawnConfined(undefined, applied);
-    expect(applied).not.toHaveBeenCalled();
-    helper.controlOutput.write(words === undefined ? refusalAnswer() : answer(kind, words));
+    ["a launch", 1, [0, 0, 0, 0], true],
+    ["a refusal", 3, undefined, false],
+    ["no answer at all", 0, undefined, false],
+  ] as const)("tells after %s whether the grants were applied", async (_, kind, words, applied) => {
+    const ended = vi.fn();
+    const { helper, activityLog } = spawnConfined(undefined, ended);
+    expect(ended).not.toHaveBeenCalled();
+    // The claimed grant is part of the launch: private state, supervisor copy and the claim.
+    expect(
+      activityLog.events.find((event) => event.op === "runtime.confinement.spawned")?.extra,
+    ).toMatchObject({ windowsTreeGrantCount: 3 });
+    if (words !== undefined) helper.controlOutput.write(answer(kind, words));
+    else if (kind === 3) helper.controlOutput.write(refusalAnswer());
     await new Promise((settle) => setImmediate(settle));
-    expect(applied).toHaveBeenCalledTimes(told);
+    helper.emit("exit", 1);
+    expect(ended.mock.calls[0]).toEqual([applied]);
+  });
+
+  it("hands the claimed grants on when the supervisor could not be started", () => {
+    const ended = vi.fn();
+    expect(() => spawnConfined(undefined, ended, new Error("spawn refused"))).toThrow();
+    expect(ended).toHaveBeenCalledWith(false);
   });
 
   // The launch response carries the sweeps' counts: stale tree entries (#4068) and the profiles of

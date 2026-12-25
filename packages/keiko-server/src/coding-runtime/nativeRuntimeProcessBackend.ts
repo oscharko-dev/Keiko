@@ -150,6 +150,18 @@ export type NativeRuntimeHelperSpawn = (
 
 export const WINDOWS_SUPERVISOR_LAUNCH_MS = 120_000;
 
+/** Grants only one launch at a time carries, from the claim until `ended`. */
+export interface WindowsGrantClaim {
+  readonly grants: readonly WindowsFilesystemGrant[];
+  /**
+   * `applied` when the supervisor answered the launch, which it does only after it applied every
+   * grant; not when the launch ended before that. The first call counts.
+   */
+  readonly ended: (applied: boolean) => void;
+}
+
+const NO_GRANT_CLAIM: WindowsGrantClaim = { grants: [], ended: () => undefined };
+
 export interface NativeRuntimeProcessBackendOptions {
   readonly useWindowsRelayConfinement?: boolean;
   readonly helperPath: string | undefined;
@@ -166,8 +178,8 @@ export interface NativeRuntimeProcessBackendOptions {
   readonly gatewayConfinement?: RuntimeGatewayConfinement | undefined;
   /** The directories the confined Windows tree may reach (#4068); sent only with the gateway. */
   readonly windowsFilesystemGrants?: readonly WindowsFilesystemGrant[] | undefined;
-  /** Told when the supervisor answered a launch, which it does only after it applied every grant. */
-  readonly windowsGrantsApplied?: (() => void) | undefined;
+  /** Asked at each confined launch, not before: a start that never gets there claims nothing. */
+  readonly claimWindowsGrants?: (() => WindowsGrantClaim) | undefined;
   /** A restriction of the confirmed AppContainer launch only. */
   readonly windowsWorkspaceOnAnotherVolume?: boolean | undefined;
   /** Activity-log port for the closed gateway-confinement refusal below; defaults to the process sink. */
@@ -198,7 +210,7 @@ interface ValidatedBackendOptions {
   readonly spawnHelper: NativeRuntimeHelperSpawn;
   readonly gatewayConfinement?: RuntimeGatewayConfinement | undefined;
   readonly windowsFilesystemGrants: readonly WindowsFilesystemGrant[];
-  readonly windowsGrantsApplied?: (() => void) | undefined;
+  readonly claimWindowsGrants?: (() => WindowsGrantClaim) | undefined;
   readonly windowsWorkspaceOnAnotherVolume: boolean;
   readonly activityLog: ServerLogSink;
   readonly probeAvailability: () => BackendAvailability;
@@ -616,6 +628,27 @@ function spawnWindowsGateway(
   // The Workbench reaches the relay only after the verified supervisor answered its probe.
   // Never downgrade to a plain launch just because a workspace is on another volume.
   if (options.windowsWorkspaceOnAnotherVolume) throw new WindowsWorkspaceVolumeUnsupported();
+  const claim = options.claimWindowsGrants?.() ?? NO_GRANT_CLAIM;
+  try {
+    const tree = spawnClaimedWindowsGateway(options, policy, request, paths, claim, prepared);
+    tree.onTreeExit(() => {
+      claim.ended(false);
+    });
+    return tree;
+  } catch (error) {
+    claim.ended(false);
+    throw error;
+  }
+}
+
+function spawnClaimedWindowsGateway(
+  options: ValidatedBackendOptions,
+  policy: RuntimeGatewayConfinement,
+  request: RuntimeSupervisorLaunchRequest,
+  paths: ValidatedLaunchPacketPaths,
+  claim: WindowsGrantClaim,
+  prepared?: PreparedNativeHelper,
+): NativeRuntimeTree {
   // #4068 (ADR-0043 D21): the verified supervisor confines the tree itself, as the signed-in user,
   // in an AppContainer without any network capability; its only way out is the supervisor's
   // per-run pipe to the gateway port the open names. No installed broker and no elevation.
@@ -624,6 +657,7 @@ function spawnWindowsGateway(
     policy,
     request,
     paths,
+    claim.grants,
     prepared,
   );
   const { recoveryHandle, runId } = request;
@@ -633,7 +667,7 @@ function spawnWindowsGateway(
     ...(options.spawnHelper === spawnNativeHelper ? { expectedWindowsLaunchBytes: 16 } : {}),
     launched: (): void => {
       observation.launched();
-      options.windowsGrantsApplied?.();
+      claim.ended(true);
       if (options.spawnHelper === spawnNativeHelper)
         recordSpawnedTree(options, runId, policy, grants, paths);
     },
@@ -844,6 +878,7 @@ function launchWindowsRelaySupervisor(
   policy: RuntimeGatewayConfinement,
   request: RuntimeSupervisorLaunchRequest,
   paths: ValidatedLaunchPacketPaths,
+  claimed: readonly WindowsFilesystemGrant[],
   prepared?: PreparedNativeHelper,
 ): {
   readonly child: NativeRuntimeHelperProcess;
@@ -864,6 +899,7 @@ function launchWindowsRelaySupervisor(
     // execute access, confined to the fresh directory that contains the verified executable.
     grants = resolvedWindowsFilesystemGrants([
       ...options.windowsFilesystemGrants,
+      ...validWindowsFilesystemGrants(claimed),
       { path: dirname(copy.path), access: "read", principal: "tree" },
     ]);
     packet = Buffer.concat([
@@ -1030,7 +1066,7 @@ function validateBackendOptions(
     workspaceRoot,
     runtimeRoots,
     windowsFilesystemGrants: validWindowsFilesystemGrants(options.windowsFilesystemGrants),
-    windowsGrantsApplied: options.windowsGrantsApplied,
+    claimWindowsGrants: options.claimWindowsGrants,
     windowsWorkspaceOnAnotherVolume: options.windowsWorkspaceOnAnotherVolume === true,
     identity:
       options.identity ??
@@ -1373,12 +1409,14 @@ const NATIVE_HELPER_COPY_CLEANUP_FAILURE = {
  * Runs an action on its first call only. A helper reports its end through its exit, its error or
  * both; whatever follows that end must happen once.
  */
-export function onFirstCall(action: () => void): () => void {
+export function onFirstCall<Args extends readonly unknown[]>(
+  action: (...args: Args) => void,
+): (...args: Args) => void {
   let called = false;
-  return (): void => {
+  return (...args): void => {
     if (called) return;
     called = true;
-    action();
+    action(...args);
   };
 }
 

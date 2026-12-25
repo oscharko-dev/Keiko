@@ -169,7 +169,9 @@ import {
 import {
   createNativeRuntimeProcessBackend,
   discardVerifiedHelperCopy,
+  onFirstCall,
   type NativeRuntimeProcessBackendOptions,
+  type WindowsGrantClaim,
   prepareVerifiedHelperExecutionCopy,
   WINDOWS_SUPERVISOR_LAUNCH_MS,
 } from "./nativeRuntimeProcessBackend.js";
@@ -2670,23 +2672,36 @@ function nativeFilesystemFields(
   };
 }
 
+/** The directories a launch is rewriting now or has rewritten. */
 const rewrittenGrants = new WeakMap<ResolvedPortableOpenCodeRuntime, Set<string>>();
 
 /**
  * A kept entry is only looked for on the directory itself, so a first edit that was cut short would
- * leave files without it for good. Until a launch in this Keiko process has proved that its grants
- * were applied, every run therefore also writes a tree entry on the runtime and on the ripgrep
- * directory, which Windows carries to every file again. A launch that ends before that leaves it to the next one. After the proven run's
+ * leave files without it for good. The first launch of this Keiko process therefore also writes a
+ * tree entry on the runtime and on the ripgrep directory, which Windows carries to every file again.
+ *
+ * Each such edit, and its revoke, moves the change time of every file below while other starts attest
+ * them, and an attestation reads again only twice. So one launch at a time does it and the others go
+ * without; only one that ended before its grants were applied hands it on. After the proven run's
  * revoke no run edits it.
  */
-function firstRunRewrite(
+function claimFirstRewrite(
   portable: ResolvedPortableOpenCodeRuntime,
   input: Pick<LaunchInput, "ripgrep">,
-): readonly WindowsFilesystemGrant[] {
+): WindowsGrantClaim {
+  const taken = rewrittenGrants.get(portable) ?? new Set<string>();
+  rewrittenGrants.set(portable, taken);
   const ripgrep = grantedRipgrepDirectory(portable, input);
-  return [windowsRuntimeRoot(portable), ...(ripgrep === undefined ? [] : [ripgrep])]
-    .filter((path) => rewrittenGrants.get(portable)?.has(path) !== true)
-    .map((path) => ({ path, access: "read", principal: "tree" }));
+  const paths = [windowsRuntimeRoot(portable), ...(ripgrep === undefined ? [] : [ripgrep])].filter(
+    (path) => !taken.has(path),
+  );
+  for (const path of paths) taken.add(path);
+  return {
+    grants: paths.map((path) => ({ path, access: "read", principal: "tree" })),
+    ended: onFirstCall((applied: boolean): void => {
+      if (!applied) for (const path of paths) taken.delete(path);
+    }),
+  };
 }
 
 function windowsRuntimeRoot(portable: ResolvedPortableOpenCodeRuntime): string {
@@ -2696,16 +2711,11 @@ function windowsRuntimeRoot(portable: ResolvedPortableOpenCodeRuntime): string {
 function windowsGrantOptions(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
-): Pick<NativeRuntimeProcessBackendOptions, "windowsFilesystemGrants" | "windowsGrantsApplied"> {
+): Pick<NativeRuntimeProcessBackendOptions, "windowsFilesystemGrants" | "claimWindowsGrants"> {
   const { portable } = input;
-  const rewrites = firstRunRewrite(portable, input);
   return {
-    windowsFilesystemGrants: [...windowsFilesystemGrants(portable, input, run), ...rewrites],
-    windowsGrantsApplied: (): void => {
-      const proven = rewrittenGrants.get(portable) ?? new Set<string>();
-      for (const { path } of rewrites) proven.add(path);
-      rewrittenGrants.set(portable, proven);
-    },
+    windowsFilesystemGrants: windowsFilesystemGrants(portable, input, run),
+    claimWindowsGrants: () => claimFirstRewrite(portable, input),
   };
 }
 
