@@ -89,7 +89,6 @@ import {
   liveQuestionSignal,
   onAnotherWindowsVolume,
   recordContextTelemetry,
-  firstRunRewrite,
   windowsFilesystemGrants,
   windowsWorkspaceCapability,
 } from "./productionOpenCodeBackend.js";
@@ -985,14 +984,27 @@ describe("production OpenCode backend composition", () => {
   );
 
   // #4068 (proposal B1): a Keiko-managed worktree is readable through its own capability only.
-  it("rewrites the runtime's entry once per runtime, so a cut-short first grant heals", () => {
+  it("rewrites the runtime's entry until a launch proved it, so a cut-short first grant heals", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-windows-rewrite-grants-"));
     try {
       const portable = windowsDevLaneRuntime(root);
       const path = join(portable.installRoot, portable.sidecar.payloadRootPath);
+      const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+      const backend = createProductionOpenCodeBackend(backendInput(root, portable));
+      const composed = (): Parameters<typeof factory>[0] => {
+        backend.createRun(runInput(root));
+        const options = factory.mock.lastCall?.[0];
+        if (options === undefined) throw new Error("expected a composed supervisor");
+        return options;
+      };
+      const rewrite = { path, access: "read", principal: "tree" };
 
-      expect(firstRunRewrite(portable)).toEqual([{ path, access: "read", principal: "tree" }]);
-      expect(firstRunRewrite(portable)).toEqual([]);
+      // The first start never came to its grants: it failed, was cancelled or was blocked.
+      expect(composed().windowsFilesystemGrants).toContainEqual(rewrite);
+      const proven = composed();
+      expect(proven.windowsFilesystemGrants).toContainEqual(rewrite);
+      proven.windowsGrantsApplied?.();
+      expect(composed().windowsFilesystemGrants).not.toContainEqual(rewrite);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }

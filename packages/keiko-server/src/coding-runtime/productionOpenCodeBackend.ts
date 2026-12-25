@@ -168,6 +168,7 @@ import {
 import {
   createNativeRuntimeProcessBackend,
   discardVerifiedHelperCopy,
+  type NativeRuntimeProcessBackendOptions,
   prepareVerifiedHelperExecutionCopy,
   WINDOWS_SUPERVISOR_LAUNCH_MS,
 } from "./nativeRuntimeProcessBackend.js";
@@ -2451,10 +2452,7 @@ function composedSupervisor(
               workspaceRoot,
               input.processEnv ?? process.env,
             ),
-            windowsFilesystemGrants: [
-              ...windowsFilesystemGrants(input.portable, input, run),
-              ...firstRunRewrite(input.portable),
-            ],
+            ...windowsGrantOptions(input, run),
           }
         : {}),
       runtimeRoots: [join(input.portable.installRoot, input.portable.sidecar.payloadRootPath)],
@@ -2670,16 +2668,33 @@ const rewrittenRuntimeGrants = new WeakSet<ResolvedPortableOpenCodeRuntime>();
 
 /**
  * A kept entry is only looked for on the directory itself, so a first edit that was cut short would
- * leave files without it for good. Each runtime's first run in a Keiko process therefore also
- * writes a tree entry, which Windows carries to every file again. After its revoke no run edits it.
+ * leave files without it for good. Until a launch in this Keiko process has proved that its grants
+ * were applied, every run of the runtime therefore also writes a tree entry, which Windows carries to
+ * every file again. A launch that ends before that leaves it to the next one. After the proven run's
+ * revoke no run edits it.
  */
-export function firstRunRewrite(
+function firstRunRewrite(
   portable: ResolvedPortableOpenCodeRuntime,
 ): readonly WindowsFilesystemGrant[] {
   if (rewrittenRuntimeGrants.has(portable)) return [];
-  rewrittenRuntimeGrants.add(portable);
   const path = join(portable.installRoot, portable.sidecar.payloadRootPath);
   return [{ path, access: "read", principal: "tree" }];
+}
+
+function windowsGrantOptions(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+): Pick<NativeRuntimeProcessBackendOptions, "windowsFilesystemGrants" | "windowsGrantsApplied"> {
+  const { portable } = input;
+  return {
+    windowsFilesystemGrants: [
+      ...windowsFilesystemGrants(portable, input, run),
+      ...firstRunRewrite(portable),
+    ],
+    windowsGrantsApplied: (): void => {
+      rewrittenRuntimeGrants.add(portable);
+    },
+  };
 }
 
 /**

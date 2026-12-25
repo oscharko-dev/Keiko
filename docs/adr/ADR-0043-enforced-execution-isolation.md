@@ -201,10 +201,11 @@ and a yes runs the whole check again. A yes to runs covers their checks; a yes t
 run; a no to checks holds for that run, also when another run allows them. It is taken as long as
 Keiko knows that run was asked, so a no that follows another window's yes still ends every check of
 the run that has not started, and the page says so when one had already started; a no to a start
-ends that start alone. The question names this reach. It
-counts as waiting on the person, so the left rail shows it for a Workbench that is out of sight. Each
-start that asked gets the answer into its own timeline, or `withdrawn` when Windows started the
-supervisor first. A run whose own launch met the question never worked: its cancellation records
+ends that start alone. The question names how far a yes reaches. It
+counts as waiting on the person, so the left rail shows it for a Workbench that is out of sight. The
+first answer is recorded once in the timeline of every start that waits, also a no another window
+gave, or `withdrawn` when Windows started the supervisor first. A later answer that no start waits for
+is recorded under its own request. A run whose own launch met the question never worked: its cancellation records
 that, never the answer, so its task stands where the run before it left it, also after a restart.
 macOS is unchanged: its Seatbelt confinement stays in place without the process
 guard.
@@ -1252,14 +1253,16 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   change touches the ACL of a worktree or of the runtime. Until 2026-12-24 the runtime root and the
   ripgrep directory were granted to each tree and revoked again; every such edit moves the change
   time of each file below, and a start that attested the runtime at that moment refused it as
-  changed. The first run of a runtime in a Keiko process also grants it to the tree once, so that a
-  first capability edit that was cut short is carried to every file again. On Windows a start's
+  changed. Until a launch in this Keiko process has proved that its grants were applied, a run also
+  grants the runtime to its tree, so that a first capability edit that was cut short is carried to
+  every file again; a first start that failed, was cancelled or was blocked leaves this to the next
+  one, and no run after the proven one does it. On Windows a start's
   attestation that then sees nothing but moved change times reads the tree again, at most twice. It
   accepts the tree only if it matches in everything else and hashes the same, and no other account
   may write, delete or change permissions of any entry. The synchronous discovery and other
   platforms never read again. Only the first grant after an installation or update still writes the capability; starts that happen
-  together at that point can each write it. The stale sweep covers tree grants only, so it no
-  longer touches the runtime root; entries older versions left there grant nothing. It
+  together at that point can each write it. The stale sweep covers tree grants only, so it
+  touches the runtime root only in a run that also grants it to its tree; entries older versions left there grant nothing. It
   admits only AppContainer tokens that carry the capability, and the ordinary access check still
   applies, so it grants nothing the user does not already hold.
 - **Refusals.** The frame is limited to eight grants, all on absolute paths. Write access through a

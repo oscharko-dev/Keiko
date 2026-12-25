@@ -338,7 +338,10 @@ describe("a confined Windows launch", () => {
 
   // #4068 B1 crash rule: the supervisor's launch response states what its stale-grant sweep
   // removed; the host records it as counts, and records nothing for a sweep that found nothing.
-  function spawnConfined(persisted?: ServerLogSink): {
+  function spawnConfined(
+    persisted?: ServerLogSink,
+    windowsGrantsApplied?: () => void,
+  ): {
     readonly helper: FakeHelper;
     readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
   } {
@@ -375,6 +378,7 @@ describe("a confined Windows launch", () => {
           { path: join(paths.runtime, ".."), access: "read", principal: "tree" },
           { path: paths.state, access: "modify", principal: "tree" },
         ],
+        windowsGrantsApplied,
         activityLog,
         spawnHelper: () => helper,
       }),
@@ -383,6 +387,16 @@ describe("a confined Windows launch", () => {
     });
     expect(supervisor.spawnOwnedTree(request)).toMatchObject({ ok: true });
     return { helper, activityLog };
+  }
+
+  function refusalAnswer(): Buffer {
+    const response = Buffer.alloc(14);
+    response.write("KRS1", 0, "ascii");
+    response.writeUInt16LE(1, 4);
+    response.writeUInt16LE(3, 6);
+    response.writeUInt32LE(2, 8);
+    response.writeUInt16LE(1, 12);
+    return response;
   }
 
   function answer(kind: number, words: readonly number[]): Buffer {
@@ -394,6 +408,19 @@ describe("a confined Windows launch", () => {
     words.forEach((word, index) => response.writeUInt32LE(word, 12 + 4 * index));
     return response;
   }
+
+  // The supervisor applies every grant before it answers a launch, and a refusal answers none.
+  it.each([
+    ["a launch", 1, [0, 0, 0, 0], 1],
+    ["a refusal", 3, undefined, 0],
+  ] as const)("tells after %s whether the grants were applied", async (_, kind, words, told) => {
+    const applied = vi.fn();
+    const { helper } = spawnConfined(undefined, applied);
+    expect(applied).not.toHaveBeenCalled();
+    helper.controlOutput.write(words === undefined ? refusalAnswer() : answer(kind, words));
+    await new Promise((settle) => setImmediate(settle));
+    expect(applied).toHaveBeenCalledTimes(told);
+  });
 
   // The launch response carries the sweeps' counts: stale tree entries (#4068) and the profiles of
   // runs whose supervisor is gone (#4495). Nothing is recorded for sweeps that found nothing.

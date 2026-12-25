@@ -166,6 +166,8 @@ export interface NativeRuntimeProcessBackendOptions {
   readonly gatewayConfinement?: RuntimeGatewayConfinement | undefined;
   /** The directories the confined Windows tree may reach (#4068); sent only with the gateway. */
   readonly windowsFilesystemGrants?: readonly WindowsFilesystemGrant[] | undefined;
+  /** Told when the supervisor answered a launch, which it does only after it applied every grant. */
+  readonly windowsGrantsApplied?: (() => void) | undefined;
   /** A restriction of the confirmed AppContainer launch only. */
   readonly windowsWorkspaceOnAnotherVolume?: boolean | undefined;
   /** Activity-log port for the closed gateway-confinement refusal below; defaults to the process sink. */
@@ -196,6 +198,7 @@ interface ValidatedBackendOptions {
   readonly spawnHelper: NativeRuntimeHelperSpawn;
   readonly gatewayConfinement?: RuntimeGatewayConfinement | undefined;
   readonly windowsFilesystemGrants: readonly WindowsFilesystemGrant[];
+  readonly windowsGrantsApplied?: (() => void) | undefined;
   readonly windowsWorkspaceOnAnotherVolume: boolean;
   readonly activityLog: ServerLogSink;
   readonly probeAvailability: () => BackendAvailability;
@@ -588,6 +591,19 @@ function recordSpawnedTree(
   recordWindowsGatewayConfinementSpawned(options.activityLog, runId, policy, grants, paths.cwd);
 }
 
+function assertPlannedWindowsLaunch(
+  sandbox: PreparedRuntimeSandboxLaunch | undefined,
+  request: RuntimeSupervisorLaunchRequest,
+): void {
+  if (
+    sandbox?.attestation.backend !== "windows-wfp" ||
+    sandbox.command !== request.executable ||
+    sandbox.args.length !== request.args.length ||
+    sandbox.args.some((arg, index) => arg !== request.args[index])
+  )
+    invalidRequest();
+}
+
 function spawnWindowsGateway(
   options: ValidatedBackendOptions,
   policy: RuntimeGatewayConfinement,
@@ -596,13 +612,7 @@ function spawnWindowsGateway(
   sandbox?: PreparedRuntimeSandboxLaunch,
   prepared?: PreparedNativeHelper,
 ): NativeRuntimeTree {
-  if (
-    sandbox?.attestation.backend !== "windows-wfp" ||
-    sandbox.command !== request.executable ||
-    sandbox.args.length !== request.args.length ||
-    sandbox.args.some((arg, index) => arg !== request.args[index])
-  )
-    invalidRequest();
+  assertPlannedWindowsLaunch(sandbox, request);
   // The Workbench reaches the relay only after the verified supervisor answered its probe.
   // Never downgrade to a plain launch just because a workspace is on another volume.
   if (options.windowsWorkspaceOnAnotherVolume) throw new WindowsWorkspaceVolumeUnsupported();
@@ -623,6 +633,7 @@ function spawnWindowsGateway(
     ...(options.spawnHelper === spawnNativeHelper ? { expectedWindowsLaunchBytes: 16 } : {}),
     launched: (): void => {
       observation.launched();
+      options.windowsGrantsApplied?.();
       if (options.spawnHelper === spawnNativeHelper)
         recordSpawnedTree(options, runId, policy, grants, paths);
     },
@@ -1019,6 +1030,7 @@ function validateBackendOptions(
     workspaceRoot,
     runtimeRoots,
     windowsFilesystemGrants: validWindowsFilesystemGrants(options.windowsFilesystemGrants),
+    windowsGrantsApplied: options.windowsGrantsApplied,
     windowsWorkspaceOnAnotherVolume: options.windowsWorkspaceOnAnotherVolume === true,
     identity:
       options.identity ??

@@ -358,7 +358,8 @@ export const RUNTIME_CONFINEMENT_SPAWNED_OPERATION = defineActivityLogOperation(
       values: ["read-write"],
     },
     // #4068: the directories granted to a confined Windows tree's own SID (private state, the
-    // supervisor copy), and whether the workspace was readable through its capability. Counts only.
+    // supervisor copy and, until a launch in this process proved its grants, the runtime), and
+    // whether the workspace was readable through its capability. Counts only.
     windowsTreeGrantCount: { type: "integer", dataClass: "count", required: false },
     windowsWorktreeAccess: {
       type: "string",
@@ -375,10 +376,6 @@ export const RUNTIME_CONFINEMENT_SPAWNED_OPERATION = defineActivityLogOperation(
   releaseImpact: "patch",
 });
 
-// #4068 B1 crash rule: a confined Windows launch that found no other live run removed the tree
-// entries crashed supervisors left on its granted directories; since #4495 it also removes the
-// per-run profiles of runs whose supervisor is gone. Counts only; recorded when a sweep removed or
-// failed to remove something (ADR-0043 D18).
 // The time between a run's policy and its confined process was not accounted for.
 export const RUNTIME_LAUNCH_PHASE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -419,6 +416,10 @@ export function recordLaunchPhase(
   );
 }
 
+// #4068 B1 crash rule: a confined Windows launch that found no other live run removed the tree
+// entries crashed supervisors left on its granted directories; since #4495 it also removes the
+// per-run profiles of runs whose supervisor is gone. Counts only; recorded when a sweep removed or
+// failed to remove something (ADR-0043 D18).
 export const RUNTIME_CONFINEMENT_STALE_GRANTS_SWEPT_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
