@@ -2280,7 +2280,11 @@ describe("production OpenCode backend composition", () => {
       };
       return {
         readText,
-        source: { readText, nativeFileIO: { list, readBytes: unused, stat: unused } },
+        source: {
+          readText,
+          listNames: list,
+          nativeFileIO: { list, readBytes: unused, stat: unused },
+        },
       };
     }
 

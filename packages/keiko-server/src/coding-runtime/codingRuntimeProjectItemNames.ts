@@ -8,7 +8,6 @@ import {
   listDirectory,
   newTally,
   NOTICEABLE_AGENT_NAME,
-  listableScan,
   openTextScan,
   readConfigFile,
   recordFailure,
@@ -129,7 +128,10 @@ async function findItems(scan: TextScan, found: FoundItems): Promise<void> {
     const text = await readConfigFile(scan, path); // NOSONAR typescript:S9382 -- reads share the scan's stop checks and the helper's live-read limit
     if (text !== undefined) findConfigItems(scan, path, text, found);
   }
-  const listable = listableScan(scan);
+  // Nothing found here joins the run, so the port may list where the Windows reader cannot (#4974).
+  const list = scan.source.listNames;
+  if (list === undefined) throw new RepositoryItemsStop("listing-unavailable");
+  const listable: WorkspaceScan = { ...scan, io: { list } };
   for (const kind of REPOSITORY_ITEM_KINDS) {
     for (const directory of SOURCE_DIRECTORIES[kind]) {
       await findListedItems(listable, kind, directory, found); // NOSONAR typescript:S9382 -- as above
@@ -175,9 +177,7 @@ async function findListedItems(
   found: FoundItems,
 ): Promise<void> {
   const names = found.names[kind];
-  // Nothing found here joins the run, so the server may list where the Windows reader cannot (#4974).
-  const entries =
-    (await listDirectory(scan, directory, { serverListing: "project-item-names" })) ?? [];
+  const entries = (await listDirectory(scan, directory)) ?? [];
   for (const entry of [...entries].sort(compareNames)) {
     if (names.size >= MAX_NAMES) return;
     const name = itemName(kind, entry);

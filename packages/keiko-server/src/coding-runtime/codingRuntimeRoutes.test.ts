@@ -331,6 +331,7 @@ function runtime(
         : undefined,
   };
   const eventHub = {
+    agentFactsOf: () => ({}),
     subscribe: (
       _runId: string,
       _cursor: string | undefined,

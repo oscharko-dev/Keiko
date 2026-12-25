@@ -775,6 +775,7 @@ function fixtureFrom({
     ),
   };
   const eventHub = {
+    agentFactsOf: () => ({}),
     publish: vi.fn((_event: CodingRuntimeEventHubInput) => ({ ok: true })),
     deleteRuns: vi.fn(),
   };

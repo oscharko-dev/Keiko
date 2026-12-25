@@ -41,9 +41,6 @@ function workspace(files: Files, links: readonly string[] = []): SecureWorkspace
       info: { type: "directory", size: 0, mtimeMs: 0 },
     });
   });
-  const unused = (): never => {
-    throw new Error("unused");
-  };
   const readText: ReadText = ({ relativePath }) => {
     const text = files[relativePath];
     if (links.some((link) => `${relativePath}/`.startsWith(`${link}/`)))
@@ -52,7 +49,7 @@ function workspace(files: Files, links: readonly string[] = []): SecureWorkspace
       text === undefined ? { ok: false, reason: "not-found" } : { ok: true, text },
     );
   };
-  return { readText, nativeFileIO: { list, readBytes: unused, stat: unused } };
+  return { readText, listNames: list };
 }
 
 async function namesOf(

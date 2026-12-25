@@ -382,10 +382,11 @@ exposes drive mappings that resolve to UNC paths. Node opens by pathname, leavin
 checks and the opening for a concurrent filesystem change. Content is released only after the
 descriptor and later path checks agree. The native reader can enforce the boundary while opening.
 
-The Windows reader has no folder listing. One request may still list a folder while that reader works:
-the lookup of the names of the project's agents, commands and skills for the notice that a run takes
-none of them (ADR-0137). The server then lists the folder under the same deny list, no-link walk and
-live run binding as after a refusal. No run and no model receives these entries, and byte, range,
+The Windows reader has no folder listing. One lookup may still list a folder while that reader works,
+and also when discovery found the reader missing or refused: the names of the project's agents,
+commands and skills for the notice that a run takes none of them (ADR-0137). The server then lists
+the folder under the same deny list, no-link walk and live run binding as its other contained reads.
+No run and no model receives these entries. Beside a working or an absent reader, byte, range,
 information and every other listing request stays unavailable.
 
 A Windows verification step can use its attested supervisor without the reader. The npm step

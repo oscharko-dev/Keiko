@@ -26,7 +26,6 @@ import {
 import {
   exactWorkspaceRead,
   type SecureWorkspaceNativeFileIO,
-  type SecureWorkspaceNativeIORequest,
   type SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 import {
@@ -269,7 +268,7 @@ export interface TextScan {
 }
 
 export interface WorkspaceScan extends TextScan {
-  readonly io: SecureWorkspaceNativeFileIO;
+  readonly io: Pick<SecureWorkspaceNativeFileIO, "list">;
 }
 
 interface Scan extends WorkspaceScan {
@@ -422,7 +421,7 @@ export function openTextScan(
 }
 
 /** A reader that can only read files by name lists no directory. */
-export function listableScan(scan: TextScan): WorkspaceScan {
+function listableScan(scan: TextScan): WorkspaceScan {
   const io = scan.source.nativeFileIO;
   if (io === undefined) throw new RepositoryItemsStop("listing-unavailable");
   return { ...scan, io };
@@ -664,14 +663,12 @@ async function listCandidates(kind: RepositoryItemKind, scan: Scan): Promise<Can
 export async function listDirectory(
   scan: WorkspaceScan,
   path: string,
-  options: Pick<SecureWorkspaceNativeIORequest, "serverListing"> = {},
 ): Promise<readonly SecureWorkspaceNativeDirEntry[] | undefined> {
   throwIfStopped(scan.signal);
   const result = await scan.io.list({
     relativePath: path,
     signal: scan.signal,
     denyListException: "repository-claude-skill",
-    ...options,
   });
   if (result.ok) return result.entries;
   switch (result.reason) {
