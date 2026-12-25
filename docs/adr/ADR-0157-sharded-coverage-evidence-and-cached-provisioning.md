@@ -198,8 +198,8 @@ refused, and the required context stayed `cancelled` — quality gate OK, zero i
 failed jobs were re-run by hand.
 
 `coverage-sonar` therefore carries a job-level concurrency group keyed on the pull-request number,
-`ci-sonar-pr-<number>`, with `cancel-in-progress: false`. The `sonar-early` job, which files the
-early analysis of a head, carries the same group (ADR-0131, amended 2026-12-22). A scan starts only after the previous scan
+`ci-sonar-pr-<number>`, with `cancel-in-progress: false`. It is the only job that files a
+pull-request analysis (ADR-0131, amended 2026-12-25). A scan starts only after the previous scan
 of that pull request has finished or been cancelled, so reports reach SonarCloud in the order of
 their analysis dates and none is refused for being older. The key is the pull request, not the
 head: a superseded run's scan files under the same SonarCloud pull request and could get the current

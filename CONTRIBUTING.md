@@ -133,9 +133,8 @@ change` job (every source file, only when the pull request changes the rule engi
 changed files in `coverage-sonar` (ADR-0131, amended 2026-12-05), which fails on a finding, on a
 scanner warning and on the Banking Grade gate, and is skipped only for a Dependabot or fork pull
 request (GitHub gives those no SonarCloud credential) and when every changed file is excluded in
-`sonar-project.properties`. The `Sonar early signal` job reports minutes into the run: SonarCloud's
-open issues for the changed files, or, for fork, Dependabot and hotfix pull requests, the local
-analyzer's findings on new lines. It is advisory, and only `coverage-sonar` decides. The local scan (`npm run gates:sonar`, run once at the end of a pull
+`sonar-project.properties`. The `Sonar early signal` job reports the local analyzer's findings on
+new lines minutes into the run. It is advisory, and only `coverage-sonar` decides. The local scan (`npm run gates:sonar`, run once at the end of a pull
 request) adds the analyzer rules the plugin does not ship. The optional `.githooks/pre-push` hook
 from `node scripts/install-git-hooks.mjs` runs it on every push; each run needs Docker and several
 minutes, so do not use it on a shared or busy machine. The scan is a local check that no workflow

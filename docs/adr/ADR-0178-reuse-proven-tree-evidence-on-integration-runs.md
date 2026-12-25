@@ -306,12 +306,14 @@ job:
 - A read that GitHub does not answer (5xx, lost connection) is repeated twice, and the job list is
   read in pages of 30: a page of 100 jobs took ten seconds, GitHub's own limit, and failed at times.
 - An unproven job or leg runs on `dev`. A proven leg of the secure-read matrix starts on a Linux
-  runner and ends at once, so it waits for no scarce machine. A macOS arm64 success that rests on a
-  signed proof of our Mac is not lent, because a key can be removed and the proof switched off
-  afterwards; a job whose steps cannot be read counts as one that may rest on it. While that leg is
-  unproven, and unless the Mac proof is switched off, the job `Mac proof` asks whether a signed proof
-  counts for the `dev` commit at that moment; where one does, the leg demands it, and otherwise it
-  runs on a hosted Mac (`docs/qa/local-ci.md`).
+  runner and ends at once, so it waits for no scarce machine. A success of the macOS arm64
+  secure-read leg or of the macOS smoke leg that rests on a signed proof of our Mac is not lent,
+  because a key can be removed and the proof switched off afterwards; a job whose steps cannot be
+  read counts as one that may rest on it. Where that smoke leg is the only one short of success, `dev`
+  repeats it alone. While such a leg is unproven, and unless the Mac proof is switched off, the job
+  `Mac proof` or `Mac smoke proof` asks whether a signed proof counts for the `dev` commit at that
+  moment; where one does, the leg demands it, and otherwise it runs on a hosted Mac
+  (`docs/qa/local-ci.md`).
 - A coverage shard is reused only when its job succeeded, its file is still there, and the run
   measured the full test plan. `coverage-sonar` merges the proving run's files with the ones measured
   here. A scoped run keeps its own rule (D1, #4900); if that rule fails, all suites run.

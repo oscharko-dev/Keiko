@@ -24,18 +24,17 @@ does not predict the pull-request analysis for every rule.
 ## The early signal in pull-request CI
 
 The `Sonar early signal` job answers minutes into a pull-request run against `dev`, instead of behind
-the coverage shards (#4931). For a pull request of this repository it asks SonarCloud itself: the
-changed files are analysed with coverage excluded, and the job is red on any open issue. A scan that
-does not finish, or an analysis of another commit, is red and reported as not measured. Fork and
-Dependabot pull requests get no SonarCloud credential, and a hotfix has no second analysis; for them
-the job runs the scan above with `--new-lines`, which lacks SonarCloud's taint rules (`tssecurity`,
-`jssecurity`) and its `githubactions`, shell and `powershelldre` rules.
+the coverage shards (#4931). It runs the scan above with `--new-lines` and lacks SonarCloud's taint
+rules (`tssecurity`, `jssecurity`) and its `githubactions`, shell and `powershelldre` rules. It is
+red on a finding and says "not measured", without turning red, when the analyzer did not finish.
 
-The job is not part of the required `ci` result and decides nothing. `coverage-sonar` analyses the
-same head again, with coverage, after this job has ended, and its gate accepts only an analysis made
-after its own scan started. Coverage and scanner warnings are judged there. Until that second
-analysis is processed, SonarCloud's page and its `SonarCloud Code Analysis` check show the early one,
-which says nothing about coverage.
+It asks SonarCloud nothing: an analysis without coverage is published on the pull request as passed
+with 0.0 % coverage (ADR-0131, amended 2026-12-25). The job is not part of the required `ci` result
+and decides nothing. For a pull request of this repository that is no hotfix, `coverage-sonar` analyses
+the head with coverage and judges it. A pull request whose changed files are all excluded in
+`sonar-project.properties` (a `.h` file, say) gets no SonarCloud analysis, and the nightly leaves
+those files out as well. Fork and Dependabot pull requests get no SonarCloud analysis, and an
+admitted hotfix skips that job; the nightly analysis of `dev` takes both.
 
 ## Why this exists — the gap it closes
 

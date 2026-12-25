@@ -290,7 +290,10 @@ describe("CI test/gate wiring guard", () => {
       fixtureStep,
     );
     expect(windowsJobStart).toBeGreaterThan(-1);
-    expect(windowsJob).toContain("runs-on: ${{ matrix.os }}");
+    // Only the macOS leg ever leaves its platform, where our Mac proved it (docs/qa/local-ci.md).
+    expect(windowsJob).toContain(
+      "runs-on: ${{ matrix.os == 'macos-latest' && needs.mac-smoke-proof.outputs.ours == 'true' && 'ubuntu-latest' || matrix.os }}",
+    );
     expect(windowsJob).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
     expect(buildStep).toBeGreaterThan(-1);
     expect(buildStep).toBeLessThan(windowsJobEnd);
@@ -589,7 +592,7 @@ describe("CI test/gate wiring guard", () => {
       expect(
         prepared.map((step) => step.if),
         command,
-      ).toEqual(["runner.os != 'Windows' || matrix.leg != 'full'"]);
+      ).toEqual(["env.OURS != 'true' && (runner.os != 'Windows' || matrix.leg != 'full')"]);
     }
   });
 
@@ -626,10 +629,10 @@ describe("CI test/gate wiring guard", () => {
     expect(legsOf(hotfixExclude, "windows-latest")).toEqual(["install"]);
     const smoke = (command) => job.steps.find((step) => step.run === command);
     expect(smoke("npm run smoke:install").if).toBe(
-      "(matrix.leg == 'install' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows')",
+      "env.OURS != 'true' && ((matrix.leg == 'install' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows'))",
     );
     expect(smoke("npm run smoke:install:optional").if).toBe(
-      "(matrix.leg == 'install-optional' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows')",
+      "env.OURS != 'true' && ((matrix.leg == 'install-optional' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows'))",
     );
     const label = (step) => step.name ?? step.uses ?? step.run;
     for (const step of job.steps) expect(step["continue-on-error"], label(step)).toBeUndefined();
@@ -836,7 +839,7 @@ describe("native host regression coverage", () => {
     expect(step).toContain("TZ: Europe/Berlin");
     expect(step).toContain("node node_modules/vitest/vitest.mjs run");
     // Every OS has exactly one `full` leg, which owns this suite (#4855).
-    expect(step).toContain("        if: matrix.leg == 'full'\n");
+    expect(step).toContain("        if: env.OURS != 'true' && matrix.leg == 'full'\n");
     expect(step.match(/^ {8}if:/gmu)).toHaveLength(1);
     for (const path of [
       "packages/keiko-server/src/knowledge-chat-turn.test.ts",

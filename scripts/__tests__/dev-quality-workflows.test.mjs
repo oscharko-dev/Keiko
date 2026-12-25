@@ -642,8 +642,10 @@ describe("dev quality workflows", () => {
       // bound to the tree by a signed statement; without them it verifies and measures as always.
       const provable = ["coverage-packages", "coverage-ui", "coverage-scripts"].includes(jobName);
       const unproven = provable ? "steps.mac-proof.outputs.restored != 'true' && " : "";
+      // The macOS smoke leg our Mac proved runs nothing of the candidate at all.
+      const proven = jobName === "cross-platform-smoke" ? "env.OURS != 'true' && " : unproven;
       expect(candidateCheck, `${jobName} must verify its candidate`).toMatchObject({
-        if: `\${{ ${unproven}github.event_name == 'pull_request' }}`,
+        if: `\${{ ${proven}github.event_name == 'pull_request' }}`,
         env: {
           KEIKO_CANDIDATE_BASE_SHA: "${{ github.event.pull_request.base.sha }}",
           KEIKO_CANDIDATE_HEAD_SHA: "${{ github.event.pull_request.head.sha }}",

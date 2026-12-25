@@ -161,7 +161,9 @@ export function memoryFs(root: string, files: readonly MemoryFsFile[]): Workspac
       if (key === undefined) return Promise.reject(new Error(`ENOENT: ${absolutePath}`));
       const buf = map.get(key)?.content ?? new Uint8Array();
       const cap = Math.max(0, Math.floor(maxBytes));
-      return Promise.resolve(buf.subarray(0, Math.min(buf.length, cap)));
+      // A copy, as a disk hands out: a parser may take the memory it is given (pdf.js detaches it).
+      // Not `slice`: the slice of a Buffer is a view of it.
+      return Promise.resolve(new Uint8Array(buf.subarray(0, Math.min(buf.length, cap))));
     },
     readFileUtf8Prefix: memoryPrefixReader(map, findKey),
     readFileRange: (
@@ -174,7 +176,9 @@ export function memoryFs(root: string, files: readonly MemoryFsFile[]): Workspac
       const buf = map.get(key)?.content ?? new Uint8Array();
       const start = Math.max(0, Math.floor(startByte));
       const cap = Math.max(0, Math.floor(length));
-      return Promise.resolve(buf.subarray(start, Math.min(buf.length, start + cap)));
+      return Promise.resolve(
+        new Uint8Array(buf.subarray(start, Math.min(buf.length, start + cap))),
+      );
     },
   };
 }

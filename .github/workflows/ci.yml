@@ -706,31 +706,22 @@ jobs:
 
   # #4931: the Sonar findings of this pull request within minutes. The analysis in `coverage-sonar`
   # needs the coverage shards, so its findings arrive after about 50 minutes; a run red only at that
-  # step was the most expensive kind of red. This job asks SonarCloud about the changed files at
-  # once. It is a signal and is not part of the required `ci` result: coverage-sonar decides. Without
-  # a SonarCloud credential (fork, Dependabot) and in the hotfix lane it runs the local SonarJS
-  # analyzer on new lines, which lacks SonarCloud's taint, GitHub Actions and PowerShell rules
-  # (docs/qa/local-sonar.md).
+  # step was the most expensive kind of red. This job runs the local SonarJS analyzer on the new
+  # lines at once. It is a signal and is not part of the required `ci` result: coverage-sonar
+  # decides. It lacks SonarCloud's taint, GitHub Actions, shell and PowerShell rules
+  # (docs/qa/local-sonar.md). It asks SonarCloud nothing: an analysis without coverage is published
+  # on the pull request as passed with 0.0 % coverage.
   sonar-early:
     name: Sonar early signal
     needs: [change-scope, verified-tree, coverage-first]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.base_ref == 'dev' && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.outputs.tree-verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # The same group as coverage-sonar (ADR-0157 D5): one SonarCloud analysis of a pull request at a
-    # time.
-    concurrency:
-      group: ci-sonar-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-      cancel-in-progress: false
     # A red signal must not turn the workflow run red: a merge group and other integration branches
     # reuse only a successful run (ADR-0178), and SonarCloud, not this job, decides.
     continue-on-error: true
     permissions:
       contents: read
-    env:
-      # GitHub gives fork and Dependabot pull requests no SonarCloud credential, and an admitted
-      # hotfix has no coverage-sonar run to follow: all three keep the local analyzer below.
-      SONARCLOUD_ANSWERS: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -753,89 +744,10 @@ jobs:
           path: ~/.npm
           key: npm-cache-${{ runner.os }}-node26.13.1-${{ hashFiles('package-lock.json') }}
       - run: npm ci --ignore-scripts
-      # SonarCloud itself, on the changed files, so it answers minutes into the run. No coverage
-      # exists yet, so it is excluded from this analysis instead of counting as zero. It decides
-      # nothing: coverage-sonar analyses the same head again, with coverage, and its gate accepts
-      # only an analysis made after its own scan started.
-      - name: Scope the early SonarCloud analysis to the changed files
-        if: ${{ env.SONARCLOUD_ANSWERS == 'true' }}
-        id: early-scope
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SONAR_TOKEN_AVAILABLE: ${{ secrets.SONAR_TOKEN != '' }}
-          SONAR_TOKEN_EXPECTED: "true"
-        run: >-
-          node scripts/sonar-pull-request-scope.mjs
-          --base "$BASE_SHA"
-          --head "$HEAD_SHA"
-          --directory "$RUNNER_TEMP/sonar-pull-request-scope"
-          --without-coverage
-      - name: Restore the pinned Sonar Scanner CLI archive
-        if: ${{ steps.early-scope.outputs.scan == 'true' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/sonar-scanner-cli.zip
-          key: sonar-scanner-cli-8.1.0.6389-linux-x64-bb8f709f9cb73352f8d1260a3b3c506c0f41146754bc630762c126d795499d0b
-      - name: Download Sonar Scanner CLI
-        if: ${{ steps.early-scope.outputs.scan == 'true' }}
-        run: |
-          set -euo pipefail
-          scanner_zip="$RUNNER_TEMP/sonar-scanner-cli.zip"
-          if [ ! -f "$scanner_zip" ]; then
-            curl --proto '=https' -sSfL -o "$scanner_zip" "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-8.1.0.6389-linux-x64.zip"
-          fi
-          echo "bb8f709f9cb73352f8d1260a3b3c506c0f41146754bc630762c126d795499d0b  $scanner_zip" | sha256sum --check
-          unzip -q "$scanner_zip" -d "$RUNNER_TEMP"
-          echo "SONAR_SCANNER_HOME=$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64" >> "$GITHUB_ENV"
-      - name: Analyse the changed files with SonarCloud
-        if: ${{ steps.early-scope.outputs.scan == 'true' }}
-        id: early-scan
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SONAR_SCANNER_OPTS: "-Xmx512m"
-          SONAR_SCANNER_JAVA_OPTS: "-Xmx6144m"
-        run: |
-          set -euo pipefail
-          sudo fallocate -l 8G /sonar-extra.swap
-          sudo chmod 600 /sonar-extra.swap
-          sudo mkswap /sonar-extra.swap >/dev/null
-          sudo swapon /sonar-extra.swap
-          scope_args=()
-          while IFS= read -r scope_arg; do
-            scope_args+=("$scope_arg")
-          done < "$RUNNER_TEMP/sonar-pull-request-scope/scanner.args"
-          case "${scope_args[0]:-}" in
-            -Dsonar.inclusions=?*) ;;
-            *)
-              echo "The pull-request analysis has no changed-file scope; refusing a whole-project scan."
-              exit 1
-              ;;
-          esac
-          timeout --kill-after=30s 15m "$SONAR_SCANNER_HOME/bin/sonar-scanner" \
-            -Dsonar.projectBaseDir="$GITHUB_WORKSPACE" \
-            -Dsonar.coverage.exclusions='**/*' \
-            -Dsonar.projectVersion="$(node -p "require('./package.json').version")" \
-            -Dsonar.scm.revision="${SONAR_HEAD_SHA}" \
-            -Dsonar.analysisCache.enabled=false \
-            -Dsonar.sensor.cache.enable=false \
-            -Dsonar.working.directory="$RUNNER_TEMP/sonar-early-work" \
-            "${scope_args[@]}"
-      - name: Report the open SonarCloud issues
-        if: ${{ !cancelled() && steps.early-scope.outputs.scan == 'true' }}
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SONAR_PULL_REQUEST: ${{ github.event.pull_request.number }}
-          SONAR_REPORT_TASK: ${{ runner.temp }}/sonar-early-work/report-task.txt
-        run: node scripts/check-sonar-early-issues.mjs
       # The analyzer resolves workspace imports through the built type declarations.
       - name: Build the packages for the local analyzer
-        if: ${{ env.SONARCLOUD_ANSWERS != 'true' }}
         run: npm run build:packages
       - name: Report Sonar findings on new lines
-        if: ${{ env.SONARCLOUD_ANSWERS != 'true' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -1400,8 +1312,6 @@ jobs:
       - coverage-packages
       - coverage-scripts
       - coverage-ui
-      # Order only: the early analysis of the same head is finished before this one starts.
-      - sonar-early
     runs-on: ubuntu-latest
     # One SonarCloud analysis per pull request at a time (ADR-0157 D5). SonarCloud refuses a report
     # whose analysis is older than one it has already processed for the pull request: on PR #3679 a
@@ -1874,6 +1784,39 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  # Who answers the macOS leg of cross-platform-smoke: our Mac, by a signed proof, or a hosted Mac.
+  # This job only decides and never waits, so no Windows leg waits for our Mac. The leg itself waits
+  # for the proof. The way back is the repository variable KEIKO_MAC_PROOF=off, then "Re-run all
+  # jobs" (docs/qa/local-ci.md).
+  mac-smoke-proof:
+    name: Mac smoke proof
+    needs: [change-scope, verified-tree]
+    if: ${{ needs.change-scope.outputs.documentation-only != 'true' && !contains(needs.verified-tree.outputs.proven-gates, ',cross-platform-smoke,') && vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      # A pull request goes to our Mac while a proof counts or can still come, and `dev` only while
+      # one counts.
+      ours: ${{ github.event_name == 'pull_request' && contains(steps.decide.outputs.open, '"mac-arm64-smoke"') || contains(steps.decide.outputs.covered, '"mac-arm64-smoke"') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      # Nothing of the change runs in this job, as in `mac-proof`.
+      - id: decide
+        name: Ask the verifier of dev whether a proof can count
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --quiet --no-tags origin refs/heads/dev
+          if git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"; then
+            node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA"
+          fi
+
   # Checks our own Mac proves for exactly this tree (docs/qa/local-ci.md). Verifier and register are
   # dev's.
   mac-proof:
@@ -1890,10 +1833,10 @@ jobs:
     permissions:
       contents: read
     outputs:
-      # A pull request is answered by our Mac wherever a proof can count, and is red without one. On
-      # `dev` our Mac answers only while a proof counts at that moment: after a key was removed, with
-      # another signer or without a proof, a hosted Mac does the check itself.
-      ours: ${{ github.event_name == 'pull_request' && steps.decide.outputs.applies || contains(steps.decide.outputs.covered, '"mac-arm64-secure-read"') }}
+      # A pull request goes to our Mac while a proof counts or can still come, and `dev` only while
+      # one counts: after a key was removed, with another signer or without a proof, a hosted Mac
+      # does the check itself.
+      ours: ${{ github.event_name == 'pull_request' && contains(steps.decide.outputs.open, '"mac-arm64-secure-read"') || contains(steps.decide.outputs.covered, '"mac-arm64-secure-read"') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1957,10 +1900,11 @@ jobs:
         if: env.OURS == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          WAIT_MINUTES: ${{ github.event_name == 'pull_request' && '20' || '0' }}
         run: |
           git fetch --quiet --no-tags origin refs/heads/dev
           git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"
-          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require mac-arm64-secure-read
+          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require mac-arm64-secure-read --await mac-arm64-secure-read --wait-minutes "$WAIT_MINUTES"
           # A verifier without --require ends with 0 whatever it found: the check must be named.
           grep -q '^covered=.*"mac-arm64-secure-read"' "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -2495,7 +2439,7 @@ jobs:
     # Roughly half of a run's weighted runner minutes (macOS bills 10x, Windows 2x). A change that
     # touches no code, manifest, lockfile, workflow or test cannot alter how the product builds and
     # installs on another operating system.
-    needs: [change-scope, verified-tree, coverage-first]
+    needs: [change-scope, verified-tree, coverage-first, mac-smoke-proof]
     # `!cancelled()` is load-bearing: without it a change-scope job that fails for its own reasons
     # would skip this matrix. The aggregate still fails closed on the classifier failure; running the
     # matrix preserves diagnostic evidence instead of hiding a second defect behind the first one.
@@ -2517,30 +2461,54 @@ jobs:
         # Windows install smoke only; change scope names the excluded legs.
         # On `dev` a leg the pull-request run proved is left out as well (ADR-0178 D9).
         exclude: ${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}
-    runs-on: ${{ matrix.os }}
+    # Where a proof of our Mac covers the macOS leg, or on a pull request can still cover it, the leg
+    # runs on Linux, passes with that proof for this exact tree and is red without it
+    # (docs/qa/local-ci.md). It is the same job under the same name,
+    # so the check exists exactly once and the Windows legs start beside it.
+    runs-on: ${{ matrix.os == 'macos-latest' && needs.mac-smoke-proof.outputs.ours == 'true' && 'ubuntu-latest' || matrix.os }}
     # Healthy Windows legs took 27-43 min (2026-12-03/04) and a slow hosted runner runs every step
     # about 1.7x longer, so 45 min ended healthy work. Only Windows adds time for a cold toolchain install.
     timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 105 || 75 }}
     permissions:
       contents: read
+    env:
+      OURS: ${{ matrix.os == 'macos-latest' && needs.mac-smoke-proof.outputs.ours == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+          fetch-depth: ${{ env.OURS == 'true' && '0' || '1' }}
+      # The Mac proves a head after its push, so a pull request waits here for the proof. A re-run of
+      # this job asks again.
+      - name: Require the signed proof of our Mac
+        if: env.OURS == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          WAIT_MINUTES: ${{ github.event_name == 'pull_request' && '30' || '0' }}
+        run: |
+          git fetch --quiet --no-tags origin refs/heads/dev
+          git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"
+          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require mac-arm64-smoke --await mac-arm64-smoke --wait-minutes "$WAIT_MINUTES"
+          # A verifier without --require ends with 0 whatever it found: the check must be named.
+          grep -q '^covered=.*"mac-arm64-smoke"' "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: env.OURS != 'true'
         with:
           node-version: "26.13.1"
           package-manager-cache: false
       - name: Verify pull-request merge candidate consistency
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ env.OURS != 'true' && github.event_name == 'pull_request' }}
         env:
           KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Verify governed Node.js and npm toolchain
+        if: env.OURS != 'true'
         run: node scripts/check-runtime-toolchain.mjs --exact
-      - run: npm ci --ignore-scripts
+      - name: Install dependencies
+        if: env.OURS != 'true'
+        run: npm ci --ignore-scripts
       - name: Verify productive native sources on macOS
         if: runner.os == 'macOS'
         run: npm run check:native:macos
@@ -2551,9 +2519,10 @@ jobs:
         if: runner.os == 'Windows' && matrix.leg == 'full'
         run: npm run typecheck
       - name: Provision the approved USearch native runtime
+        if: env.OURS != 'true'
         run: npm run provision:usearch
       - name: Verify local paths, timezone and runtime selection on this OS
-        if: matrix.leg == 'full'
+        if: env.OURS != 'true' && matrix.leg == 'full'
         env:
           TZ: Europe/Berlin
         run: >-
@@ -2570,17 +2539,20 @@ jobs:
           scripts/__tests__/check-activity-log.test.mjs
           scripts/__tests__/qualify-npm-folder-package.test.mjs
       - name: Build
+        if: env.OURS != 'true'
         run: npm run build
       # Two separate steps (not one multi-line run): on the Windows runner the default shell is
       # PowerShell, which only surfaces the exit code of the LAST line of a multi-line `run`; as
       # discrete steps each command's failure fails the job on every OS.
       - name: Prepare packaged CLI
+        if: env.OURS != 'true'
         run: npm run prepare:bin
       - name: Build UI (static export)
         # Only the install smokes read the export, and on Windows they are legs of their own.
-        if: runner.os != 'Windows' || matrix.leg != 'full'
+        if: env.OURS != 'true' && (runner.os != 'Windows' || matrix.leg != 'full')
         run: npm run build:ui
       - name: Prepare trusted Corepack from the locked dependency tree
+        if: env.OURS != 'true'
         shell: bash
         run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
       - name: Put the Windows install smoke on the fast drive
@@ -2594,11 +2566,11 @@ jobs:
       - name: Prepare the offline smoke (pinned Yarn + vendor seed) (#3130)
         # The only step in the smoke flow that may reach the package-manager host. The child call
         # is already bounded inside the script; this bounds anything outside it.
-        if: runner.os != 'Windows' || matrix.leg != 'full'
+        if: env.OURS != 'true' && (runner.os != 'Windows' || matrix.leg != 'full')
         timeout-minutes: 10
         run: npm run provision:smoke
-      - name: Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)
-        if: (matrix.leg == 'install' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows')
+      - name: "Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)"
+        if: env.OURS != 'true' && ((matrix.leg == 'install' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows'))
         env:
           # Pack the dist already built by the steps above instead of re-running the Linux-oriented
           # `prepack` publish gate (arch-check / package-surface / supply-chain shell out to npx/npm
@@ -2607,7 +2579,7 @@ jobs:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install
       - name: Installable-package smoke with native optional dependencies
-        if: (matrix.leg == 'install-optional' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows')
+        if: env.OURS != 'true' && ((matrix.leg == 'install-optional' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows'))
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install:optional

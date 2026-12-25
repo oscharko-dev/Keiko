@@ -4,6 +4,7 @@
 // unreadable covers nothing.
 //
 //   node verify-mac-proof.mjs --base <base commit> [--require <check id>]
+//   node verify-mac-proof.mjs --base <base commit> --await <check id> --wait-minutes <n>
 //
 // A workflow runs the copy of this file that dev has now, never the pull request's, and the register
 // (who may sign, which checks, which steps) is read from dev as well. The checkout must be the merge
@@ -84,6 +85,10 @@ export function definitionDigest(workflow, check) {
 
 const CLOCK_SKEW_MS = 5 * 60_000;
 
+// The two reasons after which a proof can still arrive; every other refusal stands.
+const NO_PROOF = "there is no proof";
+const TOO_OLD = "it is too old";
+
 /** Whether `signature` is a signature of `text` by one of `signers` (public keys as ssh writes them). */
 export function signatureValid(text, signature, signers, namespace = NAMESPACE) {
   if (signers.length === 0) return false;
@@ -116,19 +121,26 @@ export function stepRefusal(steps, required) {
   return missing === undefined ? undefined : `the step "${missing}" did not run`;
 }
 
+/** Why no proof could ever count for this check, or undefined when one could. */
+function registerRefusal({ signers }, { macos, steps }) {
+  if (signers.length === 0) return "no key is registered";
+  if (typeof macos !== "string" || macos === "")
+    return "the register names no macOS for this check";
+  if (steps === undefined || steps.length === 0) return "the register names no step for this check";
+  return undefined;
+}
+
 /** Why the signed statement does not answer `check`, or undefined when it does. */
 function refusal(statement, check, { tree, definition, now, maxAgeHours }) {
   const age = now - Date.parse(statement.at);
   const fresh = age >= -CLOCK_SKEW_MS && age <= maxAgeHours * 3_600_000;
-  const macos = typeof check.macos === "string" && check.macos !== "" ? check.macos : undefined;
   const rules = [
     [statement.schema === 2, "it has another format"],
-    [macos !== undefined, "the register names no macOS for this check"],
     [statement.tree === tree, "it was made for another tree"],
     [statement.definition === definition, "it was made for another definition of the job"],
     [statement.result === "success", "the check did not succeed"],
-    [String(statement.guest?.macos).startsWith(macos), "it ran on another macOS"],
-    [fresh, "it is too old"],
+    [String(statement.guest?.macos).startsWith(check.macos), "it ran on another macOS"],
+    [fresh, TOO_OLD],
   ];
   const broken = rules.find(([holds]) => !holds);
   return broken?.[1] ?? stepRefusal(statement.steps ?? [], check.steps);
@@ -141,7 +153,10 @@ function refusal(statement, check, { tree, definition, now, maxAgeHours }) {
 export function judge({ register, check, proof, tree, definition, now }) {
   const registered = register.checks.find((entry) => entry.id === check);
   if (registered === undefined) return { covered: false, reason: "the check is not registered" };
-  if (proof === undefined) return { covered: false, reason: "there is no proof" };
+  // What can never count is named before the proof is looked at, so nothing waits for it.
+  const never = registerRefusal(register, registered);
+  if (never !== undefined) return { covered: false, reason: never };
+  if (proof === undefined) return { covered: false, reason: NO_PROOF };
   if (!signatureValid(proof.text, proof.signature, register.signers)) {
     return { covered: false, reason: "no registered key signed it" };
   }
@@ -159,8 +174,12 @@ export function judge({ register, check, proof, tree, definition, now }) {
 // Naming the empty graft file makes git print advice about grafts into the errors it reports.
 export const NO_GRAFT_ADVICE = ["-c", "advice.graftFileDeprecated=false"];
 
+// A fetch that hangs must not outlast a wait for a proof.
+const FETCH_TIMEOUT_MS = 60_000;
+
 export function git(args, cwd, env = process.env) {
-  const read = { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+  const timeout = args[0] === "fetch" ? FETCH_TIMEOUT_MS : undefined;
+  const read = { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout };
   return execFileSync(GIT, args, read);
 }
 
@@ -193,6 +212,11 @@ export function fetchProof(ref, cwd) {
 export function fromDev(base, cwd) {
   try {
     git(["fetch", "--quiet", "--no-tags", "origin", "refs/heads/dev"], cwd);
+  } catch {
+    // A question without an answer, not a refusal: a wait asks again.
+    return { refusal: "dev could not be read", unread: true };
+  }
+  try {
     git(["merge-base", "--is-ancestor", base, "FETCH_HEAD"], cwd);
     const show = (path) => git(["show", `FETCH_HEAD:${path}`], cwd);
     return { register: JSON.parse(show(REGISTER_PATH)), workflow: show(WORKFLOW_PATH) };
@@ -250,8 +274,11 @@ function workflowRefusal(devWorkflow, cwd) {
 }
 
 /** The verdict for one registered check of the checkout in `cwd`. */
-function answer(check, { register, workflow, tree, now, cwd }) {
+function answer(check, { register, workflow, tree, base, now, cwd }) {
   try {
+    if (check.hostedRelease === true && releasesVersion(base, "HEAD", cwd)) {
+      return { covered: false, reason: "a release is checked on a hosted Mac" };
+    }
     const definition = definitionDigest(workflow, check);
     const proof = fetchProof(proofRef(tree, check.id), cwd);
     return judge({ register, check: check.id, proof, tree, definition, now });
@@ -264,8 +291,8 @@ function answer(check, { register, workflow, tree, now, cwd }) {
 const printable = (text) => text.replaceAll(/[^\x20-\x7e]|#|::/gu, "?");
 
 /**
- * For the checkout in `cwd`: whether a proof could count at all, and the IDs of the checks one covers,
- * with a line for each refusal.
+ * For the checkout in `cwd`: the IDs of the checks a proof covers and of those one can still arrive
+ * for, with a line for each refusal.
  */
 export function inspect({ base, cwd, pushed, now = Date.now(), log: write = console.log }) {
   const log = (text) => write(printable(text));
@@ -277,35 +304,70 @@ export function inspect({ base, cwd, pushed, now = Date.now(), log: write = cons
       workflowRefusal(dev.workflow, cwd);
     if (refused !== undefined) {
       log(`No proof is accepted: ${refused}.`);
-      return { applies: false, covered: [] };
+      return { covered: [], pending: [], ...(dev.unread && { unread: true }) };
     }
     const tree = git(["rev-parse", "HEAD^{tree}"], cwd).trim();
-    const context = { ...dev, tree, now, cwd };
-    const covered = dev.register.checks
-      .filter((check) => {
-        const { covered: answered, reason } = answer(check, context);
-        log(answered ? `${check.id}: proven on our Mac.` : `${check.id}: not covered, ${reason}.`);
-        return answered;
-      })
-      .map(({ id }) => id);
-    return { applies: true, covered };
+    const context = { ...dev, tree, base, now, cwd };
+    const verdicts = dev.register.checks.map((check) => {
+      const verdict = answer(check, context);
+      const said = verdict.covered ? "proven on our Mac" : `not covered, ${verdict.reason}`;
+      log(`${check.id}: ${said}.`);
+      return { id: check.id, ...verdict };
+    });
+    const ids = (wanted) => verdicts.filter(wanted).map(({ id }) => id);
+    const covered = ids((verdict) => verdict.covered);
+    const pending = ids((verdict) => [NO_PROOF, TOO_OLD].includes(verdict.reason));
+    return { covered, pending };
   } catch (error) {
     log(`No proof is accepted: ${error instanceof Error ? error.message.split("\n")[0] : "error"}`);
-    return { applies: false, covered: [] };
+    return { covered: [], pending: [] };
   }
+}
+
+const POLL_MS = 30_000;
+const LONGEST_WAIT_MINUTES = 60;
+
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+const CLOCK = { now: Date.now, pause: sleep };
+
+/**
+ * Asks until a proof for `check` is there, can no longer come, or `minutes` are over: the Mac signs
+ * after the push, while the run that asks has already started.
+ */
+function awaitProof(check, minutes, question, clock) {
+  const until = clock.now() + Math.min(minutes, LONGEST_WAIT_MINUTES) * 60_000;
+  const quiet = () => inspect({ ...question, now: clock.now(), log: () => undefined });
+  const open = ({ pending, unread }) => unread === true || pending.includes(check);
+  while (clock.now() < until && open(quiet())) clock.pause(POLL_MS);
 }
 
 const valueOf = (argv, name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
 
-export function main(argv, cwd, environment = process.env) {
+/** What the run that started this asks about the checkout, after waiting when it names a check. */
+function asked(argv, cwd, { base, pushed }, clock) {
+  const awaited = valueOf(argv, "--await");
+  const minutes = Number(valueOf(argv, "--wait-minutes") ?? 0);
+  const question = { base, cwd, pushed };
+  if (awaited !== undefined && minutes > 0) awaitProof(awaited, minutes, question, clock);
+  return inspect({ ...question, now: clock.now() });
+}
+
+export function main(argv, cwd, environment = process.env, clock = CLOCK) {
   const base = valueOf(argv, "--base");
   const known = /^[0-9a-f]{40}$/u.test(base ?? "");
   const pushed = environment.GITHUB_EVENT_NAME === "push";
-  const { applies, covered } = known
-    ? inspect({ base, cwd, pushed })
-    : { applies: false, covered: [] };
+  const { covered, pending } = known
+    ? asked(argv, cwd, { base, pushed }, clock)
+    : { covered: [], pending: [] };
   if (!known) console.log("No proof is accepted: --base <commit> is missing.");
-  const lines = `applies=${String(applies)}\ncovered=${JSON.stringify(covered)}\n`;
+  // `open`: what a proof answers or can still come for.
+  const outputs = { covered, open: [...covered, ...pending] };
+  const lines = Object.entries(outputs)
+    .map(([name, ids]) => `${name}=${JSON.stringify(ids)}\n`)
+    .join("");
   if (!environment.GITHUB_OUTPUT) process.stdout.write(lines);
   else appendFileSync(environment.GITHUB_OUTPUT, lines);
   if (!argv.includes("--require") || covered.includes(valueOf(argv, "--require"))) return 0;
@@ -313,7 +375,8 @@ export function main(argv, cwd, environment = process.env) {
     "No signed proof from the project's Mac answers this check for this tree. Prove it there " +
       '(docs/qa/local-ci.md, "Signed proofs"), then re-run the failed jobs. If dev has moved since ' +
       "a pull request's run started, update the branch instead. If the workflow of dev has changed " +
-      'since a push run of dev started, "Re-run all jobs" moves its leg to a hosted Mac.',
+      'since a push run of dev started, "Re-run all jobs" moves its leg to a hosted Mac. To use a ' +
+      'hosted Mac instead, set the repository variable KEIKO_MAC_PROOF=off and "Re-run all jobs".',
   );
   return 1;
 }
