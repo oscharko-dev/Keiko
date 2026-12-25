@@ -2245,18 +2245,20 @@
                     Each open pod says why. A change of the search model settings, a pod that
                     changed while it was processed and an interruption of Keiko are amber
                     (messages.html, interrupted). A pod Keiko may not process reads “Not processed”
-                    and is never red: info when its settings keep its content local, amber when a
+                    and is never red: neutral when its settings keep its content local, amber when a
                     source waits on the person, and the notice counts these pods apart from failed
                     ones. Every other reason is red, among them an error of Keiko’s own and the new
                     model failing on the pod. While the model and its connection are still the ones
                     of the open change, a new try checks the model and keeps the passages already
-                    processed if they still fit. When they changed, a model is configured and the
-                    run was only interrupted, the notice says that processing starts over; with no
-                    model configured it only says that the change did not finish, and offers no new
-                    choice. When processing starts over, and when a pod failed after such a change,
-                    the person chooses again. With nothing left to choose no pod list is shown, and
-                    the notice names the change without saying the pods answer when their model is
-                    not configured. Discard says what it drops and is followed by “The change was
+                    processed if they still fit. When they changed, a model is configured and no pod
+                    failed, the notice says that processing starts over; with no model configured it
+                    only says that the change did not finish, and offers no new choice. Pods that
+                    may not be processed do not replace that: their number follows in the same
+                    notice, and stands alone only when they are all that is left open. When
+                    processing starts over, and when a pod failed after such a change, the person
+                    chooses again. With nothing left to choose no pod list is shown, and the notice
+                    names the change without saying the pods answer when their model is not
+                    configured. Discard says what it drops and is followed by “The change was
                     discarded.”, which can be closed. Each closable notice of this panel names its
                     button “Close notice” and hands the focus to the panel's banner, or to the
                     Knowledge Pods heading when no banner is left.

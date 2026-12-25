@@ -1311,6 +1311,36 @@ describe("EmbeddingMigrationPanel", () => {
     expect(screen.queryByText(/failed for/)).toBeNull();
   });
 
+  const INTERRUPTED = {
+    ...NEEDED.pods[1]!,
+    choice: "reindex",
+    state: "failed",
+    errorCode: "interrupted",
+  } as const;
+
+  it.each([
+    ["another pod was interrupted", INTERRUPTED, true, /did not finish\. Try again: /],
+    ["processing starts over", NEEDED.pods[1]!, false, /did not finish\. .* starts over\. /],
+  ])("says next to a blocked pod that %s", async (_case, other, keepsWork, unfinished) => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      run: RUN,
+      keepsWork,
+      pods: [
+        {
+          ...NEEDED.pods[0]!,
+          choice: "reindex",
+          state: "failed",
+          errorCode: "source-refused",
+        },
+        other,
+      ],
+    });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const banner = await screen.findByText(/not processed with qwen3-embedding-8b: 1\./);
+    expect(banner).toHaveTextContent(unfinished);
+  });
+
   it("asks again for a pod that turned local-only since it was chosen to be processed", async () => {
     fetchMock.mockResolvedValue({
       ...NEEDED,

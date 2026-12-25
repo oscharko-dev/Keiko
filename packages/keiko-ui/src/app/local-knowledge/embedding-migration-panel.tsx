@@ -96,7 +96,7 @@ const ENDED_FROM_OUTSIDE = new Set([
   "target-not-configured",
 ]);
 // A pod Keiko may not process is no failure either (design-system/messages.html: blocked is never
-// red): denied by its own settings is info, a source that waits on the person is amber.
+// red): denied by its own settings is neutral, a source that waits on the person is amber.
 const NOT_PROCESSED = new Set(["policy-denied", "source-refused"]);
 
 function errorCount(status: EmbeddingMigrationStatusResponse): number {
@@ -411,16 +411,19 @@ function retriesSameChange(status: EmbeddingMigrationStatusResponse): boolean {
   return status.run === undefined || status.run.target.modelId === status.target?.modelId;
 }
 
-// A run that left pods unprocessed without failing: blocked pods say so themselves, and trying again
-// alone would not help them.
+// A run that left pods unprocessed without failing. Blocked pods say so themselves, and trying again
+// alone would not help them; so they replace the unfinished text only when they are all that is open
+// and nothing starts over.
 function unfailedText(status: EmbeddingMigrationStatusResponse, t: I18nTranslate): string {
   const blocked = notProcessedCount(status);
-  return blocked === 0
-    ? interruptedText(status, t)
-    : t("localKnowledge.migration.notProcessedSummary", {
-        ...runValues(status),
-        count: blocked.toString(),
-      });
+  if (blocked === 0) return interruptedText(status, t);
+  const summary = t("localKnowledge.migration.notProcessedSummary", {
+    ...runValues(status),
+    count: blocked.toString(),
+  });
+  return blocked === failedPodCount(status) && status.keepsWork !== false
+    ? summary
+    : `${interruptedText(status, t)} ${summary}`;
 }
 
 // A promise to continue holds only while the model and its connection are the ones of the open
