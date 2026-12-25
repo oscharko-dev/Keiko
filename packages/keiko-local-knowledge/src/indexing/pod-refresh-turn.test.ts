@@ -1,5 +1,5 @@
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   expectActivityLogProof,
@@ -73,6 +73,23 @@ describe("inPodRefreshTurn", () => {
       "indexing.source.refresh-turn.phase",
       formatActivityLogProofLine(queued),
     );
+  });
+
+  it("records how long a refresh waited", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    try {
+      const held = gate();
+      const { lines, logSink } = recorder();
+      const one = inPodRefreshTurn({ capsuleId: POD }, () => held.open);
+      const two = inPodRefreshTurn({ capsuleId: POD, logSink }, () => Promise.resolve());
+      vi.advanceTimersByTime(4_000);
+      held.release();
+      await Promise.all([one, two]);
+
+      expect(lines.map((line) => line.durationMs)).toStrictEqual([0, 4_000]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not make refreshes of different pods wait for each other", async () => {

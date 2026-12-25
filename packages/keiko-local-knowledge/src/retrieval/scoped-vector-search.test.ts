@@ -4139,6 +4139,30 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
     expect(outcome.diagnostics.embeddingLanes).toEqual([]);
   });
 
+  it("names a refused pod that both the source and the chunk filter reach", async () => {
+    const { store } = getFixture();
+    const foreign = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-foreign",
+      sourceId: "src-refused",
+      documentId: "doc-refused",
+      identity: foreignIdentity,
+    });
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: [foreign.capsuleId], sourceFilter: [foreign.sourceId] },
+      "questions about this document",
+      {
+        topK: 5,
+        centralEmbeddingModel: CENTRAL,
+        chunkFilter: foreign.chunkIds.map(String),
+      },
+    );
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
+    expect(outcome.diagnostics.embeddingLanes).toHaveLength(1);
+  });
+
   it("answers only from central chunks in a mixed-model chunk filter", async () => {
     const { store } = getFixture();
     const central = await seedCapsuleWithVectors(store, {

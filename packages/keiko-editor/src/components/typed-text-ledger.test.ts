@@ -13,4 +13,12 @@ describe("createTypedTextLedger", () => {
     }
     expect(typed.isBehind("xyz")).toBe(false);
   });
+
+  it("takes an earlier typed text as the host's change once a later one was shown", () => {
+    const typed = createTypedTextLedger();
+    for (const text of ["ab", "abc", "abcd"]) typed.report(text);
+
+    expect(typed.isBehind("abc")).toBe(true);
+    expect(typed.isBehind("ab")).toBe(false);
+  });
 });

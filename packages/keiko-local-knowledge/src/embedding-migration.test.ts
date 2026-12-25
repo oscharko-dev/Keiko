@@ -510,6 +510,22 @@ describe("central embedding-model migration (#4821)", () => {
     expect(count(store, SHADOW, POD_A)).toBe(0);
   });
 
+  it("writes no vector once the change was discarded while its request was open", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [{ capsuleId: POD_A, choice: "reindex" }]);
+    let discarded = 0;
+    const adapter = adapterFor(TARGET, () => {
+      discarded += 1;
+      cancelEmbeddingMigration(store);
+      return undefined;
+    });
+
+    await reembedPodIntoShadow(store, POD_A, options(adapter));
+
+    expect(discarded).toBeGreaterThan(0);
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+  });
+
   it("embeds nothing for a change another run recorded", async () => {
     const store = await twoPodStore();
     startEmbeddingMigration(
@@ -852,6 +868,23 @@ describe("central embedding-model migration (#4821)", () => {
     const [pod] = listEmbeddingMigrationPods(store);
     expect(pod).toMatchObject({ state: "pending" });
     expect(pod?.errorCode).toBeUndefined();
+  });
+
+  it("fails the pod when the embedding of the run that owns the change throws", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [{ capsuleId: POD_A, choice: "reindex" }], "run-own");
+    const broken = adapterFor(TARGET, () => {
+      throw new TypeError("embedding transport exploded");
+    });
+
+    await expect(
+      reembedPodIntoShadow(store, POD_A, options(broken, { runId: "run-own" })),
+    ).rejects.toThrow("embedding transport exploded");
+
+    expect(listEmbeddingMigrationPods(store)[0]).toMatchObject({
+      state: "failed",
+      errorCode: "unexpected",
+    });
   });
 
   // Encryption seals the same text differently every time, so only the writer can tell an unchanged

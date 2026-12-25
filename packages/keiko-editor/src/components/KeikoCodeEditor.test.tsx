@@ -148,6 +148,7 @@ vi.mock("@monaco-editor/react", () => {
   }
   interface MockProps {
     defaultValue?: string;
+    value?: string;
     language?: string;
     options?: { ariaLabel?: string; readOnly?: boolean } & Record<string, unknown>;
     keepCurrentModel?: boolean;
@@ -505,6 +506,8 @@ vi.mock("@monaco-editor/react", () => {
     captured.options = props.options ?? null;
     captured.keepCurrentModel = props.keepCurrentModel ?? null;
     if (!state.mounted) state.modelText = props.defaultValue ?? "";
+    // The library writes a controlled `value` back into the model whenever the two differ.
+    if (props.value !== undefined) state.modelText = props.value;
     state.modelLanguage = props.language ?? "plaintext";
     state.onChange = props.onChange ?? null;
     scheduleMountOnce(state, props.onMount);
@@ -1076,6 +1079,30 @@ describe("KeikoCodeEditor — save command", () => {
     const request = onSaveRequested.mock.calls.at(-1)?.[0] as EditorSaveRequest;
     expect(request.content.text).toBe("const a = 1;\n");
     expect(captured.editor?.modelText()).toBe("const a = 1;\n");
+  });
+
+  it("saves a host edit that arrives together with another document", async () => {
+    const onSaveRequested = vi.fn();
+    const props = { onSaveRequested, fileModel: buildFileModel() };
+    const { rerender } = render(<KeikoCodeEditor {...baseProps(props)} />);
+    await flushMount();
+    const other = createFileModel(
+      { uri: "keiko://doc/b", language: "typescript", version: 1 },
+      { readOnly: false },
+    );
+    const text = "const renamed = 1;\n";
+    rerender(
+      <KeikoCodeEditor
+        {...baseProps({
+          ...props,
+          fileModel: other,
+          hostEditRequest: { id: "switch-1", text, origin: "applied-patch" },
+        })}
+      />,
+    );
+    captured.editor?.runSaveAction();
+    const request = onSaveRequested.mock.calls.at(-1)?.[0] as EditorSaveRequest;
+    expect(request.content.text).toBe(text);
   });
 
   it("does not save a read-only buffer", async () => {

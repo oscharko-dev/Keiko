@@ -36,6 +36,7 @@ import {
   updateCapsuleState,
 } from "../capsule-lifecycle.js";
 import { settleEmbeddingSpacePin } from "./embedding-space-pin.js";
+import { isPodBeingIndexed } from "./active-runs.js";
 import {
   createDefaultParserRegistry,
   createParserRegistry,
@@ -2955,7 +2956,7 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
     }
   });
 
-  it("logs the failed run when its consumer left and its job cannot be closed", async () => {
+  it("logs the failed run and frees its pod when its consumer left and its job cannot be closed", async () => {
     const { fixture } = await indexedFixture();
     try {
       const db = fixture.store._internal.db;
@@ -2987,6 +2988,7 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
           extra: { jobStatus: "failed", failureKind: "ERR_SQLITE_ERROR" },
         },
       ]);
+      expect(isPodBeingIndexed(fixture.capsuleId)).toBe(false);
     } finally {
       fixture.cleanup();
     }

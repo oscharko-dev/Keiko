@@ -84,11 +84,15 @@ describe("closed verified commit receipt", () => {
     const named = (failedCheckPackages: unknown): boolean =>
       isVerifiedCommitResult({ ...held, failedCheckPackages });
     expect(named([{ kind: "test", packageDir: "packages/web" }])).toBe(true);
+    expect(named([{ kind: "test", packageDir: "a".repeat(120) }])).toBe(true);
     for (const wrong of [
       [],
       [{ kind: "lint", packageDir: "." }],
       [{ kind: "test", packageDir: "" }],
       [{ kind: "test", packageDir: "a\nb" }],
+      [{ kind: "test", packageDir: "a\u2028b" }],
+      [{ kind: "test", packageDir: "a\u2029b" }],
+      [{ kind: "test", packageDir: "a".repeat(121) }],
       [{ kind: "test", packageDir: ".", extra: 1 }],
     ])
       expect(named(wrong)).toBe(false);
