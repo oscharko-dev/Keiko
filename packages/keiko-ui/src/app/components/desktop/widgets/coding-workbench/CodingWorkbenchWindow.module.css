@@ -500,10 +500,11 @@
   );
 }
 
-/* In a short window the line with the current request yields first, as the transcript holds the
-   request too. The transcript's own padding would otherwise keep it from yielding enough. */
+/* In a short window the line with the current request is not shown beside a notice, as the
+   transcript holds the request too; it stays while the person is in it. The transcript's own
+   padding would otherwise keep it from yielding enough. */
 @container (max-height: 30rem) {
-  .cmpHeadNotices:not(:empty) ~ details {
+  .cmpHeadNotices:not(:empty) ~ details:not(:focus-within) {
     display: none;
   }
 

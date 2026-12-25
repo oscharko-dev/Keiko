@@ -233,6 +233,12 @@ for (const { locale } of MODES) {
     // What gave way is still reachable: its room holds the whole button.
     const retry = notice.getByRole("button", { name: german ? "Erneut versuchen" : "Try again" });
     const room = fixture.workbench.getByTestId("coding-head-notices");
+    // The transcript holds the request; its line above does not take the room of the button.
+    const requestLine = fixture.workbench.locator("details", {
+      hasText: "Repair the short window.",
+    });
+    await expect(requestLine).toBeAttached();
+    await expect(requestLine).toBeHidden();
     for (const height of [490, 440]) {
       await page.setViewportSize({ width: 390, height });
       await expect
