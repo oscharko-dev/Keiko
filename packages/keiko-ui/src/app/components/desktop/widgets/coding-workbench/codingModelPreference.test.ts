@@ -34,7 +34,12 @@ vi.mock("@/lib/api", async (importOriginal) => ({
     server.readFails
       ? Promise.reject(new TypeError("offline"))
       : Promise.resolve(
-          server.removed ? { modelId: null, removed: true } : { modelId: server.choice },
+          server.removed
+            ? { modelId: null, removed: true, choiceId: `digest of ${server.choice ?? ""}` }
+            : {
+                modelId: server.choice,
+                ...(server.choice === null ? {} : { choiceId: `digest of ${server.choice}` }),
+              },
         ),
   ),
   saveCodingModelChoice: vi.fn((modelId: string) => {
@@ -139,7 +144,12 @@ describe("coding model preference (#4849: kept by the server)", () => {
       window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "old-model");
       const { result } = renderHook(() => useSavedCodingModel());
       await waitFor(() => {
-        expect(result.current).toEqual({ loaded: true, known: true, modelId: null, removed: true });
+        expect(result.current).toMatchObject({
+          loaded: true,
+          known: true,
+          modelId: null,
+          removed: true,
+        });
       });
       expect(server.writes).toEqual([]);
       expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBeNull();
@@ -161,6 +171,15 @@ describe("coding model preference (#4849: kept by the server)", () => {
           modelId: "gemma-4-31b-it",
           returned: true,
         });
+      });
+    });
+
+    it("does not take a pick made in another browser for its return", async () => {
+      await loadSavedCodingModel();
+      Object.assign(server, { choice: "gpt-5.4", removed: false });
+      const { result } = renderHook(() => useSavedCodingModel());
+      await waitFor(() => {
+        expect(result.current).toEqual({ loaded: true, known: true, modelId: "gpt-5.4" });
       });
     });
 

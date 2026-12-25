@@ -93,6 +93,14 @@ function chatModelsState(deps: ChoiceDeps, configured: readonly string[]): strin
   return JSON.stringify(configured.map((id) => [id, currentConversationReady(deps, id)]));
 }
 
+// Another model has to stand in for the stored choice: it could not be read, is held back, or its model
+// is not configured or not ready. Such a stand-in never replaces the choice.
+function needsStandIn(deps: ChoiceDeps, read: RememberedChoice | undefined): boolean {
+  if (read === undefined) return false;
+  if (read.modelId !== null) return !currentConversationReady(deps, read.modelId);
+  return read.unread || read.heldBack || read.removed;
+}
+
 /**
  * The chat model the person chose last while it is still a configured chat model, or undefined.
  * The Chat's default election asks it first (`defaultChatModelId`); readiness stays its own check.
@@ -104,9 +112,9 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
   // What the file holds now is what the next turn compares against, so a lost or replaced record
   // is written again at the next turn instead of being skipped as unchanged.
   if (deps.uiDbPath !== undefined) {
-    if (read?.unread === true || read?.heldBack === true)
+    if (needsStandIn(deps, read))
       withheldChatChoices.set(deps.uiDbPath, {
-        unread: read.unread,
+        unread: read?.unread === true,
         defaults: withheldChatChoices.get(deps.uiDbPath)?.defaults ?? new Set(),
       });
     else withheldChatChoices.delete(deps.uiDbPath);
@@ -168,9 +176,8 @@ const answeredForListing = new Map<
 const savedChatChoices = new Map<string, string | undefined>();
 // The configured chat models and their readiness the last read was answered against, per file.
 const readAgainst = new Map<string, string>();
-// Files whose stored choice does not count just now, because another program held the file or the
-// choice is held back until its model is activated, with every default a Chat then started with: a
-// turn with such a default must not replace the person's choice.
+// Files whose stored choice does not count just now (`needsStandIn`), with every model a Chat then
+// started or answered with: a turn with such a model must not replace the person's choice.
 const withheldChatChoices = new Map<
   string,
   { readonly unread: boolean; readonly defaults: Set<string> }
@@ -178,12 +185,25 @@ const withheldChatChoices = new Map<
 // A person's pick whose write failed, per file: the next turn with that model tries again.
 const unsavedChatPicks = new Map<string, string>();
 
-// The person did not choose the default; the same model as a pick that was not saved yet is chosen.
-function standsInForWithheldChoice(path: string, modelId: string): boolean {
-  return (
-    withheldChatChoices.get(path)?.defaults.has(modelId) === true &&
-    unsavedChatPicks.get(path) !== modelId
-  );
+// Whether the model of a turn only stands in for the stored choice. Every pick is saved when it is
+// made, or waits in `unsavedChatPicks`, so while the choice does not count no other model is chosen.
+// What was last read counts only for the models it was read against: after a start, or once the chosen
+// model left, the file is read again first.
+function standsInForWithheldChoice(
+  deps: ChoiceDeps,
+  path: string,
+  modelId: string,
+  correlationId: string,
+): boolean {
+  if (unsavedChatPicks.get(path) === modelId) return false;
+  if (withheldChatChoices.get(path)?.defaults.has(modelId) === true) return true;
+  if (savedChatChoices.get(path) === modelId) return false;
+  const state = chatModelsState(deps, configuredModelIds(deps, "chat"));
+  if (withheldChatChoices.get(path)?.unread === true || readAgainst.get(path) !== state)
+    savedChatModelChoice(deps, correlationId);
+  const withheld = withheldChatChoices.get(path);
+  withheld?.defaults.add(modelId);
+  return withheld !== undefined;
 }
 
 /** True while the person's stored choice exists but could not be read: a listing names no model then. */
@@ -225,8 +245,8 @@ function outranked(models: readonly ModelCapability[], modelId: string): boolean
 /**
  * Remembers the chat model a person worked with last, so the next new Chat starts with it (#4849).
  * Every turn reports its model; only a change is written. While the stored choice does not count,
- * a turn with the default that stood in for it is no pick and does not replace it; nor does a new
- * Chat that only carries that default over from the open one (`modelCarriedOver`).
+ * a turn is no pick and does not replace it; nor does a new Chat that only carries the model of the
+ * open one over (`modelCarriedOver`). A pick is the model a person selects in a Chat or for a new one.
  */
 export function rememberChatModelChoice(
   deps: ChoiceDeps,
@@ -235,7 +255,8 @@ export function rememberChatModelChoice(
   by: "turn" | "pick" = "turn",
 ): void {
   if (deps.uiDbPath === undefined) return;
-  if (by === "turn" && standsInForWithheldChoice(deps.uiDbPath, modelId)) return;
+  if (by === "turn" && standsInForWithheldChoice(deps, deps.uiDbPath, modelId, correlationId))
+    return;
   if (savedChatChoices.get(deps.uiDbPath) === modelId) {
     unsavedChatPicks.delete(deps.uiDbPath);
     return;
@@ -250,8 +271,21 @@ export function rememberChatModelChoice(
   );
   if (outcome !== "saved") return;
   savedChatChoices.set(deps.uiDbPath, modelId);
+  readAgainst.set(
+    deps.uiDbPath,
+    chatModelsState(
+      deps,
+      models.map((model) => model.id),
+    ),
+  );
   withheldChatChoices.delete(deps.uiDbPath);
   unsavedChatPicks.delete(deps.uiDbPath);
+}
+
+function choiceWire(read: RememberedChoice | undefined): CodingModelChoiceWire {
+  if (read === undefined) return { modelId: null };
+  const { modelId, choiceId } = read;
+  return read.removed ? { modelId: null, removed: true, choiceId } : { modelId, choiceId };
 }
 
 /** The coding model the person chose last, or that it is no longer configured (#4849). */
@@ -264,9 +298,7 @@ export function handleGetCodingModelChoice(ctx: RouteContext, deps: UiHandlerDep
       status: 503,
       body: errorBody("UNAVAILABLE", "Keiko cannot use the stored model choice right now."),
     };
-  const body: CodingModelChoiceWire =
-    read?.removed === true ? { modelId: null, removed: true } : { modelId: read?.modelId ?? null };
-  return { status: 200, body, headers: { "Cache-Control": "no-store" } };
+  return { status: 200, body: choiceWire(read), headers: { "Cache-Control": "no-store" } };
 }
 
 function requestedModelId(body: Record<string, unknown>): string | undefined {

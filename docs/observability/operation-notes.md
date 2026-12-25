@@ -2183,14 +2183,16 @@ its own file beside `keiko.config.json`: `coding-model-choice.json` for the Codi
 of a new Chat. A file holds a digest of the model id salted with the surface and the installation
 identity, never the id; a read gives back the configured model whose digest matches. A model that left
 the configuration cannot be named until it returns. The outcome is then `not-configured`: the Workbench
-route answers `{ "modelId": null, "removed": true }` and the Workbench asks for another model instead of
-electing one, while a new Chat starts with the elected default.
+route answers `{ "modelId": null, "removed": true }`, with the digest as `choiceId` so that the page can
+tell the return of that model from a newer pick made elsewhere, and the Workbench asks for another model instead of
+electing one, while a new Chat starts with the elected default. A file also holds a digest of the
+installation; when the UI database was created again beside it, the outcome is `none`.
 
 - Coding Workbench: only a person's explicit pick is saved, never an elected default, and only a
   configured model is accepted (404 otherwise). A choice an older Keiko kept in the browser
   (`keiko.codingWorkbench.model`) is handed to the server once and then removed from the browser.
-- Chat: the chat model of a Chat created with an explicit model, and of every completed turn, is
-  remembered (a creation with `modelCarriedOver` took the model from the open Chat and counts like a
+- Chat: the model a person selects in a Chat, the chat model of a Chat created with an explicit model,
+  and that of every completed turn is remembered (a creation with `modelCarriedOver` took the model from the open Chat and counts like a
   turn, not like a pick); a special-purpose (OCR) model is not, while a general chat model is configured, so an
   OCR Chat never replaces the person's general pick. A new Chat without an explicit model starts
   with the remembered model while it is configured and conversation-ready, ahead of the configured
@@ -2205,8 +2207,9 @@ appears when the file was read although the owner check of Windows had no answer
 `gateway.activation.persistence`); only then must the model be activated, else the outcome is
 `not-activated`. `unread` means that another program held the file: it stays as it is, and until it is read again
 the model list names no model for a new Chat. After either of the two the Workbench route answers
-503 instead of "no choice" (also while the installation identity cannot be read), and a Chat turn with the default that stood in for the choice does not
-replace it; a failed file read or write also leaves a
+503 instead of "no choice" (also while the installation identity cannot be read). While the choice does not
+count for one of these reasons, or its model is not configured or not conversation-ready, a completed Chat
+turn does not replace it; only a person's pick does, also a pick of the model that stood in. A failed file read or write also leaves a
 redacted operator diagnostic.
 
 ## Chat scope, context selection and gateway admission

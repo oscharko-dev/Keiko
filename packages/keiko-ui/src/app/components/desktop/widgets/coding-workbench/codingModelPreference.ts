@@ -28,6 +28,8 @@ export interface SavedCodingModelState {
   readonly modelId: string | null;
   /** The server keeps a choice whose model is not configured now; it cannot name that model. */
   readonly removed?: true;
+  /** Which choice that is, so that a newer pick made elsewhere is not taken for its return. */
+  readonly choiceId?: string | undefined;
   /** `modelId` is that removed model, configured again: no newer pick. */
   readonly returned?: true;
 }
@@ -113,8 +115,14 @@ function serverAnswer(
   const modelId = plainModelId(answer.modelId);
   const state = { loaded: true, known: true, modelId };
   // The removed model may be configured again: the next model list asks for its name.
-  if (answer.removed === true) return { state: { ...state, removed: true }, final: false };
-  const returned = before.removed === true && modelId !== null;
+  const { choiceId } = answer;
+  if (answer.removed === true)
+    return { state: { ...state, removed: true, choiceId }, final: false };
+  const returned =
+    before.removed === true &&
+    modelId !== null &&
+    choiceId !== undefined &&
+    before.choiceId === choiceId;
   return { state: returned ? { ...state, returned } : state, final: true };
 }
 
@@ -159,9 +167,9 @@ async function refreshChoice(): Promise<void> {
   const picksBefore = picks;
   const reread = (rereads += 1);
   try {
-    const modelId = plainModelId((await fetchCodingModelChoice()).modelId);
-    if (picks === picksBefore && reread === rereads && modelId !== null)
-      publish({ loaded: true, known: true, modelId });
+    const answer = await fetchCodingModelChoice();
+    const { state } = serverAnswer(answer, current);
+    if (picks === picksBefore && reread === rereads && state.modelId !== null) publish(state);
   } catch (error) {
     reportPreferenceFailure("read", error);
   }

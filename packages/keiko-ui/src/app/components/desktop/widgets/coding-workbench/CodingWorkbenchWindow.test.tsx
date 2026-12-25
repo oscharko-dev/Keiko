@@ -247,8 +247,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
     ...actual,
     fetchCodingModelChoice: async (): Promise<CodingModelChoiceWire> => {
       if (codingModelServer.readFails) throw new TypeError("offline");
-      if (codingModelServer.removed) return { modelId: null, removed: true };
-      return { modelId: await codingModelServer.choice };
+      const modelId = await codingModelServer.choice;
+      if (modelId === null) return { modelId };
+      const choiceId = `digest of ${modelId}`;
+      return codingModelServer.removed
+        ? { modelId: null, removed: true, choiceId }
+        : { modelId, choiceId };
     },
     saveCodingModelChoice: (modelId: string): Promise<void> => {
       if (codingModelServer.writeFails) return Promise.reject(new TypeError("offline"));

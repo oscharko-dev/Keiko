@@ -978,11 +978,12 @@ export async function deactivateChatModel(modelId: string): Promise<ChatModelDea
 
 /** The coding model the person chose last, kept by the server for every browser (#4849). */
 export async function fetchCodingModelChoice(): Promise<CodingModelChoiceWire> {
-  const body = await fetchJson<{ readonly modelId?: unknown; readonly removed?: unknown }>(
-    "/api/coding-workbench/model-choice",
-  );
-  if (body.removed === true) return { modelId: null, removed: true };
-  return { modelId: typeof body.modelId === "string" ? body.modelId : null };
+  const { modelId, removed, choiceId } = await fetchJson<
+    Readonly<Partial<Record<keyof CodingModelChoiceWire, unknown>>>
+  >("/api/coding-workbench/model-choice");
+  const identity = { choiceId: typeof choiceId === "string" ? choiceId : undefined };
+  if (removed === true) return { modelId: null, removed, ...identity };
+  return { modelId: typeof modelId === "string" ? modelId : null, ...identity };
 }
 
 /** Saves a person's explicit pick of a coding model on the server (#4849). */

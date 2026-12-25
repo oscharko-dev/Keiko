@@ -196,7 +196,8 @@ takes it back by itself, or until the person picks one; a pick in another window
 this one. While a run works with the removed model it stays selected; the window asks once the run has
 settled. The same holds after a reload, a restart and in a new tab: the server keeps only a digest of
 the choice, so it answers `removed` instead of a name, never "no choice", and names the model again once
-it is configured. Only a default the window elected itself gives way to another default. A saved choice that could not be read is unknown, not absent: the window elects a default in its place, reads the choice again when the session or the person returns and with the next model list, and then takes the choice, but never during a run. A reloaded window cannot tell who
+it is configured. In Chat a new Chat starts with the elected default meanwhile, and no turn with it
+replaces the choice; only a pick does. Only a default the window elected itself gives way to another default. A saved choice that could not be read is unknown, not absent: the window elects a default in its place, reads the choice again when the session or the person returns and with the next model list, and then takes the choice, but never during a run. A reloaded window cannot tell who
 chose the model of its live run, so it asks there too.
 During an explicit check the Workbench shows progress for the selected model and keeps the
 draft. A passive source refresh alone does not announce a tool check.

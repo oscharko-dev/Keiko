@@ -28,7 +28,8 @@ import { savePrivateJson } from "./private-json.js";
  * the record of activated models, a file names no model: it holds a digest of the model id salted
  * with the installation identity and the surface, and a read gives back the configured model whose
  * digest matches. A model that left the configuration therefore has no name here; the read says that
- * a choice exists (`removed`), so that "gone" is never taken for "none".
+ * a choice exists (`removed`), so that "gone" is never taken for "none". The record of another
+ * installation (the UI database was created again beside it) is no choice of this one: `none`.
  */
 
 export const MODEL_CHOICE_SURFACES = ["coding-workbench", "chat"] as const;
@@ -123,6 +124,8 @@ export interface RememberedChoice {
   readonly heldBack: boolean;
   /** A choice is stored, but none of the configured models is the chosen one. */
   readonly removed: boolean;
+  /** Tells one stored choice from another without naming its model. */
+  readonly choiceId?: string | undefined;
 }
 
 /** The answer while it cannot be found out what is stored. */
@@ -168,6 +171,10 @@ function choiceDigest(options: ModelChoiceOptions, modelId: string): string {
   );
 }
 
+function installationDigest(installationId: string): string {
+  return sha256Hex(canonicalise({ purpose: "model-choice-installation", installationId }));
+}
+
 function logChoice(
   options: ModelChoiceOptions,
   action: ModelChoiceAction,
@@ -209,13 +216,25 @@ function reportChoiceFailure(
   );
 }
 
-function storedDigest(raw: Buffer): string | undefined {
+function storedRecord(raw: Buffer): Record<string, unknown> | undefined {
   // A malformed file throws here; the reader reports it and treats the choice as unreadable.
   const parsed: unknown = JSON.parse(raw.toString("utf8"));
   if (typeof parsed !== "object" || parsed === null) return undefined;
   const record = parsed as Record<string, unknown>;
-  if (record.schemaVersion !== SCHEMA_VERSION) return undefined;
-  const digest = record.modelDigest;
+  return record.schemaVersion === SCHEMA_VERSION ? record : undefined;
+}
+
+// A record written before the installation was kept names none; its choice counts as it did.
+function ofAnotherInstallation(
+  options: ModelChoiceOptions,
+  record: Record<string, unknown> | undefined,
+): boolean {
+  const digest = record?.installationDigest;
+  return digest !== undefined && digest !== installationDigest(options.installationId);
+}
+
+function storedDigest(record: Record<string, unknown> | undefined): string | undefined {
+  const digest = record?.modelDigest;
   return typeof digest === "string" && /^[0-9a-f]{64}$/u.test(digest) ? digest : undefined;
 }
 
@@ -232,7 +251,9 @@ function readDigest(options: ModelChoiceOptions, correlationId: string): ReadRes
   try {
     const record = readModelMemoryFile(options.path, MAX_FILE_BYTES, "request");
     if (record === undefined) return { kind: "none" };
-    const digest = storedDigest(record.bytes);
+    const stored = storedRecord(record.bytes);
+    if (ofAnotherInstallation(options, stored)) return { kind: "none" };
+    const digest = storedDigest(stored);
     if (digest === undefined) return { kind: "unreadable" };
     return { kind: "digest", digest, ownerCheck: record.ownerCheck };
   } catch (error) {
@@ -251,6 +272,7 @@ function saveChoice(
   try {
     savePrivateJson(options.path, {
       schemaVersion: SCHEMA_VERSION,
+      installationDigest: installationDigest(options.installationId),
       modelDigest: choiceDigest(options, modelId),
     });
     return "saved";
@@ -287,6 +309,7 @@ export function createModelChoice(options: ModelChoiceOptions): ModelChoice {
         unread: false,
         heldBack: outcome === "not-activated",
         removed: outcome === "not-configured",
+        choiceId: stored.digest,
       };
     },
     write(modelId, configuredModelIds, correlationId): ModelChoiceOutcome {

@@ -2145,11 +2145,15 @@ export interface GatewayModelsResponseWire {
   readonly startupReadinessPending?: true;
 }
 
-/** The coding model the person chose last (`GET /api/coding-workbench/model-choice`, #4849). */
-export type CodingModelChoiceWire =
+/**
+ * The coding model the person chose last (`GET /api/coding-workbench/model-choice`, #4849).
+ * `choiceId` tells one stored choice from another without naming its model.
+ */
+export type CodingModelChoiceWire = { readonly choiceId?: string | undefined } & (
   | { readonly modelId: string | null; readonly removed?: never }
   /** A choice is stored, but its model is not configured now, so the server cannot name it. */
-  | { readonly modelId: null; readonly removed: true };
+  | { readonly modelId: null; readonly removed: true }
+);
 
 export interface SafeGatewayConfig {
   readonly providers: readonly SafeProviderConfig[];

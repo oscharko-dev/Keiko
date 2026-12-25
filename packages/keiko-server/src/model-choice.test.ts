@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
@@ -5,13 +6,14 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MODEL_CHOICE_FILES } from "./model-choice.js";
-import type { CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { Chat, CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   handleGetCodingModelChoice,
   handlePutCodingModelChoice,
   rememberChatModelChoice,
 } from "./model-choice-handlers.js";
-import { handleCreateDesktopChat } from "./chat-handlers.js";
+import { commitChatAfterTurn, handleCreateDesktopChat } from "./chat-handlers.js";
+import { handleUpdateChat } from "./store-handlers.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import type { RouteContext } from "./routes.js";
@@ -32,6 +34,11 @@ const env = {
   KEIKO_MODEL_CHAT_B_BASE_URL: "http://127.0.0.1:41997/v1",
 };
 
+const onlyA = {
+  KEIKO_MODEL_CHAT_A_API_KEY: env.KEIKO_MODEL_CHAT_A_API_KEY,
+  KEIKO_MODEL_CHAT_A_BASE_URL: env.KEIKO_MODEL_CHAT_A_BASE_URL,
+};
+
 function context(method: string, body?: unknown): RouteContext {
   const req = Readable.from(
     body === undefined ? [] : [Buffer.from(JSON.stringify(body))],
@@ -39,7 +46,7 @@ function context(method: string, body?: unknown): RouteContext {
   Object.assign(req, { method, headers: { "content-type": "application/json" } });
   return {
     req,
-    res: {} as RouteContext["res"],
+    res: new EventEmitter() as unknown as RouteContext["res"],
     params: {},
     url: new URL("http://127.0.0.1/api/coding-workbench/model-choice"),
     correlationId: "corr-model-choice",
@@ -103,15 +110,37 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
   it("says that the model of a choice left the configuration and names it again on its return", async () => {
     const first = start();
     await handlePutCodingModelChoice(context("PUT", { modelId: "chat-b" }), first);
-    const without = await restart(first, {
-      KEIKO_MODEL_CHAT_A_API_KEY: env.KEIKO_MODEL_CHAT_A_API_KEY,
-      KEIKO_MODEL_CHAT_A_BASE_URL: env.KEIKO_MODEL_CHAT_A_BASE_URL,
-    });
+    const { choiceId } = handleGetCodingModelChoice(context("GET"), first)
+      .body as CodingModelChoiceWire;
+    expect(choiceId).toMatch(/^[0-9a-f]{64}$/u);
+    const without = await restart(first, onlyA);
     // Gone is not "none": the page asks the person instead of electing a default.
-    const removed: CodingModelChoiceWire = { modelId: null, removed: true };
+    const removed: CodingModelChoiceWire = { modelId: null, removed: true, choiceId };
     expect(handleGetCodingModelChoice(context("GET"), without).body).toEqual(removed);
     const back = handleGetCodingModelChoice(context("GET"), await restart(without)).body;
-    expect(back).toEqual({ modelId: "chat-b" });
+    expect(back).toEqual({ modelId: "chat-b", choiceId });
+  });
+
+  it("has no choice once the UI database, and with it the installation, is a new one", async () => {
+    const first = start();
+    await handlePutCodingModelChoice(context("PUT", { modelId: "chat-b" }), first);
+    compositions.splice(compositions.indexOf(first), 1);
+    await first.dispose?.();
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(join(dir, `ui.db${suffix}`), { force: true });
+    expect(handleGetCodingModelChoice(context("GET"), start()).body).toEqual({ modelId: null });
+  });
+
+  it("still counts a record that names no installation", async () => {
+    const first = start();
+    await handlePutCodingModelChoice(context("PUT", { modelId: "chat-b" }), first);
+    const file = join(dir, MODEL_CHOICE_FILES["coding-workbench"]);
+    const { installationDigest, ...older } = JSON.parse(readFileSync(file, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect(installationDigest).toMatch(/^[0-9a-f]{64}$/u);
+    writeFileSync(file, JSON.stringify(older), { mode: 0o600 });
+    expect(choiceOf(await restart(first))).toBe("chat-b");
   });
 
   it("does not call the choice none while the installation identity cannot be read", async () => {
@@ -187,16 +216,17 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
   }
 
   async function newChatModel(deps: UiHandlerDeps, modelId?: string): Promise<unknown> {
+    return (await newChat(deps, modelId === undefined ? {} : { modelId })).selectedModel;
+  }
+
+  async function newChat(deps: UiHandlerDeps, body: object): Promise<Chat> {
     const project = join(dir, "project");
     mkdirSync(project, { recursive: true });
     const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
     try {
-      const created = await handleCreateDesktopChat(
-        context("POST", modelId === undefined ? {} : { modelId }),
-        deps,
-      );
+      const created = await handleCreateDesktopChat(context("POST", body), deps);
       expect(created.status).toBe(201);
-      return (created.body as { chat: { selectedModel: unknown } }).chat.selectedModel;
+      return (created.body as { chat: Chat }).chat;
     } finally {
       cwd.mockRestore();
     }
@@ -213,6 +243,85 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
     expect(await newChatModel(second)).toBe(other);
     const record = readFileSync(join(dir, MODEL_CHOICE_FILES.chat), "utf8");
     expect(record).not.toContain(other);
+  });
+
+  function answerTurn(deps: UiHandlerDeps, chat: Chat, modelId: string): void {
+    const turn = { chatId: chat.id, content: "Hello", modelId };
+    commitChatAfterTurn(deps, chat, turn as Parameters<typeof commitChatAfterTurn>[2], modelId);
+  }
+
+  async function pickInChat(deps: UiHandlerDeps, chat: Chat, modelId: string): Promise<void> {
+    const request = context("PATCH", { selectedModel: modelId });
+    request.url.searchParams.set("id", chat.id);
+    expect((await handleUpdateChat(request, deps)).status).toBe(200);
+  }
+
+  // The person chose chat-b, which then left the configuration.
+  async function withoutChosenModel(): Promise<UiHandlerDeps> {
+    const first = start();
+    activate(first, "chat-a", "chat-b");
+    expect(await newChatModel(first, "chat-b")).toBe("chat-b");
+    const without = await restart(first, onlyA);
+    activate(without, "chat-a");
+    return without;
+  }
+
+  // A model that left has to be activated again after its return.
+  async function modelOnceConfiguredAgain(deps: UiHandlerDeps): Promise<unknown> {
+    const back = await restart(deps);
+    activate(back, "chat-a", "chat-b");
+    return newChatModel(back);
+  }
+
+  describe("while the chosen chat model is not configured", () => {
+    it("keeps the choice when Chats go on with the default that stands in for it", async () => {
+      const without = await withoutChosenModel();
+      const chat = await newChat(without, {});
+      expect(chat.selectedModel).toBe("chat-a");
+      answerTurn(without, chat, "chat-a");
+      await newChat(without, { modelId: "chat-a", modelCarriedOver: true });
+      // A further start knows nothing of that Chat; its next turn is no pick either.
+      const again = await restart(without, onlyA);
+      answerTurn(again, chat, "chat-a");
+      expect(await modelOnceConfiguredAgain(again)).toBe("chat-b");
+    });
+
+    it("keeps the choice when the model leaves in a running server", async () => {
+      const deps = start();
+      activate(deps, "chat-a", "chat-b");
+      const chat = await newChat(deps, { modelId: "chat-b" });
+      const holder = deps.gatewayConfig;
+      const config = holder?.current();
+      if (holder === undefined || config === undefined) throw new TypeError("No configuration.");
+      const providers = config.providers.filter(({ modelId }) => modelId !== "chat-b");
+      holder.set({ ...config, providers }, true, "corr-left");
+      answerTurn(deps, chat, "chat-a");
+      expect(await modelOnceConfiguredAgain(deps)).toBe("chat-b");
+    });
+
+    it("remembers a pick, also of the stand-in itself, wherever the next Chat starts", async () => {
+      const without = await withoutChosenModel();
+      const chat = await newChat(without, {});
+      await pickInChat(without, chat, "chat-a");
+      // Another window carries the open Chat's model over; that is no pick of its own.
+      await newChat(without, { modelId: "chat-a", modelCarriedOver: true });
+      expect(await modelOnceConfiguredAgain(without)).toBe("chat-a");
+    });
+  });
+
+  it("keeps the choice when a Chat goes on with the default while its model is not ready", async () => {
+    const deps = start();
+    activate(deps, "chat-a", "chat-b");
+    await newChatModel(deps, "chat-b");
+    deps.gatewayConfig?.clearVerifiedCapability("chat-b", deps.gatewayConfig.generation(), {
+      cause: "deactivated",
+      correlationId: "corr-deactivate",
+    });
+    const chat = await newChat(deps, {});
+    expect(chat.selectedModel).toBe("chat-a");
+    answerTurn(deps, chat, "chat-a");
+    activate(deps, "chat-b");
+    expect(await newChatModel(deps)).toBe("chat-b");
   });
 
   it("elects the default for a new Chat when the picked chat model is no longer activated", async () => {
