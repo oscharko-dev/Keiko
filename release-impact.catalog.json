@@ -6505,7 +6505,6 @@
       "remediation": "no-action-required",
       "oneClickEligible": true,
       "releaseNoteBullets": [
-        "Security: a security gap of the earlier version is closed. Update.",
         "Improved: An open window stays connected after a long break. A browser that is not connected gets a calm notice with the next step.",
         "Improved: Setting up a model gateway reports its findings in the open dialog, names an untrusted certificate and finds models at a bare Azure OpenAI address. A model nobody checked reads \"tools not checked yet\".",
         "Improved: App notices have their own row and no longer cover the workspace.",
