@@ -111,6 +111,7 @@ import {
 } from "./unguardedRunChoice.js";
 import {
   refusedWindowsLaunches,
+  recheckWindowsProgramStart,
   reopenWindowsProgramProbes,
   type WindowsProbeTrigger,
 } from "./windowsProgramProbe.js";
@@ -495,12 +496,13 @@ async function checkPinnedWindowsSupervisor(
   pin: string,
   trigger: WindowsProbeTrigger,
   correlationId: string | undefined,
-  caller?: AbortSignal,
+  run: { readonly caller?: AbortSignal | undefined; readonly anew?: boolean } = {},
 ): Promise<HelperLaunchProbeOutcome> {
   const limit = AbortSignal.timeout(WINDOWS_SUPERVISOR_LAUNCH_MS);
-  const signal = caller === undefined ? limit : AbortSignal.any([limit, caller]);
+  const signal = run.caller === undefined ? limit : AbortSignal.any([limit, run.caller]);
   const copy = await prepareVerifiedHelperExecutionCopy(executable, pin, { signal, correlationId });
   try {
+    if (run.anew === true) recheckWindowsProgramStart(copy.source);
     return await probeWindowsHelperLaunch(copy.path, signal, copy.source, trigger, correlationId);
   } finally {
     await discardVerifiedHelperCopy(copy, {
@@ -528,14 +530,16 @@ function windowsRunProtection(
 ): ProductionRuntimeBackendResolver["confirmRunProtection"] {
   if (!runsWindowsSupervisor(input)) return undefined;
   let startedAt: number | undefined;
-  return async (signal, correlationId): Promise<void> => {
+  return async (signal, correlationId, anew): Promise<void> => {
     if (unguardedAllowed("run")) return;
-    // A helper that started once is not checked again, unless a launch found it blocked since. The
-    // first launch after a new block finds it itself and asks then, when the run already exists.
+    // A helper that started once is not checked again, unless a launch found it blocked since or
+    // the start would give up the Undo of the run before it. Otherwise the first launch after a new
+    // block finds it itself and asks then, when the run already exists.
     const launchesBefore = refusedWindowsLaunches();
-    if (startedAt === launchesBefore && unguardedRunQuestion() === undefined) return;
+    const known = startedAt === launchesBefore && unguardedRunQuestion() === undefined;
+    if (known && !anew) return;
     const refusalsBefore = unguardedRunRefusals();
-    const outcome = await windowsSupervisorOutcome(input, signal, correlationId);
+    const outcome = await windowsSupervisorOutcome(input, signal, correlationId, anew);
     if (outcome === "started") {
       startedAt = launchesBefore;
       settleUnguardedRunQuestion(refusalsBefore, input.activityLog);
@@ -548,6 +552,7 @@ async function windowsSupervisorOutcome(
   input: ProductionOpenCodeBackendInput,
   signal: AbortSignal | undefined,
   correlationId: string | undefined,
+  anew: boolean,
 ): Promise<HelperLaunchProbeOutcome | HelperUnavailable | undefined> {
   const { nativeHelperPath } = input.portable;
   const unavailable = unavailableWindowsSupervisor(input.portable);
@@ -555,7 +560,8 @@ async function windowsSupervisorOutcome(
   const pin = windowsGatewayHelperPin(input.portable);
   if (!nativeHelperPath || !pin) return undefined;
   try {
-    return await checkPinnedWindowsSupervisor(nativeHelperPath, pin, "use", correlationId, signal);
+    const check = { caller: signal, anew };
+    return await checkPinnedWindowsSupervisor(nativeHelperPath, pin, "use", correlationId, check);
   } catch (error) {
     if (signal?.aborted === true) return undefined;
     const refused = unavailableHelperPreparation(error);
@@ -2664,21 +2670,27 @@ function nativeFilesystemFields(
   };
 }
 
-const rewrittenRuntimeGrants = new WeakSet<ResolvedPortableOpenCodeRuntime>();
+const rewrittenGrants = new WeakMap<ResolvedPortableOpenCodeRuntime, Set<string>>();
 
 /**
  * A kept entry is only looked for on the directory itself, so a first edit that was cut short would
  * leave files without it for good. Until a launch in this Keiko process has proved that its grants
- * were applied, every run of the runtime therefore also writes a tree entry, which Windows carries to
- * every file again. A launch that ends before that leaves it to the next one. After the proven run's
+ * were applied, every run therefore also writes a tree entry on the runtime and on the ripgrep
+ * directory, which Windows carries to every file again. A launch that ends before that leaves it to the next one. After the proven run's
  * revoke no run edits it.
  */
 function firstRunRewrite(
   portable: ResolvedPortableOpenCodeRuntime,
+  input: Pick<LaunchInput, "ripgrep">,
 ): readonly WindowsFilesystemGrant[] {
-  if (rewrittenRuntimeGrants.has(portable)) return [];
-  const path = join(portable.installRoot, portable.sidecar.payloadRootPath);
-  return [{ path, access: "read", principal: "tree" }];
+  const ripgrep = grantedRipgrepDirectory(portable, input);
+  return [windowsRuntimeRoot(portable), ...(ripgrep === undefined ? [] : [ripgrep])]
+    .filter((path) => rewrittenGrants.get(portable)?.has(path) !== true)
+    .map((path) => ({ path, access: "read", principal: "tree" }));
+}
+
+function windowsRuntimeRoot(portable: ResolvedPortableOpenCodeRuntime): string {
+  return join(portable.installRoot, portable.sidecar.payloadRootPath);
 }
 
 function windowsGrantOptions(
@@ -2686,13 +2698,13 @@ function windowsGrantOptions(
   run: ProductionRuntimeBackendInput,
 ): Pick<NativeRuntimeProcessBackendOptions, "windowsFilesystemGrants" | "windowsGrantsApplied"> {
   const { portable } = input;
+  const rewrites = firstRunRewrite(portable, input);
   return {
-    windowsFilesystemGrants: [
-      ...windowsFilesystemGrants(portable, input, run),
-      ...firstRunRewrite(portable),
-    ],
+    windowsFilesystemGrants: [...windowsFilesystemGrants(portable, input, run), ...rewrites],
     windowsGrantsApplied: (): void => {
-      rewrittenRuntimeGrants.add(portable);
+      const proven = rewrittenGrants.get(portable) ?? new Set<string>();
+      for (const { path } of rewrites) proven.add(path);
+      rewrittenGrants.set(portable, proven);
     },
   };
 }
@@ -2708,23 +2720,12 @@ export function windowsFilesystemGrants(
   input: Pick<LaunchInput, "runtimeStateRoot" | "ripgrep" | "processEnv">,
   run: ProductionRuntimeBackendInput,
 ): readonly WindowsFilesystemGrant[] {
-  const runtimeRoot = join(portable.installRoot, portable.sidecar.payloadRootPath);
   const grants: WindowsFilesystemGrant[] = [
-    keptReadGrant(runtimeRoot),
+    keptReadGrant(windowsRuntimeRoot(portable)),
     { path: nativePrivateStateRoot(input, run), access: "modify", principal: "tree" },
   ];
-  // Only the verified ripgrep directory can get a PATH-derived grant. A checkout keeps it
-  // in its own `.ripgrep`, outside the runtime root, where the tree could not run it (#4068).
-  // The developer override may name any directory whose `rg` verifies; granting the AppContainer a
-  // read of that whole directory (say a user's bin folder) would expose it, so only the Keiko-owned
-  // layouts are granted. The override still verifies and leads the PATH, and the existing
-  // `coding-runtime.ripgrep.resolved` line records `layout=override` (#4068).
-  if (
-    input.ripgrep.outcome === "verified" &&
-    input.ripgrep.layout !== "override" &&
-    !pathIsContained(runtimeRoot, input.ripgrep.directory)
-  )
-    grants.push(keptReadGrant(input.ripgrep.directory));
+  const ripgrep = grantedRipgrepDirectory(portable, input);
+  if (ripgrep !== undefined) grants.push(keptReadGrant(ripgrep));
   // The native launch adds a read grant once it owns the relayed tree's exact supervisor copy.
   // One capability names one directory: a workspace that is the runtime itself is listed once.
   if (
@@ -2733,6 +2734,25 @@ export function windowsFilesystemGrants(
   )
     grants.push(keptReadGrant(run.context.workspaceRoot));
   return grants;
+}
+
+/**
+ * Only the verified ripgrep directory can get a PATH-derived grant. A checkout keeps it in its own
+ * `.ripgrep`, outside the runtime root, where the tree could not run it (#4068). The developer
+ * override may name any directory whose `rg` verifies; granting the AppContainer a read of that
+ * whole directory (say a user's bin folder) would expose it, so only the Keiko-owned layouts are
+ * granted. The override still verifies and leads the PATH, and the existing
+ * `coding-runtime.ripgrep.resolved` line records `layout=override` (#4068).
+ */
+function grantedRipgrepDirectory(
+  portable: ResolvedPortableOpenCodeRuntime,
+  { ripgrep }: Pick<LaunchInput, "ripgrep">,
+): string | undefined {
+  return ripgrep.outcome === "verified" &&
+    ripgrep.layout !== "override" &&
+    !pathIsContained(windowsRuntimeRoot(portable), ripgrep.directory)
+    ? ripgrep.directory
+    : undefined;
 }
 
 /**

@@ -11,6 +11,8 @@ import {
   releaseWindowsProgramProbes,
   reopenWindowsProgramProbes,
   forgetWindowsProgramStart,
+  recheckWindowsProgramStart,
+  refusedWindowsLaunches,
   rememberWindowsProgramRefusal,
   WINDOWS_PROGRAM_VERDICT_MS,
   windowsStartCheckUnanswered,
@@ -2584,6 +2586,24 @@ describe("the helper launch probe", () => {
       "probe-silent-exit",
     );
     expect(createProcess).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts a program anew when it is checked again, without counting a refused launch", async () => {
+    const first = quietHelperProbe();
+    createProcess.mockReturnValueOnce(first).mockImplementationOnce(() => {
+      throw Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
+    });
+    const { helper } = fixture();
+    const source = { path: helper, identity: "checked-again" };
+    const launches = refusedWindowsLaunches();
+    const started = probeWindowsHelperLaunch("first-copy", admission.signal, source);
+    first.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+    await expect(started).resolves.toBe("started");
+    recheckWindowsProgramStart(source);
+    await expect(probeWindowsHelperLaunch("next-copy", admission.signal, source)).resolves.toBe(
+      "spawn-refused",
+    );
+    expect(refusedWindowsLaunches()).toBe(launches);
   });
 
   it("checks the helper anew before the next start once its launch was refused", async () => {

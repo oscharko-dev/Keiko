@@ -4186,7 +4186,7 @@ describe("CodingRuntimeOrchestrator", () => {
       expect(result).toMatchObject({ ok: false, startAbandoned: true });
       // Refused before the start took a run id, a task claim and a workspace reservation.
       expect(result).not.toHaveProperty("runId");
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "corr-left");
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "corr-left", false);
       expect(confirm.mock.calls[0]?.[0]?.aborted).toBe(true);
       expect(f.manager.start).not.toHaveBeenCalled();
       expect(f.rows.size).toBe(0);
@@ -4296,7 +4296,7 @@ describe("CodingRuntimeOrchestrator", () => {
         preparePrevious,
       );
       await entered.promise;
-      expect(asks).toHaveBeenLastCalledWith(expect.any(AbortSignal), "corr-retry");
+      expect(asks).toHaveBeenLastCalledWith(expect.any(AbortSignal), "corr-retry", true);
       if (cause === "Keiko shuts down") await f.orchestrator.shutdown();
       else (cause === "the person leaves" ? left : session).abort();
       await expect(pending).resolves.toMatchObject({ ok: false, failureCode });
@@ -16215,9 +16215,11 @@ describe("post-completion undo window", () => {
 
   // ADR-0043 D21: a person who answers "Don't start" must find everything as it was.
   it("keeps the window open while the next start waits for the person's choice", async () => {
-    const asks = vi.fn((): Promise<void> => Promise.resolve());
+    const asks = vi.fn<ConfirmRunProtection>(() => Promise.resolve());
     const run = heldRun(1, asks);
     await run.f.orchestrator.start(start);
+    // The first run gives up nothing. The next one would, so the helper has to start anew.
+    expect(asks.mock.lastCall?.[2]).toBe(false);
     run.finish("succeeded");
     await settled(run, "succeeded");
     asks.mockRejectedValue(new UnguardedChoiceRequiredError("blocked"));
@@ -16225,6 +16227,7 @@ describe("post-completion undo window", () => {
     await expect(run.f.orchestrator.start(start)).resolves.toMatchObject({
       failureCode: "unprotected-choice-required",
     });
+    expect(asks.mock.lastCall?.[2]).toBe(true);
     expect(run.f.manager.stop).not.toHaveBeenCalled();
     await expect(run.f.orchestrator.revertState("run-1")).resolves.toMatchObject(COUNTS);
 

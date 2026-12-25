@@ -176,8 +176,8 @@ export function validResponsePayloadLength(bytes: Buffer): number | undefined {
  * SID gets what a run alone may write or read, and that is revoked when the tree ends. A directory
  * many runs share (the runtime, a worktree) is granted once to a capability derived from its
  * identity; only runs granted that directory carry the capability. So no run rewrites its ACL, except
- * that of the runtime, which the first runs of a Keiko process also grant to the tree until one launch
- * proved its grants. A governed verification step (#4496) is encoded the same way; it lives here so keiko-tools can frame it.
+ * those of the runtime and of ripgrep, which the first runs of a Keiko process also grant to the tree
+ * until one launch proved its grants. A governed verification step (#4496) is encoded the same way; it lives here so keiko-tools can frame it.
  */
 export type WindowsFilesystemGrant =
   | {

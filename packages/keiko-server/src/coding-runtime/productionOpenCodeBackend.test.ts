@@ -5,6 +5,8 @@ import {
   unguardedRunQuestion,
 } from "./unguardedRunChoice.js";
 import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
+import * as ripgrepLaunch from "./opencodeRipgrepLaunch.js";
+import * as windowsProbe from "./windowsProgramProbe.js";
 import { rememberWindowsProgramRefusal } from "./windowsProgramProbe.js";
 import { qualifiedWindowsRuntime } from "../test-support/qualified-windows-runtime.js";
 import { keikoDataFolderNames } from "../launch-directory.js";
@@ -45,7 +47,16 @@ import { GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS } from "@oscharko-dev/keiko-co
 
 import type { CodingToolAuthorityPort } from "./codingToolFacadePorts.js";
 import type { CodingToolResult } from "./codingToolIpc.js";
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+  type MockInstance,
+} from "vitest";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import * as gatewayBackend from "./devLaneRuntimeProcessBackend.js";
 import * as nativeBackend from "./nativeRuntimeProcessBackend.js";
@@ -700,14 +711,14 @@ describe("production OpenCode backend composition", () => {
     ] as const)("refuses the start when the check says %s", async (outcome, reason) => {
       await confirming(async ({ confirm, probe, log }) => {
         probe.mockResolvedValue(outcome);
-        await expect(confirm(undefined, "corr-confirm")).rejects.toMatchObject({ reason });
+        await expect(confirm(undefined, "corr-confirm", false)).rejects.toMatchObject({ reason });
         expect(
           log.events.filter((event) => event.op === "runtime.process-guard.choice-asked"),
         ).toMatchObject([
           { correlationId: "corr-confirm", extra: { subject: "run", reason, outcome } },
         ]);
         // The next start is asked again: the person may have allowed the file meanwhile.
-        await expect(confirm(undefined, "corr-confirm")).rejects.toMatchObject({ reason });
+        await expect(confirm(undefined, "corr-confirm", false)).rejects.toMatchObject({ reason });
         expect(probe).toHaveBeenCalledTimes(2);
       });
     });
@@ -715,26 +726,47 @@ describe("production OpenCode backend composition", () => {
     it("checks a helper that starts only once and a permitted run not at all", async () => {
       await confirming(async ({ confirm, probe }) => {
         probe.mockResolvedValue("started");
-        await confirm(undefined, "corr");
-        await confirm(undefined, "corr");
+        await confirm(undefined, "corr", false);
+        await confirm(undefined, "corr", false);
         expect(probe).toHaveBeenCalledOnce();
       });
       allowUnguardedForTest("run");
       await confirming(async ({ confirm, probe }) => {
-        await confirm(undefined, "corr");
+        await confirm(undefined, "corr", false);
         expect(probe).not.toHaveBeenCalled();
+      });
+    });
+
+    // The start would end the Undo of the run before it, so a block since then is found here.
+    it("starts a helper anew that started before when the start gives something up", async () => {
+      await confirming(async ({ confirm, probe }) => {
+        const recheck = vi.spyOn(windowsProbe, "recheckWindowsProgramStart");
+        onTestFinished(() => {
+          recheck.mockRestore();
+        });
+        probe.mockResolvedValueOnce("started").mockResolvedValue("spawn-refused");
+        await confirm(undefined, "corr", false);
+        expect(recheck).not.toHaveBeenCalled();
+        await expect(confirm(undefined, "corr", true)).rejects.toMatchObject({
+          reason: "blocked",
+        });
+        // The probe remembers a good start as well, so that memory goes first.
+        expect(recheck).toHaveBeenCalledExactlyOnceWith({ path: "helper", identity: "confirm" });
+        expect(probe).toHaveBeenCalledTimes(2);
       });
     });
 
     it("checks a started helper again once a launch found it blocked", async () => {
       await confirming(async ({ confirm, probe }) => {
         probe.mockResolvedValue("started");
-        await confirm(undefined, "corr");
+        await confirm(undefined, "corr", false);
         expect(() => {
           requireUnguardedRunChoice("spawn-refused", "launch");
         }).toThrow();
         probe.mockResolvedValue("spawn-refused");
-        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+        await expect(confirm(undefined, "corr", false)).rejects.toMatchObject({
+          reason: "blocked",
+        });
         expect(probe).toHaveBeenCalledTimes(2);
       });
     });
@@ -743,15 +775,17 @@ describe("production OpenCode backend composition", () => {
     it("asks before the next run once a launch remembered a refused helper", async () => {
       await confirming(async ({ confirm, probe }) => {
         probe.mockResolvedValue("started");
-        await confirm(undefined, "corr");
+        await confirm(undefined, "corr", false);
         rememberWindowsProgramRefusal({ path: "helper", identity: "confirm" }, "probe-mismatch");
         expect(unguardedRunQuestion()).toBeUndefined();
         probe.mockResolvedValue("probe-mismatch");
-        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+        await expect(confirm(undefined, "corr", false)).rejects.toMatchObject({
+          reason: "blocked",
+        });
         // A good check counts again until the next refused launch.
         probe.mockResolvedValue("started");
-        await confirm(undefined, "corr");
-        await confirm(undefined, "corr");
+        await confirm(undefined, "corr", false);
+        await confirm(undefined, "corr", false);
         expect(probe).toHaveBeenCalledTimes(3);
       });
     });
@@ -764,7 +798,7 @@ describe("production OpenCode backend composition", () => {
           }).toThrow();
           return Promise.resolve("started");
         });
-        await confirm(undefined, "corr");
+        await confirm(undefined, "corr", false);
         expect(unguardedRunQuestion()).toBe("blocked");
       });
     });
@@ -772,9 +806,11 @@ describe("production OpenCode backend composition", () => {
     it("ends the question once Windows starts the helper", async () => {
       await confirming(async ({ confirm, probe }) => {
         probe.mockResolvedValueOnce("spawn-refused").mockResolvedValue("started");
-        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+        await expect(confirm(undefined, "corr", false)).rejects.toMatchObject({
+          reason: "blocked",
+        });
         expect(unguardedRunQuestion()).toBe("blocked");
-        await confirm(undefined, "corr");
+        await confirm(undefined, "corr", false);
         expect(unguardedRunQuestion()).toBeUndefined();
       });
     });
@@ -782,7 +818,9 @@ describe("production OpenCode backend composition", () => {
     it("asks without a check when the package came without its helper", async () => {
       await confirming(
         async ({ confirm, probe }) => {
-          await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+          await expect(confirm(undefined, "corr", false)).rejects.toMatchObject({
+            reason: "blocked",
+          });
           expect(probe).not.toHaveBeenCalled();
         },
         {
@@ -811,9 +849,11 @@ describe("production OpenCode backend composition", () => {
     it("asks when the copy was refused and leaves any other failure to the launch", async () => {
       await confirming(async ({ confirm, copy, diagnostics }) => {
         copy.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
-        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+        await expect(confirm(undefined, "corr", false)).rejects.toMatchObject({
+          reason: "blocked",
+        });
         copy.mockRejectedValueOnce(new Error("native-helper-verification-failed"));
-        await expect(confirm(undefined, "corr-confirm")).resolves.toBeUndefined();
+        await expect(confirm(undefined, "corr-confirm", false)).resolves.toBeUndefined();
         expect(diagnostics).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({
             operation: "coding-runtime.windows-program-probe",
@@ -1005,6 +1045,41 @@ describe("production OpenCode backend composition", () => {
       expect(proven.windowsFilesystemGrants).toContainEqual(rewrite);
       proven.windowsGrantsApplied?.();
       expect(composed().windowsFilesystemGrants).not.toContainEqual(rewrite);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  // ripgrep can arrive after the runtime was proven, so each directory has its own proof.
+  it("rewrites the ripgrep directory's entry by the same rule as the runtime's", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-windows-rewrite-ripgrep-"));
+    try {
+      const portable = windowsDevLaneRuntime(root);
+      const runtimeRoot = join(portable.installRoot, portable.sidecar.payloadRootPath);
+      const outside = join(root, ".ripgrep", "15.1.0", "win32-x64");
+      const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+      const resolve = vi.spyOn(ripgrepLaunch, "resolveOpenCodeRipgrep");
+      onTestFinished(() => {
+        resolve.mockRestore();
+      });
+      const composed = (ripgrep: OpenCodeRipgrepResolution): Parameters<typeof factory>[0] => {
+        resolve.mockReturnValue(ripgrep);
+        createProductionOpenCodeBackend(backendInput(root, portable)).createRun(runInput(root));
+        const options = factory.mock.lastCall?.[0];
+        if (options === undefined) throw new Error("expected a composed supervisor");
+        return options;
+      };
+      const rewritten = (options: Parameters<typeof factory>[0]): readonly string[] =>
+        (options.windowsFilesystemGrants ?? [])
+          .filter((grant) => grant.principal === "tree" && grant.access === "read")
+          .map((grant) => grant.path);
+
+      composed(UNVERIFIED_RIPGREP).windowsGrantsApplied?.();
+      const first = composed(verifiedRipgrep(outside));
+      expect(rewritten(first)).toEqual([outside]);
+      expect(rewritten(composed(verifiedRipgrep(join(runtimeRoot, "rg"))))).toEqual([]);
+      first.windowsGrantsApplied?.();
+      expect(rewritten(composed(verifiedRipgrep(outside)))).toEqual([]);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }

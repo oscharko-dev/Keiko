@@ -196,7 +196,8 @@ a missed start. The answer is taken only from a paired app session, only for a q
 has asked and still asks, and is held in memory until Keiko exits. The launch path keeps its own
 gate, so a supervisor refused after the check also starts nothing unguarded. A verification step of
 a confined run that would fall back to the host asks for the checks alone and waits, within the
-run's decision wait. If steps of that check already ran, their report is kept as a failed attempt
+run's decision wait. If steps of that check already ran, their report is kept as a failed attempt,
+what ran red is held against the commit before the person is asked,
 and a yes runs the whole check again. A yes to runs covers their checks; a yes to checks covers no
 run; a no to checks holds for that run, also when another run allows them. It is taken as long as
 Keiko knows that run was asked, so a no that follows another window's yes still ends every check of
@@ -1254,7 +1255,7 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   ripgrep directory were granted to each tree and revoked again; every such edit moves the change
   time of each file below, and a start that attested the runtime at that moment refused it as
   changed. Until a launch in this Keiko process has proved that its grants were applied, a run also
-  grants the runtime to its tree, so that a first capability edit that was cut short is carried to
+  grants the runtime and the ripgrep directory to its tree, so that a first capability edit that was cut short is carried to
   every file again; a first start that failed, was cancelled or was blocked leaves this to the next
   one, and no run after the proven one does it. On Windows a start's
   attestation whose finished look then sees nothing but moved change times reads the tree again, at
@@ -1263,8 +1264,8 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   hashes the same. A refusal by the access lists names every reason in `writerRefusals`. The
   synchronous discovery and other platforms never read again. Only the first grant after an
   installation or update still writes the capability; starts that happen together at that point can
-  each write it. The stale sweep covers tree grants only, so it touches the runtime root only in a
-  run that also grants it to its tree; entries older versions left there grant nothing. It
+  each write it. The stale sweep covers tree grants only, so it touches these two only in a run
+  that also grants them to its tree; entries older versions left there grant nothing. It
   admits only AppContainer tokens that carry the capability, and the ordinary access check still
   applies, so it grants nothing the user does not already hold.
 - **Refusals.** The frame is limited to eight grants, all on absolute paths. Write access through a

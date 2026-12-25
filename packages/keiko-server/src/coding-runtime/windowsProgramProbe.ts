@@ -164,10 +164,15 @@ export function rememberWindowsProgramRefusal(
   refusedLaunches += 1;
 }
 
-/** A launch met a refusal after a good check: the next check asks the program anew. */
-export function forgetWindowsProgramStart(source: WindowsProbeSource): void {
+/** The next check starts the program anew, however well it started before. A refusal stands. */
+export function recheckWindowsProgramStart(source: WindowsProbeSource): void {
   const key = programProbeKey(source);
   if (programProbes.get(key)?.current === "started") programProbes.delete(key);
+}
+
+/** A launch met a refusal after a good check: the next check asks the program anew. */
+export function forgetWindowsProgramStart(source: WindowsProbeSource): void {
+  recheckWindowsProgramStart(source);
   refusedLaunches += 1;
 }
 

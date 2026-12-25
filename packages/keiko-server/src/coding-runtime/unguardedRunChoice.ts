@@ -116,11 +116,14 @@ export class UnguardedChoiceRequiredError extends Error {
  * Asked before a start becomes a run: throws {@link UnguardedChoiceRequiredError} while the run
  * would need the person's yes. It settles when Windows starts the sandbox helper, when the person has
  * allowed working without it, and when no verdict was reached: the launch then checks the helper
- * itself and asks there. A check still going on is waited for.
+ * itself and asks there. A check still going on is waited for. `anew` asks Windows again about a
+ * helper that started before: the start gives up something of the run before it, so a block since
+ * then has to be found here and not by the launch.
  */
 export type ConfirmRunProtection = (
   signal: AbortSignal | undefined,
   correlationId: string | undefined,
+  anew: boolean,
 ) => Promise<void>;
 
 /** A start that was refused with the question. */
