@@ -194,12 +194,6 @@ registerWindowRender("relationships", () => <RelationshipsView />);
 
 registerWindowRender("codingHistory", (_cfg, ctx) => <CodingHistoryWindowHost context={ctx} />);
 registerWindowRender("coding", (cfg, ctx) => <CodingWorkbenchWindow cfg={cfg} context={ctx} />);
-// Epic #1571, Issue #1574 — Git client window shell. The selected repository root acts as the
-// projectId. Read it from cfg (projectPath / workspaceRoot) and fall back to the global selected
-// repository; an empty state renders when none is available. The shell persists the selected
-// repository via ctx.updateCfg and presents the governed Pull Request and Merge controls.
-// Epic #470, Issue #477 — Governed GitHub pull request command center. The active project root acts as
-// the projectId; the published head branch is carried in cfg from the Publish section.
 registerWindowRender("agents", (cfg, ctx) => (
   <AgentRunWidget
     cfg={toAgentCfg(cfg)}

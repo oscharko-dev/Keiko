@@ -620,7 +620,7 @@ function expectConfiguredFolderKept(updateCfg: Mock): void {
 }
 
 /**
- * The desktop's Git window mount (`governedGit` in widgets/index.tsx): the window is keyed by its
+ * The desktop's Git window mount (`governedGit` in widgets/repositoryHosts.tsx): the window is keyed by its
  * resolved root, an empty `projectPath` falls back to the global selected repository, and
  * `updateCfg` is the window frame's stable merge patch (WindowFrame.tsx).
  */

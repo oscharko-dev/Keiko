@@ -109,7 +109,7 @@ and `mapError` already in that file.
 
 **D4 — One UI choke point, two projections.** Add `activeRoot: string | null` and
 `activeBinding: WorkspaceBinding | null` to `WindowRenderContext`. In
-`widgets/index.tsx`, task-bound root resolution **prefers `ctx.activeRoot` when a
+`widgets/repositoryHosts.tsx`, task-bound root resolution **prefers `ctx.activeRoot` when a
 workspace is active**, overriding per-window `cfg` and `linkedRoot`; it falls back
 to the existing `cfg`/`linkedRoot` chain **only** in unbound mode. The ordinary Git
 window is the repository-control exception: a concrete `projectPath`/`workspaceRoot`
@@ -655,7 +655,7 @@ export interface WindowRenderContext {
 The site that constructs `WindowRenderContext` (the desktop workspace renderer)
 reads them from `useOptionalActiveWorkspace()` and passes them through.
 
-**`widgets/index.tsx` override rule** — introduce one shared helper and use it in
+**`widgets/repositoryHosts.tsx` override rule** — introduce one shared helper and use it in
 every **task-bound-surface** widget renderer:
 
 ```ts
@@ -741,7 +741,7 @@ gate).
 - `packages/keiko-ui/src/app/components/desktop/TaskWorkspaceSwitcher.tsx` — NEW (f, D5).
 - `packages/keiko-ui/src/app/components/desktop/AppShell.tsx` — mount `ActiveWorkspaceProvider` + Header switcher.
 - `packages/keiko-ui/src/app/components/desktop/windows/WindowsRegistry.ts` — add `activeRoot`/`activeBinding` to `WindowRenderContext` (f).
-- `packages/keiko-ui/src/app/components/desktop/widgets/index.tsx` — `resolveBoundRoot` helper + apply to bound surfaces + editor remount key (f, D4).
+- `packages/keiko-ui/src/app/components/desktop/widgets/windowCfg.ts` — `resolveBoundRoot` helper; `widgets/repositoryHosts.tsx` applies it to bound surfaces, with the editor remount key (f, D4).
 - The desktop renderer that constructs `WindowRenderContext` — thread the two new fields from `useOptionalActiveWorkspace()`.
 
 **test** (owns; `*.test.*` only):

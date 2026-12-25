@@ -12,14 +12,13 @@ import { isManagedTaskWorktreePath } from "../windows/managedTaskWorktreePath";
 import type { WindowCfgValue } from "../windows/types";
 import type { WindowCfgRecord, WindowRenderContext } from "../windows/WindowsRegistry";
 import { workspaceRootTargets } from "../workspaceRootTargets";
-import type { BoundRootSurfaceType } from "./BoundRootTarget";
+import { BoundRootTarget, type BoundRootSurfaceType } from "./BoundRootTarget";
 import { gitObjectId } from "./gitObjectId";
 import { ManagedTaskWorkspaceGate } from "./ManagedTaskWorkspaceGate";
 import { bool, num, resolveBoundRoot, str } from "./windowCfg";
 import { windowChunkFallback, windowChunks } from "./windowChunks";
 
 const {
-  BoundRootTarget,
   SearchPanel,
   ProblemsPanel,
   DebugPanelSessionHost,
@@ -27,7 +26,6 @@ const {
   GitClientWindow,
   GovernedPullRequestCard,
 } = windowChunks({
-  BoundRootTarget: () => import("./BoundRootTarget"),
   SearchPanel: () => import("./panels/SearchPanel"),
   ProblemsPanel: () => import("./panels/ProblemsPanel"),
   DebugPanelSessionHost: () => import("./DebugPanelSessionHost"),
@@ -296,6 +294,10 @@ function editorWindow({ cfg, ctx }: RepositoryWindowProps): ReactNode {
   );
 }
 
+// Epic #1571, Issue #1574 — Git client window shell. The selected repository root acts as the
+// projectId. Read it from cfg (projectPath / workspaceRoot) and fall back to the global selected
+// repository; an empty state renders when none is available. The shell persists the selected
+// repository via ctx.updateCfg and presents the governed Pull Request and Merge controls.
 function governedGitWindow({ cfg, ctx }: RepositoryWindowProps): ReactNode {
   const configuredRoot = str(cfg, "projectPath") ?? str(cfg, "workspaceRoot");
   // Product rule (2026-09-15): Git is the repository's central control surface. A concrete
@@ -348,6 +350,8 @@ function governedGitWindow({ cfg, ctx }: RepositoryWindowProps): ReactNode {
   );
 }
 
+// Epic #470, Issue #477 — Governed GitHub pull request command center. The active project root acts as
+// the projectId; the published head branch is carried in cfg from the Publish section.
 function governedPullRequestWindow({ cfg, ctx }: RepositoryWindowProps): ReactNode {
   const configuredRoot = str(cfg, "projectPath") ?? str(cfg, "workspaceRoot");
   const headBranchName = str(cfg, "headBranchName") ?? undefined;
