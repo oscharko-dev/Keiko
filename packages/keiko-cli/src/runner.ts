@@ -205,7 +205,7 @@ function deferredSecurityLogCollector(
     }),
     flush: async (): Promise<boolean> => {
       while (pending.length > 0 || drainPromise !== undefined) {
-        await (drainPromise ?? startDrain());
+        await (drainPromise ?? startDrain()); // NOSONAR typescript:S9382 -- one drain at a time keeps the lines in order
       }
       return !unavailable;
     },

@@ -970,13 +970,13 @@ async function runTreeMachineAsync(
       assertAsyncOperation(operation);
       const step = machine.next(response);
       if (step.done) return step.value;
-      response = await io.execute(step.value);
+      response = await io.execute(step.value); // NOSONAR typescript:S9382 -- each step depends on the answer before it
       if (step.value.kind === "read-file") readSteps += 1;
       ioSteps += 1;
       if (readSteps >= ASYNC_READS_PER_YIELD || ioSteps >= ASYNC_IO_STEPS_PER_YIELD) {
         readSteps = 0;
         ioSteps = 0;
-        await operation.yieldControl();
+        await operation.yieldControl(); // NOSONAR typescript:S9382 -- the pause between steps is the purpose
       }
     }
   } finally {

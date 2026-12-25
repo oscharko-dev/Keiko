@@ -104,13 +104,13 @@ function withFirstLinkReplaced(path: string): string | undefined {
 // at, nor anything on a share or on a volume other than the folder's own.
 function respelledWithin(base: string, realBase: string, path: string): string | undefined {
   const volumeOf = (place: string): string => parse(resolve(place)).root.toLowerCase();
-  const volumes = [volumeOf(base), volumeOf(realBase)];
+  const volumes = new Set([volumeOf(base), volumeOf(realBase)]);
   let spelling = path;
   for (let hop = 0; hop < MAX_LINKS; hop += 1) {
     if (isSpelledWithin(realBase, spelling)) return spelling;
     if (isSpelledWithin(base, spelling)) return join(realBase, relative(resolve(base), spelling));
     if (spelling === "" || isNetworkPath(spelling)) return undefined;
-    if (!volumes.includes(volumeOf(spelling))) return undefined;
+    if (!volumes.has(volumeOf(spelling))) return undefined;
     const above = withFirstLinkReplaced(dirname(spelling));
     if (above === undefined || above === "") return undefined;
     spelling = `${above}${sep}${basename(spelling)}`;
