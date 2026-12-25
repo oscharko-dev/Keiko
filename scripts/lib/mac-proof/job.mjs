@@ -41,7 +41,8 @@ function unknownKey(value, known) {
 function axisLegs(matrix, wanted) {
   const axes = Object.keys(matrix).filter((key) => key !== "exclude");
   const offered = (axis) =>
-    Object.hasOwn(wanted, axis) && (!Array.isArray(matrix[axis]) || matrix[axis].includes(wanted[axis]));
+    Object.hasOwn(wanted, axis) &&
+    (!Array.isArray(matrix[axis]) || matrix[axis].includes(wanted[axis]));
   const named = axes.length === Object.keys(wanted).length && axes.every(offered);
   return named ? [{ ...wanted }] : [];
 }

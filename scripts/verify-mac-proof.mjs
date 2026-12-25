@@ -85,8 +85,9 @@ export function definitionDigest(workflow, check) {
 
 const CLOCK_SKEW_MS = 5 * 60_000;
 
-// The one reason after which a proof can still arrive; every other refusal stands.
+// The two reasons after which a proof can still arrive; every other refusal stands.
 const NO_PROOF = "there is no proof";
+const TOO_OLD = "it is too old";
 
 /** Whether `signature` is a signature of `text` by one of `signers` (public keys as ssh writes them). */
 export function signatureValid(text, signature, signers, namespace = NAMESPACE) {
@@ -132,7 +133,7 @@ function refusal(statement, check, { tree, definition, now, maxAgeHours }) {
     [statement.definition === definition, "it was made for another definition of the job"],
     [statement.result === "success", "the check did not succeed"],
     [String(statement.guest?.macos).startsWith(macos), "it ran on another macOS"],
-    [fresh, "it is too old"],
+    [fresh, TOO_OLD],
   ];
   const broken = rules.find(([holds]) => !holds);
   return broken?.[1] ?? stepRefusal(statement.steps ?? [], check.steps);
@@ -163,8 +164,12 @@ export function judge({ register, check, proof, tree, definition, now }) {
 // Naming the empty graft file makes git print advice about grafts into the errors it reports.
 export const NO_GRAFT_ADVICE = ["-c", "advice.graftFileDeprecated=false"];
 
+// A fetch that hangs must not outlast a wait for a proof.
+const FETCH_TIMEOUT_MS = 60_000;
+
 export function git(args, cwd, env = process.env) {
-  const read = { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+  const timeout = args[0] === "fetch" ? FETCH_TIMEOUT_MS : undefined;
+  const read = { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout };
   return execFileSync(GIT, args, read);
 }
 
@@ -296,7 +301,7 @@ export function inspect({ base, cwd, pushed, now = Date.now(), log: write = cons
     });
     const ids = (wanted) => verdicts.filter(wanted).map(({ id }) => id);
     const covered = ids((verdict) => verdict.covered);
-    const pending = ids((verdict) => verdict.reason === NO_PROOF);
+    const pending = ids((verdict) => [NO_PROOF, TOO_OLD].includes(verdict.reason));
     return { applies: true, covered, pending };
   } catch (error) {
     log(`No proof is accepted: ${error instanceof Error ? error.message.split("\n")[0] : "error"}`);
@@ -305,6 +310,7 @@ export function inspect({ base, cwd, pushed, now = Date.now(), log: write = cons
 }
 
 const POLL_MS = 30_000;
+const LONGEST_WAIT_MINUTES = 60;
 
 function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -317,7 +323,7 @@ const CLOCK = { now: Date.now, pause: sleep };
  * after the push, while the run that asks has already started.
  */
 function awaitProof(check, minutes, question, clock) {
-  const until = clock.now() + minutes * 60_000;
+  const until = clock.now() + Math.min(minutes, LONGEST_WAIT_MINUTES) * 60_000;
   const quiet = () => inspect({ ...question, now: clock.now(), log: () => undefined });
   while (clock.now() < until && quiet().pending.includes(check)) clock.pause(POLL_MS);
 }

@@ -606,6 +606,26 @@ posix("the wait for a proof", () => {
     expect(waiting(pr)).toMatchObject({ pauses: 0, output: "applies=false\ncovered=[]\n" });
   });
 
+  it("waits for a fresh proof in place of one that is too old", () => {
+    const pr = pullRequest();
+    publishText(
+      pr,
+      JSON.stringify(statementFor(pr, { at: new Date(NOW - 48 * HOUR).toISOString() })),
+    );
+    const late = (pause) => {
+      if (pause === 2) publishText(pr, JSON.stringify(statementFor(pr, now())));
+    };
+    expect(waiting(pr, WAIT, late)).toMatchObject({
+      pauses: 2,
+      output: `applies=true\ncovered=["${CHECK}"]\n`,
+    });
+  });
+
+  it("waits one hour at most, whatever minutes it was given", () => {
+    const args = ["--await", CHECK, "--wait-minutes", "Infinity"];
+    expect(waiting(pullRequest(), args).pauses).toBe(120);
+  });
+
   it("does not wait for a proof that is there and refused", () => {
     const pr = pullRequest();
     publishText(pr, JSON.stringify(statementFor(pr, now())), {
@@ -752,7 +772,11 @@ posix("what dev has now counts", () => {
     git(work, "merge", "-q", "--squash", pr.head);
     git(work, "commit", "-qm", "squash");
     const squashed = { base: pr.base, cwd: work, now: NOW + HOUR, log: () => undefined };
-    expect(inspect({ ...squashed, pushed: true })).toEqual({ applies: true, covered: [CHECK], pending: [OTHER] });
+    expect(inspect({ ...squashed, pushed: true })).toEqual({
+      applies: true,
+      covered: [CHECK],
+      pending: [OTHER],
+    });
   });
 
   it("says that a proof can count before there is one", () => {
@@ -924,6 +948,14 @@ posix("one call for several checks", () => {
     expect(proofRefs()).toBe("");
   });
 
+  it("starts nothing for a name that is no check's", async () => {
+    const extra = ["--no-sign", "--check", `${CHECK},../../elsewhere`];
+    const { code, out, text } = await prove(pullRequest(), cloned(), extra);
+    expect(code).toBe(2);
+    expect(text).toContain("--check takes the ids of checks");
+    expect(existsSync(join(out, CHECK))).toBe(false);
+  });
+
   it("takes a list, and a red control for one check only", async () => {
     const pr = pullRequest();
     const list = ["--no-sign", "--check", `${CHECK},${OTHER}`];
@@ -1038,6 +1070,17 @@ posix("a run in the VM", () => {
     const { code, report, text } = await prove(pr, mac);
     expect(code).toBe(2);
     expect(text).toContain("the VM runs macOS 26.7.3, the register wants 27.");
+    expect(report).toMatchObject({ result: "success", published: false });
+    expect(proofRefs()).toBe("");
+  });
+
+  it("signs nothing when a step the register names did not run", async () => {
+    register.checks[0].steps = ["compile", "a step the job lacks"];
+    commit(REGISTER_PATH, JSON.stringify(register));
+    git(work, "push", "-q", "origin", "dev");
+    const { code, report, text } = await prove(pullRequest());
+    expect(code).toBe(2);
+    expect(text).toContain('the step "a step the job lacks" did not run; nothing was signed');
     expect(report).toMatchObject({ result: "success", published: false });
     expect(proofRefs()).toBe("");
   });

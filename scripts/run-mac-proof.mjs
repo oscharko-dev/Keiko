@@ -36,6 +36,7 @@ import {
   NO_GRAFT_ADVICE,
   REGISTER_PATH,
   releasesVersion,
+  stepRefusal,
   WORKFLOW_PATH,
 } from "./verify-mac-proof.mjs";
 
@@ -409,6 +410,8 @@ function prove(cwd, prepared, run, { at, key }) {
       `the VM runs macOS ${run.guest.macos}, the register wants ${macos}; nothing was signed`,
     );
   }
+  const unmet = stepRefusal(run.steps, prepared.check.steps);
+  if (unmet !== undefined) throw new NotCheckedError(`${unmet}; nothing was signed`);
   const text = `${JSON.stringify(statement(prepared, run, at), null, 2)}\n`;
   const { tree, check } = prepared;
   publish(cwd, { tree, check: check.id, text, signature: signText(text, key) });
@@ -440,6 +443,16 @@ function requireCommitIds({ head, base }) {
     throw new NotCheckedError("--base is a full commit id");
 }
 
+/** `--check` is a list of ids or `all`; an id also names a folder under `--out`. */
+function requireCheckIds({ check, "red-control": redControl }) {
+  if (check !== undefined && !/^[a-z0-9-]+(?:,[a-z0-9-]+)*$/u.test(check)) {
+    throw new NotCheckedError("--check takes the ids of checks, or all");
+  }
+  if (redControl === true && /,|^all$/u.test(check ?? "")) {
+    throw new NotCheckedError("--red-control takes one check");
+  }
+}
+
 function options(argv) {
   const spec = Object.fromEntries(FLAGS.map((name) => [name, { type: "string" }]));
   const flag = { type: "boolean" };
@@ -455,9 +468,7 @@ function options(argv) {
     throw new NotCheckedError("--red-control needs --no-sign");
   }
   requireCommitIds(values);
-  if (values["red-control"] === true && /,|^all$/u.test(values.check ?? "")) {
-    throw new NotCheckedError("--red-control takes one check");
-  }
+  requireCheckIds(values);
   const pull = Number(values.pull ?? 0);
   if (!Number.isSafeInteger(pull) || pull < 0) throw new NotCheckedError("--pull is a number");
   const check = values.check ?? "mac-arm64-secure-read";
