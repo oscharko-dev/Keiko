@@ -1497,7 +1497,9 @@ output > .c-msg-tx {
   overflow-wrap: anywhere;
 }
 .c-fold-raw blockquote {
+  margin: 4px 0 0;
   font: 13px/1.55 var(--font-ui);
+  white-space: normal;
 }
 .c-fold-actions {
   display: flex;
@@ -1521,10 +1523,6 @@ output > .c-msg-tx {
 .c-fold-nosign {
   width: 14px;
   flex: none;
-}
-
-.c-fold-raw blockquote {
-  margin: 0;
 }
 
 .c-fold-pick .c-fold-nosign {

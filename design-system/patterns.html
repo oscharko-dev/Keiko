@@ -895,9 +895,10 @@
           <h2>One line, then deeper</h2>
           <p>
             Everything Keiko can show about a thing is reachable, and nothing is shown before it is
-            asked for. Every result, source, agent, file and step is built the same way, at every
-            depth: <span class="cls">.c-fold</span> in <span class="cls">components.css</span>,
-            opened by <span class="cls">fold.js</span>.
+            asked for. Results from GitHub and Jira, the Overview and every new form are built the
+            same way, at every depth (the Workbench's turn summary and run rows are older and not
+            rebuilt yet): <span class="cls">.c-fold</span> in
+            <span class="cls">components.css</span>, opened by <span class="cls">fold.js</span>.
           </p>
           <ul>
             <li>
@@ -911,17 +912,19 @@
               out. Nowhere else.
             </li>
             <li>
-              The most serious problem rises to the closed line by itself; details never do. Nothing
-              is said twice. When all is well the line is quiet.
+              The most serious problem rises to the closed line by itself (<span class="cls"
+                >data-level</span
+              >: error, warning, run, ok, done, quiet); details never do. Nothing is said twice.
+              When all is well the line is quiet.
             </li>
             <li>An action stands on the level it belongs to, never all of them on the first.</li>
             <li>
               A step that asks the person stands open with exactly what goes out, and its button
-              names the step.
+              names the step (<span class="cls">data-ask</span>).
             </li>
             <li>
-              Where the place is narrow, state and arrow stay where they are and the button takes a
-              line of its own.
+              Where the place is narrow, the arrow stays where it is, a long state may wrap below
+              the name, and the button takes a line of its own.
             </li>
           </ul>
         </div>
@@ -940,7 +943,7 @@
                   ><span class="c-fold-name">PR #412</span
                   ><span class="c-fold-state">2 checks failed</span>
                 </button>
-                <button type="button" class="c-btn c-btn--primary c-btn--sm">Fix it</button>
+                <button type="button" class="c-btn c-btn--sm">Fix it</button>
                 <span class="c-fold-arrow" aria-hidden="true"
                   ><span class="ico" data-licon="chevronR" data-size="12"></span
                 ></span>
@@ -989,7 +992,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ><span class="c-fold-name">PR #412</span
                   ><span class="c-fold-state">2 Prüfungen fehlgeschlagen</span>
                 </button>
-                <button type="button" class="c-btn c-btn--primary c-btn--sm">Beheben lassen</button>
+                <button type="button" class="c-btn c-btn--sm">Beheben lassen</button>
                 <span class="c-fold-arrow" aria-hidden="true"
                   ><span class="ico" data-licon="chevronR" data-size="12"></span
                 ></span>
