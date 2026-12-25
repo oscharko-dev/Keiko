@@ -202,10 +202,14 @@ for (const { locale } of MODES) {
         exact: true,
       }),
     ).toBeInViewport({ ratio: 1 });
-    // What gave way is still reachable.
-    await notice
-      .getByRole("button", { name: german ? "Erneut versuchen" : "Try again" })
-      .click({ trial: true });
+    // What gave way is still reachable: its room holds the whole button.
+    const retry = notice.getByRole("button", { name: german ? "Erneut versuchen" : "Try again" });
+    await expect(async () => {
+      // The room changes height until the notices beside it have come.
+      await retry.scrollIntoViewIfNeeded();
+      await expect(retry).toBeInViewport({ ratio: 1, timeout: 500 });
+    }).toPass({ timeout: 15_000 });
+    await retry.click({ trial: true });
   });
 }
 

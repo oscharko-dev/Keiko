@@ -489,9 +489,10 @@
   display: none;
 }
 
-/* The notice gives way before the conversation loses its readable rest. */
+/* The notice gives way before the conversation loses its readable rest, but its action stays within
+   reach: where both do not fit, the conversation yields the height of a button. */
 .cmpHeadNotices:not(:empty) ~ .sessionStream {
-  min-height: var(--workbench-stream-floor, 3rem);
+  min-height: min(var(--workbench-stream-floor, 3rem), calc(100% - var(--control-height)));
 }
 
 .sessionStream {

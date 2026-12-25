@@ -120,7 +120,7 @@ describe("Coding Workbench body notice flow", () => {
     expect(notices).toContain("overflow-y: auto;");
     expect(cssBlock(".cmpHeadNotices:empty")).toContain("display: none;");
     expect(cssBlock(".cmpHeadNotices:not(:empty) ~ .sessionStream")).toContain(
-      "min-height: var(--workbench-stream-floor, 3rem);",
+      "min-height: min(var(--workbench-stream-floor, 3rem), calc(100% - var(--control-height)));",
     );
   });
 
