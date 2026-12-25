@@ -1,7 +1,7 @@
 {
   "issue": 3405,
   "epic": 3403,
-  "generatedAt": "2026-12-24T17:38:23.999Z",
+  "generatedAt": "2026-12-25T14:40:41.915Z",
   "command": "npm run test:e2e:update-ui-1696",
   "requiredCiCommand": "npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage",
   "artifacts": [
@@ -93,11 +93,11 @@
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateStartupNoticeContent.tsx",
-      "sha256": "b5d00a72184c9d2831dc468cfe6861a9ea006989a1a1943c84af787f511de664"
+      "sha256": "01cb7a1c1deff2473860652241bd0133954f111938d5de7074bd2fbd0e059d24"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.tsx",
-      "sha256": "469934f2f0bce9e32dd6efabdbc1e07c6516598b95df145fcd19b9a19bdb76ff"
+      "sha256": "7a1a83bbbf706caf9fe1b039f69a766d4fccd7f08351bacaeb474e96277ee9eb"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.module.css",
@@ -105,7 +105,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/update-copy.ts",
-      "sha256": "1a61f7866c77ad54e84aab54986b08aa27fde3b515e7d9abff3021c99da4e34e"
+      "sha256": "aa2bde70b4f2a06ee216c723256a5cfd1bd21afedccaf9b390b07090c148028c"
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
@@ -113,23 +113,23 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
-      "sha256": "1ffd7fa4c8e5840f62db05e3fbed17158919ab0492a2cd236e1b2d69b11caab6"
+      "sha256": "6774c8ec8b31d8a8f95351f8994bfa1c2bf834aa8c65c397792a450cbfb47a8f"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.de.ts",
-      "sha256": "4de55f1b8749579ae8fb33cfbe0edcd5684e7e1460912e57704f9b046ecd1115"
+      "sha256": "aa8c493eee5fb36eea6fbcb5936f2434b6a5722bd33917a775e748b9d7f570f8"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.en.ts",
-      "sha256": "d3cebe6f6a4e8ba534468d334ece365d3655fb8893dad0929ebbc3ebbe7b0a7a"
+      "sha256": "9fff8a79e4e44b86596b5b5673845c2883882bda2708a0844729cfc72d0fdd03"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "33c73206da976c1f104d214a8438e292828fe3f5c1442e57735ba57f52b0452a"
+      "sha256": "65839610d20994c128220136d0ed6f70bf35dbacca24fa56432ac3fc8d9f4489"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "c75f487fc1046c4792f003949eaaeb64735f029078ef4e188ed3e7ded158593a"
+      "sha256": "47e29ef1c43f5a1e6338e11b3d0579436ba0dcbe9e08656f5fbe4e712d7ea680"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",
