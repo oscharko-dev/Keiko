@@ -1951,14 +1951,16 @@ async function runVerificationCall(
   const enteredAtMs = Date.now();
   const editRevision = input.verificationRevision?.();
   const executed = input.verificationAdmitted?.();
-  const target = run.checkTargets.governed(request);
   const { askedIn, checkTargets } = run;
-  const scope = { ...governedCheckScope(target, editRevision), askedIn, checkTargets };
+  const scope = { ...governedCheckScope(editRevision), askedIn, checkTargets };
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
   for (let asked = 0; asked < MAX_DECISIONS_PER_CHECK && attempt.outcome === "threw"; asked += 1) {
     if (!(await settleHumanDecision(input, signal, enteredAtMs, attempt.error))) break;
     attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
   }
+  // Read after the attempts: the run's ledger, the order and the display name the check by the folder
+  // it ran in, as the commit proof does.
+  const target = checkTargets.governed(request);
   // The commit proof holds a red result even when the run can no longer be told of it.
   holdRedResult(run.order, attempt, { target, editRevision }, scope.arrivedAtMs);
   if (attempt.outcome === "refused") return attempt.result;
@@ -2167,14 +2169,6 @@ function failedVerificationAttempt(
     : { outcome: "threw", error };
 }
 
-// The project root keeps the name of a call without a folder, which the run's own shell shares.
-function ranIn(
-  request: GovernedCheckRequest,
-  packageDir: string | undefined,
-): GovernedCheckRequest {
-  return packageDir === undefined || packageDir === "." ? request : { ...request, packageDir };
-}
-
 function refusedAfterRun(
   input: ProductionManagedWorktreeToolInput,
   begun: Awaited<ReturnType<typeof beginCandidateVerification>>,
@@ -2219,11 +2213,8 @@ function ranScope(
   request: GovernedCheckRequest,
   { packageDir, admittedAtMs }: RanInOrder,
 ): Pick<VerificationCheckScope, "packageDir" | "targetOf" | "admittedAtMs"> {
-  return {
-    packageDir,
-    targetOf: (): string => checkTargets.governed(ranIn(request, packageDir)),
-    admittedAtMs,
-  };
+  const target = checkTargets.ranIn(request, packageDir);
+  return { packageDir, targetOf: (): string => target, admittedAtMs };
 }
 
 type VerificationAttemptScope = VerificationCheckScope & {
@@ -3534,12 +3525,10 @@ function recordSharedVerificationTarget(
 // One governed call is one check, so every step of its report answers for the same target. Its
 // arrival is stamped once, for the commit proof and for what the Workbench shows.
 function governedCheckScope(
-  target: string,
   editRevision: number | undefined,
 ): VerificationCheckScope & { readonly arrivedAtMs: () => number } {
   let landedAtMs: number | undefined;
   return {
-    targetOf: (): string => target,
     editRevision,
     arrivedAtMs: (): number => (landedAtMs ??= checkOrderNowMs()),
   };

@@ -763,7 +763,10 @@ describe("production managed worktree tools", () => {
       const runToReport = vi
         .fn<ReportRunner>(() => Promise.resolve(verificationReport("passed")))
         .mockImplementationOnce(() => Promise.reject(new Error("runner-lost")))
-        .mockImplementationOnce(() => scripts.promise);
+        .mockImplementationOnce((input) => {
+          input.onPlanStart?.();
+          return scripts.promise;
+        });
       const opened = deferred<undefined>();
       const beginVerification = vi.fn(async () => {
         await opened.promise;
@@ -774,6 +777,7 @@ describe("production managed worktree tools", () => {
         workspaceRoot: root,
         verifiedCommitService: { ...verificationService(), beginVerification },
         runToReport,
+        ran: { startsNothing: true },
       });
       const first = beginTurnAtWork(root);
       const checks = [runCheck(facade, "ahead"), runCheck(facade, "queued")];
@@ -788,7 +792,7 @@ describe("production managed worktree tools", () => {
         await vi.waitFor(() => {
           expect(runToReport).toHaveBeenCalledTimes(2);
         });
-        // The first check failed without a report, so it is no write of its turn.
+        // The first check failed before its plan started, so it is no write of its turn.
         expect(first.unnamed).toBe(false);
         expect(next.shared).toBe(true);
         scripts.resolve(verificationReport("passed"));
@@ -3069,6 +3073,9 @@ describe("production managed worktree tools", () => {
   // The clock is set back between the two runs: a repeat that passes still answers the red result.
   it("hands the proof the folder and the order in which a red check and its repeat ran", async () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    onTestFinished(() => {
+      now.mockRestore();
+    });
     const scopes: Parameters<VerifiedCommitService["completeVerification"]>[3][] = [];
     const events: CodingWorkbenchRuntimeEvent[] = [];
     const reports = [failedVerificationReport(), verificationReport("passed")];
@@ -3134,6 +3141,66 @@ describe("production managed worktree tools", () => {
       });
     const target = codingVerificationTargetDigest("test", undefined, "packages/web");
     expect(targets).toEqual([target, target]);
+  });
+
+  // The run's own ledger decides on that name too whether the model is sent to repair again.
+  it("releases a red check in the run's ledger once it passed in the folder it ran in", async () => {
+    const run = "run-folders";
+    const effort = new CodingRuntimeRunEffortLedger();
+    effort.begin(run);
+    effort.edit(run, ["packages/web/src/index.ts"]);
+    const reports = [failedVerificationReport(), verificationReport("passed")];
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const facade = verificationFacade({
+      runToReport: () => {
+        const report = reports.shift();
+        return report === undefined
+          ? Promise.reject(new VerificationRunnerError("NO_RUNNABLE_STEPS", "No runnable step."))
+          : Promise.resolve(report);
+      },
+      ran: { packageDir: "packages/web" },
+      records: [],
+      events,
+      verificationRevision: () => effort.verificationRevision(run),
+      verificationAdmitted: () => effort.verificationAdmitted(run),
+      verificationBlocked: (reason, target, scope) => {
+        effort.verificationBlocked(run, reason, target, scope);
+      },
+    });
+    const check = async (id: string, packageDir?: string): Promise<void> => {
+      await facade.execute({
+        capability: "opaque-capability",
+        body: JSON.stringify({
+          action: "verification",
+          actionId: id,
+          idempotencyKey: id,
+          verifierId: "test",
+          packageDir,
+        }),
+      });
+      const event = events.splice(0).at(-1);
+      if (event === undefined) return;
+      const passed = event.verificationStatus === "passed";
+      effort.verification(
+        run,
+        passed,
+        event.verificationTargetDigest,
+        event.verificationEditRevision,
+        passed ? undefined : { check: "test", failedCount: 1 },
+      );
+    };
+    await check("red-unnamed");
+    expect(effort.failedCheckTarget(run)?.target).toBe(
+      codingVerificationTargetDigest("test", undefined, "packages/web"),
+    );
+    await check("green-named", "packages/web");
+    expect(effort.failedCheckTarget(run)).toBeUndefined();
+    expect(effort.needsVerification(run)).toBe(false);
+
+    // A later call without the folder that cannot start still blocks the check it stands for.
+    effort.edit(run, ["packages/web/src/index.ts"]);
+    await check("refused-unnamed");
+    expect(effort.verificationBlockedReason(run)).toBe("NO_RUNNABLE_STEPS");
   });
 
   it("marks no other turn for a check the runner refused before it started a step", async () => {

@@ -45,17 +45,30 @@ export interface NativeCheckTarget {
  * followed the script's content would leave a failed check behind that no later pass could answer.
  */
 export class ProjectCheckTargets {
+  private readonly ranAs = new Map<string, string>();
+
   constructor(
     private readonly workspaceRoot: string,
     private readonly windowsShell = false,
   ) {}
 
+  /** The check a call means: the one it last ran as, or, before it has run, the one it names. */
   governed(request: GovernedCheckRequest): string {
-    return codingVerificationTargetDigest(
-      request.verifierId,
-      request.targetPath,
-      request.packageDir,
+    const named = governedDigest(request);
+    return this.ranAs.get(named) ?? named;
+  }
+
+  /**
+   * The check a call ran as. The runner may resolve a call without a folder to a nested package: it
+   * is then the check of that folder, also for a later call that is refused before it runs.
+   */
+  ranIn(request: GovernedCheckRequest, packageDir: string | undefined): string {
+    // The project root keeps the name of a call without a folder, which the run's own shell shares.
+    const ran = governedDigest(
+      packageDir === undefined || packageDir === "." ? request : { ...request, packageDir },
     );
+    this.ranAs.set(governedDigest(request), ran);
+    return ran;
   }
 
   native(result: NativeCheckResult): NativeCheckTarget {
@@ -91,6 +104,10 @@ export class ProjectCheckTargets {
     );
     return Object.hasOwn(mapping, kind) ? mapping[kind as keyof ScriptMapping] : undefined;
   }
+}
+
+function governedDigest({ verifierId, targetPath, packageDir }: GovernedCheckRequest): string {
+  return codingVerificationTargetDigest(verifierId, targetPath, packageDir);
 }
 
 function sha256(value: string): string {

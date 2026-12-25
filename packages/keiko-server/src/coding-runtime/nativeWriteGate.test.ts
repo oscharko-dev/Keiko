@@ -443,8 +443,9 @@ describe("the writes of a Keiko check", () => {
     });
     await expect(check).rejects.toThrow("runner-lost");
     settleTurnAtWork(turn);
-    expect(turn.unnamed).toBe(false);
-    expect(turnIn(root).shared).toBe(false);
+    // What it wrote until then is still the turn's own, and nothing is left over for the next one.
+    expect(turn.unnamed).toBe(true);
+    expect(turnIn(root)).toMatchObject({ unnamed: false, shared: false });
   });
 
   it("leave no trace while a check waits, nor when it ends without starting a step", async () => {

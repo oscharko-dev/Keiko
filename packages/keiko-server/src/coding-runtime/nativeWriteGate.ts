@@ -155,14 +155,13 @@ export async function runUnnamedWrite<Result>(
 ): Promise<Result> {
   const writer: UnnamedWriter = { key: gateKey(root), owners };
   try {
-    const result = await run(() => {
+    return await run(() => {
       for (const turn of turnsIn(writer)) if (!owners.includes(turn)) writtenBesides(turn);
       unnamedWriters.add(writer);
     });
-    if (unnamedWriters.has(writer)) for (const turn of owners) turn.unnamed = true;
-    return result;
   } finally {
-    unnamedWriters.delete(writer);
+    // Also when it threw: its install and its earlier steps may have written by then.
+    if (unnamedWriters.delete(writer)) for (const turn of owners) turn.unnamed = true;
   }
 }
 
