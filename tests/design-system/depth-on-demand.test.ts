@@ -58,7 +58,7 @@ function lineFaults(line: Element, name: string): string[] {
 
 function buildFaults(fold: Element, line: Element, body: Element, name: string): string[] {
   const faults: string[] = [];
-  if (!line.querySelector(".ico, .c-live, .c-fold-nosign"))
+  if (!line.querySelector(".c-fold-toggle > :is(.ico, .c-live, .c-fold-nosign)"))
     faults.push(`${name}: a line without a sign`);
   if (ownLevel(body, ".c-fold-say").length > 1) faults.push(`${name}: two sentences on one level`);
   if (!LEVELS.includes(fold.getAttribute("data-level") ?? ""))
@@ -200,7 +200,7 @@ describe("depth on demand", () => {
     level = "quiet",
     attrs = "",
     id = "b",
-    arrow = '<span class="c-fold-arrow"><i></i></span>',
+    arrow = '<span class="c-fold-arrow"><i class="ico"></i></span>',
   } = {}): string => `<div class="c-fold" data-level="${level}" ${attrs}><div class="c-fold-line">
     <button class="c-fold-toggle" aria-expanded="${String(open)}" aria-controls="${id}">
     <i class="ico"></i><span class="c-fold-name">${id}</span></button>${line}${arrow}</div>
