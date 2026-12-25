@@ -179,18 +179,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// Looked at without following: `existsSync` would follow a link to its target before refusing it.
+function isLink(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+}
+
 function assertRegistrationFileSafe(path: string): void {
-  if (existsSync(path) && lstatSync(path).isSymbolicLink()) {
-    throw new Error("portable install record refuses symlinked state file");
-  }
+  if (isLink(path)) throw new Error("portable install record refuses symlinked state file");
 }
 
 function assertStateDirSafe(stateDir: string): void {
   let cursor = resolve(stateDir);
   for (;;) {
-    if (existsSync(cursor) && lstatSync(cursor).isSymbolicLink()) {
+    if (isLink(cursor))
       throw new Error("portable install record refuses symlinked state directory");
-    }
     const parent = dirname(cursor);
     if (parent === cursor) return;
     cursor = parent;
@@ -593,7 +595,8 @@ function parseManagedRootLocatorPath(value: unknown): string | undefined {
 }
 
 function isSafeHomeRelativeLocatorPath(value: string): boolean {
-  if (isSafeAbsoluteLocalLocatorPath(value)) return false;
+  // `C:name` is relative to the current folder of drive C, not to the home folder.
+  if (isSafeAbsoluteLocalLocatorPath(value) || /^[A-Za-z]:/u.test(value)) return false;
   return value
     .split(/[\\/]+/)
     .every((segment) => segment.length > 0 && segment !== "." && segment !== "..");

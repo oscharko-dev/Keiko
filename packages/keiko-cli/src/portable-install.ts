@@ -1677,6 +1677,13 @@ function refuseCorruptRegistration(stateDir: string): void {
   );
 }
 
+// With the run's log port, so that a refused path leaves its line before setup overwrites it.
+function readSetupRegistration(
+  options: SetupPortableOptions,
+): PortableInstallRegistration | undefined {
+  return readPortableInstallRegistration(options.stateDir, options.securityLogSink);
+}
+
 export function setupPortable(
   options: SetupPortableOptions,
   io: CliIo,
@@ -1687,7 +1694,7 @@ export function setupPortable(
   let registrationBeforeSetup: PortableInstallRegistration | undefined;
   try {
     refuseCorruptRegistration(options.stateDir);
-    registrationBeforeSetup = readPortableInstallRegistration(options.stateDir);
+    registrationBeforeSetup = readSetupRegistration(options);
     assertSamePathSetupAttested(options);
     const source = validatePortableInputRoot(options, options.portableRoot);
     assertPortableInputManagedRoot(options);

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -321,6 +323,19 @@ export function emitCliWindowsSystemFailure(
  * boundary does know when an invocation begins, so it mints one UUID and overwrites any event-level
  * value before forwarding. The adapter adds no argv, path, environment, or error content.
  */
+// A `logs` folder that is a link can name a network share, and creating the sink would already
+// reach it. The line is then lost, and counted as lost by the caller's port.
+function createInsideStateDir(
+  stateDir: string,
+  factory: CliSecurityLogSinkFactory,
+): SecurityLogSink {
+  const logs = join(stateDir, "logs");
+  if (lstatSync(logs, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+    throw new Error("the activity log folder is a link");
+  }
+  return factory(stateDir);
+}
+
 export function createCliSecurityLogSink(
   stateDir: string,
   factory: CliSecurityLogSinkFactory | undefined,
@@ -334,7 +349,7 @@ export function createCliSecurityLogSink(
       // uninstall validate their selected state directory before reaching a shortcut operation;
       // eagerly creating `<stateDir>/logs` here would run before those fail-closed checks and would
       // also mutate an otherwise read-only command that emits nothing.
-      downstream ??= factory(stateDir);
+      downstream ??= createInsideStateDir(stateDir, factory);
       downstream.write(withActivityLogCorrelation(event, invocationCorrelationId));
     },
   };

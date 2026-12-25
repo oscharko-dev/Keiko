@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, win32 } from "node:path";
+import { dirname, join, parse, relative, resolve, sep, win32 } from "node:path";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import { isSystemManagedPortableRoot } from "@oscharko-dev/keiko-security/portable-root-policy";
 import { assertWindowsLocalVolume } from "@oscharko-dev/keiko-security/windows-local-volume";
@@ -51,6 +51,21 @@ function isVolumeRoot(path: string, target: PortableTarget): boolean {
   return dirname(full) === full;
 }
 
+// Walked from the top, so that nothing beneath a link is ever looked at: the link's target can be a
+// network share, and on Windows looking at it already contacts that host.
+function assertNoSymlinkedAncestor(path: string): void {
+  const full = resolve(path);
+  let cursor = parse(full).root;
+  for (const part of relative(cursor, full).split(sep)) {
+    cursor = join(cursor, part);
+    const entry = lstatSync(cursor, { throwIfNoEntry: false });
+    if (entry === undefined) return;
+    if (entry.isSymbolicLink()) {
+      throw new Error("managed install root must not use symlinked ancestors");
+    }
+  }
+}
+
 function assertPathAllowed(path: string, target: PortableTarget): void {
   if (isVolumeRoot(path, target)) {
     throw new Error("managed install root must be a directory below a drive or share root");
@@ -65,6 +80,8 @@ function assertPathAllowed(path: string, target: PortableTarget): void {
   if (isSystemManagedPortableRoot(resolve(path), target)) {
     throw new Error("managed install root must be user-local or the canonical Keiko macOS app");
   }
+  // Before the first look at the path itself.
+  assertNoSymlinkedAncestor(path);
   if (pathInsideRepository(path, normalized)) {
     throw new Error("managed install root must be outside customer repositories");
   }
@@ -78,22 +95,6 @@ function nearestExistingAncestor(path: string): string {
     cursor = parent;
   }
   return cursor;
-}
-
-function assertNoSymlinkedAncestor(path: string): void {
-  let cursor = resolve(path);
-  for (;;) {
-    try {
-      if (lstatSync(cursor).isSymbolicLink()) {
-        throw new Error("managed install root must not use symlinked ancestors");
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    const parent = dirname(cursor);
-    if (parent === cursor) return;
-    cursor = parent;
-  }
 }
 
 function resolvedCandidatePath(path: string): string {
@@ -110,7 +111,6 @@ export function assertManagedRootAllowed(
   securityLogSink?: SecurityLogSink,
 ): void {
   assertPathAllowed(path, target);
-  assertNoSymlinkedAncestor(path);
   // Check the lexical/original path before realpath can erase a mapped-share or reparse boundary.
   if (target === "windows-x64") {
     assertWindowsLocalVolume(nearestExistingAncestor(path), { securityLogSink });

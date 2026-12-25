@@ -2,20 +2,24 @@
 // state file is hostile. On Windows, any file-system call on a network share contacts its host with
 // the signed-in user's credentials: such a path is judged by spelling, before anything touches it.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SecurityLogEvent, SecurityLogSink } from "@oscharko-dev/keiko-security";
 
 import { checkProperty, type Random } from "../../../tests/support/property-testing.js";
 import { isNetworkPath, isSpelledWithin } from "./launcher-paths.js";
+import { removeLauncherShortcuts, runLauncherCli } from "./launcher.js";
+import { runRepairCli } from "./repair.js";
 import { hashContent, loadState } from "./launcher-state.js";
 import { attestedPortableInstallRecord } from "./portable-install.js";
 import { readPortableInstallRegistration } from "./portable-registration.js";
 import { REGISTRATION_FILE } from "./portable-shared.js";
 
 const touched = vi.hoisted((): string[] => []);
+// The calls that follow a link to its target.
+const followed = vi.hoisted((): string[] => []);
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -24,9 +28,14 @@ vi.mock("node:fs", async (importOriginal) => {
       touched.push(String(args[0]));
       return call(...args);
     }) as T;
+  const following = <T extends (...args: never[]) => unknown>(call: T): T =>
+    recording(((...args: Parameters<T>): unknown => {
+      followed.push(String(args[0]));
+      return call(...args);
+    }) as T);
   return {
     ...actual,
-    existsSync: recording(actual.existsSync),
+    existsSync: following(actual.existsSync),
     lstatSync: recording(actual.lstatSync as (path: string) => unknown),
     statSync: recording(actual.statSync as (path: string) => unknown),
     realpathSync: recording(actual.realpathSync as unknown as (path: string) => string),
@@ -135,23 +144,137 @@ describe("a launcher record that must not be looked at", () => {
   });
 });
 
+const REFUSED_LAUNCHER_LINE = {
+  op: "security.state-file.path-refused",
+  extra: { stateFile: "launcher-records", refusedCount: 1 },
+};
+
+const silentIo = { out: (): void => undefined, err: (): void => undefined };
+
+describe("every command that reads launcher records logs a refusal", () => {
+  beforeEach(() => {
+    writeRecords([`//${HOST}/share/a`]);
+  });
+
+  it("launcher status", () => {
+    const { events, sink } = recordingSink();
+    runLauncherCli(
+      ["status"],
+      silentIo,
+      {},
+      {
+        stateDir,
+        homedir: () => home,
+        securityLogSinkFactory: () => sink,
+      },
+    );
+    expect(events).toMatchObject([REFUSED_LAUNCHER_LINE]);
+  });
+
+  it("launcher status never writes a line through a linked logs folder", () => {
+    mkdirSync(join(root, "target"));
+    symlinkSync(join(root, "target"), join(stateDir, "logs"), "junction");
+    let created = 0;
+    runLauncherCli(
+      ["status"],
+      silentIo,
+      {},
+      {
+        stateDir,
+        homedir: () => home,
+        securityLogSinkFactory: () => {
+          created += 1;
+          return recordingSink().sink;
+        },
+      },
+    );
+    expect(created).toBe(0);
+  });
+
+  it("launcher removal, which uninstall shares", () => {
+    const { events, sink } = recordingSink();
+    removeLauncherShortcuts(silentIo, {
+      stateDir,
+      homedir: home,
+      dryRun: true,
+      securityLogSink: sink,
+    });
+    expect(events).toMatchObject([REFUSED_LAUNCHER_LINE]);
+  });
+
+  it("repair", async () => {
+    const { events, sink } = recordingSink();
+    await runRepairCli(
+      ["--dry-run", "--state-dir", stateDir],
+      silentIo,
+      { HOME: home },
+      {
+        cwd: root,
+        homedir: () => home,
+        securityLogSinkFactory: () => sink,
+      },
+    );
+    expect(events).toContainEqual(expect.objectContaining({ op: REFUSED_LAUNCHER_LINE.op }));
+    expect(touchedHost()).toEqual([]);
+  });
+});
+
+describe("a portable registration file that is itself a link", () => {
+  it("is refused without being followed", () => {
+    mkdirSync(join(root, "target"));
+    const file = join(stateDir, REGISTRATION_FILE);
+    symlinkSync(join(root, "target"), file, "junction");
+    followed.length = 0;
+
+    expect(() => readPortableInstallRegistration(stateDir)).toThrow(/symlinked state file/u);
+    expect(followed.filter((path) => path === file)).toEqual([]);
+  });
+});
+
+function writeRegistration(locator: unknown): void {
+  writeFileSync(
+    join(stateDir, REGISTRATION_FILE),
+    JSON.stringify({
+      schemaVersion: 1,
+      status: "managed",
+      updateEligible: true,
+      platformTarget: "macos-arm64",
+      packageVersion: "1.0.0",
+      stable: true,
+      managedRootLocator: locator,
+    }),
+  );
+}
+
+describe("a portable registration whose root must not be looked at", () => {
+  it("is not followed through a link", () => {
+    mkdirSync(join(home, "work"), { recursive: true });
+    mkdirSync(join(root, "target"));
+    symlinkSync(join(root, "target"), join(home, "work", "planted-link"), "junction");
+    writeRegistration({ kind: "home-relative", path: "work/planted-link/Keiko" });
+    // The fixture lives under the temporary folder, which the root policy refuses by spelling.
+    for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, join(root, "elsewhere"));
+    touched.length = 0;
+
+    attestedPortableInstallRecord(stateDir, {}, home);
+    vi.unstubAllEnvs();
+
+    expect(touched.filter((path) => path.includes(`planted-link${sep}`))).toEqual([]);
+  });
+
+  it("is never read as relative to the current folder of a drive", () => {
+    writeRegistration({ kind: "home-relative", path: "C:planted-link" });
+    expect(readPortableInstallRegistration(stateDir)).not.toHaveProperty("managedRootLocator.path");
+  });
+});
+
 describe("a portable registration that names a network share", () => {
   it.each(NETWORK_SPELLINGS)("never touches %s", (path) => {
-    writeFileSync(
-      join(stateDir, REGISTRATION_FILE),
-      JSON.stringify({
-        schemaVersion: 1,
-        status: "managed",
-        updateEligible: true,
-        platformTarget: "macos-arm64",
-        packageVersion: "1.0.0",
-        stable: true,
-        managedRootLocator: { kind: "absolute-local", path },
-      }),
-    );
+    writeRegistration({ kind: "absolute-local", path });
     const { events, sink } = recordingSink();
 
     expect(readPortableInstallRegistration(stateDir)?.status).toBe("managed");
+    expect(readPortableInstallRegistration(stateDir)).not.toHaveProperty("managedRootLocator.path");
     attestedPortableInstallRecord(stateDir, {}, home, { securityLogSink: sink });
 
     expect(touchedHost()).toEqual([]);
