@@ -58,6 +58,7 @@ import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import type { CommandRunnerManager } from "../command-runner.js";
 import type {
   VerificationRunInput,
+  VerificationRunOutcome,
   VerificationRunnerManager,
 } from "../editor/verificationRunner.js";
 import {
@@ -144,6 +145,7 @@ import {
   codingVerificationTargetDigest,
   ProjectCheckTargets,
   type NativeCheckTarget,
+  type GovernedCheckRequest,
 } from "./projectCheckTargets.js";
 import { checkOrderNowMs } from "../gitDelivery/checkOrder.js";
 import { ranRed, type VerificationCheckScope } from "../gitDelivery/openFailedChecks.js";
@@ -1941,7 +1943,8 @@ async function runVerificationCall(
   const editRevision = input.verificationRevision?.();
   const executed = input.verificationAdmitted?.();
   const target = run.checkTargets.governed(request);
-  const scope = { ...governedCheckScope(target, editRevision), askedIn: run.askedIn };
+  const { askedIn, checkTargets } = run;
+  const scope = { ...governedCheckScope(target, editRevision), askedIn, checkTargets };
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
   if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
     if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, attempt.error.trustScope)) {
@@ -1966,7 +1969,7 @@ async function runVerificationCall(
     run.sequence.value,
     attempt.report,
     { verifierId: kind, target },
-    { editRevision, order: run.order },
+    { editRevision, order: run.order, admittedAtMs: attempt.admittedAtMs },
   );
   return verificationOutcome(input, attempt, guard, signal);
 }
@@ -2138,6 +2141,8 @@ type VerificationAttempt =
   | {
       readonly outcome: "completed";
       readonly report: VerificationReport;
+      /** When its plan started, on the order of `checkOrderNowMs`. */
+      readonly admittedAtMs: number;
       readonly failureOutput: readonly VerificationStepOutput[];
       readonly commitProof: CodingToolCommitProofResult | undefined;
     }
@@ -2154,6 +2159,14 @@ function failedVerificationAttempt(
     : { outcome: "threw", error };
 }
 
+// The project root keeps the name of a call without a folder, which the run's own shell shares.
+function ranIn(
+  request: GovernedCheckRequest,
+  packageDir: string | undefined,
+): GovernedCheckRequest {
+  return packageDir === undefined || packageDir === "." ? request : { ...request, packageDir };
+}
+
 function refusedAfterRun(
   input: ProductionManagedWorktreeToolInput,
   begun: Awaited<ReturnType<typeof beginCandidateVerification>>,
@@ -2166,6 +2179,49 @@ function refusedAfterRun(
   input.verifiedCommitService?.recordRefusedRun?.(ticket, report, scope);
   return { ...refused, report };
 }
+
+type RanInOrder = VerificationRunOutcome & { readonly admittedAtMs: number };
+
+/** The check, with the place of its plan's start in the order of every check of this server. */
+async function runInOrder(
+  input: ProductionManagedWorktreeToolInput,
+  askedIn: readonly TurnAtWork[],
+  runInput: VerificationRunInput,
+  signal: AbortSignal | undefined,
+): Promise<RanInOrder> {
+  const plan: { startedAtMs?: number } = {};
+  // Its project scripts may write files no edit names, noted before the commit proof is completed.
+  const ran = await runUnnamedWrite(input.workspaceRoot, askedIn, (writes) => {
+    const onPlanStart = (): void => {
+      plan.startedAtMs = checkOrderNowMs();
+      writes();
+    };
+    return input.verificationRunner.runToReport(
+      { ...runInput, onPlanStart },
+      signal ?? new AbortController().signal,
+    );
+  });
+  return { ...ran, admittedAtMs: plan.startedAtMs ?? ran.report.startedAtMs };
+}
+
+// Where the runner ran it, which is not always the folder that was asked for: the commit proof holds
+// one check of that folder, however a call names it.
+function ranScope(
+  checkTargets: ProjectCheckTargets,
+  request: GovernedCheckRequest,
+  { packageDir, admittedAtMs }: RanInOrder,
+): Pick<VerificationCheckScope, "packageDir" | "targetOf" | "admittedAtMs"> {
+  return {
+    packageDir,
+    targetOf: (): string => checkTargets.governed(ranIn(request, packageDir)),
+    admittedAtMs,
+  };
+}
+
+type VerificationAttemptScope = VerificationCheckScope & {
+  readonly askedIn: readonly TurnAtWork[];
+  readonly checkTargets: ProjectCheckTargets;
+};
 
 /**
  * One whole attempt at the verification effect, extracted so it can be made a second time after an
@@ -2184,7 +2240,7 @@ async function runVerificationAttempt(
   guard: CodingToolMutationGuard,
   signal: AbortSignal | undefined,
   bound: string | undefined,
-  { askedIn, ...scope }: VerificationCheckScope & { readonly askedIn: readonly TurnAtWork[] },
+  { askedIn, checkTargets, ...scope }: VerificationAttemptScope,
 ): Promise<VerificationAttempt> {
   // Built on demand, never in advance: `verificationPortRefusal` EMITS the refusal diagnostic as a
   // side effect, so materialising it up front would report a revoked authority on every attempt
@@ -2204,13 +2260,9 @@ async function runVerificationAttempt(
       bound,
       () => verificationLivenessRefusal(input, guard, signal) === undefined,
     );
-    // Its project scripts may write files no edit names, settled before the commit proof starts.
-    const ranToEnd = await runUnnamedWrite(input.workspaceRoot, askedIn, () =>
-      input.verificationRunner.runToReport(runInput, signal ?? new AbortController().signal),
-    );
-    const { report, failureOutput } = ranToEnd;
-    // Where the runner ran it, which is not always the folder that was asked for.
-    const ran: VerificationCheckScope = { ...scope, packageDir: ranToEnd.packageDir };
+    const ranToEnd = await runInOrder(input, askedIn, runInput, signal);
+    const { report, failureOutput, admittedAtMs } = ranToEnd;
+    const ran = { ...scope, ...ranScope(checkTargets, request, ranToEnd) };
     const afterRun = verificationLivenessRefusal(input, guard, signal);
     if (afterRun !== undefined) {
       return refusedAfterRun(input, begun, report, ran, revoked(afterRun));
@@ -2223,7 +2275,7 @@ async function runVerificationAttempt(
       signal,
       ran,
     );
-    return { outcome: "completed", report, failureOutput, commitProof };
+    return { outcome: "completed", report, admittedAtMs, failureOutput, commitProof };
   } catch (error) {
     const refusal = verificationLivenessRefusal(input, guard, signal);
     return refusal === undefined ? failedVerificationAttempt(input, error) : revoked(refusal);
@@ -3099,10 +3151,11 @@ function publishVerification(
   run: {
     readonly editRevision: number | undefined;
     readonly order: CheckResultOrder;
+    readonly admittedAtMs: number;
   },
 ): void {
   const { editRevision } = run;
-  if (supersededReport(input, run.order, report, { ...check, editRevision })) return;
+  if (supersededReport(input, run, report, { ...check, editRevision })) return;
   const failure = modelVerificationFailure(report);
   const event: CodingWorkbenchRuntimeEvent = {
     schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
@@ -3425,11 +3478,11 @@ function holdRedResult(
 // A red report always counts.
 function supersededReport(
   input: ProductionManagedWorktreeToolInput,
-  order: CheckResultOrder,
+  { order, admittedAtMs }: { readonly order: CheckResultOrder; readonly admittedAtMs: number },
   report: VerificationReport,
   check: Parameters<CheckResultOrder["counts"]>[0] & { readonly verifierId: VerificationKind },
 ): boolean {
-  if (report.results.some(ranRed) || order.counts(check, report.startedAtMs)) return false;
+  if (report.results.some(ranRed) || order.counts(check, admittedAtMs)) return false;
   recordSupersededCheck(input, check.verifierId);
   return true;
 }

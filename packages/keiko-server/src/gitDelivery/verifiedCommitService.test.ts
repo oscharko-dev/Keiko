@@ -1400,6 +1400,58 @@ describe("verified Code-task commit service", () => {
       });
     });
 
+    it("names the package of a red check that arrives after the proposal", async () => {
+      const tests = await open();
+      await verify(lint());
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      await service.completeVerification(tests, redReport({ kind: "test" }), undefined, {
+        packageDir: "packages/web",
+      });
+
+      expect(
+        await service.execute(proposalId, await claim(proposalId), { check: () => true }),
+      ).toMatchObject({
+        reason: "earlier-check-failed",
+        failedCheckPackages: [{ kind: "test", packageDir: "packages/web" }],
+      });
+    });
+
+    it("names every package that was red when the ref update stopped", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      await verify(lint());
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      const approval = await claim(proposalId);
+      const scopes = ["packages/web", "packages/api"].map((packageDir) => ({
+        packageDir,
+        targetOf: (): string => packageDir,
+      }));
+      const read = openFailures.open.bind(openFailures);
+      const seen = vi.spyOn(openFailures, "open").mockImplementation((state) => {
+        // The first look is the gate before Git runs, the second the one at the ref update.
+        if (seen.mock.calls.length !== 2) return read(state);
+        for (const scope of scopes)
+          openFailures.recordRed(redReport({ kind: "test" }), scope, state, now);
+        queueMicrotask(() => {
+          const later = { ...passingTests(), startedAtMs: now + 1 };
+          for (const scope of scopes) openFailures.recordPassed(later, scope, state);
+        });
+        return read(state);
+      });
+
+      const refused = await service.execute(proposalId, approval, { check: () => true });
+
+      expect(refused).toMatchObject({
+        reason: "earlier-check-failed",
+        failedChecks: ["test"],
+        failedCheckPackages: [
+          { kind: "test", packageDir: "packages/web" },
+          { kind: "test", packageDir: "packages/api" },
+        ],
+      });
+      expect(git(["rev-list", "--count", "dev..HEAD"])).toBe("0");
+    });
+
     // A list of some folders would read as if no other check of that kind were red.
     it("names no folder for a kind of which one red check ran in an unknown one", async () => {
       await verify(redReport({ kind: "test" }), {

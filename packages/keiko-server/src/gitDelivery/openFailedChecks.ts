@@ -25,7 +25,7 @@ export interface VerificationCheckScope {
   readonly targetOf?: ((kind: VerificationKind) => string) | undefined;
   /** The run's code-edit revision when the check started. */
   readonly editRevision?: number | undefined;
-  /** When the call was admitted, if the report's own start is later than that. */
+  /** When the check started, on the order of `checkOrderNowMs`; absent, the report's own start. */
   readonly admittedAtMs?: number | undefined;
   /** When the report arrived, stamped once by a caller that also shows it. */
   readonly arrivedAtMs?: (() => number) | undefined;

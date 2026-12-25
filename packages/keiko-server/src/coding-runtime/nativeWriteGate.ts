@@ -144,20 +144,22 @@ interface UnnamedWriter extends GateEntry {
 const unnamedWriters = new Set<UnnamedWriter>();
 
 /**
- * Runs a Keiko tool that writes files it does not name. Its writes belong to the turns it was asked
- * in, also when it ends after them; for every other turn in the folder somebody else wrote.
+ * Runs a Keiko tool that writes files it does not name, from the moment it calls `writes`. Its
+ * writes belong to the turns it was asked in, also when it ends after them; for every other turn in
+ * the folder somebody else wrote. A tool that waits or is refused before that wrote nothing.
  */
 export async function runUnnamedWrite<Result>(
   root: string,
   owners: readonly TurnAtWork[],
-  write: () => Promise<Result>,
+  run: (writes: () => void) => Promise<Result>,
 ): Promise<Result> {
   const writer: UnnamedWriter = { key: gateKey(root), owners };
-  for (const turn of turnsIn(writer)) if (!owners.includes(turn)) writtenBesides(turn);
-  unnamedWriters.add(writer);
   try {
-    const result = await write();
-    for (const turn of owners) turn.unnamed = true;
+    const result = await run(() => {
+      for (const turn of turnsIn(writer)) if (!owners.includes(turn)) writtenBesides(turn);
+      unnamedWriters.add(writer);
+    });
+    if (unnamedWriters.has(writer)) for (const turn of owners) turn.unnamed = true;
     return result;
   } finally {
     unnamedWriters.delete(writer);

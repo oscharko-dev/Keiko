@@ -89,6 +89,24 @@ describe("the verify stage's step scope (#4878)", () => {
     expect(recorded.deps[0]?.stepWorkspace).toBeUndefined();
   });
 
+  it("reports a plan whose run was cancelled before the scope started it as cancelled", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const left = { ...host(() => Promise.reject(new Error("aborted"))), signal: controller.signal };
+    const planned = {
+      plan: { workspaceRoot: ROOT, steps: [] },
+      approvedScriptsDigest: undefined,
+    };
+    recorded.deps = [];
+    await runPlannedVerification(left, workspace, memFs(ROOT, {}), planned);
+    expect(recorded.deps.map(({ signal }) => signal?.aborted)).toEqual([true]);
+    // A scope that fails in a run nobody cancelled stays a failure.
+    const broken = host(() => Promise.reject(new Error("copy failed")));
+    await expect(
+      runPlannedVerification(broken, workspace, memFs(ROOT, {}), planned),
+    ).rejects.toThrow("copy failed");
+  });
+
   it("takes the scope's network availability over the host's own answer", async () => {
     recorded.deps = [];
     const scoped = host((_scoped, run) => run({ enforcedNetworkAvailable: true }));

@@ -206,6 +206,8 @@ describe("the package folder of a check record", () => {
       "a\u2028b",
       "../b",
       "x".repeat(121),
+      "keiko:checks",
+      "packages/Keiko : pr-description",
     ])
       expect(verificationCheckRecord(sample, undefined, name)).not.toHaveProperty("packageDir");
   });

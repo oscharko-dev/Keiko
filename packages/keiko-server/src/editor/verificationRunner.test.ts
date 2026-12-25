@@ -981,15 +981,20 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
       },
       execute: (args) => {
         order.push("execute");
+        args.onPlanStart?.();
         expect(args.sharedHostPlatform).toEqual(sharedHostPlatform);
         expect(args.isolation).toBe(isolation);
         return Promise.resolve({ report: report(["typecheck"]), probe: isolation.probe });
       },
     });
-    await manager.runToReport(input({ sharedHostPlatform }), new AbortController().signal);
+    await manager.runToReport(
+      input({ sharedHostPlatform, onPlanStart: () => void order.push("plan") }),
+      new AbortController().signal,
+    );
     expect(order.at(0)).toBe("probe");
     expect(order).toContain("trust");
-    expect(order.at(-1)).toBe("execute");
+    // The coding run learns when its plan starts, from the execution itself.
+    expect(order.slice(-2)).toEqual(["execute", "plan"]);
   });
 
   it("requires script trust for a Windows Workbench run even when no backend can isolate a step", async () => {

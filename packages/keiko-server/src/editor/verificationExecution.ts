@@ -106,6 +106,7 @@ const VERIFICATION_WORKSPACE_OPERATION = defineActivityLogOperation({
       required: true,
       values: [
         "waiting",
+        "abandoned",
         "acquired",
         "released",
         "runtime-target",
@@ -138,6 +139,7 @@ function workspaceAdmission(
   args: ExecuteVerificationArgs,
   state:
     | "waiting"
+    | "abandoned"
     | "acquired"
     | "released"
     | "runtime-target"
@@ -522,6 +524,9 @@ export interface ExecuteVerificationArgs {
   readonly windowsWorkbenchHost?: (() => boolean) | undefined;
   readonly windowsWorkbenchNarrow?: (() => boolean) | undefined;
   readonly onWindowsWorkbenchHost?: (() => void) | undefined;
+  // Told once, as the plan starts: after the queue and the probe, before the dependencies and the
+  // steps. A run that is refused or cancelled earlier wrote nothing and never tells it.
+  readonly onPlanStart?: (() => void) | undefined;
   // Hermetic test seam: the file and pin ports of the private step Node.js copy.
   readonly stepNodeCopy?: StepNodeCopyPorts | undefined;
 }
@@ -865,14 +870,47 @@ export async function executeVerificationEnforced(
   args: ExecuteVerificationArgs,
 ): Promise<ExecuteVerificationResult> {
   workspaceAdmission(args, "waiting");
-  return verificationWorkspaces.runExclusive(fileWriteKeys(args.workspace.root), async () => {
-    workspaceAdmission(args, "acquired");
-    try {
-      return await executeExclusiveVerification(args);
-    } finally {
-      workspaceAdmission(args, "released");
-    }
+  const admission = { acquired: false };
+  try {
+    return await verificationWorkspaces.runExclusive(
+      fileWriteKeys(args.workspace.root),
+      async () => {
+        admission.acquired = true;
+        workspaceAdmission(args, "acquired");
+        try {
+          return await executeExclusiveVerification(args);
+        } finally {
+          workspaceAdmission(args, "released");
+        }
+      },
+      args.signal,
+    );
+  } catch (error) {
+    if (admission.acquired || !args.signal.aborted) throw error;
+    workspaceAdmission(args, "abandoned");
+    return cancelledWhileWaiting(args);
+  }
+}
+
+// A check cancelled in the queue starts nothing and asks no host: every caller gets the cancelled
+// report it would have got once the workspace was free.
+async function cancelledWhileWaiting(
+  args: ExecuteVerificationArgs,
+): Promise<ExecuteVerificationResult> {
+  const report = await runVerification(args.plan, {
+    workspace: args.workspace,
+    signal: args.signal,
+    processEnv: {},
+    now: Date.now,
+    sandboxAvailability: {
+      bubblewrap: false,
+      unshare: false,
+      seatbelt: false,
+      docker: false,
+      podman: false,
+    },
   });
+  return { report, probe: { available: false, backend: "none" } };
 }
 
 // #4496: only a run the probe gave the Windows backend frames its steps to the supervisor, in a
@@ -1093,6 +1131,7 @@ async function executeWithStepNode(run: StepNodeRun): Promise<ExecuteVerificatio
       ? undefined
       : privateStepWorkspace(args.workspace, activityLog, args.correlationId);
   const deps = verificationDeps(run, probe, stepCopy);
+  args.onPlanStart?.();
   const { report, cleanup } = await runInStepCopy(args.plan, deps, stepCopy);
   return {
     report: withTargetRefusal(run, report),

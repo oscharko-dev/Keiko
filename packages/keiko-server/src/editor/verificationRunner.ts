@@ -448,6 +448,7 @@ export interface VerificationRunInput {
   readonly beforeEffect?: (() => boolean) | undefined;
   readonly windowsWorkbenchHost?: boolean | undefined;
   readonly onWindowsWorkbenchHost?: (() => void) | undefined;
+  readonly onPlanStart?: ExecuteVerificationArgs["onPlanStart"];
   // Server-owned: the native coding runtime's platform when it shares the workspace's dependencies.
   readonly sharedHostPlatform?: ExecuteVerificationArgs["sharedHostPlatform"];
   // Workspace-relative folder of the nested package to verify (a monorepo member whose package.json
@@ -854,6 +855,19 @@ function assertCodingRunCanVerify(input: VerificationRunInput, signal: AbortSign
   }
 }
 
+function agentRunEntry(
+  input: VerificationRunInput,
+  runId: string,
+  controller: AbortController,
+): InFlightRun {
+  return {
+    controller,
+    correlationId: input.correlationId ?? input.codingRunId ?? runId,
+    cancelledByUser: false,
+    terminalEmitted: false,
+  };
+}
+
 class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private readonly store: UiStore;
   private readonly fs: WorkspaceFs;
@@ -1000,12 +1014,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     };
     if (signal.aborted) controller.abort();
     else signal.addEventListener("abort", forwardAbort, { once: true });
-    const entry: InFlightRun = {
-      controller,
-      correlationId: input.correlationId ?? input.codingRunId ?? runId,
-      cancelledByUser: false,
-      terminalEmitted: false,
-    };
+    const entry = agentRunEntry(input, runId, controller);
     this.runs.set(runId, entry);
     const startedAtMs = this.now();
     this.emitRunStarted(runId, input, startedAtMs);
@@ -1016,6 +1025,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
         windowsWorkbenchHost: this.hostGuard(input, resolved, plan, entry),
         windowsWorkbenchNarrow: workbenchAdmission(input),
         onWindowsWorkbenchHost: input.onWindowsWorkbenchHost,
+        onPlanStart: input.onPlanStart,
         isolation,
       });
       const { report } = execution;
@@ -1143,6 +1153,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       readonly windowsWorkbenchHost: ExecuteVerificationArgs["windowsWorkbenchHost"];
       readonly windowsWorkbenchNarrow: ExecuteVerificationArgs["windowsWorkbenchNarrow"];
       readonly onWindowsWorkbenchHost: ExecuteVerificationArgs["onWindowsWorkbenchHost"];
+      readonly onPlanStart: ExecuteVerificationArgs["onPlanStart"];
       readonly isolation: TimedNetworkIsolationProbe | undefined;
     },
   ): Promise<AgentExecution> {
@@ -1153,6 +1164,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       windowsWorkbenchHost: host.windowsWorkbenchHost,
       windowsWorkbenchNarrow: host.windowsWorkbenchNarrow,
       onWindowsWorkbenchHost: host.onWindowsWorkbenchHost,
+      onPlanStart: host.onPlanStart,
       ...(sharedHostPlatform === undefined ? {} : { sharedHostPlatform }),
       ...(isolation === undefined ? {} : { isolation }),
       onStepOutput: (output): void => {

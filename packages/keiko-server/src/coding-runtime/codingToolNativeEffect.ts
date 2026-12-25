@@ -274,6 +274,8 @@ interface PendingNativeVerification {
   readonly editRevision: number | undefined;
   readonly executed: CodingVerificationExecutedObserver | undefined;
   readonly admittedAtMs: number;
+  /** The monotonic clock at admission: an order stamp measures no duration. */
+  readonly startedAt: number;
   readonly commitProof: CodingToolNativeCommitProof | undefined;
 }
 
@@ -313,6 +315,7 @@ function nativeVerificationTracker(
         editRevision: hooks.revision?.(),
         executed: hooks.admitted?.(),
         admittedAtMs: checkOrderNowMs(),
+        startedAt: performance.now(),
         commitProof: hooks.commitProof?.(),
       });
     },
@@ -356,7 +359,7 @@ function nativeResult(
     editRevision: entry.editRevision,
     admittedAtMs: entry.admittedAtMs,
     arrivedAtMs: checkOrderNowMs(),
-    durationMs: Math.max(0, Date.now() - entry.admittedAtMs),
+    durationMs: Math.round(performance.now() - entry.startedAt),
   };
 }
 

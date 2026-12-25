@@ -129,9 +129,17 @@ const DIGEST = /^[a-f0-9]{64}$/u;
 // The name lands in a code span of a Markdown table cell: no control or format character, nothing
 // that ends the cell or the span, opens a comment or names an issue.
 const PACKAGE_DIR = /^[^\p{C}\p{Zl}\p{Zp}|`<>#]{1,120}$/u;
+// The namespace of the markers that frame Keiko's own parts of a pull request: a text that holds it
+// is refused there, and an odd folder name must not cost the delivery.
+const MARKER_NAMESPACE = /keiko\s*:/iu;
 
 function namesFolder(value: unknown): value is string {
-  return typeof value === "string" && PACKAGE_DIR.test(value) && !value.split("/").includes("..");
+  return (
+    typeof value === "string" &&
+    PACKAGE_DIR.test(value) &&
+    !MARKER_NAMESPACE.test(value) &&
+    !value.split("/").includes("..")
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

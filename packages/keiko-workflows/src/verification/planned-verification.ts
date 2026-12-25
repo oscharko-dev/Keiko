@@ -106,14 +106,46 @@ export async function runPlannedVerification(
   fs: WorkspaceFs,
   planned: PlannedVerification,
 ): Promise<VerificationAuditSummary> {
-  const { deps } = host;
-  const scope = deps.verificationStepScope;
+  const scope = host.deps.verificationStepScope;
   const report =
     scope === undefined
       ? await runPlanned(host, workspace, fs, planned, undefined)
-      : await scope(workspace, (stepScope) => runPlanned(host, workspace, fs, planned, stepScope));
+      : await runInScope(scope, host, workspace, fs, planned);
   return summarizeForAudit(report);
 }
+
+// A run cancelled before its scope started the plan, for example while it waits for the workspace, ran
+// nothing: the plan then reports its steps as cancelled, and what the workflow already wrote stays
+// reported.
+async function runInScope(
+  scope: VerificationStepScope,
+  host: VerificationRunHost,
+  workspace: WorkspaceInfo,
+  fs: WorkspaceFs,
+  planned: PlannedVerification,
+): ReturnType<typeof runVerification> {
+  const plan = { started: false };
+  try {
+    return await scope(workspace, (stepScope) => {
+      plan.started = true;
+      return runPlanned(host, workspace, fs, planned, stepScope);
+    });
+  } catch (error) {
+    if (plan.started || !host.signal.aborted) throw error;
+    return runPlanned(host, workspace, fs, planned, NO_BACKENDS);
+  }
+}
+
+// Stated, so a cancelled plan asks no container engine first.
+const NO_BACKENDS: VerificationStepScopeDeps = {
+  sandboxAvailability: {
+    bubblewrap: false,
+    unshare: false,
+    seatbelt: false,
+    docker: false,
+    podman: false,
+  },
+};
 
 function runPlanned(
   host: VerificationRunHost,

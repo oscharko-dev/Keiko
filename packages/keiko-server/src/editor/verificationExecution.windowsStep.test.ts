@@ -1,9 +1,11 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import type { VerificationPlan } from "@oscharko-dev/keiko-contracts";
+import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { planDirectTargetedTests } from "@oscharko-dev/keiko-verification";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 
 const notExercised = vi.hoisted(() => (): never => {
@@ -85,11 +87,103 @@ function emptyPlan(): VerificationPlan {
   return { workspaceRoot: root, steps: [] };
 }
 
+function buildStep(): VerificationPlan["steps"][number] {
+  writeFileSync(join(root, "a.test.js"), "");
+  const [step] = planDirectTargetedTests({ root, testFramework: "node-test" } as WorkspaceInfo, [
+    "a.test.js",
+  ]);
+  if (step === undefined) throw new Error("no step was planned");
+  return step;
+}
+
 function workspace(): WorkspaceInfo {
   return { root } as WorkspaceInfo;
 }
 
+function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+/** Occupies the workspace as a running check does, until `free` is called. */
+async function heldWorkspace(): Promise<{ readonly free: () => Promise<void> }> {
+  const gate = deferred();
+  const entered = deferred();
+  const holder = withGovernedWindowsStep({ workspace: workspace() }, async () => {
+    entered.resolve();
+    await gate.promise;
+  });
+  await entered.promise;
+  return {
+    free: async (): Promise<void> => {
+      gate.resolve();
+      await holder;
+    },
+  };
+}
+
+describe("a caller cancelled while another check holds the workspace", () => {
+  it("settles a check as cancelled without waiting for the holder or asking the host", async () => {
+    const held = await heldWorkspace();
+    resolution.calls = [];
+    const controller = new AbortController();
+    const lines: ServerLogEvent[] = [];
+    const step = buildStep();
+    const onPlanStart = vi.fn();
+    const waiting = executeVerificationEnforced({
+      plan: { workspaceRoot: root, steps: [step] },
+      workspace: workspace(),
+      signal: controller.signal,
+      correlationId: "queued-check",
+      onPlanStart,
+      activityLog: { write: (line): void => void lines.push(line) },
+    });
+    controller.abort();
+    const { report } = await waiting;
+    expect(report.overallStatus).toBe("cancelled");
+    expect(report.results.map(({ status }) => status)).toEqual(["cancelled"]);
+    expect(onPlanStart).not.toHaveBeenCalled();
+    expect(resolution.calls).toEqual([]);
+    expect(lines.map(({ correlationId, extra }) => [correlationId, extra?.state])).toEqual([
+      ["queued-check", "waiting"],
+      ["queued-check", "abandoned"],
+    ]);
+    await held.free();
+  });
+
+  it("ends a governed command's wait and starts nothing", async () => {
+    const held = await heldWorkspace();
+    const controller = new AbortController();
+    const run = vi.fn(() => Promise.resolve());
+    const waiting = withGovernedWindowsStep(
+      { workspace: workspace(), signal: controller.signal },
+      run,
+    );
+    controller.abort(new Error("stopped"));
+    await expect(waiting).rejects.toThrow("stopped");
+    expect(run).not.toHaveBeenCalled();
+    await held.free();
+  });
+});
+
 describe("the Windows step supervisor of one verification execution (#4491)", () => {
+  it("tells the caller once, after the probe, that its plan starts", async () => {
+    const onPlanStart = vi.fn(() => {
+      expect(resolution.calls).toEqual(["run-0"]);
+    });
+    await executeVerificationEnforced({
+      plan: emptyPlan(),
+      workspace: workspace(),
+      signal: new AbortController().signal,
+      correlationId: "run-0",
+      onPlanStart,
+    });
+    expect(onPlanStart).toHaveBeenCalledOnce();
+  });
+
   it("is resolved once when the run probes for itself", async () => {
     await executeVerificationEnforced({
       plan: emptyPlan(),

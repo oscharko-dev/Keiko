@@ -3047,8 +3047,93 @@ describe("production managed worktree tools", () => {
     expect(observeVerification).toHaveBeenCalledExactlyOnceWith(notRun, {
       targetOf: expect.any(Function) as unknown,
       editRevision: undefined,
+      admittedAtMs: expect.any(Number) as unknown,
       arrivedAtMs: expect.any(Function) as unknown,
     });
+  });
+
+  // The runner may resolve a call without a folder to a nested package: a refusal must name that one.
+  // The clock is set back between the two runs: a repeat that passes still answers the red result.
+  it("hands the proof the folder and the order in which a red check and its repeat ran", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const scopes: Parameters<VerifiedCommitService["completeVerification"]>[3][] = [];
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const reports = [failedVerificationReport(), verificationReport("passed")];
+    const arrivals: number[] = [];
+    const facade = verificationFacade({
+      runToReport: () => {
+        const report = reports.shift();
+        if (report === undefined) throw new Error("one run too many");
+        return Promise.resolve({ ...report, startedAtMs: Date.now() });
+      },
+      ran: { packageDir: "packages/web" },
+      records: [],
+      events,
+      verifiedCommitService: {
+        ...verificationService(),
+        completeVerification: (_ticket, _report, _guard, scope) => {
+          scopes.push(scope);
+          arrivals.push(scope?.arrivedAtMs?.() ?? 0);
+          return Promise.resolve(true);
+        },
+      },
+    });
+    await executeVerification(facade, "red-check");
+    now.mockReturnValue(1_799_996_400_000);
+    await executeVerification(facade, "repeated-check");
+
+    expect(scopes.map((scope) => scope?.packageDir)).toEqual(["packages/web", "packages/web"]);
+    expect(scopes[1]?.admittedAtMs).toBeGreaterThan(arrivals[0] ?? Infinity);
+    const shown = events.flatMap((event) => event.verificationSummary ?? []);
+    expect(shown.map(({ status }) => status)).toEqual(["failed", "passed"]);
+  });
+
+  // A refusal names the folder a red check ran in. Repeating the check with exactly that folder has to
+  // answer it, although the red call named none.
+  it("gives the commit proof one check for a folder, however the call named it", async () => {
+    const targets: (string | undefined)[] = [];
+    const facade = verificationFacade({
+      runToReport: () => Promise.resolve(verificationReport("passed")),
+      ran: { packageDir: "packages/web" },
+      records: [],
+      verifiedCommitService: {
+        ...verificationService(),
+        completeVerification: (_ticket, _report, _guard, scope) => {
+          targets.push(scope?.targetOf?.("test"));
+          return Promise.resolve(true);
+        },
+      },
+    });
+    for (const packageDir of [undefined, "packages/web"])
+      await facade.execute({
+        capability: "opaque-capability",
+        body: JSON.stringify({
+          action: "verification",
+          actionId: `folder-${String(packageDir)}`,
+          idempotencyKey: `folder-${String(packageDir)}`,
+          verifierId: "test",
+          packageDir,
+        }),
+      });
+    const target = codingVerificationTargetDigest("test", undefined, "packages/web");
+    expect(targets).toEqual([target, target]);
+  });
+
+  it("marks no other turn for a check the runner refused before it started a step", async () => {
+    const facade = verificationFacade({
+      runToReport: () => Promise.reject(new WorkspaceTrustRequiredError("worktree-manifest-drift")),
+      ran: { startsNothing: true },
+      records: [],
+      workspaceRoot: process.cwd(),
+    });
+    const settled = beginTurnAtWork(process.cwd());
+    settleTurnAtWork(settled);
+    try {
+      await executeVerification(facade, "refused-check");
+      expect(settled).toMatchObject({ unnamed: false, shared: false, interrupted: false });
+    } finally {
+      dropTurnAtWork(settled);
+    }
   });
 
   // Owner decision (2026-11-02): script trust is a mode-dependent disposition. The tool hands the
@@ -7158,6 +7243,7 @@ describe("verification waiting on the operator's package-script trust decision",
 // The runner returns its report beside the orchestrator's failure output (ADR-0126 D3); these
 // doubles produce the report and the helper wraps it in the outcome the port actually consumes, so
 // a fixture that only cares about the report keeps saying exactly that.
+// Like the runner, it tells when the plan starts, unless the fixture ends before that.
 type ReportRunner = (
   input: VerificationRunInput,
   signal: AbortSignal,
@@ -7166,11 +7252,13 @@ type ReportRunner = (
 function outcomeRunner(
   runToReport: ReportRunner,
   failureOutput: readonly VerificationStepOutput[] = [],
+  ran: { readonly packageDir?: string; readonly startsNothing?: true } = {},
 ): VerificationRunnerManager["runToReport"] {
-  return async (input, signal) => ({
-    report: await runToReport(input, signal),
-    failureOutput,
-  });
+  const { startsNothing, ...resolved } = ran;
+  return async (input, signal) => {
+    if (startsNothing === undefined) input.onPlanStart?.();
+    return { report: await runToReport(input, signal), failureOutput, ...resolved };
+  };
 }
 
 function verificationRunnerOptions(options: {
@@ -7183,13 +7271,14 @@ function verificationRunnerOptions(options: {
   // #3452: the orchestrator's redacted output tail(s) the port hands back beside the report
   // (ADR-0126 D3). Defaulted to none, exactly as before, so only a test that cares provides one.
   readonly failureOutput?: readonly VerificationStepOutput[];
+  readonly ran?: Parameters<typeof outcomeRunner>[2];
 }): Pick<
   Parameters<typeof createProductionManagedWorktreeToolFacade>[0],
   "verificationRunner" | "requestOperatorDecision"
 > {
   return {
     verificationRunner: {
-      runToReport: outcomeRunner(options.runToReport, options.failureOutput),
+      runToReport: outcomeRunner(options.runToReport, options.failureOutput, options.ran),
       scriptTrustFor:
         options.scriptTrustFor ??
         ((): ScriptTrustDecision => ({ trusted: true, basis: "repository" })),
@@ -7244,6 +7333,7 @@ function verificationFacade(options: {
     outcome?: CodingWorkbenchAuxiliaryStatus,
   ) => void;
   readonly failureOutput?: readonly VerificationStepOutput[];
+  readonly ran?: Parameters<typeof outcomeRunner>[2];
   readonly workspaceRoot?: string;
   readonly toolProfile?: ProductionManagedWorktreeToolInput["toolProfile"];
   readonly effectiveMode?: ProductionManagedWorktreeToolInput["effectiveMode"];

@@ -700,6 +700,12 @@ type VerificationTicketIdentity = Pick<VerifiedCommitRunContext, "runId" | "corr
 type IssuedTicketIdentity = VerificationTicketIdentity &
   Pick<VerificationTicket, "facts" | "startedAtMs" | "untracked">;
 
+/** The red checks that stop a commit, with the folders they ran in, read at one instant. */
+interface StoppingChecks {
+  readonly checks: readonly VerificationKind[];
+  readonly packages: readonly VerifiedCommitCheckPackage[];
+}
+
 /** What a recorded result may carry beyond its status and reason. */
 interface VerifiedCommitRecordExtras {
   readonly headSha?: string | undefined;
@@ -1598,20 +1604,19 @@ class VerifiedCommitController implements VerifiedCommitService {
   private stoppingChecks({
     checked,
     namedTargets,
-  }: VerifiedCommitProposal): readonly VerificationKind[] | undefined {
-    const open = this.openOn(checked);
-    if (open.length === 0) return undefined;
+  }: VerifiedCommitProposal): StoppingChecks | undefined {
+    const checks = this.openOn(checked);
+    if (checks.length === 0) return undefined;
     const targets = this.openFailures.openTargets(checked);
     if (this.fullAccess() && targets.every((target) => namedTargets.includes(target)))
       return undefined;
-    return open;
+    return { checks, packages: this.openFailures.openPackages(checked) };
   }
 
   private refusedForRed(proposal: VerifiedCommitProposal): VerifiedCommitResult | undefined {
-    const open = this.stoppingChecks(proposal);
-    if (open === undefined) return undefined;
-    const packages = this.openFailures.openPackages(proposal.checked);
-    return this.recordHeld(proposal.context, proposal.binding, open, packages);
+    const stopped = this.stoppingChecks(proposal);
+    if (stopped === undefined) return undefined;
+    return this.recordHeld(proposal.context, proposal.binding, stopped.checks, stopped.packages);
   }
 
   private proposalIsCurrent({ context, binding }: VerifiedCommitProposal): boolean {
@@ -1653,7 +1658,8 @@ class VerifiedCommitController implements VerifiedCommitService {
   ): Promise<VerifiedCommitResult> {
     const { context, binding } = proposal;
     // A red result can arrive while Git prepares the commit: read again at the ref update itself.
-    let stopped: readonly VerificationKind[] | undefined;
+    // Checks and folders of that one instant: later results must not rewrite why it stopped.
+    let stopped: StoppingChecks | undefined;
     try {
       const result = await executeGovernedMutation(
         proposal.command,
@@ -1681,12 +1687,7 @@ class VerifiedCommitController implements VerifiedCommitService {
         context.correlationId,
       );
       if (stopped !== undefined && result.outcome.status !== "succeeded")
-        return this.recordHeld(
-          context,
-          binding,
-          stopped,
-          this.openFailures.openPackages(proposal.checked),
-        );
+        return this.recordHeld(context, binding, stopped.checks, stopped.packages);
       return this.recordKernelResult(context, binding, result);
     } catch (error) {
       this.log(context, "execute", { state: "failed", ...verifiedCommitErrorFields(error) }, true);

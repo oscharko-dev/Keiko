@@ -6,6 +6,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 
 import { RUNTIME_NOW } from "../tool-catalog/__fixtures__/catalogRuntimeFixture.js";
+import { checkOrderNowMs } from "../gitDelivery/checkOrder.js";
 import { createRuntimeCodingToolFacade } from "./codingToolAuthorityPort.js";
 import type { CodingToolNativeInvocation } from "./codingToolFacadePorts.js";
 import {
@@ -616,6 +617,26 @@ describe("native edits and checks reach the run's verification ledger (#3901)", 
     exitCode: 0,
     exitStatusCheck: "test",
   } as const;
+
+  it("measures a check's duration while the wall clock is behind the order of the results", () => {
+    const wall = vi.spyOn(Date, "now").mockReturnValue(1_900_000_000_000);
+    const elapsed = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    try {
+      checkOrderNowMs();
+      wall.mockReturnValue(1_899_996_400_000);
+      const durations: number[] = [];
+      const facet = createCodingToolNativeSettlementFacet(undefined, {
+        verification: { publish: ({ durationMs }) => void durations.push(durationMs) },
+      });
+      facet.verificationAdmitted?.(call("call_check"), "test");
+      elapsed.mockReturnValue(1_250);
+      facet.settled({ ...call("call_check"), ...passedCheck });
+      expect(durations).toEqual([250]);
+    } finally {
+      wall.mockRestore();
+      elapsed.mockRestore();
+    }
+  });
 
   it("needs verification after a native edit and accepts a passing check at its revision", () => {
     const { ledger, facet } = verifiedRun();
