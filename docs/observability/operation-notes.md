@@ -1866,8 +1866,8 @@ normally the one from the opening of the Workbench, and `OPENING_AWAITED` that t
 for that check while it still ran. When that check then ends without a verdict, or finds that the
 supervisor starts but a launch outdated it meanwhile, the start's own check follows on the same
 correlation; a refusal it ends in is used to ask at once. A start while the previous run's Undo is
-still open asks twice, so it can show its own check and then `START_KNOWN`. Two starts at the same
-time each make their own check. After a yes to runs a start neither checks nor writes such a line. The launch then prepares and starts its own copy, so a block since that check appears there: as
+still open asks twice, so it can show its own check and then `START_KNOWN`. A start does not wait for a check
+that another start makes. After a yes to runs a start neither checks nor writes such a line. The launch then prepares and starts its own copy, so a block since that check appears there: as
 `runtime.process-guard.choice-asked` when Windows refuses the copy or its start, or as
 `runtime.confinement.failed` with `probe-silent-exit`, `probe-mismatch` or `probe-timeout` when the
 supervisor starts without proving itself. The run then fails. After a `probe-timeout` the next start

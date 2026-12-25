@@ -6,6 +6,7 @@ import { ApiError, fetchFilesPreview } from "@/lib/api";
 import type { FilesPreviewResponse } from "@/lib/types";
 import { resetFilesNavigationEvidenceForTests } from "@/lib/files-navigation-evidence";
 import { setClientDiagnosticWriter, resetClientDiagnosticWriter } from "@/lib/client-diagnostics";
+import { markAppSessionChanged } from "@/lib/app-session-state";
 import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import { FilePreview, previewTokenLines } from "./FilePreview";
 
@@ -639,6 +640,20 @@ describe("a preview refused while the session was gone", () => {
     });
 
     await waitFor(() => expect(fetchFilesPreview).toHaveBeenCalledTimes(2));
+  });
+
+  it("goes on saying so while the file is still refused although the session was confirmed", async () => {
+    vi.mocked(fetchFilesPreview).mockRejectedValue(
+      new ApiError("BROWSER_SESSION_REQUIRED", "x", 401),
+    );
+    const preview = <FilePreview root="/repo" path="manual.html" onClose={() => undefined} />;
+    const { rerender } = render(preview);
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    // Another read's repair confirms the session and tells nobody; the window draws itself again.
+    act(() => markAppSessionChanged());
+    rerender(<FilePreview root="/repo" path="manual.html" onClose={() => undefined} />);
+
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
   });
 
   it("keeps the shown file and calls no refresh failed", async () => {

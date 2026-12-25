@@ -1,3 +1,4 @@
+import { markAppSessionChanged } from "@/lib/app-session-state";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchSchedule } from "@oscharko-dev/keiko-contracts";
@@ -361,5 +362,22 @@ describe("a schedule change while the browser is not connected", () => {
     await flush();
     expect(screen.getByRole("status")).toHaveTextContent("This browser is not connected.");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("goes on saying so while the list is still refused although the session was confirmed", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(
+      new ApiError("BROWSER_SESSION_REQUIRED", "connect again", 401),
+    );
+    const panel = { open: true, onClose: (): void => undefined };
+    const { rerender } = render(
+      <CodingWorkbenchSchedules taskId="task-9" runActive={false} panel={panel} />,
+    );
+    await flush();
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
+    // Another read's repair confirms the session and tells nobody; the window draws itself again.
+    act(() => markAppSessionChanged());
+    rerender(<CodingWorkbenchSchedules taskId="task-9" runActive={false} panel={{ ...panel }} />);
+
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
   });
 });

@@ -198,7 +198,7 @@ function ScheduleList({
         ))}
       </ul>
       {failed ? <ScheduleFailure retry={retry} /> : null}
-      {!failed && sessionWait ? <BrowserSessionWait /> : null}
+      {!failed && sessionWait ? <BrowserSessionWait holds /> : null}
       {!failed && waiting !== undefined ? (
         <output>{t(`codingWorkbench.schedules.waitsFor.${waiting}`)}</output>
       ) : null}

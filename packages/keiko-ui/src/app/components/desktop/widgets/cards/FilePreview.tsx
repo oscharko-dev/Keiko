@@ -770,7 +770,7 @@ function PreviewFailure({
   readonly t: I18nTranslate;
 }): ReactNode {
   if (error === null) return null;
-  if (error.sessionWait === true) return <BrowserSessionWait />;
+  if (error.sessionWait === true) return <BrowserSessionWait holds />;
   return (
     <div className="fpv-state fpv-error" role="alert">
       <span>{error.denied ? deniedPreviewMessage(t) : t("filePreview.error.unreadable")}</span>
