@@ -319,7 +319,7 @@ jobs:
   # runs in parallel with the much larger core/coverage jobs.
   semantic-duplication:
     name: Semantic duplication
-    needs: verified-tree
+    needs: [verified-tree, coverage-first]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',semantic-duplication,') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -449,7 +449,7 @@ jobs:
 
   core-quality:
     name: Core quality
-    needs: verified-tree
+    needs: [verified-tree, coverage-first]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',core-quality,') }}
     runs-on: ubuntu-latest
     # Bounded per .coderabbit.yaml's workflow policy. Without the whole-repository lint, which has a
@@ -667,7 +667,7 @@ jobs:
   # docs/qa/hotfix-lane.md: an admitted hotfix lints its changed files in the Hotfix lane job.
   repository-lint:
     name: Repository lint (${{ matrix.shard }}/2)
-    needs: verified-tree
+    needs: [verified-tree, coverage-first]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',repository-lint,') && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -713,7 +713,7 @@ jobs:
   # (docs/qa/local-sonar.md).
   sonar-early:
     name: Sonar early signal
-    needs: [change-scope, verified-tree]
+    needs: [change-scope, verified-tree, coverage-first]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.base_ref == 'dev' && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.outputs.tree-verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -858,7 +858,7 @@ jobs:
   # whole tree took 23 minutes here up to its last group; the bound leaves more than twice that.
   sonar-rules-engine:
     name: SonarJS rules after a rule engine change
-    needs: verified-tree
+    needs: [verified-tree, coverage-first]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',sonar-rules-engine,') }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -939,6 +939,20 @@ jobs:
             git show "FETCH_HEAD:scripts/$file" > "$RUNNER_TEMP/verifier/$file"
           done
           node "$RUNNER_TEMP/verifier/verify-mac-coverage.mjs" --base "$BASE_SHA"
+
+  # GitHub's free runners take 20 jobs at once. A pull request asks for far more, and GitHub hands
+  # them out in no useful order: the coverage shards, which decide when the run ends, could get a
+  # machine last. So every other job that could start with them waits for this one, and the shards
+  # are queued first. Order only: a dependent still runs when this job is skipped or fails.
+  coverage-first:
+    name: Coverage queued first
+    needs: [change-scope, verified-tree, mac-coverage]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: "true"
 
   # Issue #2704: the three coverage suites used to run serially inside `coverage-sonar`, and that one
   # step was the whole clean-pull-request critical path (1649 s of a 1936 s job on run 30156130977:
@@ -2284,7 +2298,7 @@ jobs:
     # Keep early feature-branch PRs fast. These release/package gates still run on merges to
     # feat/keiko-editor, on dev/release PRs, and on manual workflow_dispatch runs.
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !contains(needs.verified-tree.outputs.proven-gates, ',build-scan-sbom-smoke,') }}
-    needs: verified-tree
+    needs: [verified-tree, coverage-first]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -2475,7 +2489,7 @@ jobs:
     # Roughly half of a run's weighted runner minutes (macOS bills 10x, Windows 2x). A change that
     # touches no code, manifest, lockfile, workflow or test cannot alter how the product builds and
     # installs on another operating system.
-    needs: [change-scope, verified-tree]
+    needs: [change-scope, verified-tree, coverage-first]
     # `!cancelled()` is load-bearing: without it a change-scope job that fails for its own reasons
     # would skip this matrix. The aggregate still fails closed on the classifier failure; running the
     # matrix preserves diagnostic evidence instead of hiding a second defect behind the first one.
@@ -2707,7 +2721,7 @@ jobs:
     # decides, and any missing or unknown verdict runs the smoke. The job itself always runs and
     # concludes, so its name keeps its place in the aggregate and in proven-tree reuse (ADR-0178):
     # an identical tree gets the identical verdict on dev.
-    needs: [change-scope, verified-tree]
+    needs: [change-scope, verified-tree, coverage-first]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !contains(needs.verified-tree.outputs.proven-gates, ',firefox-smoke,') && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -2785,7 +2799,7 @@ jobs:
     # decides, and any missing or unknown verdict runs the smoke. The job itself always runs and
     # concludes, so its name keeps its place in the aggregate and in proven-tree reuse (ADR-0178):
     # an identical tree gets the identical verdict on dev.
-    needs: [change-scope, verified-tree]
+    needs: [change-scope, verified-tree, coverage-first]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !contains(needs.verified-tree.outputs.proven-gates, ',webkit-smoke,') && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -2854,7 +2868,7 @@ jobs:
   ui:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'ui' || 'inactive PR - ui' }}
     # Every browser verdict joins in required `ci`; Firefox and WebKit are not inputs to this job.
-    needs: [verified-tree]
+    needs: [verified-tree, coverage-first]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',ui,') }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -2996,7 +3010,7 @@ jobs:
   # Required `ci` aggregates both.
   ui-journeys:
     name: ui journeys
-    needs: [verified-tree]
+    needs: [verified-tree, coverage-first]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',ui-journeys,') }}
     timeout-minutes: 45
     runs-on: ubuntu-latest
