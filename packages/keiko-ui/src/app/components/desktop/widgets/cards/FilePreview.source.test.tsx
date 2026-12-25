@@ -154,13 +154,16 @@ describe("read-only cited source preview", () => {
             : { ...base, kind, reason: "unsupported" };
       vi.mocked(fetchFilesPreview).mockResolvedValueOnce(response);
       render(<FilePreview root="/repo" path="manual.html" onClose={() => undefined} />);
-      await waitFor(() => expect(writer.mock.calls).toHaveLength(2));
+      // Only this preview's reports: a dialog closed by the test before may report its focus late.
+      const stages = (): unknown[][] =>
+        writer.mock.calls.filter((call) => call[1]?.stageReport?.stage === "files source preview");
+      await waitFor(() => expect(stages()).toHaveLength(2));
       const id = vi.mocked(fetchFilesPreview).mock.calls[0]?.[2];
-      expect(writer.mock.calls[0]?.[1]).toMatchObject({
+      expect(stages()[0]?.[1]).toMatchObject({
         correlationId: id,
         stageReport: { stage: "files source preview", phase: "started" },
       });
-      expect(writer.mock.calls[1]?.[1]).toMatchObject({
+      expect(stages()[1]?.[1]).toMatchObject({
         correlationId: id,
         stageReport: {
           stage: "files source preview",
@@ -647,6 +650,8 @@ describe("a preview refused while the session was gone", () => {
     await waitFor(() => expect(refresh).toBeEnabled());
     fireEvent.click(refresh);
     expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    const shown = screen.getByRole("region", { name: "File preview: manual.html" });
+    expect(shown).toHaveTextContent("Ölwechsel 425 Stunden");
     expect(screen.queryByText("Refresh failed")).toBeNull();
     expect(refresh).toHaveAttribute("data-state", "idle");
   });

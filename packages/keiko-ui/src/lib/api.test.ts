@@ -49,6 +49,7 @@ import {
   fetchGitRemotes,
   fetchGitSummary,
   fetchGitStatus,
+  fetchCodingModelChoice,
   fetchConfig,
   fetchModels,
   fetchManagedLspSettings,
@@ -2312,6 +2313,23 @@ describe("files API helpers", () => {
     );
     expect(bodies[0]).toMatchObject({ baseBranchName: "HEAD", startPointKind: "revision" });
     expect(bodies[1]).not.toHaveProperty("startPointKind");
+  });
+});
+
+describe("fetchCodingModelChoice", () => {
+  it.each([
+    { modelId: "gpt-5.4", choiceId: "digest-1" },
+    { modelId: null, removed: true, choiceId: "digest-1" },
+  ])("passes on which choice the server keeps: $modelId", async (answer) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(answer))),
+    );
+    expect(await fetchCodingModelChoice()).toEqual(answer);
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/coding-workbench/model-choice",
+      expect.objectContaining({ headers: expect.anything() }),
+    );
   });
 });
 
