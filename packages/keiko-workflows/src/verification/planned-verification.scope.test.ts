@@ -89,23 +89,44 @@ describe("the verify stage's step scope (#4878)", () => {
     expect(recorded.deps[0]?.stepWorkspace).toBeUndefined();
   });
 
-  it("reports a plan whose run was cancelled before the scope started it as cancelled", async () => {
-    const controller = new AbortController();
-    controller.abort();
-    const left = { ...host(() => Promise.reject(new Error("aborted"))), signal: controller.signal };
-    const planned = {
-      plan: { workspaceRoot: ROOT, steps: [] },
-      approvedScriptsDigest: undefined,
-    };
-    recorded.deps = [];
-    await runPlannedVerification(left, workspace, memFs(ROOT, {}), planned);
-    expect(recorded.deps.map(({ signal }) => signal?.aborted)).toEqual([true]);
-    // A scope that fails in a run nobody cancelled stays a failure.
-    const broken = host(() => Promise.reject(new Error("copy failed")));
-    await expect(
-      runPlannedVerification(broken, workspace, memFs(ROOT, {}), planned),
-    ).rejects.toThrow("copy failed");
-  });
+  // The host's scope rejects with the signal's reason, or with the abort of a call it handed it to.
+  it.each([
+    ["the signal's reason", new Error("stopped"), undefined],
+    ["an aborted call", new Error("stopped"), new DOMException("aborted", "AbortError")],
+  ])(
+    "reports a plan cancelled before its scope started it as cancelled (%s)",
+    async (_case, reason, thrown) => {
+      const controller = new AbortController();
+      controller.abort(reason);
+      const left = {
+        ...host(() => Promise.reject(thrown ?? reason)),
+        signal: controller.signal,
+      };
+      const planned = {
+        plan: { workspaceRoot: ROOT, steps: [] },
+        approvedScriptsDigest: undefined,
+      };
+      recorded.deps = [];
+      await runPlannedVerification(left, workspace, memFs(ROOT, {}), planned);
+      expect(recorded.deps.map(({ signal }) => signal?.aborted)).toEqual([true]);
+      // A scope that fails in a run nobody cancelled stays a failure.
+      const broken = host(() => Promise.reject(new Error("copy failed")));
+      await expect(
+        runPlannedVerification(broken, workspace, memFs(ROOT, {}), planned),
+      ).rejects.toThrow("copy failed");
+      // So does one that fails for its own reason while the run is being cancelled.
+      recorded.deps = [];
+      await expect(
+        runPlannedVerification(
+          { ...broken, signal: controller.signal },
+          workspace,
+          memFs(ROOT, {}),
+          planned,
+        ),
+      ).rejects.toThrow("copy failed");
+      expect(recorded.deps).toEqual([]);
+    },
+  );
 
   it("takes the scope's network availability over the host's own answer", async () => {
     recorded.deps = [];

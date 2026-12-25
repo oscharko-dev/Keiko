@@ -116,7 +116,7 @@ export async function runPlannedVerification(
 
 // A run cancelled before its scope started the plan, for example while it waits for the workspace, ran
 // nothing: the plan then reports its steps as cancelled, and what the workflow already wrote stays
-// reported.
+// reported. A scope that failed for a reason of its own stays a failure, also in a cancelled run.
 async function runInScope(
   scope: VerificationStepScope,
   host: VerificationRunHost,
@@ -131,9 +131,15 @@ async function runInScope(
       return runPlanned(host, workspace, fs, planned, stepScope);
     });
   } catch (error) {
-    if (plan.started || !host.signal.aborted) throw error;
+    if (plan.started || !endedByCancellation(error, host.signal)) throw error;
     return runPlanned(host, workspace, fs, planned, NO_BACKENDS);
   }
+}
+
+// The scope ends with the signal's own reason, or with the abort of a call the signal was handed to.
+function endedByCancellation(error: unknown, signal: AbortSignal): boolean {
+  if (!signal.aborted) return false;
+  return error === signal.reason || (error instanceof Error && error.name === "AbortError");
 }
 
 // Stated, so a cancelled plan asks no container engine first.
