@@ -175,3 +175,44 @@ for (const [name, signedOut] of [
     await expect(page.locator("html[data-same-page]")).toBeAttached();
   });
 }
+
+test("@smoke a window fills when the person returns while its session is still being repaired", async ({
+  page,
+  request,
+}) => {
+  const fixture = await createScopeChat(request);
+  await seedConnectedWindows(page, fixture.root, fixture.chat);
+  const refusal = { error: { code: "BROWSER_SESSION_REQUIRED", message: "x" } };
+  let filesLocked = true;
+  let podsLocked = false;
+  let returned = false;
+  await page.route("**/api/files/tree*", (route) =>
+    filesLocked ? route.fulfill({ status: 401, json: refusal }) : route.fallback(),
+  );
+  await page.route("**/api/local-knowledge/capsules*", (route) =>
+    podsLocked && route.request().method() === "GET"
+      ? route.fulfill({ status: 401, json: refusal })
+      : route.fallback(),
+  );
+  await page.route(/\/app-session\/local-session/u, async (route) => {
+    if (podsLocked) {
+      filesLocked = false;
+      podsLocked = false;
+      // The repair for the other window is under way when the person comes back.
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      returned = true;
+    }
+    await route.fallback();
+  });
+  await page.goto("/");
+  const { files, chatWindow } = scopeViews(page);
+  await expect(chatWindow.locator(".scope-pill")).toHaveText(/Folder:|Ordner:/u);
+  await expect(
+    files.getByRole("button", { name: /^(?:Connect browser|Browser verbinden)$/u }),
+  ).toBeVisible();
+  // Another window's read is refused as well and starts the repair.
+  podsLocked = true;
+  await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
+  await expect.poll(() => returned).toBe(true);
+  await expect(files.locator('.tr-dir-enter[data-path="docs"]')).toBeVisible();
+});

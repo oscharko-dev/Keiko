@@ -88,8 +88,11 @@ function dueNow(): void {
  * to read, so a window that still shows a refusal asks for its session itself and tells its readers.
  */
 async function resumeOnReturn(): Promise<void> {
-  if (!unanswered || settling !== undefined) return;
   const startedAt = performance.now();
+  // An attempt under way may end refused, and need not tell the reads refused before it, so a return
+  // during it waits for its end instead of being dropped.
+  while (settling !== undefined) await settling.settled.catch(() => undefined);
+  if (!unanswered) return;
   const repair = await repairLocalCodingAppSessionWithEvidence();
   // An overlapping return that shared this repair may have told the readers already.
   if (!unanswered || !repair.repaired || repair.confirmed !== true) return;
@@ -156,8 +159,14 @@ async function sessionRefusal(response: Response): Promise<Refusal | undefined> 
   };
 }
 
+/** Every answer of this module passes here, so no refusal reaches a caller without being noted. */
+async function answered(answer: Promise<Response>): Promise<Response> {
+  const response = await answer;
+  if ((await sessionRefusal(response)) !== undefined) unanswered = true;
+  return response;
+}
+
 function refusedAgain(refusal: Refusal): Response {
-  unanswered = true;
   return new Response(refusal.body, {
     status: 401,
     headers: { "Content-Type": "application/json", [CORRELATION_HEADER]: refusal.correlationId },
@@ -211,7 +220,6 @@ function reportReplay(
 ): void {
   void answer.then(
     ({ status }) => {
-      if (status === 401) unanswered = true;
       if (status === 401)
         report(refusal.correlationId, "replay-failed", repairCorrelationId, "authority-denied");
       else report(refusal.correlationId, "replayed", repairCorrelationId);
@@ -336,7 +344,11 @@ export function readsHeld(): boolean {
 }
 
 /** A read issued while the session is being repaired, or after the repair failed. */
-export async function heldRead(send: SendRead, signal: AbortSignal | undefined): Promise<Response> {
+export function heldRead(send: SendRead, signal: AbortSignal | undefined): Promise<Response> {
+  return answered(answerHeldRead(send, signal));
+}
+
+async function answerHeldRead(send: SendRead, signal: AbortSignal | undefined): Promise<Response> {
   const standing = standingRefusal();
   withheldReads += 1;
   if (standing !== undefined) return refusedAgain(standing);
@@ -366,7 +378,11 @@ async function sendFirstTime(send: SendRead, signal: AbortSignal | undefined): P
 }
 
 /** A read the server refused with a 401: repaired once for all, then sent once more. */
-export async function refusedRead(read: RefusedRead): Promise<Response> {
+export function refusedRead(read: RefusedRead): Promise<Response> {
+  return answered(answerRefusedRead(read));
+}
+
+async function answerRefusedRead(read: RefusedRead): Promise<Response> {
   const refusal = await sessionRefusal(read.response);
   if (refusal === undefined) return read.response;
   const sendAgain = (): Promise<Response> =>
