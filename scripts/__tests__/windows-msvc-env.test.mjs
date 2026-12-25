@@ -23,8 +23,12 @@ const realFs = await vi.importActual("node:fs");
 existsSyncMock.mockImplementation((path) => realFs.existsSync(path));
 
 const { buildWindowsGenerationLauncher } = await import("../stage-portable-runtime.mjs");
-const { resolveWindowsMsvcEnv, resolveWindowsRuntimeMsvcEnv, windowsToolFromPath } =
-  await import("../lib/windows-msvc.mjs");
+const {
+  assertWindowsRuntimeResourceCompiler,
+  resolveWindowsMsvcEnv,
+  resolveWindowsRuntimeMsvcEnv,
+  windowsToolFromPath,
+} = await import("../lib/windows-msvc.mjs");
 const { compileSetupBootstrap, WindowsPortableSetupError } =
   await import("../build-windows-portable-setup.mjs");
 
@@ -299,6 +303,7 @@ describe("resolveWindowsRuntimeMsvcEnv", () => {
     [
       "protected generation launcher",
       (path) => buildWindowsGenerationLauncher(path, "a".repeat(64)),
+      "reports and exits",
     ],
     [
       "setup bootstrap",
@@ -308,8 +313,17 @@ describe("resolveWindowsRuntimeMsvcEnv", () => {
           payloadSizeBytes: 1,
           outputPath: path,
         }),
+      "throws its own error",
     ],
   ];
+  const foreignCompilers = [
+    String.raw`C:\Outside\bin`,
+    sdkBin.replace("10.0.26100.0", "10.0.19041.0"),
+    sdkBin.replace(/x64$/u, "x86"),
+  ];
+  const rejections = producers.flatMap(([name, build, kind]) =>
+    foreignCompilers.map((folder) => [folder, name, build, kind]),
+  );
 
   it.each(producers)("uses the admitted compiler and resource tools for the %s", (_name, build) => {
     const root = realFs.mkdtempSync(join(tmpdir(), "keiko-admitted-msvc-"));
@@ -326,36 +340,43 @@ describe("resolveWindowsRuntimeMsvcEnv", () => {
     }
   });
 
-  it.each(producers)("rejects an outside resource compiler for the %s", (_name, build) => {
-    const root = realFs.mkdtempSync(join(tmpdir(), "keiko-admitted-msvc-"));
-    mockNativeCompile(String.raw`C:\Outside\bin`);
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("process.exit");
-    });
-    try {
-      // Staging reports and exits; the setup builder throws its own error type.
-      let failure;
-      try {
-        build(join(root, "Keiko.exe"));
-      } catch (error) {
-        failure = error;
-      }
-      const shown = `${failure?.message} ${errorSpy.mock.calls.flat().join(" ")}`;
-      expect(shown).toMatch(/approved Windows SDK/u);
-      if (exitSpy.mock.calls.length === 0) {
-        expect(failure).toBeInstanceOf(WindowsPortableSetupError);
-      } else {
-        expect(exitSpy).toHaveBeenCalledExactlyOnceWith(1);
-      }
-      expect(spawnSyncMock).toHaveBeenCalledTimes(4);
-      expect(realFs.readdirSync(root)).toEqual([]);
-    } finally {
-      errorSpy.mockRestore();
-      exitSpy.mockRestore();
-      realFs.rmSync(root, { recursive: true, force: true });
-    }
+  it("rejects a resource compiler under an SDK root that is not absolute", () => {
+    const compiler = String.raw`sdk\bin\10.0.26100.0\x64\rc.exe`;
+    expect(() => assertWindowsRuntimeResourceCompiler({ WindowsSdkDir: "sdk" }, compiler)).toThrow(
+      "approved Windows SDK",
+    );
   });
+
+  it.each(rejections)(
+    "rejects the resource compiler in %s for the %s",
+    (folder, _name, build, kind) => {
+      const root = realFs.mkdtempSync(join(tmpdir(), "keiko-admitted-msvc-"));
+      mockNativeCompile(folder);
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
+        throw new Error("process.exit");
+      });
+      try {
+        let failure;
+        try {
+          build(join(root, "Keiko.exe"));
+        } catch (error) {
+          failure = error;
+        }
+        const shown = `${failure?.message} ${errorSpy.mock.calls.flat().join(" ")}`;
+        expect(shown).toMatch(/approved Windows SDK/u);
+        const exits = kind === "reports and exits" ? [[1]] : [];
+        expect(exitSpy.mock.calls).toEqual(exits);
+        expect(failure instanceof WindowsPortableSetupError).toBe(kind === "throws its own error");
+        expect(spawnSyncMock).toHaveBeenCalledTimes(4);
+        expect(realFs.readdirSync(root)).toEqual([]);
+      } finally {
+        errorSpy.mockRestore();
+        exitSpy.mockRestore();
+        realFs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("buildWindowsGenerationLauncher", () => {

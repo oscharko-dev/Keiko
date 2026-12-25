@@ -1523,13 +1523,37 @@ describe("scheduled quality runs", () => {
       attempt(world, night, 1, "failure", [shard("failure"), ...joins]);
       expect((await measure(world, [])).keys, name).toEqual(["full-control"]);
     }
+    // A shard stopped at its time limit leaves the guard red as well: beside a lost job, no verdict.
+    const stopped = {
+      ...job(3, suites[0][1], "Run the shard", "cancelled"),
+      conclusion: "cancelled",
+    };
+    const lost = job(4, "Secret scan", "Scan", null);
+    attempt(world, night, 1, "failure", [stopped, lost, joins[0]]);
+    expect((await measure(world, [])).keys).toEqual(["missing-nightly-test-control"]);
     // A guard with no red or stopped suite behind it is red for its own reason, also beside a lost
     // job that it does not join.
     attempt(world, night, 1, "failure", joins);
     expect((await measure(world, [])).keys).toEqual(["full-control"]);
-    const unrelated = job(4, "Secret scan", "Scan", null);
-    attempt(world, night, 1, "failure", [unrelated, ...joins]);
+    attempt(world, night, 1, "failure", [lost, ...joins]);
     expect((await measure(world, [])).keys).toEqual(["full-control"]);
+  });
+
+  it("goes back over every attempt in a row that measured nothing", async () => {
+    const nothing = { name: "Stop without a verdict", conclusion: "failure" };
+    const jobs = [{ id: 9, name: "verdict", conclusion: "failure", steps: [nothing] }];
+    const world = calm();
+    const night = run({ event: "schedule", conclusion: "failure", created_at: world.now });
+    world.monitors.set("nightly-test-control.yml", [{ ...night, run_attempt: 3 }]);
+    attempt(world, night, 2, "failure", jobs);
+    attempt(world, night, 3, "failure", jobs);
+    for (const [verdict, keys] of [
+      ["success", []],
+      ["failure", ["full-control"]],
+    ]) {
+      attempt(world, night, 1, verdict);
+      expect((await measure(world, [])).keys, verdict).toEqual(keys);
+    }
   });
 
   it("names a job stopped at its time limit among the jobs of a red run", async () => {

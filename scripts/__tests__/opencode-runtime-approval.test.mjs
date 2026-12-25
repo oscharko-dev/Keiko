@@ -22,6 +22,9 @@ import { fileURLToPath, URL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
+import { createActivityLogSink } from "../../packages/keiko-activity-log/dist/index.js";
+import { ACTIVITY_LOG_UNKNOWN_CORRELATION_ID } from "../../packages/keiko-contracts/dist/observability.js";
+import { logRuntimeShutdown } from "../../packages/keiko-server/dist/deps-activity.js";
 import * as admission from "../../packages/keiko-server/dist/coding-runtime/opencodeRuntimeAdmission.js";
 import * as runtime from "../../packages/keiko-server/dist/coding-runtime/devLanePortableCodingRuntime.js";
 import {
@@ -1241,7 +1244,6 @@ describe("Windows candidate journey failure evidence", () => {
     ["stream-missing", "ended", true],
     ["journey-failed", "ended", true],
     ["journey-failed", "refused", false],
-    ["worker-deadline", "ended", false],
   ])(
     "reclaims only proven private state after %s with %s shutdown",
     async (outcome, shutdown, removed) => {
@@ -1254,7 +1256,6 @@ describe("Windows candidate journey failure evidence", () => {
       await expect(
         probeCandidate(scratch, twin, sourceForFailedWindowsProof("compiled-pin"), {
           vitestEntry: windowsJourneyFixture(scratch, "compiled-pin", outcome, progress, shutdown),
-          deadlineMs: outcome === "worker-deadline" ? 350 : undefined,
           report: (line) => reports.push(line),
           reclaimScratch: true,
         }),
@@ -1272,6 +1273,60 @@ describe("Windows candidate journey failure evidence", () => {
       );
     },
   );
+
+  const STARTED = { state: "started" };
+  const ENDED = {
+    state: "completed",
+    durationMs: 2,
+    runtimeShutdown: "ended",
+    cleanup: "completed",
+  };
+
+  // The proof stands before the worker starts, so only the named guard can keep the state.
+  it.each([
+    ["nothing is missing", "journey-failed", [STARTED, ENDED], true],
+    ["the worker was stopped at its deadline", "worker-deadline", [STARTED, ENDED], false],
+    ["the worker failed on its own", "worker-failed", [STARTED, ENDED], false],
+    ["the cleanup faulted", "journey-failed", [STARTED, { ...ENDED, cleanup: "faulted" }], false],
+    ["the shutdown only started", "journey-failed", [STARTED], false],
+    ["the shutdown has no start", "journey-failed", [ENDED, ENDED], false],
+    ["the shutdown has no end", "journey-failed", [STARTED, STARTED], false],
+    ["a second shutdown followed", "journey-failed", [STARTED, ENDED, STARTED], false],
+    [
+      "the end is of another shutdown",
+      "journey-failed",
+      [STARTED, { ...ENDED, id: UNRELATED_RUN_ID }],
+      false,
+    ],
+    [
+      "the shutdown names no request",
+      "journey-failed",
+      [STARTED, ENDED].map((line) => ({ ...line, id: ACTIVITY_LOG_UNKNOWN_CORRELATION_ID })),
+      false,
+    ],
+  ])("decides on the private state when %s", async (_name, outcome, lines, removed) => {
+    const scratch = runtimePackage(WINDOWS_PACKAGE);
+    const sink = createActivityLogSink(join(scratch, "state"));
+    for (const { id = QUALIFICATION_RUN_ID, ...line } of lines)
+      logRuntimeShutdown(sink, id, { openSseStreamCount: 0, activeRunCount: 1, ...line });
+    sink.close?.();
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      const progress = JSON.stringify({ stage: "run-observation", runId: QUALIFICATION_RUN_ID });
+      const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
+      await expect(
+        probeCandidate(scratch, twin, sourceForFailedWindowsProof("compiled-pin"), {
+          vitestEntry: windowsJourneyFixture(scratch, "compiled-pin", outcome, progress),
+          deadlineMs: outcome === "worker-deadline" ? 350 : undefined,
+          report: () => undefined,
+          reclaimScratch: true,
+        }),
+      ).rejects.toThrow("Windows candidate journey failed");
+    } finally {
+      stderr.mockRestore();
+    }
+    expect(existsSync(scratch)).toBe(!removed);
+  });
 
   it("does not reclaim a new probe at a path whose previous owner verified shutdown", async () => {
     const scratch = runtimePackage(WINDOWS_PACKAGE);
