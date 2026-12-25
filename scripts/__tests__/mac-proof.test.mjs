@@ -6,6 +6,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  createWriteStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,6 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, posix as posixPath } from "node:path";
+import { finished } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 
 import { createRequire } from "node:module";
@@ -41,6 +43,12 @@ import {
   guardedChange,
   releasesVersion,
 } from "../verify-mac-proof.mjs";
+
+// Counted, not replaced: a log that is opened and never closed is seen only here.
+vi.mock("node:fs", async (original) => {
+  const fs = await original();
+  return { ...fs, createWriteStream: vi.fn(fs.createWriteStream) };
+});
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const CHECK = "mac-arm64-secure-read";
@@ -194,6 +202,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  // Restoring leaves the history of this stand-alone mock: a test must see only its own streams.
+  createWriteStream.mockClear();
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
@@ -818,6 +828,12 @@ posix("a run in the VM", () => {
     );
     expect(readdirSync(out)).not.toContain(CLONE);
     expect(existsSync(`${mac.vm}.lock`)).toBe(false);
+    // Every log of a VM is closed once the VM's pipes are.
+    const logs = createWriteStream.mock.results
+      .filter((_result, index) => String(createWriteStream.mock.calls[index][0]).endsWith("vm.log"))
+      .map(({ value }) => value);
+    expect(logs.length).toBeGreaterThan(0);
+    await Promise.all(logs.map((log) => finished(log)));
   });
 
   it("never reads an exit 0 that comes after the time was up as success", async () => {
@@ -862,6 +878,8 @@ posix("a run in the VM", () => {
     await expect(guest.start()).rejects.toThrow("EISDIR");
     await guest.stop();
     expect(existsSync(guest.lock)).toBe(false);
+    // Its file would be created some time later, also into a folder that is being removed.
+    expect(createWriteStream).not.toHaveBeenCalledWith(join(root, "vm.log"));
   });
 
   it("signs nothing for a macOS the register does not name, and says so", async () => {

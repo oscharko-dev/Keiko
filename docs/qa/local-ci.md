@@ -51,7 +51,7 @@ tests of every package the change reaches. On a 16-core Mac a run takes a quarte
 themselves import no socket module and start no program but Git (a helper they import may), so a new guard
 is included by itself, and every test file whose head says `// quick-check: guard`, which a guard does that
 needs a program or lives in a package. The guards of `keiko-ui` are not among them; they run with its
-package tests. On Windows these tests are listed as not checked: they are not proven there. It builds the packages and the UI once, because evidence such as
+package tests. On Windows these tests are not proven and therefore not run. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
 evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
 reason. A command added to a step of a Linux job is included without a change here when its name says that it
@@ -64,7 +64,13 @@ commits and over the one commit a squash merge would add, in a fresh checkout wi
 settings. Its archive is downloaded once, checked against the pinned SHA-256 and kept in
 `~/.cache/keiko/gitleaks`. A scan that cannot run, reports an error or reads fewer commits than add
 text or a new binary file is red, and so is a shallow clone, which may lack history the job scans. Commit first: it refuses uncommitted
-work, because that is not what you push. It runs in two stages: first what has turned pull requests red,
+work, because that is not what you push. It also refuses a clone whose release tags differ from those of
+the repository the root manifest names, which in a fork is not `origin`: the support registry history and what takes it over are derived from them, so a missing tag
+leaves them stale without anything looking stale. It asks that repository for the tags; no answer is a refusal too.
+The release-only checks (`check-release-pr-evidence.mjs`) run here with the branch's base, so a release
+cut whose committed performance evidence fails them is red before the push (on other branches they
+warn); the evidence itself is renewed on its reference environment
+([`perf-evidence.md`](perf-evidence.md)). It runs in two stages: first what has turned pull requests red,
 then the slow checks that have not (formatting, the supply chain, the native type check).
 After the first stage it says what is red and what is still unchecked.
 
@@ -86,7 +92,11 @@ setting, a test configuration, a script those load, `tests/fixtures` or `tests/s
 packages. A change to a low package such as `keiko-contracts` therefore
 runs most of the suites and takes correspondingly long. On Windows the package tests are not run either;
 the result names them. A test that reads a folder or a generated result without naming what changed is
-not found this way. Every result ends with what did not run. The result covers your branch as it is, so
+not found this way. Every result ends with what did not run. A result is green only when
+everything this machine was to judge was judged. Where it could not, on Windows (the tests that only read
+the repository and the package tests) and on a processor other than x64 (the compressed sizes of the
+editor evidence), it ends with `INCOMPLETE` and exit status 3 when nothing is red. Exit status 1 is
+a red check, 2 means nothing was checked. The result covers your branch as it is, so
 fetch and merge `dev` first; the command warns when the fetched `dev` has commits the branch lacks.
 
 ## Where the checks come from
