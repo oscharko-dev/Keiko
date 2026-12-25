@@ -4907,7 +4907,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByRole("list", { name: "Commands Keiko runs" }).textContent).toBe(
       "mvn -B test",
     );
-    const card = screen.getByRole("group", { name: "What Approve runs" });
+    const card = screen.getByRole("group", { name: "What Allow once runs" });
     expect(card).toHaveTextContent("credentials are masked");
     expect(card).toHaveTextContent("A very long command is cut");
     expect(screen.queryByText(/remain hidden/u)).toBeNull();
@@ -4935,7 +4935,9 @@ describe("CodingWorkbenchWindow", () => {
       approvalReviewHookMock.mockReturnValue(verificationReview(preview));
       renderWorkbench(verificationAskState());
 
-      expect(screen.getByRole("group", { name: "What Approve runs" })).toHaveTextContent(sentence);
+      expect(screen.getByRole("group", { name: "What Allow once runs" })).toHaveTextContent(
+        sentence,
+      );
       expect(screen.queryByRole("list", { name: "Commands Keiko runs" })).toBeNull();
       expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
     },

@@ -1608,7 +1608,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Changed files unavailable. If this browser is not connected, choose Connect browser to see them before deciding.",
   "codingWorkbench.approval.changes.retry": "Retry loading the changed files",
   "codingWorkbench.approval.help": "Raw commands, prompts, diffs, and file contents remain hidden.",
-  "codingWorkbench.approval.verification.title": "What Approve runs",
+  "codingWorkbench.approval.verification.title": "What Allow once runs",
   "codingWorkbench.approval.verification.commands": "Commands Keiko runs",
   "codingWorkbench.approval.verification.help":
     "The command is shown as Keiko will run it; credentials are masked.",

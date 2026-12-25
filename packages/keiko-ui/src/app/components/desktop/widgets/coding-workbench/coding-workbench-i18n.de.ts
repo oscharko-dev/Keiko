@@ -1674,7 +1674,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.changes.retry": "Geänderte Dateien erneut laden",
   "codingWorkbench.approval.help":
     "Unverarbeitete Befehle, Prompts, Diffs und Dateiinhalte bleiben verborgen.",
-  "codingWorkbench.approval.verification.title": "Was Freigeben ausführt",
+  "codingWorkbench.approval.verification.title": "Was „Einmal erlauben“ ausführt",
   "codingWorkbench.approval.verification.commands": "Befehle, die Keiko ausführt",
   "codingWorkbench.approval.verification.help":
     "Der Befehl wird so gezeigt, wie Keiko ihn ausführt; Zugangsdaten sind maskiert.",
