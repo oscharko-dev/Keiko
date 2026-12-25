@@ -1,10 +1,11 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { setClientDiagnosticWriter, resetClientDiagnosticWriter } from "./client-diagnostics";
 import { CORRELATION_HEADER } from "./bff-correlation";
 import {
   LOCAL_SESSION_TIMEOUT_MS,
   codingAppSessionPairingSettled,
+  redeemCodingAppSessionPairingFragment,
   redeemCodingAppSessionPairingOnBoot,
 } from "./coding-app-session-client";
 
@@ -14,6 +15,10 @@ vi.mock("./browser-approval-client", () => ({
     .fn()
     .mockReturnValue({ restore: vi.fn().mockResolvedValue(false) }),
 }));
+
+// The window's own key has its own suite; here only the pairing path that attaches it runs.
+const windowKeys = vi.hoisted(() => ({ prepare: vi.fn() }));
+vi.mock("./window-renewal-key", () => ({ preparePairingWindowKey: windowKeys.prepare }));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -76,4 +81,60 @@ it("bounds one shared boot pairing request and settles all waiting readers after
     release?.(new DOMException("cleanup", "AbortError"));
     await first;
   }
+});
+
+describe("the window key of a pairing request", () => {
+  const attestation = {
+    requestId: "launcher-request",
+    issuedAtMs: 1_720_000_000_000,
+    claim: "c".repeat(64),
+  };
+
+  /** Redeems one link and answers the body and correlation id of its pairing request. */
+  async function pairedWith(): Promise<{ readonly body: unknown; readonly correlationId: string }> {
+    const fetchMock = vi.fn((_path: string, _init: RequestInit) =>
+      Promise.resolve(new Response('{"schemaVersion":"1"}')),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    window.location.hash = encodeCodingAppSessionPairingFragment(attestation);
+    await expect(redeemCodingAppSessionPairingFragment()).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const init = fetchMock.mock.calls[0]?.[1];
+    return {
+      body: JSON.parse(String(init?.body)),
+      correlationId: new Headers(init?.headers).get(CORRELATION_HEADER) ?? "",
+    };
+  }
+
+  it("sends the public key beside the attestation and keeps the key after the answer", async () => {
+    vi.stubGlobal("indexedDB", {});
+    const publicKey = { x: "x", y: "y" };
+    const keep = vi.fn(() => {
+      expect(fetch).toHaveBeenCalledOnce();
+      return Promise.resolve();
+    });
+    windowKeys.prepare.mockResolvedValueOnce({ publicKey, keep });
+
+    const { body, correlationId } = await pairedWith();
+
+    expect(body).toEqual({ ...attestation, windowKey: publicKey });
+    expect(windowKeys.prepare).toHaveBeenCalledExactlyOnceWith(correlationId);
+    expect(keep).toHaveBeenCalledOnce();
+  });
+
+  it("still pairs, without a key, when the key cannot be prepared", async () => {
+    vi.stubGlobal("indexedDB", {});
+    const diagnostic = vi.fn();
+    setClientDiagnosticWriter(diagnostic);
+    windowKeys.prepare.mockRejectedValueOnce(new TypeError("private loading detail"));
+
+    const { body, correlationId } = await pairedWith();
+
+    expect(body).toEqual(attestation);
+    expect(diagnostic).toHaveBeenCalledExactlyOnceWith(
+      "Window renewal key is unavailable.",
+      expect.objectContaining({ correlationId }),
+    );
+    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("private");
+  });
 });
