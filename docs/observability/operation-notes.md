@@ -3083,3 +3083,9 @@ found no repository in the folder or above it, so the turn gets no line. A linke
 data is gone is `unreadable`. `unreadable` names its `reason`
 (`baseline-repository` and `baseline-status` for a Git that did not answer before the turn started) and
 in `gitGap` whether Git ran out of time, answered too much or refused.
+
+## Paths refused from a state file
+
+`security.state-file.path-refused` says that a state file named a path Keiko does not look at, with
+the file (`stateFile`) and the number of paths (`refusedCount`), never a path. For launcher records
+this is a path outside the launcher folder; for the portable registration it is a network share.

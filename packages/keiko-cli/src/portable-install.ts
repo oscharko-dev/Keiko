@@ -1801,7 +1801,7 @@ export function attestedPortableInstallRecord(
       readonly manifest: SetupManifest | undefined;
     }
   | undefined {
-  const registration = readPortableInstallRegistration(stateDir);
+  const registration = readPortableInstallRegistration(stateDir, options.securityLogSink);
   if (registration === undefined) return undefined;
   if (registration.status !== "managed") {
     return {
@@ -1935,7 +1935,7 @@ export function resumedPortableInstallRecord(
   journal: UninstallJournal,
   options: PortableRegistrationOptions = {},
 ): ResumedPortableInstallRecord | undefined {
-  const registration = readPortableInstallRegistration(stateDir);
+  const registration = readPortableInstallRegistration(stateDir, options.securityLogSink);
   if (registration?.status !== "managed" || !journalMatchesRegistration(journal, registration)) {
     return undefined;
   }

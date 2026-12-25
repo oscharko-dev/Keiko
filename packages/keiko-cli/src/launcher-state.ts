@@ -38,7 +38,13 @@ import {
   WINDOWS_ATOMIC_RENAME_BACKOFF_MS,
 } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 import { LauncherError, launcherFor, type Platform } from "./launcher-platforms.js";
-import { isRealpathContained } from "./launcher-paths.js";
+import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
+import {
+  isRealpathContained,
+  isSpelledWithin,
+  resolveWithExistingAncestor,
+} from "./launcher-paths.js";
+import { emitStatePathRefusal } from "./security-log.js";
 import { STAGING_OWNERSHIP_MARKER } from "./state-paths.js";
 
 export const LAUNCHER_STATE_VERSION = 1 as const;
@@ -91,6 +97,7 @@ function isPlatform(v: unknown): v is Platform {
 export interface ParseOptions {
   readonly homedir?: string | undefined;
   readonly onWarn?: ((message: string) => void) | undefined;
+  readonly securityLogSink?: SecurityLogSink | undefined;
 }
 
 function parseEntryShape(raw: unknown): LauncherStateEntry | null {
@@ -106,17 +113,15 @@ function parseEntryShape(raw: unknown): LauncherStateEntry | null {
 function isEntryContained(entry: LauncherStateEntry, options: ParseOptions): boolean {
   if (options.homedir === undefined) return true;
   const approvedDir = launcherFor(entry.platform).installDirFor(options.homedir);
-  if (isRealpathContained(approvedDir, entry.path)) return true;
+  // The spelling is judged first: the containment check itself reads the file system.
+  const spelledInside =
+    isSpelledWithin(approvedDir, entry.path) ||
+    isSpelledWithin(resolveWithExistingAncestor(approvedDir), entry.path);
+  if (spelledInside && isRealpathContained(approvedDir, entry.path)) return true;
   options.onWarn?.(
     `keiko launcher: refusing tampered state entry — path is outside the approved directory.\n  approved: ${approvedDir}\n  path:     ${entry.path}\n`,
   );
   return false;
-}
-
-function parseEntry(raw: unknown, options: ParseOptions = {}): LauncherStateEntry | null {
-  const entry = parseEntryShape(raw);
-  if (entry === null) return null;
-  return isEntryContained(entry, options) ? entry : null;
 }
 
 export function parseState(raw: unknown, options: ParseOptions = {}): LauncherState {
@@ -124,10 +129,14 @@ export function parseState(raw: unknown, options: ParseOptions = {}): LauncherSt
   if (raw.version !== LAUNCHER_STATE_VERSION) return emptyState();
   if (!Array.isArray(raw.entries)) return emptyState();
   const entries: LauncherStateEntry[] = [];
+  let refused = 0;
   for (const item of raw.entries) {
-    const parsed = parseEntry(item, options);
-    if (parsed !== null) entries.push(parsed);
+    const shaped = parseEntryShape(item);
+    if (shaped === null) continue;
+    if (isEntryContained(shaped, options)) entries.push(shaped);
+    else refused += 1;
   }
+  if (refused > 0) emitStatePathRefusal(options.securityLogSink, "launcher-records", refused);
   return { version: LAUNCHER_STATE_VERSION, entries };
 }
 

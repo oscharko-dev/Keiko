@@ -512,9 +512,11 @@ function checkLauncherRecords(
   homedir: string,
   io: CliIo,
   dryRun: boolean,
+  securityLogSink: SecurityLogSink | undefined,
 ): CheckResult {
   const state = loadState(stateDir, {
     homedir,
+    securityLogSink,
     onWarn: (msg: string): void => {
       io.err(msg);
     },
@@ -1012,7 +1014,7 @@ function collectRepairResults(
           checkStalePid(stateDir, resolved.isProcessAlive, parsed.dryRun),
           checkStateDirPerms(stateDir, parsed.dryRun),
           ...checkRuntimeStateArtifacts(stateDir, parsed.dryRun),
-          checkLauncherRecords(stateDir, resolved.homedir(), io, parsed.dryRun),
+          checkLauncherRecords(stateDir, resolved.homedir(), io, parsed.dryRun, securityLogSink),
           checkPortableManagedInstall(stateDir, env, resolved.homedir(), securityLogSink),
           checkPortableRegistration(
             stateDir,

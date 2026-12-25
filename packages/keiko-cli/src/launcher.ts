@@ -73,6 +73,7 @@ import {
   emitCliWindowsSystemFailure,
   type CliSecurityLogSinkFactory,
 } from "./security-log.js";
+import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 
 type LauncherSubcommand = "install" | "remove" | "status";
 
@@ -356,6 +357,7 @@ function handleExistingTarget(
   stateDir: string,
   homedir: string,
   io: CliIo,
+  securityLogSink: SecurityLogSink | undefined,
 ): number {
   // KEIKO-0795: mirror cmdStatus's try/catch — a directory or unreadable file at the
   // shortcut path used to let a raw ErrnoException escape as an uncaught throw. Convert
@@ -376,7 +378,7 @@ function handleExistingTarget(
       `keiko launcher: refusing to overwrite ${plan.targetPath}.\nA file with different content already exists. Move or remove it manually before re-running.`,
     );
   }
-  const loadOpts = { homedir, onWarn: ioWarn(io) };
+  const loadOpts = { homedir, onWarn: ioWarn(io), securityLogSink };
   saveState(stateDir, upsertEntry(loadState(stateDir, loadOpts), planToEntry(plan)));
   io.out(`Keiko launcher already installed at ${plan.targetPath} (idempotent).\n`);
   return 0;
@@ -400,6 +402,7 @@ function cmdInstall(
     readonly resolveExe: (env: EnvSource) => string;
     readonly resolveWindowsPowerShell: (env: EnvSource) => string;
     readonly stateDir: string;
+    readonly securityLogSink?: SecurityLogSink | undefined;
   },
 ): number {
   const launcher = launcherFor(deps.platform());
@@ -416,10 +419,10 @@ function cmdInstall(
   assertApprovedDirNotSymlink(plan.approvedDir);
   assertTargetNotSymlink(plan.targetPath);
   if (existsSync(plan.targetPath)) {
-    return handleExistingTarget(plan, deps.stateDir, home, io);
+    return handleExistingTarget(plan, deps.stateDir, home, io, deps.securityLogSink);
   }
   writeAtomicExcl(plan.targetPath, plan.content, plan.fileMode);
-  const loadOpts = { homedir: home, onWarn: ioWarn(io) };
+  const loadOpts = { homedir: home, onWarn: ioWarn(io), securityLogSink: deps.securityLogSink };
   saveState(deps.stateDir, upsertEntry(loadState(deps.stateDir, loadOpts), planToEntry(plan)));
   io.out(`Installed Keiko launcher at ${plan.targetPath}.\n`);
   io.out("Remove with: keiko launcher remove\n");
@@ -483,9 +486,18 @@ export interface RemoveLauncherResult {
 // returned counts let `uninstall` fold launcher refusals into its overall exit code.
 export function removeLauncherShortcuts(
   io: CliIo,
-  deps: { readonly stateDir: string; readonly homedir: string; readonly dryRun: boolean },
+  deps: {
+    readonly stateDir: string;
+    readonly homedir: string;
+    readonly dryRun: boolean;
+    readonly securityLogSink?: SecurityLogSink | undefined;
+  },
 ): RemoveLauncherResult {
-  const state = loadState(deps.stateDir, { homedir: deps.homedir, onWarn: ioWarn(io) });
+  const state = loadState(deps.stateDir, {
+    homedir: deps.homedir,
+    onWarn: ioWarn(io),
+    securityLogSink: deps.securityLogSink,
+  });
   if (state.entries.length === 0) {
     io.out("Keiko launcher: nothing to remove (no recorded shortcuts).\n");
     return { removed: 0, refused: 0, missing: 0 };
@@ -510,29 +522,33 @@ export function removeLauncherShortcuts(
   return { removed, refused, missing };
 }
 
-function cmdRemove(
-  args: RemoveArgs,
-  io: CliIo,
-  deps: { readonly stateDir: string; readonly homedir: string },
-): number {
+interface RecordedLaunchersContext {
+  readonly stateDir: string;
+  readonly homedir: string;
+  readonly securityLogSink?: SecurityLogSink | undefined;
+}
+
+function cmdRemove(args: RemoveArgs, io: CliIo, deps: RecordedLaunchersContext): number {
   const result = removeLauncherShortcuts(io, {
     stateDir: deps.stateDir,
     homedir: deps.homedir,
     dryRun: args.dryRun || args.explain,
+    securityLogSink: deps.securityLogSink,
   });
   return result.refused > 0 ? 1 : 0;
 }
 
-function cmdStatus(
-  io: CliIo,
-  deps: { readonly stateDir: string; readonly homedir: string },
-): number {
+function cmdStatus(io: CliIo, deps: RecordedLaunchersContext): number {
   // F2 — parse-time containment in `loadState` already filters out-of-bounds entries
   // before we reach `existsSync`/`readFileSync`, so a tampered state file cannot turn
   // `status` into an arbitrary-file-existence/content probe. We additionally wrap the
   // read in try/catch so an unreadable/EISDIR target classifies as `unreadable` instead
   // of leaking the OS error (and its stack) onto stderr.
-  const state = loadState(deps.stateDir, { homedir: deps.homedir, onWarn: ioWarn(io) });
+  const state = loadState(deps.stateDir, {
+    homedir: deps.homedir,
+    onWarn: ioWarn(io),
+    securityLogSink: deps.securityLogSink,
+  });
   if (state.entries.length === 0) {
     io.out("Keiko launcher: no shortcuts recorded.\n");
     return 0;
@@ -621,10 +637,12 @@ export function runLauncherCli(
     resolved = r;
     writeInstallLayoutOverrideEvidenceWithFactory(deps.securityLogSinkFactory, r.stateDir, env);
     const home = r.homedir();
+    const securityLogSink = createCliSecurityLogSink(r.stateDir, deps.securityLogSinkFactory);
+    const records = { stateDir: r.stateDir, homedir: home, securityLogSink };
     const handlers: Readonly<Record<LauncherSubcommand, () => number>> = {
-      install: () => dispatchInstall(rest, io, env, r),
-      remove: () => dispatchRemove(rest, io, { stateDir: r.stateDir, homedir: home }),
-      status: () => cmdStatus(io, { stateDir: r.stateDir, homedir: home }),
+      install: () => dispatchInstall(rest, io, env, { ...r, securityLogSink }),
+      remove: () => dispatchRemove(rest, io, records),
+      status: () => cmdStatus(io, records),
     };
     return handlers[first]();
   } catch (e) {
@@ -651,6 +669,7 @@ function dispatchInstall(
     readonly resolveExe: (env: EnvSource) => string;
     readonly resolveWindowsPowerShell: (env: EnvSource) => string;
     readonly stateDir: string;
+    readonly securityLogSink?: SecurityLogSink | undefined;
   },
 ): number {
   const parsed = parseInstallArgs(rest);
@@ -662,11 +681,7 @@ function dispatchInstall(
   return cmdInstall(parsed.value, io, env, ctx);
 }
 
-function dispatchRemove(
-  rest: readonly string[],
-  io: CliIo,
-  ctx: { readonly stateDir: string; readonly homedir: string },
-): number {
+function dispatchRemove(rest: readonly string[], io: CliIo, ctx: RecordedLaunchersContext): number {
   const parsed = parseRemoveArgs(rest);
   if (!parsed.ok) {
     io.err(`keiko launcher remove: ${parsed.message}\n`);

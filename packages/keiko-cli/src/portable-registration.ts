@@ -27,6 +27,9 @@ import {
   type SetupStatus,
   type WindowsGenerationBinding,
 } from "./portable-shared.js";
+import { isNetworkPath } from "./launcher-paths.js";
+import { emitStatePathRefusal } from "./security-log.js";
+import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import { STAGING_OWNERSHIP_MARKER } from "./state-paths.js";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 
@@ -406,8 +409,16 @@ export function writeFailedRegistration(
   });
 }
 
+// The parser below refuses a network root silently; the refusal is logged here, without the path.
+function namesNetworkRoot(raw: unknown): boolean {
+  if (!isRecord(raw) || !isRecord(raw.managedRootLocator)) return false;
+  const { path } = raw.managedRootLocator;
+  return typeof path === "string" && isNetworkPath(path);
+}
+
 export function readPortableInstallRegistration(
   stateDir: string,
+  securityLogSink?: SecurityLogSink,
 ): PortableInstallRegistration | undefined {
   if (!hasPortableInstallRegistration(stateDir)) return undefined;
   const path = join(stateDir, REGISTRATION_FILE);
@@ -417,6 +428,7 @@ export function readPortableInstallRegistration(
   // for the sibling state file.
   const raw = readJson(path);
   if (raw === undefined) return undefined;
+  if (namesNetworkRoot(raw)) emitStatePathRefusal(securityLogSink, "portable-registration", 1);
   if (isManagedRegistrationRecord(raw)) return managedRegistrationFromRecord(raw);
   if (isFailedRegistrationRecord(raw)) return failedRegistrationFromRecord(raw);
   return undefined;
@@ -588,7 +600,7 @@ function isSafeHomeRelativeLocatorPath(value: string): boolean {
 }
 
 function isSafeAbsoluteLocalLocatorPath(value: string): boolean {
-  return isAbsolute(value) || WINDOWS_DRIVE_ABSOLUTE_PATH.test(value);
+  return !isNetworkPath(value) && (isAbsolute(value) || WINDOWS_DRIVE_ABSOLUTE_PATH.test(value));
 }
 
 function isFailedRegistrationRecord(value: unknown): value is Record<string, unknown> {

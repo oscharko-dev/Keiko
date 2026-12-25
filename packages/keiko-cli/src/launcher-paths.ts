@@ -16,8 +16,29 @@
 // comments there).
 
 import { lstatSync, realpathSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep, win32 } from "node:path";
 import { LauncherError } from "./launcher-platforms.js";
+
+// Two leading separators spell a network share or a device. On Windows, any file-system call on such
+// a path contacts its host with the signed-in user's credentials, so a path read from a state file,
+// which can arrive with a cloned repository or an archive, is judged by spelling before anything
+// touches it.
+export function isNetworkPath(path: string): boolean {
+  return /^[\\/]{2}/u.test(path);
+}
+
+// True when `path` is absolute and spelled at or below `approvedDir`, compared with the Windows rules
+// and without any file access. A path read from a state file is looked at only then: resolving any
+// other one already touches it, and a link or share it names would be contacted. The folder can
+// itself be on a share (a redirected home folder).
+export function isSpelledWithin(approvedDir: string, path: string): boolean {
+  if (!win32.isAbsolute(path)) return false;
+  if (isNetworkPath(path) && !isNetworkPath(approvedDir)) return false;
+  const spelled = (value: string): string => win32.resolve(value).toLowerCase();
+  const target = spelled(path);
+  const base = spelled(approvedDir);
+  return target === base || target.startsWith(`${base}\\`);
+}
 
 function realpathOrResolve(p: string): string {
   // PR-review follow-up (Codex thread 3771387240 + 3771468992): every errno from realpath

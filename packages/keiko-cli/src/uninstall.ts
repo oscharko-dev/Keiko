@@ -378,10 +378,12 @@ function removeLaunchersStep(
   io: CliIo,
   deps: ResolvedDeps,
   stateDir: string,
+  securityLogSink: SecurityLogSink | undefined,
 ): number {
   if (!opts.scopes.launchers) return 0;
   const result = removeLauncherShortcuts(io, {
     stateDir,
+    securityLogSink,
     homedir: deps.homedir(),
     dryRun: opts.dryRun,
   });
@@ -1323,7 +1325,7 @@ async function executeUninstall(
   // Only once every guard passed: a refused uninstall must not have removed the machine-wide
   // service, and the installation's own helper is still in place here.
   await removeGatewayServiceStep(opts, io, env, deps, stateDir);
-  const launcherRefused = removeLaunchersStep(opts, io, deps, stateDir);
+  const launcherRefused = removeLaunchersStep(opts, io, deps, stateDir, context.securityLogSink);
   const scriptCount = applyScriptsStep(scripts, io, opts.dryRun);
   const managed = applyManagedStep(planned, context, activity);
   if (managed.incomplete) {
