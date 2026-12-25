@@ -146,6 +146,8 @@ function refusal(statement, check, { tree, definition, now, maxAgeHours }) {
 export function judge({ register, check, proof, tree, definition, now }) {
   const registered = register.checks.find((entry) => entry.id === check);
   if (registered === undefined) return { covered: false, reason: "the check is not registered" };
+  // Without a key no proof can count, so there is nothing to wait for.
+  if (register.signers.length === 0) return { covered: false, reason: "no key is registered" };
   if (proof === undefined) return { covered: false, reason: NO_PROOF };
   if (!signatureValid(proof.text, proof.signature, register.signers)) {
     return { covered: false, reason: "no registered key signed it" };

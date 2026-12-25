@@ -422,6 +422,10 @@ posix("what covers nothing", () => {
     expect(reason({ macos: undefined })).toContain("no macOS");
     expect(reason({}, "nothing")).toContain("not registered");
     const none = { ...register, signers: [] };
+    // Nothing to wait for either: no proof can ever count without a key.
+    expect(
+      judge({ register: none, check: CHECK, proof: undefined, tree, definition, now: NOW }).reason,
+    ).toContain("key");
     const judged = judge({ register: none, check: CHECK, proof, tree, definition, now: NOW });
     expect(judged.reason).toContain("key");
   });
@@ -430,10 +434,11 @@ posix("what covers nothing", () => {
 // Who answers the Apple Silicon leg, computed by the expressions of the real ci.yml.
 function answeringMachine(event, verdict) {
   const { jobs } = parse(readFileSync(join(ROOT, WORKFLOW_PATH), "utf8"));
+  const open = [...(verdict?.covered ?? []), ...(verdict?.pending ?? [])];
   const decided =
     verdict === undefined
       ? {}
-      : { applies: String(verdict.applies), covered: JSON.stringify(verdict.covered) };
+      : { covered: JSON.stringify(verdict.covered), open: JSON.stringify(open) };
   const scope = expressionScope({
     github: { event_name: event },
     steps: { decide: { outputs: decided } },
@@ -487,9 +492,14 @@ posix("after a merge, a proof answers only while it counts", () => {
     expect(answeringMachine("push", undefined)).toBe("macos-26");
   });
 
-  it("still demands a proof of a pull request wherever one could count", () => {
-    expect(answeringMachine("pull_request", { applies: true, covered: [] })).toBe("ubuntu-latest");
-    expect(answeringMachine("pull_request", { applies: false, covered: [] })).toBe("macos-26");
+  it("demands a proof of a pull request wherever one counts or can still come", () => {
+    const asked = (pending) => answeringMachine("pull_request", { covered: [], pending });
+    expect(asked([CHECK])).toBe("ubuntu-latest");
+    // Refused, taken off dev's register or no verdict at all: a hosted Mac does the check.
+    expect(asked([])).toBe("macos-26");
+    expect(asked(["mac-arm64-second"])).toBe("macos-26");
+    // A push of dev does not wait, so the chance of a proof is not enough there.
+    expect(answeringMachine("push", { covered: [], pending: [CHECK] })).toBe("macos-26");
   });
 });
 
@@ -1672,7 +1682,8 @@ describe("this repository", () => {
     );
     expect(job.outputs).toEqual({
       ours:
-        "${{ github.event_name == 'pull_request' && steps.decide.outputs.applies || " +
+        "${{ github.event_name == 'pull_request' && " +
+        "contains(steps.decide.outputs.open, '\"mac-arm64-secure-read\"') || " +
         "contains(steps.decide.outputs.covered, '\"mac-arm64-secure-read\"') }}",
     });
     // The verifier reads the parents of the checked-out commit: a shallow checkout would hide them.

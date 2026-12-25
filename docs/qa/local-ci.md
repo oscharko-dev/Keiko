@@ -304,12 +304,11 @@ for the proof:
   pull request cannot bring its own, and taking a key or a check off `dev` counts at once.
 - Nothing of the pull request runs for this: no setup action that starts tools inside the checkout and
   no script of its tree. The verifier runs on the Node.js of the runner image.
-- `mac-proof` hands the secure-read leg to our Mac when a proof could count: a pull request into `dev`
-  from a branch of this repository that is no Dependabot branch. A release is included.
-  `mac-smoke-proof` hands the smoke leg over while a proof counts or can still come, so never for a
-  release. The push run of `dev` hands a leg over only while a signed proof counts at that moment,
-  unless it reuses a result of a hosted Mac. If either job cannot tell, for example while `dev` has no
-  verifier yet, the leg runs on a hosted Mac.
+- On a pull request into `dev` from a branch of this repository that is no Dependabot branch, each
+  job hands its leg to our Mac while a proof counts or can still come. That includes a release for
+  the secure-read leg and never for the smoke leg. The push run of `dev` hands a leg over only while a
+  signed proof counts at that moment, unless it reuses a result of a hosted Mac. If a job cannot tell,
+  for example while `dev` has no verifier yet or no key, the leg runs on a hosted Mac.
 - A push run of `dev` judges what `dev` already holds, so there a change to the verification is
   answered under its own rules, and only for one commit on the previous `dev`. The same tree as a
   proven merge needs no new proof. The tag and publish workflows run their own jobs and read no proof,

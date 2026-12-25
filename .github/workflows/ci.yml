@@ -1923,10 +1923,10 @@ jobs:
     permissions:
       contents: read
     outputs:
-      # A pull request is answered by our Mac wherever a proof can count, and is red without one. On
-      # `dev` our Mac answers only while a proof counts at that moment: after a key was removed, with
-      # another signer or without a proof, a hosted Mac does the check itself.
-      ours: ${{ github.event_name == 'pull_request' && steps.decide.outputs.applies || contains(steps.decide.outputs.covered, '"mac-arm64-secure-read"') }}
+      # A pull request goes to our Mac while a proof counts or can still come, and `dev` only while
+      # one counts: after a key was removed, with another signer or without a proof, a hosted Mac
+      # does the check itself.
+      ours: ${{ github.event_name == 'pull_request' && contains(steps.decide.outputs.open, '"mac-arm64-secure-read"') || contains(steps.decide.outputs.covered, '"mac-arm64-secure-read"') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
