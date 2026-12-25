@@ -62,11 +62,15 @@ function defaultReadBaseManifest(baseSha) {
   });
 }
 
-function defaultRunCheck(name) {
-  // Windows cannot spawn npm.cmd, which would report every check as failed.
+function hostNpm() {
   const where = { workspaceRoot: repoRoot };
-  const npm = hostNpmInvocation(resolveHostExecutable("npm", where), where);
-  const result = spawnSync(npm.command, [...npm.args, "run", "--silent", name], {
+  return hostNpmInvocation(resolveHostExecutable("npm", where), where);
+}
+
+/** Whether the npm script passes. Windows cannot spawn npm.cmd, so npm is started as the host does. */
+export function runNpmCheck(name, { spawn = spawnSync, npm = hostNpm } = {}) {
+  const { command, args } = npm();
+  const result = spawn(command, [...args, "run", "--silent", name], {
     cwd: repoRoot,
     stdio: "inherit",
   });
@@ -79,7 +83,7 @@ function resolveIo(io) {
     readBaseManifest: io.readBaseManifest ?? defaultReadBaseManifest,
     readHeadManifest:
       io.readHeadManifest ?? (() => readFileSync(join(repoRoot, "package.json"), "utf8")),
-    runCheck: io.runCheck ?? defaultRunCheck,
+    runCheck: io.runCheck ?? ((name) => runNpmCheck(name)),
   };
 }
 

@@ -26,6 +26,7 @@ export const UI_INPUT_PATHS = Object.freeze([
   "packages/keiko-ui/tsconfig.build.json",
   "packages/keiko-ui/tsconfig.json",
   "scripts/build-ui.mjs",
+  "scripts/lib/ui-dependency-build.mjs",
   "scripts/transpile-ui-static-js.mjs",
   "scripts/ui-static-cleanup.mjs",
   "tsconfig.base.json",
