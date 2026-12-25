@@ -55,6 +55,10 @@ const ledger = (
     activityLog: log,
   });
 
+const FAILED_CALL_THEN_OUTCOME = ["git.process.failed", "coding-runtime.turn-git-outcome"];
+const failedCalls = (): readonly unknown[] =>
+  log.events.filter((event) => event.op === "git.process.failed");
+
 const begin = async (turns: TurnGitOutcomeLedger, runId = "run-00000001"): Promise<void> => {
   turns.keep(runId, await turns.capture(runId));
 };
@@ -213,8 +217,9 @@ describe("TurnGitOutcomeLedger", () => {
       await begin(turns);
 
       await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "unreadable" });
-      expect(log.events).toHaveLength(1);
-      expect(log.events[0]).toMatchObject({
+      expect(log.events.map((event) => event.op)).toEqual(FAILED_CALL_THEN_OUTCOME);
+      expect(log.events[0]).toMatchObject({ correlationId: "run-00000001", errorKind: "timeout" });
+      expect(log.events[1]).toMatchObject({
         correlationId: "run-00000001",
         errorKind: "timeout",
         extra: {
@@ -328,7 +333,7 @@ describe("TurnGitOutcomeLedger", () => {
       await begin(turns);
       turns.settled("run-00000001");
       await vi.waitFor(() => {
-        expect(log.events).toHaveLength(1);
+        expect(log.events.map((event) => event.op)).toEqual(FAILED_CALL_THEN_OUTCOME);
       });
       write("a.txt", "the person's own\n");
 
@@ -618,6 +623,36 @@ describe("TurnGitOutcomeLedger", () => {
 
     await expect(turns.outcome("run-00000001")).resolves.toHaveProperty("commit");
     expect(successful).toHaveBeenCalledWith("run-00000001");
+  });
+
+  it("writes the line of a failed Git call with the correlation id of its run", async () => {
+    // A damaged index: the folder is still a repository, and Git refuses to list its files.
+    write(".git/index", "damaged");
+    const turns = ledger();
+
+    await begin(turns, "run-00000002");
+
+    expect(failedCalls()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        correlationId: "run-00000002",
+        extra: expect.objectContaining({ subcommand: "status", exitCode: 128 }) as unknown,
+      }),
+    ]);
+  });
+
+  it("writes no Git failure for a folder that is no repository or a commit HEAD left", async () => {
+    const turns = ledger();
+    await begin(turns);
+    write("a.txt", "two\n");
+    receipt = recorded(commit("feat: two"));
+    git("checkout", "-q", "--detach", "HEAD~1");
+    await expect(turns.outcome("run-00000001")).resolves.toHaveProperty("commit");
+    rmSync(join(root, ".git"), { recursive: true });
+
+    await expect(turns.capture("run-00000001")).resolves.toBeUndefined();
+
+    expect(failedCalls()).toEqual([]);
   });
 
   it("answers for a dirty path whose folder was replaced by a file", async () => {

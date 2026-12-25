@@ -19,6 +19,7 @@ import {
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { correlationIdOrUnknown } from "../correlation.js";
+import { observedGitRunner } from "../gitProcessActivity.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { CodingRuntimeTaskDispatcher } from "./productionCodingRuntimeHost.js";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
@@ -94,7 +95,8 @@ export interface TurnGitOutcomePorts {
   readonly root: (runId: string) => string | undefined;
   /** Keiko's own latest commit record of the run. */
   readonly commitReceipt: (runId: string) => VerifiedCommitResult | undefined;
-  readonly git: GitProcessRunner;
+  /** Git itself unless a test replaces it; the ledger observes either under the run's correlation. */
+  readonly git?: GitProcessRunner | undefined;
   readonly activityLog?: ServerLogSink | undefined;
 }
 
@@ -156,13 +158,15 @@ async function read(
   git: GitProcessRunner,
   root: string,
   args: readonly string[],
+  // Every other exit code is a failure and writes its `git.process.failed` line.
+  expectedExitCodes: readonly number[] = [],
   maxBytes = 1024,
 ): Promise<GitProcessResult> {
   return git([...GIT_BASE_ARGS, "-C", root, ...args], {
     cwd: root,
     maxBytes,
     timeoutMs: GIT_TIMEOUT_MS,
-    expectedExitCodes: [1, 128],
+    expectedExitCodes,
   });
 }
 
@@ -194,6 +198,7 @@ async function dirtyPaths(
     root,
     // Only the folder the run works in, also when it is a subfolder of a larger repository.
     ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."],
+    [],
     STATUS_MAX_BYTES,
   );
   return gapOf(status) ?? porcelainPaths(status.stdout);
@@ -208,7 +213,8 @@ async function workTreeTop(
   git: GitProcessRunner,
   root: string,
 ): Promise<{ readonly top: string } | GitGap | "no-repository"> {
-  const probe = await read(git, root, ["rev-parse", "--show-toplevel"], STATUS_MAX_BYTES);
+  // 128 is how Git says that a folder is no repository.
+  const probe = await read(git, root, ["rev-parse", "--show-toplevel"], [128], STATUS_MAX_BYTES);
   const gap = gapOf(probe);
   if (gap === undefined) return { top: probe.stdout.replace(/\r?\n$/u, "") };
   return foundNoRepository(probe) ? "no-repository" : gap;
@@ -262,7 +268,7 @@ const UNSHOWABLE = /[\p{Cc}\p{Cf}]/u;
 
 async function headBranch(git: GitProcessRunner, root: string): Promise<string | undefined> {
   // The full name: Git's own short form of a branch that shares its name with a tag is "heads/x".
-  const head = await read(git, root, ["symbolic-ref", "--quiet", "HEAD"]);
+  const head = await read(git, root, ["symbolic-ref", "--quiet", "HEAD"], [1]);
   const ref = gapOf(head) === undefined ? head.stdout.trim() : "";
   const name = ref.startsWith(BRANCH_REF) ? ref.slice(BRANCH_REF.length) : "";
   return name === "" || name.length > MAX_BRANCH_LENGTH || UNSHOWABLE.test(name) ? undefined : name;
@@ -282,7 +288,7 @@ async function turnCommit(
   root: string,
   sha: string,
 ): Promise<TurnCommit | GitGap> {
-  const held = await read(git, root, ["merge-base", "--is-ancestor", sha, "HEAD"]);
+  const held = await read(git, root, ["merge-base", "--is-ancestor", sha, "HEAD"], [1]);
   const short = sha.slice(0, SHORT_SHA_LENGTH);
   if (held.exitCode === 1 && held.timedOut !== true) return { sha: short };
   const gap = gapOf(held);
@@ -294,12 +300,13 @@ async function turnCommit(
 /** A commit Keiko recorded since the turn began; absent when there is none. */
 async function commitSince(
   ports: TurnGitOutcomePorts,
+  git: GitProcessRunner,
   runId: string,
   root: string,
   before: string | undefined,
 ): Promise<TurnCommit | GitGap | undefined> {
   const sha = succeededSha(ports.commitReceipt(runId));
-  return sha === undefined || sha === before ? undefined : turnCommit(ports.git, root, sha);
+  return sha === undefined || sha === before ? undefined : turnCommit(git, root, sha);
 }
 
 // The files this turn's are told apart from. None once the read at the end of the run is over and
@@ -313,16 +320,17 @@ function knownBefore(
 
 async function observe(
   ports: TurnGitOutcomePorts,
+  git: GitProcessRunner,
   runId: string,
   baseline: TurnBaseline,
 ): Promise<Observation> {
   const { root, before, missing } = baseline;
   if (before === undefined) return unreadable(missing ?? { reason: "no-baseline" });
-  const dirty = await dirtyPaths(ports.git, root);
+  const dirty = await dirtyPaths(git, root);
   // A listing too long to read leaves the files uncounted; the commit is still known.
   if (typeof dirty === "string" && dirty !== "too-long")
     return unreadable({ reason: "status", gitGap: dirty });
-  const commit = await commitSince(ports, runId, root, before.commitSha);
+  const commit = await commitSince(ports, git, runId, root, before.commitSha);
   if (typeof commit === "string") return unreadable({ reason: "commit", gitGap: commit });
   const named = commit === undefined ? {} : { commit };
   const known = knownBefore(baseline, before);
@@ -415,7 +423,7 @@ export class TurnGitOutcomeLedger {
   public async outcome(runId: string): Promise<CodingWorkbenchRuntimeGitOutcome | undefined> {
     const baseline = this.baselines.get(runId);
     if (baseline === undefined) return undefined;
-    const seen = await observe(this.ports, runId, baseline).catch(failed);
+    const seen = await observe(this.ports, this.git(runId), runId, baseline).catch(failed);
     this.record(runId, baseline, seen);
     return seen.outcome;
   }
@@ -430,7 +438,8 @@ export class TurnGitOutcomeLedger {
   }
 
   private async note(runId: string, root: string): Promise<TurnBaseline | undefined> {
-    const tree = await workTreeTop(this.ports.git, root);
+    const git = this.git(runId);
+    const tree = await workTreeTop(git, root);
     if (tree === "no-repository") {
       this.recordNoRepository(runId);
       return undefined;
@@ -438,7 +447,7 @@ export class TurnGitOutcomeLedger {
     if (typeof tree === "string")
       return { root, missing: { reason: "baseline-repository", gitGap: tree } };
     const { top } = tree;
-    const listing = await dirtyPaths(this.ports.git, root);
+    const listing = await dirtyPaths(git, root);
     if (typeof listing === "string" && listing !== "too-long")
       return { root, missing: { reason: "baseline-status", gitGap: listing } };
     const commitSha = succeededSha(this.ports.commitReceipt(runId));
@@ -455,6 +464,10 @@ export class TurnGitOutcomeLedger {
         { runId, state: "no-repository" },
       ),
     );
+  }
+
+  private git(runId: string): GitProcessRunner {
+    return observedGitRunner(this.ports.git ?? defaultGitProcessRunner, this.sink(), runId);
   }
 
   private sink(): ServerLogSink {
@@ -508,6 +521,5 @@ export function createRunTurnGitLedger(ports: {
   return new TurnGitOutcomeLedger({
     root: ports.workspaceRoot,
     commitReceipt: (runId) => ports.snapshots?.getLastSuccessfulVerifiedCommit?.(runId),
-    git: defaultGitProcessRunner,
   });
 }

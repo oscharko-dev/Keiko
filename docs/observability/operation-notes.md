@@ -3086,6 +3086,10 @@ data is gone is `unreadable`. `unreadable` names its `reason`
 (`baseline-repository` and `baseline-status` for a Git that did not answer before the turn started) and
 in `gitGap` whether Git ran out of time, answered too much or refused.
 
+A Git call of these reads that fails also writes its own `git.process.failed` (or `git.process.refused`)
+line under the run's correlation id, just before. Exit code 128 of the repository probe writes none:
+Git answers so for every folder that is no repository.
+
 ## Paths refused from a state file
 
 `security.state-file.path-refused` says that a state file named a path Keiko does not look at, with
