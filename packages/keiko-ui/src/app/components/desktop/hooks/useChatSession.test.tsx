@@ -1983,6 +1983,120 @@ describe("useChatSession bootstrap", () => {
     expect(createDesktopChat).toHaveBeenLastCalledWith({ ...request, modelCarriedOver: true });
   });
 
+  describe("a pick made while the request for the new chat is on its way", () => {
+    const live = chat({ id: "chat-next", title: "New chat", selectedModel: "chat-live" });
+    const answer = {
+      chat: live,
+      project: project("/repo"),
+      projects: [project("/repo")],
+      chats: [live],
+      messages: [],
+    };
+    const mountWithoutChat = async (): Promise<{
+      readonly result: { readonly current: ReturnType<typeof useChatSession> };
+    }> => {
+      vi.mocked(fetchModels).mockResolvedValue({
+        models: [model({ id: "chat-live" }), model({ id: "chat-later" })],
+      });
+      vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+      vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+      const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      act(() => result.current.setSelectedModel("chat-live"));
+      return { result };
+    };
+
+    it("is saved with that chat and stays selected", async () => {
+      const held = deferred<typeof answer>();
+      vi.mocked(createDesktopChat).mockReturnValue(held.promise);
+      const picked = { ...live, selectedModel: "chat-later" };
+      vi.mocked(updateChat).mockResolvedValue({ chat: picked });
+      const { result } = await mountWithoutChat();
+      let creating: Promise<unknown> | undefined;
+      act(() => void (creating = result.current.openNewChat()));
+      act(() => result.current.setSelectedModel("chat-later"));
+      expect(updateChat).not.toHaveBeenCalled();
+      await act(async () => {
+        held.resolve(answer);
+        await creating;
+      });
+
+      expect(result.current.selectedModel).toBe("chat-later");
+      expect(result.current.activeChat).toMatchObject(picked);
+      expect(updateChat).toHaveBeenCalledExactlyOnceWith("chat-next", {
+        selectedModel: "chat-later",
+      });
+      // Reported with that save, so the next new chat only carries it over.
+      await act(async () => {
+        await result.current.openNewChat();
+      });
+      expect(createDesktopChat).toHaveBeenLastCalledWith(
+        expect.objectContaining({ modelId: "chat-later", modelCarriedOver: true }),
+      );
+    });
+
+    it("falls back to the model of the new chat when it cannot be saved", async () => {
+      const held = deferred<typeof answer>();
+      vi.mocked(createDesktopChat).mockReturnValue(held.promise);
+      vi.mocked(updateChat).mockRejectedValue(new TypeError("offline"));
+      const { result } = await mountWithoutChat();
+      let creating: Promise<unknown> | undefined;
+      act(() => void (creating = result.current.openNewChat()));
+      act(() => result.current.setSelectedModel("chat-later"));
+      await act(async () => {
+        held.resolve(answer);
+        await creating;
+      });
+
+      await waitFor(() => expect(result.current.error).toBeDefined());
+      expect(result.current.selectedModel).toBe("chat-live");
+    });
+
+    it("is not mistaken for a pick from before that an opened chat replaced", async () => {
+      vi.mocked(createDesktopChat).mockResolvedValue(answer);
+      const { result } = await mountWithoutChat();
+      act(() => result.current.setSelectedModel("chat-later"));
+      await act(() =>
+        result.current.openChat(chat({ id: "chat-old", selectedModel: "chat-live" })),
+      );
+      await act(async () => {
+        await result.current.openNewChat();
+      });
+
+      expect(result.current.activeChat?.id).toBe("chat-next");
+      expect(result.current.selectedModel).toBe("chat-live");
+      expect(updateChat).not.toHaveBeenCalled();
+    });
+
+    it("outlives an older request and is saved with the chat that opens", async () => {
+      const first = deferred<typeof answer>();
+      const second = deferred<typeof answer>();
+      vi.mocked(createDesktopChat)
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      const later = { ...live, id: "chat-second" };
+      vi.mocked(updateChat).mockResolvedValue({ chat: { ...later, selectedModel: "chat-later" } });
+      const { result } = await mountWithoutChat();
+      let creating: readonly Promise<unknown>[] = [];
+      act(() => void (creating = [result.current.openNewChat(), result.current.openNewChat()]));
+      act(() => result.current.setSelectedModel("chat-later"));
+      await act(async () => {
+        first.resolve(answer);
+        await creating[0];
+      });
+      expect(updateChat).not.toHaveBeenCalled();
+      await act(async () => {
+        second.resolve({ ...answer, chat: later, chats: [later, live] });
+        await creating[1];
+      });
+
+      expect(result.current.selectedModel).toBe("chat-later");
+      expect(updateChat).toHaveBeenCalledExactlyOnceWith("chat-second", {
+        selectedModel: "chat-later",
+      });
+    });
+  });
+
   it("lets the server pick a folder when the remembered project's folder is gone (#4455)", async (): Promise<void> => {
     // Full Chromium smoke on #4460: once every registered folder had been deleted, Chat History's
     // New sent the remembered (unavailable) project path, the server answered PATH_NOT_FOUND and no
