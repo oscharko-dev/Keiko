@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ebba4783ae18d8923f9f18c94dc0db4bf5275ea3327b6869ad1362ae04fde052"
+    "catalogDigest": "3a7ec600496a5dbd02743f00fb3acc180ba0c33bb91d944b3942b586aa211096"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 877,
-    "proofCount": 903,
-    "resolvedProofCount": 903,
-    "failureClassCount": 456,
+    "operationCount": 885,
+    "proofCount": 911,
+    "resolvedProofCount": 911,
+    "failureClassCount": 458,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -444,10 +444,11 @@
     },
     {
       "surface": "tools-workflows",
-      "owners": ["keiko-connector-mcp", "keiko-mcp", "keiko-server"],
+      "owners": ["keiko-cli", "keiko-connector-mcp", "keiko-mcp", "keiko-server"],
       "ports": ["ManagedMcpLogPort", "ServerLogSink"],
       "operations": [
         "chat.approval-continuation.state",
+        "cli.verify.not-verified",
         "coding-app-session.answer-page.read",
         "coding-app-session.browser-approval.state",
         "coding-app-session.browser-open",
@@ -512,6 +513,7 @@
         "coding-runtime.install.unqualified",
         "coding-runtime.jira-pod",
         "coding-runtime.knowledge-pod",
+        "coding-runtime.launch.phase-settled",
         "coding-runtime.linked-files.resolved",
         "coding-runtime.location.activation-wait",
         "coding-runtime.mcp-authorization",
@@ -586,6 +588,7 @@
         "coding-runtime.tool-result",
         "coding-runtime.tool-result-rendered",
         "coding-runtime.tool.failed",
+        "coding-runtime.turn-git-outcome",
         "coding-runtime.undo-window",
         "coding-runtime.verification",
         "coding-runtime.verification-summarized",
@@ -625,6 +628,8 @@
         "runtime.confinement.stale-grants-swept",
         "runtime.confinement.tree-reaped",
         "runtime.confinement.unavailable",
+        "runtime.process-guard.choice-answered",
+        "runtime.process-guard.choice-asked",
         "runtime.process-guard.notice-closed",
         "runtime.process-guard.seatbelt-fallback",
         "runtime.process-guard.unavailable",
@@ -698,6 +703,7 @@
         "embedding.preflight.identity-adopted",
         "embedding.preflight.identity-refreshed",
         "embedding.preflight.identity-rejected",
+        "embedding.preflight.identity-settled",
         "embedding.preflight.started",
         "folder.files.operation",
         "folder.files.turn-selected",
@@ -724,6 +730,7 @@
         "indexing.job.started",
         "indexing.pod.model-replaced",
         "indexing.source.completed",
+        "indexing.source.refresh-turn",
         "indexing.source.started",
         "indexing.start.accepted",
         "indexing.start.refused",
@@ -1014,6 +1021,7 @@
         "security.keychain.withheld",
         "security.log.sink-failed",
         "security.portable-tree-attestation.failed",
+        "security.portable-tree-attestation.repeated",
         "security.vault.custody",
         "security.vault.entries-delete-failed",
         "security.vault.entries-deleted",
@@ -1120,6 +1128,7 @@
     "chat-turn": ["bff.dependency-failure"],
     "cli-audit": ["runtime-packages.dependency-failure"],
     "cli-gateway-service": ["runtime-packages.dependency-failure"],
+    "cli-verify-not-verified": ["tools-workflows.dependency-failure"],
     "provisioned-config-adoption": ["runtime-packages.dependency-failure"],
     "launch-order-fence": ["ui.dependency-failure"],
     "cli-install-layout-normalization": ["runtime-packages.dependency-failure"],
@@ -1216,6 +1225,7 @@
     "coding-runtime-tool-availability": ["tools-workflows.dependency-failure"],
     "coding-runtime-native-policy": ["tools-workflows.rejection"],
     "coding-runtime-tool-result": ["tools-workflows.dependency-failure"],
+    "coding-runtime-turn-git-outcome": ["tools-workflows.dependency-failure"],
     "coding-runtime-undo-window": ["tools-workflows.dependency-failure"],
     "coding-runtime-verification": ["tools-workflows.dependency-failure"],
     "coding-safe-activity-projection": ["tools-workflows.loss"],
@@ -1837,6 +1847,7 @@
     "cli.uninstall.started.persisted": [
       "packages/keiko-cli/src/uninstall.activity-log-proof.test.ts"
     ],
+    "cli.verify.not-verified.emitted-line": ["packages/keiko-cli/src/verify.test.ts"],
     "client.answer.copied.line": ["packages/keiko-server/src/client-diagnostics-routes.test.ts"],
     "client.answer.speech-prepared.line": [
       "packages/keiko-server/src/client-diagnostics-routes.test.ts"
@@ -2152,6 +2163,9 @@
     "coding-runtime.knowledge-pod.body-free": [
       "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.test.ts"
     ],
+    "coding-runtime.launch.phase-settled.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.windows-grants.test.ts"
+    ],
     "coding-runtime.linked-files.resolved.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeNativeLinkedFiles.test.ts"
     ],
@@ -2386,6 +2400,9 @@
     ],
     "coding-runtime.tool.failed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.test.ts"
+    ],
+    "coding-runtime.turn-git-outcome.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/codingRuntimeTurnGitOutcome.test.ts"
     ],
     "coding-runtime.undo-window.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.test.ts"
@@ -2681,6 +2698,9 @@
       "packages/keiko-local-knowledge/src/indexing/preflight-activity-log.test.ts"
     ],
     "embedding.preflight.identity-rejected.dimensions": [
+      "packages/keiko-local-knowledge/src/indexing/preflight-activity-log.test.ts"
+    ],
+    "embedding.preflight.identity-settled.dimensions": [
       "packages/keiko-local-knowledge/src/indexing/preflight-activity-log.test.ts"
     ],
     "embedding.preflight.started.profile": [
@@ -3360,6 +3380,9 @@
     "indexing.source.completed.counts": [
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
+    "indexing.source.refresh-turn.phase": [
+      "packages/keiko-local-knowledge/src/indexing/pod-refresh-turn.test.ts"
+    ],
     "indexing.source.started.scope": [
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
@@ -3672,6 +3695,12 @@
     "runtime.confinement.unavailable.emitted-line": [
       "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts"
     ],
+    "runtime.process-guard.choice-answered.line": [
+      "packages/keiko-server/src/coding-runtime/unguardedRunChoice.test.ts"
+    ],
+    "runtime.process-guard.choice-asked.line": [
+      "packages/keiko-server/src/coding-runtime/unguardedRunChoice.test.ts"
+    ],
     "runtime.process-guard.notice-closed.line": [
       "packages/keiko-server/src/protection-notice.test.ts"
     ],
@@ -3839,6 +3868,9 @@
     ],
     "security.log.sink-failed.body-free": ["packages/keiko-security/src/log-port.test.ts"],
     "security.portable-tree-attestation.failed.driver": [
+      "packages/keiko-security/src/portable-tree-attestation.test.ts"
+    ],
+    "security.portable-tree-attestation.repeated.driver": [
       "packages/keiko-security/src/portable-tree-attestation.test.ts"
     ],
     "security.vault.custody.decision": [
