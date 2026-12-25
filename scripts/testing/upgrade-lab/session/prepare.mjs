@@ -169,10 +169,14 @@ const UI_INPUTS = Object.freeze([
   "packages/keiko-ui/design-tokens.mjs",
   "packages/keiko-ui/tsconfig.build.json",
   "design-system",
+  "scripts/build-packages.mjs",
   "scripts/build-ui.mjs",
   "scripts/check-ui-static-js-compat.mjs",
+  "scripts/lib/compare-strings.mjs",
   "scripts/lib/host-executable.mjs",
   "scripts/lib/is-main-module.mjs",
+  "scripts/lib/ui-dependency-build.mjs",
+  "scripts/lib/ui-output-freshness.mjs",
   "scripts/lib/ui-static-root-boundary.mjs",
   "scripts/transpile-ui-static-js.mjs",
   "scripts/ui-static-cleanup.mjs",
@@ -223,8 +227,8 @@ export function checkoutBuildSteps(root) {
       inputs: [INSTALLED_LOCKFILE, ...packageEntries, ...UI_INPUTS],
       command: "npm run build:ui",
     },
-    // Made from the finished pages and written last: a UI build that ended after it replaced the
-    // pages leaves the hashes older, or missing.
+    // Made from the finished pages, and the last file written to `dist/ui`: a UI build that ended
+    // after it replaced the pages leaves the hashes older, or missing.
     { outputs: ["dist/ui/csp-hashes.json"], inputs: [UI_PAGE], command: "npm run build:ui" },
   ];
 }
