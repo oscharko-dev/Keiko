@@ -224,6 +224,8 @@ const fsCalls = vi.hoisted(() => ({
   open: 0,
   write: 0,
   close: 0,
+  // Every folder the code asked to create: creating through a link already follows it.
+  createdFolders: [] as string[],
   fsync: 0,
   failFsync: false,
   failOpenMatching: null as RegExp | null,
@@ -245,6 +247,7 @@ const fsCalls = vi.hoisted(() => ({
 
 function resetFsKnobs(): void {
   fsCalls.writeBudgetBytes = null;
+  fsCalls.createdFolders.length = 0;
   fsCalls.replaceAfterWrite = null;
   fsCalls.fsync = 0;
   fsCalls.failFsync = false;
@@ -297,6 +300,10 @@ vi.mock("node:fs", async (importOriginal) => {
       }
       return readdirSync(...args);
     }) as typeof actual.readdirSync,
+    mkdirSync: ((...args: Parameters<typeof actual.mkdirSync>): string | undefined => {
+      fsCalls.createdFolders.push(String(args[0]));
+      return actual.mkdirSync(...args);
+    }) as typeof actual.mkdirSync,
     openSync: (...args: Parameters<typeof actual.openSync>): number => {
       fsCalls.open += 1;
       if (fsCalls.failOpenMatching?.test(String(args[0])) === true) {
@@ -3565,6 +3572,28 @@ describe("activity log durable batches", () => {
     expect(result).toStrictEqual({ status: "deferred", reason: "append-failed" });
     expect(readCallerLines(stateDir)).toHaveLength(0);
   });
+
+  it.each(["a folder", "nothing"])(
+    "defers without creating anything through a logs link that leads to %s",
+    (target) => {
+      const outside = mkdtempSync(join(tmpdir(), "keiko-activity-durable-linked-"));
+      try {
+        const leadsTo = target === "nothing" ? join(outside, "missing") : outside;
+        symlinkSync(leadsTo, logsDirectory(stateDir), "junction");
+        fsCalls.createdFolders.length = 0;
+        const inspect = vi.fn(() => ({ status: "already-complete" as const }));
+        expect(appendDurableServerLogBatch(stateDir, { level: "info", inspect })).toStrictEqual({
+          status: "deferred",
+          reason: "destination-unsafe",
+        });
+        expect(inspect).not.toHaveBeenCalled();
+        expect(fsCalls.createdFolders).not.toContain(logsDirectory(stateDir));
+        expect(readdirSync(outside)).toStrictEqual([]);
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("defers without writing when the log directory is redirected during inspection", (ctx) => {
     if (process.platform === "win32") ctx.skip();

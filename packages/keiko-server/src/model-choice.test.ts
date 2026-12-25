@@ -400,6 +400,27 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
       expect(await newChatModel(await restart(deps))).toBe("chat-b");
     });
 
+    it("saves a pick whose write failed with the answer of a turn that already ran with it", async () => {
+      const deps = start();
+      activate(deps, "chat-a", "chat-b");
+      const chat = await newChat(deps, { modelId: "chat-a" });
+      const other = await newChat(deps, { modelId: "chat-a" });
+      await pickInChat(deps, other, "chat-b");
+      const file = join(dir, MODEL_CHOICE_FILES.chat);
+      const withB = readFileSync(file, "utf8");
+      // The turn runs with chat-a; meanwhile the person picks chat-a, and its record cannot be
+      // written because a folder stands in its place.
+      const pick = async (): Promise<void> => {
+        rmSync(file);
+        mkdirSync(join(file, "in-the-way"), { recursive: true });
+        await pickInChat(deps, other, "chat-a");
+        rmSync(file, { recursive: true });
+        writeFileSync(file, withB);
+      };
+      await answer(answering(deps, pick), chat);
+      expect(await newChatModel(await restart(deps))).toBe("chat-a");
+    });
+
     it("remembers the model of a turn sent after the pick", async () => {
       const deps = start();
       activate(deps, "chat-a", "chat-b");
