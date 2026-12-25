@@ -19,6 +19,11 @@ import { InlineMessage } from "./widgets/shared/InlineMessage";
 import { requestModelSettings } from "./widgets/panels/settingsPanelEvents";
 
 const ErrorIcon = Icons.error;
+const WarningIcon = Icons.warning;
+
+// Codes that wait on the person rather than report a failure
+// (design-system/messages.html#mapping).
+const WAITING_CODES: ReadonlySet<string> = new Set(["GATEWAY_CONTEXT_OVERFLOW"]);
 
 interface ErrorNoticeProps {
   readonly error: unknown;
@@ -140,6 +145,7 @@ function ErrorNotice({
   const [dismissedKey, setDismissedKey] = useState<string | undefined>();
   if (dismissedKey === noticeKey) return null;
   const references = noticeReferences(notice, t);
+  const waits = WAITING_CODES.has(notice.code ?? "");
   const dismiss = (): void => {
     setDismissedKey(noticeKey);
     onDismiss?.();
@@ -148,9 +154,9 @@ function ErrorNotice({
     <div id={id} className={styles.cmpNotice} data-error-notice="">
       <InlineMessage
         compact
-        tone="danger"
+        tone={waits ? "warn" : "danger"}
         announce="now"
-        icon={<ErrorIcon size={16} />}
+        icon={waits ? <WarningIcon size={16} /> : <ErrorIcon size={16} />}
         title={notice.title}
         body={<NoticeBody notice={notice} references={references} />}
         close={dismissible ? { label: t("common.dismissError"), onClose: dismiss } : undefined}

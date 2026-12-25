@@ -161,7 +161,7 @@ function CoveredChecks({
   return (
     <section className={styles.approvalResearch} aria-label={title}>
       <h3 className={styles.approvalResearchTitle}>{title}</h3>
-      <ul>
+      <ul className={styles["cmp-approval-commit-checks"]}>
         {checks.map((check) => (
           <li key={`${check.kind} ${check.packageDir}`}>{checkName(t, check)}</li>
         ))}
