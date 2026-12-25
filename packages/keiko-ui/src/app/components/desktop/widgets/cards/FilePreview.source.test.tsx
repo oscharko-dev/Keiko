@@ -624,6 +624,9 @@ describe("a preview refused while the session was gone", () => {
       .mockResolvedValue(textPreview());
     render(<FilePreview root="/repo" path="manual.html" onClose={() => undefined} />);
     await waitFor(() => expect(fetchFilesPreview).toHaveBeenCalledTimes(1));
+    // The wait is no failure of the file: no alert, no report.
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     await act(async () => {
       notifyCodingAppSessionActive();

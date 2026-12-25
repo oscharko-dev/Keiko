@@ -4789,10 +4789,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   // The window's first read is repeated once a refused session is back.
   const [bootAttempt, setBootAttempt] = useState(0);
-  // Whether the person has not moved on since the failed read; their choice is never overridden.
-  const bootStillWantedRef = useRef<() => boolean>(() => false);
   const noteBootRefusal = useAskAgainOnSessionReturn(() => {
-    if (bootStillWantedRef.current() && activeChatIdRef.current === undefined)
+    // A chat or project the person opened since is never overridden; an attempt that failed is not
+    // a choice, and leaves the window without its models and projects.
+    if (activeChatIdRef.current === undefined && activeProjectPathRef.current === undefined)
       setBootAttempt((attempt) => attempt + 1);
   });
 
@@ -4824,7 +4824,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }
       } catch (error_) {
         if (!cancelled) {
-          bootStillWantedRef.current = current;
           if (!(error_ instanceof Error && refusedCreations.has(error_))) noteBootRefusal(error_);
           if (current()) setReportedError(errorMessage(error_));
           else reportSupersededChatNavigation();

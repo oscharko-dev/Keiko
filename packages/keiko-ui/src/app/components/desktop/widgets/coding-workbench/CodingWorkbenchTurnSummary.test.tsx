@@ -584,6 +584,21 @@ describe("the Git line of a turn", () => {
     expect(screen.getByText("Commit 04ba63e1c2a9 on keiko/task/demo")).toBeVisible();
   });
 
+  it("names a commit on no branch by its id alone", () => {
+    show({
+      ...read,
+      commit: { sha: "04ba63e1c2a9" },
+      uncommittedCount: 0,
+      uncommittedBeforeCount: 0,
+    });
+    expect(screen.getByText("Commit 04ba63e1c2a9")).toBeVisible();
+  });
+
+  it("counts a single uncommitted file in the singular", () => {
+    show({ ...read, uncommittedCount: 1, uncommittedBeforeCount: 0 });
+    expect(screen.getByText("No commit from this turn · 1 file not committed")).toBeVisible();
+  });
+
   it("says calmly that Git did not answer", () => {
     show({ state: "unreadable" });
     expect(screen.getByText("Git did not answer, so the commit state is unknown.")).toBeVisible();

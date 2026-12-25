@@ -333,6 +333,27 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("says a change was not made that the lost browser session refused", async () => {
+    const lost = new ApiError("BROWSER_SESSION_REQUIRED", "connect again", 401);
+    listed([schedule({ name: "Nightly" })]);
+    const view = (): JSX.Element => <CodingWorkbenchSchedules taskId="task-7" runActive={false} />;
+    const { rerender } = render(view());
+    const pause = await screen.findByRole("button", { name: "Pause: Nightly" });
+
+    // The session is gone for the change and for the read after it: one calm wait.
+    vi.mocked(controlCodingSchedule).mockRejectedValue(lost);
+    vi.mocked(fetchCodingSchedules).mockRejectedValueOnce(lost);
+    fireEvent.click(pause);
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // Back again, the list still shows the schedule active, and the change is not sent by itself.
+    pairing.redemptions = 1;
+    rerender(view());
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not be read or changed");
+    expect(controlCodingSchedule).toHaveBeenCalledTimes(1);
+  });
+
   it("hands the focus of a Retry that worked to the composer", async () => {
     vi.mocked(fetchCodingSchedules).mockRejectedValueOnce(new Error("offline"));
     listed([]);

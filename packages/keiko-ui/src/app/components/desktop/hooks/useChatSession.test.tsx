@@ -12223,6 +12223,20 @@ describe("a first load refused while the session was gone", () => {
     expect(rendered.result.current.activeChat?.id).toBe("chosen");
   });
 
+  it("is repeated although a new chat was tried and refused meanwhile", async () => {
+    serve();
+    vi.mocked(fetchModels).mockRejectedValueOnce(refused);
+    const rendered = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await act(async () => {
+      await rendered.result.current.openNewChat();
+    });
+
+    await returnSession();
+
+    await waitFor(() => expect(rendered.result.current.models).toHaveLength(1));
+  });
+
   it("never sends a refused chat creation again by itself", async () => {
     serve();
     vi.mocked(fetchChats).mockResolvedValue({ chats: [] });

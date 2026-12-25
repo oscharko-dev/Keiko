@@ -4317,10 +4317,16 @@ describe("Files reads refused while the session was gone", () => {
     vi.mocked(fetchGitStatus).mockRejectedValue(refused);
     render(<FilesWidget root="/repo" />);
     await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(1));
+    // The wait is no failure of the folder: one calm notice, without Retry or a report.
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(fetchGitStatus).toHaveBeenCalledTimes(1);
 
     await returnSession();
 
     await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/not connected/u)).not.toBeInTheDocument();
   });
 
   it("asks for its starting folder again", async () => {

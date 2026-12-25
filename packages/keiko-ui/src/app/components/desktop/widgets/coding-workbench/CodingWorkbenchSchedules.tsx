@@ -314,7 +314,9 @@ function useTaskSchedules(
     schedules,
     ...action,
     loading: settledReads === 0,
-    failed: standing || action.failed,
+    // A change refused for want of a browser session is not sent again by itself: the wait comes
+    // first, and the failed change is said once the list can be read.
+    failed: !sessionWait && (standing || action.failed),
     listFailed: current,
     sessionWait,
   };
@@ -393,9 +395,7 @@ function useScheduleAction(
         setHeldFor(undefined);
       } catch (error) {
         const hold = heldBy(error);
-        // The list is read again below and shows the wait for the browser itself.
-        const failed = hold === undefined && !isBrowserSessionWait(error);
-        setFailedFor(failed ? taskId : undefined);
+        setFailedFor(hold === undefined ? taskId : undefined);
         setHeldFor(hold === undefined ? undefined : { taskId, hold, reads: shownReads.current });
         if (hold === undefined) reportScheduleFailure(action, error);
         // Only a run's hold ends with a run this window can read; the undo hold waits for a start.

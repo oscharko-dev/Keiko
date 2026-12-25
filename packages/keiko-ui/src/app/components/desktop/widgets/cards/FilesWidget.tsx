@@ -62,6 +62,7 @@ import {
   type FilesNavigationRead,
 } from "@/lib/files-navigation-evidence";
 import { FilesRootBar } from "./FilesRootBar";
+import { BrowserSessionWait } from "../../BrowserSessionWait";
 import { SupportReportButton } from "../../SupportReportButton";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { isGitReadTimeout } from "@/lib/http";
@@ -209,6 +210,8 @@ function markedGitPath(path: string, markedPaths: ReadonlySet<string>): boolean 
 interface DirectoryState {
   readonly correlationId?: string | undefined;
   readonly expectedRefusal?: boolean;
+  /** Refused only because the browser has to connect again; read again once it has. */
+  readonly sessionWait?: boolean;
   readonly entries: readonly FilesTreeEntry[];
   readonly truncated: boolean;
   readonly loading: boolean;
@@ -556,6 +559,38 @@ function directoryRefusalMessage(error: unknown, t: FilesWidgetTranslate): strin
     default:
       return null;
   }
+}
+
+function DirectoryFailure({
+  state,
+  indent,
+  onRetry,
+  t,
+}: {
+  readonly state: DirectoryState | undefined;
+  readonly indent: number;
+  readonly onRetry: () => void;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  if (state === undefined || state.error === null) return null;
+  if (state.sessionWait === true) return <BrowserSessionWait />;
+  return (
+    <div className="files-error" role="alert" style={{ marginLeft: indent }}>
+      <span>{state.error}</span>
+      {state.expectedRefusal === true ? null : (
+        <>
+          <button
+            type="button"
+            className={`files-retry ${presentationStyles.cmpHitTarget}`}
+            onClick={onRetry}
+          >
+            {t("filesWidget.directory.retry")}
+          </button>
+          <SupportReportButton correlationId={state.correlationId} compact />
+        </>
+      )}
+    </div>
+  );
 }
 
 // A viewer is titled with the file's name; its folder stands in the meta line.
@@ -1232,6 +1267,7 @@ export function FilesWidget({
   const invalidateGitStatus = useCallback((): void => {
     setGitStatusRevision((revision) => revision + 1);
   }, []);
+  const noteStatusRefusal = useAskAgainOnSessionReturn(invalidateGitStatus);
   const statusRetryRef = useRef<GitReadRetryReport | null>(null);
   const retryGitStatus = useCallback((): void => {
     statusRetryRef.current?.superseded();
@@ -1417,11 +1453,13 @@ export function FilesWidget({
   const failDirectoryRead = useCallback(
     (path: string, error: unknown): void => {
       noteSessionRefusal(error);
-      if (isBrowserSessionWait(error)) refusedForSessionRef.current.add(path);
+      const sessionWait = isBrowserSessionWait(error);
+      if (sessionWait) refusedForSessionRef.current.add(path);
       const refusal = directoryRefusalMessage(error, tGit);
       patchDirectory(path, {
         error: refusal ?? t("filesWidget.error.unableToReadFolder"),
         expectedRefusal: refusal !== null,
+        sessionWait,
         correlationId: correlationIdOf(error),
       });
     },
@@ -1553,6 +1591,7 @@ export function FilesWidget({
       .catch((error: unknown) => {
         retried?.failed(error);
         if (gitStatusRootRef.current !== root || readNumber < shownStatusReadRef.current) return;
+        noteStatusRefusal(error);
         shownStatusReadRef.current = readNumber;
         setGitStatusState((current) => ({
           ...settledStatusRead(current, readNumber < retryStatusReadRef.current),
@@ -1561,7 +1600,7 @@ export function FilesWidget({
           error: errorMessage(error, t),
         }));
       });
-  }, [gitStatusRevision, gitStatusTargetRoot, t]);
+  }, [gitStatusRevision, gitStatusTargetRoot, noteStatusRefusal, t]);
 
   useEffect(() => {
     const onFocus = (): void => invalidateGitStatus();
@@ -2543,23 +2582,12 @@ export function FilesWidget({
               : t("filesWidget.directory.noProjectAvailable")}
           </output>
         ) : null}
-        {state?.error !== null && state?.error !== undefined ? (
-          <div className="files-error" role="alert" style={{ marginLeft: treeIndent(depth) }}>
-            <span>{state.error}</span>
-            {state.expectedRefusal === true ? null : (
-              <>
-                <button
-                  type="button"
-                  className={`files-retry ${presentationStyles.cmpHitTarget}`}
-                  onClick={() => retryDirectory(path)}
-                >
-                  {t("filesWidget.directory.retry")}
-                </button>
-                <SupportReportButton correlationId={state.correlationId} compact />
-              </>
-            )}
-          </div>
-        ) : null}
+        <DirectoryFailure
+          state={state}
+          indent={treeIndent(depth)}
+          onRetry={() => retryDirectory(path)}
+          t={t}
+        />
         {/* Truncation notice sits ABOVE the rows so it is visible as soon as the folder opens
           (audit C353 — below 1000 rows it sat ~24,000px outside the viewport). The count comes
           from the response instead of a hardcoded "1000": the server also truncates early when

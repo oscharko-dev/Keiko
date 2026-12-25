@@ -5,9 +5,11 @@ import { formatMediumDateTime } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
+import { BrowserSessionWait } from "../../BrowserSessionWait";
 import { SupportReportButton } from "../../SupportReportButton";
 import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -145,6 +147,8 @@ function searchableDocumentMessage(label: string, t: I18nTranslate): string {
 
 interface PreviewError {
   readonly denied: boolean;
+  /** Refused only because the browser has to connect again; read again once it has. */
+  readonly sessionWait?: boolean;
   readonly correlationId: string;
 }
 
@@ -162,7 +166,7 @@ function classifyError(error: unknown, requestCorrelationId: string): PreviewErr
     errorKind: bffRequestErrorKind(error),
     errorEvidence: clientErrorEvidence(error),
   });
-  return { denied: false, correlationId };
+  return { denied: false, sessionWait: isBrowserSessionWait(error), correlationId };
 }
 
 // Strips trailing "/" and "\" characters from a root path. Plain string scan from the end
@@ -762,6 +766,7 @@ function PreviewFailure({
   readonly t: I18nTranslate;
 }): ReactNode {
   if (error === null) return null;
+  if (error.sessionWait === true) return <BrowserSessionWait />;
   return (
     <div className="fpv-state fpv-error" role="alert">
       <span>{error.denied ? deniedPreviewMessage(t) : t("filePreview.error.unreadable")}</span>
