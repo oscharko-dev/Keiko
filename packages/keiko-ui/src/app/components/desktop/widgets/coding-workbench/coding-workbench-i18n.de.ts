@@ -2651,11 +2651,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.restore.confirmAction": "Jetzt wiederherstellen",
   "codingWorkbench.revert.cancel": "Abbrechen",
   "codingWorkbench.revert.refused.files-changed":
-    "Keiko hat keine Datei geändert: Eine davon wurde seitdem geändert, oder ein anderer Lauf arbeitet daran. Sieh dir die Änderungen an und passe von Hand an, was du brauchst.",
+    "Keiko hat keine Datei geändert, weil es nicht sicher weiß, ob seitdem eine davon geändert wurde, zum Beispiel durch dich, einen Befehl oder einen anderen Lauf. Sieh dir die Änderungen an und passe von Hand an, was du brauchst.",
   "codingWorkbench.revert.refused.index-changed":
     "Keiko hat keine Datei geändert: Der Git-Index wurde seitdem geändert. Sieh dir die Änderungen in Git an und passe von Hand an, was du brauchst.",
   "codingWorkbench.revert.refused.nothing-left":
-    "Hier gibt es nichts mehr rückgängig zu machen oder wiederherzustellen: Das ist schon geschehen, oder der Stand hat sich geändert. Keine Datei wurde verändert.",
+    "Das Rückgängigmachen oder Wiederherstellen passt nicht mehr, weil sich der Stand inzwischen geändert hat. Keine Datei wurde verändert. Sieh nach, welche Aktion jetzt angeboten wird.",
   "codingWorkbench.revert.refused.not-possible":
     "Die Änderungen dieses Laufs kann Keiko nicht zurücknehmen. Keine Datei wurde verändert; nimm sie mit Git oder im Editor zurück.",
   "codingWorkbench.revert.refused.other":

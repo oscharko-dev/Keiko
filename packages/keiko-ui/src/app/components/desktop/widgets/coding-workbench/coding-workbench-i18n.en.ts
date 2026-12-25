@@ -2558,11 +2558,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.restore.confirmAction": "Restore now",
   "codingWorkbench.revert.cancel": "Cancel",
   "codingWorkbench.revert.refused.files-changed":
-    "Keiko changed no file: one of them has changed since, or another run is working on it. Review the changes and adjust by hand what you need.",
+    "Keiko changed no file, because it can't be sure that none of them has changed since, for example by you, a command or another run. Review the changes and adjust by hand what you need.",
   "codingWorkbench.revert.refused.index-changed":
     "Keiko changed no file: the Git index has changed since. Review the changes in Git and adjust by hand what you need.",
   "codingWorkbench.revert.refused.nothing-left":
-    "There is nothing left to undo or restore: it has already happened, or the state has moved on. No file was changed.",
+    "This undo or restore no longer applies, because the state has moved on. No file was changed. Check which action is offered now.",
   "codingWorkbench.revert.refused.not-possible":
     "Keiko can't undo the changes of this run. No file was changed; take them back with Git or in the Editor.",
   "codingWorkbench.revert.refused.other":

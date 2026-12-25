@@ -1138,24 +1138,25 @@
                 so. When the person has changed one of these files after the end, or one Keiko
                 edited, Undo is refused and says so. A file that only a command or the person
                 changed while Keiko worked goes back as well; the question names it. Naming the file
-                is new work; the server returns only the reason. A refused undo or restore is a calm
-                hint under the card, never the sentence of a refused start, and says why no file
-                changed:
+                is new work; the server returns only the reason. An undo or restore refused as an
+                invalid request is a calm hint under the card, never the sentence of a refused
+                start, and says why no file changed:
                 <ul>
                   <li>
-                    A file changed since, or another run works on it: "Keiko changed no file: one of
-                    them has changed since, or another run is working on it. Review the changes and
-                    adjust by hand what you need." /
+                    Keiko can't confirm the files are unchanged: "Keiko changed no file, because it
+                    can't be sure that none of them has changed since, for example by you, a command
+                    or another run. Review the changes and adjust by hand what you need." /
                     <span lang="de"
-                      >„Keiko hat keine Datei geändert: Eine davon wurde seitdem geändert, oder ein
-                      anderer Lauf arbeitet daran. Sieh dir die Änderungen an und passe von Hand an,
-                      was du brauchst.“</span
+                      >„Keiko hat keine Datei geändert, weil es nicht sicher weiß, ob seitdem eine
+                      davon geändert wurde, zum Beispiel durch dich, einen Befehl oder einen anderen
+                      Lauf. Sieh dir die Änderungen an und passe von Hand an, was du
+                      brauchst.“</span
                     >
                   </li>
                   <li>The Git index changed: the same, naming the Git index and Git.</li>
                   <li>
-                    Nothing left: "There is nothing left to undo or restore: it has already
-                    happened, or the state has moved on. No file was changed."
+                    No longer applies: "This undo or restore no longer applies, because the state
+                    has moved on. No file was changed. Check which action is offered now."
                   </li>
                   <li>
                     Not possible for this run: "Keiko can't undo the changes of this run. No file

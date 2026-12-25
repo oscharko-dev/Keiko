@@ -2253,7 +2253,8 @@ export type CodingWorkbenchRetryWidenedField =
 /**
  * Why an undo or restore changed no file, carried beside the `invalid-intent` failure code as
  * `revertRefusalReason`, so the Workbench can say it instead of the sentence of a refused start:
- * a file changed since (or another run works on it), the Git index changed, nothing is left to
+ * a file cannot be confirmed unchanged (changed since, written by a command, or in use by
+ * another run), the Git index changed, nothing is left to
  * undo or restore, or this run's changes cannot be taken back.
  */
 export const CODING_WORKBENCH_REVERT_REFUSAL_REASONS = [

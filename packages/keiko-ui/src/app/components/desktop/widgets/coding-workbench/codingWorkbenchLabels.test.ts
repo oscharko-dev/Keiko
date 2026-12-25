@@ -1179,9 +1179,9 @@ describe("visibleAlert mutation failures (F-09a)", () => {
   }
 
   it.each([
-    ["files-changed", "Keiko changed no file", "Keiko hat keine Datei geändert"],
+    ["files-changed", "can't be sure", "nicht sicher weiß"],
     ["index-changed", "Git index", "Git-Index"],
-    ["nothing-left", "nothing left to undo", "nichts mehr rückgängig"],
+    ["nothing-left", "no longer applies", "passt nicht mehr"],
     ["not-possible", "can't undo", "nicht zurücknehmen"],
     [undefined, "changed in the meantime", "inzwischen geändert"],
   ] as const)("says why an undo was refused, calmly (%s)", (reason, en, de) => {

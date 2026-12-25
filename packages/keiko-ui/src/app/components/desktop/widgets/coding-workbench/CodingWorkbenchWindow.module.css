@@ -679,7 +679,8 @@ output.helpText {
 /* The report control keeps its words: a long sentence beside it must not break its label apart. */
 .cmpStreamNotice > span,
 .alert > span {
-  flex: none;
+  flex: 0 1 auto;
+  min-inline-size: min(11rem, 45%);
   max-inline-size: 18rem;
 }
 
