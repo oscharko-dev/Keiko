@@ -1032,7 +1032,8 @@
             stays pinned at the top of the column so a long turn never loses its question. When it
             settles, the last row is the turn summary: files changed with their counts, checks run
             or skipped, the duration, and the next actions. It is the thing a developer reviews, so
-            it never folds away.
+            it never folds away. This is today's card. The target folds it into one line, as
+            <a href="#project">the Overview</a> draws it.
           </p>
         </div>
         <div class="wf-rules">
@@ -1848,7 +1849,7 @@ Please also check empty values.</textarea>
                           type="button"
                           class="c-fold-toggle"
                           aria-expanded="false"
-                          aria-controls="ov14"
+                          aria-controls="ov15"
                         >
                           <span
                             class="ico"
@@ -1872,7 +1873,7 @@ Please also check empty values.</textarea>
                           ></span
                         ></span>
                       </div>
-                      <div class="c-fold-body" id="ov14" hidden>
+                      <div class="c-fold-body" id="ov15" hidden>
                         <p
                           class="c-fold-note"
                           data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
@@ -2174,9 +2175,36 @@ received &quot;1.0 s&quot;</pre>
                             </div>
                           </div>
                         </div>
-                        <p class="c-fold-note" data-de="Entwurf · fix/duration-format → dev">
-                          Draft · fix/duration-format → dev
-                        </p>
+                        <div class="c-fold" data-level="quiet">
+                          <div class="c-fold-line">
+                            <button
+                              type="button"
+                              class="c-fold-toggle"
+                              aria-expanded="false"
+                              aria-controls="ov14"
+                            >
+                              <span class="c-fold-nosign" aria-hidden="true"></span
+                              ><span class="c-fold-name" data-de="Entwurf">Draft</span></button
+                            ><span class="c-fold-arrow" aria-hidden="true"
+                              ><span
+                                class="ico"
+                                data-licon="chevronR"
+                                data-size="12"
+                                aria-hidden="true"
+                              ></span
+                            ></span>
+                          </div>
+                          <div class="c-fold-body" id="ov14" hidden>
+                            <p class="c-fold-note" data-de="fix/duration-format → dev">
+                              fix/duration-format → dev
+                            </p>
+                            <div class="c-fold-actions">
+                              <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                                <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
                         <div class="c-fold-actions">
                           <button type="button" class="c-btn c-btn--sm c-btn--ghost">
                             <span data-de="Beide Kommentare anhängen"
@@ -2198,7 +2226,7 @@ received &quot;1.0 s&quot;</pre>
                           type="button"
                           class="c-fold-toggle"
                           aria-expanded="false"
-                          aria-controls="ov22"
+                          aria-controls="ov24"
                         >
                           <span
                             class="ico"
@@ -2222,7 +2250,7 @@ received &quot;1.0 s&quot;</pre>
                           ></span
                         ></span>
                       </div>
-                      <div class="c-fold-body" id="ov22" hidden>
+                      <div class="c-fold-body" id="ov24" hidden>
                         <p
                           class="c-fold-note"
                           data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
@@ -2235,7 +2263,7 @@ received &quot;1.0 s&quot;</pre>
                               type="button"
                               class="c-fold-toggle"
                               aria-expanded="false"
-                              aria-controls="ov18"
+                              aria-controls="ov19"
                             >
                               <span
                                 class="ico"
@@ -2243,8 +2271,7 @@ received &quot;1.0 s&quot;</pre>
                                 data-size="14"
                                 aria-hidden="true"
                               ></span
-                              ><span class="c-fold-name" data-de="12 Prüfungen">12 checks</span
-                              ><span class="c-fold-state" data-de="bestanden">passed</span></button
+                              ><span class="c-fold-name" data-de="Prüfungen">Checks</span></button
                             ><span class="c-fold-arrow" aria-hidden="true"
                               ><span
                                 class="ico"
@@ -2254,42 +2281,7 @@ received &quot;1.0 s&quot;</pre>
                               ></span
                             ></span>
                           </div>
-                          <div class="c-fold-body" id="ov18" hidden>
-                            <div class="c-fold" data-level="done">
-                              <div class="c-fold-line">
-                                <button
-                                  type="button"
-                                  class="c-fold-toggle"
-                                  aria-expanded="false"
-                                  aria-controls="ov15"
-                                >
-                                  <span
-                                    class="ico"
-                                    data-licon="check"
-                                    data-size="14"
-                                    aria-hidden="true"
-                                  ></span
-                                  ><code class="c-fold-name">unit / node 26</code
-                                  ><span class="c-fold-state" data-de="bestanden"
-                                    >passed</span
-                                  ></button
-                                ><span class="c-fold-arrow" aria-hidden="true"
-                                  ><span
-                                    class="ico"
-                                    data-licon="chevronR"
-                                    data-size="12"
-                                    aria-hidden="true"
-                                  ></span
-                                ></span>
-                              </div>
-                              <div class="c-fold-body" id="ov15" hidden>
-                                <div class="c-fold-actions">
-                                  <button type="button" class="c-btn c-btn--sm c-btn--ghost">
-                                    <span data-de="Auf GitHub öffnen">Open on GitHub</span>
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
+                          <div class="c-fold-body" id="ov19" hidden>
                             <div class="c-fold" data-level="done">
                               <div class="c-fold-line">
                                 <button
@@ -2304,7 +2296,7 @@ received &quot;1.0 s&quot;</pre>
                                     data-size="14"
                                     aria-hidden="true"
                                   ></span
-                                  ><code class="c-fold-name">typecheck</code
+                                  ><code class="c-fold-name">unit / node 26</code
                                   ><span class="c-fold-state" data-de="bestanden"
                                     >passed</span
                                   ></button
@@ -2339,7 +2331,7 @@ received &quot;1.0 s&quot;</pre>
                                     data-size="14"
                                     aria-hidden="true"
                                   ></span
-                                  ><code class="c-fold-name">lint</code
+                                  ><code class="c-fold-name">typecheck</code
                                   ><span class="c-fold-state" data-de="bestanden"
                                     >passed</span
                                   ></button
@@ -2353,6 +2345,41 @@ received &quot;1.0 s&quot;</pre>
                                 ></span>
                               </div>
                               <div class="c-fold-body" id="ov17" hidden>
+                                <div class="c-fold-actions">
+                                  <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                                    <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                            <div class="c-fold" data-level="done">
+                              <div class="c-fold-line">
+                                <button
+                                  type="button"
+                                  class="c-fold-toggle"
+                                  aria-expanded="false"
+                                  aria-controls="ov18"
+                                >
+                                  <span
+                                    class="ico"
+                                    data-licon="check"
+                                    data-size="14"
+                                    aria-hidden="true"
+                                  ></span
+                                  ><code class="c-fold-name">lint</code
+                                  ><span class="c-fold-state" data-de="bestanden"
+                                    >passed</span
+                                  ></button
+                                ><span class="c-fold-arrow" aria-hidden="true"
+                                  ><span
+                                    class="ico"
+                                    data-licon="chevronR"
+                                    data-size="12"
+                                    aria-hidden="true"
+                                  ></span
+                                ></span>
+                              </div>
+                              <div class="c-fold-body" id="ov18" hidden>
                                 <div class="c-fold-actions">
                                   <button type="button" class="c-btn c-btn--sm c-btn--ghost">
                                     <span data-de="Auf GitHub öffnen">Open on GitHub</span>
@@ -2374,7 +2401,7 @@ received &quot;1.0 s&quot;</pre>
                               type="button"
                               class="c-fold-toggle"
                               aria-expanded="false"
-                              aria-controls="ov21"
+                              aria-controls="ov22"
                             >
                               <span
                                 class="ico"
@@ -2395,14 +2422,14 @@ received &quot;1.0 s&quot;</pre>
                               ></span
                             ></span>
                           </div>
-                          <div class="c-fold-body" id="ov21" hidden>
+                          <div class="c-fold-body" id="ov22" hidden>
                             <div class="c-fold" data-level="done">
                               <div class="c-fold-line">
                                 <button
                                   type="button"
                                   class="c-fold-toggle"
                                   aria-expanded="false"
-                                  aria-controls="ov19"
+                                  aria-controls="ov20"
                                 >
                                   <span
                                     class="ico"
@@ -2424,7 +2451,7 @@ received &quot;1.0 s&quot;</pre>
                                   ></span
                                 ></span>
                               </div>
-                              <div class="c-fold-body" id="ov19" hidden>
+                              <div class="c-fold-body" id="ov20" hidden>
                                 <figure class="c-fold-raw">
                                   <figcaption>
                                     <span data-de="Kommentar von GitHub, gerade gelesen"
@@ -2447,7 +2474,7 @@ received &quot;1.0 s&quot;</pre>
                                   type="button"
                                   class="c-fold-toggle"
                                   aria-expanded="false"
-                                  aria-controls="ov20"
+                                  aria-controls="ov21"
                                 >
                                   <span
                                     class="ico"
@@ -2469,7 +2496,7 @@ received &quot;1.0 s&quot;</pre>
                                   ></span
                                 ></span>
                               </div>
-                              <div class="c-fold-body" id="ov20" hidden>
+                              <div class="c-fold-body" id="ov21" hidden>
                                 <figure class="c-fold-raw">
                                   <figcaption>
                                     <span data-de="Kommentar von GitHub, gerade gelesen"
@@ -2488,9 +2515,36 @@ received &quot;1.0 s&quot;</pre>
                             </div>
                           </div>
                         </div>
-                        <p class="c-fold-note" data-de="Entwurf · fix/duration-format → dev">
-                          Draft · fix/duration-format → dev
-                        </p>
+                        <div class="c-fold" data-level="quiet">
+                          <div class="c-fold-line">
+                            <button
+                              type="button"
+                              class="c-fold-toggle"
+                              aria-expanded="false"
+                              aria-controls="ov23"
+                            >
+                              <span class="c-fold-nosign" aria-hidden="true"></span
+                              ><span class="c-fold-name" data-de="Entwurf">Draft</span></button
+                            ><span class="c-fold-arrow" aria-hidden="true"
+                              ><span
+                                class="ico"
+                                data-licon="chevronR"
+                                data-size="12"
+                                aria-hidden="true"
+                              ></span
+                            ></span>
+                          </div>
+                          <div class="c-fold-body" id="ov23" hidden>
+                            <p class="c-fold-note" data-de="fix/duration-format → dev">
+                              fix/duration-format → dev
+                            </p>
+                            <div class="c-fold-actions">
+                              <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                                <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2500,7 +2554,7 @@ received &quot;1.0 s&quot;</pre>
                         type="button"
                         class="c-fold-toggle"
                         aria-expanded="false"
-                        aria-controls="ov28"
+                        aria-controls="ov30"
                       >
                         <span
                           class="ico"
@@ -2521,14 +2575,14 @@ received &quot;1.0 s&quot;</pre>
                         ></span
                       ></span>
                     </div>
-                    <div class="c-fold-body" id="ov28" hidden>
+                    <div class="c-fold-body" id="ov30" hidden>
                       <div class="c-fold" data-level="quiet">
                         <div class="c-fold-line">
                           <button
                             type="button"
                             class="c-fold-toggle"
                             aria-expanded="false"
-                            aria-controls="ov23"
+                            aria-controls="ov25"
                           >
                             <span class="c-fold-nosign" aria-hidden="true"></span
                             ><span data-mark="jira" data-size="14" aria-hidden="true"></span
@@ -2543,7 +2597,7 @@ received &quot;1.0 s&quot;</pre>
                             ></span
                           ></span>
                         </div>
-                        <div class="c-fold-body" id="ov23" hidden>
+                        <div class="c-fold-body" id="ov25" hidden>
                           <p class="c-fold-note" data-de="Dauern sind schwer lesbar">
                             Durations are hard to read
                           </p>
@@ -2560,7 +2614,7 @@ received &quot;1.0 s&quot;</pre>
                             type="button"
                             class="c-fold-toggle"
                             aria-expanded="false"
-                            aria-controls="ov24"
+                            aria-controls="ov26"
                           >
                             <span class="c-fold-nosign" aria-hidden="true"></span
                             ><span data-mark="pod" data-size="14" aria-hidden="true"></span
@@ -2578,7 +2632,8 @@ received &quot;1.0 s&quot;</pre>
                             ></span
                           ></span>
                         </div>
-                        <div class="c-fold-body" id="ov24" hidden>
+                        <div class="c-fold-body" id="ov26" hidden>
+                          <p class="c-fold-note" data-de="Knowledge Pod.">Knowledge Pod.</p>
                           <div class="c-fold-actions">
                             <button type="button" class="c-btn c-btn--sm c-btn--ghost">
                               <span data-de="Stellen zeigen">Show the passages</span>
@@ -2592,7 +2647,7 @@ received &quot;1.0 s&quot;</pre>
                             type="button"
                             class="c-fold-toggle"
                             aria-expanded="false"
-                            aria-controls="ov25"
+                            aria-controls="ov27"
                           >
                             <span class="c-fold-nosign" aria-hidden="true"></span
                             ><span data-mark="pod" data-size="14" aria-hidden="true"></span
@@ -2609,12 +2664,12 @@ received &quot;1.0 s&quot;</pre>
                             ></span
                           ></span>
                         </div>
-                        <div class="c-fold-body" id="ov25" hidden>
+                        <div class="c-fold-body" id="ov27" hidden>
                           <p
                             class="c-fold-note"
-                            data-de="Knowledge Pod, in dieser Aufgabe nicht gefragt."
+                            data-de="Knowledge Pod. In dieser Aufgabe nicht gefragt."
                           >
-                            Knowledge Pod, not asked in this task.
+                            Knowledge Pod. Not asked in this task.
                           </p>
                         </div>
                       </div>
@@ -2624,7 +2679,7 @@ received &quot;1.0 s&quot;</pre>
                             type="button"
                             class="c-fold-toggle"
                             aria-expanded="false"
-                            aria-controls="ov26"
+                            aria-controls="ov28"
                           >
                             <span
                               class="ico"
@@ -2646,9 +2701,12 @@ received &quot;1.0 s&quot;</pre>
                             ></span
                           ></span>
                         </div>
-                        <div class="c-fold-body" id="ov26" hidden>
-                          <p class="c-fold-say" data-de="Daraus wurde nichts verwendet.">
-                            Nothing from it was used.
+                        <div class="c-fold-body" id="ov28" hidden>
+                          <p
+                            class="c-fold-say"
+                            data-de="Knowledge Pod. Er hat nicht geantwortet, daraus wurde nichts verwendet."
+                          >
+                            Knowledge Pod. It did not answer, so nothing from it was used.
                           </p>
                         </div>
                       </div>
@@ -2658,7 +2716,7 @@ received &quot;1.0 s&quot;</pre>
                             type="button"
                             class="c-fold-toggle"
                             aria-expanded="false"
-                            aria-controls="ov27"
+                            aria-controls="ov29"
                           >
                             <span class="c-fold-nosign" aria-hidden="true"></span
                             ><span data-mark="confluence" data-size="14" aria-hidden="true"></span
@@ -2675,7 +2733,7 @@ received &quot;1.0 s&quot;</pre>
                             ></span
                           ></span>
                         </div>
-                        <div class="c-fold-body" id="ov27" hidden>
+                        <div class="c-fold-body" id="ov29" hidden>
                           <p
                             class="c-fold-note"
                             data-de="Eine Verbindung, in dieser Aufgabe nicht verwendet."
@@ -2697,7 +2755,7 @@ received &quot;1.0 s&quot;</pre>
                         type="button"
                         class="c-fold-toggle"
                         aria-expanded="false"
-                        aria-controls="ov31"
+                        aria-controls="ov33"
                       >
                         <span class="c-fold-nosign" aria-hidden="true"></span
                         ><span class="c-fold-name" data-de="Dateien">Files</span
@@ -2711,14 +2769,14 @@ received &quot;1.0 s&quot;</pre>
                         ></span
                       ></span>
                     </div>
-                    <div class="c-fold-body" id="ov31" hidden>
+                    <div class="c-fold-body" id="ov33" hidden>
                       <div class="c-fold" data-level="quiet">
                         <div class="c-fold-line">
                           <button
                             type="button"
                             class="c-fold-toggle"
                             aria-expanded="false"
-                            aria-controls="ov29"
+                            aria-controls="ov31"
                           >
                             <span class="c-fold-nosign" aria-hidden="true"></span
                             ><span class="c-fold-name" data-de="duration.ts">duration.ts</span
@@ -2732,7 +2790,7 @@ received &quot;1.0 s&quot;</pre>
                             ></span
                           ></span>
                         </div>
-                        <div class="c-fold-body" id="ov29" hidden>
+                        <div class="c-fold-body" id="ov31" hidden>
                           <p class="c-fold-note" data-de="src/format">src/format</p>
                           <div class="c-fold-actions">
                             <button type="button" class="c-btn c-btn--sm c-btn--ghost">
@@ -2747,7 +2805,7 @@ received &quot;1.0 s&quot;</pre>
                             type="button"
                             class="c-fold-toggle"
                             aria-expanded="false"
-                            aria-controls="ov30"
+                            aria-controls="ov32"
                           >
                             <span class="c-fold-nosign" aria-hidden="true"></span
                             ><span class="c-fold-name" data-de="duration.test.ts"
@@ -2762,7 +2820,7 @@ received &quot;1.0 s&quot;</pre>
                             ></span
                           ></span>
                         </div>
-                        <div class="c-fold-body" id="ov30" hidden>
+                        <div class="c-fold-body" id="ov32" hidden>
                           <p class="c-fold-note" data-de="src/format">src/format</p>
                           <div class="c-fold-actions">
                             <button type="button" class="c-btn c-btn--sm c-btn--ghost">
@@ -2779,7 +2837,7 @@ received &quot;1.0 s&quot;</pre>
                         type="button"
                         class="c-fold-toggle"
                         aria-expanded="false"
-                        aria-controls="ov32"
+                        aria-controls="ov34"
                       >
                         <span class="c-fold-nosign" aria-hidden="true"></span
                         ><span class="c-fold-name" data-de="Diese Aufgabe">This task</span
@@ -2795,13 +2853,11 @@ received &quot;1.0 s&quot;</pre>
                         ></span
                       ></span>
                     </div>
-                    <div class="c-fold-body" id="ov32" hidden>
+                    <div class="c-fold-body" id="ov34" hidden>
                       <p class="c-fold-note" data-de="Ordner keiko, ein eigener lokaler Ordner">
                         Folder keiko, an own local folder
                       </p>
-                      <p class="c-fold-note" data-de="Branch fix/duration-format, von dev">
-                        Branch fix/duration-format, from dev
-                      </p>
+                      <p class="c-fold-note" data-de="Von dev abgezweigt">Branched from dev</p>
                       <p class="c-fold-note" data-de="Kontext zu 38 % belegt">Context 38% used</p>
                       <div class="c-fold-actions">
                         <button type="button" class="c-btn c-btn--sm c-btn--ghost">
@@ -2851,25 +2907,132 @@ received &quot;1.0 s&quot;</pre>
                     </div>
                   </div>
                   <div class="" data-show="closed red fixed">
-                    <div class="wf-turn">
-                      <div class="hd">
-                        <b data-de="2 Dateien geändert">2 files changed</b
-                        ><span><span class="wf-add">+6</span> <span class="wf-del">−2</span></span>
-                      </div>
-                      <ul class="wf-checks">
-                        <li class="ok">
+                    <div class="c-fold" data-level="done">
+                      <div class="c-fold-line">
+                        <button
+                          type="button"
+                          class="c-fold-toggle"
+                          aria-expanded="false"
+                          aria-controls="tn4"
+                        >
                           <span
                             class="ico"
                             data-licon="check"
                             data-size="14"
                             aria-hidden="true"
                           ></span
-                          ><span data-de="Tests bestanden">Tests passed</span>
-                        </li>
-                      </ul>
-                      <div class="acts">
-                        <span class="wf-btn" data-de="Änderungen ansehen">Review changes</span
-                        ><span class="wf-btn ghost last" data-de="Rückgängig machen">Undo</span>
+                          ><span class="c-fold-name" data-de="2 Dateien geändert"
+                            >2 files changed</span
+                          ><span class="c-fold-state" data-de="Tests bestanden"
+                            >tests passed</span
+                          ></button
+                        ><button type="button" class="c-btn c-btn--sm">
+                          <span data-de="Änderungen ansehen">Review changes</span></button
+                        ><span class="c-fold-arrow" aria-hidden="true"
+                          ><span
+                            class="ico"
+                            data-licon="chevronR"
+                            data-size="12"
+                            aria-hidden="true"
+                          ></span
+                        ></span>
+                      </div>
+                      <div class="c-fold-body" id="tn4" hidden>
+                        <div class="c-fold" data-level="quiet">
+                          <div class="c-fold-line">
+                            <button
+                              type="button"
+                              class="c-fold-toggle"
+                              aria-expanded="false"
+                              aria-controls="tn1"
+                            >
+                              <span class="c-fold-nosign" aria-hidden="true"></span
+                              ><span class="c-fold-name" data-de="duration.ts">duration.ts</span
+                              ><span class="c-fold-state" data-de="+4 −2">+4 −2</span></button
+                            ><span class="c-fold-arrow" aria-hidden="true"
+                              ><span
+                                class="ico"
+                                data-licon="chevronR"
+                                data-size="12"
+                                aria-hidden="true"
+                              ></span
+                            ></span>
+                          </div>
+                          <div class="c-fold-body" id="tn1" hidden>
+                            <p class="c-fold-note" data-de="src/format">src/format</p>
+                            <div class="c-fold-actions">
+                              <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                                <span data-de="Diff zeigen">Show diff</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="c-fold" data-level="quiet">
+                          <div class="c-fold-line">
+                            <button
+                              type="button"
+                              class="c-fold-toggle"
+                              aria-expanded="false"
+                              aria-controls="tn2"
+                            >
+                              <span class="c-fold-nosign" aria-hidden="true"></span
+                              ><span class="c-fold-name" data-de="duration.test.ts"
+                                >duration.test.ts</span
+                              ><span class="c-fold-state" data-de="+2">+2</span></button
+                            ><span class="c-fold-arrow" aria-hidden="true"
+                              ><span
+                                class="ico"
+                                data-licon="chevronR"
+                                data-size="12"
+                                aria-hidden="true"
+                              ></span
+                            ></span>
+                          </div>
+                          <div class="c-fold-body" id="tn2" hidden>
+                            <p class="c-fold-note" data-de="src/format">src/format</p>
+                            <div class="c-fold-actions">
+                              <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                                <span data-de="Diff zeigen">Show diff</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="c-fold" data-level="done">
+                          <div class="c-fold-line">
+                            <button
+                              type="button"
+                              class="c-fold-toggle"
+                              aria-expanded="false"
+                              aria-controls="tn3"
+                            >
+                              <span
+                                class="ico"
+                                data-licon="check"
+                                data-size="14"
+                                aria-hidden="true"
+                              ></span
+                              ><span class="c-fold-name" data-de="Tests">Tests</span
+                              ><span class="c-fold-state" data-de="bestanden">passed</span></button
+                            ><span class="c-fold-arrow" aria-hidden="true"
+                              ><span
+                                class="ico"
+                                data-licon="chevronR"
+                                data-size="12"
+                                aria-hidden="true"
+                              ></span
+                            ></span>
+                          </div>
+                          <div class="c-fold-body" id="tn3" hidden>
+                            <p class="c-fold-note" data-de="Auf diesem Rechner ausgeführt.">
+                              Run on this computer.
+                            </p>
+                          </div>
+                        </div>
+                        <div class="c-fold-actions">
+                          <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                            <span data-de="Rückgängig machen">Undo</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -3101,10 +3264,9 @@ received &quot;1.0 s&quot;</pre>
                 was used.
               </li>
               <li>
-                One button per line, never filled: the run's own failed check carries it in the
-                conversation, a failed check on GitHub and the review carry it here. While a
-                decision waits, its card carries the green rule. The send button is filled only when
-                there is text to send.
+                In the column, one button per line, never filled: a failed check on GitHub carries
+                it, then the review. While a decision waits, its card carries the green rule. The
+                send button is filled only when there is text to send.
               </li>
               <li>
                 “Fix it” („Beheben lassen“) puts the error text or comment into its own field above
@@ -3150,7 +3312,8 @@ received &quot;1.0 s&quot;</pre>
                 is set by the person.
               </li>
               <li>
-                A subagent row opens its report; its own steps follow once the feed carries them.
+                A subagent row opens a sentence on its work, a finished one offers its report; its
+                own steps follow once the feed carries them.
               </li>
             </ul>
           </div>
@@ -3299,6 +3462,11 @@ received &quot;1.0 s&quot;</pre>
               <td>A read for this place: today the screen gets counts only</td>
             </tr>
             <tr>
+              <td>Reply to a comment</td>
+              <td>github.reply-to-review-comment, for the chat and the agent</td>
+              <td>A button on the comment's line, with its confirmation</td>
+            </tr>
+            <tr>
               <td>Mark ready for review</td>
               <td>Mark-ready route, today in the handover card</td>
               <td>Nothing</td>
@@ -3368,6 +3536,12 @@ received &quot;1.0 s&quot;</pre>
               <td>2 days</td>
             </tr>
             <tr>
+              <td>Reply to a comment</td>
+              <td>The existing reply operation plus its confirmation in the dock</td>
+              <td>M</td>
+              <td>2 days</td>
+            </tr>
+            <tr>
               <td>Recognise a pull request Keiko did not create</td>
               <td>Look up the open pull request of the branch when the column opens</td>
               <td>M</td>
@@ -3421,6 +3595,10 @@ received &quot;1.0 s&quot;</pre>
             <tr>
               <td>Run failed jobs again</td>
               <td>chat only: github.rerun-failed-jobs</td>
+            </tr>
+            <tr>
+              <td>Reply to a comment</td>
+              <td>chat only: github.reply-to-review-comment</td>
             </tr>
           </tbody>
         </table>

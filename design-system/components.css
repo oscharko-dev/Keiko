@@ -1394,7 +1394,8 @@ output > .c-msg-tx {
   flex: 1;
   flex-wrap: wrap;
   gap: 2px 8px;
-  align-items: center;
+  align-items: baseline;
+  align-content: center;
   min-width: 0;
   min-height: 32px;
   padding: 3px 6px;
@@ -1409,10 +1410,13 @@ output > .c-msg-tx {
 .c-fold-toggle:hover {
   background: var(--card-2);
 }
+/* Name and state share a baseline; signs and marks sit in the middle of the line. */
 .c-fold-toggle > .ico,
 .c-fold-toggle > .c-live,
-.c-fold-toggle > [data-mark] {
+.c-fold-toggle > [data-mark],
+.c-fold-toggle > .c-fold-nosign {
   flex: none;
+  align-self: center;
 }
 .c-fold-toggle > .ico {
   color: var(--fg-muted);
@@ -1525,11 +1529,22 @@ output > .c-msg-tx {
   flex: none;
 }
 
+/* One edge per level: the room for a sign exists only where some line of the level has one. */
+:not(:has(> .c-fold > .c-fold-line > .c-fold-toggle > :is(.ico, .c-live)))
+  > .c-fold
+  > .c-fold-line
+  > .c-fold-toggle
+  > .c-fold-nosign,
 .c-fold-pick .c-fold-nosign {
   display: none;
 }
 
-/* Narrow places: state and arrow keep their place, the button takes its own line. */
+/* Red words stand on the line that raises the alarm; the lines below keep the red sign. */
+.c-fold-body .c-fold[data-level="error"] > .c-fold-line > .c-fold-toggle > .c-fold-state {
+  color: var(--fg-muted);
+}
+
+/* Narrow places: the arrow stays, a long state may wrap below the name, the button takes its own line. */
 @container c-fold (max-width: 440px) {
   .c-fold-line {
     flex-wrap: wrap;

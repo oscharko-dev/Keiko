@@ -11,6 +11,7 @@ const root = resolve(__dirname, "../../design-system");
 const RAW = "pre, blockquote, .c-fold-raw";
 const LINK_LABEL =
   /^(Open on GitHub|Open in Jira|Open the search in Jira|Check on GitHub|Check in Jira|Resolve on GitHub)$/;
+const LEVELS = ["error", "warning", "info", "run", "ok", "done", "quiet"];
 const RANK: Record<string, number> = { error: 2, warning: 1 };
 // The one place that shows a line opened step by step, to compare the levels.
 const LEVEL_DEMO = "#cr-levels";
@@ -41,7 +42,7 @@ function parts(fold: Element): { line: Element; toggle: Element; body: Element }
 
 function linksOut(root: Element): Element[] {
   return [...root.querySelectorAll("a[href^='http'], button")].filter(
-    (hit) => hit.matches("a") || LINK_LABEL.test(hit.textContent.trim()),
+    (hit) => hit.matches("a") || LINK_LABEL.test(hit.textContent.replace(/\s+/g, " ").trim()),
   );
 }
 
@@ -52,6 +53,22 @@ function lineFaults(line: Element, name: string): string[] {
   if (line.querySelector(`${RAW}, .c-fold-say`)) faults.push(`${name}: text on the closed line`);
   if (linksOut(line).length > 0) faults.push(`${name}: link out on a line`);
   if (line.querySelector(".c-btn--primary")) faults.push(`${name}: filled button on a line`);
+  return faults;
+}
+
+function buildFaults(fold: Element, line: Element, body: Element, name: string): string[] {
+  const faults: string[] = [];
+  if (!LEVELS.includes(fold.getAttribute("data-level") ?? ""))
+    faults.push(`${name}: unknown level`);
+  if (!line.querySelector(".c-fold-name") || !line.querySelector(".c-fold-arrow")) {
+    faults.push(`${name}: a line without name or arrow`);
+  }
+  if (line.querySelector("p, button:not(.c-fold-toggle, .c-btn)")) {
+    faults.push(`${name}: a foreign part on the line`);
+  }
+  if (fold.hasAttribute("data-ask") && !body.querySelector(".c-btn")) {
+    faults.push(`${name}: a question without a button`);
+  }
   return faults;
 }
 
@@ -83,16 +100,27 @@ function bodyFaults(fold: Element, body: Element, name: string): string[] {
   return faults;
 }
 
+// Original text and links out live inside a line's body, never loose beside the lines.
+function looseFaults(page: Document): string[] {
+  return [...page.querySelectorAll(".ds-fold-panel, .wf-side-list")].flatMap((panel) =>
+    [...panel.querySelectorAll(RAW), ...linksOut(panel)]
+      .filter((hit) => !hit.closest(".c-fold-body"))
+      .map(() => "original text or link beside the lines"),
+  );
+}
+
 function faultsOf(page: Document): string[] {
   const ids = [...page.querySelectorAll(".c-fold-body")].map((body) => body.id);
   const doubled = ids.filter((id, at) => ids.indexOf(id) !== at).map((id) => `${id}: id twice`);
   return doubled.concat(
+    looseFaults(page),
     [...page.querySelectorAll(".c-fold")].flatMap((fold) => {
       const name = fold.querySelector(".c-fold-name")?.textContent ?? "(unnamed)";
       const built = parts(fold);
       if (!built) return [`${name}: not built as a line with its body`];
       return [
         ...lineFaults(built.line, name),
+        ...buildFaults(fold, built.line, built.body, name),
         ...openFaults(fold, built.toggle, built.body, name),
         ...bodyFaults(fold, built.body, name),
       ];
@@ -140,18 +168,23 @@ describe("depth on demand", () => {
   });
 
   it("keeps the first level of the Overview to such lines", () => {
-    const list = parse(read("coding-workbench-frame.html")).querySelector(".wf-side-list");
-    expect(list?.querySelectorAll(".c-fold").length).toBeGreaterThan(0);
-    expect(list && looseInOverview(list)).toEqual([]);
+    const lists = [...parse(read("coding-workbench-frame.html")).querySelectorAll(".wf-side-list")];
+    expect(lists.length).toBeGreaterThan(0);
+    for (const list of lists) {
+      expect(list.querySelectorAll(".c-fold").length).toBeGreaterThan(0);
+      expect(looseInOverview(list)).toEqual([]);
+    }
   });
 
-  it.each(['<p class="x">loose</p>', '<div data-show="red"></div>', '<div class="wf-item"></div>'])(
-    "does not take %s for a line of the Overview",
-    (loose) => {
-      const list = parse(`<div class="wf-side-list">${loose}</div>`).querySelector(".wf-side-list");
-      expect(list && looseInOverview(list)).not.toEqual([]);
-    },
-  );
+  it.each([
+    '<p class="x">loose</p>',
+    '<div data-show="red"></div>',
+    '<div class="wf-item"></div>',
+    '<div data-show="red"><p></p></div>',
+  ])("does not take %s for a line of the Overview", (loose) => {
+    const list = parse(`<div class="wf-side-list">${loose}</div>`).querySelector(".wf-side-list");
+    expect(list && looseInOverview(list)).not.toEqual([]);
+  });
 
   const fold = ({
     line = "",
@@ -160,16 +193,39 @@ describe("depth on demand", () => {
     level = "quiet",
     attrs = "",
     id = "b",
+    arrow = '<span class="c-fold-arrow"><i></i></span>',
   } = {}): string => `<div class="c-fold" data-level="${level}" ${attrs}><div class="c-fold-line">
-    <button class="c-fold-toggle" aria-expanded="${String(open)}" aria-controls="${id}"></button>
-    ${line}</div><div class="c-fold-body" id="${id}" ${open ? "" : "hidden"}>${body}</div></div>`;
+    <button class="c-fold-toggle" aria-expanded="${String(open)}" aria-controls="${id}">
+    <span class="c-fold-name">${id}</span></button>${line}${arrow}</div>
+    <div class="c-fold-body" id="${id}" ${open ? "" : "hidden"}>${body}</div></div>`;
   const inner = fold({ id: "c" });
   const two = '<b class="c-btn"></b><b class="c-btn"></b>';
+
+  it("finds nothing wrong with a line built as the rule says", () => {
+    const sound = fold({ level: "error", body: fold({ id: "c", level: "warning" }) });
+    expect(faultsOf(parse(sound))).toEqual([]);
+  });
 
   it.each([
     ["two states", fold({ line: '<i class="c-fold-state"></i><i class="c-fold-state"></i>' })],
     ["two buttons on a line", fold({ line: two })],
     ["text on the closed line", fold({ line: "<pre>log</pre>" })],
+    ["text on the closed line", fold({ line: "<blockquote>q</blockquote>" })],
+    ["text on the closed line", fold({ line: '<i class="c-fold-raw"></i>' })],
+    ["text on the closed line", fold({ line: '<i class="c-fold-say"></i>' })],
+    [
+      "link out on a line",
+      fold({ line: '<button class="c-btn">Open the search\n in Jira</button>' }),
+    ],
+    ["link out on a line", fold({ line: '<button class="c-btn">Open on GitHub</button>' })],
+    ["link out on a line", fold({ line: '<button class="c-btn">Check on GitHub</button>' })],
+    ["link out on a line", fold({ line: '<button class="c-btn">Check in Jira</button>' })],
+    ["a worse problem hides inside", fold({ body: fold({ id: "c", level: "warning" }) })],
+    ["unknown level", fold({ level: "eror" })],
+    ["a line without name or arrow", fold({ arrow: "" })],
+    ["a foreign part on the line", fold({ line: "<p>x</p>" })],
+    ["a question without a button", fold({ attrs: "data-ask", open: true })],
+    ["original text or link beside", `<div class="ds-fold-panel">${fold({})}<pre></pre></div>`],
     ["link out on a line", fold({ line: "<button>Open in Jira</button>" })],
     ["link out on a line", fold({ line: "<button>Resolve on GitHub</button>" })],
     ["filled button on a line", fold({ line: '<b class="c-btn--primary"></b>' })],
@@ -190,14 +246,22 @@ describe("depth on demand", () => {
     expect(faultsOf(parse(html)).join("\n")).toContain(fault);
   });
 
-  it("opens and closes a line from its name and from its arrow", () => {
-    document.body.innerHTML = fold({ line: '<span class="c-fold-arrow"><i></i></span>' });
+  it("opens and closes its own line from the name and from the arrow, never from a button", () => {
+    document.body.innerHTML = fold({
+      id: "outer",
+      body: fold({ line: '<b class="c-btn"></b>' }),
+      open: true,
+    });
     runInThisContext(read("fold.js"));
-    const toggle = document.querySelector<HTMLButtonElement>(".c-fold-toggle");
     const body = document.getElementById("b");
-    toggle?.click();
-    expect([toggle?.getAttribute("aria-expanded"), body?.hidden]).toEqual(["true", false]);
-    document.querySelector<HTMLElement>(".c-fold-arrow i")?.click();
-    expect([toggle?.getAttribute("aria-expanded"), body?.hidden]).toEqual(["false", true]);
+    const inside = (selector: string): HTMLElement | null =>
+      document.querySelector<HTMLElement>(`#outer ${selector}`);
+    const outer = document.querySelector('[aria-controls="outer"]');
+    inside(".c-btn")?.click();
+    expect(body?.hidden).toBe(true);
+    inside(".c-fold-name")?.click();
+    expect(body?.hidden).toBe(false);
+    inside(".c-fold-arrow i")?.click();
+    expect([body?.hidden, outer?.getAttribute("aria-expanded")]).toEqual([true, "true"]);
   });
 });

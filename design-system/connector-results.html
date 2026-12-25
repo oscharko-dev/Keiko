@@ -144,9 +144,10 @@
             </div>
             <p
               class="ds-fold-answer"
-              data-de="Zwei Prüfungen schlagen fehl, beide an der neuen Rundung."
+              data-de="Zwei Prüfungen schlagen fehl: ein Unit-Test an der neuen Rundung, und der Windows-Durchlauf hat zu lange gedauert."
             >
-              Two checks fail, both on the new rounding.
+              Two checks fail: a unit test on the new rounding, and the Windows end-to-end run took
+              too long.
             </p>
             <div class="c-fold" data-level="error" id="cr-pr-failed">
               <div class="c-fold-line">
@@ -229,7 +230,7 @@
                             >
                           </figcaption>
                           <pre>
-AssertionError: expected '0.4 s' to equal '0.40 s'
+AssertionError: expected '0.42 s' to equal '0.4 s'
   at src/format/duration.test.ts:41</pre>
                         </figure>
                         <div class="c-fold-actions">
@@ -679,7 +680,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                             >
                           </figcaption>
                           <pre>
-AssertionError: expected '0.4 s' to equal '0.40 s'
+AssertionError: expected '0.42 s' to equal '0.4 s'
   at src/format/duration.test.ts:41</pre>
                         </figure>
                         <div class="c-fold-actions">
@@ -987,7 +988,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                             >
                           </figcaption>
                           <pre>
-AssertionError: expected '0.4 s' to equal '0.40 s'
+AssertionError: expected '0.42 s' to equal '0.4 s'
   at src/format/duration.test.ts:41</pre>
                         </figure>
                         <div class="c-fold-actions">
@@ -1295,7 +1296,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                             >
                           </figcaption>
                           <pre>
-AssertionError: expected '0.4 s' to equal '0.40 s'
+AssertionError: expected '0.42 s' to equal '0.4 s'
   at src/format/duration.test.ts:41</pre>
                         </figure>
                         <div class="c-fold-actions">
@@ -1603,7 +1604,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                             >
                           </figcaption>
                           <pre>
-AssertionError: expected '0.4 s' to equal '0.40 s'
+AssertionError: expected '0.42 s' to equal '0.4 s'
   at src/format/duration.test.ts:41</pre>
                         </figure>
                         <div class="c-fold-actions">
@@ -2217,7 +2218,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 </p>
                 <div class="c-fold-actions">
                   <button type="button" class="c-btn c-btn--sm c-btn--ghost">
-                    <span data-de="Bereit zum Review melden">Mark ready for review</span>
+                    <span data-de="Zum Review freigeben">Mark ready for review</span>
                   </button>
                 </div>
               </div>
@@ -2575,7 +2576,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 </p>
               </div>
             </div>
-            <div class="c-fold" data-level="quiet">
+            <div class="c-fold" data-level="error">
               <div class="c-fold-line">
                 <button
                   type="button"
@@ -2583,7 +2584,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   aria-expanded="false"
                   aria-controls="f75"
                 >
-                  <span class="c-fold-nosign" aria-hidden="true"></span
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
                   ><code class="c-fold-name">nightly</code
                   ><span class="c-fold-state" data-de="abgebrochen">cancelled</span></button
                 ><span class="c-fold-arrow" aria-hidden="true"
@@ -2591,8 +2592,35 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ></span>
               </div>
               <div class="c-fold-body" id="f75" hidden>
-                <p class="c-fold-say" data-de="Er wurde vor dem Ende abgebrochen.">
-                  It was stopped before it finished.
+                <p
+                  class="c-fold-say"
+                  data-de="Er wurde vor dem Ende abgebrochen und zählt als fehlgeschlagen."
+                >
+                  It was stopped before it finished, which counts as failed.
+                </p>
+              </div>
+            </div>
+            <div class="c-fold" data-level="error">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="f76"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><code class="c-fold-name">licence-scan</code
+                  ><span class="c-fold-state" data-de="veraltet">stale</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f76" hidden>
+                <p
+                  class="c-fold-say"
+                  data-de="GitHub hat das Ergebnis als veraltet markiert, das zählt als fehlgeschlagen."
+                >
+                  GitHub marked the result out of date, which counts as failed.
                 </p>
               </div>
             </div>
@@ -2602,7 +2630,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   type="button"
                   class="c-fold-toggle"
                   aria-expanded="false"
-                  aria-controls="f76"
+                  aria-controls="f77"
                 >
                   <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
                   ><code class="c-fold-name">typecheck</code
@@ -2611,7 +2639,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
                 ></span>
               </div>
-              <div class="c-fold-body" id="f76" hidden>
+              <div class="c-fold-body" id="f77" hidden>
                 <p class="c-fold-say" data-de="Nichts gefunden.">Nothing was found.</p>
               </div>
             </div>
@@ -2633,7 +2661,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
         <div class="card ds-fold-panel" id="cr-review-states">
           <div class="c-fold" data-level="warning" id="cr-reviews">
             <div class="c-fold-line">
-              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f82">
+              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f83">
                 <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
                 ><span class="c-fold-name" data-de="Reviews zu #412">Reviews of #412</span
@@ -2644,14 +2672,14 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f82" hidden>
+            <div class="c-fold-body" id="f83" hidden>
               <div class="c-fold" data-level="warning">
                 <div class="c-fold-line">
                   <button
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f77"
+                    aria-controls="f78"
                   >
                     <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="M. Weber">M. Weber</span
@@ -2667,7 +2695,10 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f77" hidden>
+                <div class="c-fold-body" id="f78" hidden>
+                  <p class="c-fold-say" data-de="Verlangt, das alte Format über 10 s zu behalten.">
+                    Asks to keep the old format above 10 s.
+                  </p>
                   <div class="c-fold-actions">
                     <button type="button" class="c-btn c-btn--sm c-btn--ghost">
                       <span data-de="Auf GitHub öffnen">Open on GitHub</span>
@@ -2681,39 +2712,11 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f78"
+                    aria-controls="f79"
                   >
                     <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="J. Novak">J. Novak</span
                     ><span class="c-fold-state" data-de="freigegeben">approved</span></button
-                  ><span class="c-fold-arrow" aria-hidden="true"
-                    ><span
-                      class="ico"
-                      data-licon="chevronR"
-                      data-size="12"
-                      aria-hidden="true"
-                    ></span
-                  ></span>
-                </div>
-                <div class="c-fold-body" id="f78" hidden>
-                  <div class="c-fold-actions">
-                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
-                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div class="c-fold" data-level="quiet">
-                <div class="c-fold-line">
-                  <button
-                    type="button"
-                    class="c-fold-toggle"
-                    aria-expanded="false"
-                    aria-controls="f79"
-                  >
-                    <span class="c-fold-nosign" aria-hidden="true"></span
-                    ><span class="c-fold-name" data-de="A. Kowalski">A. Kowalski</span
-                    ><span class="c-fold-state" data-de="kommentiert">commented</span></button
                   ><span class="c-fold-arrow" aria-hidden="true"
                     ><span
                       class="ico"
@@ -2740,10 +2743,8 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     aria-controls="f80"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
-                    ><span class="c-fold-name" data-de="S. Ng">S. Ng</span
-                    ><span class="c-fold-state" data-de="verworfen, zählt nicht mehr"
-                      >dismissed, no longer counts</span
-                    ></button
+                    ><span class="c-fold-name" data-de="A. Kowalski">A. Kowalski</span
+                    ><span class="c-fold-state" data-de="kommentiert">commented</span></button
                   ><span class="c-fold-arrow" aria-hidden="true"
                     ><span
                       class="ico"
@@ -2761,7 +2762,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   </div>
                 </div>
               </div>
-              <div class="c-fold" data-level="info">
+              <div class="c-fold" data-level="quiet">
                 <div class="c-fold-line">
                   <button
                     type="button"
@@ -2769,10 +2770,10 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     aria-expanded="false"
                     aria-controls="f81"
                   >
-                    <span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
-                    ><span class="c-fold-name" data-de="team-pricing">team-pricing</span
-                    ><span class="c-fold-state" data-de="angefragt, ohne Antwort"
-                      >asked, no answer yet</span
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="S. Ng">S. Ng</span
+                    ><span class="c-fold-state" data-de="verworfen, zählt nicht mehr"
+                      >dismissed, no longer counts</span
                     ></button
                   ><span class="c-fold-arrow" aria-hidden="true"
                     ><span
@@ -2791,6 +2792,36 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   </div>
                 </div>
               </div>
+              <div class="c-fold" data-level="info">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f82"
+                  >
+                    <span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="team-pricing">team-pricing</span
+                    ><span class="c-fold-state" data-de="angefragt, ohne Antwort"
+                      >asked, no answer yet</span
+                    ></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f82" hidden>
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Auf GitHub öffnen">Open on GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
               <p
                 class="c-fold-note"
                 data-de="1 von 2 nötigen Freigaben. Die von M. Weber verlangte Änderung blockiert das Zusammenführen noch."
@@ -2801,7 +2832,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
           </div>
           <div class="c-fold" data-level="quiet">
             <div class="c-fold-line">
-              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f86">
+              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f87">
                 <span class="c-fold-nosign" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
                 ><span class="c-fold-name" data-de="Dein Review zu #412">Your review of #412</span
@@ -2812,35 +2843,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f86" hidden>
-              <div class="c-fold" data-level="quiet">
-                <div class="c-fold-line">
-                  <button
-                    type="button"
-                    class="c-fold-toggle"
-                    aria-expanded="false"
-                    aria-controls="f83"
-                  >
-                    <span class="c-fold-nosign" aria-hidden="true"></span
-                    ><code class="c-fold-name">duration.ts:28</code></button
-                  ><span class="c-fold-arrow" aria-hidden="true"
-                    ><span
-                      class="ico"
-                      data-licon="chevronR"
-                      data-size="12"
-                      aria-hidden="true"
-                    ></span
-                  ></span>
-                </div>
-                <div class="c-fold-body" id="f83" hidden>
-                  <figure class="c-fold-raw">
-                    <figcaption>
-                      <span data-de="Dein ausstehender Kommentar">Your pending comment</span>
-                    </figcaption>
-                    <blockquote>Keep the old format above 10 s?</blockquote>
-                  </figure>
-                </div>
-              </div>
+            <div class="c-fold-body" id="f87" hidden>
               <div class="c-fold" data-level="quiet">
                 <div class="c-fold-line">
                   <button
@@ -2850,7 +2853,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     aria-controls="f84"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
-                    ><code class="c-fold-name">duration.ts:41</code></button
+                    ><code class="c-fold-name">duration.ts:28</code></button
                   ><span class="c-fold-arrow" aria-hidden="true"
                     ><span
                       class="ico"
@@ -2865,7 +2868,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     <figcaption>
                       <span data-de="Dein ausstehender Kommentar">Your pending comment</span>
                     </figcaption>
-                    <blockquote>This test needs the rounded value.</blockquote>
+                    <blockquote>Keep the old format above 10 s?</blockquote>
                   </figure>
                 </div>
               </div>
@@ -2878,7 +2881,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     aria-controls="f85"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
-                    ><code class="c-fold-name">README.md:12</code></button
+                    ><code class="c-fold-name">duration.ts:41</code></button
                   ><span class="c-fold-arrow" aria-hidden="true"
                     ><span
                       class="ico"
@@ -2889,6 +2892,34 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ></span>
                 </div>
                 <div class="c-fold-body" id="f85" hidden>
+                  <figure class="c-fold-raw">
+                    <figcaption>
+                      <span data-de="Dein ausstehender Kommentar">Your pending comment</span>
+                    </figcaption>
+                    <blockquote>This test needs the rounded value.</blockquote>
+                  </figure>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f86"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><code class="c-fold-name">README.md:12</code></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f86" hidden>
                   <figure class="c-fold-raw">
                     <figcaption>
                       <span data-de="Dein ausstehender Kommentar">Your pending comment</span>
@@ -2915,7 +2946,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
           </div>
           <div class="c-fold" data-level="warning">
             <div class="c-fold-line">
-              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f88">
+              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f89">
                 <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
                 ><code class="c-fold-name">#412 · duration.ts:28</code
@@ -2926,7 +2957,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f88" hidden>
+            <div class="c-fold-body" id="f89" hidden>
               <p class="c-fold-say" data-de="M. Weber verlangt hier eine Änderung.">
                 M. Weber asks for a change here.
               </p>
@@ -2936,7 +2967,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f87"
+                    aria-controls="f88"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Text">Text</span></button
@@ -2949,7 +2980,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f87" hidden>
+                <div class="c-fold-body" id="f88" hidden>
                   <figure class="c-fold-raw">
                     <figcaption>
                       <span data-de="Kommentar von GitHub">Comment from GitHub</span> · M. Weber
@@ -2971,7 +3002,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
           </div>
           <div class="c-fold" data-level="done">
             <div class="c-fold-line">
-              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f91">
+              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f92">
                 <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
                 ><span class="c-fold-name" data-de="Erledigt">Resolved</span
@@ -2980,14 +3011,14 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f91" hidden>
+            <div class="c-fold-body" id="f92" hidden>
               <div class="c-fold" data-level="done">
                 <div class="c-fold-line">
                   <button
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f89"
+                    aria-controls="f90"
                   >
                     <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
                     ><code class="c-fold-name">duration.ts:12</code
@@ -3001,7 +3032,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f89" hidden>
+                <div class="c-fold-body" id="f90" hidden>
                   <figure class="c-fold-raw">
                     <figcaption>
                       <span data-de="Kommentar von GitHub, erledigt"
@@ -3024,7 +3055,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f90"
+                    aria-controls="f91"
                   >
                     <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
                     ><code class="c-fold-name">README.md:3</code
@@ -3038,7 +3069,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f90" hidden>
+                <div class="c-fold-body" id="f91" hidden>
                   <figure class="c-fold-raw">
                     <figcaption>
                       <span data-de="Kommentar von GitHub, zu einem älteren Stand"
@@ -3059,7 +3090,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
           </div>
           <div class="c-fold" data-level="quiet">
             <div class="c-fold-line">
-              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f97">
+              <button type="button" class="c-fold-toggle" aria-expanded="false" aria-controls="f98">
                 <span class="c-fold-nosign" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
                 ><span class="c-fold-name" data-de="Kommentare">Comments</span
@@ -3070,14 +3101,14 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f97" hidden>
+            <div class="c-fold-body" id="f98" hidden>
               <div class="c-fold" data-level="quiet">
                 <div class="c-fold-line">
                   <button
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f92"
+                    aria-controls="f93"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Kommentar von M. Weber"
@@ -3094,7 +3125,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f92" hidden>
+                <div class="c-fold-body" id="f93" hidden>
                   <figure class="c-fold-raw">
                     <figcaption>
                       <span data-de="Kommentar von GitHub">Comment from GitHub</span> · M. Weber
@@ -3114,7 +3145,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f93"
+                    aria-controls="f94"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Kommentar von J. Novak"
@@ -3131,7 +3162,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f93" hidden>
+                <div class="c-fold-body" id="f94" hidden>
                   <figure class="c-fold-raw">
                     <figcaption>
                       <span data-de="Kommentar von GitHub">Comment from GitHub</span> · J. Novak
@@ -3151,7 +3182,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f94"
+                    aria-controls="f95"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Kommentar von A. Kowalski"
@@ -3166,7 +3197,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f94" hidden>
+                <div class="c-fold-body" id="f95" hidden>
                   <figure class="c-fold-raw">
                     <figcaption>
                       <span data-de="Kommentar von GitHub">Comment from GitHub</span> · A. Kowalski
@@ -3186,7 +3217,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f95"
+                    aria-controls="f96"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Kommentar von M. Weber"
@@ -3201,7 +3232,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f95" hidden>
+                <div class="c-fold-body" id="f96" hidden>
                   <figure class="c-fold-raw">
                     <figcaption>
                       <span data-de="Kommentar von GitHub">Comment from GitHub</span> · M. Weber
@@ -3221,7 +3252,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f96"
+                    aria-controls="f97"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Kommentar von J. Novak"
@@ -3236,7 +3267,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f96" hidden>
+                <div class="c-fold-body" id="f97" hidden>
                   <figure class="c-fold-raw">
                     <figcaption>
                       <span data-de="Kommentar von GitHub">Comment from GitHub</span> · J. Novak
@@ -3281,7 +3312,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   type="button"
                   class="c-fold-toggle"
                   aria-expanded="false"
-                  aria-controls="f98"
+                  aria-controls="f99"
                 >
                   <span class="c-fold-nosign" aria-hidden="true"></span
                   ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -3294,11 +3325,11 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
                 ></span>
               </div>
-              <div class="c-fold-body" id="f98" hidden>
+              <div class="c-fold-body" id="f99" hidden>
                 <figure class="c-fold-raw">
                   <figcaption><span data-de="Text von GitHub">Text from GitHub</span></figcaption>
                   <pre>
-AssertionError: expected '0.4 s' to equal '0.40 s'
+AssertionError: expected '0.42 s' to equal '0.4 s'
   at src/format/duration.test.ts:41</pre>
                 </figure>
               </div>
@@ -3319,7 +3350,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   type="button"
                   class="c-fold-toggle"
                   aria-expanded="false"
-                  aria-controls="f99"
+                  aria-controls="f100"
                 >
                   <span class="c-fold-nosign" aria-hidden="true"></span
                   ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -3332,7 +3363,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
                 ></span>
               </div>
-              <div class="c-fold-body" id="f99" hidden>
+              <div class="c-fold-body" id="f100" hidden>
                 <figure class="c-fold-raw">
                   <figcaption><span data-de="Text von GitHub">Text from GitHub</span></figcaption>
                   <blockquote>
@@ -3370,7 +3401,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f102"
+                aria-controls="f103"
               >
                 <span class="c-fold-nosign" aria-hidden="true"></span
                 ><span data-mark="jira" data-size="14" aria-hidden="true"></span
@@ -3380,7 +3411,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f102" hidden>
+            <div class="c-fold-body" id="f103" hidden>
               <p class="c-fold-note" data-de="Export bricht nach 500 Zeilen ab">
                 Export stops after 500 rows
               </p>
@@ -3396,7 +3427,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f100"
+                    aria-controls="f101"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Beschreibung">Description</span></button
@@ -3409,7 +3440,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f100" hidden>
+                <div class="c-fold-body" id="f101" hidden>
                   <figure class="c-fold-raw">
                     <figcaption><span data-de="Text aus Jira">Text from Jira</span></figcaption>
                     <blockquote>
@@ -3429,7 +3460,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f101"
+                    aria-controls="f102"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Kommentare">Comments</span
@@ -3443,7 +3474,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f101" hidden>
+                <div class="c-fold-body" id="f102" hidden>
                   <div class="c-fold-actions">
                     <button type="button" class="c-btn c-btn--sm c-btn--ghost">
                       <span data-de="Kommentare zeigen">Show the comments</span>
@@ -3459,7 +3490,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f103"
+                aria-controls="f104"
               >
                 <span class="c-fold-nosign" aria-hidden="true"></span
                 ><span data-mark="jira" data-size="14" aria-hidden="true"></span
@@ -3471,7 +3502,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f103" hidden>
+            <div class="c-fold-body" id="f104" hidden>
               <p
                 class="c-fold-say"
                 data-de="Jira hat geantwortet; kein offenes Ticket von dir passte."
@@ -3491,26 +3522,26 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f111"
+                aria-controls="f112"
               >
                 <span class="c-fold-nosign" aria-hidden="true"></span
                 ><span data-mark="jira" data-size="14" aria-hidden="true"></span
                 ><span class="c-fold-name" data-de="PORTAL">PORTAL</span
-                ><span class="c-fold-state" data-de="3.000 Tickets gefunden"
-                  >3,000 tickets found</span
+                ><span class="c-fold-state" data-de="mehr als 100 Tickets"
+                  >more than 100 tickets</span
                 ></button
               ><span class="c-fold-arrow" aria-hidden="true"
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f111" hidden>
+            <div class="c-fold-body" id="f112" hidden>
               <div class="c-fold" data-level="quiet">
                 <div class="c-fold-line">
                   <button
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f104"
+                    aria-controls="f105"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><code class="c-fold-name">PORTAL-3</code
@@ -3524,40 +3555,9 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f104" hidden>
+                <div class="c-fold-body" id="f105" hidden>
                   <p class="c-fold-note" data-de="Export bricht nach 500 Zeilen ab">
                     Export stops after 500 rows
-                  </p>
-                  <div class="c-fold-actions">
-                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
-                      <span data-de="In Jira öffnen">Open in Jira</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div class="c-fold" data-level="quiet">
-                <div class="c-fold-line">
-                  <button
-                    type="button"
-                    class="c-fold-toggle"
-                    aria-expanded="false"
-                    aria-controls="f105"
-                  >
-                    <span class="c-fold-nosign" aria-hidden="true"></span
-                    ><code class="c-fold-name">PORTAL-7</code
-                    ><span class="c-fold-state" data-de="In Progress">In Progress</span></button
-                  ><span class="c-fold-arrow" aria-hidden="true"
-                    ><span
-                      class="ico"
-                      data-licon="chevronR"
-                      data-size="12"
-                      aria-hidden="true"
-                    ></span
-                  ></span>
-                </div>
-                <div class="c-fold-body" id="f105" hidden>
-                  <p class="c-fold-note" data-de="Falsche Summe im Jahresbericht">
-                    Wrong total in the yearly report
                   </p>
                   <div class="c-fold-actions">
                     <button type="button" class="c-btn c-btn--sm c-btn--ghost">
@@ -3575,8 +3575,8 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     aria-controls="f106"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
-                    ><code class="c-fold-name">PORTAL-12</code
-                    ><span class="c-fold-state" data-de="To Do">To Do</span></button
+                    ><code class="c-fold-name">PORTAL-7</code
+                    ><span class="c-fold-state" data-de="In Progress">In Progress</span></button
                   ><span class="c-fold-arrow" aria-hidden="true"
                     ><span
                       class="ico"
@@ -3587,8 +3587,8 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ></span>
                 </div>
                 <div class="c-fold-body" id="f106" hidden>
-                  <p class="c-fold-note" data-de="Anmeldeseite lädt langsam">
-                    Login page loads slowly
+                  <p class="c-fold-note" data-de="Falsche Summe im Jahresbericht">
+                    Wrong total in the yearly report
                   </p>
                   <div class="c-fold-actions">
                     <button type="button" class="c-btn c-btn--sm c-btn--ghost">
@@ -3606,8 +3606,8 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     aria-controls="f107"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
-                    ><code class="c-fold-name">PORTAL-15</code
-                    ><span class="c-fold-state" data-de="Done">Done</span></button
+                    ><code class="c-fold-name">PORTAL-12</code
+                    ><span class="c-fold-state" data-de="To Do">To Do</span></button
                   ><span class="c-fold-arrow" aria-hidden="true"
                     ><span
                       class="ico"
@@ -3618,7 +3618,9 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ></span>
                 </div>
                 <div class="c-fold-body" id="f107" hidden>
-                  <p class="c-fold-note" data-de="Nach Datum sortieren">Sort by date</p>
+                  <p class="c-fold-note" data-de="Anmeldeseite lädt langsam">
+                    Login page loads slowly
+                  </p>
                   <div class="c-fold-actions">
                     <button type="button" class="c-btn c-btn--sm c-btn--ghost">
                       <span data-de="In Jira öffnen">Open in Jira</span>
@@ -3635,7 +3637,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     aria-controls="f108"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
-                    ><code class="c-fold-name">PORTAL-18</code
+                    ><code class="c-fold-name">PORTAL-15</code
                     ><span class="c-fold-state" data-de="Done">Done</span></button
                   ><span class="c-fold-arrow" aria-hidden="true"
                     ><span
@@ -3647,7 +3649,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ></span>
                 </div>
                 <div class="c-fold-body" id="f108" hidden>
-                  <p class="c-fold-note" data-de="Druckansicht">Print view</p>
+                  <p class="c-fold-note" data-de="Nach Datum sortieren">Sort by date</p>
                   <div class="c-fold-actions">
                     <button type="button" class="c-btn c-btn--sm c-btn--ghost">
                       <span data-de="In Jira öffnen">Open in Jira</span>
@@ -3664,9 +3666,8 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     aria-controls="f109"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
-                    ><span class="c-fold-name" data-de="95 weitere gelesene"
-                      >95 more read</span
-                    ></button
+                    ><code class="c-fold-name">PORTAL-18</code
+                    ><span class="c-fold-state" data-de="Done">Done</span></button
                   ><span class="c-fold-arrow" aria-hidden="true"
                     ><span
                       class="ico"
@@ -3677,9 +3678,10 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ></span>
                 </div>
                 <div class="c-fold-body" id="f109" hidden>
+                  <p class="c-fold-note" data-de="Druckansicht">Print view</p>
                   <div class="c-fold-actions">
                     <button type="button" class="c-btn c-btn--sm c-btn--ghost">
-                      <span data-de="Diese zeigen">Show them</span>
+                      <span data-de="In Jira öffnen">Open in Jira</span>
                     </button>
                   </div>
                 </div>
@@ -3693,8 +3695,8 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     aria-controls="f110"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
-                    ><span class="c-fold-name" data-de="2.900 nicht gelesene"
-                      >2,900 not read</span
+                    ><span class="c-fold-name" data-de="95 weitere gelesene"
+                      >95 more read</span
                     ></button
                   ><span class="c-fold-arrow" aria-hidden="true"
                     ><span
@@ -3706,8 +3708,38 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ></span>
                 </div>
                 <div class="c-fold-body" id="f110" hidden>
-                  <p class="c-fold-note" data-de="Keiko liest die ersten 100 einer Suche.">
-                    Keiko reads the first 100 of a search.
+                  <div class="c-fold-actions">
+                    <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                      <span data-de="Diese zeigen">Show them</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-fold" data-level="quiet">
+                <div class="c-fold-line">
+                  <button
+                    type="button"
+                    class="c-fold-toggle"
+                    aria-expanded="false"
+                    aria-controls="f111"
+                  >
+                    <span class="c-fold-nosign" aria-hidden="true"></span
+                    ><span class="c-fold-name" data-de="Mehr in Jira">More in Jira</span></button
+                  ><span class="c-fold-arrow" aria-hidden="true"
+                    ><span
+                      class="ico"
+                      data-licon="chevronR"
+                      data-size="12"
+                      aria-hidden="true"
+                    ></span
+                  ></span>
+                </div>
+                <div class="c-fold-body" id="f111" hidden>
+                  <p
+                    class="c-fold-note"
+                    data-de="Keiko liest die ersten 100 einer Suche. Jira hat mehr und nennt keine Gesamtzahl."
+                  >
+                    Keiko reads the first 100 of a search. Jira has more and gives no total.
                   </p>
                   <div class="c-fold-actions">
                     <button type="button" class="c-btn c-btn--sm c-btn--ghost">
@@ -3724,7 +3756,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f116"
+                aria-controls="f117"
               >
                 <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                 ><span data-mark="jira" data-size="14" aria-hidden="true"></span
@@ -3738,14 +3770,14 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f116" hidden>
+            <div class="c-fold-body" id="f117" hidden>
               <div class="c-fold" data-level="warning">
                 <div class="c-fold-line">
                   <button
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f113"
+                    aria-controls="f114"
                   >
                     <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Story: Fortschritt eines Exports zeigen"
@@ -3760,7 +3792,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f113" hidden>
+                <div class="c-fold-body" id="f114" hidden>
                   <p class="c-fold-say" data-de="S. Ng kann in PORTAL keine Tickets bekommen.">
                     S. Ng cannot be assigned tickets in PORTAL.
                   </p>
@@ -3770,7 +3802,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                         type="button"
                         class="c-fold-toggle"
                         aria-expanded="false"
-                        aria-controls="f112"
+                        aria-controls="f113"
                       >
                         <span class="c-fold-nosign" aria-hidden="true"></span
                         ><span class="c-fold-name" data-de="Grund von Jira"
@@ -3785,7 +3817,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                         ></span
                       ></span>
                     </div>
-                    <div class="c-fold-body" id="f112" hidden>
+                    <div class="c-fold-body" id="f113" hidden>
                       <figure class="c-fold-raw">
                         <figcaption><span data-de="Text aus Jira">Text from Jira</span></figcaption>
                         <blockquote>User 'S. Ng' cannot be assigned issues in PORTAL.</blockquote>
@@ -3805,7 +3837,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f114"
+                    aria-controls="f115"
                   >
                     <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
                     ><code class="c-fold-name">PORTAL-41</code
@@ -3819,7 +3851,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f114" hidden>
+                <div class="c-fold-body" id="f115" hidden>
                   <p class="c-fold-note" data-de="Export in einer Datei">Export in one file</p>
                   <div class="c-fold-actions">
                     <button type="button" class="c-btn c-btn--sm c-btn--ghost">
@@ -3834,7 +3866,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f115"
+                    aria-controls="f116"
                   >
                     <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
                     ><code class="c-fold-name">PORTAL-42</code
@@ -3848,7 +3880,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f115" hidden>
+                <div class="c-fold-body" id="f116" hidden>
                   <p class="c-fold-note" data-de="Alle Zeilen exportieren">Export all rows</p>
                   <div class="c-fold-actions">
                     <button type="button" class="c-btn c-btn--sm c-btn--ghost">
@@ -3865,7 +3897,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f118"
+                aria-controls="f119"
               >
                 <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                 ><span data-mark="jira" data-size="14" aria-hidden="true"></span
@@ -3877,7 +3909,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f118" hidden>
+            <div class="c-fold-body" id="f119" hidden>
               <p
                 class="c-fold-say"
                 data-de="Nichts wurde geändert. Bitte die Jira-Administration von PORTAL um das Recht zu kommentieren."
@@ -3890,7 +3922,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f117"
+                    aria-controls="f118"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Grund von Jira"
@@ -3905,7 +3937,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f117" hidden>
+                <div class="c-fold-body" id="f118" hidden>
                   <figure class="c-fold-raw">
                     <figcaption><span data-de="Text aus Jira">Text from Jira</span></figcaption>
                     <blockquote>You do not have permission to comment on this issue.</blockquote>
@@ -3925,7 +3957,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f119"
+                aria-controls="f120"
               >
                 <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                 ><span data-mark="jira" data-size="14" aria-hidden="true"></span
@@ -3939,7 +3971,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f119" hidden>
+            <div class="c-fold-body" id="f120" hidden>
               <p
                 class="c-fold-say"
                 data-de="Ersetze das Token am Jira-Pod. Deine Frage bleibt in der Eingabe."
@@ -3959,7 +3991,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f122"
+                aria-controls="f123"
               >
                 <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                 ><span data-mark="jira" data-size="14" aria-hidden="true"></span
@@ -3971,7 +4003,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f122" hidden>
+            <div class="c-fold-body" id="f123" hidden>
               <p
                 class="c-fold-say"
                 data-de="Die Verbindung brach ab, bevor Jira ihn bestätigt hat. Prüfe, bevor du ihn noch einmal sendest."
@@ -3984,7 +4016,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f120"
+                    aria-controls="f121"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Dein Kommentar">Your comment</span></button
@@ -3997,7 +4029,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f120" hidden>
+                <div class="c-fold-body" id="f121" hidden>
                   <figure class="c-fold-raw">
                     <figcaption><span data-de="Dein Text">Your text</span></figcaption>
                     <blockquote>The export now writes every row.</blockquote>
@@ -4015,7 +4047,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f121"
+                    aria-controls="f122"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="In Jira">In Jira</span></button
@@ -4028,7 +4060,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f121" hidden>
+                <div class="c-fold-body" id="f122" hidden>
                   <p class="c-fold-note" data-de="Such deinen Kommentar am Ticket.">
                     Look for your comment on the ticket.
                   </p>
@@ -4047,11 +4079,11 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f126"
+                aria-controls="f127"
               >
                 <span class="c-fold-nosign" aria-hidden="true"></span
                 ><span data-mark="jira" data-size="14" aria-hidden="true"></span
-                ><span class="c-fold-name" data-de="Stand von PORTAL">Status of PORTAL</span
+                ><span class="c-fold-name" data-de="Stand von Sprint 13">Status of sprint 13</span
                 ><span class="c-fold-state" data-de="14 von 17 erledigt"
                   >14 of 17 done</span
                 ></button
@@ -4059,14 +4091,14 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f126" hidden>
+            <div class="c-fold-body" id="f127" hidden>
               <div class="c-fold" data-level="quiet">
                 <div class="c-fold-line">
                   <button
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f123"
+                    aria-controls="f124"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Nach Status">By status</span
@@ -4082,7 +4114,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f123" hidden>
+                <div class="c-fold-body" id="f124" hidden>
                   <p class="c-fold-note" data-de="Jeder Status öffnet seine Tickets.">
                     Each status opens its tickets.
                   </p>
@@ -4103,7 +4135,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f124"
+                    aria-controls="f125"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Aufwand">Effort</span
@@ -4119,7 +4151,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f124" hidden>
+                <div class="c-fold-body" id="f125" hidden>
                   <p class="c-fold-say" data-de="Keines der 3 offenen Tickets ist geschätzt.">
                     None of the 3 open tickets is estimated.
                   </p>
@@ -4138,7 +4170,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f125"
+                    aria-controls="f126"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Abdeckung">Coverage</span
@@ -4152,7 +4184,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f125" hidden>
+                <div class="c-fold-body" id="f126" hidden>
                   <p
                     class="c-fold-note"
                     data-de="1 Ticket ohne Epic. Pflichtfelder sind nicht geprüft: PORTAL hat keine Vorlagenregel."
@@ -4190,7 +4222,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f127"
+                aria-controls="f128"
               >
                 <span class="c-fold-nosign" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -4202,7 +4234,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f127" hidden>
+            <div class="c-fold-body" id="f128" hidden>
               <p
                 class="c-fold-note"
                 data-de="oscharko-dev/keiko hat keinen Pull Request mit dieser Nummer."
@@ -4217,7 +4249,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f128"
+                aria-controls="f129"
               >
                 <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -4229,7 +4261,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f128" hidden>
+            <div class="c-fold-body" id="f129" hidden>
               <p
                 class="c-fold-say"
                 data-de="Es gibt es nicht, oder dieses Token darf es nicht sehen. GitHub antwortet auf beides gleich."
@@ -4244,7 +4276,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f129"
+                aria-controls="f130"
               >
                 <span class="c-fold-nosign" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -4258,7 +4290,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f129" hidden>
+            <div class="c-fold-body" id="f130" hidden>
               <p class="c-fold-note" data-de="Keiko liest nur die Repositories des Pods.">
                 Keiko reads only the repositories of the Pod.
               </p>
@@ -4270,7 +4302,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f130"
+                aria-controls="f131"
               >
                 <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -4282,7 +4314,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f130" hidden>
+            <div class="c-fold-body" id="f131" hidden>
               <p
                 class="c-fold-say"
                 data-de="Dieses Token darf Pull Requests lesen, aber nicht kommentieren."
@@ -4305,7 +4337,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f131"
+                aria-controls="f132"
               >
                 <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -4319,7 +4351,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f131" hidden>
+            <div class="c-fold-body" id="f132" hidden>
               <p class="c-fold-say" data-de="Deine Frage bleibt in der Eingabe.">
                 Your question stays in the composer.
               </p>
@@ -4331,7 +4363,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f132"
+                aria-controls="f133"
               >
                 <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -4343,7 +4375,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f132" hidden>
+            <div class="c-fold-body" id="f133" hidden>
               <p
                 class="c-fold-say"
                 data-de="Statt GitHub hat eine Anmeldeseite deines Netzes geantwortet. Melde dich dort an und lies dann erneut. Das Token bleibt."
@@ -4359,7 +4391,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f133"
+                aria-controls="f134"
               >
                 <span class="c-fold-nosign" aria-hidden="true"></span
                 ><span data-mark="pod" data-size="14" aria-hidden="true"></span
@@ -4371,7 +4403,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f133" hidden>
+            <div class="c-fold-body" id="f134" hidden>
               <p class="c-fold-note" data-de="Mit einem GitHub-Pod liest Keiko hier Pull Requests.">
                 With a GitHub Pod, Keiko reads pull requests here.
               </p>
@@ -4383,7 +4415,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f134"
+                aria-controls="f135"
               >
                 <span class="c-fold-nosign" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -4395,7 +4427,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f134" hidden>
+            <div class="c-fold-body" id="f135" hidden>
               <p
                 class="c-fold-say"
                 data-de="GitHub nimmt gerade keine Anfragen mehr an. Gezeigt wird der Stand von 14:20."
@@ -4410,7 +4442,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f135"
+                aria-controls="f136"
               >
                 <span class="c-fold-nosign" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -4424,7 +4456,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f135" hidden>
+            <div class="c-fold-body" id="f136" hidden>
               <p class="c-fold-note" data-de="Nichts wurde geändert.">Nothing was changed.</p>
             </div>
           </div>
@@ -4434,7 +4466,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 type="button"
                 class="c-fold-toggle"
                 aria-expanded="false"
-                aria-controls="f138"
+                aria-controls="f139"
               >
                 <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                 ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -4446,7 +4478,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
               ></span>
             </div>
-            <div class="c-fold-body" id="f138" hidden>
+            <div class="c-fold-body" id="f139" hidden>
               <p
                 class="c-fold-say"
                 data-de="Die Verbindung brach ab, bevor GitHub ihn bestätigt hat. Prüfe, bevor du ihn noch einmal sendest."
@@ -4459,7 +4491,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f136"
+                    aria-controls="f137"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Dein Kommentar">Your comment</span></button
@@ -4472,10 +4504,10 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f136" hidden>
+                <div class="c-fold-body" id="f137" hidden>
                   <figure class="c-fold-raw">
                     <figcaption><span data-de="Dein Text">Your text</span></figcaption>
-                    <blockquote>The rounding now keeps two decimals below 10 s.</blockquote>
+                    <blockquote>The rounding now keeps one decimal below 10 s.</blockquote>
                   </figure>
                   <div class="c-fold-actions">
                     <button type="button" class="c-btn c-btn--sm c-btn--ghost">
@@ -4490,7 +4522,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     type="button"
                     class="c-fold-toggle"
                     aria-expanded="false"
-                    aria-controls="f137"
+                    aria-controls="f138"
                   >
                     <span class="c-fold-nosign" aria-hidden="true"></span
                     ><span class="c-fold-name" data-de="Auf GitHub">On GitHub</span></button
@@ -4503,7 +4535,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                     ></span
                   ></span>
                 </div>
-                <div class="c-fold-body" id="f137" hidden>
+                <div class="c-fold-body" id="f138" hidden>
                   <p class="c-fold-note" data-de="Such deinen Kommentar am Pull Request.">
                     Look for your comment on the pull request.
                   </p>
@@ -4541,7 +4573,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   type="button"
                   class="c-fold-toggle"
                   aria-expanded="true"
-                  aria-controls="f140"
+                  aria-controls="f141"
                 >
                   <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                   ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -4552,11 +4584,11 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
                 ></span>
               </div>
-              <div class="c-fold-body" id="f140">
+              <div class="c-fold-body" id="f141">
                 <figure class="c-fold-raw">
                   <figcaption><span data-de="Das geht raus">This goes out</span></figcaption>
                   <blockquote>
-                    The rounding now keeps two decimals below 10 s. I added the case from your
+                    The rounding now keeps one decimal below 10 s. I added the case from your
                     comment to the tests.
                   </blockquote>
                 </figure>
@@ -4580,7 +4612,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                       type="button"
                       class="c-fold-toggle"
                       aria-expanded="false"
-                      aria-controls="f139"
+                      aria-controls="f140"
                     >
                       <span class="c-fold-nosign" aria-hidden="true"></span
                       ><span class="c-fold-name" data-de="Details">Details</span></button
@@ -4593,69 +4625,9 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                       ></span
                     ></span>
                   </div>
-                  <div class="c-fold-body" id="f139" hidden>
+                  <div class="c-fold-body" id="f140" hidden>
                     <p class="c-fold-note" data-de="Keine unsichtbaren Zeichen im Text.">
                       No invisible characters in the text.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="card ds-fold-panel">
-            <div class="c-fold" data-level="warning" data-ask>
-              <div class="c-fold-line">
-                <button
-                  type="button"
-                  class="c-fold-toggle"
-                  aria-expanded="true"
-                  aria-controls="f142"
-                >
-                  <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
-                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
-                  ><span class="c-fold-name" data-de="#412 in dev zusammenführen?"
-                    >Merge #412 into dev?</span
-                  ><span class="c-fold-state" data-de="wartet auf dich">waits for you</span></button
-                ><span class="c-fold-arrow" aria-hidden="true"
-                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
-                ></span>
-              </div>
-              <div class="c-fold-body" id="f142">
-                <p class="c-fold-note" data-de="14 von 14 Prüfungen bestanden, 2 Freigaben.">
-                  14 of 14 checks passed, 2 approvals.
-                </p>
-                <div class="c-fold-actions">
-                  <button type="button" class="c-btn c-btn--sm">
-                    <span data-de="Pull Request zusammenführen">Merge pull request</span></button
-                  ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
-                    <span data-de="Nicht zusammenführen">Don't merge</span>
-                  </button>
-                </div>
-                <div class="c-fold" data-level="quiet">
-                  <div class="c-fold-line">
-                    <button
-                      type="button"
-                      class="c-fold-toggle"
-                      aria-expanded="false"
-                      aria-controls="f141"
-                    >
-                      <span class="c-fold-nosign" aria-hidden="true"></span
-                      ><span class="c-fold-name" data-de="Details">Details</span></button
-                    ><span class="c-fold-arrow" aria-hidden="true"
-                      ><span
-                        class="ico"
-                        data-licon="chevronR"
-                        data-size="12"
-                        aria-hidden="true"
-                      ></span
-                    ></span>
-                  </div>
-                  <div class="c-fold-body" id="f141" hidden>
-                    <p
-                      class="c-fold-note"
-                      data-de="Stand a81d04e. Ändert sich der Branch vorher, fragt Keiko neu."
-                    >
-                      Head a81d04e. If the branch changes first, Keiko asks again.
                     </p>
                   </div>
                 </div>
@@ -4673,6 +4645,69 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                 >
                   <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                   ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name" data-de="#415 in dev zusammenführen?"
+                    >Merge #415 into dev?</span
+                  ><span class="c-fold-state" data-de="wartet auf dich">waits for you</span></button
+                ><span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="f143">
+                <p
+                  class="c-fold-note"
+                  data-de="14 von 14 Prüfungen bestanden, 2 Freigaben. Stand a81d04e."
+                >
+                  14 of 14 checks passed, 2 approvals. Head a81d04e.
+                </p>
+                <div class="c-fold-actions">
+                  <button type="button" class="c-btn c-btn--sm">
+                    <span data-de="Pull Request zusammenführen">Merge pull request</span></button
+                  ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                    <span data-de="Nicht zusammenführen">Don't merge</span>
+                  </button>
+                </div>
+                <div class="c-fold" data-level="quiet">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="f142"
+                    >
+                      <span class="c-fold-nosign" aria-hidden="true"></span
+                      ><span class="c-fold-name" data-de="Details">Details</span></button
+                    ><span class="c-fold-arrow" aria-hidden="true"
+                      ><span
+                        class="ico"
+                        data-licon="chevronR"
+                        data-size="12"
+                        aria-hidden="true"
+                      ></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="f142" hidden>
+                    <p
+                      class="c-fold-note"
+                      data-de="Ändert sich der Branch vorher, fragt Keiko neu."
+                    >
+                      If the branch changes first, Keiko asks again.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card ds-fold-panel">
+            <div class="c-fold" data-level="warning" data-ask>
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="true"
+                  aria-controls="f144"
+                >
+                  <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
                   ><span class="c-fold-name" data-de="2 fehlgeschlagene Jobs neu starten?"
                     >Run the 2 failed jobs again?</span
                   ><span class="c-fold-state" data-de="wartet auf dich">waits for you</span></button
@@ -4680,7 +4715,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
                 ></span>
               </div>
-              <div class="c-fold-body" id="f143">
+              <div class="c-fold-body" id="f144">
                 <p class="c-fold-note" data-de="unit-tests (ubuntu), e2e (windows)">
                   unit-tests (ubuntu), e2e (windows)
                 </p>
@@ -4701,7 +4736,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   type="button"
                   class="c-fold-toggle"
                   aria-expanded="true"
-                  aria-controls="f144"
+                  aria-controls="f145"
                 >
                   <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                   ><span data-mark="jira" data-size="14" aria-hidden="true"></span
@@ -4711,7 +4746,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
                 ></span>
               </div>
-              <div class="c-fold-body" id="f144">
+              <div class="c-fold-body" id="f145">
                 <dl class="wf-spec-facts">
                   <dt data-de="Priorität">Priority</dt>
                   <dd><s>Medium</s> → <b>High</b></dd>
@@ -4735,7 +4770,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   type="button"
                   class="c-fold-toggle"
                   aria-expanded="true"
-                  aria-controls="f148"
+                  aria-controls="f149"
                 >
                   <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
                   ><span data-mark="jira" data-size="14" aria-hidden="true"></span
@@ -4746,7 +4781,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
                 ></span>
               </div>
-              <div class="c-fold-body" id="f148">
+              <div class="c-fold-body" id="f149">
                 <div class="c-fold-pick">
                   <input
                     type="checkbox"
@@ -4760,7 +4795,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                         type="button"
                         class="c-fold-toggle"
                         aria-expanded="true"
-                        aria-controls="f145"
+                        aria-controls="f146"
                       >
                         <span class="c-fold-nosign" aria-hidden="true"></span
                         ><span class="c-fold-name" data-de="Epic: Export in einer Datei"
@@ -4775,7 +4810,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                         ></span
                       ></span>
                     </div>
-                    <div class="c-fold-body" id="f145">
+                    <div class="c-fold-body" id="f146">
                       <p class="c-fold-say" data-de="Ein Export enthält alle Zeilen eines Kontos.">
                         One export holds every row of an account.
                       </p>
@@ -4798,7 +4833,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                         type="button"
                         class="c-fold-toggle"
                         aria-expanded="true"
-                        aria-controls="f146"
+                        aria-controls="f147"
                       >
                         <span class="c-fold-nosign" aria-hidden="true"></span
                         ><span class="c-fold-name" data-de="Story: Alle Zeilen exportieren"
@@ -4813,7 +4848,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                         ></span
                       ></span>
                     </div>
-                    <div class="c-fold-body" id="f146">
+                    <div class="c-fold-body" id="f147">
                       <p
                         class="c-fold-say"
                         data-de="Fertig, wenn 10.000 Zeilen in einer Datei ankommen."
@@ -4839,7 +4874,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                         type="button"
                         class="c-fold-toggle"
                         aria-expanded="true"
-                        aria-controls="f147"
+                        aria-controls="f148"
                       >
                         <span class="c-fold-nosign" aria-hidden="true"></span
                         ><span class="c-fold-name" data-de="Story: Fortschritt eines Exports zeigen"
@@ -4854,7 +4889,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                         ></span
                       ></span>
                     </div>
-                    <div class="c-fold-body" id="f147">
+                    <div class="c-fold-body" id="f148">
                       <p class="c-fold-say" data-de="Fertig, wenn man sieht, wie weit er ist.">
                         Done when the person sees how far it is.
                       </p>
@@ -4887,7 +4922,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   type="button"
                   class="c-fold-toggle"
                   aria-expanded="false"
-                  aria-controls="f149"
+                  aria-controls="f150"
                 >
                   <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
                   ><span data-mark="github" data-size="14" aria-hidden="true"></span
@@ -4899,7 +4934,7 @@ AssertionError: expected '0.4 s' to equal '0.40 s'
                   ><span class="ico" data-licon="chevronR" data-size="12" aria-hidden="true"></span
                 ></span>
               </div>
-              <div class="c-fold-body" id="f149" hidden>
+              <div class="c-fold-body" id="f150" hidden>
                 <p class="c-fold-note" data-de="Nichts ging an GitHub.">Nothing went to GitHub.</p>
               </div>
             </div>
