@@ -21,6 +21,9 @@ import { createBufferedServerLogSink } from "../../../../tests/support/buffered-
 import {
   executeVerificationEnforced,
   probeNetworkIsolation,
+  probeNetworkIsolationServed,
+  probedStepRunDeps,
+  timedNetworkIsolationProbe,
   type NetworkIsolationProbe,
 } from "./verificationExecution.js";
 
@@ -738,8 +741,37 @@ it(
   realEngineTestTimeout(1),
 );
 
+const DOCKER_ONLY: NonNullable<tools.RunCommandDeps["sandboxAvailability"]> = {
+  bubblewrap: false,
+  unshare: false,
+  seatbelt: false,
+  docker: true,
+  podman: false,
+};
+
+function typecheckFixture(): {
+  readonly workspace: ReturnType<typeof detectWorkspace>;
+  readonly plan: ReturnType<typeof verification.buildVerificationPlan>;
+} {
+  const { root } = fixture();
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({
+      name: "fixture",
+      scripts: { typecheck: "node -e 'process.exit(0)'" },
+      devDependencies: { typescript: "^6.0.3" },
+    }),
+  );
+  const workspace = detectWorkspace(root);
+  const scripts = verification.detectScripts(workspace);
+  return {
+    workspace,
+    plan: verification.buildVerificationPlan(workspace, scripts, { only: ["typecheck"] }),
+  };
+}
+
 it(
-  "proves a measured Windows container engine refuses execution-root isolation without a runtime target",
+  "proves a measured Windows container engine refuses the runtime target, and that a check passes it over (#4947)",
   async (context) => {
     const workspace = fixture();
     const probe = probeNetworkIsolation(workspace.root);
@@ -747,19 +779,6 @@ it(
       context.skip(
         "No Windows container engine measured; real successful-runtime qualification applies.",
       );
-    writeFileSync(
-      join(workspace.root, "package.json"),
-      JSON.stringify({
-        name: "fixture",
-        scripts: { typecheck: "node -e 'process.exit(0)'" },
-        devDependencies: { typescript: "^6.0.3" },
-      }),
-    );
-    const plan = verification.buildVerificationPlan(
-      workspace,
-      verification.detectScripts(workspace),
-      { only: ["typecheck"] },
-    );
     const original = tools.runCommand;
     const observed: tools.CommandResult[] = [];
     const spawns = vi.fn(nodeSpawnFn);
@@ -768,17 +787,14 @@ it(
       observed.push(output);
       return output;
     });
-    const log = loggedSink();
-    const diagnostic = vi.fn();
-    const { report } = await executeVerificationEnforced({
-      workspace,
-      plan,
-      signal: new AbortController().signal,
-      dependencyBootstrap: "auto",
-      activityLog: log,
-      diagnostics: { record: diagnostic },
-      correlationId: "windows-engine-refusal",
-    });
+    // Why the engine is no backend: asked directly, it cannot run the Linux step image at all.
+    await expect(
+      resolveVerificationRuntimeTarget({
+        workspace,
+        signal: new AbortController().signal,
+        sandboxAvailability: DOCKER_ONLY,
+      }),
+    ).rejects.toThrow(/^VERIFICATION_RUNTIME_TARGET_UNAVAILABLE$/u);
     expect(spawns).toHaveBeenCalledOnce();
     expect(run).toHaveBeenCalledOnce();
     expect(run.mock.calls[0]?.[1].policy).toMatchObject({
@@ -803,19 +819,67 @@ it(
         "invalid option: read-only mode is not supported for Windows containers",
       ),
     ).toBe(true);
-    expect(report.overallStatus).toBe("failed");
-    expect(report.dependencies?.state).toBe("failed");
-    expect(report.counts.passed).toBe(0);
-    expect(persistedTarget(log)).toMatchObject({
-      state: "runtime-target",
-      runtimeTargetOutcome: "refused",
-    });
-    expect(log.events.some((event) => event.extra?.runtimeIdentityDigest !== undefined)).toBe(
-      false,
-    );
-    expect(diagnostic).toHaveBeenCalledOnce();
+    // The same real engine, asked as a check asks it, is recognized and left out of the run.
+    const timed = await timedNetworkIsolationProbe(workspace.root);
+    expect(timed.probe.engine).toBe("foreign-platform");
+    expect(timed.passedOverEngines).toContain("docker");
+    expect(
+      probedStepRunDeps(timed.probe, timed.windowsStep?.supervisor, timed.installed)
+        .sandboxAvailability?.docker,
+    ).toBe(false);
   },
   realEngineTestTimeout(1),
+);
+
+it.each([
+  { target: 0, commands: ["node", "npm"], outcome: "measured" },
+  { target: 125, commands: ["node"], outcome: "refused" },
+])(
+  "measures the target once and installs once beside a Docker with Windows containers: exit $target (#4947)",
+  async ({ target, commands, outcome }) => {
+    const { workspace, plan } = typecheckFixture();
+    vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    vi.spyOn(sandbox, "resolveLocalDockerEndpoint").mockReturnValue({
+      kind: "available",
+      host: "npipe:////./pipe/docker_engine",
+    });
+    vi.spyOn(tools, "localDockerEngineAnswer").mockResolvedValue("foreign-platform");
+    const run = vi
+      .spyOn(tools, "runCommand")
+      .mockImplementation((input) =>
+        Promise.resolve({ ...result(workspace), exitCode: input.command === "node" ? target : 1 }),
+      );
+    const windowsStep = { supervisor: STEP_SUPERVISOR };
+    const probe = await probeNetworkIsolationServed(
+      workspace.root,
+      undefined,
+      undefined,
+      windowsStep,
+      DOCKER_ONLY,
+    );
+    const log = loggedSink();
+    const { report } = await executeVerificationEnforced({
+      workspace,
+      plan,
+      signal: new AbortController().signal,
+      dependencyBootstrap: "auto",
+      isolation: { probe, durationMs: 0, windowsStep, installed: DOCKER_ONLY },
+      activityLog: log,
+      diagnostics: { record: vi.fn() },
+      correlationId: "windows-engine-passed-over",
+    });
+    expect(probe).toEqual({
+      available: true,
+      backend: "windows-appcontainer",
+      engine: "foreign-platform",
+    });
+    expect(run.mock.calls.map(([input]) => input.command)).toEqual(commands);
+    for (const [, deps] of run.mock.calls) {
+      expect(deps.sandboxAvailability).toMatchObject({ docker: false, windowsAppContainer: true });
+    }
+    expect(persistedTarget(log)).toMatchObject({ runtimeTargetOutcome: outcome });
+    expect(report.dependencies?.state).toBe("failed");
+  },
 );
 
 it("preserves accepted cancellation after the bounded command settles", async () => {
