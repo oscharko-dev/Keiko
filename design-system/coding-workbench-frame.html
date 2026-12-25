@@ -1107,15 +1107,16 @@
                 from the model's words: "Commit 04ba63e1c2a9 on keiko/task/x", or "No commit from
                 this turn", each followed by the files that are not committed and, when some already
                 were so before the turn, how many ("3 files not committed, 1 of them from before").
-                With more files than Keiko reads, before or after the turn: "uncommitted files could
-                not be counted" in their place. If Git does not answer: "Git did not answer, so the
-                commit state is unknown." When the checked-out branch no longer holds the commit, it
-                is named without a branch; otherwise the branch checked out now is named. A plain
-                fact in secondary text: no icon, no colour, no banner. No line in a folder without
-                Git, or for a turn that changed nothing, unless Git did not answer or the files
-                could not be counted: that is always said. Nothing is said twice: a commit step that
-                has its own line drops "No commit from this turn", and the card of "N open changes"
-                does not count the files again.
+                With more files than Keiko reads, before or after the turn, or when Git did not
+                answer as the run ended and later edits can no longer be told from the turn's:
+                "uncommitted files could not be counted" in their place. If Git does not answer now:
+                "Git did not answer, so the commit state is unknown." When the checked-out branch no
+                longer holds the commit, it is named without a branch; otherwise the branch checked
+                out now is named. A plain fact in secondary text: no icon, no colour, no banner. No
+                line in a folder without Git, or for a turn that changed nothing, unless Git did not
+                answer or the files could not be counted: that is always said. Nothing is said
+                twice: a commit step that has its own line drops "No commit from this turn", and the
+                card of "N open changes" does not count the files again.
               </li>
               <li>
                 One filled button, the next step: Review changes. When a check failed: Let Keiko fix

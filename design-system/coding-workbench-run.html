@@ -1903,8 +1903,10 @@
                 >).
               </li>
               <li>
-                A program that a command left running can go on after the end, at most until the
-                time for Undo is over; the effect of the command holds for it too.
+                A program that a command left running can go on after the end; the effect of the
+                command holds for it too. Keiko ends the programs it can find when the time for Undo
+                is over at the latest. One it cannot find, without the Windows sandbox or after
+                Keiko itself ended abruptly, can keep running.
               </li>
               <li>
                 "For this run" is offered for a command. A commit, a push and a pull request that

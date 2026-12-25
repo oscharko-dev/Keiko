@@ -1545,10 +1545,13 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   reasoning of a tool-calling response is now kept for the CURRENT turn even without a setting (same
   caps, TTL, redaction and binding to the trusted session, provider configuration and generation,
   memory only); it is dropped as soon as the turn ENDS (a final answer, a failure or a cancellation
-  of a gateway call) and by a request of a new turn, and it is kept beyond the turn only for a
+  of a gateway call), and it is kept beyond the turn only for a
   configured or learned deployment. A turn that ends outside the gateway (a Chat round cap, a tool
-  error with no further model call) makes no more requests, so its entries wait for the session's
-  next turn or, at the latest, the open-turn ceiling and the entry and byte caps. The learned
+  error with no further model call) makes no more requests, so its entries go when a
+  request with tools to the same deployment carries that turn as history; otherwise they are no longer
+  used after the 24-hour open-turn ceiling and leave memory with the next cleanup after that, by the
+  entry and byte caps, or with the gateway. A title, a compaction or a subagent call beside the turn
+  drops nothing. The learned
   current-turn fact is one content-free flag per deployment fingerprint, lives with the
   gateway instance (so it is gone with a configuration generation change), is never persisted and is
   never logged beyond the closed `gateway.reasoning-history` states `learned` and `unlearned`. An explicit provider

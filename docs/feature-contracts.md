@@ -716,9 +716,10 @@ persisted or logged beyond the closed states `learned` and `unlearned`) and show
 a second rejection surfaces the original error; an explicit setting always wins; the current turn's
 reasoning is kept in memory for this purpose only and dropped when the turn ends (a final answer, a
 failure or a cancellation of a gateway call; a turn that ends outside the gateway makes no further
-request, so its reasoning goes when a request with tools carries that turn as history or, at the
-latest, at the 24-hour ceiling of an open turn, counted from its last tool call; a title, a
-compaction or a subagent call beside it drops nothing).
+request, so its reasoning goes when a request with tools to the same deployment carries that turn as
+history; otherwise it is no longer used after the 24-hour ceiling of an open turn, counted from its
+last tool call, and leaves memory with the next cleanup after that, by the entry and byte caps, or with
+the gateway; a title, a compaction or a subagent call beside it drops nothing).
 A learned deployment that rejects a continuation which carried its reasoning is answered once
 without it (the closed retry reason `reasoning-withhold-repair`, still one retry per call); when
 that succeeds the deployment is unlearned, and a second rejection surfaces the original error and

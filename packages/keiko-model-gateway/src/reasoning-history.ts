@@ -304,10 +304,11 @@ function completedForRetention(request: GatewayCallRequest, response: Normalized
 // this turn only, so that a provider which rejects the next round for want of it can be answered
 // once. Nothing else is kept for such a deployment. The gateway ends the turn on a final answer, a
 // failed or a cancelled call (`endTurn`). A turn that ends outside the gateway (a Chat round cap, a
-// tool error with no further model call) makes no further request, so its entries go when a later turn
-// of the same conversation begins (`endCarriedTurns`) or, at the latest, after
-// REASONING_HISTORY_OPEN_TURN_MS plus the idle time, or by the entry and byte caps; they are never
-// persisted.
+// tool error with no further model call) makes no further request, so its entries go when a request
+// with tools to the same deployment carries that turn as history (`endCarriedTurns`). Otherwise they are
+// no longer used once REASONING_HISTORY_OPEN_TURN_MS and the idle time are over and go with the next
+// cleanup (`prune`, which has no timer), by the entry and byte caps, or with the gateway; they are
+// never persisted.
 function keptForCurrentTurn(request: GatewayCallRequest, response: NormalizedResponse): boolean {
   return (
     request.toolCatalog !== undefined &&

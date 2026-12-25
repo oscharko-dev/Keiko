@@ -53,8 +53,10 @@ A project check or governed command ends together with the processes it started,
 that a script leaves running is stopped when that step ends. On Windows without the sandbox this is
 not so: a process that a check leaves running can keep running, and you end it yourself.
 
-A program that a shell command of the run leaves running can go on after that command. Keiko stops it
-when the run's runtime ends, at the latest when the time for Undo is over.
+A program that a shell command of the run leaves running can go on after that command. Keiko ends
+the programs it can find when the run's runtime ends, at the latest when the time for Undo is over. One
+it cannot find can keep running, and you end it yourself: on Windows without the sandbox, on macOS when
+Keiko cannot track every process of the run, and after Keiko itself ended abruptly.
 
 Chat and Knowledge Pods give the model no shell. An MCP server that a person adds runs as its own
 program, outside this confinement, under that person's configuration.
