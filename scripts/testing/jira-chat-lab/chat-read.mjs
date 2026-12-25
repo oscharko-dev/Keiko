@@ -615,7 +615,13 @@ async function pairedCookie(origin, secret, signal) {
   return cookie;
 }
 
-function liveStateDirectory(session, retainState, restoreState) {
+// The owned child gets the directory of a new run too, so only `restoring` says that it is continued.
+function liveStateDirectory(
+  session,
+  retainState,
+  restoreState,
+  restoring = restoreState !== undefined,
+) {
   if (restoreState !== undefined && !retainState)
     throw new TypeError("A reopened laboratory state must be retained");
   let root;
@@ -628,7 +634,7 @@ function liveStateDirectory(session, retainState, restoreState) {
     !root.startsWith(`${realpathSync(session.directory)}/keiko-jira-live-chat-`)
   )
     throw new TypeError("Reopened state must belong to this synthetic laboratory session");
-  if (restoreState !== undefined) requireContinuableChatState(root);
+  if (restoring) requireContinuableChatState(root);
   return root;
 }
 
@@ -759,7 +765,7 @@ export async function startOwnedLiveChatServer(options, { onEvidenceFailure } = 
   )
     throw new TypeError("owned-lab-invalid-initialization");
   const session = loadSession(options.sessionDir);
-  const root = liveStateDirectory(session, true, options.root);
+  const root = liveStateDirectory(session, true, options.root, options.restoring);
   bindOwnedEvidenceFailure(onEvidenceFailure);
   if (
     typeof options.secret !== "string" ||

@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import * as admission from "../../packages/keiko-server/dist/coding-runtime/opencodeRuntimeAdmission.js";
@@ -1250,6 +1250,7 @@ describe("Windows candidate journey failure evidence", () => {
       const reports = [];
       const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
       const progress = JSON.stringify({ stage: "run-observation", runId: QUALIFICATION_RUN_ID });
+      const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
       await expect(
         probeCandidate(scratch, twin, sourceForFailedWindowsProof("compiled-pin"), {
           vitestEntry: windowsJourneyFixture(scratch, "compiled-pin", outcome, progress, shutdown),
@@ -1262,6 +1263,13 @@ describe("Windows candidate journey failure evidence", () => {
       expect(reports.join("\n")).not.toContain(scratch);
       expect(existsSync(separateProbe)).toBe(true);
       expect(existsSync(scratch)).toBe(!removed);
+      const notes = stderr.mock.calls.map(([text]) => text).join("");
+      stderr.mockRestore();
+      expect(notes).toBe(
+        removed
+          ? ""
+          : "Windows candidate journey kept its private state: no proof of a completed shutdown\n",
+      );
     },
   );
 

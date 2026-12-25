@@ -196,7 +196,13 @@ function shutdownWasVerified(stateDir) {
   }
 }
 
-function reclaimCandidateScratch(scratch, owner) {
+function reclaimCandidateScratch(scratch, owner, shutdownVerified) {
+  if (!shutdownVerified) {
+    process.stderr.write(
+      "Windows candidate journey kept its private state: no proof of a completed shutdown\n",
+    );
+    return;
+  }
   try {
     const current = lstatSync(scratch, { bigint: true, throwIfNoEntry: false });
     if (!current?.isDirectory() || current.dev !== owner.dev || current.ino !== owner.ino) return;
@@ -275,7 +281,7 @@ export async function probeCandidate(
   } catch {
     throw new Error("Windows candidate journey failed");
   } finally {
-    if (canReclaim && owner !== undefined) reclaimCandidateScratch(scratch, owner);
+    if (owner !== undefined) reclaimCandidateScratch(scratch, owner, canReclaim);
   }
 }
 

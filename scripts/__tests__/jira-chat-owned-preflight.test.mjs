@@ -1,5 +1,5 @@
 // Qualification: container only; Vitest --maxWorkers=2. No live server, model, Jira or child.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ const ports = vi.hoisted(() => ({
   release: vi.fn(),
   license: vi.fn(),
   createOwned: vi.fn(),
+  loadSession: vi.fn(),
   start: vi.fn(),
   restart: vi.fn(),
   close: vi.fn(),
@@ -26,7 +27,7 @@ vi.mock("../testing/jira-chat-lab/run-preflight.mjs", () => ({ prepareLabRun: po
 vi.mock("../testing/jira-chat-lab/lab-client.mjs", () => ({
   actorDetails: vi.fn(),
   labSessionConnection: vi.fn(),
-  loadSession: vi.fn(),
+  loadSession: ports.loadSession,
   readPrivateFile: vi.fn(),
   requireLicense: ports.license,
 }));
@@ -76,7 +77,11 @@ vi.mock(
   }),
 );
 
-import { withLiveChat, withModelFreeJira } from "../testing/jira-chat-lab/chat-read.mjs";
+import {
+  startOwnedLiveChatServer,
+  withLiveChat,
+  withModelFreeJira,
+} from "../testing/jira-chat-lab/chat-read.mjs";
 
 let directory;
 function record(name) {
@@ -297,6 +302,44 @@ describe("owned Chat runs use the canonical parent preflight and lane lease", ()
     expect(process.env.KEIKO_STATE_DIR).not.toBe(env.KEIKO_STATE_DIR);
     expect(env.KEIKO_OS_KEYCHAIN).toBe("off");
     expect(ports.probe).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])(
+    "refuses to continue a state from an earlier lab version (owned child: %s)",
+    async (ownedChild) => {
+      const restoreState = join(directory, "keiko-jira-live-chat-earlier");
+      mkdirSync(restoreState);
+      writeFileSync(join(restoreState, "ui.db"), "");
+      const run = vi.fn();
+      await expect(withLiveChat(options(run, { ownedChild, restoreState }))).rejects.toThrow(
+        "earlier lab version",
+      );
+      expect(ports.createOwned).not.toHaveBeenCalled();
+      expect(ports.buildDeps).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+
+  it("starts the owned child on the empty directory of a new run, not of a continued one", async () => {
+    vi.stubEnv("KEIKO_OS_KEYCHAIN", "off");
+    ports.loadSession.mockReturnValue({ directory });
+    const root = join(directory, "keiko-jira-live-chat-new");
+    mkdirSync(root);
+    const start = (restoring) =>
+      startOwnedLiveChatServer({
+        sessionDir: directory,
+        root,
+        port: 32123,
+        secret: "0".repeat(96),
+        modelId: "fixture-model",
+        browser: false,
+        restoring,
+      });
+    await expect(start(true)).rejects.toThrow("earlier lab version");
+    expect(ports.buildDeps).not.toHaveBeenCalled();
+    const product = await start(false);
+    expect(ports.buildDeps).toHaveBeenCalledOnce();
+    await product.close();
   });
 
   it("keeps the model-free caller on that same parent lease without a model probe", async () => {
