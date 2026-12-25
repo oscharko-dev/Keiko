@@ -40,8 +40,9 @@ Runs the project's own gates (typecheck, lint, test, build) through the safe too
 layer under per-command resource limits and prints a redacted evidence summary.
 KIND is one of: test, targeted-test, typecheck, lint, build.
 
-Exit codes: 0 passed or all steps skipped, 1 a check failed or the project or plan
-could not be used, 2 usage error, 3 a check could not run and nothing about it was verified.
+Exit codes: 0 nothing failed (a skipped step was not checked; the summary lists it),
+1 a check failed or the project or plan could not be used, 2 usage error,
+3 a check could not run and nothing about it was verified.
 `;
 
 const EXIT_NOT_VERIFIED = 3;
