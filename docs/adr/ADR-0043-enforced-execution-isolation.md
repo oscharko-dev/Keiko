@@ -1257,12 +1257,14 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   grants the runtime to its tree, so that a first capability edit that was cut short is carried to
   every file again; a first start that failed, was cancelled or was blocked leaves this to the next
   one, and no run after the proven one does it. On Windows a start's
-  attestation that then sees nothing but moved change times reads the tree again, at most twice. It
-  accepts the tree only if it matches in everything else and hashes the same, and no other account
-  may write, delete or change permissions of any entry. The synchronous discovery and other
-  platforms never read again. Only the first grant after an installation or update still writes the capability; starts that happen
-  together at that point can each write it. The stale sweep covers tree grants only, so it
-  touches the runtime root only in a run that also grants it to its tree; entries older versions left there grant nothing. It
+  attestation whose finished look then sees nothing but moved change times reads the tree again, at
+  most twice, each time only after the access lists show that no other account may write, delete or
+  change permissions of any entry. It accepts the tree only if it matches in everything else and
+  hashes the same. A refusal by the access lists names every reason in `writerRefusals`. The
+  synchronous discovery and other platforms never read again. Only the first grant after an
+  installation or update still writes the capability; starts that happen together at that point can
+  each write it. The stale sweep covers tree grants only, so it touches the runtime root only in a
+  run that also grants it to its tree; entries older versions left there grant nothing. It
   admits only AppContainer tokens that carry the capability, and the ordinary access check still
   applies, so it grants nothing the user does not already hold.
 - **Refusals.** The frame is limited to eight grants, all on absolute paths. Write access through a

@@ -26,8 +26,10 @@ import {
 } from "./log-port.js";
 import {
   inspectWindowsOwnerPrivateFilesAsync,
+  WINDOWS_OWNER_PRIVATE_MAX_FILES,
   windowsOwnerPrivateDirectoryVerdict,
   windowsOwnerPrivateVerdict,
+  type WindowsOwnerPrivateVerdict,
 } from "./windows-owner-private.js";
 
 const TREE_HASH_SCHEMA = "KHT1";
@@ -47,6 +49,7 @@ const ASYNC_READS_PER_YIELD = 64;
 const ASYNC_IO_STEPS_PER_YIELD = 256;
 // A replaced FIFO must not trap admission before its descriptor type is checked.
 const PORTABLE_TREE_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const MAX_TIMER_MS = 2_147_483_647;
 const SHA256 = /^[a-f0-9]{64}$/u;
 
 // What differed between the two looks at a tree, never where: no name or path leaves this module.
@@ -65,11 +68,36 @@ const TREE_DIFFERENCES = [
   "gid",
   "content",
   "foreign-writer",
+  "writers-unproven",
 ] as const;
 type TreeDifference = (typeof TREE_DIFFERENCES)[number];
 
+// Why the access lists do not show that only trusted accounts may change the tree.
+const TREE_WRITER_REFUSALS = [
+  "foreign-write",
+  "null-dacl",
+  "foreign-owner",
+  "foreign-access",
+  "unsupported-ace",
+  "malformed-descriptor",
+  "unavailable",
+  "not-regular-file",
+  "not-directory",
+  "replaced",
+  "unanswered",
+  "inspection-failed",
+  "too-many-entries",
+] as const;
+export type TreeWriterRefusal = (typeof TREE_WRITER_REFUSALS)[number];
+// The refusals that found a right to write. Every other one only leaves the question open.
+const FOREIGN_WRITE_REFUSALS: ReadonlySet<TreeWriterRefusal> = new Set([
+  "foreign-write",
+  "null-dacl",
+]);
+
 interface TreeChange {
   readonly differs: readonly TreeDifference[];
+  readonly writerRefusals?: readonly TreeWriterRefusal[];
   readonly entryKind?: "directory" | "file";
 }
 
@@ -95,7 +123,16 @@ const SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION = defineActivityLogOpe
       required: false,
       values: [...TREE_DIFFERENCES],
       maxLength: 16,
-      maxItems: 14,
+      maxItems: 15,
+    },
+    // Set beside `foreign-writer` and `writers-unproven`: every reason once, the first one found first.
+    writerRefusals: {
+      type: "string-array",
+      dataClass: "closed-enum",
+      required: false,
+      values: [...TREE_WRITER_REFUSALS],
+      maxLength: 32,
+      maxItems: 13,
     },
     entryKind: {
       type: "string",
@@ -112,9 +149,10 @@ const SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION = defineActivityLogOpe
   releaseImpact: "patch",
 });
 
-// A permission edit moves only the change time. A sidecar tree that differed in nothing else is read
-// again from the start, this often; every later look must match the earlier one in everything but
-// that time, and hash to the same.
+// A permission edit moves only the change time. A sidecar tree whose finished look differed in nothing
+// else is read again from the start, this often; every later look must match the earlier one in
+// everything but that time, and hash to the same. A change found before the look has a digest is
+// refused at once: there is nothing to hold the next look against.
 const MAX_REPEATS = 2;
 
 const SECURITY_PORTABLE_TREE_ATTESTATION_REPEATED_OPERATION = defineActivityLogOperation({
@@ -154,11 +192,18 @@ export interface PortableTreeKht1Operation {
   readonly yieldControl: () => Promise<void>;
   readonly securityLogSink?: SecurityLogSink | undefined;
   /**
-   * Whether nobody but the signed-in user and Windows may change these entries. A sidecar tree is
-   * only read again where this holds; without an answer (other platforms) it is never read again.
+   * Why others than the signed-in user and Windows may change these entries, or why that is not
+   * known; nothing where only those may. It is asked before each repeated look, and the tree is only
+   * read again where there is no refusal; without this check (other platforms) it is never read
+   * again. The signal ends with the operation's own signal or deadline.
    */
-  readonly confirmWriters?: ((entries: readonly TreeWriterEntry[]) => Promise<boolean>) | undefined;
+  readonly confirmWriters?: TreeWriterCheck | undefined;
 }
+
+export type TreeWriterCheck = (
+  entries: readonly TreeWriterEntry[],
+  signal: AbortSignal,
+) => Promise<readonly TreeWriterRefusal[]>;
 
 export interface TreeWriterEntry {
   readonly path: string;
@@ -500,10 +545,16 @@ function* portableTreeSnapshot(
   };
 }
 
-type EntryDifference = Exclude<TreeDifference, "entry-count" | "content" | "foreign-writer">;
+const TREE_WIDE_DIFFERENCES = [
+  "entry-count",
+  "content",
+  "foreign-writer",
+  "writers-unproven",
+] as const satisfies readonly TreeDifference[];
+type EntryDifference = Exclude<TreeDifference, (typeof TREE_WIDE_DIFFERENCES)[number]>;
 
 function isEntryDifference(field: TreeDifference): field is EntryDifference {
-  return field !== "entry-count" && field !== "content" && field !== "foreign-writer";
+  return !TREE_WIDE_DIFFERENCES.some((treeWide) => treeWide === field);
 }
 
 function entryDifferences(left: TreeEntrySnapshot, right: TreeEntrySnapshot): TreeDifference[] {
@@ -954,50 +1005,58 @@ function assertSameContent(earlier: TreeLook | undefined, digest: string): void 
   }
 }
 
-/** Reads each entry's access list and refuses any right to change it that another account holds. */
-export async function windowsTreeWritersAreTrusted(
+function writerRefusal(verdict: WindowsOwnerPrivateVerdict): readonly TreeWriterRefusal[] {
+  return verdict.kind === "refused" ? [verdict.reason] : [];
+}
+
+/** Reads each entry's access list and names every reason not to trust it, each once. */
+export async function windowsTreeWriterRefusals(
   entries: readonly TreeWriterEntry[],
   signal: AbortSignal,
   securityLogSink: SecurityLogSink,
   inspect = inspectWindowsOwnerPrivateFilesAsync,
-): Promise<boolean> {
+): Promise<readonly TreeWriterRefusal[]> {
+  if (entries.length > WINDOWS_OWNER_PRIVATE_MAX_FILES) return ["too-many-entries"];
   const { principal, files } = await inspect(
     entries.map((entry) => entry.path),
     { securityLogSink },
     signal,
   );
-  return entries.every((entry, index) => {
+  const refusals = entries.flatMap((entry, index): readonly TreeWriterRefusal[] => {
     const facts = files[index];
-    if (facts === undefined) return false;
-    const verdict = entry.directory
-      ? windowsOwnerPrivateDirectoryVerdict(facts, principal, entry)
-      : windowsOwnerPrivateVerdict(facts, principal, entry);
-    return verdict.kind === "owner-private";
+    if (facts === undefined) return ["unanswered"];
+    return writerRefusal(
+      entry.directory
+        ? windowsOwnerPrivateDirectoryVerdict(facts, principal, entry)
+        : windowsOwnerPrivateVerdict(facts, principal, entry),
+    );
   });
+  return [...new Set(refusals)];
 }
 
-function writerCheck(
-  operation: PortableTreeKht1Operation,
-): PortableTreeKht1Operation["confirmWriters"] {
+function writerCheck(operation: PortableTreeKht1Operation): TreeWriterCheck | undefined {
   if (operation.confirmWriters !== undefined) return operation.confirmWriters;
   if (process.platform !== "win32") return undefined;
-  return (entries): Promise<boolean> =>
-    windowsTreeWritersAreTrusted(
-      entries,
-      operation.signal ?? new AbortController().signal,
-      operation.securityLogSink ?? nullSecurityLogSink(),
-    );
+  return (entries, signal) =>
+    windowsTreeWriterRefusals(entries, signal, operation.securityLogSink ?? nullSecurityLogSink());
 }
 
-// An access list that cannot be read answers nothing, so it refuses like a foreign writer. A stop or
-// an expired deadline during the read stays what it is.
+function operationSignal(operation: PortableTreeKht1Operation): AbortSignal {
+  const remainingMs = Math.ceil(operation.deadline - operation.now());
+  const expiry = AbortSignal.timeout(Math.min(Math.max(1, remainingMs), MAX_TIMER_MS));
+  return operation.signal === undefined ? expiry : AbortSignal.any([operation.signal, expiry]);
+}
+
+// Asked before the tree is read again, never after: whoever could still write when the earlier look
+// ended may have done so since, and the look that follows reads what they left. An access list that
+// cannot be read answers nothing, so it refuses too. A stop or an expired deadline during the read
+// stays what it is.
 async function assertTrustedWriters(
   root: string,
-  earlier: TreeLook | undefined,
-  confirm: PortableTreeKht1Operation["confirmWriters"],
+  { snapshot }: TreeLook,
+  confirm: TreeWriterCheck,
   operation: PortableTreeKht1Operation,
 ): Promise<void> {
-  if (earlier === undefined || confirm === undefined) return;
   const entry =
     (directory: boolean) =>
     (seen: TreeEntrySnapshot): TreeWriterEntry => ({
@@ -1006,13 +1065,16 @@ async function assertTrustedWriters(
       dev: seen.stat.dev,
       ino: seen.stat.ino,
     });
-  const entries = [
-    ...earlier.snapshot.directories.map(entry(true)),
-    ...earlier.snapshot.files.map(entry(false)),
-  ];
-  const trusted = await confirm(entries).catch(() => false);
+  const entries = [...snapshot.directories.map(entry(true)), ...snapshot.files.map(entry(false))];
+  const signal = operationSignal(operation);
+  const writerRefusals = await confirm(entries, signal).catch((): readonly TreeWriterRefusal[] => [
+    "inspection-failed",
+  ]);
   assertAsyncOperation(operation);
-  if (!trusted) failChanged({ differs: ["foreign-writer"] });
+  if (signal.aborted) fail("portable handoff preparation timed out", "timeout");
+  if (writerRefusals.length === 0) return;
+  const foreign = writerRefusals.some((refusal) => FOREIGN_WRITE_REFUSALS.has(refusal));
+  failChanged({ differs: [foreign ? "foreign-writer" : "writers-unproven"], writerRefusals });
 }
 
 function logAttestationRepeat(
@@ -1077,7 +1139,7 @@ export async function attestPortableSidecarTree(
   try {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        const attestation = await runTreeMachineAsync(
+        return await runTreeMachineAsync(
           portableTreeMachine(
             root,
             "sidecar",
@@ -1087,11 +1149,10 @@ export async function attestPortableSidecarTree(
           ),
           operation,
         );
-        await assertTrustedWriters(root, earlier, confirm, operation);
-        return attestation;
       } catch (error) {
         earlier = repeatableLook(error);
         if (earlier === undefined || confirm === undefined || attempt > MAX_REPEATS) throw error;
+        await assertTrustedWriters(root, earlier, confirm, operation);
         logAttestationRepeat(operation.securityLogSink, attempt, error);
       }
     }

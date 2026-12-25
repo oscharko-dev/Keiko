@@ -26,13 +26,16 @@ import type { SecurityLogEvent } from "./log-port.js";
 import {
   attestPortableTreeKht1Sync,
   attestPortableSidecarTree,
-  windowsTreeWritersAreTrusted,
+  windowsTreeWriterRefusals,
   attestPortableSidecarTreeSync,
   computePortableSidecarPayloadTreeDigest,
   hashPortableTreeKht1,
   PORTABLE_MAX_FILE_BYTES,
   PortableTreeAttestationError,
   type PortableTreeKht1Operation,
+  type TreeWriterCheck,
+  type TreeWriterEntry,
+  type TreeWriterRefusal,
 } from "./portable-tree-attestation.js";
 import {
   WINDOWS_HOST,
@@ -44,6 +47,10 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 
+import {
+  WINDOWS_OWNER_PRIVATE_MAX_FILES,
+  type WindowsOwnerPrivateFacts,
+} from "./windows-owner-private.js";
 import { windowsDescriptorFromSddl } from "./windows-sddl.js";
 
 const observedIo = vi.hoisted(() => ({
@@ -306,7 +313,7 @@ describe("portable KHT1 tree attestation", () => {
     async function attest(
       root: string,
       onYield: (count: number) => void,
-      trusted = true,
+      confirmWriters: TreeWriterCheck = (): ReturnType<TreeWriterCheck> => Promise.resolve([]),
     ): Promise<{ readonly events: SecurityLogEvent[]; readonly result: Promise<unknown> }> {
       const events: SecurityLogEvent[] = [];
       let count = 0;
@@ -315,7 +322,7 @@ describe("portable KHT1 tree attestation", () => {
         "a.txt",
         operation({
           securityLogSink: { write: (event): void => void events.push(event) },
-          confirmWriters: () => Promise.resolve(trusted),
+          confirmWriters,
           yieldControl: () => {
             onYield((count += 1));
             return Promise.resolve();
@@ -356,19 +363,146 @@ describe("portable KHT1 tree attestation", () => {
           moved = true;
           utimesSync(first, epoch, epoch);
         },
-        false,
+        () => Promise.resolve(["unavailable", "foreign-write"]),
       );
 
       await expect(result).rejects.toThrow(/changed during attestation/u);
-      expect(events.at(-1)).toMatchObject({ extra: { differs: ["foreign-writer"] } });
+      // The tree is not read again, so no line says so.
+      expect(events).toHaveLength(1);
+      const line = expectActivityLogProof(
+        "security.portable-tree-attestation.failed.driver",
+        formatActivityLogProofLine(events[0] ?? {}),
+      );
+      expect(line).toMatchObject({
+        differs: ["foreign-writer"],
+        writerRefusals: ["unavailable", "foreign-write"],
+      });
+    });
+
+    const moveChangeTimeOnce = (path: string): (() => void) => {
+      let moved = false;
+      return () => {
+        if (!moved) utimesSync(path, epoch, epoch);
+        moved = true;
+      };
+    };
+
+    it.each<[TreeWriterRefusal, TreeWriterCheck]>([
+      ["foreign-owner", (): ReturnType<TreeWriterCheck> => Promise.resolve(["foreign-owner"])],
+      ["inspection-failed", (): ReturnType<TreeWriterCheck> => Promise.reject(new Error("none"))],
+    ])("names no foreign writer where the answer is %s", async (refusal, confirm) => {
+      const { root, first } = changeTimeTree();
+      const { events, result } = await attest(root, moveChangeTimeOnce(first), confirm);
+
+      await expect(result).rejects.toThrow(/changed during attestation/u);
+      expect(events).toMatchObject([
+        { extra: { differs: ["writers-unproven"], writerRefusals: [refusal] } },
+      ]);
+    });
+
+    it("refuses content rewritten while the access lists are read", async () => {
+      const { root, first } = changeTimeTree();
+      const { events, result } = await attest(root, moveChangeTimeOnce(first), () => {
+        writeFileSync(first, "new");
+        utimesSync(first, epoch, epoch);
+        return Promise.resolve([]);
+      });
+
+      await expect(result).rejects.toThrow(/changed during attestation/u);
+      expect(events.at(-1)).toMatchObject({ extra: { differs: ["content"] } });
+    });
+
+    it("asks about the root, each folder and each file", async () => {
+      const { root, first } = changeTimeTree();
+      mkdirSync(join(root, "sub"));
+      writeFileSync(join(root, "sub", "b.txt"), "b");
+      const asked: (readonly TreeWriterEntry[])[] = [];
+      const { result } = await attest(root, moveChangeTimeOnce(first), (entries) => {
+        asked.push(entries);
+        return Promise.resolve([]);
+      });
+
+      await expect(result).resolves.toBeDefined();
+      const expected = [
+        [root, true],
+        [join(root, "sub"), true],
+        [first, false],
+        [join(root, "sub", "b.txt"), false],
+        [join(root, "z.bin"), false],
+      ] as const;
+      expect(asked).toEqual([
+        expected.map(([path, directory]) => {
+          const { dev, ino } = statSync(path, { bigint: true });
+          return { path, directory, dev, ino };
+        }),
+      ]);
+    });
+
+    it.skipIf(WINDOWS_HOST)("is refused where no check of the writers exists", async () => {
+      const { root, first } = changeTimeTree();
+      const events: SecurityLogEvent[] = [];
+      const move = moveChangeTimeOnce(first);
+      await expect(
+        attestPortableSidecarTree(
+          root,
+          "a.txt",
+          operation({
+            securityLogSink: { write: (event): void => void events.push(event) },
+            yieldControl: () => {
+              move();
+              return Promise.resolve();
+            },
+          }),
+        ),
+      ).rejects.toThrow(/changed during attestation/u);
+      expect(events).toMatchObject([{ extra: { differs: ["ctime"] } }]);
+    });
+
+    it("is not read again when more than the change time moved", async () => {
+      const { root, first } = changeTimeTree();
+      let moved = false;
+      const { events, result } = await attest(root, () => {
+        if (!moved) utimesSync(first, epoch, new Date(1_000));
+        moved = true;
+      });
+
+      await expect(result).rejects.toThrow(/changed during attestation/u);
+      expect(events).toMatchObject([{ extra: { differs: ["mtime", "ctime"] } }]);
+    });
+
+    it("ends the check of the writers at the deadline of the attestation", async () => {
+      const { root, first } = changeTimeTree();
+      const move = moveChangeTimeOnce(first);
+      // The clock of the operation stands still, so only the signal can end the check.
+      const now = Date.now();
+      await expect(
+        attestPortableSidecarTree(
+          root,
+          "a.txt",
+          operation({
+            now: () => now,
+            deadline: now + 20,
+            confirmWriters: (_entries, signal) =>
+              new Promise((_resolve, reject) => {
+                signal.addEventListener("abort", () => {
+                  reject(new Error("ended"));
+                });
+              }),
+            yieldControl: () => {
+              move();
+              return Promise.resolve();
+            },
+          }),
+        ),
+      ).rejects.toMatchObject({ kind: "timeout" });
     });
 
     it("is refused when the access lists cannot be read, and a stop stays a stop", async () => {
       const stop = new AbortController();
       for (const [confirm, expected] of [
-        [(): Promise<boolean> => Promise.reject(new Error("no answer")), /changed during/u],
+        [(): Promise<never> => Promise.reject(new Error("no answer")), /changed during/u],
         [
-          (): Promise<boolean> => {
+          (): Promise<never> => {
             stop.abort();
             return Promise.reject(new Error("stopped"));
           },
@@ -397,37 +531,69 @@ describe("portable KHT1 tree attestation", () => {
 
     it("judges every entry by the access list Windows reports for it", async () => {
       const user = "S-1-5-21-1-2-3-1001";
-      const judge = (grant: string): Promise<boolean> => {
+      const readable = "(A;;0x1200a9;;;AC)";
+      const otherAccount = "(A;;FA;;;S-1-5-21-1-2-3-1002)";
+      const factsOf = (grant: string, directory: boolean): WindowsOwnerPrivateFacts => {
         const descriptor = windowsDescriptorFromSddl(
           `O:${user}D:P(A;;FA;;;${user})(A;;FA;;;SY)${grant}`,
         );
         if (descriptor === undefined) throw new Error("expected a descriptor");
-        const entry = { path: "C:\\runtime\\a", directory: false, dev: 7n, ino: 9n };
-        return windowsTreeWritersAreTrusted(
-          [entry],
+        return {
+          kind: "facts",
+          attributes: directory ? 0x10 : 0x20,
+          volumeSerial: 7n,
+          fileIndex: 9n,
+          links: 1,
+          descriptor,
+        };
+      };
+      // `answered` is how many entries Windows reports on.
+      const judge = (
+        grants: readonly (readonly [grant: string, directory: boolean])[],
+        answered = grants.length,
+      ): ReturnType<TreeWriterCheck> =>
+        windowsTreeWriterRefusals(
+          grants.map(([, directory]) => ({ path: "C:\\runtime\\a", directory, dev: 7n, ino: 9n })),
           new AbortController().signal,
           { write: () => undefined },
           () =>
             Promise.resolve({
               principal: { userSid: user, tokenOwnerSid: user },
-              files: [
-                {
-                  kind: "facts",
-                  attributes: 0x20,
-                  volumeSerial: 7n,
-                  fileIndex: 9n,
-                  links: 1,
-                  descriptor,
-                },
-              ],
+              files: grants
+                .slice(0, answered)
+                .map(([grant, directory]) => factsOf(grant, directory)),
             }),
         );
-      };
 
       // Read for application packages stays; a write right for another account does not.
-      await expect(judge("(A;;0x1200a9;;;AC)")).resolves.toBe(true);
-      await expect(judge("(A;;FA;;;S-1-5-21-1-2-3-1002)")).resolves.toBe(false);
-      await expect(judge("(A;;WD;;;BU)")).resolves.toBe(false);
+      const [file, folder] = [false, true];
+      await expect(judge([[readable, file]])).resolves.toEqual([]);
+      await expect(judge([[otherAccount, file]])).resolves.toEqual(["foreign-write"]);
+      await expect(judge([["(A;;WD;;;BU)", file]])).resolves.toEqual(["foreign-write"]);
+      const good = [readable, folder] as const;
+      await expect(judge([good, [readable, file]])).resolves.toEqual([]);
+      await expect(judge([good, [otherAccount, folder]])).resolves.toEqual(["foreign-write"]);
+      await expect(judge([good, [otherAccount, file], good], 2)).resolves.toEqual([
+        "foreign-write",
+        "unanswered",
+      ]);
+    });
+
+    it("says so when a tree has more entries than one inspection takes", async () => {
+      const entry = { path: "C:\\runtime\\a", directory: false, dev: 7n, ino: 9n };
+      const inspect = vi.fn(() => Promise.reject(new Error("not asked")));
+      const refusals = (count: number): ReturnType<TreeWriterCheck> =>
+        windowsTreeWriterRefusals(
+          Array.from({ length: count }, () => entry),
+          new AbortController().signal,
+          { write: () => undefined },
+          inspect,
+        );
+      await expect(refusals(WINDOWS_OWNER_PRIVATE_MAX_FILES + 1)).resolves.toEqual([
+        "too-many-entries",
+      ]);
+      expect(inspect).not.toHaveBeenCalled();
+      await expect(refusals(WINDOWS_OWNER_PRIVATE_MAX_FILES)).rejects.toThrow("not asked");
     });
 
     it("refuses changed content whose size and write time were put back", async () => {
@@ -463,6 +629,7 @@ describe("portable KHT1 tree attestation", () => {
       expect(events).toHaveLength(1);
 
       const added = changeTimeTree();
+      utimesSync(added.root, epoch, epoch);
       let looks = 0;
       const events2: SecurityLogEvent[] = [];
       await expect(
@@ -470,11 +637,14 @@ describe("portable KHT1 tree attestation", () => {
           added.root,
           "a.txt",
           operation({
-            confirmWriters: () => Promise.resolve(true),
+            confirmWriters: () => Promise.resolve([]),
             securityLogSink: {
               write: (event): void => {
                 events2.push(event);
-                if ((looks += 1) === 1) mkdirSync(join(added.root, "later"));
+                if ((looks += 1) !== 1) return;
+                // The parent's write time is put back, so only the number of entries tells.
+                mkdirSync(join(added.root, "later"));
+                utimesSync(added.root, epoch, epoch);
               },
             },
             yieldControl: () => {
@@ -484,6 +654,9 @@ describe("portable KHT1 tree attestation", () => {
           }),
         ),
       ).rejects.toThrow(/changed during attestation/u);
+      const differs = events2.at(-1)?.extra?.differs;
+      expect(differs).toContain("entry-count");
+      expect(differs).not.toContain("mtime");
     });
 
     it("refuses after a bounded number of looks when the time never rests", async () => {
