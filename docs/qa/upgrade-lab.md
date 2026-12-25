@@ -38,7 +38,10 @@ npm run lab:upgrade -- --from 1.7.2 --to keiko-1.8.0.tgz --out <folder>
   A checkout whose packages were never built fails before that comparison, because the lab loads
   some of them itself. File times do not show everything: a build keeps the output of a source that
   was deleted, build outputs copied in from elsewhere can look new (`npm run clean` before the build
-  removes both), and a source changed while its build runs can be missing from it.
+  removes both), and a source changed while its build runs can be missing from it. A build that was
+  interrupted can also leave a broken file beside entry files that look new. After an interrupted
+  build, also one that `typecheck`, `lint` or `npm test` started, run the three build commands
+  again.
 
 - `--out` is the output folder, by default `.keiko-lab/upgrade/` (ignored by git). The folder must
   not lie below a folder Keiko refuses as a repository location (`.claude`, `.keiko`, `.git`,
