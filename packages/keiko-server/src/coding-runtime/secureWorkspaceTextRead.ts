@@ -156,6 +156,12 @@ export type SecureWorkspaceNativeListResult =
 export interface SecureWorkspaceNativeIORequest extends SecureWorkspaceTextReadRequest {
   /** Additional veto from the same current parent owner; never grants authority. */
   readonly isCurrent?: (() => boolean) | undefined;
+  /**
+   * Only for a `list` whose entries no run and no model receives: where the Windows reader starts but
+   * has no folder listing, the server lists the folder itself, under the checks it applies when that
+   * reader is refused. Every other request stays with the reader.
+   */
+  readonly serverListing?: "project-item-names" | undefined;
 }
 export interface SecureWorkspaceNativeBytesRequest extends SecureWorkspaceNativeIORequest {
   readonly range?: { readonly offset: number; readonly length: number };
@@ -277,6 +283,7 @@ const READER_UNAVAILABLE = {
   "probe-waiting": "ReaderProbeWaiting",
   "probe-mismatch": "ReaderProbeWrongReply",
   "probe-silent-exit": "ReaderProbeNoReply",
+  "no-listing": "ReaderWithoutListing",
 } as const;
 
 type WindowsReaderFallback = WindowsLaunchRefusal | "launch-refused" | "probe-waiting";
@@ -763,7 +770,9 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     if (start !== undefined)
       return this.nativeContainedRead(request, operation, budget, root, verified, start);
     if (verified.nativeProtocol !== "KSR3/KSS3")
-      return { ok: false, reason: "native-io-unavailable" };
+      return operation === "list" && request.serverListing === "project-item-names"
+        ? this.nativeContainedRead(request, operation, budget, root, verified, "no-listing")
+        : { ok: false, reason: "native-io-unavailable" };
     return this.nativeRequest(request, operation, budget, root, verified);
   }
 
@@ -773,7 +782,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     signal: AbortSignal,
     root: string,
     verified: SecureWorkspaceTextReadArtifact,
-    unavailable: WindowsReaderFallback,
+    unavailable: WindowsReaderFallback | "no-listing",
   ): Promise<SecureWorkspaceNativeBytesResult> {
     if (!allowedContainedPath(request, operation === "list"))
       return { ok: false, reason: "denied" };
@@ -1538,6 +1547,7 @@ function captureNativeRequest(
   request: SecureWorkspaceNativeBytesRequest,
   current?: () => boolean,
 ): SecureWorkspaceNativeBytesRequest {
+  const serverListing = request.serverListing;
   const relativePath = request.relativePath;
   const signal = request.signal;
   const range = request.range;
@@ -1548,6 +1558,7 @@ function captureNativeRequest(
     ...(request.runId === undefined ? {} : { runId: request.runId }),
     ...(signal === undefined ? {} : { signal }),
     ...(exception === "repository-claude-skill" ? { denyListException: exception } : {}),
+    ...(serverListing === "project-item-names" ? { serverListing } : {}),
     ...(range === undefined ? {} : { range: Object.freeze({ ...range }) }),
     ...(current === undefined && guard === undefined
       ? {}

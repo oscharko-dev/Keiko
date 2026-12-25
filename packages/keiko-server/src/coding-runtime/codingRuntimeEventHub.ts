@@ -7,6 +7,7 @@ import type {
 import { validateCodingWorkbenchRuntimeSseEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type {
   CodingWorkbenchRuntimeFailureCode,
+  CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
   CodingWorkbenchVerificationGap,
@@ -153,6 +154,11 @@ const TERMINAL_STATES = new Set<CodingWorkbenchRuntimeStateName>([
 ]);
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
+export type CodingRuntimeAgentFacts = Pick<
+  CodingWorkbenchRuntimeSnapshot,
+  "refusedProjectAgents" | "replacedAgentModels"
+>;
+
 /**
  * A bounded, per-run SSE replay/fan-out primitive. It intentionally accepts only the public
  * content-free projection; cursor, sequence and timestamp are created here and never trusted from
@@ -164,6 +170,10 @@ export class CodingRuntimeEventHub {
   // serve that call (a retryable status, a rate limit, an open breaker); bounded like `runs` by the
   // durable snapshot ledger's retention through `deleteRuns`.
   private readonly modelCallFailures = new Map<string, ModelCallFailure>();
+  // The once-per-run facts about the project's agents: names in closed alphabets, never file text.
+  // Kept apart from the replay, which a run's end clears, so that a page loaded again still tells
+  // the person (#4974); bounded like `modelCallFailures`.
+  private readonly agentFacts = new Map<string, CodingRuntimeAgentFacts>();
   private readonly maxEvents: number;
   private readonly maxBytes: number;
   private readonly maxSubscribers: number;
@@ -199,6 +209,7 @@ export class CodingRuntimeEventHub {
     }) as CodingWorkbenchRuntimeSseEvent;
     if (!validateCodingWorkbenchRuntimeSseEvent(event).ok)
       return { ok: false, reason: "invalid-event" };
+    this.rememberAgentFacts(event);
     const retained: RetainedEvent = {
       event,
       bytes: Buffer.byteLength(JSON.stringify(event), "utf8"),
@@ -320,6 +331,11 @@ export class CodingRuntimeEventHub {
     return this.modelCallFailures.get(runId)?.gatewayCut === true;
   }
 
+  /** What the run told once about the project's agents; it outlives the replay, not the run's row. */
+  agentFactsOf(runId: string): CodingRuntimeAgentFacts {
+    return this.agentFacts.get(runId) ?? {};
+  }
+
   replay(runId: string, lastEventId?: string): CodingRuntimeEventHubReplay {
     const run = this.runs.get(runId);
     if (lastEventId === undefined || lastEventId === "") {
@@ -367,11 +383,23 @@ export class CodingRuntimeEventHub {
   deleteRuns(runIds: readonly string[]): void {
     for (const runId of runIds) {
       this.modelCallFailures.delete(runId);
+      this.agentFacts.delete(runId);
       const run = this.runs.get(runId);
       if (run === undefined) continue;
       this.closeSubscribers(run);
       this.runs.delete(runId);
     }
+  }
+
+  private rememberAgentFacts(event: CodingWorkbenchRuntimeSseEvent): void {
+    if (event.kind !== "runtime-event") return;
+    const { runId, refusedProjectAgents, replacedAgentModels } = event;
+    if (refusedProjectAgents === undefined && replacedAgentModels === undefined) return;
+    this.agentFacts.set(runId, {
+      ...this.agentFacts.get(runId),
+      ...(refusedProjectAgents === undefined ? {} : { refusedProjectAgents }),
+      ...(replacedAgentModels === undefined ? {} : { replacedAgentModels }),
+    });
   }
 
   private newRun(runId: string): RunBuffer {
@@ -470,9 +498,9 @@ function evictionIndex(run: RunBuffer, incoming: RetainedEvent): number {
   return run.events.findIndex(({ event }) => !isTerminal(event));
 }
 
-// Told once per run and shown for as long as it runs: ordinary frames leave before them, so a reload
-// in a long run still finds them. They are not critical: they never cost a run its capacity, and a
-// terminal projection drops them like every other frame that carries repository text.
+// Told once per run: ordinary frames leave before them, so a reload in a long run still finds them.
+// They are not critical: they never cost a run its capacity, and a terminal projection drops them like
+// every other frame that carries repository text. The snapshot tells them after that (`agentFactsOf`).
 function isOncePerRunFact(event: CodingWorkbenchRuntimeSseEvent): boolean {
   return (
     event.kind === "runtime-event" &&

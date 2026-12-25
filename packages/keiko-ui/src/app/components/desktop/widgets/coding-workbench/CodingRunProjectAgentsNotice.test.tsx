@@ -19,14 +19,26 @@ const EVENT: CodingWorkbenchRuntimeSseEvent = {
 
 describe("the project agents notice", () => {
   it("informs in the calm live region, never as an alert", async () => {
-    const { container } = render(<CodingRunProjectAgentsNotice runId="run-1" events={[EVENT]} />);
+    const { container } = render(
+      <CodingRunProjectAgentsNotice run={{ runId: "run-1" }} events={[EVENT]} />,
+    );
     expect(screen.getByRole("status")).toHaveTextContent("Not offered in this run: guarded.");
     expect(screen.queryByRole("alert")).toBeNull();
     expect((await axe(container)).violations).toEqual([]);
   });
 
+  it("still tells after a page loaded again found the run ended and its events gone", () => {
+    render(
+      <CodingRunProjectAgentsNotice
+        run={{ runId: "run-1", refusedProjectAgents: [{ name: "bench", reason: "unsupported" }] }}
+        events={[]}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("bench");
+  });
+
   it.each([undefined, "run-2"])("says nothing of another run's agents (%s)", (runId) => {
-    render(<CodingRunProjectAgentsNotice runId={runId} events={[EVENT]} />);
+    render(<CodingRunProjectAgentsNotice run={{ runId }} events={[EVENT]} />);
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
     // Empty, it takes no room in the transcript.
     expect(screen.getByRole("status")).toHaveClass("sr-only");

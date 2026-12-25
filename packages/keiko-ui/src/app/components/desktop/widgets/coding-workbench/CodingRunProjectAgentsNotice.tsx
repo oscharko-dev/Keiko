@@ -1,8 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 import type { CodingWorkbenchRefusedProjectAgent } from "@oscharko-dev/keiko-contracts";
-import type { CodingWorkbenchRuntimeSseEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import { CodingRunAgentNotice } from "./CodingRunAgentNotice";
+import { CodingRunAgentNotice, type CodingRunAgentNoticeProps } from "./CodingRunAgentNotice";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 
 const REASONS = ["restriction", "reserved-name", "invalid-name", "limit", "unreadable"] as const;
@@ -40,15 +39,12 @@ export function refusedProjectAgentsText(
 }
 
 /** The one calm notice for the displayed run: nothing failed, the run goes on without them. */
-export function CodingRunProjectAgentsNotice(props: {
-  readonly runId: string | undefined;
-  readonly events: readonly CodingWorkbenchRuntimeSseEvent[];
-}): ReactNode {
+export function CodingRunProjectAgentsNotice(props: CodingRunAgentNoticeProps): ReactNode {
   return (
     <CodingRunAgentNotice
       {...props}
       eventKind="native-project-agents-refused"
-      textOf={(fact, t) => refusedProjectAgentsText(fact.refusedProjectAgents ?? [], t)}
+      textOf={(facts, t) => refusedProjectAgentsText(facts.refusedProjectAgents ?? [], t)}
     />
   );
 }

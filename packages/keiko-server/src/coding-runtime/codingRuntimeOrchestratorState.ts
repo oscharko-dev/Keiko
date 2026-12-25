@@ -134,6 +134,7 @@ export class CodingRuntimeOrchestratorState {
       ...endReasons(snapshot),
       ...admissionFacts(snapshot),
       ...contextUsageProjection(this.deps.contextUsage?.(snapshot.runId)),
+      ...this.deps.eventHub.agentFactsOf(snapshot.runId),
       ...this.stateBoundDetail(snapshot),
       ...snapshotDetail(snapshot),
     };

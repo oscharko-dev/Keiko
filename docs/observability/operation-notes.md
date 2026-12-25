@@ -1669,6 +1669,8 @@ can also record a confirmed missing executable after discovery. `ReaderLaunchRef
 the operating system refused to create the reader and point-of-use verification still passed.
 The refusal applies to this request only. `ReaderProbeWaiting` means the request used the
 contained descriptor while the Windows probe remained under observation.
+`ReaderWithoutListing` with `LIST_READ` or `LIST_REFUSED` means the Windows reader works but lists no
+folder, and the server listed one itself for the notice that names what a run leaves out.
 On Windows, `ReaderProbeNoReply` and `ReaderProbeWrongReply` describe the definite verdict
 of the probe that sends no file request. The shared start check records `SLOW` after 5 seconds without
 an answer, `WAITING` at its 60 second limit, `READY` after a valid answer, and a body-free exit code for an unrecognized program.

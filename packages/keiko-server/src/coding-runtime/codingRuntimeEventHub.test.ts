@@ -826,6 +826,28 @@ describe("CodingRuntimeEventHub once-per-run facts", () => {
     expect(kinds(hub)).not.toContain("native-agent-models-refused");
   });
 
+  it("stay told after the run ended, until its row is pruned", () => {
+    const hub = new CodingRuntimeEventHub();
+    const refusedProjectAgents = [{ name: "bench", reason: "unsupported" }] as const;
+    hub.publish(fact("run-a"));
+    hub.publish({
+      ...status("run-a", 1),
+      kind: "runtime-event",
+      eventKind: "native-project-agents-refused",
+      refusedProjectAgents,
+    });
+    hub.publish(terminal("run-a", 2));
+
+    expect(kinds(hub)).not.toContain("native-project-agents-refused");
+    expect(hub.agentFactsOf("run-a")).toEqual({
+      refusedProjectAgents,
+      replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
+    });
+    expect(hub.agentFactsOf("run-b")).toEqual({});
+    hub.deleteRuns(["run-a"]);
+    expect(hub.agentFactsOf("run-a")).toEqual({});
+  });
+
   it("never let a reader resume across the gap behind them", () => {
     const hub = new CodingRuntimeEventHub({ maxEvents: 3 });
     hub.publish(fact("run-a"));

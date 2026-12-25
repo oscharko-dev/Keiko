@@ -26,6 +26,7 @@ import type { DevLaneSecureReadBinding } from "./devLanePortableCodingRuntime.js
 import { createDevLaneSecureWorkspaceTextReadPort } from "./devLaneSecureWorkspaceTextRead.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
 import { discoverInstructionSources } from "./codingRuntimeInstructionSources.js";
+import { createCodingRuntimeProjectItemNamesPort } from "./codingRuntimeProjectItemNames.js";
 import { createCodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepositoryItems.js";
 import {
   createContainedWorkspaceTextReadPort,
@@ -806,6 +807,68 @@ describe("Windows Workbench reader identification before the request", () => {
       ok: false,
       reason: "native-io-unavailable",
     });
+  });
+
+  // On a usual Windows computer the reader starts, but it has no folder listing (#4974).
+  it("names the project's items for the notice when a started reader lists no folder", async () => {
+    const probe = readerProbeChild(
+      encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
+    );
+    const port = windowsPort(
+      () => readerClose(),
+      undefined,
+      true,
+      () => probe.child,
+    );
+    mkdirSync(join(root, ".opencode", "commands"), { recursive: true });
+    writeFileSync(join(root, ".opencode", "commands", "ship.md"), "Ship it.\n");
+    const names = createCodingRuntimeProjectItemNamesPort({
+      enabled: true,
+      source: port,
+      isRunWorkspace: () => true,
+      activityLog: undefined,
+    });
+    await expect(names.namesForRun({ runId: "reader-lists-nothing" })).resolves.toEqual([
+      { kind: "command", name: "ship" },
+    ]);
+    expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({
+        errorClass: "ReaderWithoutListing",
+        code: "LIST_READ",
+        correlationId: "reader-lists-nothing",
+      }),
+    );
+    // A run's own scan, and every other operation, stay with the reader.
+    const io = port.nativeFileIO;
+    const flagged = {
+      relativePath: request.relativePath,
+      serverListing: "project-item-names",
+    } as const;
+    const unavailable = { ok: false, reason: "native-io-unavailable" };
+    await expect(io?.list({ relativePath: ".opencode/commands" })).resolves.toEqual(unavailable);
+    await expect(io?.readBytes(flagged)).resolves.toEqual(unavailable);
+    await expect(io?.stat(flagged)).resolves.toEqual(unavailable);
+  });
+
+  it("keeps the deny list and the no-link rule for the notice's folder listing", async () => {
+    const probe = readerProbeChild(
+      encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
+    );
+    const port = windowsPort(
+      () => readerClose(),
+      undefined,
+      true,
+      () => probe.child,
+    );
+    for (const folder of ["elsewhere", ".git", ".claude/projects"])
+      mkdirSync(join(root, folder), { recursive: true });
+    mkdirSync(join(root, ".opencode"));
+    symlinkSync(join(root, "elsewhere"), join(root, ".opencode", "agents"), "junction");
+    for (const relativePath of [".opencode/agents", ".git", ".claude/projects", "../elsewhere"])
+      await expect(
+        port.nativeFileIO?.list({ relativePath, serverListing: "project-item-names" }),
+      ).resolves.toEqual({ ok: false, reason: "denied" });
   });
 
   it.each(["UNKNOWN", "EACCES", "EPERM"] as const)(

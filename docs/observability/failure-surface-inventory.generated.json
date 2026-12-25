@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "dfbfe3c5a60c42531d0572bad89042c2582b418e80ee060bfb1845a2d8fc7b58"
+    "catalogDigest": "bbbd879ab696eae5b6b0532f57b8f73e236424bf3bcdfebd73517b4681df7260"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 887,
-    "proofCount": 913,
-    "resolvedProofCount": 913,
+    "operationCount": 885,
+    "proofCount": 911,
+    "resolvedProofCount": 911,
     "failureClassCount": 458,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -514,7 +514,6 @@
         "coding-runtime.install.unqualified",
         "coding-runtime.jira-pod",
         "coding-runtime.knowledge-pod",
-        "coding-runtime.launch.phase-settled",
         "coding-runtime.linked-files.resolved",
         "coding-runtime.location.activation-wait",
         "coding-runtime.mcp-authorization",
@@ -1023,7 +1022,6 @@
         "security.keychain.withheld",
         "security.log.sink-failed",
         "security.portable-tree-attestation.failed",
-        "security.portable-tree-attestation.repeated",
         "security.vault.custody",
         "security.vault.entries-delete-failed",
         "security.vault.entries-deleted",
@@ -2164,9 +2162,6 @@
     ],
     "coding-runtime.knowledge-pod.body-free": [
       "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.test.ts"
-    ],
-    "coding-runtime.launch.phase-settled.emitted-line": [
-      "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.windows-grants.test.ts"
     ],
     "coding-runtime.linked-files.resolved.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeNativeLinkedFiles.test.ts"
@@ -3874,9 +3869,6 @@
     ],
     "security.log.sink-failed.body-free": ["packages/keiko-security/src/log-port.test.ts"],
     "security.portable-tree-attestation.failed.driver": [
-      "packages/keiko-security/src/portable-tree-attestation.test.ts"
-    ],
-    "security.portable-tree-attestation.repeated.driver": [
       "packages/keiko-security/src/portable-tree-attestation.test.ts"
     ],
     "security.vault.custody.decision": [

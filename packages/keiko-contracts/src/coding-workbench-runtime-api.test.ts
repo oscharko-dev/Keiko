@@ -2038,6 +2038,35 @@ describe("body-free Workbench verifier metadata", () => {
       expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, ...invalid }).ok).toBe(false);
   });
 
+  it("carries the facts about the project's agents in any state of a run, validated as in the stream", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      updatedAt: AT,
+      runId: "run-1",
+      revision: 3,
+      refusedProjectAgents: [{ name: "bench", reason: "unsupported" }],
+      replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone" }],
+    };
+    for (const state of ["running", "succeeded", "failed", "recovery-required"])
+      expect(
+        validateCodingWorkbenchRuntimeSnapshot({
+          ...snapshot,
+          state,
+          ...(state === "failed" ? { failureCode: "model-turn-failed" } : {}),
+        }),
+      ).toMatchObject({ ok: true });
+    for (const invalid of [
+      { runId: undefined },
+      { refusedProjectAgents: [] },
+      { refusedProjectAgents: [{ name: "a b", reason: "unsupported" }] },
+      { refusedProjectAgents: [{ name: "bench", reason: "unsupported", text: "private" }] },
+      { replacedAgentModels: [{ agent: "reviewer", wanted: "a model\nwith text" }] },
+    ])
+      expect(
+        validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, state: "succeeded", ...invalid }).ok,
+      ).toBe(false);
+  });
+
   it("accepts measured verifier metadata and preserves old frames without invented values", () => {
     expect(validateCodingWorkbenchRuntimeSseEvent(event)).toEqual({ ok: true, value: event });
     const enriched = { ...event, verificationSummary };

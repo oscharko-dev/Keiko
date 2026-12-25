@@ -5,6 +5,8 @@ import {
   CODING_WORKBENCH_OPERATOR_DECISIONS,
   CODING_WORKBENCH_RUNTIME_SOURCES,
   isCodingWorkbenchModeWidening,
+  isCodingWorkbenchRefusedProjectAgents,
+  isCodingWorkbenchReplacedAgentModels,
   resolveEffectiveCodingWorkbenchMode,
   type CodingWorkbenchAuxiliaryStatus,
   type CodingWorkbenchContentTrust,
@@ -1761,6 +1763,13 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly settledAt?: string | undefined;
   /** Latest measured attempts by verifier in this live server's completed run. No delivery authority. */
   readonly latestChecks?: readonly CodingWorkbenchVerificationSummary[] | undefined;
+  /**
+   * What this run does not offer of the project, and which agents run on another model than they ask
+   * for: the two facts the event stream tells once. The server process that started the run holds
+   * them, so that a page loaded again still tells the person, also after the run has ended.
+   */
+  readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
+  readonly replacedAgentModels?: readonly CodingWorkbenchReplacedAgentModel[] | undefined;
   /** Present only on the owning paired browser's status read for its pending admission. */
   readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
   /** The optional supervisor was unavailable. Existing macOS receipts use Seatbelt. */
@@ -2576,6 +2585,8 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "updatedAt",
   "settledAt",
   "latestChecks",
+  "refusedProjectAgents",
+  "replacedAgentModels",
   "startupMemoryWait",
   "processGuardUnavailable",
   "rollbackIncomplete",
@@ -2689,6 +2700,7 @@ export function validateCodingWorkbenchRuntimeSnapshot(
   validateSnapshotFields(value, errors);
   validateSnapshotReasons(value, errors);
   validateLatestChecks(value, errors);
+  validateAgentFacts(value, errors);
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
   if (value.workspaceId !== undefined)
@@ -2719,6 +2731,16 @@ function canShowLatestChecks(snapshot: Record<string, unknown>): boolean {
     snapshot.rollbackIncomplete !== true &&
     snapshot.runId !== undefined
   );
+}
+
+function validateAgentFacts(snapshot: Record<string, unknown>, errors: string[]): void {
+  const { runId, refusedProjectAgents: refused, replacedAgentModels: replaced } = snapshot;
+  if (refused === undefined && replaced === undefined) return;
+  if (runId === undefined) errors.push("agent facts require a run");
+  if (refused !== undefined && !isCodingWorkbenchRefusedProjectAgents(refused))
+    errors.push("refusedProjectAgents is invalid");
+  if (replaced !== undefined && !isCodingWorkbenchReplacedAgentModels(replaced))
+    errors.push("replacedAgentModels is invalid");
 }
 
 function validateLatestChecks(snapshot: Record<string, unknown>, errors: string[]): void {

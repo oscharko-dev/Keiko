@@ -1,6 +1,9 @@
 "use client";
 import type { ReactNode } from "react";
-import type { CodingWorkbenchRuntimeSseEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type {
+  CodingWorkbenchRuntimeSnapshot,
+  CodingWorkbenchRuntimeSseEvent,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { Icons } from "../../Icons";
 import { InlineMessage } from "../shared/InlineMessage";
 import {
@@ -11,28 +14,36 @@ import {
 const InfoIcon = Icons.info;
 
 type RuntimeEvent = Extract<CodingWorkbenchRuntimeSseEvent, { readonly kind: "runtime-event" }>;
+type AgentFacts = Pick<
+  CodingWorkbenchRuntimeSnapshot,
+  "refusedProjectAgents" | "replacedAgentModels"
+>;
+
+export interface CodingRunAgentNoticeProps {
+  /** The displayed run. It still tells the facts when a reload finds their events gone (#4974). */
+  readonly run: (Pick<CodingWorkbenchRuntimeSnapshot, "runId"> & AgentFacts) | null | undefined;
+  readonly events: readonly CodingWorkbenchRuntimeSseEvent[];
+}
 
 /**
  * The one calm notice about the displayed run's agents (design-system/coding-workbench-frame.html
  * #agent-notices): nothing failed, the run goes on. `textOf` gives an empty text for nothing to say.
  */
 export function CodingRunAgentNotice({
-  runId,
+  run,
   events,
   eventKind,
   textOf,
-}: {
-  readonly runId: string | undefined;
-  readonly events: readonly CodingWorkbenchRuntimeSseEvent[];
+}: CodingRunAgentNoticeProps & {
   readonly eventKind: "native-agent-models-refused" | "native-project-agents-refused";
-  readonly textOf: (fact: RuntimeEvent, t: CodingWorkbenchTranslate) => string;
+  readonly textOf: (facts: AgentFacts, t: CodingWorkbenchTranslate) => string;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const fact = events.findLast(
+  const told = events.findLast(
     (event): event is RuntimeEvent =>
-      event.runId === runId && event.kind === "runtime-event" && event.eventKind === eventKind,
+      event.runId === run?.runId && event.kind === "runtime-event" && event.eventKind === eventKind,
   );
-  const text = fact === undefined ? "" : textOf(fact, t);
+  const text = textOf(told ?? run ?? {}, t);
   // The region stands before the notice does, so that a screen reader hears the notice arrive;
   // while it is empty it takes no room in the transcript.
   return (

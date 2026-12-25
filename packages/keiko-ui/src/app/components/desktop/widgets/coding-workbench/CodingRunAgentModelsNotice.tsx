@@ -1,8 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 import type { CodingWorkbenchReplacedAgentModel } from "@oscharko-dev/keiko-contracts";
-import type { CodingWorkbenchRuntimeSseEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import { CodingRunAgentNotice } from "./CodingRunAgentNotice";
+import { CodingRunAgentNotice, type CodingRunAgentNoticeProps } from "./CodingRunAgentNotice";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 
 /** Names each agent that runs on another model than it asks for, both models and the next step. */
@@ -22,15 +21,12 @@ export function replacedAgentModelsText(
 }
 
 /** One calm notice for the displayed run: the agents work, only not on the model they ask for. */
-export function CodingRunAgentModelsNotice(props: {
-  readonly runId: string | undefined;
-  readonly events: readonly CodingWorkbenchRuntimeSseEvent[];
-}): ReactNode {
+export function CodingRunAgentModelsNotice(props: CodingRunAgentNoticeProps): ReactNode {
   return (
     <CodingRunAgentNotice
       {...props}
       eventKind="native-agent-models-refused"
-      textOf={(fact, t) => replacedAgentModelsText(fact.replacedAgentModels ?? [], t)}
+      textOf={(facts, t) => replacedAgentModelsText(facts.replacedAgentModels ?? [], t)}
     />
   );
 }

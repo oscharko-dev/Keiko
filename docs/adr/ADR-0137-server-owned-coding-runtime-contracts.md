@@ -2300,7 +2300,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     of six closed causes (`native-project-agents-refused`); the Activity Log keeps counts. The
     mapped profiles (Windows and Linux) take no agent, command or skill of the project: there Keiko
     only reads which ones it defines, copies nothing, and the same notice names up to 32 of each kind
-    as `unsupported`. A
+    as `unsupported`. The Windows reader lists no folder, so there the server lists the few item
+    folders itself, for these names alone (ADR-0163 D5). The run's snapshot repeats both once-per-run
+    facts about agents, so that a reload during or after the run still finds them. A
     Markdown item wins over a configuration entry of the same name; the configuration entry is
     refused as a duplicate. The real-binary suite proves the configuration's agents and commands
     list and run while none of its plugins, providers or MCP servers load.

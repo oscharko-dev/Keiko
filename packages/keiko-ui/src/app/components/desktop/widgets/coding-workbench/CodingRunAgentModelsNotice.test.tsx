@@ -26,7 +26,7 @@ const REVIEWER = { agent: "reviewer", wanted: "lab/gone", used: "gemma-large" };
 describe("the agent models notice", () => {
   it("names agent, wish and used model calmly, never as an alert", async () => {
     const { container } = render(
-      <CodingRunAgentModelsNotice runId="run-1" events={[event([REVIEWER])]} />,
+      <CodingRunAgentModelsNotice run={{ runId: "run-1" }} events={[event([REVIEWER])]} />,
     );
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("reviewer (asks for lab/gone, runs on gemma-large)");
@@ -36,14 +36,24 @@ describe("the agent models notice", () => {
   });
 
   it.each([undefined, "run-2"])("says nothing of another run's agents (%s)", (runId) => {
-    render(<CodingRunAgentModelsNotice runId={runId} events={[event([REVIEWER])]} />);
+    render(<CodingRunAgentModelsNotice run={{ runId }} events={[event([REVIEWER])]} />);
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
     // Empty, it takes no room in the transcript.
     expect(screen.getByRole("status")).toHaveClass("sr-only");
   });
 
+  it("still tells after a page loaded again found the run ended and its events gone", () => {
+    render(
+      <CodingRunAgentModelsNotice
+        run={{ runId: "run-1", replacedAgentModels: [REVIEWER] }}
+        events={[]}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("reviewer (asks for lab/gone");
+  });
+
   it("says nothing when no agent of the run got another model", () => {
-    render(<CodingRunAgentModelsNotice runId="run-1" events={[event([])]} />);
+    render(<CodingRunAgentModelsNotice run={{ runId: "run-1" }} events={[event([])]} />);
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 

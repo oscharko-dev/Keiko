@@ -26,6 +26,7 @@ import {
 import {
   exactWorkspaceRead,
   type SecureWorkspaceNativeFileIO,
+  type SecureWorkspaceNativeIORequest,
   type SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 import {
@@ -663,12 +664,14 @@ async function listCandidates(kind: RepositoryItemKind, scan: Scan): Promise<Can
 export async function listDirectory(
   scan: WorkspaceScan,
   path: string,
+  options: Pick<SecureWorkspaceNativeIORequest, "serverListing"> = {},
 ): Promise<readonly SecureWorkspaceNativeDirEntry[] | undefined> {
   throwIfStopped(scan.signal);
   const result = await scan.io.list({
     relativePath: path,
     signal: scan.signal,
     denyListException: "repository-claude-skill",
+    ...options,
   });
   if (result.ok) return result.entries;
   switch (result.reason) {

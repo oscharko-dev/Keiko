@@ -4422,6 +4422,40 @@ describe("CodingWorkbenchWindow", () => {
     ).toHaveTextContent("guarded");
   });
 
+  it("still tells both facts of an ended run whose events a reload found gone (#4974)", () => {
+    const ended = liveState({
+      run: {
+        status: "ready",
+        error: null,
+        value: {
+          ...snapshot({ state: "succeeded", runId: "run-1", revision: 5 }),
+          refusedProjectAgents: [{ name: "bench", reason: "unsupported" }],
+          replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
+        },
+      },
+      events: [],
+    });
+    activityHookMock.mockReturnValue({
+      status: "live",
+      feed: activityFeed(),
+      errorCode: null,
+      retry: vi.fn(),
+    } satisfies UseCodingWorkbenchSafeActivityResult);
+    runtimeHookMock.mockReturnValue({ state: ended, actions: actions() });
+    render(
+      <ActiveWorkspaceProvider value={activeWorkspaceWithBinding("/repo", "/repo")}>
+        <CodingWorkbenchWindow selectedRoot="/repo" />
+      </ActiveWorkspaceProvider>,
+    );
+
+    expect(
+      screen.getByRole("region", { name: "Not everything from the project is offered" }),
+    ).toHaveTextContent("bench");
+    expect(screen.getByRole("region", { name: "Agent model settings not used" })).toHaveTextContent(
+      "reviewer",
+    );
+  });
+
   // Seen in the 1.5.9 release walk (#4491): a Full access run created its own task branch, but the
   // branch control kept the branch the run began on, because the workspace was not read again.
   it("reads the workspace again once a run settles, so the branch control shows its task branch", () => {

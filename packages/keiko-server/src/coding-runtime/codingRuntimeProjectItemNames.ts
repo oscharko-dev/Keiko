@@ -175,7 +175,9 @@ async function findListedItems(
   found: FoundItems,
 ): Promise<void> {
   const names = found.names[kind];
-  const entries = (await listDirectory(scan, directory)) ?? [];
+  // Nothing found here joins the run, so the server may list where the Windows reader cannot (#4974).
+  const entries =
+    (await listDirectory(scan, directory, { serverListing: "project-item-names" })) ?? [];
   for (const entry of [...entries].sort(compareNames)) {
     if (names.size >= MAX_NAMES) return;
     const name = itemName(kind, entry);
