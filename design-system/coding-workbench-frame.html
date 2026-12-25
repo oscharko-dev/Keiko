@@ -1208,16 +1208,18 @@
             the composer, not somewhere in the scrolled column. The card's title is the question
             itself. Below it, what exactly would happen (the command, the files, the address) and in
             one sentence why it needs the person. The answers are buttons with number keys; a step
-            that publishes in your name takes a click. The card uses the accent rule, not an amber
-            block: the card is where the work goes on. Only the sign that says from afar that
-            somebody waits is amber (<a href="messages.html#mapping">from state to level</a>).
+            that publishes in your name takes a click (proposal, not built: today the number keys
+            also answer it). The card uses the accent rule, not an amber block: the card is where
+            the work goes on. Only the sign that says from afar that somebody waits is amber (<a
+              href="messages.html#mapping"
+              >from state to level</a
+            >).
           </p>
-          <p
-            data-de="Vorschlag, noch nicht gebaut: die Frage als Titel, die Angaben darunter in einfachen Worten und die Zifferntasten. Heute heißt die Karte „Genehmigung erforderlich“ und zeigt eine Tabelle mit Angaben."
-          >
-            Proposal, not built yet: the question as the title, the facts below it in plain words
-            and the number keys. Today the card is headed "Approval required" and shows a table of
-            facts.
+          <p>
+            Proposal, not built yet: the question as the title of an approval, its facts below in
+            plain words, "Allow for this task" and "Deny and tell Keiko…". Today the card reads
+            "Approval required" above the action, keeps its facts under "Details", and the number
+            keys already work.
           </p>
         </div>
         <div class="wf-approval wf-spec-stack" id="wf-approval-decisions">
@@ -1409,9 +1411,10 @@
                 Longer messages belong to the text above, so the row stays low.
               </li>
               <li>
-                Answers: a question takes the focus from nobody; Deny is always present; keys 1–4. A
-                step that publishes in your name (a comment, a merge, a rerun on GitHub, a Jira
-                change) is the exception: it has no number key and takes a click.
+                Answers: a question takes the focus from nobody; a no is always offered (on a
+                publish step it reads "Don't send" or the like); keys 1–4. A step that publishes in
+                your name (a comment, a merge, a rerun on GitHub, a Jira change) is the exception:
+                it has no number key and takes a click (proposal, not built).
               </li>
               <li>"Deny and tell Keiko…" puts the cursor in the composer to explain.</li>
               <li>
@@ -1424,10 +1427,11 @@
                 and never widens it.
               </li>
               <li>
-                One card for every decision, push included: white card, green rule, the question as
-                its title, "Allow once" / "Einmal erlauben". Today's grey card with a facts table
-                ("Geprüftes Übermittlungsziel"), the title "Push" and "Einmal genehmigen" becomes
-                this one; the facts that decide stand in one line, the rest under Details.
+                One card for every decision, push included (a publish step names its step on the
+                button): white card, green rule, the question as its title, "Allow once" / "Einmal
+                erlauben". Today's grey card with a facts table ("Geprüftes Übermittlungsziel"), the
+                title "Push" and "Einmal genehmigen" becomes this one; the facts that decide stand
+                in one line, the rest under Details.
               </li>
               <li>
                 The primary button is neutral; the accent is only the left rule that marks a
@@ -1970,8 +1974,8 @@ received "1.0 s"</pre>
                       ></span>
                     </div>
                     <div class="acts">
-                      <span class="wf-btn" data-de="Beide in die Eingabe legen"
-                        >Put both into the input</span
+                      <span class="wf-btn" data-de="Beide an die nächste Nachricht hängen"
+                        >Attach both to the next message</span
                       >
                     </div>
                   </section>
@@ -2535,8 +2539,8 @@ received "1.0 s"</pre>
             <tr>
               <td>Sign-in expired</td>
               <td>
-                A warning, as on the result page: “GitHub no longer accepts the token”, with “Open
-                Knowledge Pods”. The last known state stays, with its age.
+                A warning, as on the result page: “GitHub no longer accepts the token”, with
+                “Replace the token”. The last known state stays, with its age.
               </td>
             </tr>
             <tr>
@@ -2764,7 +2768,7 @@ received "1.0 s"</pre>
               <td>git-delivery/…/preview, approve, execute</td>
             </tr>
             <tr>
-              <td>Run failed checks again</td>
+              <td>Run failed jobs again</td>
               <td>chat only: github.rerun-failed-jobs</td>
             </tr>
           </tbody>

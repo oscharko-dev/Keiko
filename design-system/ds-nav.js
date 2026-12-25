@@ -65,7 +65,7 @@
         [
           "connector-results.html",
           "GitHub &amp; Jira results",
-          "pull request checks review comment ticket approval",
+          "connector pull request checks review comment merge ticket report approval",
         ],
       ],
     },

@@ -1371,8 +1371,8 @@ AssertionError: expected 1190.01 to be 1190
     ...TWO_ASK,
     states: ["2 need you, 8 working", "2 brauchen dich, 8 arbeiten"],
     dock: held(commandCard({ count: ["1 of 2", "1 von 2"], same: true }), EXCEL, [
-      "A message is sent after the last answer",
-      "Eine Nachricht wird nach der letzten Antwort gesendet",
+      "What you write here is sent after the last answer",
+      "Was du hier schreibst, wird erst nach der letzten Antwort gesendet",
     ]),
   });
   MOMENTS.agents10both = agentMoment({

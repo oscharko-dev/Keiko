@@ -1280,11 +1280,18 @@
     grid-column: 2;
     padding: 6px 0;
   }
-  .wf-you > span {
+  /* only the pinned request folds; a later message is read whole */
+  .wf-you:not(.wr-later) > span {
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
+  }
+  .wf-you.wr-later {
+    flex-wrap: wrap;
+  }
+  .wf-you.wr-later > span {
+    flex-basis: 100%;
   }
   .wf-chip.mono {
     display: block;
@@ -1442,4 +1449,18 @@
 }
 .wf-wide-table .tbl {
   min-width: 640px;
+}
+
+.wf-pick {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.wf-pick > input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.wf-pick b,
+.wf-pick .wf-spec-meta {
+  display: block;
 }
