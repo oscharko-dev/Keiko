@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
 
 const root = resolve(__dirname, "../../design-system");
 const RAW = "pre, blockquote, .c-fold-raw";
+const LINK_LABEL =
+  /^(Open on GitHub|Open in Jira|Open the search in Jira|Check on GitHub|Check in Jira)$/;
 const RANK: Record<string, number> = { error: 2, warning: 1 };
 // The one place that shows a line opened step by step, to compare the levels.
 const LEVEL_DEMO = "#cr-levels";
@@ -37,12 +39,19 @@ function parts(fold: Element): { line: Element; toggle: Element; body: Element }
   return { line, toggle, body };
 }
 
+function linksOut(root: Element): Element[] {
+  return [...root.querySelectorAll("a[href^='http'], button")].filter(
+    (hit) => hit.matches("a") || LINK_LABEL.test(hit.textContent.trim()),
+  );
+}
+
 function lineFaults(line: Element, name: string): string[] {
   const faults: string[] = [];
   if (line.querySelectorAll(".c-fold-state").length > 1) faults.push(`${name}: two states`);
   if (line.querySelectorAll(".c-btn").length > 1) faults.push(`${name}: two buttons on a line`);
   if (line.querySelector(`${RAW}, .c-fold-say`)) faults.push(`${name}: text on the closed line`);
-  if (line.querySelector("[data-out]")) faults.push(`${name}: link out on a line`);
+  if (linksOut(line).length > 0) faults.push(`${name}: link out on a line`);
+  if (line.querySelector(".c-btn--primary")) faults.push(`${name}: filled button on a line`);
   return faults;
 }
 
@@ -65,7 +74,7 @@ function bodyFaults(fold: Element, body: Element, name: string): string[] {
   if (deeper && ownLevel(body, RAW).length > 0 && !fold.hasAttribute("data-ask")) {
     faults.push(`${name}: original text above the innermost level`);
   }
-  if (deeper && ownLevel(body, "[data-out]").length > 0) {
+  if (deeper && linksOut(body).some((link) => link.closest(".c-fold-body") === body)) {
     faults.push(`${name}: link out above the innermost level`);
   }
   if ([...body.querySelectorAll(".c-fold")].some((inner) => rank(inner) > rank(fold))) {
@@ -161,10 +170,15 @@ describe("depth on demand", () => {
     ["two states", fold({ line: '<i class="c-fold-state"></i><i class="c-fold-state"></i>' })],
     ["two buttons on a line", fold({ line: two })],
     ["text on the closed line", fold({ line: "<pre>log</pre>" })],
-    ["link out on a line", fold({ line: "<b data-out></b>" })],
+    ["link out on a line", fold({ line: "<button>Open in Jira</button>" })],
+    ["filled button on a line", fold({ line: '<b class="c-btn--primary"></b>' })],
     ["two main buttons on one level", fold({ body: two })],
     ["original text above the innermost level", fold({ body: `<pre>log</pre>${inner}` })],
-    ["link out above the innermost level", fold({ body: `<b data-out></b>${inner}` })],
+    [
+      "link out above the innermost level",
+      fold({ body: `<button>Open on GitHub</button>${inner}` }),
+    ],
+    ["link out above", fold({ body: `<a href="https://example.test/x">x</a>${inner}` })],
     ["a worse problem hides inside", fold({ body: fold({ id: "c", level: "error" }) })],
     ["open by itself", fold({ open: true })],
     ["a question stands closed", fold({ attrs: "data-ask" })],
