@@ -18,7 +18,7 @@ function productSources(directory: string): readonly string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) return productSources(path);
-    return /(?<!\.test)\.tsx$/u.test(entry.name) ? [path] : [];
+    return /(?<!\.test)\.tsx?$/u.test(entry.name) ? [path] : [];
   });
 }
 
@@ -85,6 +85,21 @@ describe("a limit the person can act on", () => {
     view.rerender(notice("danger"));
 
     expect(screen.getByRole("alert")).toHaveTextContent("Source limit reached");
+  });
+});
+
+describe("a notice", () => {
+  // messages.html: errors and hints never time out, only confirmations do.
+  it("is never taken away by a timer", () => {
+    const timed =
+      /setTimeout\(\s*(?:\(\)\s*(?::\s*void\s*)?=>\s*)\{?\s*set\w*(?:Notice|Warning|Error|Hint|Banner)\w*\(\s*(?:null|undefined|""|false)/u;
+
+    expect("window.setTimeout(() => setSourceConnectionNotice(null), 10_000)").toMatch(timed);
+    expect(
+      productSources(join(process.cwd(), "src", "app")).filter((path) =>
+        timed.test(readFileSync(path, "utf8")),
+      ),
+    ).toEqual([]);
   });
 });
 

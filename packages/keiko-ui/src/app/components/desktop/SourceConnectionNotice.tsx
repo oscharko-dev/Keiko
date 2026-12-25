@@ -2,7 +2,9 @@
 
 // A source connection the workspace could not make, shown in the notice row. The level comes from
 // the state (design-system/messages.html#mapping): a limit the person can act on waits on them, it
-// is not a failure. Loaded on demand, so the first load carries the state only.
+// is not a failure. It never times out (messages.html#hints): the person closes it, or the workspace
+// takes it away once a connection succeeds or a window is free. Loaded on demand, so the first load
+// carries the state only.
 
 import { useEffect, type ReactNode } from "react";
 import { useTranslate } from "@/lib/i18n";
@@ -14,6 +16,8 @@ export interface ConnectionNotice {
   readonly tone: "danger" | "warn" | "hint";
   readonly title: string;
   readonly body?: string;
+  /** Set for a full workspace: the notice goes once fewer windows than this are open. */
+  readonly goesBelowWindows?: number;
 }
 
 const MARKS = { danger: Icons.error, warn: Icons.warning, hint: Icons.info } as const;

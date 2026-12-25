@@ -1902,17 +1902,12 @@ function AppShellInner(): ReactNode {
   useEffect(() => {
     refreshActiveWorkspace();
   }, [activeProjectPath]);
-  // Release 0.2.0 — user-visible feedback when a connect gesture is rejected. Cleared on the next
-  // accepted bind and auto-dismissed; the level follows the state (messages.html#mapping).
+  // Release 0.2.0 — user-visible feedback when a connect gesture is rejected. Cleared by the next
+  // accepted bind, never by a timer; the level follows the state (messages.html#mapping).
   const [sourceConnectionNotice, setSourceConnectionNotice] = useState<ConnectionNotice | null>(
     null,
   );
   const [unownedFilesConnectionId, setUnownedFilesConnectionId] = useState<string | null>(null);
-  useEffect(() => {
-    if (sourceConnectionNotice === null || unownedFilesConnectionId !== null) return undefined;
-    const timer = window.setTimeout(() => setSourceConnectionNotice(null), 10_000);
-    return (): void => window.clearTimeout(timer);
-  }, [sourceConnectionNotice, unownedFilesConnectionId]);
   const rejectForLimit = useCallback(
     (connectedCount: number, cap: number): false => {
       setUnownedFilesConnectionId(null);
@@ -1958,6 +1953,7 @@ function AppShellInner(): ReactNode {
         tone: "warn",
         title: t("workspace.windowLimitReachedTitle"),
         body: t("workspace.windowLimitReached", { limit }),
+        goesBelowWindows: limit,
       });
     },
     [t],
@@ -2874,6 +2870,12 @@ function AppShellInner(): ReactNode {
     onWindowLimitReached: reportWindowLimit,
   });
   const windowTypeLimit = useWindowTypeLimitNotice(ws.api, ws.wins);
+  const openWindows = ws.wins?.length;
+  useEffect(() => {
+    setSourceConnectionNotice((notice) =>
+      (openWindows ?? Infinity) < (notice?.goesBelowWindows ?? 0) ? null : notice,
+    );
+  }, [openWindows]);
   reportWindowTypeLimitRef.current = windowTypeLimit.report;
   wsWinsForBindingRef.current = ws.wins;
   wsConnectionsForBindingRef.current = ws.conns;

@@ -2666,6 +2666,36 @@ describe("AppShell grounding connections", () => {
     expect(notice.closest('[role="alert"]')).toBeNull();
   });
 
+  it("keeps a full-workspace notice until a window is free, however long that takes", async () => {
+    const open = (count: number): void => {
+      mocks.state.workspaceResult = {
+        ...(mocks.state.workspaceResult as UseWorkspaceResult),
+        wins: Array.from({ length: count }, (_, index) => win("chat", {}, `chat-${String(index)}`)),
+      };
+    };
+    open(2);
+    const view = render(<AppShell />);
+    await screen.findByTestId("workspace");
+    await waitFor(() => expect(mocks.state.workspaceOptions).toBeDefined());
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        mocks.state.workspaceOptions?.onWindowLimitReached?.(2);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+      });
+      expect(document.querySelector("[data-connection-notice]")).not.toBeNull();
+
+      open(1);
+      view.rerender(<AppShell />);
+
+      expect(document.querySelector("[data-connection-notice]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lets the user dismiss the missing-ready-chat source connection notice", async () => {
     const user = userEvent.setup();
     const closedChat = chat({ status: "closed" });
