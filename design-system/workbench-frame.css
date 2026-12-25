@@ -1436,3 +1436,10 @@
 .wf-approval .wf-spec-card {
   overflow-wrap: break-word;
 }
+
+.wf-wide-table {
+  overflow-x: auto;
+}
+.wf-wide-table .tbl {
+  min-width: 640px;
+}
