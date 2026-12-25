@@ -258,6 +258,13 @@ describe("the commands read from the workflows", () => {
     );
   });
 
+  it("runs the checks that otherwise first fail on the release pull request", () => {
+    const { run } = plan(workflowCommands(FILES), "x64");
+    expect(run).toContain("node scripts/check-release-pr-evidence.mjs");
+    const derived = join(REPOSITORY, "scripts", "generate-support-registry-history.mjs");
+    expect(existsSync(derived)).toBe(true);
+  });
+
   it("names every command it does not run, and holds no unused exception", () => {
     const commands = workflowCommands(FILES);
     for (const command of ["npm ci --ignore-scripts", "npm run lint", "npm run smoke:install"]) {
@@ -405,8 +412,10 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     git("add", ".");
     commitSigned();
     vi.spyOn(process, "arch", "get").mockReturnValue("arm64");
-    expect(await main([], root)).toBe(0);
-    expect(printed).toContain(`Only partly checked: ${run} (it needs an x64 processor)`);
+    expect(await main([], root)).toBe(3);
+    expect(printed).toContain(`INCOMPLETE, so not green. Could not be checked here:`);
+    expect(printed).toContain(`${run}, in full (it needs an x64 processor)`);
+    expect(printed).not.toContain("passed");
   }, 30_000);
 
   it("prints the end of a long failure", async () => {
@@ -967,6 +976,84 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(await main([], root)).toBe(2);
     expect(printed).toContain("Nothing was checked");
     expect(printed).not.toContain("passed");
+  }, 30_000);
+
+  it("is red when ci.yml names the scanner and no scan is found in it", async () => {
+    checkout();
+    const renamed = workflow("npm run check:a\necho gitleaks");
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), renamed);
+    git("add", ".");
+    commitSigned();
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("RED:\n  the pull request's secret scan");
+  }, 30_000);
+
+  /** A clone of a repository that derives a file from its release tags, with `origin` beside it. */
+  function withReleases() {
+    checkout();
+    mkdirSync(join(root, "scripts"));
+    writeFileSync(join(root, "scripts", "generate-support-registry-history.mjs"), "");
+    git("add", ".");
+    commitSigned();
+    git("tag", "v1.0.0", "HEAD~1");
+    git("tag", "--annotate", "--message", "release", "v1.1.0", "HEAD");
+    const origin = `${root}-origin`;
+    execFileSync("git", ["clone", "--quiet", "--mirror", root, origin]);
+    git("remote", "add", "origin", origin);
+    return origin;
+  }
+
+  it("goes on when the release tags of the clone equal origin's", async () => {
+    const origin = withReleases();
+    try {
+      expect(await main([], root)).toBe(0);
+    } finally {
+      rmSync(origin, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it.each([
+    ["misses a release", ["tag", "--delete", "v1.1.0"], "missing here: v1.1.0"],
+    ["has a release of its own", ["tag", "v1.2.0"], "only here: v1.2.0"],
+    [
+      "has a release on another commit",
+      ["tag", "--force", "v1.0.0"],
+      "another commit here: v1.0.0",
+    ],
+  ])(
+    "checks nothing when the clone %s",
+    async (_name, change, line) => {
+      const origin = withReleases();
+      try {
+        git(...change);
+        expect(await main([], root)).toBe(2);
+        expect(printed).toContain(line);
+        expect(printed).not.toContain("✔");
+      } finally {
+        rmSync(origin, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+
+  it("checks nothing when origin cannot be asked for its tags", async () => {
+    rmSync(withReleases(), { recursive: true, force: true });
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("cannot be compared with origin");
+    expect(printed).not.toContain("✔");
+  }, 60_000);
+
+  it("runs the release-only checks and hands them the base", async () => {
+    checkout();
+    const release = "node scripts/check-release-pr-evidence.mjs";
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(release));
+    mkdirSync(join(root, "scripts"));
+    const script = "process.exit(process.env.KEIKO_PR_BASE_SHA?.length === 40 ? 1 : 0);";
+    writeFileSync(join(root, "scripts", "check-release-pr-evidence.mjs"), script);
+    git("add", ".");
+    commitSigned();
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain(`✘ ${release}`);
   }, 30_000);
 
   it("lists the plan without running anything", async () => {
