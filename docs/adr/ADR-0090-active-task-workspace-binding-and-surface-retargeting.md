@@ -741,7 +741,7 @@ gate).
 - `packages/keiko-ui/src/app/components/desktop/TaskWorkspaceSwitcher.tsx` — NEW (f, D5).
 - `packages/keiko-ui/src/app/components/desktop/AppShell.tsx` — mount `ActiveWorkspaceProvider` + Header switcher.
 - `packages/keiko-ui/src/app/components/desktop/windows/WindowsRegistry.ts` — add `activeRoot`/`activeBinding` to `WindowRenderContext` (f).
-- `packages/keiko-ui/src/app/components/desktop/widgets/windowCfg.ts` — `resolveBoundRoot` helper; `widgets/repositoryHosts.tsx` applies it to bound surfaces, with the editor remount key (f, D4).
+- `packages/keiko-ui/src/app/components/desktop/widgets/windowCfg.ts` — `resolveBoundRoot` helper; `widgets/repositoryHosts.tsx` applies it to bound surfaces; `widgets/SelectionAwareWorkspaceHosts.tsx` holds the editor remount key (f, D4).
 - The desktop renderer that constructs `WindowRenderContext` — thread the two new fields from `useOptionalActiveWorkspace()`.
 
 **test** (owns; `*.test.*` only):

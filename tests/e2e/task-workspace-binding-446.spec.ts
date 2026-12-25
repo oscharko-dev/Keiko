@@ -5,7 +5,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 // workspace in the REAL packaged app, and that an operator switch re-targets it atomically with no
 // stale context surviving (AC1/AC2/AC5 + Stop Conditions SC1/SC3). This drives the REAL packaged CLI
 // UI (page.goto("/")) and the REAL window registry: a Files window is seeded into the app's own
-// keiko.workspace.v4 persistence key, so widgets/index.tsx resolves its root through the real
+// keiko.workspace.v4 persistence key, so widgets/repositoryHosts.tsx resolves its root through the real
 // resolveBoundRoot choke point. The task-workspace + files routes are intercepted for determinism (no
 // real git worktree); the load-bearing proof is that the Files surface issues its /api/files request
 // against the ACTIVE root (overriding the seeded cfg root) and re-issues it against the NEW active
