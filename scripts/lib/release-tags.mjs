@@ -13,7 +13,7 @@ const isRelease = (name) => name.startsWith("v") && parseStableVersion(name) !==
  * The commit of each release tag in `listing`, whose lines are `<object> refs/tags/<name>`. An
  * annotated tag is followed by a line `<commit> refs/tags/<name>^{}`, which names its commit.
  */
-export function releaseCommits(listing) {
+function releaseCommits(listing) {
   const commits = new Map();
   for (const line of listing.split("\n")) {
     const found = /^([0-9a-f]+)\s+refs\/tags\/([^\s^]+)(\^\{\})?$/u.exec(line.trim());

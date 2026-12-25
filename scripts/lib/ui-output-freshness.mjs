@@ -32,8 +32,8 @@ export const UI_INPUT_PATHS = Object.freeze([
   "tsconfig.base.json",
 ]);
 
-export const UI_OUTPUT_DIRECTORY = "packages/keiko-ui/out";
-export const UI_INPUT_STAMP = `${UI_OUTPUT_DIRECTORY}/.ui-input.sha256`;
+const UI_OUTPUT_DIRECTORY = "packages/keiko-ui/out";
+const UI_INPUT_STAMP = `${UI_OUTPUT_DIRECTORY}/.ui-input.sha256`;
 /** The copy of the export that the release evidence measures. */
 const UI_PACKAGED_INDEX = "dist/ui/static/index.html";
 
