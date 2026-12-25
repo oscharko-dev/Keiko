@@ -2522,6 +2522,44 @@ describe("activity log retention", () => {
     expect(readCallerLines(stateDir).map((line) => line.op)).toContain("after-restore");
   });
 
+  it("refuses to open a log whose logs folder is a link, dangling or not", () => {
+    const outside = mkdtempSync(join(tmpdir(), "keiko-server-log-linked-"));
+    const missing = join(outside, "missing");
+    try {
+      for (const [name, target] of [
+        ["live", outside],
+        ["dangling", missing],
+      ] as const) {
+        const linked = join(stateDir, name);
+        mkdirSync(linked);
+        symlinkSync(target, join(linked, "logs"), "junction");
+        expect(() => createFileServerLogSink(linked)).toThrow(
+          expect.objectContaining({ name: "SafeArtifactFileError", kind: "unsafe-ancestor" }),
+        );
+        expect(
+          pinActivityLogWindow(linked, {
+            scope: { kind: "window", fromMs: 0, toMs: 1 },
+            expiresAtMs: Date.now() + 60_000,
+          }),
+        ).toStrictEqual({ status: "rejected", reason: "storage-unavailable" });
+      }
+      expect(readdirSync(outside)).toStrictEqual([]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("writes into a state directory that the person placed on a link", () => {
+    const disk = join(stateDir, "disk");
+    mkdirSync(disk);
+    const chosen = join(stateDir, "chosen");
+    symlinkSync(disk, chosen, "junction");
+    const sink = createFileServerLogSink(chosen, { level: "debug" });
+    sink.write({ category: "indexing", op: "through-chosen-link" });
+    sink.close?.();
+    expect(readCallerLines(disk).map((line) => line.op)).toContain("through-chosen-link");
+  });
+
   it("keeps Windows logging active with platform-inherited assurance and a completed seal", () => {
     stateDir = realpathSync(stateDir);
     vi.spyOn(process, "platform", "get").mockReturnValue("win32");

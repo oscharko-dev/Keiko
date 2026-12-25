@@ -20,6 +20,10 @@ native-handoff boundary; it does not assert that release qualification has compl
   reaches the keychain. `security.keychain.withheld` records the choice with its closed reason.
 - UI database and memory-vault configured paths use fail-closed validation; path escapes and
   symlink-based bypasses are rejected.
+- The default `.keiko` may be a link only to a folder inside the start folder, which `keiko launcher`,
+  `start`, `stop`, `status` and `restart` judge before they resolve it. To these
+  commands, a state directory that the person names may itself be a link inside the home folder. A
+  linked `logs` folder is refused in every state directory: the Activity Log then does not open.
 - Evidence and memory remain local machine state, not a hosted compliance archive; neither is
   a hosted service. See [Evidence artifact confidentiality](#evidence-artifact-confidentiality)
   and [ADR-0048](adr/ADR-0048-evidence-artifact-confidentiality.md).
