@@ -1336,12 +1336,6 @@ export function Workspace({
         onDrop={onDrop}
       >
         <WorkspaceMarqueeOverlay marquee={marquee} />
-        <ConnectAnnouncer
-          wins={visibleWins}
-          connecting={connecting}
-          conns={conns}
-          outcome={ws.connectionOutcome}
-        />
         <KnowledgeUseInChatBridge
           wins={wins}
           currentWindowStack={api.currentWindowStack}
