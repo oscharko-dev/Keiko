@@ -158,6 +158,7 @@ type OptionalOrchestratorDeps = Pick<
   | "diagnostics"
   | "issueIntake"
   | "projectMemory"
+  | "runSettled"
   | "repositoryInstructions"
   | "terminalFacts"
   | "runEffort"
@@ -224,6 +225,7 @@ function optionalOrchestratorDeps(input: {
   readonly activityLog?: ServerLogSink | undefined;
   readonly issueIntake?: CodingRuntimeIssueIntake | undefined;
   readonly projectMemory?: CodingRuntimeProjectMemoryPort | undefined;
+  readonly runSettled?: ((runId: string) => void) | undefined;
   readonly repositoryInstructions?:
     Pick<CodingRuntimeRepositoryInstructionsPort, "loadForRun"> | undefined;
   readonly terminalFacts?: CodingRuntimeTerminalFacts | undefined;
@@ -237,6 +239,7 @@ function optionalOrchestratorDeps(input: {
     ...(input.activityLog ? { activityLog: input.activityLog } : {}),
     ...(input.issueIntake ? { issueIntake: input.issueIntake } : {}),
     ...(input.projectMemory ? { projectMemory: input.projectMemory } : {}),
+    ...(input.runSettled ? { runSettled: input.runSettled } : {}),
     ...(input.repositoryInstructions
       ? { repositoryInstructions: input.repositoryInstructions }
       : {}),
@@ -358,6 +361,7 @@ interface FixtureOptions {
     typeof createCodingRuntimeOrchestrator
   >[0]["reconcileWindowsRoot"];
   readonly projectMemory?: CodingRuntimeProjectMemoryPort | undefined;
+  readonly runSettled?: ((runId: string) => void) | undefined;
   readonly history?: CodingRuntimeHistory | undefined;
   readonly repositoryInstructions?:
     Pick<CodingRuntimeRepositoryInstructionsPort, "loadForRun"> | undefined;
@@ -563,6 +567,7 @@ function fixtureFrom({
   snapshotStore,
   reconcileWindowsRoot,
   projectMemory,
+  runSettled,
   history,
   repositoryInstructions,
   terminalFacts,
@@ -800,6 +805,7 @@ function fixtureFrom({
         activityLog,
         issueIntake,
         projectMemory,
+        runSettled,
         repositoryInstructions,
         terminalFacts,
         runEffort,
@@ -2392,9 +2398,11 @@ describe("CodingRuntimeOrchestrator", () => {
 
   // The run-memory ledger settles at the one terminal transition every run passes, not only where
   // a recall server happened to be bound, so a run without recall still lets its list give way.
-  it("settles the run's memory list once the run ends, and not while it is live", async () => {
+  it("settles the run's memory list and Git state once the run ends, not while it is live", async () => {
     const settled: string[] = [];
+    const gitSettled: string[] = [];
     const f = fixtureFrom({
+      runSettled: (runId) => gitSettled.push(runId),
       projectMemory: {
         getContextForRun: () => Promise.resolve({ text: "", includedMemoryIds: [] }),
         runSettled: (runId) => settled.push(runId),
@@ -2402,9 +2410,9 @@ describe("CodingRuntimeOrchestrator", () => {
     });
 
     expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
-    expect(settled).toEqual([]);
+    expect([settled, gitSettled]).toEqual([[], []]);
     await f.orchestrator.stop("run-1", { requestId: "run-1" });
-    expect(settled).toEqual(["run-1"]);
+    expect([settled, gitSettled]).toEqual([["run-1"], ["run-1"]]);
   });
 
   // #4698 review: every run is known to the memory list from its first moment, so a run that

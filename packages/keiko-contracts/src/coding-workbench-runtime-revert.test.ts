@@ -131,6 +131,8 @@ describe("turn Git outcome on the revert channel", () => {
     ["a commit on a branch", { ...READ, commit: { sha: "0123456789ab", branch: "feat/x" } }],
     ["a commit on a detached head", { ...READ, commit: { sha: "0123456789ab" } }],
     ["a Git that did not answer", { state: "unreadable" }],
+    ["too many files to count", { state: "uncounted" }],
+    ["a commit beside them", { state: "uncounted", commit: { sha: "0123456789ab" } }],
   ])("accepts %s", (_name, git) => {
     expect(validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "active", git }).ok).toBe(
       true,
@@ -139,6 +141,9 @@ describe("turn Git outcome on the revert channel", () => {
 
   it.each([
     ["a foreign state", { state: "clean" }],
+    ["a commit beside unreadable", { state: "unreadable", commit: { sha: "0123456789ab" } }],
+    ["counts beside uncounted", { state: "uncounted", uncommittedCount: 0 }],
+    ["a malformed commit beside uncounted", { state: "uncounted", commit: { sha: "HEAD" } }],
     ["counts beside unreadable", { state: "unreadable", uncommittedCount: 0 }],
     ["a missing count", { state: "read", changed: true, uncommittedCount: 1 }],
     ["a missing change flag", { state: "read", uncommittedCount: 1, uncommittedBeforeCount: 0 }],

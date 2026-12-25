@@ -3037,5 +3037,9 @@ An inspection that could not run writes
 `coding-runtime.turn-git-outcome` records what the Workbench states about Git after a run has settled:
 whether Git answered, whether Keiko's commit of that turn exists, how many files are uncommitted and
 how many of them already were before the turn. It carries counts only, never a path, a branch or a
-commit id, and a repeated read with the same answer writes no second line. `unreadable` also covers
-a Git that did not answer before the turn started.
+commit id, and a repeated read with the same answer writes no second line. The first answer is taken
+when the run settles; `changed` is decided by it and alone decides whether the Workbench shows the
+line. `uncounted` means the file listing was too long to read, and `no-repository`, written before a
+turn, that Git knows no repository there, so the turn gets no line. `unreadable` names its `reason`
+(`baseline-repository` and `baseline-status` for a Git that did not answer before the turn started) and
+in `gitGap` whether Git ran out of time, answered too much or refused.

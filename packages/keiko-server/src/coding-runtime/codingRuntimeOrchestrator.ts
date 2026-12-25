@@ -7851,6 +7851,7 @@ export class CodingRuntimeOrchestrator {
   private forgetTerminalRunState(runId: string): void {
     this.effort.forget(runId);
     this.deps.projectMemory?.runSettled?.(runId);
+    this.deps.runSettled?.(runId);
   }
 
   private retireSettledController(runId: string): void {

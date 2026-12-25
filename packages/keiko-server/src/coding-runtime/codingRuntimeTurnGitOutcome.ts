@@ -13,6 +13,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   GIT_BASE_ARGS,
+  classifyGitFailure,
   defaultGitProcessRunner,
   type GitProcessResult,
   type GitProcessRunner,
@@ -40,14 +41,28 @@ const OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["read", "unreadable"],
+      values: ["read", "uncounted", "unreadable", "no-repository"],
     },
     reason: {
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["no-baseline", "status", "commit", "failed"],
+      values: [
+        "no-baseline",
+        "baseline-repository",
+        "baseline-status",
+        "status",
+        "commit",
+        "failed",
+      ],
     },
+    gitGap: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["timed-out", "too-long", "refused"],
+    },
+    changed: { type: "boolean", dataClass: "closed-enum", required: false },
     frames: {
       type: "string-array",
       dataClass: "safe-platform-class",
@@ -83,39 +98,51 @@ export interface TurnGitOutcomePorts {
   readonly activityLog?: ServerLogSink | undefined;
 }
 
+/** Why a Git command gave no whole answer. */
+type GitGap = "timed-out" | "too-long" | "refused";
+
 interface TurnBaseline {
   readonly root: string;
   /** Absent when Git did not answer before the turn: nothing can then be stated about it. */
   readonly before?:
     | {
         readonly top: string;
-        /** Each already uncommitted path with its stamp, so an edit of it is still a change. */
-        readonly dirty: ReadonlyMap<string, string>;
+        /**
+         * Each already uncommitted path with its stamp, so an edit of it is still a change. Absent
+         * when the listing was too long to read.
+         */
+        readonly dirty: ReadonlyMap<string, string> | undefined;
         readonly commitSha: string | undefined;
       }
     | undefined;
+  /** What Git left unanswered before the turn; absent when the reading itself failed. */
+  readonly missing?: Unread | undefined;
   /** The answer last written to the Activity Log, so repeated reads add no lines. */
   logged?: string | undefined;
-  /** Decided by the first answer after the turn: later edits are not the turn's. */
-  changed?: boolean | undefined;
+  /**
+   * Decided once, by the first answer after the turn, which the end of the run asks for: later edits
+   * are not the turn's. Overlapping reads share the one decision.
+   */
+  changed?: Promise<boolean> | undefined;
 }
 
-type Unreadable = "no-baseline" | "status" | "commit" | "failed";
+interface Unread {
+  readonly reason:
+    "no-baseline" | "baseline-repository" | "baseline-status" | "status" | "commit" | "failed";
+  readonly gitGap?: GitGap;
+}
 
 interface Observation {
   readonly outcome: CodingWorkbenchRuntimeGitOutcome;
-  readonly reason?: Unreadable;
+  readonly unread?: Unread;
   readonly thrown?: { readonly frames: string[]; readonly causeChain: string[] };
 }
 
-const unreadable = (reason: Unreadable): Observation => ({
-  outcome: { state: "unreadable" },
-  reason,
-});
+const unreadable = (unread: Unread): Observation => ({ outcome: { state: "unreadable" }, unread });
 
 // The failure's body-free place and classes, never its message.
 const failed = (error: unknown): Observation => ({
-  ...unreadable("failed"),
+  ...unreadable({ reason: "failed" }),
   thrown: { frames: [...keikoStackFrames(error)], causeChain: [...causeChain(error)] },
 });
 
@@ -133,8 +160,11 @@ async function read(
   });
 }
 
-const answered = (result: GitProcessResult): boolean =>
-  result.exitCode === 0 && !result.truncated && result.timedOut !== true;
+function gapOf(result: GitProcessResult): GitGap | undefined {
+  if (result.timedOut === true) return "timed-out";
+  if (result.truncated) return "too-long";
+  return result.exitCode === 0 ? undefined : "refused";
+}
 
 /** The paths `status --porcelain=v1 -z` lists; a rename's source entry is not a second file. */
 export function porcelainPaths(listing: string): ReadonlySet<string> {
@@ -152,7 +182,7 @@ export function porcelainPaths(listing: string): ReadonlySet<string> {
 async function dirtyPaths(
   git: GitProcessRunner,
   root: string,
-): Promise<ReadonlySet<string> | undefined> {
+): Promise<ReadonlySet<string> | GitGap> {
   const status = await read(
     git,
     root,
@@ -160,20 +190,21 @@ async function dirtyPaths(
     ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."],
     STATUS_MAX_BYTES,
   );
-  return answered(status) ? porcelainPaths(status.stdout) : undefined;
+  return gapOf(status) ?? porcelainPaths(status.stdout);
 }
 
 /**
- * The work tree's top folder; `false` for no repository; `undefined` when Git did not say, because
- * a time limit or a failure to run is not "no repository".
+ * The work tree's top folder, or why there is none. Only Git's own word makes it "no repository": a
+ * time limit, a broken configuration or a folder of another owner is a Git that did not answer.
  */
 async function workTreeTop(
   git: GitProcessRunner,
   root: string,
-): Promise<string | false | undefined> {
+): Promise<{ readonly top: string } | GitGap | "no-repository"> {
   const probe = await read(git, root, ["rev-parse", "--show-toplevel"], STATUS_MAX_BYTES);
-  if (answered(probe)) return probe.stdout.replace(/\r?\n$/u, "");
-  return probe.exitCode === 128 && probe.timedOut !== true ? false : undefined;
+  const gap = gapOf(probe);
+  if (gap === undefined) return { top: probe.stdout.replace(/\r?\n$/u, "") };
+  return classifyGitFailure(probe) === "not-a-repository" ? "no-repository" : gap;
 }
 
 // Size and write time: enough to see that an already uncommitted file was written again.
@@ -208,13 +239,16 @@ function succeededSha(receipt: VerifiedCommitResult | undefined): string | undef
   return receipt?.status === "succeeded" ? receipt.headSha : undefined;
 }
 
+const BRANCH_REF = "refs/heads/";
 const MAX_BRANCH_LENGTH = 255;
 // A branch name is repository-controlled text: none with control or bidirectional characters is shown.
 const UNSHOWABLE = /[\p{Cc}\p{Cf}]/u;
 
 async function headBranch(git: GitProcessRunner, root: string): Promise<string | undefined> {
-  const branch = await read(git, root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-  const name = answered(branch) ? branch.stdout.trim() : "";
+  // The full name: Git's own short form of a branch that shares its name with a tag is "heads/x".
+  const head = await read(git, root, ["symbolic-ref", "--quiet", "HEAD"]);
+  const ref = gapOf(head) === undefined ? head.stdout.trim() : "";
+  const name = ref.startsWith(BRANCH_REF) ? ref.slice(BRANCH_REF.length) : "";
   return name === "" || name.length > MAX_BRANCH_LENGTH || UNSHOWABLE.test(name) ? undefined : name;
 }
 
@@ -225,19 +259,31 @@ interface TurnCommit {
 
 /**
  * Keiko's own commit of this turn. The branch is named only while HEAD reaches the commit: after a
- * branch switch the commit still happened. `unanswered` when Git cannot say either way.
+ * branch switch the commit still happened. A gap when Git cannot say either way.
  */
 async function turnCommit(
   git: GitProcessRunner,
   root: string,
   sha: string,
-): Promise<TurnCommit | "unanswered"> {
+): Promise<TurnCommit | GitGap> {
   const held = await read(git, root, ["merge-base", "--is-ancestor", sha, "HEAD"]);
   const short = sha.slice(0, SHORT_SHA_LENGTH);
   if (held.exitCode === 1 && held.timedOut !== true) return { sha: short };
-  if (!answered(held)) return "unanswered";
+  const gap = gapOf(held);
+  if (gap !== undefined) return gap;
   const branch = await headBranch(git, root);
   return { sha: short, ...(branch === undefined ? {} : { branch }) };
+}
+
+/** A commit Keiko recorded since the turn began; absent when there is none. */
+async function commitSince(
+  ports: TurnGitOutcomePorts,
+  runId: string,
+  root: string,
+  before: string | undefined,
+): Promise<TurnCommit | GitGap | undefined> {
+  const sha = succeededSha(ports.commitReceipt(runId));
+  return sha === undefined || sha === before ? undefined : turnCommit(ports.git, root, sha);
 }
 
 async function observe(
@@ -245,51 +291,64 @@ async function observe(
   runId: string,
   baseline: TurnBaseline,
 ): Promise<Observation> {
-  const { root, before } = baseline;
-  if (before === undefined) return unreadable("no-baseline");
+  const { root, before, missing } = baseline;
+  if (before === undefined) return unreadable(missing ?? { reason: "no-baseline" });
   const dirty = await dirtyPaths(ports.git, root);
-  if (dirty === undefined) return unreadable("status");
-  const sha = succeededSha(ports.commitReceipt(runId));
-  const fresh = sha === undefined || sha === before.commitSha ? undefined : sha;
-  const commit = fresh === undefined ? undefined : await turnCommit(ports.git, root, fresh);
-  if (commit === "unanswered") return unreadable("commit");
-  baseline.changed ??= await filesChanged(before.top, before.dirty, dirty);
-  const changed = commit !== undefined || baseline.changed;
+  // A listing too long to read leaves the files uncounted; the commit is still known.
+  if (typeof dirty === "string" && dirty !== "too-long")
+    return unreadable({ reason: "status", gitGap: dirty });
+  const commit = await commitSince(ports, runId, root, before.commitSha);
+  if (typeof commit === "string") return unreadable({ reason: "commit", gitGap: commit });
+  const named = commit === undefined ? {} : { commit };
+  const known = before.dirty;
+  if (typeof dirty === "string" || known === undefined)
+    return { outcome: { state: "uncounted", ...named } };
+  const wrote = await changedOnce(baseline, () => filesChanged(before.top, known, dirty));
   return {
     outcome: {
       state: "read",
-      changed,
-      ...(commit === undefined ? {} : { commit }),
+      changed: commit !== undefined || wrote,
+      ...named,
       uncommittedCount: dirty.size,
-      uncommittedBeforeCount: [...dirty].filter((path) => before.dirty.has(path)).length,
+      uncommittedBeforeCount: [...dirty].filter((path) => known.has(path)).length,
     },
   };
 }
 
+// The first answer stands for every later read; one that could not be read decides nothing.
+async function changedOnce(
+  baseline: TurnBaseline,
+  decide: () => Promise<boolean>,
+): Promise<boolean> {
+  const decision = (baseline.changed ??= decide());
+  try {
+    return await decision;
+  } catch (error) {
+    if (baseline.changed === decision) baseline.changed = undefined;
+    throw error;
+  }
+}
+
 function reportOutcome(sink: ServerLogSink, runId: string, seen: Observation): void {
-  const { outcome, reason, thrown } = seen;
+  const { outcome, unread, thrown } = seen;
   const correlationId = correlationIdOrUnknown(runId);
   if (outcome.state === "unreadable") {
+    const errorKind = unread?.gitGap === "timed-out" ? "timeout" : "internal";
     sink.write(
       activityLogEvent(
         OPERATION,
-        { level: "warn", correlationId, errorKind: "internal" },
-        { runId, state: outcome.state, ...(reason === undefined ? {} : { reason }), ...thrown },
+        { level: "warn", correlationId, errorKind },
+        { runId, state: outcome.state, ...unread, ...thrown },
       ),
     );
     return;
   }
+  const { commit, ...counts } = outcome;
   sink.write(
     activityLogEvent(
       OPERATION,
       { level: "info", correlationId },
-      {
-        runId,
-        state: outcome.state,
-        committed: outcome.commit !== undefined,
-        uncommittedCount: outcome.uncommittedCount,
-        uncommittedBeforeCount: outcome.uncommittedBeforeCount,
-      },
+      { runId, ...counts, committed: commit !== undefined },
     ),
   );
 }
@@ -336,13 +395,37 @@ export class TurnGitOutcomeLedger {
     return seen.outcome;
   }
 
+  /** The run ended: what its last turn changed is decided now, not when a window first asks. */
+  public settled(runId: string): void {
+    void this.outcome(runId);
+  }
+
   private async note(runId: string, root: string): Promise<TurnBaseline | undefined> {
-    const top = await workTreeTop(this.ports.git, root);
-    if (top === false) return undefined;
-    const dirty = top === undefined ? undefined : await dirtyPaths(this.ports.git, root);
-    if (top === undefined || dirty === undefined) return { root };
+    const tree = await workTreeTop(this.ports.git, root);
+    if (tree === "no-repository") {
+      this.recordNoRepository(runId);
+      return undefined;
+    }
+    if (typeof tree === "string")
+      return { root, missing: { reason: "baseline-repository", gitGap: tree } };
+    const { top } = tree;
+    const listing = await dirtyPaths(this.ports.git, root);
+    if (typeof listing === "string" && listing !== "too-long")
+      return { root, missing: { reason: "baseline-status", gitGap: listing } };
     const commitSha = succeededSha(this.ports.commitReceipt(runId));
-    return { root, before: { top, dirty: await stamps(top, dirty), commitSha } };
+    const dirty = typeof listing === "string" ? undefined : await stamps(top, listing);
+    return { root, before: { top, dirty, commitSha } };
+  }
+
+  // Why such a turn has no line at all.
+  private recordNoRepository(runId: string): void {
+    this.sink().write(
+      activityLogEvent(
+        OPERATION,
+        { level: "info", correlationId: correlationIdOrUnknown(runId) },
+        { runId, state: "no-repository" },
+      ),
+    );
   }
 
   private sink(): ServerLogSink {

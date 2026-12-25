@@ -429,7 +429,12 @@ function runContinuityDependencies(
   input: CodingRuntimeControlPlaneInput,
 ): Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
-  "history" | "sessionContinuity" | "verificationDebt" | "settledFacts" | "retireRunControl"
+  | "history"
+  | "sessionContinuity"
+  | "verificationDebt"
+  | "settledFacts"
+  | "retireRunControl"
+  | "runSettled"
 > {
   return {
     history:
@@ -440,6 +445,7 @@ function runContinuityDependencies(
     verificationDebt: input.verificationDebt,
     settledFacts: input.settledFacts,
     retireRunControl: input.retireRunControl,
+    runSettled: (runId): void => input.turnGit?.settled(runId),
   };
 }
 

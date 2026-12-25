@@ -75,6 +75,14 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 describe("TurnGitOutcomeLedger", () => {
   it("states that nothing was committed and tells older uncommitted files apart", async () => {
     write("older.txt", "x\n");
@@ -96,7 +104,7 @@ describe("TurnGitOutcomeLedger", () => {
         "coding-runtime.turn-git-outcome.emitted-line",
         formatActivityLogProofLine(line),
       ),
-    ).toMatchObject({ runId: "run-1", committed: false, uncommittedCount: 3 });
+    ).toMatchObject({ runId: "run-1", changed: true, committed: false, uncommittedCount: 3 });
   });
 
   it("names the commit Keiko recorded in this turn with its branch", async () => {
@@ -174,6 +182,13 @@ describe("TurnGitOutcomeLedger", () => {
 
       await expect(turns.outcome("run-1")).resolves.toEqual({ state: "unreadable" });
       expect(log.events).toHaveLength(1);
+      expect(log.events[0]).toMatchObject({
+        errorKind: "timeout",
+        extra: {
+          reason: subcommand === "status" ? "baseline-status" : "baseline-repository",
+          gitGap: "timed-out",
+        },
+      });
     },
   );
 
@@ -210,7 +225,119 @@ describe("TurnGitOutcomeLedger", () => {
     rmSync(join(root, ".git"), { recursive: true });
     await begin(turns);
     await expect(turns.outcome("run-1")).resolves.toBeUndefined();
-    expect(log.events).toEqual([]);
+    expect(log.events.map(({ extra }) => extra)).toEqual([
+      expect.objectContaining({ runId: "run-1", state: "no-repository" }),
+    ]);
+  });
+
+  it("forgets the earlier turn once its folder is no repository any more", async () => {
+    const turns = ledger();
+    await begin(turns);
+    rmSync(join(root, ".git"), { recursive: true });
+    await begin(turns);
+    await expect(turns.outcome("run-1")).resolves.toBeUndefined();
+  });
+
+  it("says unknown for a repository Git refuses to read", async () => {
+    write(".git/config", "[broken\n");
+    const turns = ledger();
+    await begin(turns);
+
+    await expect(turns.outcome("run-1")).resolves.toEqual({ state: "unreadable" });
+    expect(log.events.at(-1)?.extra).toMatchObject({
+      reason: "baseline-repository",
+      gitGap: "refused",
+    });
+  });
+
+  it("decides at the end of the run whether the turn changed anything", async () => {
+    const turns = ledger();
+    await begin(turns);
+    turns.settled("run-1");
+    await vi.waitFor(() => {
+      expect(log.events).toHaveLength(1);
+    });
+    write("a.txt", "the person's own\n");
+
+    await expect(turns.outcome("run-1")).resolves.toMatchObject({
+      changed: false,
+      uncommittedCount: 1,
+    });
+  });
+
+  it("keeps the first of two overlapping answers", async () => {
+    const held = deferred();
+    let listings = 0;
+    const turns = ledger(async (args, options) => {
+      const result = await defaultGitProcessRunner(args, options);
+      // The second read after the turn gets its listing late.
+      if (args.includes("status") && ++listings === 3) await held.promise;
+      return result;
+    });
+    await begin(turns);
+    const first = turns.outcome("run-1");
+    await vi.waitFor(() => {
+      expect(listings).toBe(2);
+    });
+    write("a.txt", "the person's own\n");
+    const second = turns.outcome("run-1");
+    await expect(first).resolves.toMatchObject({ changed: false });
+    held.resolve();
+    await expect(second).resolves.toMatchObject({ changed: false, uncommittedCount: 1 });
+  });
+
+  it("still names the commit when the files are too many to list", async () => {
+    const turns = ledger(async (args, options) => {
+      const result = await defaultGitProcessRunner(args, options);
+      return args.includes("status") ? { ...result, exitCode: null, truncated: true } : result;
+    });
+    await begin(turns);
+    await expect(turns.outcome("run-1")).resolves.toEqual({ state: "uncounted" });
+    write("a.txt", "two\n");
+    const sha = commit("feat: two");
+    receipt = recorded(sha);
+
+    await expect(turns.outcome("run-1")).resolves.toEqual({
+      state: "uncounted",
+      commit: { sha: sha.slice(0, 12), branch: "keiko/task/demo" },
+    });
+  });
+
+  it("names a branch that shares its name with a tag as it is called", async () => {
+    const turns = ledger();
+    await begin(turns);
+    write("a.txt", "two\n");
+    receipt = recorded(commit("feat: two"));
+    git("tag", "keiko/task/demo");
+
+    await expect(turns.outcome("run-1")).resolves.toHaveProperty(
+      "commit.branch",
+      "keiko/task/demo",
+    );
+  });
+
+  it("says unknown when the commit record cannot be read", async () => {
+    let broken = false;
+    const turns = new TurnGitOutcomeLedger({
+      root: (): string => root,
+      commitReceipt: (): undefined => {
+        if (broken) throw new Error("store unavailable");
+        return undefined;
+      },
+      git: defaultGitProcessRunner,
+      activityLog: log,
+    });
+    await begin(turns);
+    broken = true;
+    await expect(turns.outcome("run-1")).resolves.toEqual({ state: "unreadable" });
+  });
+
+  it("forgets the oldest of more than 64 remembered runs", async () => {
+    const turns = ledger();
+    const baseline = await turns.capture("run-0");
+    for (let run = 0; run <= 64; run += 1) turns.keep(`run-${String(run)}`, baseline);
+    await expect(turns.outcome("run-0")).resolves.toBeUndefined();
+    await expect(turns.outcome("run-1")).resolves.toMatchObject({ state: "read" });
   });
 
   it("counts a rename once", () => {

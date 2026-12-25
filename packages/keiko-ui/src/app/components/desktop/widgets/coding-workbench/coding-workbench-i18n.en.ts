@@ -121,6 +121,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.git.uncommitted.one": "1 file not committed",
   "codingWorkbench.turnSummary.git.uncommitted": "{count} files not committed",
   "codingWorkbench.turnSummary.git.uncommittedBefore": "{count} of them from before",
+  "codingWorkbench.turnSummary.git.uncounted": "too many uncommitted files to count",
   "codingWorkbench.turnSummary.git.unreadable":
     "Git did not answer, so the commit state is unknown.",
   "codingWorkbench.turnSummary.check": "Check",

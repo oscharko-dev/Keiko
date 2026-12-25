@@ -1284,8 +1284,12 @@ describe("coding runtime routes", () => {
       ["succeeded", 1],
       ["failed", 1],
       ["cancelled", 1],
+      ["taken-over", 1],
+      ["recovery-required", 1],
       ["running", 0],
       ["paused", 0],
+      ["stopping", 0],
+      ["awaiting-approval", 0],
     ] as const)("asks Git about a %s run %i times", async (state, asked) => {
       const session = pairedAppSession();
       const git = {

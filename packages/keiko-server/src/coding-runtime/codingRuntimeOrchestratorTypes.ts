@@ -222,6 +222,8 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly verificationDebt?: CodingRuntimeVerificationDebt | undefined;
   readonly settledFacts?: Map<string, CodingRuntimeSettledFacts> | undefined;
   readonly retireRunControl?: ((runId: string) => void) | undefined;
+  /** Told at every run's one terminal transition, before anyone reads the ended run. */
+  readonly runSettled?: ((runId: string) => void) | undefined;
   /**
    * Native session continuity (S02/S03, #3904): how the orchestrator asks a run to resume a task's
    * saved session or fork it, and learns whether the run's runtime holds the task's history itself.

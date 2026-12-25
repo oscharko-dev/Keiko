@@ -1154,7 +1154,8 @@ export const handleCodingRuntimeInbox = runChannelProjection(
 
 /**
  * What the newest turn changed, by file and changed lines, or the counts of what a staged undo
- * restored. Never a patch or message. An unpaired caller receives the one constant payload before
+ * restored. For a settled run it also states what Git holds: Keiko's commit id, the branch name, and
+ * how many files are not committed. Never a patch or message. An unpaired caller receives the one constant payload before
  * any run resolution (ADR-0141 D6), so this read is never an existence oracle.
  */
 export const handleCodingRuntimeRevertState = runChannelProjection(

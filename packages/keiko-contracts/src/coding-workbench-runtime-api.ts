@@ -1276,19 +1276,25 @@ export interface CodingWorkbenchRuntimeRevertChannelPayload {
 
 /**
  * Git's own answer after a turn: the commit Keiko made in it, if any, and the files that are not
- * committed, with those that already were so before the turn. `unreadable` states that Git did not
- * answer, so the Workbench never guesses.
+ * committed, with those that already were so before the turn. `uncounted` states that there are too
+ * many of those files to list, `unreadable` that Git did not answer, so the Workbench never guesses.
  */
 export type CodingWorkbenchRuntimeGitOutcome =
   | {
       readonly state: "read";
       /** Whether the turn committed or wrote anything; a turn that did neither gets no line. */
       readonly changed: boolean;
-      readonly commit?: { readonly sha: string; readonly branch?: string } | undefined;
+      readonly commit?: CodingWorkbenchRuntimeGitCommit | undefined;
       readonly uncommittedCount: number;
       readonly uncommittedBeforeCount: number;
     }
+  | { readonly state: "uncounted"; readonly commit?: CodingWorkbenchRuntimeGitCommit | undefined }
   | { readonly state: "unreadable" };
+
+export interface CodingWorkbenchRuntimeGitCommit {
+  readonly sha: string;
+  readonly branch?: string;
+}
 
 export function unpairedCodingWorkbenchRuntimeRevertChannelPayload(): CodingWorkbenchRuntimeRevertChannelPayload {
   return { session: "unpaired" };
@@ -1401,24 +1407,22 @@ function isGitCount(value: unknown): boolean {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
-const GIT_OUTCOME_KEYS: ReadonlySet<string> = new Set([
-  "state",
-  "changed",
-  "commit",
-  "uncommittedCount",
-  "uncommittedBeforeCount",
+const GIT_OUTCOME_KEYS: ReadonlyMap<unknown, readonly string[]> = new Map([
+  ["read", ["state", "changed", "commit", "uncommittedCount", "uncommittedBeforeCount"]],
+  ["uncounted", ["state", "commit"]],
+  ["unreadable", ["state"]],
 ]);
 
 function isGitOutcome(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  if (value.state === "unreadable") return Object.keys(value).length === 1;
+  const keys = GIT_OUTCOME_KEYS.get(value.state);
+  if (keys === undefined || !Object.keys(value).every((key) => keys.includes(key))) return false;
+  if (value.commit !== undefined && !isGitCommit(value.commit)) return false;
   return (
-    value.state === "read" &&
-    typeof value.changed === "boolean" &&
-    Object.keys(value).every((key) => GIT_OUTCOME_KEYS.has(key)) &&
-    (value.commit === undefined || isGitCommit(value.commit)) &&
-    isGitCount(value.uncommittedCount) &&
-    isGitCount(value.uncommittedBeforeCount)
+    value.state !== "read" ||
+    (typeof value.changed === "boolean" &&
+      isGitCount(value.uncommittedCount) &&
+      isGitCount(value.uncommittedBeforeCount))
   );
 }
 
