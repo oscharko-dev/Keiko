@@ -2062,7 +2062,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.turnFailure.invalid-tool-call":
     "Das Modell hat bei keinem Versuch ein Werkzeug gültig aufgerufen: Entweder passten die Argumente nicht zum Werkzeug, oder es hat den Aufruf nur als Text geschrieben. Der Anbieter hat geantwortet, es ist also kein Verbindungsproblem. Versuche den Schritt erneut; wiederholt es sich, formuliere die Aufgabe um oder wähle ein anderes Modell.",
   "codingWorkbench.event.turnFailure.context-overflow":
-    "Das Gespräch ist für dieses Modell zu lang, und das Kürzen des Verlaufs hat nicht gereicht. Starte eine neue Coding-Aufgabe, kürze die Aufgabe oder ihre Anhänge oder wähle ein Modell mit größerem Kontextfenster.",
+    "Bei diesem Schritt war das Gespräch für dieses Modell zu lang. Passiert das wieder oder ist der Run deshalb beendet, starte eine neue Coding-Aufgabe, kürze die Aufgabe oder ihre Anhänge oder wähle ein Modell mit größerem Kontextfenster.",
   "codingWorkbench.event.turnCause.context-overflow": "Das Gespräch ist für dieses Modell zu lang.",
   "codingWorkbench.event.turnCause.provider-failed":
     "Das Modell-Gateway hat diesen Schritt nicht abgeschlossen.",
