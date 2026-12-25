@@ -305,6 +305,32 @@ describe("TurnGitOutcomeLedger", () => {
     });
   });
 
+  // The person may have edited since: what is dirty then says nothing about the turn.
+  it.each(["timed-out", "too-long"] as const)(
+    "counts no files once the read at the end of the run gave no answer (%s)",
+    async (gap) => {
+      let listings = 0;
+      const turns = ledger(async (args, options) => {
+        const result = await defaultGitProcessRunner(args, options);
+        if (!args.includes("status") || ++listings !== 2) return result;
+        return gap === "timed-out"
+          ? { ...result, exitCode: 1, timedOut: true }
+          : { ...result, truncated: true };
+      });
+      await begin(turns);
+      turns.settled("run-00000001");
+      await vi.waitFor(() => {
+        expect(log.events).toHaveLength(1);
+      });
+      write("a.txt", "the person's own\n");
+
+      await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "uncounted" });
+      // The next turn starts over.
+      await begin(turns);
+      await expect(turns.outcome("run-00000001")).resolves.toMatchObject({ changed: false });
+    },
+  );
+
   it("keeps the first of two overlapping answers", async () => {
     const held = deferred();
     let listings = 0;

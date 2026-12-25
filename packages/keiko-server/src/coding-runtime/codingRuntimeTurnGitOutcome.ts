@@ -124,6 +124,11 @@ interface TurnBaseline {
    * are not the turn's. Overlapping reads share the one decision.
    */
   changed?: Promise<boolean> | undefined;
+  /**
+   * The read at the end of the run decided nothing: from then on nobody can tell the turn's edits from
+   * later ones, so the files stay uncounted.
+   */
+  undecidedAtEnd?: true;
 }
 
 interface Unread {
@@ -296,6 +301,15 @@ async function commitSince(
   return sha === undefined || sha === before ? undefined : turnCommit(ports.git, root, sha);
 }
 
+// The files this turn's are told apart from. None once the read at the end of the run decided nothing:
+// what has changed since may be the person's own.
+function knownBefore(
+  { undecidedAtEnd, changed }: TurnBaseline,
+  before: NonNullable<TurnBaseline["before"]>,
+): NonNullable<TurnBaseline["before"]>["dirty"] {
+  return undecidedAtEnd === true && changed === undefined ? undefined : before.dirty;
+}
+
 async function observe(
   ports: TurnGitOutcomePorts,
   runId: string,
@@ -310,7 +324,7 @@ async function observe(
   const commit = await commitSince(ports, runId, root, before.commitSha);
   if (typeof commit === "string") return unreadable({ reason: "commit", gitGap: commit });
   const named = commit === undefined ? {} : { commit };
-  const known = before.dirty;
+  const known = knownBefore(baseline, before);
   if (typeof dirty === "string" || known === undefined)
     return { outcome: { state: "uncounted", ...named } };
   const wrote = await changedOnce(baseline, () => filesChanged(before.top, known, dirty));
@@ -407,7 +421,11 @@ export class TurnGitOutcomeLedger {
 
   /** The run ended: what its last turn changed is decided now, not when a window first asks. */
   public settled(runId: string): void {
-    void this.outcome(runId);
+    const baseline = this.baselines.get(runId);
+    if (baseline === undefined) return;
+    void this.outcome(runId).then(() => {
+      if (baseline.changed === undefined) baseline.undecidedAtEnd = true;
+    });
   }
 
   private async note(runId: string, root: string): Promise<TurnBaseline | undefined> {

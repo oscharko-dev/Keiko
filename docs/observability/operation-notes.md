@@ -3063,7 +3063,8 @@ commit id, and a repeated read with the same answer writes no second line. The f
 when the run settles. Whether the turn changed files is decided by it; a commit Keiko recorded for the
 turn sets `changed` also when it is read later. For a `read` answer the Workbench shows no line where
 `changed` is false; `uncounted` and `unreadable` always get one. `uncounted` means the file listing
-before or after the turn was too long to read, and `no-repository`, written before a turn, that Git
+before or after the turn was too long to read, or that the read at the end of the run got no answer, so
+later edits cannot be told from the turn's, and `no-repository`, written before a turn, that Git
 found no repository in the folder or above it, so the turn gets no line. A linked worktree whose Git
 data is gone is `unreadable`. `unreadable` names its `reason`
 (`baseline-repository` and `baseline-status` for a Git that did not answer before the turn started) and
