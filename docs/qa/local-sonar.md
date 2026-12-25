@@ -30,7 +30,9 @@ red on a finding and says "not measured", without turning red, when the analyzer
 
 It asks SonarCloud nothing: an analysis without coverage is published on the pull request as passed
 with 0.0 % coverage (ADR-0131, amended 2026-12-25). The job is not part of the required `ci` result
-and decides nothing. `coverage-sonar` analyses the head with coverage and judges it.
+and decides nothing. For a pull request of this repository that is no hotfix, `coverage-sonar` analyses
+the head with coverage and judges it. Fork and Dependabot pull requests get no SonarCloud analysis, and
+an admitted hotfix skips that job; the nightly analysis of `dev` takes both.
 
 ## Why this exists — the gap it closes
 

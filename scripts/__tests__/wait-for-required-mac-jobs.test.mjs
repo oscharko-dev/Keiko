@@ -13,7 +13,7 @@ import {
 } from "../wait-for-required-mac-jobs.mjs";
 
 const REPO = "owner/repo";
-const change = { repo: REPO, base: "base-sha", head: "head-sha" };
+const change = { repo: REPO, base: "base-sha", head: "head-sha", merge: "merge-sha" };
 const ended = REQUIRED_MAC_JOBS.map((name) => ({ name, status: "completed" }));
 const running = REQUIRED_MAC_JOBS.map((name) => ({ name, status: "in_progress" }));
 const manifest = (version) => ({
@@ -21,12 +21,13 @@ const manifest = (version) => ({
 });
 
 /** The API as the script reads it; `runs` is asked once a round and its last answer repeats. */
-function api({ versions = ["1.0.0", "1.0.0"], runs }) {
+function api({ versions = ["1.0.0", "1.0.0"], headVersion = versions[1], runs }) {
   const rounds = [...runs];
   let jobs = [];
   return vi.fn(async (path) => {
     if (path.endsWith(`package.json?ref=${change.base}`)) return manifest(versions[0]);
-    if (path.endsWith(`package.json?ref=${change.head}`)) return manifest(versions[1]);
+    if (path.endsWith(`package.json?ref=${change.merge}`)) return manifest(versions[1]);
+    if (path.endsWith(`package.json?ref=${change.head}`)) return manifest(headVersion);
     if (path.includes("/actions/workflows/ci.yml/runs?head_sha=head-sha&event=pull_request")) {
       const round = rounds.length > 1 ? rounds.shift() : rounds[0];
       if (round instanceof Error) throw round;
@@ -62,6 +63,16 @@ describe("when the required macOS jobs are over", () => {
     expect(requiredMacJobsEnded({ status: "in_progress" }, running)).toBe(false);
   });
 
+  it("counts a leg that our Mac answers on Linux as one that asks for no Mac", () => {
+    const [smoke, secureRead] = running;
+    const answered = { ...smoke, labels: ["ubuntu-latest"] };
+    const hosted = { ...smoke, labels: ["macos-latest"] };
+    const done = { ...secureRead, status: "completed" };
+
+    expect(requiredMacJobsEnded({ status: "in_progress" }, [answered, done])).toBe(true);
+    expect(requiredMacJobsEnded({ status: "in_progress" }, [hosted, done])).toBe(false);
+  });
+
   it("waits for the two jobs of ci.yml that ask for a hosted arm64 Mac", () => {
     expect(REQUIRED_MAC_JOBS).toEqual([
       "Cross-platform smoke (macos-latest)",
@@ -74,7 +85,8 @@ describe("the wait of the boundary proofs", () => {
   it("lasts until the run of this head exists and its required jobs ended", async () => {
     const read = api({
       runs: [
-        null,
+        // More rounds without a run than unreadable answers are accepted: none is one.
+        ...Array(6).fill(null),
         { status: "queued", jobs: [] },
         { status: "in_progress", jobs: running },
         { status: "in_progress", jobs: [...Array(30).fill({ name: "other" }), ...ended] },
@@ -82,13 +94,25 @@ describe("the wait of the boundary proofs", () => {
     });
     await expect(wait(read)).resolves.toEqual({
       line: "The required macOS jobs of this head have ended.",
-      waits: 3,
+      waits: 8,
     });
   });
 
   it("does not hold back a release", async () => {
     const read = api({ versions: ["1.0.0", "1.1.0"], runs: [null] });
     await expect(wait(read)).resolves.toEqual({ line: "A release is not held back.", waits: 0 });
+  });
+
+  it("judges the version by the merge candidate, not by a head behind a release cut", async () => {
+    const read = api({
+      versions: ["1.1.0", "1.1.0"],
+      headVersion: "1.0.0",
+      runs: [{ status: "completed" }],
+    });
+    await expect(wait(read)).resolves.toEqual({
+      line: "The required macOS jobs of this head have ended.",
+      waits: 0,
+    });
   });
 
   it("holds nothing back when the version cannot be read", async () => {
@@ -129,6 +153,7 @@ describe("the command", () => {
     GITHUB_REPOSITORY: REPO,
     BASE_SHA: "base-sha",
     HEAD_SHA: "head-sha",
+    GITHUB_SHA: "merge-sha",
     GITHUB_TOKEN: "t",
   };
 
@@ -162,6 +187,14 @@ describe("the boundary workflow", () => {
     ),
   );
 
+  it("replaces the run of an older head of a pull request, and no other run", () => {
+    expect(workflow.concurrency).toEqual({
+      group:
+        "macos-native-boundary-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}",
+      "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    });
+  });
+
   it("waits on Linux for a pull request only, and proves whatever the wait ends as", () => {
     const first = workflow.jobs["required-mac-jobs"];
     expect(first.if).toBe("github.event_name == 'pull_request'");
@@ -174,6 +207,7 @@ describe("the boundary workflow", () => {
       env: {
         BASE_SHA: "${{ github.event.pull_request.base.sha }}",
         HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+        GITHUB_TOKEN: "${{ github.token }}",
       },
     });
     const proofs = workflow.jobs["native-boundary"];

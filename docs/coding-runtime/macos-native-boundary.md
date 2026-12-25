@@ -12,9 +12,10 @@ on Apple silicon: GitHub assigned no such runner when the jobs moved (22 Decembe
 
 The proofs run in the **macOS native boundary** lane (`.github/workflows/macos-native-boundary.yml`)
 on a pull request that touches the boundary, every night on which `dev` moved since its last green
-run, and before every release, where the npm publish needs it to succeed. A pull request that releases
-nothing does not need the lane to merge, so the lane first waits, at most an hour, until the macOS
-jobs behind its required check have ended, and only then asks for its Mac. The lane runs as a standard account it creates, on a Mac without a
+run, and before every release, where the npm publish needs it to succeed. No pull request needs the
+lane to merge, so it first waits, at most an hour, until the macOS jobs behind the required check no
+longer ask for a Mac, and only then asks for its own. A pull request that changes the version is not
+held back, because the publish reads this proof. A newer head replaces the run of the older one. The lane runs as a standard account it creates, on a Mac without a
 container runtime. A skipped proof fails the lane (`scripts/check-vitest-report-ran.mjs`).
 
 Suites, abbreviated below:

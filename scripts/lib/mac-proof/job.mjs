@@ -120,6 +120,7 @@ function performed(step, name, known) {
     minutes: Number(interpolate(step["timeout-minutes"] ?? 360, scope(known))),
     script: textOf(interpolate(step.run, scope(known))),
     env: environment(step.env, known),
+    // SECURITY-SHELL-OK: the shell the workflow step declares, kept as data; nothing is spawned here.
     shell: step.shell,
   };
 }

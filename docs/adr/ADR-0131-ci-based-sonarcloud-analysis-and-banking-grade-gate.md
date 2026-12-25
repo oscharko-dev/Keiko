@@ -10,7 +10,9 @@ pull request targeting `dev`; amended 2026-11-21 to run the full analysis after 
 run the full analysis of `dev` after CI as a signal, not a release gate (see "Amendment 2026-12-19 —
 the dev analysis is a signal" below); amended 2026-12-22 to add an early, advisory SonarCloud answer
 to a pull request (see "Amendment 2026-12-22" below); amended 2026-12-23 to run the `dev` analysis
-once a night instead of after every merge (see "Amendment 2026-12-23" below).
+once a night instead of after every merge (see "Amendment 2026-12-23" below); amended 2026-12-25 to
+give the early answer with the local analyzer and to refuse an analysis without coverage (see
+"Amendment 2026-12-25" below).
 
 ## Context
 
@@ -322,7 +324,8 @@ the pull request had analysed every changed file and nothing waited for the resu
 
 ## Amendment 2026-12-22 — an early SonarCloud answer that decides nothing
 
-The first three points below are replaced by the amendment of 2026-12-25.
+The first four points below are replaced by the amendment of 2026-12-25; the requirement of the
+fifth stays.
 
 The changed-file verdict of the 2026-12-05 amendment arrives behind the coverage shards, and the
 local scan cannot carry every SonarCloud rule (no `githubactions`, shell, `powershelldre` or taint
@@ -343,22 +346,6 @@ rules). A finding of those rules therefore surfaced only at the end of a run.
   started. A head's commit alone no longer identifies an analysis, because the early one carries the
   same commit and no coverage. The thresholds of the Banking Grade gate are unchanged.
 
-## Amendment 2026-12-25 — only an analysis with coverage is published
-
-The early analysis of 2026-12-22 ran with coverage excluded. SonarCloud publishes such an analysis
-like any other: the pull request showed the quality gate as passed with 0.0 % coverage, and it has no
-setting that keeps one analysis off the pull request. A verdict without coverage must not look like a
-pass.
-
-- The `Sonar early signal` job runs the local SonarJS analyzer on the new lines, for every pull
-  request against `dev`, as it did for forks. It asks SonarCloud nothing and holds no credential.
-  SonarCloud's taint, GitHub Actions and PowerShell findings arrive with `coverage-sonar`.
-- `coverage-sonar` no longer waits for the job. The requirement that SonarCloud's latest analysis be
-  made after the gate's own scan started stays, and a run that cannot name that start is refused.
-- The pull-request gate is also red when this run's coverage reports recorded new lines and
-  SonarCloud judged none, or when no report is there to compare with. An analysis made without
-  coverage has no rate to fail, and SonarCloud's own gate calls it passed.
-
 ## Amendment 2026-12-24 — the night counts the whole project
 
 The dev-evidence verifier counted new code only (`sinceLeakPeriod`, `new_violations`). A change to the
@@ -372,6 +359,24 @@ green. A pull request cannot show them: its analysis reports only what its own c
 - The night analyzes an unchanged commit again while the issue list is not empty.
 - Still open: a pull request that changes what SonarCloud analyses is not measured on the whole
   project before the merge. The free plan of the organization analyzes no branch but `dev`.
+
+## Amendment 2026-12-25 — only an analysis with coverage is published
+
+The early analysis of 2026-12-22 ran with coverage excluded. SonarCloud publishes such an analysis
+like any other: the pull request showed the quality gate as passed with 0.0 % coverage, and it has no
+setting that keeps one analysis off the pull request. A verdict without coverage must not look like a
+pass.
+
+- The `Sonar early signal` job runs the local SonarJS analyzer on the new lines, for every pull
+  request against `dev`, as it did for forks. It asks SonarCloud nothing and holds no credential.
+  SonarCloud's taint, GitHub Actions, shell and PowerShell findings arrive with `coverage-sonar`
+  where that asks SonarCloud; a fork, Dependabot or hotfix pull request has no such analysis.
+- `coverage-sonar` no longer waits for the job. The requirement that SonarCloud's latest analysis be
+  made after the gate's own scan started stays, and a run that cannot name that start is refused.
+- For a change of coverable product source, the pull-request gate is also red when this run's
+  coverage reports recorded new lines and SonarCloud judged none, or when no report is there to
+  compare with. An analysis made without
+  coverage has no rate to fail, and SonarCloud's own gate calls it passed.
 
 ## Consequences
 

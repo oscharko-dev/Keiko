@@ -16,9 +16,9 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { parseArgs, TextDecoder } from "node:util";
 
 import { approvedRelease } from "./lib/ci-local/node-release.mjs";
@@ -249,7 +249,7 @@ const RUNNER_PATH = "$kp/node/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
 /**
  * One step, in the environment of the job and nothing else of the guest's account. As on a runner,
- * what an earlier step wrote to GITHUB_PATH comes first on PATH, and `shell: bash` adds pipefail.
+ * what an earlier step wrote to GITHUB_PATH comes first on PATH, and a step that asks for bash adds pipefail.
  */
 export function stepScript(step, env) {
   if (step.script.split("\n").includes(DELIMITER)) throw new NotCheckedError("unusable step");
@@ -550,12 +550,20 @@ async function answerOne(cwd, values, tools, out) {
   }
 }
 
+// What the first check writes into the checkout would deny the next one its signature.
+function requireOutsideCheckout(cwd, out) {
+  const path = relative(realpathSync(cwd), realpathSync(out));
+  if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) return;
+  throw new NotCheckedError("--out lies outside the checkout when several checks are signed");
+}
+
 /** 0: every check passed, or its red control went red; 1: not so; 2: one was not checked. */
 export async function main(argv, cwd, tools = TOOLS) {
   try {
     const values = options(argv);
     const out = outputFolder(values.out);
     const checks = namedChecks(cwd, values);
+    if (values.sign && checks.length > 1) requireOutsideCheckout(cwd, out);
     let status = 0;
     for (const check of checks) {
       const folder = checks.length === 1 ? out : outputFolder(join(out, check));

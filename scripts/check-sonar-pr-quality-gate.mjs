@@ -2,6 +2,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 
 import { parseChangedFiles } from "./check-mutation-scope.mjs";
 import { LCOV_CANDIDATES, readReports } from "./check-new-code-coverage.mjs";
@@ -71,8 +72,8 @@ function analysisFailures(analysis, headSha) {
   return failures;
 }
 
-// The commit alone does not name the analysis: an early one of the same head exists (the Sonar early
-// signal). This gate judges only an analysis made after its own scan started.
+// The commit alone does not name the analysis: an earlier run or attempt of the same head may have
+// left one. This gate judges only an analysis made after its own scan started.
 function ownAnalysisFailures(analysis, scanStartedAt) {
   const started = Date.parse(scanStartedAt ?? "");
   const analysed = Date.parse(analysis?.analysisDate ?? "");
@@ -135,7 +136,10 @@ function coverageFailures(measures, analyzable) {
 function unjudgedLineFailures({ analyzable = true, measurableLines, measures }) {
   if (!analyzable || measurableLines === 0) return [];
   if (measurableLines === undefined)
-    return ["No coverage report of this run was found to confirm that SonarCloud judged coverage."];
+    return [
+      "No coverage report of this run, or no base commit to compare it with: nothing confirms that " +
+        "SonarCloud judged coverage.",
+    ];
   if (measures.new_lines_to_cover > 0) return [];
   return [
     `SonarCloud judged no new line to cover, but this run's coverage reports record ` +

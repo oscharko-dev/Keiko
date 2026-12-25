@@ -27,7 +27,8 @@ if (args[0] === "--listener") {
     server.close();
   });
   server.listen(socket, () => process.stdout.write(identity));
-  process.stdin.on("end", () => process.exit(0));
+  if (process.env.FIXTURE_FAULT === "noise") process.stderr.write("noise");
+  process.stdin.on("end", () => process.exit(process.env.FIXTURE_FAULT === "exit" ? 3 : 0));
   process.stdin.resume();
 } else {
   const [candidate, socket] = args;
@@ -60,16 +61,32 @@ describe.skipIf(process.platform === "win32")("the qualification of the runtime 
     rmSync(folder, { recursive: true, force: true });
   });
 
-  it("reaches its sockets however long TMPDIR is", async () => {
+  // Each import runs the script again, with two new fixtures.
+  async function qualify() {
     const fixtures = ["active", "other"].map((name) => join(folder, name));
+    mkdirSync(folder, { recursive: true });
     for (const fixture of fixtures) {
       writeFileSync(fixture, FIXTURE);
       chmodSync(fixture, 0o755);
     }
+    process.argv = [process.execPath, SCRIPT, ...fixtures];
+    vi.resetModules();
+    return import(SCRIPT);
+  }
+
+  it("reaches its sockets however long TMPDIR is", async () => {
+    mkdirSync(folder, { recursive: true });
     const long = join(folder, "a-long-result-folder".repeat(6));
     mkdirSync(long);
     vi.stubEnv("TMPDIR", long);
-    process.argv = [process.execPath, SCRIPT, ...fixtures];
-    await expect(import(SCRIPT)).resolves.toBeDefined();
+    await expect(qualify()).resolves.toBeDefined();
+  });
+
+  it.each([
+    ["exit", "monitor fixture did not close cleanly"],
+    ["noise", "0"],
+  ])("fails for a listener whose fault is %s", async (fault, reason) => {
+    vi.stubEnv("FIXTURE_FAULT", fault);
+    await expect(qualify()).rejects.toThrow(reason);
   });
 });

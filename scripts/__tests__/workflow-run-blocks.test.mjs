@@ -6,6 +6,10 @@ import { parse } from "yaml";
 
 const WORKFLOWS = new URL("../../.github/workflows/", import.meta.url);
 
+// A step without a shell that only ever runs on Windows is read by PowerShell, also in a job whose
+// runner comes from a matrix.
+const WINDOWS_ONLY = /^runner\.os == 'Windows'(?: && [^|]*)?$/u;
+
 /** The `run` blocks a bash reads: those of a Linux or macOS job, and any that asks for bash. */
 function bashBlocks(file) {
   const workflow = parse(readFileSync(new URL(file, WORKFLOWS), "utf8"));
@@ -17,10 +21,21 @@ function bashBlocks(file) {
       .filter(({ step }) => step.run !== undefined)
       .filter(({ step }) => {
         const shell = step.shell ?? fallback;
-        return shell === undefined ? !windows : shell.startsWith("bash");
+        if (shell !== undefined) return shell.startsWith("bash");
+        return !windows && !WINDOWS_ONLY.test(step.if ?? "");
       });
   });
 }
+
+// GitHub puts the value of an expression in place before bash reads the block.
+const readByBash = (run) =>
+  spawnSync("bash", ["-n"], {
+    input: run.replace(/\$\{\{[^}]*(?:\}(?!\})[^}]*)*\}\}/gu, "x"),
+    encoding: "utf8",
+  });
+
+// An unterminated here-document ends with status 0 and a warning, so silence is asked for too.
+const accepted = (read) => read.status === 0 && read.stderr === "";
 
 describe.skipIf(process.platform === "win32")("the shell of the workflows", () => {
   const blocks = readdirSync(WORKFLOWS)
@@ -30,11 +45,16 @@ describe.skipIf(process.platform === "win32")("the shell of the workflows", () =
   it("is read by bash without a syntax error", () => {
     expect(blocks.length).toBeGreaterThan(100);
     const broken = blocks.flatMap(({ step, at }) => {
-      // GitHub puts the value of an expression in place before bash reads the block.
-      const script = step.run.replace(/\$\{\{[^}]*(?:\}(?!\})[^}]*)*\}\}/gu, "x");
-      const read = spawnSync("bash", ["-n"], { input: script, encoding: "utf8" });
-      return read.status === 0 ? [] : [`${at}: ${read.stderr.trim()}`];
+      const read = readByBash(step.run);
+      return accepted(read) ? [] : [`${at}: ${read.stderr.trim()}`];
     });
     expect(broken).toEqual([]);
   });
+
+  it.each(["if true; then echo", "cat <<EOF\nnever closed", "echo '${{ a }}"])(
+    "refuses the block %j",
+    (run) => {
+      expect(accepted(readByBash(run))).toBe(false);
+    },
+  );
 });

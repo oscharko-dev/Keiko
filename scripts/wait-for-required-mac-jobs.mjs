@@ -24,11 +24,14 @@ const UNREADABLE_LIMIT = 5;
 const JOBS_PER_PAGE = 30;
 const MAX_JOB_PAGES = 10;
 
+// A leg our Mac answers runs on Linux, where it waits for the proof: it asks for no hosted Mac.
+const onLinux = (job) => (job.labels ?? []).some((label) => label.startsWith("ubuntu-"));
+
 /** True once no required job of the run can still ask for a hosted Mac. */
 export function requiredMacJobsEnded(run, jobs) {
   if (run.status === "completed") return true;
   return REQUIRED_MAC_JOBS.every((name) =>
-    jobs.some((job) => job.name === name && job.status === "completed"),
+    jobs.some((job) => job.name === name && (job.status === "completed" || onLinux(job))),
   );
 }
 
@@ -56,8 +59,10 @@ async function versionAt(repo, ref, read) {
   return JSON.parse(Buffer.from(file.content, "base64").toString("utf8")).version;
 }
 
-async function releasesAVersion({ repo, base, head }, read) {
-  return (await versionAt(repo, base, read)) !== (await versionAt(repo, head, read));
+// Against the merge candidate, as the verifier judges it: a branch behind dev across a release cut
+// differs from the base in its version without releasing anything.
+async function releasesAVersion({ repo, base, merge }, read) {
+  return (await versionAt(repo, base, read)) !== (await versionAt(repo, merge, read));
 }
 
 /** Waits, and says in one line why the boundary may start now. */
@@ -91,10 +96,11 @@ export async function main(env = process.env, clock = {}) {
     repo: env.GITHUB_REPOSITORY,
     base: env.BASE_SHA,
     head: env.HEAD_SHA,
+    merge: env.GITHUB_SHA,
   };
   if (!Object.values(change).every(Boolean)) {
     console.error(
-      "wait-for-required-mac-jobs: GITHUB_REPOSITORY, BASE_SHA and HEAD_SHA are needed",
+      "wait-for-required-mac-jobs: GITHUB_REPOSITORY, GITHUB_SHA, BASE_SHA and HEAD_SHA are needed",
     );
     return 2;
   }

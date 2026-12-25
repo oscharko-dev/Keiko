@@ -248,7 +248,8 @@ node scripts/run-mac-proof.mjs --head <commit> --vm <base VM folder> --vmtool <p
 `--check` names a registered check, a comma-separated list, or `all`; without it the secure-read check
 runs. Each check runs in its own clone of the base VM, and with several checks each has a folder of its
 own below `--out`. A check that cannot be made leaves the others their turn, and the command then
-exits 2.
+exits 2. A run that signs several checks refuses an `--out` inside the checkout, where the files of the
+first check would deny the next one its signature.
 
 The command needs a macOS VM it can clone:
 
@@ -287,7 +288,7 @@ named with `--base`; that compares it with a run GitHub has already judged. Such
 register from the checkout, so a new check can be tried before `dev` has it.
 
 No run is added on GitHub to compare: the green run and the red control below are what the proof
-rests on. The nightly full run of `ci.yml` uses no proof, so it runs the leg on a hosted Mac for the
+rests on. The nightly full run of `ci.yml` uses no proof, so it runs both legs on a hosted Mac for the
 `dev` of that night. When it contradicts a proof, set `KEIKO_MAC_PROOF` to `off`.
 
 A check is calibrated only when it can also go red. `--red-control`, only with `--no-sign`, applies the

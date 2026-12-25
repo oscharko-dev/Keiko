@@ -35,6 +35,12 @@ on:
 
 permissions: {}
 
+# A newer head of a pull request replaces the run of the older one, which would otherwise ask for a
+# Mac once ci.yml cancelled the jobs it waited for. Every other start keeps a group of its own.
+concurrency:
+  group: macos-native-boundary-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # A night on which dev did not move since this workflow's last green run has nothing to measure.
   # Only the scheduled start asks; without a clear yes the job runs.

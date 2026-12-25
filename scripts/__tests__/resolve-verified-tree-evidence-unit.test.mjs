@@ -824,6 +824,17 @@ describe("a success that rests on a Mac proof", () => {
       });
     });
 
+    it.each(resting)("runs a failed Windows leg on dev too when %s", async (_, steps) => {
+      const failed = { ...hosted(windows[0]), conclusion: "failure" };
+      const jobs = smokeWith(steps).map((job) => (job.name === windows[0] ? failed : job));
+      stubFetch(paged(jobs));
+      const proof = proofOf(await newestConclusions(REPO, 1, TOKEN));
+      expect(proof.unproven).toEqual(expect.arrayContaining([MAC_SMOKE_JOB, windows[0]]));
+      for (const os of ["macos-latest", "windows-latest"]) {
+        expect(provenLegs(proof)["cross-platform-smoke"]).not.toContainEqual({ os, leg: "full" });
+      }
+    });
+
     // A change that needs no Windows leg: the run lists the macOS leg alone.
     it.each(resting)("leaves dev the leg alone without Windows legs when %s", async (_, steps) => {
       const alone = smokeWith(steps).filter((job) => !windows.includes(job.name));

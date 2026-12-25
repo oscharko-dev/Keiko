@@ -32,6 +32,7 @@ import { pinnedParser } from "../lib/mac-proof/yaml.mjs";
 import { main as runProof, publicAddress, stepScript, running } from "../run-mac-proof.mjs";
 import { publish, pushRefs, signText, storeCommit } from "../sign-mac-proof.mjs";
 import {
+  git as verifierGit,
   inspect,
   definitionDigest,
   judge,
@@ -45,6 +46,10 @@ import {
 } from "../verify-mac-proof.mjs";
 
 // Counted, not replaced: a log that is opened and never closed is seen only here.
+vi.mock("node:child_process", async (original) => {
+  const childProcess = await original();
+  return { ...childProcess, execFileSync: vi.fn(childProcess.execFileSync) };
+});
 vi.mock("node:fs", async (original) => {
   const fs = await original();
   return { ...fs, createWriteStream: vi.fn(fs.createWriteStream) };
@@ -355,6 +360,16 @@ posix("the signer's git", () => {
   });
 });
 
+posix("the verifier's git", () => {
+  it("ends a fetch that hangs, and no other command", () => {
+    vi.mocked(execFileSync).mockClear();
+    verifierGit(["rev-parse", "HEAD"], work);
+    verifierGit(["fetch", "--quiet", "origin", "dev"], work);
+    const timeouts = vi.mocked(execFileSync).mock.calls.map(([, , options]) => options.timeout);
+    expect(timeouts).toEqual([undefined, 60_000]);
+  });
+});
+
 posix("what covers nothing", () => {
   it("no proof, a proof of another tree, and one copied to the ref of this tree", () => {
     const first = pullRequest();
@@ -428,6 +443,8 @@ posix("what covers nothing", () => {
     expect(reason({})).toBeUndefined();
     expect(reason({ steps: [] })).toContain("no step");
     expect(reason({ macos: undefined })).toContain("no macOS");
+    // Every version starts with the empty text, so it would name no macOS at all.
+    expect(reason({ macos: "" })).toContain("no macOS");
     expect(reason({}, "nothing")).toContain("not registered");
     const none = { ...register, signers: [] };
     // Nothing to wait for either: no proof can ever count without a key.
@@ -560,6 +577,10 @@ posix("a check that a release runs on a hosted Mac", () => {
     git(work, "push", "-q", "origin", "dev");
     return pullRequest(() => commit("package.json", JSON.stringify({ version: "1.1.0" })));
   };
+
+  it("is not waited for on a release without a proof, while another check still is", () => {
+    expect(decidedBy(release(), "pull_request").open).toBe(JSON.stringify([CHECK]));
+  });
 
   it("is not covered for a release, while another check still is", () => {
     const pr = release();
@@ -1008,6 +1029,28 @@ posix("one call for several checks", () => {
     expect(reportOf(out, OTHER)).toMatchObject({ published: true });
   });
 
+  it("signs nothing for several checks whose results would lie in the checkout", async () => {
+    const mac = cloned();
+    const running = vi.spyOn(mac.tools, "running");
+    const extra = [...withKey(), "--out", join(work, "proof-out")];
+    const { code, text } = await prove(pullRequest(), mac, extra);
+    expect(code).toBe(2);
+    expect(text).toContain("--out lies outside the checkout when several checks are signed");
+    expect(running).not.toHaveBeenCalled();
+    expect(proofRefs()).toBe("");
+  });
+
+  it("takes all from the register of the checkout without a signature", async () => {
+    const pr = pullRequest();
+    git(work, "checkout", "-q", "-b", "own-register", "dev");
+    const checks = register.checks.filter(({ id }) => id === CHECK);
+    commit(REGISTER_PATH, JSON.stringify({ ...register, checks }));
+    const extra = ["--no-sign", "--check", "all"];
+    const { text } = await prove(pr, cloned(), extra, "own-register");
+    expect(text).toContain(`${CHECK}: success for tree`);
+    expect(text).not.toContain(OTHER);
+  });
+
   it("answers 1 when one of the checks failed", async () => {
     const { code } = await prove(touching("src/result.txt", "red\n"), cloned(), withKey());
     expect(code).toBe(1);
@@ -1028,9 +1071,11 @@ posix("one call for several checks", () => {
     const listed = await prove(pr, cloned(), list);
     expect(listed.code).toBe(0);
     expect(reportOf(listed.out, OTHER)).toMatchObject({ result: "success", published: false });
-    const controlled = await prove(pr, cloned(), [...list, "--red-control"]);
-    expect(controlled.code).toBe(2);
-    expect(controlled.text).toContain("--red-control takes one check");
+    for (const named of [list, ["--no-sign", "--check", "all"]]) {
+      const controlled = await prove(pr, cloned(), [...named, "--red-control"]);
+      expect(controlled.code).toBe(2);
+      expect(controlled.text).toContain("--red-control takes one check");
+    }
   });
 });
 
@@ -1599,6 +1644,7 @@ jobs:
     ["a value its axis does not list", { os: "macos-latest", leg: "other" }],
     ["an axis the check does not name", { os: "macos-latest" }],
     ["a value for no axis", { os: "macos-latest", leg: "full", shard: 1 }],
+    ["another key in place of an axis whose values it computes", { leg: "full", shard: 1 }],
   ])("finds no leg for %s", (_, leg) => {
     expect(() => jobPlan(MATRIX_WORKFLOW, { job: "smoke", leg }, identity, parse)).toThrow(
       "no single leg",
@@ -1622,8 +1668,10 @@ jobs:
     mkdirSync(tools);
     writeFileSync(join(tools, "from-an-earlier-step"), "#!/bin/sh\necho found\n", { mode: 0o755 });
     expect(inGuest({ script: `echo '${tools}' >> "$GITHUB_PATH"` }).status).toBe(0);
-    const next = inGuest({ script: 'from-an-earlier-step; echo "temp=$RUNNER_TEMP"' });
-    expect(next.stdout).toBe(`found\ntemp=${join(home, "keiko-proof", "tmp")}\n`);
+    // In front of the system's programs: an installed tool replaces the one of the machine.
+    writeFileSync(join(tools, "uname"), "#!/bin/sh\necho of-the-step\n", { mode: 0o755 });
+    const next = inGuest({ script: 'from-an-earlier-step; uname; echo "temp=$RUNNER_TEMP"' });
+    expect(next.stdout).toBe(`found\nof-the-step\ntemp=${join(home, "keiko-proof", "tmp")}\n`);
   });
 
   it.each([
@@ -1688,6 +1736,40 @@ describe("this repository", () => {
     const run = plan.steps.filter(({ kind }) => kind === "run").map(({ name }) => name);
     expect(run).toEqual(check.steps);
     expect(definitionDigest(workflow, check)).not.toBe(definitionDigest(workflow, { leg: {} }));
+  });
+
+  // Whether a condition holds only where every time one of `guards` holds too: a guard is one of the
+  // conditions joined by `&&`, and nothing outside parentheses offers a way around it.
+  const onlyWhere = (condition, guards) => {
+    let depth = 0;
+    let top = "";
+    for (const character of String(condition).replace(/^\$\{\{\s*|\s*\}\}$/gu, "")) {
+      if (character === "(") depth += 1;
+      top += depth === 0 ? character : "_";
+      if (character === ")") depth -= 1;
+    }
+    let at = 0;
+    const conjuncts = top.split("&&").map((part) => {
+      const conjunct = String(condition)
+        .replace(/^\$\{\{\s*|\s*\}\}$/gu, "")
+        .slice(at, at + part.length)
+        .trim();
+      at += part.length + 2;
+      return conjunct;
+    });
+    return !top.includes("||") && conjuncts.some((conjunct) => guards.includes(conjunct));
+  };
+
+  it.each([
+    ["env.OURS != 'true'", true],
+    ["env.OURS != 'true' && (a || b)", true],
+    ["${{ env.OURS != 'true' && always() }}", true],
+    ["env.OURS != 'true' || always()", false],
+    ["always() || env.OURS != 'true'", false],
+    ["(env.OURS != 'true' || x) && y", false],
+    [undefined, false],
+  ])("reads %j as guarded: %s", (condition, guarded) => {
+    expect(onlyWhere(condition, ["env.OURS != 'true'"])).toBe(guarded);
   });
 
   const leg = () => parse(workflow).jobs["portable-secure-read"];
@@ -1783,8 +1865,9 @@ describe("this repository", () => {
         step.name !== require &&
         !step.uses?.startsWith("actions/checkout@"),
     );
+    const elsewhere = ["env.OURS != 'true'", "runner.os == 'Windows'"];
     for (const step of rest) {
-      expect(step.if).toMatch(/env\.OURS != 'true'|runner\.os == 'Windows'/u);
+      expect(onlyWhere(step.if, elsewhere), step.name ?? step.uses).toBe(true);
     }
   });
 
@@ -1816,11 +1899,10 @@ describe("this repository", () => {
       const rest = smoke().steps.filter(
         (step) => step.name !== require && !step.uses?.startsWith("actions/checkout@"),
       );
+      // A step for Windows or macOS does not start on the Linux runner that asks for the proof.
+      const elsewhere = ["env.OURS != 'true'", "runner.os == 'Windows'", "runner.os == 'macOS'"];
       for (const step of rest) {
-        // A step for Windows or macOS does not start on the Linux runner that asks for the proof.
-        expect(step.if, step.name ?? step.uses).toMatch(
-          /^env\.OURS != 'true'|\$\{\{ env\.OURS != 'true'|runner\.os == '(?:Windows|macOS)'/u,
-        );
+        expect(onlyWhere(step.if, elsewhere), step.name ?? step.uses).toBe(true);
       }
     });
 
@@ -1835,6 +1917,33 @@ describe("this repository", () => {
       // A hosted Mac does the leg when this job is skipped or fails.
       expect(smoke().if).toContain("!cancelled()");
       expect(smoke().needs).toContain("mac-smoke-proof");
+    });
+
+    it("lets dev's verifier decide, for dev and its pull requests only", () => {
+      const job = deciding();
+      expect(job.needs).toEqual(["change-scope", "verified-tree"]);
+      expect(job.if).toBe(
+        "${{ needs.change-scope.outputs.documentation-only != 'true' && " +
+          "!contains(needs.verified-tree.outputs.proven-gates, ',cross-platform-smoke,') && " +
+          "vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && " +
+          "github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && " +
+          "github.event.pull_request.state == 'open' && " +
+          "github.event.pull_request.head.repo.full_name == github.repository && " +
+          "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}",
+      );
+      // The verifier reads the parents of the checked-out commit: a shallow checkout would hide them.
+      expect(job.steps[0].with["fetch-depth"]).toBe(0);
+      const checkout = smoke().steps.find(({ uses }) => uses?.startsWith("actions/checkout@"));
+      expect(checkout.with).toMatchObject({
+        "fetch-depth": "${{ env.OURS == 'true' && '0' || '1' }}",
+      });
+      const decide = job.steps.at(-1);
+      expect(decide.env).toEqual({
+        BASE_SHA: "${{ github.event.pull_request.base.sha || github.event.before }}",
+      });
+      expect(decide.run).toContain("git fetch --quiet --no-tags origin refs/heads/dev");
+      expect(decide.run).toContain("git show FETCH_HEAD:scripts/verify-mac-proof.mjs");
+      expect(decide.run).toContain('node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA"');
     });
 
     const decided = (event, outputs) =>

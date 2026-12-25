@@ -538,7 +538,7 @@ describe("an analysis made without coverage", () => {
 
   it("is refused when this run has no coverage report to compare with", () => {
     expect(evaluate({ measures: unjudged, measurableLines: undefined })).toEqual([
-      expect.stringContaining("No coverage report of this run"),
+      expect.stringContaining("No coverage report of this run, or no base commit"),
     ]);
   });
 
@@ -588,6 +588,22 @@ describe("an analysis made without coverage", () => {
     expect(count(CHANGED_SCRIPT, reportFor("scripts/another.mjs"))).toBe(0);
     expect(measurableNewLines({ reports: reportFor(CHANGED_SCRIPT) })).toBe(undefined);
   });
+
+  it.each(["sonar.exclusions", "sonar.coverage.exclusions"])(
+    "owes no coverage for a file that %s names",
+    (key) => {
+      const counted = (properties) =>
+        measurableNewLines({
+          base: "b".repeat(40),
+          execute: changes(CHANGED_SCRIPT),
+          properties,
+          reports: reportFor(CHANGED_SCRIPT),
+        });
+
+      expect(counted("sonar.organization=o\n")).toBe(2);
+      expect(counted(`${key}=docs/**,scripts/**\n`)).toBe(0);
+    },
+  );
 });
 
 // The reports and SonarCloud measure the merge of the pull request into its base, not its head.

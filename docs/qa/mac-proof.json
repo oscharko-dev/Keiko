@@ -86,7 +86,7 @@
             "tree": "887e9202d3138a2da7af0ac9defc7dfcee5bf017",
             "ourMac": "green",
             "github": "green",
-            "redControls": ["a native launcher that accepts an invalid invocation"],
+            "redControls": ["a keychain helper that accepts an invalid invocation"],
             "where": "the job's steps in the disposable VM, guest macOS 27.3.1, with the cure for the macOS scan of zombie processes applied in the guest; a tree without it is red at the native step"
           }
         }
