@@ -413,10 +413,18 @@ posix("what covers nothing", () => {
     const text = JSON.stringify(statementFor(pullRequest()));
     const proof = { text, signature: signText(text, key.path) };
     const { tree, definition } = JSON.parse(text);
-    const reason = (change, check = CHECK) => {
+    const judgedWith = (change, check, given) => {
       const changed = { ...register, checks: [{ ...register.checks[0], ...change }] };
-      return judge({ register: changed, check, proof, tree, definition, now: NOW }).reason;
+      return judge({ register: changed, check, proof: given, tree, definition, now: NOW }).reason;
     };
+    const reason = (change, check = CHECK) => judgedWith(change, check, proof);
+    // What can never count is named before the proof is looked at, so nothing waits for it.
+    const unsigned = (change) => judgedWith(change, CHECK, undefined);
+    const absent = { steps: [] };
+    expect([unsigned(absent), unsigned({ macos: undefined })]).toEqual([
+      reason(absent),
+      reason({ macos: undefined }),
+    ]);
     expect(reason({})).toBeUndefined();
     expect(reason({ steps: [] })).toContain("no step");
     expect(reason({ macos: undefined })).toContain("no macOS");
@@ -431,18 +439,22 @@ posix("what covers nothing", () => {
   });
 });
 
+// What the deciding job writes for the checkout in `work`, by the verifier's own entry point.
+function decidedBy(pr, event) {
+  const output = join(root, "decided");
+  rmSync(output, { force: true });
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  const environment = { GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: event };
+  const clock = { now: () => NOW + HOUR, pause: () => undefined };
+  main(["--base", pr.base], work, environment, clock);
+  const lines = readFileSync(output, "utf8").trim().split("\n");
+  return Object.fromEntries(lines.map((line) => line.split("=")));
+}
+
 // Who answers the Apple Silicon leg, computed by the expressions of the real ci.yml.
-function answeringMachine(event, verdict) {
+function answeringMachine(event, outputs = {}) {
   const { jobs } = parse(readFileSync(join(ROOT, WORKFLOW_PATH), "utf8"));
-  const open = [...(verdict?.covered ?? []), ...(verdict?.pending ?? [])];
-  const decided =
-    verdict === undefined
-      ? {}
-      : { covered: JSON.stringify(verdict.covered), open: JSON.stringify(open) };
-  const scope = expressionScope({
-    github: { event_name: event },
-    steps: { decide: { outputs: decided } },
-  });
+  const scope = expressionScope({ github: { event_name: event }, steps: { decide: { outputs } } });
   // The register of the real check carries its own ID; the test repository uses the same one.
   const ours = String(interpolate(jobs["mac-proof"].outputs.ours, scope));
   const leg = expressionScope({
@@ -458,8 +470,7 @@ posix("after a merge, a proof answers only while it counts", () => {
     git(work, "merge", "-q", "--squash", pr.head);
     git(work, "commit", "-qm", "squash");
   };
-  const verdictOfDev = (pr) =>
-    inspect({ base: pr.base, cwd: work, pushed: true, now: NOW + HOUR, log: () => undefined });
+  const ofDev = (pr) => answeringMachine("push", decidedBy(pr, "push"));
   const merged = () => {
     const pr = touching("src/change.txt");
     sign(pr);
@@ -470,7 +481,7 @@ posix("after a merge, a proof answers only while it counts", () => {
   it("lets our Mac answer while key and signer stand", () => {
     const pr = merged();
     squashed(pr);
-    expect(answeringMachine("push", verdictOfDev(pr))).toBe("ubuntu-latest");
+    expect(ofDev(pr)).toBe("ubuntu-latest");
   });
 
   it.each([
@@ -480,26 +491,44 @@ posix("after a merge, a proof answers only while it counts", () => {
     const pr = merged();
     registered(signers());
     squashed(pr);
-    expect(verdictOfDev(pr).covered).toEqual([]);
-    expect(answeringMachine("push", verdictOfDev(pr))).toBe("macos-26");
+    expect(decidedBy(pr, "push").covered).toBe("[]");
+    expect(ofDev(pr)).toBe("macos-26");
   });
 
   it("sends the leg to a hosted Mac without a proof, and after the switch is off", () => {
     const pr = touching("src/change.txt");
     squashed(pr);
-    expect(answeringMachine("push", verdictOfDev(pr))).toBe("macos-26");
+    expect(ofDev(pr)).toBe("macos-26");
     // `mac-proof` is skipped by the switch, so it says nothing.
-    expect(answeringMachine("push", undefined)).toBe("macos-26");
+    expect(answeringMachine("push")).toBe("macos-26");
   });
 
+  const ofPullRequest = (pr) => answeringMachine("pull_request", decidedBy(pr, "pull_request"));
+
   it("demands a proof of a pull request wherever one counts or can still come", () => {
-    const asked = (pending) => answeringMachine("pull_request", { covered: [], pending });
-    expect(asked([CHECK])).toBe("ubuntu-latest");
-    // Refused, taken off dev's register or no verdict at all: a hosted Mac does the check.
-    expect(asked([])).toBe("macos-26");
-    expect(asked(["mac-arm64-second"])).toBe("macos-26");
-    // A push of dev does not wait, so the chance of a proof is not enough there.
-    expect(answeringMachine("push", { covered: [], pending: [CHECK] })).toBe("macos-26");
+    const pr = pullRequest();
+    expect(ofPullRequest(pr)).toBe("ubuntu-latest");
+    sign(pr);
+    expect(ofPullRequest(pr)).toBe("ubuntu-latest");
+  });
+
+  it.each([
+    ["its proof is refused", () => ({ signature: signText("another text", key.path) })],
+    [
+      "dev no longer registers the check",
+      () => {
+        const checks = register.checks.slice(1);
+        moveDev(REGISTER_PATH, JSON.stringify({ ...register, checks }));
+        return {};
+      },
+    ],
+  ])("sends a pull request to a hosted Mac once %s", (_, spoil) => {
+    const pr = pullRequest();
+    const options = spoil();
+    git(work, "checkout", "-q", "--detach", pr.base);
+    git(work, "merge", "-q", "--no-ff", pr.head, "-m", "merge");
+    if (options.signature !== undefined) sign(pr, {}, options);
+    expect(ofPullRequest(pr)).toBe("macos-26");
   });
 });
 
@@ -591,7 +620,7 @@ posix("the wait for a proof", () => {
     };
     const { code, pauses, output, text } = waiting(pr, WAIT, late);
     expect([code, pauses]).toEqual([0, 3]);
-    expect(output).toBe(`applies=true\ncovered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`);
+    expect(output).toBe(`covered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`);
     // Each question is logged once, not every half minute.
     expect(text.match(/proven on our Mac/gu)).toHaveLength(1);
   });
@@ -599,7 +628,7 @@ posix("the wait for a proof", () => {
   it("gives up after the minutes it was given", () => {
     const { code, pauses, output } = waiting(pullRequest());
     expect([code, pauses]).toEqual([0, 10]);
-    expect(output).toBe(`applies=true\ncovered=[]\nopen=["${CHECK}","${OTHER}"]\n`);
+    expect(output).toBe(`covered=[]\nopen=["${CHECK}","${OTHER}"]\n`);
   });
 
   it.each([
@@ -623,7 +652,7 @@ posix("the wait for a proof", () => {
     };
     expect(waiting(pr, WAIT, late)).toMatchObject({
       pauses: 3,
-      output: `applies=true\ncovered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
+      output: `covered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
     });
   });
 
@@ -631,7 +660,7 @@ posix("the wait for a proof", () => {
     const pr = changingWorkflow("echo other", "echo changed");
     expect(waiting(pr)).toMatchObject({
       pauses: 0,
-      output: "applies=false\ncovered=[]\nopen=[]\n",
+      output: "covered=[]\nopen=[]\n",
     });
   });
 
@@ -646,7 +675,7 @@ posix("the wait for a proof", () => {
     };
     expect(waiting(pr, WAIT, late)).toMatchObject({
       pauses: 2,
-      output: `applies=true\ncovered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
+      output: `covered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
     });
   });
 
@@ -661,7 +690,7 @@ posix("the wait for a proof", () => {
       signature: signText("another text", key.path),
     });
     // The refused check is not open; the other one is still without a proof.
-    expect(waiting(pr).output).toBe(`applies=true\ncovered=[]\nopen=["${OTHER}"]\n`);
+    expect(waiting(pr).output).toBe(`covered=[]\nopen=["${OTHER}"]\n`);
   });
 
   it("does not wait for a proof that is there and refused", () => {
@@ -853,7 +882,7 @@ posix("the verifier as the workflow runs it", () => {
       env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: "pull_request" },
     });
     expect(readFileSync(output, "utf8")).toBe(
-      `applies=true\ncovered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
+      `covered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
     );
   });
 
@@ -882,7 +911,7 @@ posix("the verifier as the workflow runs it", () => {
       main(["--base", pr.base], work, { GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: event });
     }
     expect(readFileSync(output, "utf8")).toBe(
-      `applies=true\ncovered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\napplies=false\ncovered=[]\nopen=[]\n`,
+      `covered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\ncovered=[]\nopen=[]\n`,
     );
   });
 
@@ -890,7 +919,7 @@ posix("the verifier as the workflow runs it", () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     const output = join(root, "output");
     expect(main(args, work, { GITHUB_OUTPUT: output })).toBe(0);
-    expect(readFileSync(output, "utf8")).toBe("applies=false\ncovered=[]\nopen=[]\n");
+    expect(readFileSync(output, "utf8")).toBe("covered=[]\nopen=[]\n");
   });
 });
 

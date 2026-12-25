@@ -236,8 +236,9 @@ jobs" asks anew. A release, a change of the version in `package.json`, always ru
 hosted Mac, and no proof of it is signed.
 
 A leg stays on a hosted Mac where no proof could count: a pull request from a fork or a Dependabot
-branch, whose code must not run on our Mac; one that touches a check or its verification; and the
-nightly and dispatched runs.
+branch, whose code must not run on our Mac; one that touches a check or its verification; a check
+that `dev` has no key, macOS or step for, or whose proof is there and refused; and the nightly and
+dispatched runs.
 
 ```bash
 node scripts/run-mac-proof.mjs --head <commit> --vm <base VM folder> --vmtool <program> \

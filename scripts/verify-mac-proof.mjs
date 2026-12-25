@@ -121,18 +121,25 @@ export function stepRefusal(steps, required) {
   return missing === undefined ? undefined : `the step "${missing}" did not run`;
 }
 
+/** Why no proof could ever count for this check, or undefined when one could. */
+function registerRefusal({ signers }, { macos, steps }) {
+  if (signers.length === 0) return "no key is registered";
+  if (typeof macos !== "string" || macos === "")
+    return "the register names no macOS for this check";
+  if (steps === undefined || steps.length === 0) return "the register names no step for this check";
+  return undefined;
+}
+
 /** Why the signed statement does not answer `check`, or undefined when it does. */
 function refusal(statement, check, { tree, definition, now, maxAgeHours }) {
   const age = now - Date.parse(statement.at);
   const fresh = age >= -CLOCK_SKEW_MS && age <= maxAgeHours * 3_600_000;
-  const macos = typeof check.macos === "string" && check.macos !== "" ? check.macos : undefined;
   const rules = [
     [statement.schema === 2, "it has another format"],
-    [macos !== undefined, "the register names no macOS for this check"],
     [statement.tree === tree, "it was made for another tree"],
     [statement.definition === definition, "it was made for another definition of the job"],
     [statement.result === "success", "the check did not succeed"],
-    [String(statement.guest?.macos).startsWith(macos), "it ran on another macOS"],
+    [String(statement.guest?.macos).startsWith(check.macos), "it ran on another macOS"],
     [fresh, TOO_OLD],
   ];
   const broken = rules.find(([holds]) => !holds);
@@ -146,8 +153,9 @@ function refusal(statement, check, { tree, definition, now, maxAgeHours }) {
 export function judge({ register, check, proof, tree, definition, now }) {
   const registered = register.checks.find((entry) => entry.id === check);
   if (registered === undefined) return { covered: false, reason: "the check is not registered" };
-  // Without a key no proof can count, so there is nothing to wait for.
-  if (register.signers.length === 0) return { covered: false, reason: "no key is registered" };
+  // What can never count is named before the proof is looked at, so nothing waits for it.
+  const never = registerRefusal(register, registered);
+  if (never !== undefined) return { covered: false, reason: never };
   if (proof === undefined) return { covered: false, reason: NO_PROOF };
   if (!signatureValid(proof.text, proof.signature, register.signers)) {
     return { covered: false, reason: "no registered key signed it" };
@@ -351,16 +359,15 @@ export function main(argv, cwd, environment = process.env, clock = CLOCK) {
   const base = valueOf(argv, "--base");
   const known = /^[0-9a-f]{40}$/u.test(base ?? "");
   const pushed = environment.GITHUB_EVENT_NAME === "push";
-  const answered = known
+  const { covered, pending } = known
     ? asked(argv, cwd, { base, pushed }, clock)
-    : { applies: false, covered: [], pending: [] };
-  const { applies, covered, pending } = answered;
+    : { covered: [], pending: [] };
   if (!known) console.log("No proof is accepted: --base <commit> is missing.");
   // `open`: what a proof answers or can still come for.
   const outputs = { covered, open: [...covered, ...pending] };
-  const lines = `applies=${String(applies)}\n${Object.entries(outputs)
+  const lines = Object.entries(outputs)
     .map(([name, ids]) => `${name}=${JSON.stringify(ids)}\n`)
-    .join("")}`;
+    .join("");
   if (!environment.GITHUB_OUTPUT) process.stdout.write(lines);
   else appendFileSync(environment.GITHUB_OUTPUT, lines);
   if (!argv.includes("--require") || covered.includes(valueOf(argv, "--require"))) return 0;
