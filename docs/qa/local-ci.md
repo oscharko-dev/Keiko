@@ -68,8 +68,9 @@ work, because that is not what you push. It also refuses a clone whose release t
 the repository the root manifest names, which in a fork is not `origin`: the support registry history and what takes it over are derived from them, so a missing tag
 leaves them stale without anything looking stale. It asks that repository for the tags; no answer is a refusal too.
 The release-only checks (`check-release-pr-evidence.mjs`) run here with the branch's base, so a release
-cut whose committed performance evidence is stale is red before the push; the evidence itself is renewed
-on its reference environment ([`perf-evidence.md`](perf-evidence.md)). It runs in two stages: first what has turned pull requests red,
+cut whose committed performance evidence is damaged, or was measured with another measurement toolchain,
+is red before the push (on other branches it warns); the evidence itself is renewed on its reference
+environment ([`perf-evidence.md`](perf-evidence.md)). It runs in two stages: first what has turned pull requests red,
 then the slow checks that have not (formatting, the supply chain, the native type check).
 After the first stage it says what is red and what is still unchecked.
 
@@ -94,7 +95,7 @@ the result names them. A test that reads a folder or a generated result without 
 not found this way. Every result ends with what did not run. A result is green only when
 everything this machine was to judge was judged. Where it could not, on Windows (the tests that only read
 the repository and the package tests) and on a processor other than x64 (the compressed sizes of the
-editor evidence), it ends with `INCOMPLETE` and exit status 3, also when nothing is red. Exit status 1 is
+editor evidence), it ends with `INCOMPLETE` and exit status 3 when nothing is red. Exit status 1 is
 a red check, 2 means nothing was checked. The result covers your branch as it is, so
 fetch and merge `dev` first; the command warns when the fetched `dev` has commits the branch lacks.
 

@@ -222,7 +222,11 @@ function execute(command, { cwd, environment }) {
 function report({ command, code, output, ms }) {
   const seconds = `${String(Math.round(ms / 1000))} s`;
   console.log(`${code === 0 ? "✔" : "✘"} ${command} (${seconds})`);
-  if (code !== 0) console.log(output.trimEnd().split("\n").slice(-25).join("\n"));
+  const lines = output.trimEnd().split("\n");
+  // A check that passes and warns says what the next release pull request will fail on.
+  const shown =
+    code === 0 ? lines.filter((line) => line.startsWith("::warning::")) : lines.slice(-25);
+  if (shown.length > 0) console.log(shown.join("\n"));
 }
 
 // The test runs of the workflows are Linux runs. On Windows these files are not proven yet, so they are
@@ -288,13 +292,13 @@ async function runAll(commands, context, parallel) {
   return failed;
 }
 
-function gitIn(cwd) {
+export function gitIn(cwd, spawn = spawnSync) {
   const executable = executableFor("git", cwd);
   return (...args) => {
     // A remote that asks for a password or does not answer fails the check instead of holding it.
     const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
     const options = { cwd, env, encoding: "utf8", maxBuffer: 2 ** 28, timeout: 120_000 };
-    const result = spawnSync(executable, args, options);
+    const result = spawn(executable, args, options);
     return result.status === 0 ? result.stdout.trim() : undefined;
   };
 }
@@ -575,7 +579,7 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
     KEIKO_EVIDENCE_DIR: evidence,
   };
   const context = { cwd, environment };
-  // The package suites get neither of the two: their jobs in the workflow do not set them.
+  // The package suites get none of these: their jobs in the workflow do not set them.
   const bare = { cwd, environment: {} };
   const { suites, untested } = suitesOf(affected, elsewhere);
   // A command that builds the packages again would break the ones reading them, so it runs alone.

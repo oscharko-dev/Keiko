@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, posix as posixPath } from "node:path";
+import { finished } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 
 import { createRequire } from "node:module";
@@ -825,6 +826,12 @@ posix("a run in the VM", () => {
     );
     expect(readdirSync(out)).not.toContain(CLONE);
     expect(existsSync(`${mac.vm}.lock`)).toBe(false);
+    // Every log of a VM is closed once the VM's pipes are.
+    const logs = createWriteStream.mock.results
+      .filter((_result, index) => String(createWriteStream.mock.calls[index][0]).endsWith("vm.log"))
+      .map(({ value }) => value);
+    expect(logs.length).toBeGreaterThan(0);
+    await Promise.all(logs.map((log) => finished(log)));
   });
 
   it("never reads an exit 0 that comes after the time was up as success", async () => {

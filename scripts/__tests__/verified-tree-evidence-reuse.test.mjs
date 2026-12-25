@@ -393,7 +393,7 @@ describe.each(BROWSER_SMOKE_JOBS)("complete $browser smoke shards", (browser) =>
   });
 
   it("runs ui independently while required ci joins both browser results", () => {
-    expect(jobs.ui.needs).toEqual(["verified-tree", "coverage-first"]);
+    expect(jobs.ui.needs).toEqual(["verified-tree"]);
     expect(pullRequestJobNames(jobs.ui.name)?.admitted).toBe("ui");
     expect(jobs.ci.needs).toEqual(expect.arrayContaining(["ui", browser.job]));
     expect(jobs.ci.steps[0].env[browser.env]).toBe(`\${{ needs.${browser.job}.result }}`);

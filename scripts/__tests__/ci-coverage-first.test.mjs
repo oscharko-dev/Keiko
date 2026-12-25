@@ -11,8 +11,10 @@ const { jobs } = parse(
 );
 const SHARDS = ["coverage-packages", "coverage-scripts", "coverage-ui"];
 // Jobs that may be queued beside the shards: what the shards wait for, the order job itself, the
-// short jobs without which nothing starts, and the question about a signed proof with what follows it.
+// short jobs without which nothing starts, the question about a signed proof with what follows it,
+// and the two jobs the SBOM attestation descends from (see the order job in ci.yml).
 const BESIDE_THE_SHARDS = [
+  "build-scan-sbom-smoke",
   "change-scope",
   "coverage-first",
   "hotfix-lane",
@@ -20,8 +22,11 @@ const BESIDE_THE_SHARDS = [
   "mac-proof",
   "protected-branch-gate",
   "secret-scan",
+  "ui",
   "verified-tree",
 ];
+/** A condition with one of these is not skipped merely because a job further up was skipped. */
+const STATUS_FUNCTION = /!cancelled\(\)|always\(\)/u;
 
 function needsOf(name) {
   return [jobs[name].needs ?? []].flat();
@@ -32,32 +37,33 @@ function waitsFor(name) {
   return needsOf(name).flatMap((need) => [need, ...waitsFor(need)]);
 }
 
-const held = Object.keys(jobs).filter((name) => needsOf(name).includes("coverage-first"));
+const behind = Object.keys(jobs).filter((name) => waitsFor(name).includes("coverage-first"));
 
 describe("the coverage shards are queued first", () => {
-  it("lets every other job wait for the order job", () => {
+  it("lets every other long job wait for the order job", () => {
     const early = Object.keys(jobs).filter(
       (name) =>
         !SHARDS.includes(name) &&
         !BESIDE_THE_SHARDS.includes(name) &&
-        !waitsFor(name).includes("coverage-first") &&
-        !waitsFor(name).includes("mac-proof") &&
-        !waitsFor(name).some((need) => SHARDS.includes(need)),
+        !waitsFor(name).some((need) => ["coverage-first", "mac-proof", ...SHARDS].includes(need)) &&
+        name !== "sbom-provenance",
     );
 
     expect(early).toEqual([]);
   });
 
-  it("queues the order job when the shards are queued", () => {
+  it("queues the order job as soon as the shards can be queued, without waiting for the Mac", () => {
     for (const shard of SHARDS) {
-      expect(needsOf("coverage-first")).toEqual(needsOf(shard));
+      expect(needsOf("coverage-first")).toEqual(
+        needsOf(shard).filter((need) => need !== "mac-coverage"),
+      );
     }
   });
 
-  it("never lets the order job skip a job that waits for it", () => {
-    expect(held.length).toBeGreaterThan(0);
-    for (const name of held) {
-      expect(jobs[name].if, name).toContain("!cancelled()");
+  it("lets no job behind the order job be skipped because the order job was", () => {
+    expect(behind.length).toBeGreaterThan(SHARDS.length);
+    for (const name of behind) {
+      expect(jobs[name].if, name).toMatch(STATUS_FUNCTION);
       expect(jobs[name].if, name).not.toContain("needs.coverage-first");
     }
   });

@@ -942,11 +942,17 @@ jobs:
 
   # GitHub's free runners take 20 jobs at once. A pull request asks for far more, and GitHub hands
   # them out in no useful order: the coverage shards, which decide when the run ends, could get a
-  # machine last. So every other job that could start with them waits for this one, and the shards
-  # are queued first. Order only: a dependent still runs when this job is skipped or fails.
+  # machine last. So the other long jobs that could start with them wait for this one, and the shards
+  # are queued first. It does not wait for `mac-coverage`: when the Mac measures, nothing else should
+  # wait for its answer.
+  #
+  # Order only, on two conditions that ci-coverage-first.test.mjs holds: every job behind this one
+  # states `!cancelled()`, because GitHub would otherwise skip it wherever this job is skipped (every
+  # push). `ui` and `build-scan-sbom-smoke` do not wait: the SBOM attestation behind them relies on
+  # the plain success of all it descends from.
   coverage-first:
     name: Coverage queued first
-    needs: [change-scope, verified-tree, mac-coverage]
+    needs: [change-scope, verified-tree]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -2298,7 +2304,7 @@ jobs:
     # Keep early feature-branch PRs fast. These release/package gates still run on merges to
     # feat/keiko-editor, on dev/release PRs, and on manual workflow_dispatch runs.
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !contains(needs.verified-tree.outputs.proven-gates, ',build-scan-sbom-smoke,') }}
-    needs: [verified-tree, coverage-first]
+    needs: verified-tree
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -2868,7 +2874,7 @@ jobs:
   ui:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'ui' || 'inactive PR - ui' }}
     # Every browser verdict joins in required `ci`; Firefox and WebKit are not inputs to this job.
-    needs: [verified-tree, coverage-first]
+    needs: [verified-tree]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',ui,') }}
     timeout-minutes: 60
     runs-on: ubuntu-latest

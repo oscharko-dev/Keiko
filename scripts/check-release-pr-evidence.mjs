@@ -83,7 +83,7 @@ function resolveIo(io) {
     readBaseManifest: io.readBaseManifest ?? defaultReadBaseManifest,
     readHeadManifest:
       io.readHeadManifest ?? (() => readFileSync(join(repoRoot, "package.json"), "utf8")),
-    runCheck: io.runCheck ?? ((name) => runNpmCheck(name)),
+    runCheck: io.runCheck ?? ((name) => runNpmCheck(name, { spawn: io.spawn })),
   };
 }
 

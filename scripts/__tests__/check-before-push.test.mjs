@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   LEFT_OUT,
+  gitIn as checkGit,
   main,
   plan,
   PREPARATION,
@@ -1094,13 +1095,40 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     const release = "node scripts/check-release-pr-evidence.mjs";
     writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(release));
     mkdirSync(join(root, "scripts"));
-    const script = "process.exit(process.env.KEIKO_PR_BASE_SHA?.length === 40 ? 1 : 0);";
+    const base = git("rev-parse", "refs/remotes/origin/dev").trim();
+    const script = `process.exit(process.env.KEIKO_PR_BASE_SHA === "${base}" ? 1 : 0);`;
     writeFileSync(join(root, "scripts", "check-release-pr-evidence.mjs"), script);
     git("add", ".");
     commitSigned();
     expect(await main([], root)).toBe(1);
     expect(printed).toContain(`✘ ${release}`);
   }, 30_000);
+
+  it("shows the warning of a check that passed", async () => {
+    checkout({
+      "check:a": "node -e \"console.log('quiet'); console.log('::warning::stale soon')\"",
+    });
+    expect(await main([], root, CAPABLE)).not.toBe(1);
+    expect(printed).toContain("::warning::stale soon");
+    expect(printed).not.toContain("quiet");
+  }, 30_000);
+
+  it("is incomplete when the only reading tests are ones it leaves to the full runs", async () => {
+    checkout();
+    mkdirSync(join(root, "scripts", "__tests__"), { recursive: true });
+    writeFileSync(join(root, "scripts", "__tests__", "s.test.mjs"), 'import "node:net";\n');
+    git("add", ".");
+    commitSigned();
+    expect(await main([], root, CAPABLE)).toBe(3);
+  }, 30_000);
+
+  it("asks Git without a prompt and with a time limit", () => {
+    const calls = [];
+    const spawn = (_executable, _args, options) => (calls.push(options), { status: 0, stdout: "" });
+    checkGit(process.cwd(), spawn)("ls-remote");
+    expect(calls[0].env.GIT_TERMINAL_PROMPT).toBe("0");
+    expect(calls[0].timeout).toBe(120_000);
+  });
 
   it("lists the plan without running anything", async () => {
     checkout();

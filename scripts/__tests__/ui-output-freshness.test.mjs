@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,9 +47,25 @@ describe("the static UI export is judged only when it was built from the present
     ["a new component", "packages/keiko-ui/src/app/card.tsx"],
     ["a changed editor package", "packages/keiko-editor/src/index.ts"],
     ["changed dependencies", "package-lock.json"],
+    ["a new font of the design system", "design-system/fonts/new.woff2"],
+    ["a new public file", "packages/keiko-ui/public/icon.svg"],
+    ["a changed build script", "scripts/build-ui.mjs"],
   ])("refuses the export after %s", (_change, path) => {
     const root = builtCheckout();
     write(root, path, "export default 2;");
+    expect(uiOutputProblem(root)).toContain("npm run build:ui");
+  });
+
+  it("keeps the export when a page of the design system changed", () => {
+    const root = builtCheckout();
+    write(root, "design-system/messages.html", "<html></html>");
+    expect(uiOutputProblem(root)).toBeUndefined();
+  });
+
+  it("refuses the export after a source file was only renamed", () => {
+    const root = builtCheckout();
+    const source = join(root, "packages/keiko-ui/src/app");
+    renameSync(join(source, "page.tsx"), join(source, "start.tsx"));
     expect(uiOutputProblem(root)).toContain("npm run build:ui");
   });
 
@@ -95,6 +111,52 @@ describe("the static UI export is judged only when it was built from the present
     expect(refused.stderr).toContain("npm run build:ui");
   });
 
+  it("judges its own checkout when no folder is named", () => {
+    const root = builtCheckout();
+    for (const file of [
+      "check-ui-output-fresh.mjs",
+      "lib/ui-output-freshness.mjs",
+      "lib/compare-strings.mjs",
+    ]) {
+      write(root, `scripts/${file}`, readFileSync(join(repoRoot, "scripts", file)));
+    }
+    const run = () =>
+      spawnSync(process.execPath, [join(root, "scripts/check-ui-output-fresh.mjs")], {
+        cwd: tmpdir(),
+        encoding: "utf8",
+      });
+    expect(run().status).toBe(0);
+    write(root, "packages/keiko-ui/src/app/page.tsx", "export default 2;");
+    expect(run().status).toBe(1);
+  });
+
+  it.each([
+    ["asks about the export for the static-export scan", ["--require-static-export"], 1, ""],
+    ["does not ask when the wrapped check reads no export", ["--other"], 7, "--other"],
+  ])("%s", (_name, options, status, seen) => {
+    const root = builtCheckout();
+    for (const file of [
+      "check-ui-output-fresh.mjs",
+      "lib/ui-output-freshness.mjs",
+      "lib/compare-strings.mjs",
+    ]) {
+      write(root, `scripts/${file}`, readFileSync(join(repoRoot, "scripts", file)));
+    }
+    write(
+      root,
+      "wrapped.mjs",
+      "process.stdout.write(process.argv.slice(2).join()); process.exit(7);",
+    );
+    write(root, "packages/keiko-ui/src/app/page.tsx", "export default 2;");
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/check-ui-output-fresh.mjs", "--before", "wrapped.mjs", ...options],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(result.status).toBe(status);
+    expect(result.stdout).toBe(seen);
+  });
+
   it("names only inputs that exist", () => {
     for (const path of UI_INPUT_PATHS) expect(() => readPath(path), path).not.toThrow();
   });
@@ -129,24 +191,34 @@ describe("the static UI export is judged only when it was built from the present
 
   it("stamps the sources as they were before the dependencies are compiled, once the export is written", () => {
     const build = readFileSync(join(repoRoot, "scripts/build-ui.mjs"), "utf8");
+    const main = build.slice(
+      build.indexOf("async function main()"),
+      build.indexOf("\nawait main();"),
+    );
     const order = [
       "const inputDigest = uiInputDigest(repoRoot)",
       "compileUiDependencies(repoRoot);",
       '"@oscharko-dev/keiko-ui"]',
       "await writeCspHashes();",
       "writeUiInputStamp(repoRoot, inputDigest)",
-    ].map((text) => build.lastIndexOf(text));
+    ].map((text) => main.indexOf(text));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect(order).toEqual(order.toSorted((left, right) => left - right));
+    // The last statement of a function that catches nothing: a failed step leaves no stamp.
+    expect(main).not.toMatch(/\b(?:try|catch|finally)\b\s*[({]/u);
+    expect(main.trimEnd()).toMatch(/writeUiInputStamp\(repoRoot, inputDigest\);\n\}$/u);
   });
 
-  it.each(["check:editor-bundle-size", "check:editor-release-evidence"])(
-    "runs before %s",
-    (script) => {
-      const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
-      expect(manifest.scripts[script]).toMatch(/^node scripts\/check-ui-output-fresh\.mjs && /u);
-    },
-  );
+  it.each([
+    [
+      "check:editor-bundle-size",
+      /^node scripts\/check-ui-output-fresh\.mjs --before scripts\/editor-bundle-size\.mjs$/u,
+    ],
+    ["check:editor-release-evidence", /^node scripts\/check-ui-output-fresh\.mjs && /u],
+  ])("runs before %s", (script, command) => {
+    const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
+    expect(manifest.scripts[script]).toMatch(command);
+  });
 });
 
 function readPath(path) {

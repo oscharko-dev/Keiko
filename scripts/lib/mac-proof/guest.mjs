@@ -108,8 +108,9 @@ export class Guest {
       });
     });
     writeFileSync(join(this.lock, "vm.pid"), `${String(this.vm.pid)}\n`);
-    // Opened only once nothing before the pipes can throw: nobody would close it.
+    // Opened only once nothing before the pipes can throw, and closed when the VM's pipes are.
     const output = writer(join(this.directory, "vm.log"));
+    this.vm.once("close", () => output.end());
     this.vm.stdout.pipe(output, { end: false });
     this.vm.stderr.pipe(output, { end: false });
     await this.waitUntilReady(Date.now() + this.tools.readyWithinMs);
