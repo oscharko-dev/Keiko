@@ -2413,6 +2413,41 @@ describe("runIndexingJob — honest terminal status on overwhelming failure", ()
     }
   });
 
+  it.each([
+    ["first", "Lorem"],
+    ["last", "Sphinx"],
+  ])(
+    "does not call it an outage when the model refused the %s of the failed texts",
+    async (_position, refused) => {
+      const fixture = buildFixture({
+        "alpha.txt": "Lorem ipsum dolor. ".repeat(8),
+        "beta.txt": "Pack my box. ".repeat(8),
+        "gamma.txt": "Sphinx of black quartz. ".repeat(8),
+      });
+      try {
+        const adapter = scriptedAdapter({
+          responder: ({ input }) => {
+            if (isProbeInput(input) || input.startsWith("Pack")) return okVector(input);
+            return { ok: false, kind: input.startsWith(refused) ? "invalid-response" : "timeout" };
+          },
+        });
+        const terminal = (
+          await drain(
+            runIndexingJob(
+              buildOptions(fixture, { embeddingAdapter: adapter, embedRetry: INSTANT_RETRY }),
+            ),
+          )
+        ).at(-1);
+        expect(terminal).toMatchObject({
+          kind: "job-failed",
+          error: { code: "MAJORITY_DOCUMENTS_FAILED" },
+        });
+      } finally {
+        fixture.cleanup();
+      }
+    },
+  );
+
   it("fails a run whose only outcomes are discovery failures — zero progress is never a success", async () => {
     // Review finding on #3221 proposed excluding discovery failures from the zero-progress rule
     // for symmetry with the majority ratio. The two rules answer different questions: the ratio

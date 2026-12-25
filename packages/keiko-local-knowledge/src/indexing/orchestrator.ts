@@ -2107,16 +2107,17 @@ const SEARCH_MODEL_ERROR_CODES: ReadonlySet<string> = new Set([
 ]);
 
 // How much an error says about why documents are missing: a walk that stopped at a limit names no
-// failure, a failing search model blames no file, every other error names one.
-function errorRank({ code }: IndexingJobError): number {
+// failure, a search model that could not be reached blames no file, one that answered refused a text,
+// and every other error names a file.
+function errorRank({ code, transient }: IndexingJobError): number {
   if (code === "DISCOVERY_FAILED:LIMIT_REACHED") return 0;
-  return SEARCH_MODEL_ERROR_CODES.has(code) ? 1 : 2;
+  if (!SEARCH_MODEL_ERROR_CODES.has(code)) return 3;
+  return transient === true ? 1 : 2;
 }
 
-// Rank 1 is kept only while no document-level error was seen, and `transient` tells a model that
-// could not be reached from one that answered and refused a text.
+// Rank 1 is kept only while no text was refused and no file was at fault.
 function searchModelOutage(error: IndexingJobError | undefined): boolean {
-  return error !== undefined && errorRank(error) === 1 && error.transient === true;
+  return error !== undefined && errorRank(error) === 1;
 }
 
 // A run keeps one error for all its documents, and a pod page reads from it whether a file is at
