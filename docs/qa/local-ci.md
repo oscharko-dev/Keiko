@@ -68,9 +68,9 @@ work, because that is not what you push. It also refuses a clone whose release t
 the repository the root manifest names, which in a fork is not `origin`: the support registry history and what takes it over are derived from them, so a missing tag
 leaves them stale without anything looking stale. It asks that repository for the tags; no answer is a refusal too.
 The release-only checks (`check-release-pr-evidence.mjs`) run here with the branch's base, so a release
-cut whose committed performance evidence is damaged, or was measured with another measurement toolchain,
-is red before the push (on other branches it warns); the evidence itself is renewed on its reference
-environment ([`perf-evidence.md`](perf-evidence.md)). It runs in two stages: first what has turned pull requests red,
+cut whose committed performance evidence fails them is red before the push (on other branches they
+warn); the evidence itself is renewed on its reference environment
+([`perf-evidence.md`](perf-evidence.md)). It runs in two stages: first what has turned pull requests red,
 then the slow checks that have not (formatting, the supply chain, the native type check).
 After the first stage it says what is red and what is still unchecked.
 

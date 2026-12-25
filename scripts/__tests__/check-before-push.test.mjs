@@ -1123,6 +1123,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   }, 30_000);
 
   it("asks Git without a prompt and with a time limit", () => {
+    // A machine that already sets it must not hide that the runner stopped setting it.
+    vi.stubEnv("GIT_TERMINAL_PROMPT", "1");
     const calls = [];
     const spawn = (_executable, _args, options) => (calls.push(options), { status: 0, stdout: "" });
     checkGit(process.cwd(), spawn)("ls-remote");

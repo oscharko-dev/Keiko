@@ -943,13 +943,13 @@ jobs:
   # GitHub's free runners take 20 jobs at once. A pull request asks for far more, and GitHub hands
   # them out in no useful order: the coverage shards, which decide when the run ends, could get a
   # machine last. So the other long jobs that could start with them wait for this one, and the shards
-  # are queued first. It does not wait for `mac-coverage`: when the Mac measures, nothing else should
-  # wait for its answer.
+  # are queued first. It does not wait for `mac-coverage`: where the Mac is asked, the shards are
+  # queued after its answer, and nothing else waits for that answer.
   #
   # Order only, on two conditions that ci-coverage-first.test.mjs holds: every job behind this one
-  # states `!cancelled()`, because GitHub would otherwise skip it wherever this job is skipped (every
-  # push). `ui` and `build-scan-sbom-smoke` do not wait: the SBOM attestation behind them relies on
-  # the plain success of all it descends from.
+  # states a status function, because GitHub would otherwise skip it wherever this job is skipped
+  # (every push). `ui` and `build-scan-sbom-smoke` do not wait: the SBOM attestation behind them
+  # relies on the plain success of all it descends from.
   coverage-first:
     name: Coverage queued first
     needs: [change-scope, verified-tree]

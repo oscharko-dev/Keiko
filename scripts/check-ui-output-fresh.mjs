@@ -11,14 +11,18 @@ import { fileURLToPath, URL } from "node:url";
 import { uiOutputProblem } from "./lib/ui-output-freshness.mjs";
 
 const [first, ...rest] = process.argv.slice(2);
-const script = first === "--before" ? rest.shift() : undefined;
+const wraps = first === "--before";
+const script = wraps ? rest.shift() : undefined;
 const repoRoot = resolve(
-  (script === undefined ? first : undefined) ?? fileURLToPath(new URL("..", import.meta.url)),
+  (wraps ? undefined : first) ?? fileURLToPath(new URL("..", import.meta.url)),
 );
 // The bundle check reads the export only with this option.
-const reads = script === undefined || rest.includes("--require-static-export");
+const reads = !wraps || rest.includes("--require-static-export");
 const problem = reads ? uiOutputProblem(repoRoot) : undefined;
-if (problem !== undefined) {
+if (wraps && script === undefined) {
+  console.error("ui-output check failed: --before names no script to run.");
+  process.exitCode = 1;
+} else if (problem !== undefined) {
   console.error(`ui-output check failed: ${problem}`);
   process.exitCode = 1;
 } else if (script !== undefined) {
