@@ -1,0 +1,11 @@
+/* One detail row of the Relationships inspector and the graph health panel. */
+.cmpRow {
+  gap: var(--space-3);
+}
+
+/* Ids and paths have no break opportunity of their own. Only the values may break inside: on the
+   whole pane this squeezes labels and chips to one letter per line (#4894). */
+.cmpValue {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}

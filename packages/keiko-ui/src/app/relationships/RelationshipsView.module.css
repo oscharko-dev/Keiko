@@ -21,18 +21,6 @@
   overflow-y: auto;
 }
 
-/* Ids and paths have no break opportunity of their own. Only the values may break inside: on the
-   whole pane this squeezes labels and chips to one letter per line. */
-.cmpDetailPane :global(.rb-row) > :global(.mono),
-.cmpDetailPane li button > span:not(:global(.mono)) {
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-}
-
-.cmpDetailPane :global(.rb-row) {
-  gap: var(--space-3);
-}
-
 /* Beside the 280px list a narrower window leaves the detail pane too little for its words, so the
    panes stack and each scrolls on its own (#4894). */
 @container (max-width: 559px) {
