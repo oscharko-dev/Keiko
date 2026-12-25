@@ -3238,6 +3238,7 @@
     "keiko-ui/app/components/desktop/ScopeConnectButton",
     "keiko-ui/app/components/desktop/SetupHint",
     "keiko-ui/app/components/desktop/ShellFailureNotices",
+    "keiko-ui/app/components/desktop/SourceConnectionNotice",
     "keiko-ui/app/components/desktop/SupportReportButton",
     "keiko-ui/app/components/desktop/TaskWorkspaceManager",
     "keiko-ui/app/components/desktop/VoiceDialogMode",
