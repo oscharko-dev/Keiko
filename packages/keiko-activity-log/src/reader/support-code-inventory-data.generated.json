@@ -106,6 +106,7 @@
     "keiko-cli/support-report-evidence",
     "keiko-cli/support-selective-export",
     "keiko-cli/task-workspace",
+    "keiko-cli/terminal-text",
     "keiko-cli/tool-shaper",
     "keiko-cli/ui",
     "keiko-cli/ui-browser-handoff",
