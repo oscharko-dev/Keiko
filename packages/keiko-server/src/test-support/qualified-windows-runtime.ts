@@ -1,3 +1,7 @@
+import { dirname } from "node:path";
+import { createOpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
+import { createProductionOpenCodeBackend } from "../coding-runtime/productionOpenCodeBackend.js";
+import type { ConfirmRunProtection } from "../coding-runtime/unguardedRunChoice.js";
 import type { QualifiedPortableOpenCodeRuntime } from "../coding-runtime/productionPortableCodingRuntime.js";
 
 export function qualifiedWindowsRuntime(
@@ -65,4 +69,33 @@ function windowsSidecar(
       qualificationVerified: true,
     },
   };
+}
+
+/** The production backend's checks of this helper, at the opening and before a start, on any host. */
+export function windowsStartChecks(
+  helperPath: string,
+  helperSha256: string,
+): {
+  readonly warm: (correlationId: string) => void;
+  readonly confirm: ConfirmRunProtection;
+} {
+  const root = dirname(helperPath);
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "win32" });
+  try {
+    const { warmWindowsSupervisor: warm, confirmRunProtection: confirm } =
+      createProductionOpenCodeBackend({
+        portable: qualifiedWindowsRuntime(root, helperPath, helperSha256),
+        runtimeStateRoot: root,
+        gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
+        toolFacadeUrl: "http://127.0.0.1:1983/api/coding-sidecar/tool",
+        runtimeEvidence: { observe: (): void => undefined },
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry(),
+        activityLog: { write: (): void => undefined },
+      });
+    if (warm === undefined || confirm === undefined) throw new Error("expected the start checks");
+    return { warm, confirm };
+  } finally {
+    if (platform !== undefined) Object.defineProperty(process, "platform", platform);
+  }
 }

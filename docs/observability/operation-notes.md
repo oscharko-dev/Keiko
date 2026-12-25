@@ -1859,7 +1859,11 @@ its own warning on the same correlation. Retrying with narrower grants requires 
 removal of every drive mapping, including stranded letters.
 
 `runtime.windows-start-check.completed` records, for one Windows start check, the closed
-`program`, its `outcome` and `durationMs`.
+`program`, its `outcome` and `durationMs`. A start without a check of its own says why in a
+`coding-runtime.windows-program-probe` line under its correlation id: the code `START_KNOWN` means
+that it used the answer of the last check, normally the one from the opening of the Workbench, and
+`OPENING_AWAITED` that it waited for that check while it still ran. The launch then prepares and
+starts its own copy, so a block since that check appears there.
 
 `project.launch-directory.seeded` records whether a start counted as opening its launch folder
 (`registered`) or left a known project as it was (`kept`).

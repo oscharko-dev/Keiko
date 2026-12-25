@@ -2807,9 +2807,10 @@ export class CodingRuntimeOrchestrator {
   }
 
   /**
-   * The question before a start gives up anything of the run before it. Windows may have blocked the
-   * helper since it last started, so it is asked again here and not only by the launch. Shutdown, the person leaving
-   * and a revoked session all end the check behind it instead of holding the lane until its verdict.
+   * The question before a start gives up anything of the run before it. A block since the last check
+   * of the helper is found by the launch only, after the Undo window ended (ADR-0043 D21). Shutdown, the
+   * person leaving and a revoked session all end the check behind it instead of holding the lane until
+   * its verdict.
    */
   private async askBeforeStart(
     correlationId: string | undefined,
@@ -2819,7 +2820,7 @@ export class CodingRuntimeOrchestrator {
     if (this.shutdownBegan()) return { ok: false, failureCode: "runtime-unavailable" };
     const admission = this.beginStartAdmission(left);
     try {
-      return await this.unprotectedStartRefusal(correlationId, true);
+      return await this.unprotectedStartRefusal(correlationId);
     } finally {
       admission.finish();
     }
@@ -5910,7 +5911,7 @@ export class CodingRuntimeOrchestrator {
     if (this.current() !== undefined || this.pendingStartCleanup !== undefined)
       return slotRefusal(this.startHold());
     if (this.forkRefused(parsed.value)) return this.fail("invalid-intent");
-    const unprotected = await this.unprotectedStartRefusal(correlationId, false);
+    const unprotected = await this.unprotectedStartRefusal(correlationId);
     if (unprotected !== undefined) return unprotected;
     // A proof that could not run (IDENTITY_PROOF_FAILED, logged at its source) is an authority the
     // start cannot resolve right now — fail closed, never launch against an unproven workspace.
@@ -5922,11 +5923,10 @@ export class CodingRuntimeOrchestrator {
   /** Asked before the start becomes a run, so a question to the person never reads as a failed run. */
   private async unprotectedStartRefusal(
     correlationId: string | undefined,
-    anew: boolean,
   ): Promise<StartRefusal | undefined> {
     const signal = this.pendingStartAdmission?.signal;
     try {
-      await this.deps.confirmRunProtection?.(signal, correlationId, anew);
+      await this.deps.confirmRunProtection?.(signal, correlationId);
     } catch (error) {
       if (!(error instanceof UnguardedChoiceRequiredError)) throw error;
       return { ok: false, failureCode: "unprotected-choice-required" };

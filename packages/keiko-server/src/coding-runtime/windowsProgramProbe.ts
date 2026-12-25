@@ -164,15 +164,10 @@ export function rememberWindowsProgramRefusal(
   refusedLaunches += 1;
 }
 
-/** The next check starts the program anew, however well it started before. A refusal stands. */
-export function recheckWindowsProgramStart(source: WindowsProbeSource): void {
-  const key = programProbeKey(source);
-  if (programProbes.get(key)?.current === "started") programProbes.delete(key);
-}
-
 /** A launch met a refusal after a good check: the next check asks the program anew. */
 export function forgetWindowsProgramStart(source: WindowsProbeSource): void {
-  recheckWindowsProgramStart(source);
+  const key = programProbeKey(source);
+  if (programProbes.get(key)?.current === "started") programProbes.delete(key);
   refusedLaunches += 1;
 }
 
@@ -383,6 +378,14 @@ function recordProgramFact(
 /** Another file took the program's place while its start was checked: that check proves nothing. */
 export function discardWindowsProgramProbe(source: WindowsProbeSource): void {
   programProbes.delete(programProbeKey(source));
+}
+
+/** A start that made no check of its own: it used a finished one, or waited for one going on. */
+export function recordWindowsStartCheckReuse(
+  correlationId: string | undefined,
+  code: "START_KNOWN" | "OPENING_AWAITED",
+): void {
+  recordProgramFact(correlationId, code, "routine");
 }
 
 export function recordWindowsProgramExchanged(correlationId: string | undefined): void {

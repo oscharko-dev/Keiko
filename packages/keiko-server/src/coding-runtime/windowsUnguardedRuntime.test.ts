@@ -1,4 +1,5 @@
 import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
+import { windowsStartChecks } from "../test-support/qualified-windows-runtime.js";
 import {
   answerUnguardedChoice,
   resetUnguardedChoice,
@@ -11,8 +12,6 @@ import {
   releaseWindowsProgramProbes,
   reopenWindowsProgramProbes,
   forgetWindowsProgramStart,
-  recheckWindowsProgramStart,
-  refusedWindowsLaunches,
   rememberWindowsProgramRefusal,
   WINDOWS_PROGRAM_VERDICT_MS,
   windowsStartCheckUnanswered,
@@ -2588,22 +2587,43 @@ describe("the helper launch probe", () => {
     expect(createProcess).toHaveBeenCalledTimes(2);
   });
 
-  it("starts a program anew when it is checked again, without counting a refused launch", async () => {
-    const first = quietHelperProbe();
-    createProcess.mockReturnValueOnce(first).mockImplementationOnce(() => {
+  // The start relies on the answer from the opening, so the launch is what meets a block since then:
+  // everything here is the production path, only the operating system's process creation is not.
+  it("starts nothing and asks when Windows blocks the helper between the opening and the launch", async () => {
+    resetUnguardedChoice();
+    const opening = quietHelperProbe();
+    const refused = (): never => {
       throw Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
-    });
-    const { helper } = fixture();
-    const source = { path: helper, identity: "checked-again" };
-    const launches = refusedWindowsLaunches();
-    const started = probeWindowsHelperLaunch("first-copy", admission.signal, source);
-    first.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
-    await expect(started).resolves.toBe("started");
-    recheckWindowsProgramStart(source);
-    await expect(probeWindowsHelperLaunch("next-copy", admission.signal, source)).resolves.toBe(
-      "spawn-refused",
+    };
+    createProcess
+      .mockReturnValueOnce(opening)
+      .mockImplementationOnce(refused)
+      .mockImplementationOnce(refused);
+    opening.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+    const os = fakeHost([]);
+    const setup = windowsSetup(probeWindowsHelperLaunch, os.host, true);
+    const start = windowsStartChecks(
+      setup.paths.helper,
+      createHash("sha256").update("helper").digest("hex"),
     );
-    expect(refusedWindowsLaunches()).toBe(launches);
+    start.warm("opening");
+    await vi.waitFor(() => {
+      expect(createProcess).toHaveBeenCalledOnce();
+    });
+    await expect(start.confirm(undefined, "follow-up")).resolves.toBeUndefined();
+    await expect(setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission)).resolves.toEqual(
+      { ok: false, failureCode: "unprotected-choice-required" },
+    );
+    expect(os.spawned).toEqual([]);
+    expect(unguardedRunQuestion()).toBe("blocked");
+    // The launch tried the real start of a copy of its own, not the one from the opening.
+    const [probed, launched] = createProcess.mock.calls;
+    expect(probed?.[1]).toEqual(["--probe-stdio-owner"]);
+    expect(launched?.[1]).not.toEqual(["--probe-stdio-owner"]);
+    expect(launched?.[0]).not.toBe(probed?.[0]);
+    // The good answer from the opening is void now: the next start checks and asks by itself.
+    await expect(start.confirm(undefined, "next")).rejects.toMatchObject({ reason: "blocked" });
+    expect(createProcess).toHaveBeenCalledTimes(3);
   });
 
   it("checks the helper anew before the next start once its launch was refused", async () => {

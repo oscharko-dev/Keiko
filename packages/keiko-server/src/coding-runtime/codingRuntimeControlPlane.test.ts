@@ -230,7 +230,6 @@ describe("coding runtime control plane", () => {
     expect(confirmRunProtection).toHaveBeenCalledExactlyOnceWith(
       expect.any(AbortSignal),
       "corr-asked",
-      false,
     );
     expect(snapshots.create).not.toHaveBeenCalled();
   });

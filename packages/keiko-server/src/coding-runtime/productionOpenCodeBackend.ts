@@ -98,6 +98,7 @@ import {
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
 import { correlationIdOrUnknown } from "../correlation.js";
+import { raceAbort } from "../abort-race.js";
 import {
   probeWindowsHelperLaunch,
   type HelperLaunchProbeOutcome,
@@ -111,7 +112,7 @@ import {
 } from "./unguardedRunChoice.js";
 import {
   refusedWindowsLaunches,
-  recheckWindowsProgramStart,
+  recordWindowsStartCheckReuse,
   reopenWindowsProgramProbes,
   type WindowsProbeTrigger,
 } from "./windowsProgramProbe.js";
@@ -422,8 +423,7 @@ export function createProductionOpenCodeBackend(
     windowsMappedShell,
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
-    warmWindowsSupervisor: windowsSupervisorWarmup(input),
-    confirmRunProtection: windowsRunProtection(input),
+    ...windowsSupervisorChecks(input),
     safeActivityProjection,
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
@@ -447,29 +447,65 @@ export function createProductionOpenCodeBackend(
   });
 }
 
+type HelperCheckOutcome = HelperLaunchProbeOutcome | HelperUnavailable | undefined;
+
+/** One check of the helper, with the refusals counted when it began: a later one outdates it. */
+interface HelperCheck {
+  readonly launchesBefore: number;
+  readonly refusalsBefore: number;
+  readonly outcome: Promise<HelperCheckOutcome>;
+}
+
+/** What the check at the opening of the Workbench and the one before a start know together. */
+interface HelperChecks {
+  /** Still going on. */
+  opening?: HelperCheck | undefined;
+  /** The last check started the helper; how many launches had been refused when it began. */
+  startedAt?: number | undefined;
+}
+
+function beginHelperCheck(
+  input: ProductionOpenCodeBackendInput,
+  trigger: WindowsProbeTrigger,
+  correlationId: string | undefined,
+  caller?: AbortSignal,
+): HelperCheck {
+  return {
+    launchesBefore: refusedWindowsLaunches(),
+    refusalsBefore: unguardedRunRefusals(),
+    outcome: windowsSupervisorOutcome(input, trigger, correlationId, caller),
+  };
+}
+
+/** The check at the opening and the one before a start, which share what they know. */
+function windowsSupervisorChecks(
+  input: ProductionOpenCodeBackendInput,
+): Pick<ProductionRuntimeBackendResolver, "warmWindowsSupervisor" | "confirmRunProtection"> {
+  const checks: HelperChecks = {};
+  return {
+    warmWindowsSupervisor: windowsSupervisorWarmup(input, checks),
+    confirmRunProtection: windowsRunProtection(input, checks),
+  };
+}
+
 function windowsSupervisorWarmup(
   input: ProductionOpenCodeBackendInput,
+  checks: HelperChecks,
 ): ProductionRuntimeBackendResolver["warmWindowsSupervisor"] {
-  const { nativeHelperPath } = input.portable;
-  const pin = windowsGatewayHelperPin(input.portable);
   if (!runsWindowsSupervisor(input)) return undefined;
-  let opening = false;
   return (correlationId): void => {
-    if (opening) return;
+    if (checks.opening !== undefined) return;
     reopenWindowsProgramProbes();
     // The reader is checked beside the supervisor, so a task finds both answers ready.
     void input.secureWorkspaceTextRead?.warmStartCheck?.(correlationId).catch((error: unknown) => {
       recordStartCheckFailure(input, correlationId, error, "reader");
     });
-    if (!nativeHelperPath || !pin) return;
-    opening = true;
-    void checkPinnedWindowsSupervisor(nativeHelperPath, pin, "workbench-open", correlationId)
-      .catch((error: unknown) => {
-        recordStartCheckFailure(input, correlationId, error, "supervisor");
-      })
-      .finally(() => {
-        opening = false;
-      });
+    const check = beginHelperCheck(input, "workbench-open", correlationId);
+    checks.opening = check;
+    void check.outcome.then((outcome) => {
+      checks.opening = undefined;
+      checks.startedAt = outcome === "started" ? check.launchesBefore : undefined;
+    });
   };
 }
 
@@ -498,13 +534,12 @@ async function checkPinnedWindowsSupervisor(
   pin: string,
   trigger: WindowsProbeTrigger,
   correlationId: string | undefined,
-  run: { readonly caller?: AbortSignal | undefined; readonly anew?: boolean } = {},
+  caller: AbortSignal | undefined,
 ): Promise<HelperLaunchProbeOutcome> {
   const limit = AbortSignal.timeout(WINDOWS_SUPERVISOR_LAUNCH_MS);
-  const signal = run.caller === undefined ? limit : AbortSignal.any([limit, run.caller]);
+  const signal = caller === undefined ? limit : AbortSignal.any([limit, caller]);
   const copy = await prepareVerifiedHelperExecutionCopy(executable, pin, { signal, correlationId });
   try {
-    if (run.anew === true) recheckWindowsProgramStart(copy.source);
     return await probeWindowsHelperLaunch(copy.path, signal, copy.source, trigger, correlationId);
   } finally {
     await discardVerifiedHelperCopy(copy, {
@@ -524,51 +559,87 @@ function runsWindowsSupervisor(input: ProductionOpenCodeBackendInput): boolean {
 }
 
 /**
- * The question of ADR-0043 D21 belongs before the run, not into a failed one. A verdict that could
- * not be reached here lets the start go on: the launch checks the helper itself and asks there.
+ * The question of ADR-0043 D21 belongs before the run, not into a failed one. Each check prepares a
+ * private copy, which takes seconds, so a start uses the answer of the last one, normally the one
+ * from the opening of the Workbench. It does not stand in for the launch: that one starts its own
+ * copy and asks when Windows refuses it. A verdict that could not be reached here lets the start go
+ * on to it as well.
  */
 function windowsRunProtection(
   input: ProductionOpenCodeBackendInput,
+  checks: HelperChecks,
 ): ProductionRuntimeBackendResolver["confirmRunProtection"] {
   if (!runsWindowsSupervisor(input)) return undefined;
-  let startedAt: number | undefined;
-  return async (signal, correlationId, anew): Promise<void> => {
+  return async (signal, correlationId): Promise<void> => {
     if (unguardedAllowed("run")) return;
-    // A helper that started once is not checked again, unless a launch found it blocked since or
-    // the start would give up the Undo of the run before it. Otherwise the first launch after a new
-    // block finds it itself and asks then, when the run already exists.
-    const launchesBefore = refusedWindowsLaunches();
-    const known = startedAt === launchesBefore && unguardedRunQuestion() === undefined;
-    if (known && !anew) return;
-    const refusalsBefore = unguardedRunRefusals();
-    const outcome = await windowsSupervisorOutcome(input, signal, correlationId, anew);
+    if (checks.startedAt === refusedWindowsLaunches() && unguardedRunQuestion() === undefined) {
+      recordWindowsStartCheckReuse(correlationId, "START_KNOWN");
+      return;
+    }
+    const opening = await openingAnswer(checks.opening, signal, correlationId);
+    if (signal?.aborted === true) return;
+    const check = opening ?? beginHelperCheck(input, "use", correlationId, signal);
+    const outcome = await check.outcome;
     if (outcome === "started") {
-      startedAt = launchesBefore;
-      settleUnguardedRunQuestion(refusalsBefore, input.activityLog);
+      checks.startedAt = check.launchesBefore;
+      settleUnguardedRunQuestion(check.refusalsBefore, input.activityLog);
     } else if (outcome !== undefined)
       requireUnguardedRunChoice(outcome, correlationId, input.activityLog);
   };
 }
 
-async function windowsSupervisorOutcome(
-  input: ProductionOpenCodeBackendInput,
+/**
+ * Waits for a check the opening of the Workbench still has going on instead of making a second copy
+ * beside it. A person who gives the start up ends only the wait. Without a verdict, or with a refusal
+ * since it began, that check counts for nothing.
+ */
+async function openingAnswer(
+  opening: HelperCheck | undefined,
   signal: AbortSignal | undefined,
   correlationId: string | undefined,
-  anew: boolean,
-): Promise<HelperLaunchProbeOutcome | HelperUnavailable | undefined> {
+): Promise<HelperCheck | undefined> {
+  if (
+    opening?.launchesBefore !== refusedWindowsLaunches() ||
+    opening.refusalsBefore !== unguardedRunRefusals()
+  )
+    return undefined;
+  recordWindowsStartCheckReuse(correlationId, "OPENING_AWAITED");
+  try {
+    const outcome = await (signal === undefined
+      ? opening.outcome
+      : raceAbort(opening.outcome, signal));
+    return outcome === undefined ? undefined : opening;
+  } catch (error) {
+    if (signal?.aborted === true) return undefined;
+    throw error;
+  }
+}
+
+async function windowsSupervisorOutcome(
+  input: ProductionOpenCodeBackendInput,
+  trigger: WindowsProbeTrigger,
+  correlationId: string | undefined,
+  caller: AbortSignal | undefined,
+): Promise<HelperCheckOutcome> {
   const { nativeHelperPath } = input.portable;
   const unavailable = unavailableWindowsSupervisor(input.portable);
   if (unavailable !== undefined) return unavailable;
   const pin = windowsGatewayHelperPin(input.portable);
   if (!nativeHelperPath || !pin) return undefined;
   try {
-    const check = { caller: signal, anew };
-    return await checkPinnedWindowsSupervisor(nativeHelperPath, pin, "use", correlationId, check);
+    return await checkPinnedWindowsSupervisor(
+      nativeHelperPath,
+      pin,
+      trigger,
+      correlationId,
+      caller,
+    );
   } catch (error) {
-    if (signal?.aborted === true) return undefined;
+    if (caller?.aborted === true) return undefined;
     const refused = unavailableHelperPreparation(error);
-    if (refused === undefined)
-      recordStartCheckFailure(input, correlationId, error, "supervisor", "use");
+    // A start asks about a refused copy; at the opening nobody is asked, so the log has to say it.
+    if (refused === undefined || trigger === "workbench-open")
+      recordStartCheckFailure(input, correlationId, error, "supervisor", trigger);
     return refused;
   }
 }

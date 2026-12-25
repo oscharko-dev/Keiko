@@ -1,3 +1,6 @@
+import * as nativeBackend from "./nativeRuntimeProcessBackend.js";
+import * as unguardedRuntime from "./windowsUnguardedRuntime.js";
+import { windowsStartChecks } from "../test-support/qualified-windows-runtime.js";
 import {
   answerUnguardedChoice,
   openUnguardedCheckQuestion,
@@ -36,6 +39,7 @@ import {
   it,
   vi,
   type MockInstance,
+  onTestFinished,
 } from "vitest";
 import {
   createCodingRuntimeRunStore,
@@ -4186,7 +4190,7 @@ describe("CodingRuntimeOrchestrator", () => {
       expect(result).toMatchObject({ ok: false, startAbandoned: true });
       // Refused before the start took a run id, a task claim and a workspace reservation.
       expect(result).not.toHaveProperty("runId");
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "corr-left", false);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "corr-left");
       expect(confirm.mock.calls[0]?.[0]?.aborted).toBe(true);
       expect(f.manager.start).not.toHaveBeenCalled();
       expect(f.rows.size).toBe(0);
@@ -4296,7 +4300,7 @@ describe("CodingRuntimeOrchestrator", () => {
         preparePrevious,
       );
       await entered.promise;
-      expect(asks).toHaveBeenLastCalledWith(expect.any(AbortSignal), "corr-retry", true);
+      expect(asks).toHaveBeenLastCalledWith(expect.any(AbortSignal), "corr-retry");
       if (cause === "Keiko shuts down") await f.orchestrator.shutdown();
       else (cause === "the person leaves" ? left : session).abort();
       await expect(pending).resolves.toMatchObject({ ok: false, failureCode });
@@ -16218,8 +16222,6 @@ describe("post-completion undo window", () => {
     const asks = vi.fn<ConfirmRunProtection>(() => Promise.resolve());
     const run = heldRun(1, asks);
     await run.f.orchestrator.start(start);
-    // The first run gives up nothing. The next one would, so the helper has to start anew.
-    expect(asks.mock.lastCall?.[2]).toBe(false);
     run.finish("succeeded");
     await settled(run, "succeeded");
     asks.mockRejectedValue(new UnguardedChoiceRequiredError("blocked"));
@@ -16227,13 +16229,41 @@ describe("post-completion undo window", () => {
     await expect(run.f.orchestrator.start(start)).resolves.toMatchObject({
       failureCode: "unprotected-choice-required",
     });
-    expect(asks.mock.lastCall?.[2]).toBe(true);
     expect(run.f.manager.stop).not.toHaveBeenCalled();
     await expect(run.f.orchestrator.revertState("run-1")).resolves.toMatchObject(COUNTS);
 
     asks.mockResolvedValue(undefined);
     await expect(run.f.orchestrator.start(start)).resolves.toMatchObject({ ok: true });
     expect(run.f.manager.stop).toHaveBeenCalledWith("run-1", "succeeded");
+  });
+
+  // A copy of the helper costs a Windows start seconds; the opening of the Workbench has made one.
+  it("starts a follow-up task without another copy of the Windows helper", async () => {
+    resetUnguardedChoice();
+    const copy = vi.spyOn(nativeBackend, "prepareVerifiedHelperExecutionCopy").mockResolvedValue({
+      path: "copy",
+      source: { path: "helper", identity: "follow-up" },
+      cleanup: () => Promise.resolve(),
+    });
+    const probe = vi
+      .spyOn(unguardedRuntime, "probeWindowsHelperLaunch")
+      .mockResolvedValue("started");
+    onTestFinished(() => {
+      copy.mockRestore();
+      probe.mockRestore();
+    });
+    const { warm, confirm } = windowsStartChecks(join(tmpdir(), "helper.exe"), "a".repeat(64));
+    warm("opening");
+    await vi.waitFor(() => {
+      expect(probe).toHaveBeenCalledOnce();
+    });
+    const run = heldRun(1, confirm);
+    await expect(run.f.orchestrator.start(start)).resolves.toMatchObject({ ok: true });
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    await expect(run.f.orchestrator.start(start)).resolves.toMatchObject({ ok: true });
+    expect(run.f.manager.start).toHaveBeenCalledTimes(2);
+    expect(copy).toHaveBeenCalledOnce();
   });
 
   it("keeps the window when the start is given up while the question is checked", async () => {

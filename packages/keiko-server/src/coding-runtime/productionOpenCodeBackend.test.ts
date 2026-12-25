@@ -1,12 +1,13 @@
+import * as diagnosticsLog from "../diagnostics-log.js";
 import * as unguardedRuntime from "./windowsUnguardedRuntime.js";
 import {
   requireUnguardedRunChoice,
   resetUnguardedChoice,
   unguardedRunQuestion,
 } from "./unguardedRunChoice.js";
+import { deferred } from "../_support.js";
 import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
 import * as ripgrepLaunch from "./opencodeRipgrepLaunch.js";
-import * as windowsProbe from "./windowsProgramProbe.js";
 import { rememberWindowsProgramRefusal } from "./windowsProgramProbe.js";
 import { qualifiedWindowsRuntime } from "../test-support/qualified-windows-runtime.js";
 import { keikoDataFolderNames } from "../launch-directory.js";
@@ -659,11 +660,34 @@ describe("production OpenCode backend composition", () => {
   describe("the question before a run without the Windows sandbox", () => {
     beforeEach(resetUnguardedChoice);
 
+    // What the start checks wrote to the diagnostics, by request.
+    function programCodes(): () => (readonly [string, string | undefined])[] {
+      const emit = vi
+        .spyOn(diagnosticsLog, "emitServerDiagnostic")
+        .mockImplementation(() => undefined);
+      onTestFinished(() => {
+        emit.mockRestore();
+      });
+      return () => emit.mock.calls.map(([, event]) => [event.correlationId, event.code]);
+    }
+
+    // The opening tells nobody when its check has ended; its copy is gone by then.
+    async function opened(
+      warm: (correlationId: string) => void,
+      copy: MockInstance<typeof nativeBackend.prepareVerifiedHelperExecutionCopy>,
+    ): Promise<void> {
+      const before = copy.mock.calls.length;
+      warm("opening");
+      expect(copy).toHaveBeenCalledTimes(before + 1);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
     async function confirming(
       check: (context: {
         readonly confirm: NonNullable<
           ReturnType<typeof createProductionOpenCodeBackend>["confirmRunProtection"]
         >;
+        readonly warm: (correlationId: string) => void;
         readonly probe: MockInstance<typeof unguardedRuntime.probeWindowsHelperLaunch>;
         readonly copy: MockInstance<typeof nativeBackend.prepareVerifiedHelperExecutionCopy>;
         readonly diagnostics: ReturnType<typeof vi.fn>;
@@ -694,9 +718,11 @@ describe("production OpenCode backend composition", () => {
         Object.defineProperty(process, "platform", { value: "linux" });
         expect(createProductionOpenCodeBackend(input).confirmRunProtection).toBeUndefined();
         Object.defineProperty(process, "platform", { value: "win32" });
-        const confirm = createProductionOpenCodeBackend(input).confirmRunProtection;
-        if (confirm === undefined) throw new Error("a Windows backend must confirm");
-        await check({ confirm, probe, copy, diagnostics, log });
+        const backend = createProductionOpenCodeBackend(input);
+        const { confirmRunProtection: confirm, warmWindowsSupervisor: warm } = backend;
+        if (confirm === undefined || warm === undefined)
+          throw new Error("a Windows backend must check its helper");
+        await check({ confirm, warm, probe, copy, diagnostics, log });
       } finally {
         if (platform) Object.defineProperty(process, "platform", platform);
         for (const spy of [probe, copy, discard]) spy.mockRestore();
@@ -711,14 +737,14 @@ describe("production OpenCode backend composition", () => {
     ] as const)("refuses the start when the check says %s", async (outcome, reason) => {
       await confirming(async ({ confirm, probe, log }) => {
         probe.mockResolvedValue(outcome);
-        await expect(confirm(undefined, "corr-confirm", false)).rejects.toMatchObject({ reason });
+        await expect(confirm(undefined, "corr-confirm")).rejects.toMatchObject({ reason });
         expect(
           log.events.filter((event) => event.op === "runtime.process-guard.choice-asked"),
         ).toMatchObject([
           { correlationId: "corr-confirm", extra: { subject: "run", reason, outcome } },
         ]);
         // The next start is asked again: the person may have allowed the file meanwhile.
-        await expect(confirm(undefined, "corr-confirm", false)).rejects.toMatchObject({ reason });
+        await expect(confirm(undefined, "corr-confirm")).rejects.toMatchObject({ reason });
         expect(probe).toHaveBeenCalledTimes(2);
       });
     });
@@ -726,45 +752,125 @@ describe("production OpenCode backend composition", () => {
     it("checks a helper that starts only once and a permitted run not at all", async () => {
       await confirming(async ({ confirm, probe }) => {
         probe.mockResolvedValue("started");
-        await confirm(undefined, "corr", false);
-        await confirm(undefined, "corr", false);
+        await confirm(undefined, "corr");
+        await confirm(undefined, "corr");
         expect(probe).toHaveBeenCalledOnce();
       });
       allowUnguardedForTest("run");
       await confirming(async ({ confirm, probe }) => {
-        await confirm(undefined, "corr", false);
+        await confirm(undefined, "corr");
         expect(probe).not.toHaveBeenCalled();
       });
     });
 
-    // The start would end the Undo of the run before it, so a block since then is found here.
-    it("starts a helper anew that started before when the start gives something up", async () => {
-      await confirming(async ({ confirm, probe }) => {
-        const recheck = vi.spyOn(windowsProbe, "recheckWindowsProgramStart");
-        onTestFinished(() => {
-          recheck.mockRestore();
+    // Each copy costs seconds of rights checks on Windows, and the opening has made one already.
+    it("uses the answer from the opening and prepares no copy before a start", async () => {
+      await confirming(async ({ confirm, warm, probe, copy }) => {
+        const codes = programCodes();
+        probe.mockResolvedValue("started");
+        await opened(warm, copy);
+        await confirm(undefined, "first-start");
+        await confirm(undefined, "follow-up");
+        expect(codes()).toEqual([
+          ["first-start", "START_KNOWN"],
+          ["follow-up", "START_KNOWN"],
+        ]);
+        expect(copy).toHaveBeenCalledOnce();
+        expect(probe).toHaveBeenCalledOnce();
+      });
+    });
+
+    it("waits for a check the opening still has going on and makes no second one", async () => {
+      await confirming(async ({ confirm, warm, probe, copy }) => {
+        const codes = programCodes();
+        const verdict = deferred<"started">();
+        probe.mockReturnValue(verdict.promise);
+        warm("opening");
+        const settled = vi.fn();
+        const waiting = confirm(undefined, "corr-waiting").then(settled);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(settled).not.toHaveBeenCalled();
+        verdict.resolve("started");
+        await waiting;
+        expect(codes()).toEqual([["corr-waiting", "OPENING_AWAITED"]]);
+        await confirm(undefined, "next");
+        expect(copy).toHaveBeenCalledOnce();
+      });
+    });
+
+    it("asks with the refusal the opening's check ends in while a start waits for it", async () => {
+      await confirming(async ({ confirm, warm, probe, copy }) => {
+        const verdict = deferred<"spawn-refused">();
+        probe.mockReturnValue(verdict.promise);
+        warm("opening");
+        const waiting = confirm(undefined, "corr");
+        verdict.resolve("spawn-refused");
+        await expect(waiting).rejects.toMatchObject({ reason: "blocked" });
+        expect(copy).toHaveBeenCalledOnce();
+      });
+    });
+
+    it.each(["during the wait", "before it"])(
+      "ends only the wait when the start is given up %s",
+      async (moment) => {
+        await confirming(async ({ confirm, warm, probe, copy }) => {
+          const verdict = deferred<"started">();
+          probe.mockReturnValue(verdict.promise);
+          warm("opening");
+          const left = new AbortController();
+          if (moment === "before it") left.abort();
+          const waiting = confirm(left.signal, "left");
+          left.abort();
+          await expect(waiting).resolves.toBeUndefined();
+          expect(copy.mock.calls[0]?.[2]).toHaveProperty("signal.aborted", false);
+          const other = confirm(undefined, "other");
+          verdict.resolve("started");
+          await other;
+          expect(copy).toHaveBeenCalledOnce();
         });
-        probe.mockResolvedValueOnce("started").mockResolvedValue("spawn-refused");
-        await confirm(undefined, "corr", false);
-        expect(recheck).not.toHaveBeenCalled();
-        await expect(confirm(undefined, "corr", true)).rejects.toMatchObject({
-          reason: "blocked",
+      },
+    );
+
+    it.each(["spawn-refused", "probe-waiting", "unavailable", "failed"] as const)(
+      "checks before the start when the opening's check ended as %s",
+      async (ending) => {
+        await confirming(async ({ confirm, warm, probe, copy }) => {
+          probe.mockResolvedValue("started");
+          await confirm(undefined, "earlier");
+          copy.mockClear();
+          if (ending === "unavailable")
+            copy.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
+          else if (ending === "failed") probe.mockRejectedValueOnce(new Error("broken"));
+          else probe.mockResolvedValueOnce(ending);
+          await opened(warm, copy);
+          probe.mockResolvedValue("spawn-refused");
+          await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+          expect(copy).toHaveBeenCalledTimes(2);
         });
-        // The probe remembers a good start as well, so that memory goes first.
-        expect(recheck).toHaveBeenCalledExactlyOnceWith({ path: "helper", identity: "confirm" });
-        expect(probe).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("does not wait for a check that began before a launch was refused", async () => {
+      await confirming(async ({ confirm, warm, probe, copy }) => {
+        const verdict = deferred<"started">();
+        probe.mockReturnValueOnce(verdict.promise).mockResolvedValue("probe-mismatch");
+        warm("opening");
+        rememberWindowsProgramRefusal({ path: "helper", identity: "confirm" }, "probe-mismatch");
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+        verdict.resolve("started");
+        expect(copy).toHaveBeenCalledTimes(2);
       });
     });
 
     it("checks a started helper again once a launch found it blocked", async () => {
       await confirming(async ({ confirm, probe }) => {
         probe.mockResolvedValue("started");
-        await confirm(undefined, "corr", false);
+        await confirm(undefined, "corr");
         expect(() => {
           requireUnguardedRunChoice("spawn-refused", "launch");
         }).toThrow();
         probe.mockResolvedValue("spawn-refused");
-        await expect(confirm(undefined, "corr", false)).rejects.toMatchObject({
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({
           reason: "blocked",
         });
         expect(probe).toHaveBeenCalledTimes(2);
@@ -775,17 +881,17 @@ describe("production OpenCode backend composition", () => {
     it("asks before the next run once a launch remembered a refused helper", async () => {
       await confirming(async ({ confirm, probe }) => {
         probe.mockResolvedValue("started");
-        await confirm(undefined, "corr", false);
+        await confirm(undefined, "corr");
         rememberWindowsProgramRefusal({ path: "helper", identity: "confirm" }, "probe-mismatch");
         expect(unguardedRunQuestion()).toBeUndefined();
         probe.mockResolvedValue("probe-mismatch");
-        await expect(confirm(undefined, "corr", false)).rejects.toMatchObject({
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({
           reason: "blocked",
         });
         // A good check counts again until the next refused launch.
         probe.mockResolvedValue("started");
-        await confirm(undefined, "corr", false);
-        await confirm(undefined, "corr", false);
+        await confirm(undefined, "corr");
+        await confirm(undefined, "corr");
         expect(probe).toHaveBeenCalledTimes(3);
       });
     });
@@ -798,7 +904,7 @@ describe("production OpenCode backend composition", () => {
           }).toThrow();
           return Promise.resolve("started");
         });
-        await confirm(undefined, "corr", false);
+        await confirm(undefined, "corr");
         expect(unguardedRunQuestion()).toBe("blocked");
       });
     });
@@ -806,11 +912,11 @@ describe("production OpenCode backend composition", () => {
     it("ends the question once Windows starts the helper", async () => {
       await confirming(async ({ confirm, probe }) => {
         probe.mockResolvedValueOnce("spawn-refused").mockResolvedValue("started");
-        await expect(confirm(undefined, "corr", false)).rejects.toMatchObject({
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({
           reason: "blocked",
         });
         expect(unguardedRunQuestion()).toBe("blocked");
-        await confirm(undefined, "corr", false);
+        await confirm(undefined, "corr");
         expect(unguardedRunQuestion()).toBeUndefined();
       });
     });
@@ -818,7 +924,7 @@ describe("production OpenCode backend composition", () => {
     it("asks without a check when the package came without its helper", async () => {
       await confirming(
         async ({ confirm, probe }) => {
-          await expect(confirm(undefined, "corr", false)).rejects.toMatchObject({
+          await expect(confirm(undefined, "corr")).rejects.toMatchObject({
             reason: "blocked",
           });
           expect(probe).not.toHaveBeenCalled();
@@ -840,7 +946,7 @@ describe("production OpenCode backend composition", () => {
           ended.push(signal.aborted);
           return Promise.reject(new Error("stopped"));
         });
-        await expect(confirm(left.signal, "corr", false)).resolves.toBeUndefined();
+        await expect(confirm(left.signal, "corr")).resolves.toBeUndefined();
         expect(ended).toEqual([true]);
         expect(copy.mock.calls[0]?.[2]).toHaveProperty("signal.aborted", true);
       });
@@ -849,11 +955,11 @@ describe("production OpenCode backend composition", () => {
     it("asks when the copy was refused and leaves any other failure to the launch", async () => {
       await confirming(async ({ confirm, copy, diagnostics }) => {
         copy.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
-        await expect(confirm(undefined, "corr", false)).rejects.toMatchObject({
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({
           reason: "blocked",
         });
         copy.mockRejectedValueOnce(new Error("native-helper-verification-failed"));
-        await expect(confirm(undefined, "corr-confirm", false)).resolves.toBeUndefined();
+        await expect(confirm(undefined, "corr-confirm")).resolves.toBeUndefined();
         expect(diagnostics).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({
             operation: "coding-runtime.windows-program-probe",
@@ -863,7 +969,7 @@ describe("production OpenCode backend composition", () => {
         );
         const left = AbortSignal.abort();
         copy.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
-        await expect(confirm(left, "corr", false)).resolves.toBeUndefined();
+        await expect(confirm(left, "corr")).resolves.toBeUndefined();
       });
     });
   });

@@ -188,9 +188,16 @@ installed for every caller.
 selects itself. Before a run is created Keiko settles the supervisor's start check, and where the run
 would have to work without it, the start is refused as `unprotected-choice-required` with the closed
 reason `blocked` or `unanswered`, and the Workbench asks the person. The refusal creates no run, and
-the previous run's undo window stays open. A check that reaches no verdict lets the start go on; if
-the launch then finds the supervisor refused, the run it created ends as cancelled, not failed, and
-the person is asked. A scheduled wake asks nobody: it stays due, counts as no miss and starts once
+the previous run's undo window stays open. Each check prepares a private copy, which takes seconds on
+Windows, so a start, the first one and every follow-up, uses the answer of the last check, normally
+the one from the Workbench open, and waits for one that still runs. That answer counts only while
+the supervisor started, no launch was refused since and no question is open; otherwise the start
+checks first. It never replaces the launch's own proof: the launch starts a copy of its own. A check
+that reaches no verdict lets the start go on; if the launch then finds the supervisor refused, the
+run it created ends as cancelled, not failed, and the person is asked. The previous run's undo window
+has ended by then, so a block that Windows sets between the last check and a follow-up costs the
+person the Undo of that earlier run, also when they answer no; the files stay as they are. A
+scheduled wake asks nobody: it stays due, counts as no miss and starts once
 the supervisor starts or the person has allowed runs; one that had already created its run counts as
 a missed start. The answer is taken only from a paired app session, only for a question this process
 has asked and still asks, and is held in memory until Keiko exits. The launch path keeps its own
@@ -1896,7 +1903,8 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     supervisor has 30 seconds for cleanup before termination and its existing grace period.
     `command.terminated` records an observable cleanup failure as `supervisor-cleanup`.
   Keiko starts the Windows start checks of the supervisor and the workspace reader when it starts
-  to listen, and again on a Workbench open; a check also runs on first use. It sends no project
+  to listen, and again on a Workbench open; a check also runs on first use
+  and before a start that has no good answer from the last one (1.25). It sends no project
   input. A slow start is no refusal: no caller receives a verdict, and no run goes
   on without its guard, until the program has answered or has stayed silent for 60 seconds. A
   program silent that long is treated like the message program application control puts in its
