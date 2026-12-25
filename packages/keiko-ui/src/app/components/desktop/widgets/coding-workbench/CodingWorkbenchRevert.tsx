@@ -226,13 +226,19 @@ function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): Re
 function UndoUnavailableNotice(): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
-    <InlineMessage
-      tone="info"
-      compact
-      announce
-      icon={<Icons.info size={18} />}
-      title={t("codingWorkbench.revert.unavailable.windows")}
-    />
+    <section
+      className={styles.cmpRevert}
+      data-wide="true"
+      aria-label={t("codingWorkbench.revert.region")}
+    >
+      <InlineMessage
+        tone="info"
+        compact
+        announce
+        icon={<Icons.info size={18} />}
+        title={t("codingWorkbench.revert.unavailable.windows")}
+      />
+    </section>
   );
 }
 

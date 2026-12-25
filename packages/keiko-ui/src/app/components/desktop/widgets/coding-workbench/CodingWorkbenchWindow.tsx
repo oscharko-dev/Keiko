@@ -3907,15 +3907,20 @@ function useWorkbenchColumnStop({
   });
 }
 
+/**
+ * Whether the settled turn itself wrote or committed something, by Git's word. The changes list
+ * will not do: it also holds what was uncommitted before the turn.
+ */
+function turnWroteFiles(git: ReturnType<typeof useCodingWorkbenchRevert>["git"]): boolean {
+  return git?.state === "read" && git.changed;
+}
+
 function WorkbenchTurnUndo({
   state,
   actions,
   revert,
   inCard,
-  changedFiles,
 }: {
-  /** The settled turn's card lists files it changed. */
-  readonly changedFiles: boolean;
   readonly inCard: boolean;
   readonly state: CodingWorkbenchRuntimeState;
   readonly actions: WorkbenchColumnsProps["actions"];
@@ -3924,7 +3929,7 @@ function WorkbenchTurnUndo({
   return (
     <CodingWorkbenchRevertBar
       revert={revert.revert}
-      unavailable={revert.unavailable !== undefined && changedFiles}
+      unavailable={revert.unavailable !== undefined && turnWroteFiles(revert.git)}
       settled={!activeRunState(state.run.value?.state)}
       inCard={inCard}
       scope={revert.scope}
@@ -4329,13 +4334,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     revert: revert.revert !== null || turnGitLineShown(revert.git),
   });
   const undo = (
-    <WorkbenchTurnUndo
-      state={state}
-      actions={actions}
-      revert={revert}
-      inCard={showsTurnSummary}
-      changedFiles={!runIsActive && turnFiles.kind === "open" && turnFiles.files.length > 0}
-    />
+    <WorkbenchTurnUndo state={state} actions={actions} revert={revert} inCard={showsTurnSummary} />
   );
   const scopedActions = [
     summaryTarget !== undefined,

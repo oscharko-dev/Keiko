@@ -1269,7 +1269,7 @@ export const CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES = ["active", "unpair
 export type CodingWorkbenchRuntimeRevertSession =
   (typeof CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES)[number];
 
-/** Why the system offers no Undo at all, so that the Workbench can say it (#74). Closed. */
+/** Why a delivered system offers no Undo at all, so that the Workbench can say it (#74). Closed. */
 export const CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE = ["windows"] as const;
 
 export type CodingWorkbenchRuntimeRevertUnavailable =
@@ -1285,7 +1285,7 @@ export interface CodingWorkbenchRuntimeRevertChannelPayload {
   readonly revert?: CodingWorkbenchRuntimeRevertState | undefined;
   /** What Git holds after the newest turn; absent without Git or a turn Keiko saw begin. */
   readonly git?: CodingWorkbenchRuntimeGitOutcome | undefined;
-  /** Set where the system offers no Undo for any run; absent where Undo exists. */
+  /** Set on a delivered system that offers no Undo for any run (Windows). */
   readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
 

@@ -155,8 +155,9 @@ export function revertRefusalReason(
 }
 
 /**
- * Why no run on this system offers Undo. Windows runs have the direct tool set, which records no
- * snapshots (#74); a test pins this to `productionOpenCodeToolProfile`.
+ * Why no run on this delivered system offers Undo. Windows runs have the direct tool set, which
+ * records no snapshots (#74); a test pins this to `productionOpenCodeToolProfile`. Linux, the
+ * community tier, has the same tool set and is left out: nothing is delivered for it (ADR-0183).
  */
 export function codingUndoUnavailable(
   platform: NodeJS.Platform = process.platform,

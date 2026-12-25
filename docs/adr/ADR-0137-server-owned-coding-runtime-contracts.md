@@ -3442,7 +3442,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
 - **A live native run's newest turn can be undone and restored by the human (B3, S04).** The
   Changes panel offers _Undo last request_ and _Restore changes_, each behind a confirmation, through
   `POST /api/coding-workbench/runtime/runs/:runId/revert` (`action` `undo` or `restore`; `GET` on
-  the same route reads counts only). The coordinator admits it like a follow-up (app session,
+  the same route reads counts only; on Windows, whose runs record no snapshots, its answer states
+  `unavailable: "windows"`, and the Workbench says after a turn that Git reports as changed that
+  there is no Undo). The coordinator admits it like a follow-up (app session,
   observed revision, one-use request id, a running or paused run) and the dispatcher revalidates
   the live authority as an operator admission, which a paused run passes; the click is the approval
   in every mode, and only the runtime's own snapshots write files, inside the task workspace. An

@@ -75,6 +75,8 @@ import {
   handleGetCodingRuntimeRun,
   openCodingRuntimeSse,
 } from "./codingRuntimeRoutes.js";
+import { codingUndoUnavailable } from "./codingRuntimeRevert.js";
+import { productionOpenCodeToolProfile } from "../deps.js";
 
 import { createOpenCodeMcpServerListing } from "./opencodeNativeMcpAuthorization.js";
 import { createOpenCodeV2HttpClient } from "./opencodeV2HttpClient.js";
@@ -1389,6 +1391,13 @@ describe("coding runtime routes", () => {
 
       expect(outcome.mock.calls).toEqual(asked === 1 ? [["run-1"]] : []);
       expect((answer.body as { git?: unknown }).git).toEqual(asked === 1 ? git : undefined);
+    });
+
+    it("names Windows exactly while its tool set records no snapshots", () => {
+      expect(productionOpenCodeToolProfile("win32")).not.toBe("native");
+      expect(codingUndoUnavailable("win32")).toBe("windows");
+      expect(productionOpenCodeToolProfile("darwin")).toBe("native");
+      expect(codingUndoUnavailable("darwin")).toBeUndefined();
     });
 
     // Windows runs have the direct tool set, which records no snapshots (#74).

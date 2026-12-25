@@ -13503,14 +13503,19 @@ describe("the result card of the window", () => {
   const changesList = (): HTMLElement | null =>
     screen.queryByText(/changed files?$/u, { selector: "summary" });
 
-  // Windows runs offer no Undo (#74): the card says so where Undo would be, on every mount.
-  it("says after a turn that changed files that the system has no Undo, also after a reload", async () => {
-    revertHookMock.mockReturnValue({
+  function windowsRead(changed: boolean): object {
+    return {
       revert: null,
       unavailable: "windows",
+      git: { state: "read", changed, uncommittedCount: 2, uncommittedBeforeCount: 2 },
       scope: "read",
       refreshing: false,
-    });
+    };
+  }
+
+  // Windows runs offer no Undo (#74): the card says so where Undo would be, on every mount.
+  it("says after a turn that changed files that the system has no Undo, also after a reload", async () => {
+    revertHookMock.mockReturnValue(windowsRead(true));
     for (let mount = 0; mount < 2; mount += 1) {
       show();
       expect(await screen.findByText("Undo isn't available on Windows.")).toBeVisible();
@@ -13518,8 +13523,12 @@ describe("the result card of the window", () => {
     }
   });
 
-  it("says nothing of Undo where the system offers it", async () => {
-    revertHookMock.mockReturnValue({ revert: null, scope: "read", refreshing: false });
+  // The folder holds changes from before: only what Git says of this turn counts.
+  it.each([
+    ["the turn wrote nothing", windowsRead(false)],
+    ["the system offers Undo", { ...windowsRead(true), unavailable: undefined }],
+  ])("says nothing of Undo where %s", async (_case, read) => {
+    revertHookMock.mockReturnValue(read);
     show();
 
     expect((await screen.findAllByText(/parser\.ts/u)).length).toBeGreaterThan(0);
