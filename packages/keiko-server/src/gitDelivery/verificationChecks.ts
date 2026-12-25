@@ -1,8 +1,10 @@
 // The run's governed verification history, for the check list of the pull request a Code task
 // delivers (F57, Coding Workbench runs 19–28). Every completed `keiko_verification` call is kept as
 // closed vocabulary and numbers only: never a command, an argument, output or model text. The one
-// name from the repository is the package folder the check ran in; one with a character that could
-// leave its code span or table cell is left out.
+// name from the repository is the package folder the check ran in. It is left out when it is empty or
+// longer than 120 characters, holds a line break, a character without a visible form (control, format,
+// private-use, unassigned) or one of `|`, `<`, `>`, `#` and the backtick, holds the `keiko:` namespace
+// of the pull request's markers, or has a `..` segment.
 // The verified-commit service freezes the history into the commit proof's evidence record, and the
 // draft delivery reads it back from there for the server-owned "Checks" section (ADR-0086 D9).
 
