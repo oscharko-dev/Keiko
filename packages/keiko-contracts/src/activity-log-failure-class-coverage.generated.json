@@ -52760,6 +52760,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "writerRefusals",
+              "type": "string-array",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],

@@ -1870,6 +1870,7 @@
     "keiko-server/coding-runtime/codingRunControlDirectory",
     "keiko-server/coding-runtime/codingRunHost",
     "keiko-server/coding-runtime/codingRunLiveness",
+    "keiko-server/coding-runtime/codingRunNeverWorked",
     "keiko-server/coding-runtime/codingRunPauseHold",
     "keiko-server/coding-runtime/codingRunPausePlaces",
     "keiko-server/coding-runtime/codingRunToolRelay",
