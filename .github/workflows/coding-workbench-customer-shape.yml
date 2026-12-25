@@ -1297,10 +1297,10 @@ jobs:
       matrix:
         include:
           - way: fresh
-            from: 1.9.0
+            from: 1.9.1
             script: measure-published.mjs
           - way: stopped
-            from: 1.8.2
+            from: 1.9.0
             script: measure-update.mjs
     steps:
       - name: Refuse a candidate this measurement would not install
@@ -1332,7 +1332,7 @@ jobs:
           MEASURE_FROM: ${{ matrix.from }}
           MEASURE_WAY: ${{ matrix.way }}
           MEASURE_SCRIPT: ${{ matrix.script }}
-        run: ./scripts/testing/release-lab/measure-update.ps1 -From $env:MEASURE_FROM -To 1.9.0 -Way $env:MEASURE_WAY -Script $env:MEASURE_SCRIPT
+        run: ./scripts/testing/release-lab/measure-update.ps1 -From $env:MEASURE_FROM -To 1.9.1 -Way $env:MEASURE_WAY -Script $env:MEASURE_SCRIPT
 
   measure-published-mac:
     # A measurement, not a gate: the update of a published release on an Intel Mac, with the
@@ -1357,8 +1357,9 @@ jobs:
           npm run build:packages
       - name: Update the published release
         run: |
-          node scripts/testing/release-lab/measure-update.mjs 1.8.2 1.9.0 stopped "$RUNNER_TEMP/update.json"
+          node scripts/testing/release-lab/measure-update.mjs 1.9.0 1.9.1 stopped "$RUNNER_TEMP/update.json"
           grep -q '"verdict": "updated"' "$RUNNER_TEMP/update.json"
+          grep -q '"newChat": "answered"' "$RUNNER_TEMP/update.json"
 
   measure-update-window:
     # What becomes of a Workbench window that the published release saved, once the next version

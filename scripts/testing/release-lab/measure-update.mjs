@@ -32,6 +32,7 @@ import {
   until,
   watchRun,
 } from "./customer-workbench.mjs";
+import { chatTurn } from "./customer-chat.mjs";
 import { reportTimeline } from "./customer-product.mjs";
 import {
   attempt,
@@ -319,6 +320,7 @@ async function restarted(server, before, to) {
     facts.runningVersion = await runningVersion(session);
     facts.runsNewVersion = oldProcessEnded && facts.runningVersion === to;
     facts.kept = await keptState(session, before);
+    facts.newChat = await chatTurn(session);
     await selectRepository(session, server.repository);
     const run = await startSimpleRun(session, server.repository);
     facts.newTask = (await watchRun(session, run.runId))?.state ?? null;

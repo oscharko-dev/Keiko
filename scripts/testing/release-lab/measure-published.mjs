@@ -17,6 +17,7 @@ import {
   startSimpleRun,
   watchRun,
 } from "./customer-workbench.mjs";
+import { chatTurn } from "./customer-chat.mjs";
 import { reportTimeline } from "./customer-product.mjs";
 import { attempt, installedServer, installRelease, npm, PACKAGE } from "./update-install.mjs";
 import { hostCommand } from "./windows-command.mjs";
@@ -103,10 +104,12 @@ async function useInterface(server) {
   const preflight = await session.request("GET", "/api/update/preflight");
   const page = await pageAnswers(server.port);
   await activateCustomerModel(session);
+  const chat = await chatTurn(session);
   await selectRepository(session, server.repository);
   const run = await startSimpleRun(session, server.repository);
   const finished = await watchRun(session, run.runId);
   return {
+    chat,
     interface: page ? answers.status : "no-page",
     runningVersion: preflight.json?.currentVersion ?? null,
     run: finished?.state ?? null,
