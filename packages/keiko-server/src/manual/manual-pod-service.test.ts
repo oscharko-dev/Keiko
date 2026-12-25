@@ -440,7 +440,8 @@ describe("startManualPodRefresh (a refresh that waits for its turn)", () => {
   const CAPSULE = "cap-turn" as KnowledgeCapsuleId;
   const SOURCE = "src-turn" as KnowledgeSourceId;
   const HOME = "https://docs.internal/";
-  const PAGE = "<html><head><title>Home</title></head><body><main><h1>Home</h1><p>Enough words to chunk.</p></main></body></html>";
+  const PAGE =
+    "<html><head><title>Home</title></head><body><main><h1>Home</h1><p>Enough words to chunk.</p></main></body></html>";
 
   it("writes the wait under the job's id", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-manual-turn-"));

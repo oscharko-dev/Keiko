@@ -135,7 +135,10 @@ describe("turn Git outcome on the revert channel", () => {
     ["a commit beside them", { state: "uncounted", commit: { sha: "0123456789ab" } }],
     ["a seven-digit commit id", { ...READ, commit: { sha: "a".repeat(7) } }],
     ["a 64-digit commit id", { ...READ, commit: { sha: "a".repeat(64) } }],
-    ["a 255-character branch", { ...READ, commit: { sha: "a".repeat(7), branch: "b".repeat(255) } }],
+    [
+      "a 255-character branch",
+      { ...READ, commit: { sha: "a".repeat(7), branch: "b".repeat(255) } },
+    ],
   ])("accepts %s", (_name, git) => {
     expect(validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "active", git }).ok).toBe(
       true,
@@ -156,7 +159,10 @@ describe("turn Git outcome on the revert channel", () => {
     ["an empty branch", { ...READ, commit: { sha: "0123456789ab", branch: "" } }],
     ["a six-digit commit id", { ...READ, commit: { sha: "a".repeat(6) } }],
     ["a 65-digit commit id", { ...READ, commit: { sha: "a".repeat(65) } }],
-    ["a 256-character branch", { ...READ, commit: { sha: "a".repeat(7), branch: "b".repeat(256) } }],
+    [
+      "a 256-character branch",
+      { ...READ, commit: { sha: "a".repeat(7), branch: "b".repeat(256) } },
+    ],
     ["an extra commit field", { ...READ, commit: { sha: "0123456789ab", message: "x" } }],
     ["an extra field", { ...READ, files: ["a.ts"] }],
   ])("rejects %s", (_name, git) => {

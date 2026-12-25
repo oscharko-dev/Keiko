@@ -507,7 +507,7 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     const code = await runVerifyCli(
       ["--dir", dir],
       c.io,
-      scopeThat(() => Promise.reject(new WorkspaceNotFoundError("gone"))),
+      scopeThat(() => Promise.reject(new WorkspaceNotFoundError("gone", dir))),
     );
     expect(code).toBe(1);
     expect(c.err()).toContain("Error [WORKSPACE_");
