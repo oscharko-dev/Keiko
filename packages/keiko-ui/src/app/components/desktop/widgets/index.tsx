@@ -1,75 +1,28 @@
 import dynamic from "next/dynamic";
 import { clientOnlyComponent } from "@/lib/client-only-component";
-import { isManagedTaskWorktreePath } from "../windows/managedTaskWorktreePath";
-import { gitObjectId } from "./gitObjectId";
-import { useEffect, useMemo, type ComponentType, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { Chat } from "@/lib/types";
 import { registerWindowRender } from "../windows/WindowsRegistry";
 import type { WindowRenderContext } from "../windows/WindowsRegistry";
-import type { WindowCfgValue } from "../windows/types";
 import { useChatSessionContext } from "../context/ChatSessionContext";
 import { requestGatewaySetup } from "./shared/gatewaySetupBus";
 import type { AgentRunCfg } from "./cards/AgentRunWidget";
-import { useWorkspaceManifest } from "../hooks/useWorkspaceManifest";
-import { workspaceRootTargets } from "../workspaceRootTargets";
-import type { BoundRootSurfaceType } from "./BoundRootTarget";
-import { ManagedTaskWorkspaceGate } from "./ManagedTaskWorkspaceGate";
 import type { SettingsInitialTab } from "./panels/SettingsPanel";
-import { createWindowChunkFallback } from "./WindowChunkFallback";
-import { newClientCorrelationId } from "@/lib/bff-correlation";
-import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
-import { codingRepositorySelectionPatch } from "../hooks/codingWorkbenchSlots";
+import { str } from "./windowCfg";
+import { windowChunkFallback, windowChunks } from "./windowChunks";
 
-const windowChunkFallback = createWindowChunkFallback("window chunk"); // i18n-exempt: diagnostic stage id, never rendered
-type WindowLoaders = Readonly<Record<string, () => Promise<object>>>;
-
-type WindowSources<Loaders extends WindowLoaders> = {
-  readonly [Name in keyof Loaders]: () => Promise<Record<Name, ComponentType<never>>>;
-};
-
-type LazyWindows<Loaders extends WindowLoaders> = {
-  readonly [Name in keyof Loaders]: Awaited<ReturnType<Loaders[Name]>> extends Record<
-    Name,
-    infer Window
-  >
-    ? Window
-    : never;
-};
-
-// Literal imports keep the individual windows in their own on-demand chunks.
-function windowChunks<const Loaders extends WindowLoaders>(
-  sources: Loaders & WindowSources<Loaders>,
-): LazyWindows<Loaders> {
-  const validatedSources: WindowSources<Loaders> = sources;
-  const names = Object.keys(sources) as (keyof Loaders)[];
-  const entries = names.map((name) => {
-    const component = dynamic<never>(
-      () => validatedSources[name]().then((module) => module[name]),
-      { ssr: false, loading: windowChunkFallback },
-    );
-    return [name, component] as const;
-  });
-  // Each loader is checked against its own key, which Object.fromEntries cannot express.
-  return Object.fromEntries(entries) as LazyWindows<Loaders>;
-}
+export { resolveBoundRoot } from "./windowCfg";
 
 const {
-  BoundRootTarget,
   ChatWindowSessionHost,
   ChatHistoryPanel,
-  SearchPanel,
-  ProblemsPanel,
-  DebugPanelSessionHost,
   PromptEnhancerPanel,
   InspectorPanel,
   TimelinePanel,
   SettingsPanel,
   UpdateWindow,
-  FilesWindowSessionHost,
   CodingWorkbenchWindowHost: CodingWorkbenchWindow,
   WorkspaceTrustPanel,
-  GitClientWindow,
-  GovernedPullRequestCard,
   AgentRunWidget,
   AtlassianConnectorsPanel,
   ConnectorPickerWidget,
@@ -83,22 +36,15 @@ const {
   MemoriaVivaWindow,
   ConnectorGraph,
 } = windowChunks({
-  BoundRootTarget: () => import("./BoundRootTarget"),
   ChatWindowSessionHost: () => import("./SelectionAwareWorkspaceHosts"),
   ChatHistoryPanel: () => import("./panels/ChatHistoryPanel"),
-  SearchPanel: () => import("./panels/SearchPanel"),
-  ProblemsPanel: () => import("./panels/ProblemsPanel"),
-  DebugPanelSessionHost: () => import("./DebugPanelSessionHost"),
   PromptEnhancerPanel: () => import("./panels/PromptEnhancerPanel"),
   InspectorPanel: () => import("./panels/InspectorPanel"),
   TimelinePanel: () => import("./panels/TimelinePanel"),
   SettingsPanel: () => import("./panels/SettingsPanel"),
   UpdateWindow: () => import("../update/UpdateWindow"),
-  FilesWindowSessionHost: () => import("./SelectionAwareWorkspaceHosts"),
   CodingWorkbenchWindowHost: () => import("./coding-workbench/CodingWorkbenchWindowHost"),
   WorkspaceTrustPanel: () => import("../workspace-trust/WorkspaceTrustPanel"),
-  GitClientWindow: () => import("./cards/git-client/GitClientWindow"),
-  GovernedPullRequestCard: () => import("./cards/GovernedPullRequestCard"),
   AgentRunWidget: () => import("./cards/AgentRunWidget"),
   AtlassianConnectorsPanel: () => import("./connectors/AtlassianConnectorsPanel"),
   ConnectorPickerWidget: () => import("./cards/ConnectorPickerWidget"),
@@ -118,210 +64,13 @@ const CodingHistoryWindowHost = dynamic(
   { ssr: false },
 );
 
-// The editor open path renders without Suspense so an opening file never waits out React's
-// Suspense reveal throttle (D12 B4, #4673).
-const EditorWindowSessionHost = clientOnlyComponent(
-  () => import("./SelectionAwareWorkspaceHosts").then((mod) => mod.EditorWindowSessionHost),
+// Files, editor, Git, search, problems and debug windows share the repository-root layer. It loads
+// with the first of them, without Suspense, so an opening file never waits out React's reveal
+// throttle (D12 B4, #4673).
+const RepositoryWindowHost = clientOnlyComponent(
+  () => import("./repositoryHosts").then((mod) => mod.RepositoryWindowHost),
   { loading: windowChunkFallback },
 );
-
-function str(cfg: Record<string, unknown>, key: string): string | undefined {
-  const v = cfg[key];
-  return typeof v === "string" ? v : undefined;
-}
-
-function num(cfg: Record<string, unknown>, key: string): number | undefined {
-  const value = cfg[key];
-  return typeof value === "number" && Number.isSafeInteger(value) ? value : undefined;
-}
-
-const CODING_REPOSITORY_BINDING = "coding-repository";
-
-function displayNameFromRoot(root: string | null | undefined): string | undefined {
-  if (root === null || root === undefined) return undefined;
-  let segment = "";
-  for (const part of root.split(/[\\/]/u)) {
-    if (part.length > 0) segment = part;
-  }
-  return segment.length > 0 ? segment : root;
-}
-
-function isCodingRepositoryBinding(
-  cfg: Record<string, unknown>,
-  configuredRoot: string | undefined,
-): boolean {
-  return configuredRoot !== undefined && str(cfg, "rootBinding") === CODING_REPOSITORY_BINDING;
-}
-
-function isNonEmptyRoot(root: string | undefined): root is string {
-  return root !== undefined && root.length > 0;
-}
-
-function hasManagedTaskWorkspaceDrift(
-  cfg: Record<string, unknown>,
-  configuredRoot: string | undefined,
-): boolean {
-  const resolvedRoot = str(cfg, "resolvedRoot");
-  return (
-    isNonEmptyRoot(configuredRoot) &&
-    !isManagedTaskWorktreePath(configuredRoot) &&
-    isManagedTaskWorktreePath(resolvedRoot)
-  );
-}
-
-function shouldUseConfiguredRepositoryRoot(
-  cfg: Record<string, unknown>,
-  configuredRoot: string | undefined,
-  activeRoot: string | null,
-): boolean {
-  if (isCodingRepositoryBinding(cfg, configuredRoot)) return true;
-  // #3506 review — `hasManagedTaskWorkspaceDrift` compares cfg.resolvedRoot (the root the Files
-  // widget last reported through onActiveFileChange) against cfg.root. When an active task
-  // binding is present, `resolveBoundRoot` returned ctx.activeRoot, so FilesWidget correctly
-  // persisted THAT as resolvedRoot. Treating this expected difference as drift pins the window
-  // to the repository via PersistRepositoryRootBinding and permanently disables the
-  // active-root override for the surface. Only apply the drift repair when no active binding is
-  // in effect (ctx.activeRoot === null) — the explicit `coding-repository` binding above stays
-  // untouched.
-  if (activeRoot !== null) return false;
-  return hasManagedTaskWorkspaceDrift(cfg, configuredRoot);
-}
-
-function gitRepositoryRoot(
-  cfg: Record<string, unknown>,
-  ctx: Pick<WindowRenderContext, "selectedRoot" | "linkedRoot">,
-  configuredRoot: string | undefined,
-): string | undefined {
-  if (isCodingRepositoryBinding(cfg, configuredRoot)) return configuredRoot;
-  if (isNonEmptyRoot(configuredRoot) && !isManagedTaskWorktreePath(configuredRoot)) {
-    return configuredRoot;
-  }
-  const contextRoot = ctx.selectedRoot ?? ctx.linkedRoot ?? undefined;
-  return isManagedTaskWorktreePath(contextRoot) ? undefined : contextRoot;
-}
-
-function PersistRepositoryRootBinding({
-  cfg,
-  ctx,
-  root,
-  rootKey,
-}: {
-  readonly cfg: Record<string, unknown>;
-  readonly ctx: WindowRenderContext;
-  readonly root: string | undefined;
-  readonly rootKey: "projectPath" | "root";
-}): null {
-  const needsRepair =
-    root !== undefined &&
-    root.length > 0 &&
-    !isManagedTaskWorktreePath(root) &&
-    (str(cfg, rootKey) !== root || str(cfg, "rootBinding") !== CODING_REPOSITORY_BINDING);
-  useEffect((): void => {
-    if (!needsRepair || root === undefined) return;
-    const patch: Record<string, WindowCfgValue> = {
-      [rootKey]: root,
-      rootBinding: CODING_REPOSITORY_BINDING,
-    };
-    ctx.updateCfg(patch);
-  }, [ctx, needsRepair, root, rootKey]);
-  return null;
-}
-
-function codingRepositoryCfg(root: string): Record<string, WindowCfgValue> {
-  return { root, rootBinding: CODING_REPOSITORY_BINDING };
-}
-
-function completeRepositoryConnection(
-  cfg: Record<string, unknown>,
-  ctx: WindowRenderContext,
-  root: string,
-): void {
-  const returnWindow = str(cfg, "repositoryReturnWindow");
-  if (!returnWindow) return;
-  // Only the window that asked for the folder takes it; the line records that, body-free (#4371).
-  reportCodingWorkbenchInteraction(
-    { interaction: "repository-returned" },
-    newClientCorrelationId(),
-  );
-  // Merged: the window keeps its slot, its held draft and the worktrees it has to ask about.
-  ctx.updateWindowCfg(returnWindow, codingRepositorySelectionPatch(root));
-  ctx.focusWindow(returnWindow);
-  ctx.updateCfg({ repositoryReturnWindow: "" });
-}
-
-// Issue #446 (ADR-0090) — the single root-resolution choke point for bound surfaces. When a task
-// workspace is active, its managed-worktree root overrides ordinary per-window roots so a switch
-// atomically retargets legacy task-bound surfaces. Windows that explicitly carry
-// `rootBinding: "coding-repository"` are not task-bound: they are repository control surfaces
-// opened from the central Git widget and must keep the configured repository root while a run's
-// managed worktree remains internal. In unbound mode an explicit per-window root stays
-// authoritative; the Workbench-wide selection is only the default for windows without one.
-export function resolveBoundRoot(
-  ctx: Pick<WindowRenderContext, "activeRoot" | "selectedRoot" | "linkedRoot">,
-  cfgRoot: string | undefined,
-): string | undefined {
-  return ctx.activeRoot ?? cfgRoot ?? ctx.selectedRoot ?? ctx.linkedRoot ?? undefined;
-}
-
-function boundRootFallback({
-  ctx,
-  configuredRoot,
-  honorConfiguredRoot,
-  ignoreActiveRoot,
-}: {
-  readonly ctx: Pick<WindowRenderContext, "activeRoot" | "selectedRoot" | "linkedRoot">;
-  readonly configuredRoot: string | undefined;
-  readonly honorConfiguredRoot: boolean;
-  readonly ignoreActiveRoot: boolean;
-}): string | undefined {
-  if (honorConfiguredRoot && configuredRoot !== undefined) return configuredRoot;
-  if (ignoreActiveRoot) return configuredRoot ?? ctx.selectedRoot ?? ctx.linkedRoot ?? undefined;
-  return resolveBoundRoot(ctx, configuredRoot);
-}
-
-// Issue #2619 — `surface` replaces the free-text label: it selects the window's entry in
-// BOUND_ROOT_SURFACES, which carries both the display label and whether the window may follow the
-// focused root (ADR-0147 D1). One key, so the label and the governance class cannot drift apart.
-function BoundRootSurface({
-  ctx,
-  configuredRoot,
-  surface,
-  onSelect,
-  children,
-  honorConfiguredRoot = false,
-  ignoreActiveRoot = false,
-}: {
-  readonly ctx: WindowRenderContext;
-  readonly configuredRoot: string | undefined;
-  readonly surface: BoundRootSurfaceType;
-  readonly onSelect: (root: string) => void;
-  readonly children: (root: string | undefined) => ReactNode;
-  readonly honorConfiguredRoot?: boolean;
-  readonly ignoreActiveRoot?: boolean;
-}): ReactNode {
-  const fallbackRoot = boundRootFallback({
-    ctx,
-    configuredRoot,
-    honorConfiguredRoot,
-    ignoreActiveRoot,
-  });
-  return (
-    <BoundRootTarget
-      fallbackRoot={fallbackRoot}
-      configuredRoot={configuredRoot}
-      lockedToActiveRoot={!honorConfiguredRoot && !ignoreActiveRoot && ctx.activeBinding !== null}
-      surface={surface}
-      onSelect={onSelect}
-    >
-      {children}
-    </BoundRootTarget>
-  );
-}
-
-function bool(cfg: Record<string, unknown>, key: string): boolean | undefined {
-  const v = cfg[key];
-  return typeof v === "boolean" ? v : undefined;
-}
 
 function stringArrayJson(cfg: Record<string, unknown>, key: string): readonly string[] {
   const raw = str(cfg, key);
@@ -369,23 +118,9 @@ registerWindowRender("promptEnhancer", (_cfg, ctx) => (
     connectedRoots={ctx.linkedRoots}
   />
 ));
-function SearchPanelSessionHost({
-  cfg,
-  ctx,
-}: {
-  readonly cfg: Record<string, unknown>;
-  readonly ctx: WindowRenderContext;
-}): ReactNode {
-  const root = ctx.activeRoot ?? str(cfg, "root") ?? ctx.linkedRoot ?? undefined;
-  const workspace = useWorkspaceManifest(root);
-  const roots = useMemo(
-    () => workspaceRootTargets(root, workspace.manifest),
-    [root, workspace.manifest],
-  );
-  return <SearchPanel root={root} roots={roots} openEditorFile={ctx.openEditorFile} />;
-}
-
-registerWindowRender("search", (cfg, ctx) => <SearchPanelSessionHost cfg={cfg} ctx={ctx} />);
+registerWindowRender("search", (cfg, ctx) => (
+  <RepositoryWindowHost kind="search" cfg={cfg} ctx={ctx} />
+));
 registerWindowRender("inspector", () => <InspectorPanel />);
 registerWindowRender("activity", () => <TimelinePanel />);
 
@@ -426,32 +161,24 @@ registerWindowRender("localKnowledge", (_cfg, ctx) => (
   />
 ));
 // Issue #2213 (Epic #2092, ADR-0126) — workspace Problems panel; jump-to-line via ctx.openEditorFile.
-registerWindowRender("problems", (cfg, ctx) => {
-  const configuredRoot = str(cfg, "projectPath");
-  return (
-    <BoundRootSurface
-      ctx={ctx}
-      configuredRoot={configuredRoot}
-      surface="problems"
-      onSelect={(root) => ctx.updateCfg({ projectPath: root })}
-    >
-      {(root) => <ProblemsPanel root={root ?? ""} openEditorFile={ctx.openEditorFile} />}
-    </BoundRootSurface>
-  );
-});
-registerWindowRender("debug", (cfg, ctx) => {
-  const configuredRoot = str(cfg, "projectPath");
-  return (
-    <BoundRootSurface
-      ctx={ctx}
-      configuredRoot={configuredRoot}
-      surface="debug"
-      onSelect={(root) => ctx.updateCfg({ projectPath: root })}
-    >
-      {(root) => <DebugPanelSessionHost cfg={cfg} ctx={ctx} root={root} />}
-    </BoundRootSurface>
-  );
-});
+registerWindowRender("problems", (cfg, ctx) => (
+  <RepositoryWindowHost kind="problems" cfg={cfg} ctx={ctx} />
+));
+registerWindowRender("debug", (cfg, ctx) => (
+  <RepositoryWindowHost kind="debug" cfg={cfg} ctx={ctx} />
+));
+registerWindowRender("files", (cfg, ctx) => (
+  <RepositoryWindowHost kind="files" cfg={cfg} ctx={ctx} />
+));
+registerWindowRender("editor", (cfg, ctx) => (
+  <RepositoryWindowHost kind="editor" cfg={cfg} ctx={ctx} />
+));
+registerWindowRender("governedGit", (cfg, ctx) => (
+  <RepositoryWindowHost kind="governedGit" cfg={cfg} ctx={ctx} />
+));
+registerWindowRender("governedPullRequest", (cfg, ctx) => (
+  <RepositoryWindowHost kind="governedPullRequest" cfg={cfg} ctx={ctx} />
+));
 registerWindowRender("pdfCitationPreview", (cfg, ctx) => (
   <PdfCitationPreviewWindow cfg={cfg} updateCfg={ctx.updateCfg} windowId={ctx.windowId} />
 ));
@@ -465,138 +192,14 @@ registerWindowRender("qiRun", (cfg, ctx) => <QiRunWindowHost cfg={cfg} ctx={ctx}
 // relationship graph lives inside the Workspace, not as a full-page route.
 registerWindowRender("relationships", () => <RelationshipsView />);
 
-registerWindowRender("files", (cfg, ctx) => {
-  const configuredRoot = str(cfg, "root");
-  const honorConfiguredRoot = shouldUseConfiguredRepositoryRoot(
-    cfg,
-    configuredRoot,
-    ctx.activeRoot,
-  );
-  const root = honorConfiguredRoot ? configuredRoot : resolveBoundRoot(ctx, configuredRoot);
-  return (
-    <>
-      {honorConfiguredRoot ? (
-        <PersistRepositoryRootBinding cfg={cfg} ctx={ctx} root={configuredRoot} rootKey="root" />
-      ) : null}
-      <FilesWindowSessionHost cfg={cfg} ctx={ctx} root={root} />
-    </>
-  );
-});
-registerWindowRender("editor", (cfg, ctx) => {
-  const configuredRoot = str(cfg, "root");
-  const honorConfiguredRoot = shouldUseConfiguredRepositoryRoot(
-    cfg,
-    configuredRoot,
-    ctx.activeRoot,
-  );
-  const root = honorConfiguredRoot ? configuredRoot : resolveBoundRoot(ctx, configuredRoot);
-  return (
-    <>
-      {honorConfiguredRoot ? (
-        <PersistRepositoryRootBinding cfg={cfg} ctx={ctx} root={configuredRoot} rootKey="root" />
-      ) : null}
-      <EditorWindowSessionHost cfg={cfg} ctx={ctx} root={root} />
-    </>
-  );
-});
 registerWindowRender("codingHistory", (_cfg, ctx) => <CodingHistoryWindowHost context={ctx} />);
 registerWindowRender("coding", (cfg, ctx) => <CodingWorkbenchWindow cfg={cfg} context={ctx} />);
 // Epic #1571, Issue #1574 — Git client window shell. The selected repository root acts as the
 // projectId. Read it from cfg (projectPath / workspaceRoot) and fall back to the global selected
 // repository; an empty state renders when none is available. The shell persists the selected
 // repository via ctx.updateCfg and presents the governed Pull Request and Merge controls.
-registerWindowRender("governedGit", (cfg, ctx) => {
-  const configuredRoot = str(cfg, "projectPath") ?? str(cfg, "workspaceRoot");
-  // Product rule (2026-09-15): Git is the repository's central control surface. A concrete
-  // repository root is authoritative per window, and the global selected repository is the fallback.
-  // The active task worktree is an internal run detail; it must not replace repository truth.
-  const repositoryRoot = gitRepositoryRoot(cfg, ctx, configuredRoot);
-  const honorConfiguredRoot = isNonEmptyRoot(repositoryRoot);
-  const initialCommit = gitObjectId(str(cfg, "commit"));
-  const initialPath = str(cfg, "path");
-  const dialog = str(cfg, "repositoryDialog");
-  const initialRepositoryDialog = dialog === "clone" || dialog === "open" ? dialog : undefined;
-  const lockedRepositoryLabel = displayNameFromRoot(repositoryRoot ?? ctx.selectedRoot);
-  return (
-    <BoundRootSurface
-      ctx={ctx}
-      configuredRoot={repositoryRoot ?? configuredRoot}
-      surface="governedGit"
-      onSelect={(root) => ctx.updateCfg({ projectPath: root })}
-      honorConfiguredRoot={honorConfiguredRoot}
-      ignoreActiveRoot
-    >
-      {(projectId) => (
-        <ManagedTaskWorkspaceGate ctx={ctx} root={projectId}>
-          {honorConfiguredRoot ? (
-            <PersistRepositoryRootBinding
-              cfg={cfg}
-              ctx={ctx}
-              root={repositoryRoot}
-              rootKey="projectPath"
-            />
-          ) : null}
-          <GitClientWindow
-            key={projectId ?? ""}
-            projectId={projectId}
-            lockedToActiveRoot={false}
-            lockedRepositoryLabel={lockedRepositoryLabel}
-            initialPath={initialPath}
-            initialCommit={initialCommit}
-            initialRepositoryDialog={initialRepositoryDialog}
-            connectHandedOffRepository={bool(cfg, "connectRepository") === true}
-            onRepositoryConnected={(root: string) => completeRepositoryConnection(cfg, ctx, root)}
-            onOpenFiles={(root: string) => ctx.openWindow("files", codingRepositoryCfg(root))}
-            onOpenEditor={(root: string) => ctx.openWindow("editor", codingRepositoryCfg(root))}
-            onOpenEditorFile={ctx.openEditorFile}
-            updateCfg={(patch: Record<string, WindowCfgValue>) => ctx.updateCfg(patch)}
-          />
-        </ManagedTaskWorkspaceGate>
-      )}
-    </BoundRootSurface>
-  );
-});
 // Epic #470, Issue #477 — Governed GitHub pull request command center. The active project root acts as
 // the projectId; the published head branch is carried in cfg from the Publish section.
-registerWindowRender("governedPullRequest", (cfg, ctx) => {
-  const configuredRoot = str(cfg, "projectPath") ?? str(cfg, "workspaceRoot");
-  const headBranchName = str(cfg, "headBranchName") ?? undefined;
-  const descriptionOwnerAndRepo = str(cfg, "descriptionOwnerAndRepo");
-  const descriptionPrNumber = num(cfg, "descriptionPrNumber");
-  const descriptionProposalId = str(cfg, "descriptionProposalId");
-  const descriptionSnapshotDigest = str(cfg, "descriptionSnapshotDigest");
-  const descriptionProposal =
-    descriptionOwnerAndRepo === undefined ||
-    descriptionPrNumber === undefined ||
-    descriptionProposalId === undefined ||
-    descriptionSnapshotDigest === undefined
-      ? undefined
-      : {
-          projectId: configuredRoot ?? "",
-          ownerAndRepo: descriptionOwnerAndRepo,
-          prNumber: descriptionPrNumber,
-          proposalId: descriptionProposalId,
-          snapshotDigest: descriptionSnapshotDigest,
-        };
-  return (
-    <BoundRootSurface
-      ctx={ctx}
-      configuredRoot={configuredRoot}
-      surface="governedPullRequest"
-      onSelect={(root) => ctx.updateCfg({ projectPath: root })}
-    >
-      {(projectId) => (
-        <GovernedPullRequestCard
-          projectId={projectId}
-          headBranchName={headBranchName}
-          ownerAndRepo={descriptionOwnerAndRepo}
-          descriptionPrNumber={descriptionPrNumber}
-          descriptionProposal={descriptionProposal}
-        />
-      )}
-    </BoundRootSurface>
-  );
-});
 registerWindowRender("agents", (cfg, ctx) => (
   <AgentRunWidget
     cfg={toAgentCfg(cfg)}

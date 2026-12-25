@@ -55,7 +55,7 @@ import {
   WORKSPACE_CAMERA_SMOOTHNESS_EVENT,
 } from "./workspace-appearance";
 import { FirstRunGatewaySetup } from "./modals/FirstRunGatewaySetup";
-import { type Cfg } from "./modals/PermControl";
+import type { Cfg } from "./modals/PermControl";
 import { useChatSession } from "./hooks/useChatSession";
 import { useTheme } from "./hooks/useTheme";
 import { useWorkspace } from "./hooks/useWorkspace";
