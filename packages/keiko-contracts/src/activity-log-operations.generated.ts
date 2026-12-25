@@ -53843,7 +53843,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["allow", "decline", "withdrawn"],
+        values: ["allow", "decline", "withdrawn", "superseded"],
       },
     },
     causal: "correlation",
