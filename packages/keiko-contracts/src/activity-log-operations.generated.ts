@@ -30925,6 +30925,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unavailable",
           "capacity-exceeded",
           "learned",
+          "learned-kept",
+          "learned-until-restart",
           "unlearned",
           "folded",
         ],

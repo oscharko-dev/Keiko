@@ -2583,12 +2583,6 @@
     },
     {
       "path": "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts",
-      "owner": "tick",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts",
       "owner": "waitForRuntimeProposalApproval",
       "kind": "unregistered-catch",
       "count": 1
