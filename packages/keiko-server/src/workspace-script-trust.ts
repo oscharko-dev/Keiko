@@ -1027,9 +1027,9 @@ class WorkspaceScriptTrustServiceImpl implements WorkspaceScriptTrustService {
       }
     | { readonly refusal: WorkspaceRunManifestAdmissionRefusal } {
     const expiresAtMs = (): number => Date.parse(expiryOf(expiresAt));
-    const expiry = expiresAtMs();
-    // An unreadable expiry is an expired one.
-    if (Number.isNaN(expiry) || expiry <= this.now()) {
+    // Asked as "still live?", so that an unreadable expiry or clock refuses.
+    const live = expiresAtMs() > this.now();
+    if (!live) {
       return { refusal: "authority-expired" };
     }
     let canonicalRoot: string | undefined;
@@ -1052,8 +1052,8 @@ class WorkspaceScriptTrustServiceImpl implements WorkspaceScriptTrustService {
       if (canonicalRoot === undefined) return false;
       const admission = this.runAdmissions.get(canonicalRoot);
       if (admission === undefined) return false;
-      const expiry = admission.expiresAtMs();
-      if (Number.isNaN(expiry) || expiry <= this.now()) {
+      const live = admission.expiresAtMs() > this.now();
+      if (!live) {
         this.runAdmissions.delete(canonicalRoot);
         return false;
       }

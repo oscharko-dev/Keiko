@@ -47,9 +47,8 @@ export function CodingRunAgentNotice({
   // The region stands before the notice does, so that a screen reader hears the notice arrive;
   // while it is empty it takes no room in the transcript.
   return (
-    <div
-      aria-live="polite"
-      aria-atomic="true"
+    <div // NOSONAR typescript:S6819 -- the notice is a section, which an output may not hold.
+      role="status"
       className={text.length === 0 ? "sr-only" : undefined}
     >
       {text.length === 0 ? null : (
