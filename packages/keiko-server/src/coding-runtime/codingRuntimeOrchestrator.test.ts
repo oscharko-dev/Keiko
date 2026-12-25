@@ -200,6 +200,19 @@ function rowFor(
   return row;
 }
 
+/** A start check that goes on until its caller gives it up, as the real one does. */
+function untilAborted(
+  signal: AbortSignal | undefined,
+  entered: (value: undefined) => void,
+): Promise<void> {
+  return new Promise((resolve) => {
+    signal?.addEventListener("abort", () => {
+      resolve();
+    });
+    entered(undefined);
+  });
+}
+
 function settledRow(runId: string, updatedAt: string, revision: number): CodingRuntimeSnapshot {
   return {
     schemaVersion: "1",
@@ -4256,6 +4269,34 @@ describe("CodingRuntimeOrchestrator", () => {
 
       await expect(retry()).resolves.toMatchObject({ ok: true });
       expect(preparePrevious).toHaveBeenCalledOnce();
+    });
+
+    // The check can take two minutes: whoever gives the start up ends it, so it holds no lane.
+    it.each([
+      ["the person leaves", "runtime-unavailable"],
+      ["the session is revoked", "authority-resolution-failed"],
+      ["Keiko shuts down", "runtime-unavailable"],
+    ] as const)("ends the check before a Retry when %s", async (cause, failureCode) => {
+      const asks = vi.fn<ConfirmRunProtection>(() => Promise.resolve());
+      const f = fixtureFrom({ confirmRunProtection: asks });
+      await f.orchestrator.start(start);
+      await f.orchestrator.startupReconcile();
+      const [left, session] = [new AbortController(), new AbortController()];
+      const entered = deferred<undefined>();
+      asks.mockImplementation((signal) => untilAborted(signal, entered.resolve));
+      const pending = f.orchestrator.retry(
+        "run-1",
+        { ...start, requestId: "request-2" },
+        "corr-retry",
+        left.signal,
+        { signal: session.signal, isCurrent: () => !session.signal.aborted },
+      );
+      await entered.promise;
+      if (cause === "Keiko shuts down") await f.orchestrator.shutdown();
+      else (cause === "the person leaves" ? left : session).abort();
+      await expect(pending).resolves.toMatchObject({ ok: false, failureCode });
+      expect(f.manager.start).toHaveBeenCalledOnce();
+      expect(f.rows.size).toBe(1);
     });
 
     it("hands on an error that is not the question", async () => {
@@ -16121,6 +16162,30 @@ describe("post-completion undo window", () => {
     await expect(run.f.orchestrator.revertState("run-1")).resolves.toMatchObject(COUNTS);
   });
 
+  it.each(["this window's actor", "the next actor"])(
+    "ends the check before the window closes when the person leaves (%s)",
+    async (entry) => {
+      const asks = vi.fn<ConfirmRunProtection>(() => Promise.resolve());
+      const run = heldRun(1, asks);
+      await run.f.orchestrator.start(start);
+      run.finish("succeeded");
+      await settled(run, "succeeded");
+      const left = new AbortController();
+      const entered = deferred<undefined>();
+      asks.mockImplementation((signal) => untilAborted(signal, entered.resolve));
+      const next = fixtureFrom({ confirmRunProtection: asks });
+      const pending =
+        entry === "the next actor"
+          ? next.orchestrator.unprotectedBeforeUndoEnds("corr", run.f.orchestrator, left.signal)
+          : run.f.orchestrator.start(start, "corr", left.signal);
+      await entered.promise;
+      left.abort();
+      await expect(pending).resolves.toMatchObject({ failureCode: "runtime-unavailable" });
+      expect(run.f.manager.stop).not.toHaveBeenCalled();
+      await expect(run.f.orchestrator.revertState("run-1")).resolves.toMatchObject(COUNTS);
+    },
+  );
+
   it("asks before the next actor ends the window of the run before it", async () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);
@@ -16128,7 +16193,7 @@ describe("post-completion undo window", () => {
     let runs = 0;
     const actors: ReturnType<typeof fixtureFrom>[] = [];
     const newRunId = (): string => `run-0000000${String((runs += 1))}`;
-    const asks = vi.fn((): Promise<void> => Promise.resolve());
+    const asks = vi.fn<ConfirmRunProtection>(() => Promise.resolve());
     const hold = vi.fn(() => Promise.resolve({ ok: true as const, status: "held" as const }));
     const makeActor = (durable?: () => void): ReturnType<typeof fixtureFrom> => {
       const actor = fixtureFrom({
@@ -16175,6 +16240,16 @@ describe("post-completion undo window", () => {
     await expect(control.start(next)).resolves.toMatchObject({
       failureCode: "unprotected-choice-required",
     });
+    await expect(undo(runId)).resolves.toMatchObject(COUNTS);
+
+    // A person who leaves ends the check at once, and the lane is free for the next start.
+    const left = new AbortController();
+    const entered = deferred<undefined>();
+    asks.mockImplementationOnce((signal) => untilAborted(signal, entered.resolve));
+    const leaving = control.start(next, "corr", left.signal);
+    await entered.promise;
+    left.abort();
+    await expect(leaving).resolves.toMatchObject({ ok: false, startAbandoned: true });
     await expect(undo(runId)).resolves.toMatchObject(COUNTS);
 
     asks.mockResolvedValue(undefined);

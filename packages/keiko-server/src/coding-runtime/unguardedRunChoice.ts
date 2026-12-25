@@ -7,7 +7,7 @@ import {
   CODING_WORKBENCH_UNPROTECTED_REASONS,
   type CodingWorkbenchUnprotectedReason,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import { correlationIdOrUnknown } from "../correlation.js";
+import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 
 /**
@@ -26,6 +26,9 @@ export type UnguardedSubject = (typeof UNGUARDED_SUBJECTS)[number];
 
 export const UNGUARDED_DECISIONS = ["allow", "decline"] as const;
 export type UnguardedDecision = (typeof UNGUARDED_DECISIONS)[number];
+
+/** How a question ended. `withdrawn`: Windows started the helper before the person answered. */
+const UNGUARDED_ENDINGS = ["allow", "decline", "withdrawn"] as const;
 
 /** Why the helper is not there: what a start check found, as the closed words of the launch. */
 export const UNGUARDED_OUTCOMES = [
@@ -95,7 +98,7 @@ const UNGUARDED_CHOICE_ANSWERED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: UNGUARDED_DECISIONS,
+      values: UNGUARDED_ENDINGS,
     },
   },
   proofIds: ["runtime.process-guard.choice-answered.line"],
@@ -122,18 +125,30 @@ export type ConfirmRunProtection = (
 
 interface RunQuestion {
   readonly reason: CodingWorkbenchUnprotectedReason;
-  /** The start that asked: the answer belongs into its timeline. */
-  readonly correlationId: string | undefined;
+  /** A person said no to it. It stays open for the starts that come after. */
+  readonly declined: boolean;
+}
+
+/** A start that was refused with the question. */
+interface RefusedStart {
+  readonly reason: CodingWorkbenchUnprotectedReason;
+  /** Its timeline still lacks the end of the question. */
+  readonly waits: boolean;
 }
 
 interface CheckQuestion {
   readonly reason: CodingWorkbenchUnprotectedReason;
-  readonly state: "open" | "declined";
+  /** `closed`: nobody waits for the answer any more, also because another window said yes. */
+  readonly state: "open" | "closed" | "declined";
 }
+
+// The starts whose reason and timeline are kept; the oldest one goes first.
+const MAX_REFUSED_STARTS = 32;
 
 let allowed: UnguardedSubject | undefined;
 let runQuestion: RunQuestion | undefined;
-let lastRunReason: CodingWorkbenchUnprotectedReason | undefined;
+let runRefusals = 0;
+const refusedStarts = new Map<string, RefusedStart>();
 const checkQuestions = new Map<string, CheckQuestion>();
 /** Runs whose launch met the question before they worked, with the task's run before each. */
 const unworkedRuns = new Map<string, string>();
@@ -162,6 +177,48 @@ function recordAsked(
   );
 }
 
+function recordEnded(
+  subject: UnguardedSubject,
+  decision: (typeof UNGUARDED_ENDINGS)[number],
+  correlationId: string,
+  activityLog: ServerLogSink | undefined,
+): void {
+  (activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      UNGUARDED_CHOICE_ANSWERED_OPERATION,
+      { correlationId: correlationIdOrUnknown(correlationId) },
+      { subject, decision },
+    ),
+  );
+}
+
+// The answer counts for every start that asked, so each of their timelines shows it.
+function recordRunQuestionEnded(
+  decision: (typeof UNGUARDED_ENDINGS)[number],
+  activityLog: ServerLogSink | undefined,
+): void {
+  for (const [correlationId, { waits }] of refusedStarts)
+    if (waits) recordEnded("run", decision, correlationId, activityLog);
+}
+
+function answeredStarts(): void {
+  for (const [correlationId, { reason }] of refusedStarts)
+    refusedStarts.set(correlationId, { reason, waits: false });
+}
+
+function noteRefusedStart(
+  correlationId: string | undefined,
+  reason: CodingWorkbenchUnprotectedReason,
+): void {
+  // Starts that heard a no are over: a later answer is not theirs.
+  if (runQuestion?.declined !== false) answeredStarts();
+  const id = correlationId ?? UNKNOWN_CORRELATION_ID;
+  refusedStarts.delete(id);
+  refusedStarts.set(id, { reason, waits: true });
+  const [oldest] = refusedStarts.keys();
+  if (refusedStarts.size > MAX_REFUSED_STARTS && oldest !== undefined) refusedStarts.delete(oldest);
+}
+
 /** Lets a run go on without the sandbox only after the person allowed it; asks otherwise. */
 export function requireUnguardedRunChoice(
   outcome: UnguardedOutcome,
@@ -170,8 +227,9 @@ export function requireUnguardedRunChoice(
 ): void {
   if (unguardedAllowed("run")) return;
   const reason = unprotectedReasonOf(outcome);
-  runQuestion = { reason, correlationId };
-  lastRunReason = reason;
+  noteRefusedStart(correlationId, reason);
+  runQuestion = { reason, declined: false };
+  runRefusals += 1;
   recordAsked("run", outcome, correlationId, activityLog);
   throw new UnguardedChoiceRequiredError(reason);
 }
@@ -179,9 +237,20 @@ export function requireUnguardedRunChoice(
 /**
  * Windows started the helper: Keiko no longer asks. Scheduled wakes go on in the sandbox. A page that
  * still shows the question gets its yes refused, sends its start again and it runs in the sandbox.
+ * A question asked since `refusalsBefore` was read stands: that launch is newer than the check.
  */
-export function settleUnguardedRunQuestion(): void {
+export function settleUnguardedRunQuestion(
+  refusalsBefore: number = runRefusals,
+  activityLog?: ServerLogSink,
+): void {
+  if (runQuestion === undefined || runRefusals !== refusalsBefore) return;
+  if (!runQuestion.declined) recordRunQuestionEnded("withdrawn", activityLog);
   runQuestion = undefined;
+}
+
+/** How often a start was refused with the question, to tell a later refusal from an earlier one. */
+export function unguardedRunRefusals(): number {
+  return runRefusals;
 }
 
 /**
@@ -202,9 +271,14 @@ export function unguardedRunQuestion(): CodingWorkbenchUnprotectedReason | undef
   return runQuestion?.reason;
 }
 
-/** The reason a start was last refused with, also when another start has ended the question since. */
-export function lastUnguardedRunReason(): CodingWorkbenchUnprotectedReason | undefined {
-  return lastRunReason;
+/**
+ * The reason this start was refused with, whatever other starts have met since. A start whose launch
+ * asked is known by its run id, any other one by the correlation id of its request.
+ */
+export function unguardedStartReason(
+  correlationId: string | undefined,
+): CodingWorkbenchUnprotectedReason | undefined {
+  return refusedStarts.get(correlationId ?? UNKNOWN_CORRELATION_ID)?.reason;
 }
 
 /** Opens the question about a run's project checks. A run that heard a no is not asked again. */
@@ -228,9 +302,10 @@ export function unguardedCheckAnswer(runId: string | undefined): UnguardedDecisi
   return unguardedAllowed("check") ? "allow" : undefined;
 }
 
-/** The wait ended. An answer stays, an open question goes. */
+/** The wait ended. An answer stays, an open question closes. */
 export function closeUnguardedCheckQuestion(runId: string): void {
-  if (checkQuestions.get(runId)?.state === "open") checkQuestions.delete(runId);
+  const question = checkQuestions.get(runId);
+  if (question?.state === "open") checkQuestions.set(runId, { ...question, state: "closed" });
 }
 
 /** Why the checks of this run wait for the person, while they do. */
@@ -245,28 +320,31 @@ export type UnguardedAnswer =
   | { readonly subject: "run"; readonly decision: UnguardedDecision }
   | { readonly subject: "check"; readonly decision: UnguardedDecision; readonly runId: string };
 
+// A no to a run's checks is taken as long as that run was asked, also after another window's yes: it
+// holds for every check of the run that has not started. A yes needs a question that is still open.
 function questionStands(answer: UnguardedAnswer): boolean {
-  return answer.subject === "run"
-    ? runQuestion !== undefined && !unguardedAllowed("run")
-    : checkQuestions.get(answer.runId)?.state === "open";
+  if (answer.subject === "run") return runQuestion !== undefined && !unguardedAllowed("run");
+  const state = checkQuestions.get(answer.runId)?.state;
+  return state === "open" || (state === "closed" && answer.decision === "decline");
 }
 
 function applyAnswer(answer: UnguardedAnswer): void {
   if (answer.decision === "allow") {
     if (allowed !== "run") allowed = answer.subject;
+    if (answer.subject === "check") closeUnguardedCheckQuestion(answer.runId);
     return;
   }
   if (answer.subject === "check") {
     const question = checkQuestions.get(answer.runId);
     if (question !== undefined)
       checkQuestions.set(answer.runId, { reason: question.reason, state: "declined" });
-  }
+  } else if (runQuestion !== undefined) runQuestion = { ...runQuestion, declined: true };
 }
 
 /**
  * Takes the person's answer. An answer to a question this process does not ask counts for nothing: a
- * page left open over a restart allows nothing nobody has read, and a no that comes after another
- * window's yes is told so instead of being taken as if it held.
+ * page left open over a restart allows nothing nobody has read, and a no to a start that comes after
+ * another window's yes is told so: it ends that start alone, never the yes.
  */
 export function answerUnguardedChoice(
   answer: UnguardedAnswer,
@@ -274,14 +352,8 @@ export function answerUnguardedChoice(
 ): boolean {
   if (!questionStands(answer)) return false;
   applyAnswer(answer);
-  const correlationId = answer.subject === "check" ? answer.runId : runQuestion?.correlationId;
-  (activityLog ?? processServerLogSink()).write(
-    activityLogEvent(
-      UNGUARDED_CHOICE_ANSWERED_OPERATION,
-      { correlationId: correlationIdOrUnknown(correlationId) },
-      { subject: answer.subject, decision: answer.decision },
-    ),
-  );
+  if (answer.subject === "check") recordEnded("check", answer.decision, answer.runId, activityLog);
+  else recordRunQuestionEnded(answer.decision, activityLog);
   return true;
 }
 
@@ -289,7 +361,8 @@ export function answerUnguardedChoice(
 export function resetUnguardedChoice(): void {
   allowed = undefined;
   runQuestion = undefined;
-  lastRunReason = undefined;
+  runRefusals = 0;
+  refusedStarts.clear();
   checkQuestions.clear();
   unworkedRuns.clear();
 }

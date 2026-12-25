@@ -198,8 +198,13 @@ gate, so a supervisor refused after the check also starts nothing unguarded. A v
 a confined run that would fall back to the host asks for the checks alone and waits, within the
 run's decision wait. If steps of that check already ran, their report is kept as a failed attempt
 and a yes runs the whole check again. A yes to runs covers their checks; a yes to checks covers no
-run; a no to checks holds for that run, also when another run allows them. macOS is unchanged:
-its Seatbelt confinement stays in place without the process guard.
+run; a no to checks holds for that run, also when another run allows them. It is taken as long as
+Keiko knows that run was asked, so a no that follows another window's yes still ends every check of
+the run that has not started; a no to a start ends that start alone. The question names this reach. It
+counts as waiting on the person, so the left rail shows it for a Workbench that is out of sight. Each
+start that asked gets the answer into its own timeline, or `withdrawn` when Windows started the
+supervisor first. macOS is unchanged: its Seatbelt confinement stays in place without the process
+guard.
 
 ## Context
 

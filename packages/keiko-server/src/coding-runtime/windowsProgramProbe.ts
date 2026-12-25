@@ -125,6 +125,7 @@ const programProbes = new Map<string, ProbeAttempt>();
 // so nobody waits a minute twice. A genuine answer replaces it.
 const silentPrograms = new Set<string>();
 const standingRefusals = new Map<string, WindowsLaunchProbeOutcome>();
+let refusedLaunches = 0;
 const runningCopies = new Map<string, Promise<void>>();
 let closing = new AbortController();
 
@@ -160,12 +161,19 @@ export function rememberWindowsProgramRefusal(
 ): void {
   const refused = { initial: Promise.resolve(reason), current: reason, running: false };
   programProbes.set(programProbeKey(source), refused);
+  refusedLaunches += 1;
 }
 
 /** A launch met a refusal after a good check: the next check asks the program anew. */
 export function forgetWindowsProgramStart(source: WindowsProbeSource): void {
   const key = programProbeKey(source);
   if (programProbes.get(key)?.current === "started") programProbes.delete(key);
+  refusedLaunches += 1;
+}
+
+/** How often a launch met a refusal after a good check: an earlier check then proves nothing. */
+export function refusedWindowsLaunches(): number {
+  return refusedLaunches;
 }
 
 // A caller may discard its copy as soon as it has a foreground outcome. The probe still

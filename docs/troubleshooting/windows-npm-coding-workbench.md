@@ -17,7 +17,7 @@ own state, including a project's `.keiko`, remains outside the workspace.
 Windows x64 can run a verified OpenCode package when the optional process supervisor is missing
 or the operating system refuses to create it. In this case OpenCode runs under the signed-in
 account without the supervisor's AppContainer and Job Object. The host's network policy applies.
-The Workbench asks first and starts nothing without a yes. A yes holds until Keiko exits.
+The Workbench asks first and starts nothing without a yes. A yes holds in every window until Keiko exits.
 The Workbench keeps its modes, approvals and audit trail.
 
 ## Diagnostic steps
@@ -28,7 +28,8 @@ The Workbench keeps its modes, approvals and audit trail.
    blocks startup. A missing runtime and an optional helper that could not start have different
    remedies.
 3. If a start waits for an answer, `runtime.process-guard.choice-asked` names the reason
-   (`blocked` or `unanswered`) and `runtime.process-guard.choice-answered` the decision.
+   (`blocked` or `unanswered`) and `runtime.process-guard.choice-answered` the decision,
+   or `withdrawn` when Windows started the supervisor before anyone answered.
 4. For an admitted run, look for `runtime.process-guard.unavailable` and the run ID.
    `missing`, `policy-refused` and `spawn-refused` identify the point at which the supervisor
    became unavailable. A failed preparation can mean that Windows PowerShell never reached

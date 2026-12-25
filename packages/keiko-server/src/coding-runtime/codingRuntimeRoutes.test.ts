@@ -4,6 +4,7 @@ import {
   resetUnguardedChoice,
   settleUnguardedRunQuestion,
   UnguardedChoiceRequiredError,
+  type UnguardedOutcome,
 } from "./unguardedRunChoice.js";
 import { windowsPowerShellHost } from "@oscharko-dev/keiko-security";
 import { EventEmitter } from "node:events";
@@ -739,6 +740,8 @@ describe("coding runtime routes", () => {
     ["spawn-refused", "blocked"],
     ["probe-waiting", "unanswered"],
     ["settled by another start", "unanswered"],
+    ["followed by another start's block", "unanswered"],
+    ["met by the launch itself", "unanswered"],
   ] as const)("names why a held start needs the person (%s)", async (outcome, reason) => {
     const session = pairedAppSession();
     const records: { readonly op: string }[] = [];
@@ -748,12 +751,25 @@ describe("coding runtime routes", () => {
     if (host === undefined) throw new Error("Missing runtime host");
     resetUnguardedChoice();
     vi.spyOn(host, "start").mockImplementationOnce(() => {
-      const settled = outcome === "settled by another start";
-      expect(() => {
-        requireUnguardedRunChoice(settled ? "probe-waiting" : outcome, "start-corr-1", activityLog);
-      }).toThrow(UnguardedChoiceRequiredError);
-      if (settled) settleUnguardedRunQuestion();
-      return Promise.resolve({ ok: false, failureCode: "unprotected-choice-required" });
+      const refuse = (verdict: UnguardedOutcome, correlationId: string): void => {
+        expect(() => {
+          requireUnguardedRunChoice(verdict, correlationId, activityLog);
+        }).toThrow(UnguardedChoiceRequiredError);
+      };
+      // The launch asks under the id of the run it belongs to.
+      const launched = outcome === "met by the launch itself" ? { runId: "run-held" } : {};
+      refuse(
+        outcome === "spawn-refused" ? outcome : "probe-waiting",
+        launched.runId ?? "start-corr-1",
+      );
+      if (outcome === "settled by another start") settleUnguardedRunQuestion();
+      if (outcome === "followed by another start's block" || launched.runId !== undefined)
+        refuse("spawn-refused", "start-corr-2");
+      return Promise.resolve({
+        ok: false,
+        failureCode: "unprotected-choice-required",
+        ...launched,
+      });
     });
     const refused = await handleCreateCodingRuntimeRun(
       context("{}", {}, "/api/coding-workbench/runtime/runs", session.cookie, "start-corr-1"),

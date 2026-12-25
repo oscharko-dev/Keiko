@@ -107,8 +107,13 @@ import {
   settleUnguardedRunQuestion,
   unguardedAllowed,
   unguardedRunQuestion,
+  unguardedRunRefusals,
 } from "./unguardedRunChoice.js";
-import { reopenWindowsProgramProbes, type WindowsProbeTrigger } from "./windowsProgramProbe.js";
+import {
+  refusedWindowsLaunches,
+  reopenWindowsProgramProbes,
+  type WindowsProbeTrigger,
+} from "./windowsProgramProbe.js";
 import type { PortableSidecarRuntimeVerification } from "../update-portable-sidecar-verification.js";
 import type { CodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { openCodeNativeEgress } from "./opencodeNativeEgress.js";
@@ -521,15 +526,18 @@ function windowsRunProtection(
   input: ProductionOpenCodeBackendInput,
 ): ProductionRuntimeBackendResolver["confirmRunProtection"] {
   if (!runsWindowsSupervisor(input)) return undefined;
-  let started = false;
+  let startedAt: number | undefined;
   return async (signal, correlationId): Promise<void> => {
     if (unguardedAllowed("run")) return;
-    // A helper that started once is not checked again, unless a launch found it blocked since.
-    if (started && unguardedRunQuestion() === undefined) return;
+    // A helper that started once is not checked again, unless a launch found it blocked since. The
+    // first launch after a new block finds it itself and asks then, when the run already exists.
+    const launchesBefore = refusedWindowsLaunches();
+    if (startedAt === launchesBefore && unguardedRunQuestion() === undefined) return;
+    const refusalsBefore = unguardedRunRefusals();
     const outcome = await windowsSupervisorOutcome(input, signal, correlationId);
     if (outcome === "started") {
-      started = true;
-      settleUnguardedRunQuestion();
+      startedAt = launchesBefore;
+      settleUnguardedRunQuestion(refusalsBefore, input.activityLog);
     } else if (outcome !== undefined)
       requireUnguardedRunChoice(outcome, correlationId, input.activityLog);
   };

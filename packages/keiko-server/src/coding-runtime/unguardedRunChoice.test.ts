@@ -11,23 +11,36 @@ import {
   openUnguardedCheckReason,
   requireUnguardedRunChoice,
   resetUnguardedChoice,
+  settleUnguardedRunQuestion,
   unguardedAllowed,
   unguardedCheckAnswer,
   unguardedRunQuestion,
+  unguardedRunRefusals,
+  unguardedStartReason,
   UnguardedChoiceRequiredError,
   type UnguardedOutcome,
 } from "./unguardedRunChoice.js";
 
 const log = createBufferedServerLogSink();
 
-function ask(outcome: UnguardedOutcome = "spawn-refused"): void {
+function ask(outcome: UnguardedOutcome = "spawn-refused", start = "corr-choice"): void {
   expect(() => {
-    requireUnguardedRunChoice(outcome, "corr-choice", log);
+    requireUnguardedRunChoice(outcome, start, log);
   }).toThrow(UnguardedChoiceRequiredError);
 }
 
 function lines(op: string): string[] {
   return log.events.filter((event) => event.op === op).map(formatActivityLogProofLine);
+}
+
+/** The starts and runs whose timeline shows this end of the question, in order. */
+function ended(decision: string): (string | undefined)[] {
+  return log.events
+    .filter(
+      (event) =>
+        event.op === "runtime.process-guard.choice-answered" && event.extra?.decision === decision,
+    )
+    .map((event) => event.correlationId);
 }
 
 describe("the answer to working without the Windows sandbox (ADR-0043 D21)", () => {
@@ -134,6 +147,75 @@ describe("the answer to working without the Windows sandbox (ADR-0043 D21)", () 
     expect(unguardedCheckAnswer("run-1")).toBe("decline");
     // Checks without a run of their own follow the process-wide answer.
     expect(unguardedCheckAnswer(undefined)).toBe("allow");
+  });
+
+  it.each(["before its wait noticed", "after its wait ended"])(
+    "takes a no to a run's checks after another window's yes, %s",
+    (moment) => {
+      openUnguardedCheckQuestion("run-checks-1", "spawn-refused", log);
+      const answer = { subject: "check", runId: "run-checks-1" } as const;
+      expect(answerUnguardedChoice({ ...answer, decision: "allow" }, log)).toBe(true);
+      expect(unguardedCheckAnswer("run-checks-1")).toBe("allow");
+      if (moment.startsWith("after")) closeUnguardedCheckQuestion("run-checks-1");
+      // An answered question takes no second yes, and the no counts for what has not started.
+      expect(answerUnguardedChoice({ ...answer, decision: "allow" }, log)).toBe(false);
+      expect(answerUnguardedChoice({ ...answer, decision: "decline" }, log)).toBe(true);
+      expect(unguardedCheckAnswer("run-checks-1")).toBe("decline");
+      expect(unguardedCheckAnswer("run-checks-2")).toBe("allow");
+      expect([ended("allow"), ended("decline")]).toEqual([["run-checks-1"], ["run-checks-1"]]);
+    },
+  );
+
+  it("shows the answer in the timeline of every start that asked, once", () => {
+    ask("spawn-refused", "start-corr-a");
+    ask("spawn-refused", "scheduled-wake-b");
+    answerUnguardedChoice({ subject: "run", decision: "decline" }, log);
+    expect(ended("decline")).toEqual(["start-corr-a", "scheduled-wake-b"]);
+    // Those two are over: the yes to the next start is not theirs.
+    ask("spawn-refused", "start-corr-c");
+    answerUnguardedChoice({ subject: "run", decision: "allow" }, log);
+    expect(ended("allow")).toEqual(["start-corr-c"]);
+  });
+
+  it("keeps the newest starts when very many ask before anybody answers", () => {
+    for (let start = 1; start <= 33; start += 1)
+      ask("spawn-refused", `start-corr-${String(start)}`);
+    answerUnguardedChoice({ subject: "run", decision: "allow" }, log);
+    const answered = ended("allow");
+    expect(answered).toHaveLength(32);
+    expect(answered).not.toContain("start-corr-1");
+    expect(answered).toContain("start-corr-33");
+  });
+
+  it("logs a question that ends without an answer, and none that was declined", () => {
+    settleUnguardedRunQuestion(undefined, log);
+    ask("spawn-refused", "start-corr-a");
+    settleUnguardedRunQuestion(undefined, log);
+    expect(unguardedRunQuestion()).toBeUndefined();
+    ask("spawn-refused", "start-corr-b");
+    answerUnguardedChoice({ subject: "run", decision: "decline" }, log);
+    settleUnguardedRunQuestion(undefined, log);
+    expect(ended("withdrawn")).toEqual(["start-corr-a"]);
+  });
+
+  it("keeps a question that is newer than the check that would end it", () => {
+    const before = unguardedRunRefusals();
+    ask();
+    settleUnguardedRunQuestion(before, log);
+    expect(unguardedRunQuestion()).toBe("blocked");
+    settleUnguardedRunQuestion(unguardedRunRefusals(), log);
+    expect(unguardedRunQuestion()).toBeUndefined();
+  });
+
+  it("names the reason of each refused start, not the latest one", () => {
+    ask("probe-waiting", "start-corr-a");
+    ask("spawn-refused", "start-corr-b");
+    settleUnguardedRunQuestion(undefined, log);
+    expect(["start-corr-a", "start-corr-b", "start-corr-c"].map(unguardedStartReason)).toEqual([
+      "unanswered",
+      "blocked",
+      undefined,
+    ]);
   });
 
   it("writes one line per question and answer, without content", () => {

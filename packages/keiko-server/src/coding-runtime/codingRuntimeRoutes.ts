@@ -8,6 +8,7 @@ import {
   CODING_WORKBENCH_SLOT_HOLDS,
   type CodingWorkbenchRuntimeGitOutcome,
   type CodingWorkbenchSlotHold,
+  type CodingWorkbenchUnprotectedReason,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   isSessionReadFailureCode,
@@ -94,7 +95,7 @@ import {
   runtimeServesMappedKnowledge,
   runtimeServesPods,
 } from "./opencodeAgents.js";
-import { lastUnguardedRunReason } from "./unguardedRunChoice.js";
+import { unguardedStartReason } from "./unguardedRunChoice.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -455,10 +456,9 @@ function failureResult(
   modelRefusalReason?: CodingWorkbenchModelRefusalReason,
   widenedSelectionField?: CodingWorkbenchRetryWidenedField,
   slotHold?: CodingWorkbenchSlotHold,
+  unprotectedReason?: CodingWorkbenchUnprotectedReason,
 ): RouteResult {
   const status = failureStatus(failureCode);
-  const unprotectedReason =
-    failureCode === "unprotected-choice-required" ? lastUnguardedRunReason() : undefined;
   return {
     status,
     body: {
@@ -716,6 +716,9 @@ function runtimeMutationResult(
     result.modelRefusalReason,
     result.widenedSelectionField,
     hold,
+    result.failureCode === "unprotected-choice-required"
+      ? unguardedStartReason(result.runId ?? ctx.correlationId)
+      : undefined,
   );
 }
 

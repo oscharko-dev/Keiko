@@ -2816,6 +2816,22 @@ export class CodingRuntimeOrchestrator {
     });
   }
 
+  /**
+   * The question before a start gives up anything of the run before it. Shutdown, the person leaving
+   * and a revoked session all end the check behind it instead of holding the lane until its verdict.
+   */
+  private async askBeforeStart(
+    correlationId: string | undefined,
+    left?: AbortSignal,
+  ): Promise<StartRefusal | undefined> {
+    const admission = this.beginStartAdmission(left);
+    try {
+      return await this.unprotectedStartRefusal(correlationId);
+    } finally {
+      admission.finish();
+    }
+  }
+
   /** A start given up while the question was checked must not end the open Undo window. */
   private async orGone(
     question: Promise<StartRefusal | undefined>,
@@ -2958,7 +2974,7 @@ export class CodingRuntimeOrchestrator {
       return release;
     };
     try {
-      const refused = await this.orGone(this.unprotectedStartRefusal(correlationId));
+      const refused = await this.orGone(this.askBeforeStart(correlationId));
       if (refused !== undefined) return refused;
       if (preparePrevious !== undefined && !(await preparePrevious())) {
         return slotRefusal("runtime-slot-held");
@@ -5927,10 +5943,11 @@ export class CodingRuntimeOrchestrator {
   async unprotectedBeforeUndoEnds(
     correlationId: string | undefined,
     previous: CodingRuntimeOrchestrator = this,
+    left?: AbortSignal,
   ): Promise<StartRefusal | undefined> {
     return previous.undoWindow.heldRunId() === undefined
       ? undefined
-      : this.unprotectedStartRefusal(correlationId);
+      : this.askBeforeStart(correlationId, left);
   }
 
   private async startWithTaskClaim(
@@ -6066,9 +6083,10 @@ export class CodingRuntimeOrchestrator {
       : this.admitPreparedStart(prepared, signal, recovery.continuation === "retry");
   }
 
-  private beginStartAdmission(): PendingStartAdmission {
+  private beginStartAdmission(left?: AbortSignal): PendingStartAdmission {
     const controller = new AbortController();
     const signals = [controller.signal];
+    if (left !== undefined) signals.push(left);
     if (this.startAbandoned !== undefined) signals.push(this.startAbandoned);
     if (this.startAuthority !== undefined) signals.push(this.startAuthority.signal);
     let settle: (() => void) | undefined;

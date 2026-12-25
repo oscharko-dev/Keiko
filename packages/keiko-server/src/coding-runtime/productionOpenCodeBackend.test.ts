@@ -5,6 +5,7 @@ import {
   unguardedRunQuestion,
 } from "./unguardedRunChoice.js";
 import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
+import { rememberWindowsProgramRefusal } from "./windowsProgramProbe.js";
 import { qualifiedWindowsRuntime } from "../test-support/qualified-windows-runtime.js";
 import { keikoDataFolderNames } from "../launch-directory.js";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
@@ -726,6 +727,36 @@ describe("production OpenCode backend composition", () => {
         probe.mockResolvedValue("spawn-refused");
         await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
         expect(probe).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    // The launch passed the check, but the real supervisor never proved itself: no question was open.
+    it("asks before the next run once a launch remembered a refused helper", async () => {
+      await confirming(async ({ confirm, probe }) => {
+        probe.mockResolvedValue("started");
+        await confirm(undefined, "corr");
+        rememberWindowsProgramRefusal({ path: "helper", identity: "confirm" }, "probe-mismatch");
+        expect(unguardedRunQuestion()).toBeUndefined();
+        probe.mockResolvedValue("probe-mismatch");
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+        // A good check counts again until the next refused launch.
+        probe.mockResolvedValue("started");
+        await confirm(undefined, "corr");
+        await confirm(undefined, "corr");
+        expect(probe).toHaveBeenCalledTimes(3);
+      });
+    });
+
+    it("keeps the question a launch asked while an earlier check was still going on", async () => {
+      await confirming(async ({ confirm, probe }) => {
+        probe.mockImplementationOnce(() => {
+          expect(() => {
+            requireUnguardedRunChoice("spawn-refused", "launch");
+          }).toThrow();
+          return Promise.resolve("started");
+        });
+        await confirm(undefined, "corr");
+        expect(unguardedRunQuestion()).toBe("blocked");
       });
     });
 

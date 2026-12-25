@@ -137,14 +137,20 @@ type WindowOperation =
   | "retry"
   | "status";
 
+function startLeft(
+  abandoned: AbortSignal | undefined,
+  authority: CodingRuntimeAdmissionAuthority | undefined,
+): AbortSignal | undefined {
+  return authority === undefined || abandoned === undefined
+    ? (abandoned ?? authority?.signal)
+    : AbortSignal.any([abandoned, authority.signal]);
+}
+
 function queuedAdmissionCancellation(
   abandoned: AbortSignal | undefined,
   authority: CodingRuntimeAdmissionAuthority | undefined,
 ): QueuedCodingRunCancellation<CodingRuntimeStartResult> | undefined {
-  const signal =
-    authority === undefined || abandoned === undefined
-      ? (abandoned ?? authority?.signal)
-      : AbortSignal.any([abandoned, authority.signal]);
+  const signal = startLeft(abandoned, authority);
   return signal === undefined
     ? undefined
     : {
@@ -167,10 +173,14 @@ function interactiveWindowStarts(
           const gone = (): boolean =>
             abandoned?.aborted === true || authority?.isCurrent() === false;
           if (gone()) return actor.start(body, correlationId, abandoned, authority);
-          const unprotected = await actor.unprotectedBeforeUndoEnds(correlationId, previous);
-          if (unprotected !== undefined) return unprotected;
+          const unprotected = await actor.unprotectedBeforeUndoEnds(
+            correlationId,
+            previous,
+            startLeft(abandoned, authority),
+          );
           // Given up while the question was checked: the actor answers so and Undo stays open.
           if (gone()) return actor.start(body, correlationId, abandoned, authority);
+          if (unprotected !== undefined) return unprotected;
           if (!(await preparePrecedingActor(previous)))
             return {
               ...CONFLICTING_START,
