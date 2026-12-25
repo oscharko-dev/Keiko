@@ -916,6 +916,13 @@ describe("AppShell grounding connections", () => {
           }),
         );
       expect(mocks.connectGitChangeToChat).toHaveBeenCalledOnce();
+      // The warning this step raised itself stays, also when the step is accepted.
+      await waitFor(() => {
+        expect(document.querySelector("[data-connection-notice]")).toHaveAttribute(
+          "data-tone",
+          "warn",
+        );
+      });
     },
   );
 
@@ -2696,7 +2703,47 @@ describe("AppShell grounding connections", () => {
     }
   });
 
-  it("drops a notice once a step succeeds, also when its source was already connected", async () => {
+  it.each(["source", "comparison"] as const)(
+    "drops a notice once a step succeeds: %s",
+    async (step) => {
+      const connected = chat({
+        connectedScopes: [fileScope("/repo")],
+        localKnowledgeScopes: [capsuleScope("connected-source")],
+      });
+      mocks.state.session = {
+        ...mocks.state.session!,
+        activeChat: connected,
+        chats: [connected],
+      };
+      mocks.connectGitChangeToChat.mockResolvedValue({
+        status: "connected",
+        scope: gitScope(),
+        chat: chat({ gitChangeScopes: [gitScope()], updatedAt: 4 }),
+      });
+      await renderMounted();
+      const run = async (): Promise<unknown> =>
+        step === "source"
+          ? mocks.state.workspaceOptions?.onScopeBind?.("chat-window", fileScope("/repo"))
+          : mocks.state.workspaceOptions?.onGitChangeBind?.("chat-window", {
+              baseRef: "dev",
+              headRef: "feature",
+            });
+      act(() => {
+        mocks.state.workspaceOptions?.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+      });
+      await waitFor(() => {
+        expect(document.querySelector("[data-connection-notice]")).not.toBeNull();
+      });
+
+      await act(async () => {
+        await run();
+      });
+
+      expect(document.querySelector("[data-connection-notice]")).toBeNull();
+    },
+  );
+
+  it("drops a notice once a connector step finds its source already connected", async () => {
     const source = capsuleScope("connected-source");
     const initial = chat({ localKnowledgeScopes: [source] });
     mocks.state.session = { ...mocks.state.session!, activeChat: initial, chats: [initial] };

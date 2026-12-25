@@ -368,6 +368,7 @@ const NewWindowDialog = dynamic(
 const waiting = (title: string): ConnectionNotice => ({ tone: "warn", title });
 // A step that succeeds answers the notice that was shown when it began, also when it found the
 // source already connected (messages.html#hints). A notice the step raised itself stays.
+// A Git comparison needs none of this: every accepted one sets the notice itself.
 function answering<A extends unknown[], R>(
   shown: ConnectionNotice | null,
   setNotice: Dispatch<SetStateAction<ConnectionNotice | null>>,
@@ -2884,11 +2885,7 @@ function AppShellInner(): ReactNode {
       handleConnectorBind,
     ),
     onConnectorUnbind: handleConnectorUnbind,
-    onGitChangeBind: answering(
-      sourceConnectionNotice,
-      setSourceConnectionNotice,
-      handleGitChangeBind,
-    ),
+    onGitChangeBind: handleGitChangeBind,
     onGitChangeUnbind: handleGitChangeUnbind,
     onWindowLimitReached: reportWindowLimit,
   });
