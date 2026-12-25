@@ -116,12 +116,23 @@ describe("Coding Workbench body notice flow", () => {
     const notices = cssBlock("\n.cmpHeadNotices");
 
     expect(notices).toContain("flex: 0 1 auto;");
-    expect(notices).toContain("min-height: min(100%, var(--workbench-head-notice-floor));");
+    expect(notices).toContain("min-height: 0;");
     expect(notices).toContain("overflow-y: auto;");
     expect(cssBlock(".cmpHeadNotices:empty")).toContain("display: none;");
-    expect(
-      cssBlock(".cmpHeadNotices:not(:empty) ~ .sessionStream").replace(/\s+/gu, " "),
-    ).toContain(
+    expect(cssBlock("\n.cmpHeadNotices:not(:empty) ~ .sessionStream")).toContain(
+      "min-height: var(--workbench-stream-floor, 3rem);",
+    );
+  });
+
+  // The notice's button stays within reach, but a waiting decision comes first.
+  it("keeps the room of a button for the head notices while no decision waits", () => {
+    const calm =
+      '\n.session:has(.cmpDockNotices[data-decision="false"]) .cmpHeadNotices:not(:empty)';
+
+    expect(cssBlock(calm)).toContain(
+      "min-height: min(100%, calc(var(--control-height) + var(--space-1)));",
+    );
+    expect(cssBlock(`${calm} ~ .sessionStream`).replace(/\s+/gu, " ")).toContain(
       "min-height: min( var(--workbench-stream-floor, 3rem), calc(100% - var(--control-height) - var(--space-1)) );",
     );
   });

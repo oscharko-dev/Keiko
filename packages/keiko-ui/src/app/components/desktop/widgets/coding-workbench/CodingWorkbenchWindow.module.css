@@ -479,10 +479,8 @@
 /* The failed reads that stand below the header. In a short window they give way and scroll here, so
    the input, Stop and a waiting decision stay in view (design-system/coding-workbench-frame.html). */
 .cmpHeadNotices {
-  /* A button with its focus ring. */
-  --workbench-head-notice-floor: calc(var(--control-height) + var(--space-1));
   flex: 0 1 auto;
-  min-height: min(100%, var(--workbench-head-notice-floor));
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -491,9 +489,18 @@
   display: none;
 }
 
-/* The notice gives way before the conversation loses its readable rest, but its action stays within
-   reach: where both do not fit, the conversation yields a button with its focus ring. */
+/* The notice gives way before the conversation loses its readable rest. */
 .cmpHeadNotices:not(:empty) ~ .sessionStream {
+  min-height: var(--workbench-stream-floor, 3rem);
+}
+
+/* While no decision waits, its action stays within reach all the same: where both do not fit, the
+   conversation yields a button with its focus ring. */
+.session:has(.cmpDockNotices[data-decision="false"]) .cmpHeadNotices:not(:empty) {
+  min-height: min(100%, calc(var(--control-height) + var(--space-1)));
+}
+
+.session:has(.cmpDockNotices[data-decision="false"]) .cmpHeadNotices:not(:empty) ~ .sessionStream {
   min-height: min(
     var(--workbench-stream-floor, 3rem),
     calc(100% - var(--control-height) - var(--space-1))
