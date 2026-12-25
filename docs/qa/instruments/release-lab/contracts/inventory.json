@@ -298,6 +298,37 @@
     ]
   },
   {
+    "id": "local-pod-broad-folder",
+    "lines": [28, 31],
+    "sha256": "7cff1a244b107ea1170fad88d50e98914330d6906a048a41f9ff40d14a8c5e1e",
+    "promise": "Save no broad folder on connect or rebind until the request confirms it.",
+    "surface": "server",
+    "cases": [
+      {
+        "positive": {
+          "path": "packages/keiko-server/src/local-knowledge-handlers.logging.test.ts",
+          "title": "adds the broad folder once the request confirms it",
+          "proofSha256": "ca0fc0439d6da02be5fff2ae4e3be787dfd87a36e6984ae91cfbbb3f2904ee51"
+        },
+        "negative": {
+          "path": "packages/keiko-server/src/local-knowledge-handlers.logging.test.ts",
+          "title": "answers a broad folder with its file count, adds nothing and records why",
+          "proofSha256": "8942a22cd066ee539c0fb22f835c69ecc1f98516e1caaa13e87adb70117d53bf"
+        },
+        "breaks": "A broad folder sent without confirmation must answer with its file count and add no source.",
+        "mocks": ["fixture handler dependencies"],
+        "pathKind": "server"
+      }
+    ],
+    "support": [
+      {
+        "path": "packages/keiko-server/src/local-knowledge-handlers.logging.test.ts",
+        "title": "asks the same question when a source is moved to a broad folder",
+        "proofSha256": "f756516697a58cc17c347ffb574d51c02e87a656a78cb352ec68d5d8600841a1"
+      }
+    ]
+  },
+  {
     "id": "checkout-gates",
     "lines": [33, 46],
     "sha256": "20f51e02906591209f5cb36e3feaf1264c7c142cd84c9b80af900095e65e6ddb",
@@ -6942,9 +6973,9 @@
   },
   {
     "id": "history-isolation",
-    "lines": [695, 696],
-    "sha256": "d8eef4975955b044686d149cb4cf43f96f19fb261eed2f04279fae763c8a2ec0",
-    "promise": "Refuse missing, expired or ambiguous required state and isolate configuration generations.",
+    "lines": [700, 704],
+    "sha256": "54d7d09a7438b40f9b91c523e7ff68b6eb7335ba17ee43e4720cec237ab0c645",
+    "promise": "Send the steps up to a gap in required state as marked text without reasoning and isolate configuration generations.",
     "surface": "owner",
     "cases": [
       {
@@ -6956,9 +6987,24 @@
         "negative": {
           "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
           "title": "refuses conflicts when pre-existing refinement caches join",
-          "proofSha256": "1e6a3e4216392921df8367ea9e94ac65860fc10b1a5ebce649b72e088730dae4"
+          "proofSha256": "4fdbf36da4f81f77a2c8a03dd234655ee55d2eff24b25f53d6d6bc15f4db832e"
         },
         "breaks": "Conflicting state in two joined refinements must fail closed.",
+        "mocks": ["gateway clock", "synthetic model responses"],
+        "pathKind": "owner"
+      },
+      {
+        "positive": {
+          "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
+          "title": "ignores untrusted echoed reasoning and refuses missing scope or state",
+          "proofSha256": "db198c1ddedb9a654d7d05007b6a7e844c6a717eaea00ca8c9bc751c5b413fd9"
+        },
+        "negative": {
+          "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
+          "title": "bounds retained entries and removes their tool-call lookup indexes",
+          "proofSha256": "1ea01208cc8ef6c6cd36240034fc333a9cf9c4267aaa132043f6065c2f7e934f"
+        },
+        "breaks": "Missing or evicted state must send neither reasoning nor the assistant step as protocol history.",
         "mocks": ["gateway clock", "synthetic model responses"],
         "pathKind": "owner"
       }

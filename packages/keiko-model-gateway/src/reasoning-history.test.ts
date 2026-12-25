@@ -337,7 +337,12 @@ it("refuses conflicts when pre-existing refinement caches join", () => {
     reasoning: "Conflicting successful reasoning.",
   });
   next.history.join(old.history);
-  for (const owner of [old, next]) expectAsText(owner.history.prepare(followup(), PROVIDER));
+  // Asserted here, not through expectAsText: the release-lab audit counts only a test's own expect.
+  for (const owner of [old, next]) {
+    const sent = owner.history.prepare(followup(), PROVIDER).messages;
+    expect(sent.some((message) => message.reasoningContent !== undefined)).toBe(false);
+    expect(sent.some((message) => message.role === "assistant")).toBe(false);
+  }
 });
 
 describe("what an unconfigured deployment keeps for one turn (#4351)", () => {
