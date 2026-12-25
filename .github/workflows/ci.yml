@@ -1875,7 +1875,39 @@ jobs:
           retention-days: 7
 
   # Checks our own Mac proves for exactly this tree (docs/qa/local-ci.md). Verifier and register are
-  # dev's.
+  # dev's
+
+  # Who answers the macOS leg of cross-platform-smoke: our Mac, by a signed proof, or a hosted Mac.
+  # The Mac proves a head after its push, so a pull request waits here for the proof, at most the
+  # minutes below; without one a hosted Mac does the leg. `dev` does not wait. The way back is the
+  # repository variable KEIKO_MAC_PROOF=off (docs/qa/local-ci.md).
+  mac-smoke-proof:
+    name: Mac smoke proof
+    needs: [change-scope, verified-tree]
+    if: ${{ needs.change-scope.outputs.documentation-only != 'true' && !contains(needs.verified-tree.outputs.proven-gates, ',cross-platform-smoke,') && vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      ours: ${{ contains(steps.decide.outputs.covered, '"mac-arm64-smoke"') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      # Nothing of the change runs in this job, as in `mac-proof`.
+      - id: decide
+        name: Wait for the signed proof of our Mac
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          WAIT_MINUTES: ${{ github.event_name == 'pull_request' && '30' || '0' }}
+        run: |
+          git fetch --quiet --no-tags origin refs/heads/dev
+          if git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"; then
+            node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --await mac-arm64-smoke --wait-minutes "$WAIT_MINUTES"
+          fi.
   mac-proof:
     name: Mac proof
     needs: verified-tree
@@ -2495,7 +2527,7 @@ jobs:
     # Roughly half of a run's weighted runner minutes (macOS bills 10x, Windows 2x). A change that
     # touches no code, manifest, lockfile, workflow or test cannot alter how the product builds and
     # installs on another operating system.
-    needs: [change-scope, verified-tree, coverage-first]
+    needs: [change-scope, verified-tree, coverage-first, mac-smoke-proof]
     # `!cancelled()` is load-bearing: without it a change-scope job that fails for its own reasons
     # would skip this matrix. The aggregate still fails closed on the classifier failure; running the
     # matrix preserves diagnostic evidence instead of hiding a second defect behind the first one.
@@ -2517,30 +2549,50 @@ jobs:
         # Windows install smoke only; change scope names the excluded legs.
         # On `dev` a leg the pull-request run proved is left out as well (ADR-0178 D9).
         exclude: ${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}
-    runs-on: ${{ matrix.os }}
+    # Where a proof of our Mac covers the macOS leg, it runs on Linux, passes with that proof for this
+    # exact tree and is red without it (docs/qa/local-ci.md).
+    runs-on: ${{ matrix.os == 'macos-latest' && needs.mac-smoke-proof.outputs.ours == 'true' && 'ubuntu-latest' || matrix.os }}
     # Healthy Windows legs took 27-43 min (2026-12-03/04) and a slow hosted runner runs every step
     # about 1.7x longer, so 45 min ended healthy work. Only Windows adds time for a cold toolchain install.
     timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 105 || 75 }}
     permissions:
       contents: read
+    env:
+      OURS: ${{ matrix.os == 'macos-latest' && needs.mac-smoke-proof.outputs.ours == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+          fetch-depth: ${{ env.OURS == 'true' && '0' || '1' }}
+      # Asked here, not only in mac-smoke-proof: a re-run of this job sees the state of its own moment.
+      - name: Require the signed proof of our Mac
+        if: env.OURS == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --quiet --no-tags origin refs/heads/dev
+          git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"
+          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require mac-arm64-smoke
+          # A verifier without --require ends with 0 whatever it found: the check must be named.
+          grep -q '^covered=.*"mac-arm64-smoke"' "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: env.OURS != 'true'
         with:
           node-version: "26.13.1"
           package-manager-cache: false
       - name: Verify pull-request merge candidate consistency
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ env.OURS != 'true' && github.event_name == 'pull_request' }}
         env:
           KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Verify governed Node.js and npm toolchain
+        if: env.OURS != 'true'
         run: node scripts/check-runtime-toolchain.mjs --exact
-      - run: npm ci --ignore-scripts
+      - name: Install dependencies
+        if: env.OURS != 'true'
+        run: npm ci --ignore-scripts
       - name: Verify productive native sources on macOS
         if: runner.os == 'macOS'
         run: npm run check:native:macos
@@ -2551,9 +2603,10 @@ jobs:
         if: runner.os == 'Windows' && matrix.leg == 'full'
         run: npm run typecheck
       - name: Provision the approved USearch native runtime
+        if: env.OURS != 'true'
         run: npm run provision:usearch
       - name: Verify local paths, timezone and runtime selection on this OS
-        if: matrix.leg == 'full'
+        if: env.OURS != 'true' && matrix.leg == 'full'
         env:
           TZ: Europe/Berlin
         run: >-
@@ -2570,17 +2623,20 @@ jobs:
           scripts/__tests__/check-activity-log.test.mjs
           scripts/__tests__/qualify-npm-folder-package.test.mjs
       - name: Build
+        if: env.OURS != 'true'
         run: npm run build
       # Two separate steps (not one multi-line run): on the Windows runner the default shell is
       # PowerShell, which only surfaces the exit code of the LAST line of a multi-line `run`; as
       # discrete steps each command's failure fails the job on every OS.
       - name: Prepare packaged CLI
+        if: env.OURS != 'true'
         run: npm run prepare:bin
       - name: Build UI (static export)
         # Only the install smokes read the export, and on Windows they are legs of their own.
-        if: runner.os != 'Windows' || matrix.leg != 'full'
+        if: env.OURS != 'true' && (runner.os != 'Windows' || matrix.leg != 'full')
         run: npm run build:ui
       - name: Prepare trusted Corepack from the locked dependency tree
+        if: env.OURS != 'true'
         shell: bash
         run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
       - name: Put the Windows install smoke on the fast drive
@@ -2594,11 +2650,11 @@ jobs:
       - name: Prepare the offline smoke (pinned Yarn + vendor seed) (#3130)
         # The only step in the smoke flow that may reach the package-manager host. The child call
         # is already bounded inside the script; this bounds anything outside it.
-        if: runner.os != 'Windows' || matrix.leg != 'full'
+        if: env.OURS != 'true' && (runner.os != 'Windows' || matrix.leg != 'full')
         timeout-minutes: 10
         run: npm run provision:smoke
-      - name: Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)
-        if: (matrix.leg == 'install' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows')
+      - name: "Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)"
+        if: env.OURS != 'true' && ((matrix.leg == 'install' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows'))
         env:
           # Pack the dist already built by the steps above instead of re-running the Linux-oriented
           # `prepack` publish gate (arch-check / package-surface / supply-chain shell out to npx/npm
@@ -2607,7 +2663,7 @@ jobs:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install
       - name: Installable-package smoke with native optional dependencies
-        if: (matrix.leg == 'install-optional' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows')
+        if: env.OURS != 'true' && ((matrix.leg == 'install-optional' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows'))
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install:optional

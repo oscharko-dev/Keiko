@@ -1718,6 +1718,87 @@ describe("this repository", () => {
     }
   });
 
+  describe("the macOS smoke leg", () => {
+    const smoke = () => parse(workflow).jobs["cross-platform-smoke"];
+    const deciding = () => parse(workflow).jobs["mac-smoke-proof"];
+    const scopeFor = (os, ours) =>
+      expressionScope({
+        matrix: { os, leg: "full" },
+        needs: {
+          "mac-smoke-proof": { result: "success", outputs: ours === undefined ? {} : { ours } },
+        },
+      });
+
+    it.each([
+      ["macos-latest", "true", "ubuntu-latest"],
+      ["macos-latest", "false", "macos-latest"],
+      // The switch is off, the job failed, or a fork: nothing was said.
+      ["macos-latest", undefined, "macos-latest"],
+      ["windows-latest", "true", "windows-latest"],
+    ])("runs %s on the right machine when ours is %s", (os, ours, runner) => {
+      expect(interpolate(smoke()["runs-on"], scopeFor(os, ours))).toBe(runner);
+      expect(interpolate(smoke().env.OURS, scopeFor(os, ours))).toBe(
+        os === "macos-latest" && ours === "true",
+      );
+    });
+
+    it("runs nothing of the change where our Mac answers", () => {
+      const rest = smoke().steps.filter(
+        (step) => step.name !== require && !step.uses?.startsWith("actions/checkout@"),
+      );
+      for (const step of rest) {
+        // A step for Windows or macOS does not start on the Linux runner that asks for the proof.
+        expect(step.if, step.name ?? step.uses).toMatch(
+          /^env\.OURS != 'true'|\$\{\{ env\.OURS != 'true'|runner\.os == '(?:Windows|macOS)'/u,
+        );
+      }
+    });
+
+    it("asks dev's verifier after the wait and again in the leg, for the same check", () => {
+      const decide = deciding().steps.at(-1);
+      const required = smoke().steps.find((step) => step.name === require);
+      for (const step of [decide, required]) {
+        expect(step.env.BASE_SHA).toBe(
+          "${{ github.event.pull_request.base.sha || github.event.before }}",
+        );
+        expect(step.run).toContain("git show FETCH_HEAD:scripts/verify-mac-proof.mjs");
+      }
+      expect(decide.run).toContain('--await mac-arm64-smoke --wait-minutes "$WAIT_MINUTES"');
+      // Only a pull request waits; `dev` takes what counts at that moment.
+      expect(decide.env.WAIT_MINUTES).toBe(
+        "${{ github.event_name == 'pull_request' && '30' || '0' }}",
+      );
+      expect(deciding()["timeout-minutes"]).toBeGreaterThan(30);
+      expect(required.if).toBe("env.OURS == 'true'");
+      expect(required.run).toContain("--require mac-arm64-smoke");
+      expect(required.run).not.toContain("|");
+      expect(required.run.trim().split("\n").at(-1)).toBe(
+        `grep -q '^covered=.*"mac-arm64-smoke"' "$GITHUB_OUTPUT"`,
+      );
+    });
+
+    it("answers ours only from a proof that counts, never from the mere chance of one", () => {
+      expect(deciding().outputs).toEqual({
+        ours: "${{ contains(steps.decide.outputs.covered, '\"mac-arm64-smoke\"') }}",
+      });
+      expect(deciding().steps.map(({ uses, id }) => uses?.split("@")[0] ?? id)).toEqual([
+        "actions/checkout",
+        "decide",
+      ]);
+      // A hosted Mac does the leg when this job is skipped or fails.
+      expect(smoke().if).toContain("!cancelled()");
+      expect(smoke().needs).toContain("mac-smoke-proof");
+    });
+
+    it("registers a release as checked on a hosted Mac", () => {
+      expect(own.checks.find(({ id }) => id === "mac-arm64-smoke")).toMatchObject({
+        job: "cross-platform-smoke",
+        leg: { os: "macos-latest", leg: "full" },
+        hostedRelease: true,
+      });
+    });
+  });
+
   it.each([
     ["true", "ubuntu-latest"],
     ["false", "macos-26"],

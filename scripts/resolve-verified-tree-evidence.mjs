@@ -73,18 +73,25 @@ export const REUSABLE_GATES = Object.freeze({
   "ui-journeys": { name: "ui journeys" },
 });
 
-// The one leg whose success a signed proof from the project's Mac gives, and the step that asks for it.
+// The legs whose success a signed proof from the project's Mac gives, and the step that asks for it.
 // Such a success is not lent: on `dev` the switch, the key and the signer of that moment decide. A
 // coverage leg that restored the Mac's files is lent like any other (docs/qa/local-ci.md).
 export const MAC_PROOF_JOB = "Portable secure-read smoke (macos-arm64)";
+export const MAC_SMOKE_JOB = "Cross-platform smoke (macos-latest)";
+const PROOF_JOBS = Object.freeze([MAC_PROOF_JOB, MAC_SMOKE_JOB]);
 export const MAC_PROOF_STEP = "Require the signed proof of our Mac";
 
 /** Whether this success may rest on a Mac proof. A job without readable steps counts as one that may. */
 function mayRestOnMacProof(job) {
   const { name, steps } = /** @type {{ name?: unknown, steps?: unknown }} */ (job);
-  if (name !== MAC_PROOF_JOB) return false;
+  if (typeof name !== "string" || !PROOF_JOBS.includes(name)) return false;
   if (!Array.isArray(steps) || steps.length === 0) return true;
   return steps.some((step) => step?.name === MAC_PROOF_STEP && step.conclusion !== "skipped");
+}
+
+function readByPrefix(job) {
+  const { name } = /** @type {{ name: string }} */ (job);
+  return REUSED_JOB_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 
 /**
@@ -360,9 +367,14 @@ export async function candidateProvedEveryReusedJob(
   if (!Array.isArray(jobs)) {
     return false;
   }
+  const passed = jobs.filter(
+    (job) => /** @type {{ conclusion?: unknown }} */ (job).conclusion === "success",
+  );
+  // A matrix read by its prefix is proven by the legs that ran, so the leg that rests on a proof
+  // would hide behind its neighbours: it speaks against the whole run.
+  if (passed.some((job) => mayRestOnMacProof(job) && readByPrefix(job))) return false;
   const succeeded = new Set(
-    jobs
-      .filter((job) => /** @type {{ conclusion?: unknown }} */ (job).conclusion === "success")
+    passed
       .filter((job) => !mayRestOnMacProof(job))
       .map((job) => /** @type {{ name?: unknown }} */ (job).name)
       .filter((name) => typeof name === "string"),
