@@ -426,6 +426,8 @@ function notRun({ leftOut, affected, untested }) {
       : undefined,
     "the test configurations that keiko-editor and keiko-sandbox hold themselves",
     "the browser journeys and lint",
+    "SonarSource's analyzer (npm run gates:sonar, needs Docker): check:sonar-rules holds only a " +
+      "part of its rules",
     `${String(leftOut.length)} other commands of the Linux jobs (--list)`,
   ].filter(Boolean);
 }

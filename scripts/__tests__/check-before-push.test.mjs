@@ -333,6 +333,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain("✔ npm run check:a");
     expect(printed).toContain("NOT RUN here:");
     expect(printed).toContain("1 other commands of the Linux jobs");
+    // It is no workflow command, so no list of those would name it.
+    expect(printed).toContain("SonarSource's analyzer (npm run gates:sonar, needs Docker)");
   }, 30_000);
 
   it("is red without a review record, and only hints for a contributor", async () => {
