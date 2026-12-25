@@ -110,16 +110,16 @@ describe("stream redaction releases finished prose lines", () => {
         `Hinweis: ok\nMIIabcdefgh\n${fence}\n${end}\n`,
         `Hinweis: ok\n${begin}\n${fence}\n> MIIabcdefgh\n${end}\n`,
       ]) {
-        for (const stream of [
-          floorStream(),
-          createStreamingRedactor(floor),
-          createStreamingRedactor(redact),
-        ]) {
+        const strict = createStreamingRedactor(redact);
+        for (const stream of [floorStream(), createStreamingRedactor(floor), strict]) {
           const shown = text
             .split(/(?<=\n)/u)
             .map((line) => stream.push(line))
             .join("");
           expect(shown).not.toContain("MIIabcdefgh");
+          // Nothing is dropped either: what was held back comes out as the whole text does.
+          const whole = stream === strict ? redact(text) : floor(text);
+          expect(shown + stream.finish()).toBe(whole);
         }
       }
     },
