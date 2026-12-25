@@ -284,7 +284,10 @@ function previewHeaderName(
 ): string {
   if (error?.denied === true) return t("filePreview.hiddenFile");
   if (preview !== null) return preview.name;
-  return error === null ? t("filePreview.headerLoading") : t("filePreview.previewUnavailable");
+  if (error === null) return t("filePreview.headerLoading");
+  return error.sessionWait === true
+    ? t("filePreview.headerWaiting")
+    : t("filePreview.previewUnavailable");
 }
 
 function previewLanguageLabel(
@@ -294,7 +297,8 @@ function previewLanguageLabel(
 ): string {
   if (preview !== null) return previewKindLabel(preview, t);
   if (error?.denied === true) return t("filePreview.lang.denied");
-  return error === null ? t("filePreview.lang.loading") : t("filePreview.lang.error");
+  if (error === null) return t("filePreview.lang.loading");
+  return error.sessionWait === true ? t("filePreview.lang.waiting") : t("filePreview.lang.error");
 }
 
 function refreshStatusLabel(status: PreviewRefreshStatus, t: I18nTranslate): string {
@@ -1044,8 +1048,11 @@ export function FilePreview({
         settle(undefined, "failed");
         noteSessionRefusal(err);
         if (previewFailureInvalidatesResponse(err)) setPreview(null);
-        setError(classifyError(err, correlationId));
-        updateManualRefreshStatus(isManualRefresh, "failed", setRefreshStatus);
+        const failure = classifyError(err, correlationId);
+        setError(failure);
+        // A refresh that waits for a connected browser did not fail: the card in the body says so.
+        const status = failure.sessionWait === true ? "idle" : "failed";
+        updateManualRefreshStatus(isManualRefresh, status, setRefreshStatus);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

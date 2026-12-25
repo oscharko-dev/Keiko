@@ -309,7 +309,8 @@ function useTaskSchedules(
     followRun();
   }, [reread, followRun]);
   useWakeReread(taskId === undefined ? NO_SCHEDULES : schedules, settledReads, rereadDue);
-  const action = useScheduleAction(taskId, runActive, { followRun, runReads }, reread);
+  const ports = { followRun, runReads, reread, settleList };
+  const action = useScheduleAction(taskId, runActive, ports);
   return {
     schedules,
     ...action,
@@ -368,14 +369,18 @@ function useEndedHold(
   }, [runActive, runReads, setHeldFor]);
 }
 
+interface ScheduleActionPorts extends RunFollow {
+  readonly reread: () => void;
+  readonly settleList: (error: unknown) => void;
+}
+
 // Pause, resume or delete one schedule. The task whose last change failed keeps its alert through
 // the list read that follows, and another task never shows it; a change the server held back
 // because a run holds the task is a wait, which a settled run ends.
 function useScheduleAction(
   taskId: string | undefined,
   runActive: boolean,
-  { followRun, runReads }: RunFollow,
-  reread: () => void,
+  { followRun, runReads, reread, settleList }: ScheduleActionPorts,
 ): Omit<ScheduleView, "schedules" | "loading" | "listFailed" | "sessionWait"> {
   const [failedFor, setFailedFor] = useState<string | undefined>(undefined);
   // `reads` is the count of shown run reads when the change was held: a later one settles it.
@@ -397,6 +402,8 @@ function useScheduleAction(
         const hold = heldBy(error);
         setFailedFor(hold === undefined ? taskId : undefined);
         setHeldFor(hold === undefined ? undefined : { taskId, hold, reads: shownReads.current });
+        // The list cannot be read either: its wait stands at once, before the failed change is said.
+        if (isBrowserSessionWait(error)) settleList(error);
         if (hold === undefined) reportScheduleFailure(action, error);
         // Only a run's hold ends with a run this window can read; the undo hold waits for a start.
         else if (hold === "run") followRun();
@@ -405,7 +412,7 @@ function useScheduleAction(
         reread();
       }
     },
-    [taskId, followRun, reread],
+    [taskId, followRun, reread, settleList],
   );
   useEndedHold(runActive, runReads, setHeldFor);
   // Reading the list again answers the failed change: it shows what the schedule is now.

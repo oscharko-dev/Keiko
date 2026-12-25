@@ -572,8 +572,8 @@ function DirectoryFailure({
   readonly onRetry: () => void;
   readonly t: I18nTranslate;
 }): ReactNode {
-  if (state === undefined || state.error === null) return null;
-  if (state.sessionWait === true) return <BrowserSessionWait />;
+  // The wait for a connected browser is said once for the window (`FilesSessionWait`).
+  if (state === undefined || state.error === null || state.sessionWait === true) return null;
   return (
     <div className="files-error" role="alert" style={{ marginLeft: indent }}>
       <span>{state.error}</span>
@@ -589,6 +589,20 @@ function DirectoryFailure({
           <SupportReportButton correlationId={state.correlationId} compact />
         </>
       )}
+    </div>
+  );
+}
+
+/** One calm notice above the tree, however many folders wait for a connected browser. */
+function FilesSessionWait({
+  directories,
+}: {
+  readonly directories: Readonly<Record<string, DirectoryState>>;
+}): ReactNode {
+  if (!Object.values(directories).some((state) => state.sessionWait === true)) return null;
+  return (
+    <div className={presentationStyles.cmpSessionWait}>
+      <BrowserSessionWait />
     </div>
   );
 }
@@ -3118,6 +3132,7 @@ export function FilesWidget({
           {t("filesWidget.tree.unreadableLinkReason")}
         </span>
       ) : null}
+      <FilesSessionWait directories={directories} />
       {renderRootTree()}
       {renderContextMenu()}
       {renderDeleteDialog()}

@@ -4329,6 +4329,37 @@ describe("Files reads refused while the session was gone", () => {
     expect(screen.queryByText(/not connected/u)).not.toBeInTheDocument();
   });
 
+  it("says the wait once, however many open folders were refused", async () => {
+    const folder = (path: string): FilesTreeEntry => ({
+      name: path,
+      path,
+      kind: "directory",
+      extension: null,
+      readable: true,
+    });
+    vi.mocked(fetchFilesTree)
+      .mockReset()
+      .mockImplementation((_root, path = "") =>
+        path === ""
+          ? Promise.resolve({
+              root: "/repo",
+              path,
+              entries: [folder("docs"), folder("src")],
+              truncated: false,
+            })
+          : Promise.reject(refused),
+      );
+    render(<FilesWidget root="/repo" />);
+    await screen.findByRole("treeitem", { name: /^src$/u });
+    await userEvent.click(caretButton("docs"));
+    await userEvent.click(caretButton("src"));
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(3));
+
+    expect(await screen.findAllByText(/not connected/u)).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Connect browser" })).toHaveLength(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("forgets the refused folders of a root it left", async () => {
     vi.mocked(fetchFilesTree)
       .mockReset()

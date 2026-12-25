@@ -849,8 +849,9 @@ export function SettingsPanel({
   }, [advanceConfigGeneration]);
 
   useEffect(() => {
-    // A Chat's model pick or answered turn changes the default a new Chat starts with. Every such
-    // change is published as a chat upsert (`notifyChatUpsert`), so the row never names an earlier one.
+    // An answered turn, or a new Chat with a picked model, changes the default a new Chat starts
+    // with. This window hears of its own Chats as an upsert (`notifyChatUpsert`); a change made in
+    // another window shows with the next load.
     const onModelReadinessUpdated = (): void => {
       resetModelRequestCache();
       setReloadTick((tick) => tick + 1);

@@ -351,9 +351,24 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
 
     // The session is gone for the change and for the read after it: one calm wait.
     vi.mocked(controlCodingSchedule).mockRejectedValue(lost);
-    vi.mocked(fetchCodingSchedules).mockRejectedValueOnce(lost);
+    let refuseList = (_error: unknown): void => undefined;
+    vi.mocked(fetchCodingSchedules).mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        refuseList = reject;
+      }),
+    );
     fireEvent.click(pause);
-    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    // The wait stands before the list has answered; no failure is announced on the way to it.
+    await waitFor(() => {
+      expect(fetchCodingSchedules).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await act(async () => {
+      refuseList(lost);
+      await Promise.resolve();
+    });
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     // Back again, the list still shows the schedule active, and the change is not sent by itself.

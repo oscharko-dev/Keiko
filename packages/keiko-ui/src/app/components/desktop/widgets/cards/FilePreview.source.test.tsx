@@ -627,11 +627,27 @@ describe("a preview refused while the session was gone", () => {
     // The wait is no failure of the file: no alert, no report.
     expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Preview waiting")).toBeInTheDocument();
+    expect(screen.getByText("waiting")).toBeInTheDocument();
+    expect(screen.queryByText(/^(?:error|Preview unavailable)$/u)).toBeNull();
 
     await act(async () => {
       notifyCodingAppSessionActive();
     });
 
     await waitFor(() => expect(fetchFilesPreview).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps the shown file and calls no refresh failed", async () => {
+    vi.mocked(fetchFilesPreview)
+      .mockResolvedValueOnce(textPreview())
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "x", 401));
+    render(<FilePreview root="/repo" path="manual.html" onClose={() => undefined} />);
+    const refresh = await screen.findByRole("button", { name: "Refresh preview" });
+    await waitFor(() => expect(refresh).toBeEnabled());
+    fireEvent.click(refresh);
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByText("Refresh failed")).toBeNull();
+    expect(refresh).toHaveAttribute("data-state", "idle");
   });
 });
