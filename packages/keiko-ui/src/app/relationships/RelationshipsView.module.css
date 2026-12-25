@@ -9,6 +9,14 @@
   overflow: hidden;
 }
 
+/* Each pane is the containing block of its own hidden labels (`visually-hidden` is positioned).
+   Without it a label far down in a pane scrolled the whole window, whose second scrollbar then took
+   its width from the list (#4894). */
+.cmpListPane,
+.cmpDetailPane {
+  position: relative;
+}
+
 .cmpListPane {
   flex: 0 0 280px;
   border-inline-end: 1px solid var(--line);

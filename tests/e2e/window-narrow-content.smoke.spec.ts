@@ -117,6 +117,13 @@ async function unreadable(frame: Locator): Promise<readonly string[]> {
   });
 }
 
+/** How far the window's body scrolls although its panes scroll on their own: a second scrollbar. */
+async function windowOverscroll(frame: Locator): Promise<number> {
+  return frame
+    .locator(".win-body")
+    .evaluate((body) => Math.max(0, body.scrollHeight - body.clientHeight));
+}
+
 for (const width of [360, 700]) {
   test(`Relationships window at ${String(width)}px @smoke — list and inspector stay readable`, async ({
     page,
@@ -133,6 +140,8 @@ for (const width of [360, 700]) {
     await expect(frame.getByText("Kardinalität")).toBeVisible();
     // The clicked row stays where it was: selecting never resizes the list.
     expect(await listPane.boundingBox()).toEqual(before);
+    // Read apart from the width: a headless Chromium draws no scrollbar that would take it.
+    expect(await windowOverscroll(frame)).toBe(0);
     expect(await unreadable(frame)).toEqual([]);
 
     await frame.getByTestId("view-impact-btn").click();
@@ -147,6 +156,7 @@ for (const width of [360, 700]) {
     await frame.getByRole("button", { name: /health|integrität|graph/iu }).click();
     await expect(frame.getByText(/Geprüft am/u)).toBeVisible();
     expect(await unreadable(frame)).toEqual([]);
+    expect(await windowOverscroll(frame)).toBe(0);
   });
 }
 
