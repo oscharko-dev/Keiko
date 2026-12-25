@@ -678,7 +678,7 @@
     ],
     [
       "scripts/installable-package-smoke.mjs",
-      "2fbe81b149b8d941c1983ccd353bc4cf47da1d2de43385e01d7f4734df0af1aa"
+      "fbf6015eb72198a2009fed2a8089c8abd7c6dfe776d8bc3bcc6eba069896a5d1"
     ],
     [
       "scripts/testing/release-lab/folders/archives.mjs",

@@ -299,7 +299,7 @@
   },
   {
     "id": "checkout-gates",
-    "lines": [28, 41],
+    "lines": [33, 46],
     "sha256": "20f51e02906591209f5cb36e3feaf1264c7c142cd84c9b80af900095e65e6ddb",
     "promise": "Install from the root lock and provision native dependencies before building, checking and testing.",
     "surface": "binary",
@@ -327,7 +327,7 @@
   },
   {
     "id": "portable-admission",
-    "lines": [43, 47],
+    "lines": [48, 52],
     "sha256": "5227ce6290ce6b6433cc8c1931304dba5bcf56364a305370af188f08f3576bdf",
     "promise": "Verify exact macOS handoff digests, registration, signatures, containment and process ownership.",
     "surface": "binary",
@@ -391,7 +391,7 @@
   },
   {
     "id": "portable-unsigned",
-    "lines": [48, 49],
+    "lines": [53, 54],
     "sha256": "f7078dffdf012a7977b565078aae3240986959808e44e6b79875865304ae3cbd",
     "promise": "Accept unsigned portable updates without a subscription while reporting optional Apple evidence accurately.",
     "surface": "binary",
@@ -420,7 +420,7 @@
   },
   {
     "id": "standalone-payload",
-    "lines": [51, 56],
+    "lines": [56, 61],
     "sha256": "f4d10c7fdf8faaa03344c99c4c90955d0fb55f6ee29f82877397803124de4552",
     "promise": "Wrap a verified unchanged portable archive without installation prompts or startup downloads.",
     "surface": "binary",
@@ -475,7 +475,7 @@
   },
   {
     "id": "program-directory",
-    "lines": [57, 61],
+    "lines": [62, 66],
     "sha256": "46185b86bd5bae79a3cc8c906431517da9f85e4562d463a660368f677844d142",
     "promise": "Neither folder form seeds a default project or admits the program directory as a readable workspace.",
     "surface": "server",
@@ -526,7 +526,7 @@
   },
   {
     "id": "standalone-secrets",
-    "lines": [62, 65],
+    "lines": [67, 70],
     "sha256": "2a958e52836882f9ad7ce037e2a0ec7cb48b2eb91b484bbc7da57f6553735e55",
     "promise": "Deny keiko.config.json and vault names regardless of directory.",
     "surface": "owner",
@@ -557,7 +557,7 @@
   },
   {
     "id": "latest-standalone",
-    "lines": [67, 69],
+    "lines": [72, 74],
     "sha256": "1a40f8f13f35da746730f6228709660f6e292035977151d73de918857e315955",
     "promise": "Publish each generic desktop package alongside the corresponding stable archive.",
     "surface": "archive",
@@ -585,7 +585,7 @@
   },
   {
     "id": "standalone-name",
-    "lines": [70, 73],
+    "lines": [75, 78],
     "sha256": "44084f0ff465a9df2da48438aa48b21286628c1aea9bd88ed1607eef99420b63",
     "promise": "Preserve the dot before the form so old updaters never select it as an archive.",
     "surface": "owner",
@@ -609,7 +609,7 @@
   },
   {
     "id": "npm-runtime",
-    "lines": [75, 80],
+    "lines": [80, 85],
     "sha256": "a2f1e4dcddadba10652bad28357265d6459e59ffd85897beed2c4601ebf41e7e",
     "promise": "First start uses the pinned lock, provided registry, archive runtime and npm ci with scripts disabled.",
     "surface": "binary",
@@ -657,7 +657,7 @@
   },
   {
     "id": "npm-integrity",
-    "lines": [81, 82],
+    "lines": [86, 87],
     "sha256": "1b9501ae871e48b051980690a76c54bfe178315b307552633fae721b165780bd",
     "promise": "Limit writes to the folder and state, prohibit scripts and verify every registry download by public SHA-512.",
     "surface": "binary",
@@ -707,7 +707,7 @@
   },
   {
     "id": "npm-pruning",
-    "lines": [83, 88],
+    "lines": [88, 93],
     "sha256": "a4105703ab0bb0f0589683f16874b7a3c855b59fc16acc1a91ff048076e29c21",
     "promise": "Remove headers, manuals and release notes while preserving retained runtime bytes.",
     "surface": "archive",
@@ -735,7 +735,7 @@
   },
   {
     "id": "npm-release",
-    "lines": [89, 92],
+    "lines": [94, 97],
     "sha256": "d2f7bc6993112560915bf0a067bf6828dc22d963d9b53b6f956cf5ce75be9e7b",
     "promise": "Restrict publication to owners and attest native-tested ZIPs on both Mac architectures and Windows.",
     "surface": "archive",
@@ -764,7 +764,7 @@
   },
   {
     "id": "npm-prerelease",
-    "lines": [93, 94],
+    "lines": [98, 99],
     "sha256": "44be1008553f829ac1058f3181e3232ad219b8aa36c94271e90ba12ca3d3417b",
     "promise": "Keep the npm folder prerelease out of stable latest and the installed updater's trust path.",
     "surface": "binary",
@@ -795,7 +795,7 @@
     "id": "npm-pr-qualification",
     "promise": "Run native pull-request qualification when the npm version and stable release exist, and report a confirmed absence as a notice.",
     "surface": "binary",
-    "lines": [95, 99],
+    "lines": [100, 104],
     "sha256": "5f5fb0db0624d1673ffab5346c574d90400c0e2dbbbf7b7bf22747f0bffe5e57",
     "cases": [
       {
@@ -821,7 +821,7 @@
   },
   {
     "id": "content-policy",
-    "lines": [101, 107],
+    "lines": [106, 112],
     "sha256": "dfa3f73092a0652dbb8925d48e47dbf3678d8bc279a9928c1961387324949492",
     "promise": "Resolve preserve or strict centrally once, log unknown values as warnings and keep strict for invalid values.",
     "surface": "server",
@@ -852,7 +852,7 @@
   },
   {
     "id": "content-routing",
-    "lines": [108, 111],
+    "lines": [113, 116],
     "sha256": "8f5a2c1c2eca910704c8ea25efe7f9c2e6e3fc45aeed28a6bb7b62d1697d607a",
     "promise": "Apply content policy across Chat, exempt sidecar answers and always strictly redact public research arguments.",
     "surface": "server",
@@ -891,7 +891,7 @@
   },
   {
     "id": "credential-floor",
-    "lines": [112, 115],
+    "lines": [117, 120],
     "sha256": "3a75a808fceada3fa34dd4300f94877309b4f77a891f6e229c0daed1b6ee18e2",
     "promise": "Preserve strict evidence projections and remove configured, encoded, header, URL, private key and known credentials.",
     "surface": "owner",
@@ -930,7 +930,7 @@
   },
   {
     "id": "log-personal-data",
-    "lines": [117, 120],
+    "lines": [122, 125],
     "sha256": "af9363335d105c3f806b7baaa2d66624214f68d7aad94afac30e62e7d25916f0",
     "promise": "Exclude names, spaces, personal fields and identifiers, account data, dates and remote addresses from log values.",
     "surface": "owner",
@@ -954,7 +954,7 @@
   },
   {
     "id": "dispatch-policy",
-    "lines": [121, 122],
+    "lines": [126, 127],
     "sha256": "021273880adf3a27fc4d1676fb502b5f9254ac179f95c2f56a68098cea48f5a9",
     "promise": "Ignore provider hostname and record the per-request redaction flag without text.",
     "surface": "server",
@@ -978,7 +978,7 @@
   },
   {
     "id": "source-projection",
-    "lines": [124, 127],
+    "lines": [129, 132],
     "sha256": "406a7800a4eb616c634093dc2afd0d5aea5c617bd61af1bb14b75a7c99a0e045",
     "promise": "Keep safe syntax while masking escaped credentials and refuse ambiguous or oversized projections.",
     "surface": "owner",
@@ -1024,7 +1024,7 @@
   },
   {
     "id": "streaming-projection",
-    "lines": [128, 131],
+    "lines": [133, 136],
     "sha256": "64900355d9077c5ae3976d24e4f8ea7f0ccc315bb113d8967c4fcc3ae5f47e1e",
     "promise": "Retain safe JSON prefixes and Java fragments, discard pending text on cancellation and emit counts alone.",
     "surface": "server",
@@ -1118,7 +1118,7 @@
   },
   {
     "id": "chat-drafts",
-    "lines": [133, 135],
+    "lines": [138, 140],
     "sha256": "256ad4673f450ab3006c4aa596871942cc25a8bcdfd0813466a97aab8a910c14",
     "promise": "Recover drafts by authenticated conversation revision, log without text and require explicit stale-write resolution.",
     "surface": "browser",
@@ -1162,7 +1162,7 @@
   },
   {
     "id": "workbench-drafts",
-    "lines": [136, 137],
+    "lines": [141, 142],
     "sha256": "53ecd0c31a43677e27759499226ff1096cf44020af7c0bcc47af039a6bf02d8f",
     "promise": "Use the private shared draft store and independent revision per Workbench window.",
     "surface": "browser",
@@ -1222,7 +1222,7 @@
   },
   {
     "id": "files-ack-reuse",
-    "lines": [139, 141],
+    "lines": [144, 146],
     "sha256": "1e1ce7dcc4a6bdfc15b3bc70b89c33d9d73ebb83cb7bfec3b7ccde3158ed3976",
     "promise": "Reuse only unchanged conversation fingerprint and scope without a new source intent or response cancellation.",
     "surface": "browser",
@@ -1254,7 +1254,7 @@
   },
   {
     "id": "files-ack-guards",
-    "lines": [142, 143],
+    "lines": [147, 148],
     "sha256": "01c994628cdbe42983ba514c4f6cabad6701af2d0cb7108e5fdb307ff3103812",
     "promise": "Reject changed or missing ownership, preserve unrelated holds and join the original acknowledgement.",
     "surface": "browser",
@@ -1309,7 +1309,7 @@
   },
   {
     "id": "activity-registry",
-    "lines": [145, 149],
+    "lines": [150, 154],
     "sha256": "78d94a007dc43e51ad88912ef8714091c6a5e2549641f0c53d91cafa273647e1",
     "promise": "Use only typed operation registrations and generated authoritative event shapes.",
     "surface": "owner",
@@ -1333,7 +1333,7 @@
   },
   {
     "id": "correlation-rebind",
-    "lines": [150, 153],
+    "lines": [155, 158],
     "sha256": "6c1d1d5358781fd9d8662f669317e03003b466bc3b5dd3e73f831f82b65b3fed",
     "promise": "Preserve producer identity and registration markers through the real formatter after rebinding.",
     "surface": "owner",
@@ -1389,7 +1389,7 @@
   },
   {
     "id": "activity-fields",
-    "lines": [155, 157],
+    "lines": [160, 162],
     "sha256": "d05eeef08e80b5187db0adea2e9d4681fde68ad5200b518f0f02c8322ead3955",
     "promise": "Enforce exact field shapes, bounds, vocabularies, failure classes, semantics and proof metadata.",
     "surface": "owner",
@@ -1428,7 +1428,7 @@
   },
   {
     "id": "record-identity",
-    "lines": [158, 159],
+    "lines": [163, 164],
     "sha256": "f97e1a3a2e88ca5123e7d2ca112e348adf84d34b78915c19ff8d04c860debf17",
     "promise": "Require complete process, sequence, version, digest, compatibility and writer identity for stored v2 records.",
     "surface": "owner",
@@ -1459,7 +1459,7 @@
   },
   {
     "id": "speech-dispatch",
-    "lines": [160, 161],
+    "lines": [165, 166],
     "sha256": "9adf3e65126cb8b79c9b868d2f6f714bf0d66807ad84585f9d8553f43b3a9b2f",
     "promise": "Record sent audio type and size and include provider HTTP status only for an actual response.",
     "surface": "server",
@@ -1486,7 +1486,7 @@
   },
   {
     "id": "local-dictation",
-    "lines": [162, 163],
+    "lines": [167, 168],
     "sha256": "e86cc56abe03381bc71cec737800bd19e5f1eb3538d22da64a15f1a5f0299d7c",
     "promise": "Normalize completed recordings to PCM16 WAV locally and diagnose failures without audio or provider bodies.",
     "surface": "browser",
@@ -1541,7 +1541,7 @@
   },
   {
     "id": "activity-gate",
-    "lines": [164, 170],
+    "lines": [169, 175],
     "sha256": "d0f3512f261da4fa30d90f2e4c1d83105c94b95607ab8cc5bb8ae71d6ed81707",
     "promise": "Regenerate the catalogue and compose all registration, scenario, architecture and release gates without change filtering.",
     "surface": "owner",
@@ -1622,7 +1622,7 @@
   },
   {
     "id": "workbench-events",
-    "lines": [172, 176],
+    "lines": [177, 181],
     "sha256": "40d0cd5c7ca0222083dd449dcc4ff1e8b2f3cae46393147778afc0ba17cf509d",
     "promise": "Report routine interaction at info using closed values, review counts and body-free trust identifiers.",
     "surface": "browser",
@@ -1633,14 +1633,14 @@
           "title": "observeLocationInteraction",
           "entry": "installedWorkbenchDeadlines",
           "labId": "LAB-0407",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/actions.mjs",
           "title": "assertWorkbenchLocationInteraction",
           "entry": "installedWorkbenchDeadlines",
           "labId": "LAB-0407",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "breaks": "Open and close the workspace location disclosure. Reject any occurrence of the observed path in the correlated info events.",
         "pathKind": "browser",
@@ -1652,14 +1652,14 @@
           "title": "observeWorkbenchAgentSelection",
           "entry": "installedWorkbenchAgentSelection",
           "labId": "LAB-0429",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/actions.mjs",
           "title": "rejectOtherWorkbenchAgentSelection",
           "entry": "installedWorkbenchAgentSelection",
           "labId": "LAB-0429",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "breaks": "Select Plan and Build in an idle installed native Workbench. Bind each visible choice to its own acknowledged info event and reject the genuine Build record when verifying Plan.",
         "pathKind": "browser",
@@ -1671,14 +1671,14 @@
           "title": "observeWorkbenchCustomAgentSelection",
           "entry": "installedWorkbenchCustomAgentSelection",
           "labId": "LAB-0438",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/actions.mjs",
           "title": "rejectWorkbenchCustomAgentWitness",
           "entry": "installedWorkbenchCustomAgentSelection",
           "labId": "LAB-0438",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "breaks": "A real built-in selection must be rejected when checked as custom. Injecting the disposable primary agent's name or body into the observed diagnostic records must also fail the same body-free verifier.",
         "pathKind": "browser",
@@ -1701,7 +1701,7 @@
   },
   {
     "id": "repository-resolved",
-    "lines": [177, 178],
+    "lines": [182, 183],
     "sha256": "8cd1982f7c7c6b228c8ec99bb7ee6c4390ae9fc125c515f9d304fbabbadd470b",
     "promise": "Record the repository origin once per mounted window without the path.",
     "surface": "browser",
@@ -1730,7 +1730,7 @@
   },
   {
     "id": "loopback-accepted",
-    "lines": [179, 181],
+    "lines": [184, 186],
     "sha256": "2955c74a61058dce9675696392f5bfffaf6c64b78f1e1ec0212360c5beec3498",
     "promise": "Report accepted loopback setup at info with a closed target class and request correlation.",
     "surface": "server",
@@ -1754,7 +1754,7 @@
   },
   {
     "id": "workbench-timeout",
-    "lines": [183, 187],
+    "lines": [188, 192],
     "sha256": "6b9954207daa496e03716306b8420f7ef3e820298256ff100bd4b8a992f20f16",
     "promise": "Report the closed operation and deadline under the failed request correlation at warn.",
     "surface": "browser",
@@ -1765,14 +1765,14 @@
           "title": "verifyWorkbenchTimeout",
           "entry": "installedWorkbenchReadDeadlines",
           "labId": "LAB-0406",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/actions.mjs",
           "title": "assertWorkbenchTimeout",
           "entry": "installedWorkbenchReadDeadlines",
           "labId": "LAB-0406",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "breaks": "Observe the stock 10 s browser deadline and warning for genuine held status and readiness responses. Refuse an early abort or missing request correlation.",
         "pathKind": "browser",
@@ -1800,7 +1800,7 @@
   },
   {
     "id": "workbench-deadlines",
-    "lines": [188, 190],
+    "lines": [193, 195],
     "sha256": "f85fabda312da7f0fde3e3f9ef02e6a254a1b832da568af7aa4429ef934ebbda",
     "promise": "Keep client deadlines of 10 s for reads, 15 s for Stop and 60 s for ordinary mutations. Start and Retry wait while connected under server readiness bounds. Caller cancellation ends the wait without a timeout report. Stop during MCP startup sends no prompt.",
     "surface": "browser",
@@ -1811,14 +1811,14 @@
           "title": "observeStartAdmissionWait",
           "entry": "installedWorkbenchStartWait",
           "labId": "LAB-0405",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/actions.mjs",
           "title": "assertWorkbenchStartWait",
           "entry": "installedWorkbenchStartWait",
           "labId": "LAB-0405",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "breaks": "Hold an accepted Start response beyond the former client deadline and cancel via the window. An early abort or timeout warning must fail.",
         "pathKind": "browser",
@@ -1830,14 +1830,14 @@
           "title": "assertWorkbenchRetryWait",
           "entry": "installedWorkbenchStartWait",
           "labId": "LAB-0405",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/actions.mjs",
           "title": "rejectWorkbenchRetryWait",
           "entry": "installedWorkbenchStartWait",
           "labId": "LAB-0405",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "breaks": "Recover the same interrupted Workbench after an owned native process exit. Hold the genuine accepted Retry response past 60 seconds, cancel in the installed UI and require a correlated abort, no timeout and the distinct admitted successor. Earlier abort, reported timeout and invalid lineage controls fail.",
         "pathKind": "browser",
@@ -1870,14 +1870,14 @@
           "path": "scripts/testing/release-lab/workbench/actions.mjs",
           "entry": "installedWorkbenchStartWait",
           "title": "assertWorkbenchPreAdmissionCancellation",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712",
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82",
           "labId": "LAB-0405"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/actions.mjs",
           "entry": "installedWorkbenchStartWait",
           "title": "rejectWorkbenchPreAdmissionReference",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712",
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82",
           "labId": "LAB-0405"
         },
         "breaks": "Cancel the original installed Start after the real Git identity read completes and before its result reaches admission. The connected arm genuinely starts and reaches the model, so it must fail the cancellation oracle.",
@@ -1932,7 +1932,7 @@
   },
   {
     "id": "abandoned-start",
-    "lines": [191, 193],
+    "lines": [196, 198],
     "sha256": "8700efbff2945121615b06a262a5c76d0f6973358ae9ce1b91f9f6838390d4c1",
     "promise": "Re-read a timed out start and avoid creating or persisting a run for an abandoned request.",
     "surface": "server",
@@ -1978,7 +1978,7 @@
   },
   {
     "id": "stop-preemption",
-    "lines": [194, 195],
+    "lines": [199, 200],
     "sha256": "a1ecd932823e4dd9fdcaf0f03e743adf077218605898a38f2fbf3f305b2c9615",
     "promise": "Keep Stop enabled, cancel the pending wait and discard queued mutations without alerts.",
     "surface": "browser",
@@ -1989,14 +1989,14 @@
           "title": "observeStopPreemption",
           "entry": "installedWorkbenchDeadlines",
           "labId": "LAB-0407",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/actions.mjs",
           "title": "assertWorkbenchPreemption",
           "entry": "installedWorkbenchDeadlines",
           "labId": "LAB-0407",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "breaks": "With a genuine Pause response held, use the installed Stop control and disallow a cancellation warning or a run left active.",
         "pathKind": "browser",
@@ -2008,14 +2008,14 @@
           "title": "observeQueuedWorkbenchDiscard",
           "entry": "installedWorkbenchDeadlines",
           "labId": "LAB-0407",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/actions.mjs",
           "title": "rejectQueuedWorkbenchResume",
           "entry": "installedWorkbenchDeadlines",
           "labId": "LAB-0407",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "breaks": "Queue a real Resume while the original mutation waits for status reconciliation. After release alone, the exact Resume must dispatch and restore running. Stop before release must drain reconciliation without dispatching Resume.",
         "pathKind": "browser",
@@ -2026,7 +2026,7 @@
   },
   {
     "id": "model-discovery",
-    "lines": [197, 200],
+    "lines": [202, 205],
     "sha256": "2229dd8aabcfa6e4cdfe7a4ad21a847f75b4e1f180d35d6eeb1a706a11e3e704",
     "promise": "List all models from metadata without inference on unactivated models or startup tool checks.",
     "surface": "server",
@@ -2077,7 +2077,7 @@
   },
   {
     "id": "activation-memory",
-    "lines": [201, 203],
+    "lines": [206, 208],
     "sha256": "7ff1a87a58adb632115f45eed2a956f012bd21a88ec9d328e7c3751b06913ade",
     "promise": "Activate individually or together and restore readiness until reinstall, connection change, failure or deactivation.",
     "surface": "browser",
@@ -2087,14 +2087,14 @@
           "path": "scripts/testing/release-lab/models/lifetime.mjs",
           "entry": "modelLifetime",
           "title": "restoreActivation",
-          "sha256": "91d3b94ab0b7d749106825a94cdc6932a27401e5bc7f219507c7e4138cc2fa96",
+          "sha256": "4d457dd32226b55b71eba1d35dba1374732724f1c84ec8735e06fb830f0ccfbb",
           "labId": "LAB-0009"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/lifetime.mjs",
           "entry": "modelLifetime",
           "title": "deactivateAndRestart",
-          "sha256": "91d3b94ab0b7d749106825a94cdc6932a27401e5bc7f219507c7e4138cc2fa96",
+          "sha256": "4d457dd32226b55b71eba1d35dba1374732724f1c84ec8735e06fb830f0ccfbb",
           "labId": "LAB-0009"
         },
         "breaks": "After the same real provider survives a restart and an upgrade, explicit deactivation must survive a second restart and fail the active-state check.",
@@ -2118,7 +2118,7 @@
   },
   {
     "id": "configuration-reset",
-    "lines": [204, 205],
+    "lines": [209, 210],
     "sha256": "8689be172415d8d29eb7ede668beb223fe7d5ed9ba4525977b0d44d987c95b35",
     "promise": "Invalidate only removed models or models whose connection or credential changed.",
     "surface": "server",
@@ -2184,7 +2184,7 @@
   },
   {
     "id": "model-deactivation",
-    "lines": [206, 208],
+    "lines": [211, 213],
     "sha256": "8aeec1dfee3b1b32bbd1e292d1df3e2f42fdf81cfe672c2d160e19d0f6aace4d",
     "promise": "Remove deactivated models without a provider request, reject in-flight deactivation and log its status.",
     "surface": "browser",
@@ -2194,14 +2194,14 @@
           "path": "scripts/testing/release-lab/models/deactivation.mjs",
           "entry": "deactivation",
           "title": "acceptAfterCheck",
-          "sha256": "7197725c6bb55cd6c1557eff7a072274201b42fa1b42d1ea697978b271de85ef",
+          "sha256": "91bfcf06da6cc342566f3884cb29d408ce895d770c9b7c3ddd34141a7a1c739e",
           "labId": "LAB-0110"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/deactivation.mjs",
           "entry": "deactivation",
           "title": "rejectDuringCheck",
-          "sha256": "7197725c6bb55cd6c1557eff7a072274201b42fa1b42d1ea697978b271de85ef",
+          "sha256": "91bfcf06da6cc342566f3884cb29d408ce895d770c9b7c3ddd34141a7a1c739e",
           "labId": "LAB-0110"
         },
         "breaks": "A concurrent deactivation must return 409 and preserve active status. After the readiness barrier clears the UI must deactivate without a probe, remain inactive on restart and record both outcomes.",
@@ -2215,7 +2215,7 @@
           "sha256": "202de36843ff5bd8a54c578fc84e8e7ad5e732a45ab1d97b4665a4a54f0bf51a",
           "entryPath": "scripts/testing/release-lab/models/deactivation.mjs",
           "entry": "deactivation",
-          "entrySha256": "7197725c6bb55cd6c1557eff7a072274201b42fa1b42d1ea697978b271de85ef",
+          "entrySha256": "91bfcf06da6cc342566f3884cb29d408ce895d770c9b7c3ddd34141a7a1c739e",
           "labId": "LAB-0110"
         },
         "negative": {
@@ -2224,7 +2224,7 @@
           "sha256": "202de36843ff5bd8a54c578fc84e8e7ad5e732a45ab1d97b4665a4a54f0bf51a",
           "entryPath": "scripts/testing/release-lab/models/deactivation.mjs",
           "entry": "deactivation",
-          "entrySha256": "7197725c6bb55cd6c1557eff7a072274201b42fa1b42d1ea697978b271de85ef",
+          "entrySha256": "91bfcf06da6cc342566f3884cb29d408ce895d770c9b7c3ddd34141a7a1c739e",
           "labId": "LAB-0110"
         },
         "breaks": "The activated model must leave the Chat picker after deactivation. Reject a stale selection without persisting a prompt or contacting the provider.",
@@ -2247,7 +2247,7 @@
   },
   {
     "id": "activated-models",
-    "lines": [209, 210],
+    "lines": [214, 215],
     "sha256": "1709d79e0127e16824cc460ab3e9d813b05275f2dc630235f18051afb8eff88b",
     "promise": "Only offer and prefer activated models and never initiate basic-chat checks on pick, send or start.",
     "surface": "browser",
@@ -2281,7 +2281,7 @@
         "sha256": "202de36843ff5bd8a54c578fc84e8e7ad5e732a45ab1d97b4665a4a54f0bf51a",
         "entryPath": "scripts/testing/release-lab/models/deactivation.mjs",
         "entry": "deactivation",
-        "entrySha256": "7197725c6bb55cd6c1557eff7a072274201b42fa1b42d1ea697978b271de85ef",
+        "entrySha256": "91bfcf06da6cc342566f3884cb29d408ce895d770c9b7c3ddd34141a7a1c739e",
         "labId": "LAB-0110"
       },
       {
@@ -2290,7 +2290,7 @@
         "sha256": "202de36843ff5bd8a54c578fc84e8e7ad5e732a45ab1d97b4665a4a54f0bf51a",
         "entryPath": "scripts/testing/release-lab/models/deactivation.mjs",
         "entry": "deactivation",
-        "entrySha256": "7197725c6bb55cd6c1557eff7a072274201b42fa1b42d1ea697978b271de85ef",
+        "entrySha256": "91bfcf06da6cc342566f3884cb29d408ce895d770c9b7c3ddd34141a7a1c739e",
         "labId": "LAB-0110"
       },
       {
@@ -2298,7 +2298,7 @@
         "title": "assertPassive",
         "entry": "unverified",
         "labId": "LAB-0112",
-        "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+        "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
       }
     ],
     "trackedDefect": {
@@ -2311,7 +2311,7 @@
   },
   {
     "id": "workbench-tool-proof",
-    "lines": [211, 213],
+    "lines": [216, 218],
     "sha256": "669ed0f46edfdf1495f74ccabafbff4db69f5960cbf378b7d8246b7a692f9559",
     "promise": "Prove tool calling and context only for an activated model with the requested probes alone, and explain a definitive refusal with one basic-chat check.",
     "surface": "server",
@@ -2350,7 +2350,7 @@
   },
   {
     "id": "setup-probes",
-    "lines": [214, 216],
+    "lines": [219, 221],
     "sha256": "7ba4804ff21a684f047c1ecb2fc80a778a5118ef83a44c7a3d1f4474b8ee1228",
     "promise": "Probe the active embedding deployment and setup default, preserve full verification for explicit deployments.",
     "surface": "browser",
@@ -2361,14 +2361,14 @@
           "title": "verifyFirstGatewayConnection",
           "entry": "firstGatewayActivation",
           "labId": "LAB-0111",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "refuseUnverifiedSetupSend",
           "entry": "firstGatewayActivation",
           "labId": "LAB-0111",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "breaks": "Setup probes only the inferred default and active embedding. Sending directly to its unverified peer must be refused without a new probe.",
         "mocks": [
@@ -2382,14 +2382,14 @@
           "title": "verifyNamedSetup",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "rejectNamedSetupProbes",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "breaks": "Remove each required probe for the named peer or the active embedding probe, or insert a completion to a model visible only through discovery. The installed setup round must detect each change.",
         "mocks": [
@@ -2414,7 +2414,7 @@
   },
   {
     "id": "setup-walk",
-    "lines": [217, 219],
+    "lines": [222, 224],
     "sha256": "7ca9a63cdc61e6d855e518eb5d3c10a9edd237416793802cd2069f35d9b6179a",
     "promise": "Drop rejected deployments and shape-only wildcard routes, including the all-wildcard failure.",
     "surface": "browser",
@@ -2425,14 +2425,14 @@
           "title": "verifySetupNoVerdict",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "verifyWildcardOnlySetup",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "breaks": "The mixed list must drop the rejected and wildcard candidates. An all-wildcard listing must show its own error and perform no inference or config write.",
         "mocks": [
@@ -2457,7 +2457,7 @@
   },
   {
     "id": "setup-deferral",
-    "lines": [220, 222],
+    "lines": [225, 227],
     "sha256": "77add57ceb85228bba9f6510eb3fe7d9dda6de92ea198c62ccd955adb2577c97",
     "promise": "Keep inconclusive defaults unverified and defer unreachable gateways without saving through fallback.",
     "surface": "browser",
@@ -2468,14 +2468,14 @@
           "title": "verifySetupNoVerdict",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "verifySetupNetworkRefusal",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "breaks": "Persist an inconclusive HTTP 503 default as unverified. Socket resets during both base-URL attempts must leave the installation unconfigured.",
         "mocks": [
@@ -2489,14 +2489,14 @@
           "title": "verifyTrustedSetup",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "verifyUntrustedSetup",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "breaks": "Only the installed Setup given the fixture authority may connect successfully. An untrusted handshake must leave the profile empty, and a direct origin request must fail the successful proxy witness.",
         "mocks": [
@@ -2511,14 +2511,14 @@
           "title": "verifySetupCompletionTimeout",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "rejectSetupCompletionTimeout",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "breaks": "Keep the default completion socket silent until the installed server's discovery deadline. An early or late closure, a completed response, or removal of the exact correlated terminal failure must fail the deadline witness.",
         "mocks": [
@@ -2543,7 +2543,7 @@
   },
   {
     "id": "unverified-models",
-    "lines": [223, 226],
+    "lines": [228, 231],
     "sha256": "17f250449eda5ed3464d798ceaa8ae6000f89d27be2ee8983cd8645a627d6888",
     "promise": "Disclose unverified saved models, preserve unverified capabilities and never invent successful observation.",
     "surface": "browser",
@@ -2554,14 +2554,14 @@
           "title": "verifySetupNoVerdict",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "refuseUnverifiedSetupSend",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "breaks": "An overloaded default and untouched peer are named unverified without positive observations. Explicit activation of the recovered default enables its first turn.",
         "mocks": [
@@ -2581,7 +2581,7 @@
   },
   {
     "id": "readiness-refusals",
-    "lines": [227, 229],
+    "lines": [232, 234],
     "sha256": "818723a23f00e5fb5f31daa8d5c6eb5f1762cc5fbd842d75e89aea672ae03416",
     "promise": "Refuse unready Chat send and regenerate with 400, Workbench start without checks and suspend Voice after bounded retries.",
     "surface": "browser",
@@ -2592,14 +2592,14 @@
           "title": "assertRefusal",
           "entry": "unverified",
           "labId": "LAB-0112",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "rejectAdmission",
           "entry": "unverified",
           "labId": "LAB-0112",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
         },
         "breaks": "The inactive model must reject stale send and regeneration with status 400 and retain the saved reply. The same guard must refuse the successful live send after activation.",
         "pathKind": "browser",
@@ -2611,14 +2611,14 @@
           "title": "observeWorkbenchModelRefusal",
           "entry": "installedWorkbenchModelRefusal",
           "labId": "LAB-0426",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/actions.mjs",
           "title": "rejectAdmittedWorkbenchStart",
           "entry": "installedWorkbenchModelRefusal",
           "labId": "LAB-0426",
-          "sha256": "13c48e764fe2efa6820d47c9f8455e41cb0d413dceab4d307aae6c13e9b38712"
+          "sha256": "6f4b809934fa0bb6476b8d343417fade3bfa485c681f460753e8a2bfb1fe0c82"
         },
         "breaks": "After Settings deactivates the model, the original Start must return a correlated 409 with no run admission or provider request. A matching real enabled Start with the active model must fail that refusal verdict.",
         "pathKind": "browser",
@@ -2659,7 +2659,7 @@
         "sha256": "202de36843ff5bd8a54c578fc84e8e7ad5e732a45ab1d97b4665a4a54f0bf51a",
         "entryPath": "scripts/testing/release-lab/models/deactivation.mjs",
         "entry": "deactivation",
-        "entrySha256": "7197725c6bb55cd6c1557eff7a072274201b42fa1b42d1ea697978b271de85ef",
+        "entrySha256": "91bfcf06da6cc342566f3884cb29d408ce895d770c9b7c3ddd34141a7a1c739e",
         "labId": "LAB-0110"
       },
       {
@@ -2668,7 +2668,7 @@
         "sha256": "202de36843ff5bd8a54c578fc84e8e7ad5e732a45ab1d97b4665a4a54f0bf51a",
         "entryPath": "scripts/testing/release-lab/models/deactivation.mjs",
         "entry": "deactivation",
-        "entrySha256": "7197725c6bb55cd6c1557eff7a072274201b42fa1b42d1ea697978b271de85ef",
+        "entrySha256": "91bfcf06da6cc342566f3884cb29d408ce895d770c9b7c3ddd34141a7a1c739e",
         "labId": "LAB-0110"
       }
     ],
@@ -2682,7 +2682,7 @@
   },
   {
     "id": "empty-chat",
-    "lines": [230, 231],
+    "lines": [235, 236],
     "sha256": "b8d482c75a01bc8d8821e3248d2e3b2c652deb4a189668113c626b71a788dc90",
     "promise": "Open with any configured chat model, log observed readiness and initiate no checks.",
     "surface": "browser",
@@ -2690,14 +2690,14 @@
       {
         "positive": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7",
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84",
           "entry": "unverified",
           "labId": "LAB-0112",
           "title": "openEmptyChat"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7",
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84",
           "entry": "unverified",
           "labId": "LAB-0112",
           "title": "assertEmptyOpen"
@@ -2738,7 +2738,7 @@
   },
   {
     "id": "workbench-selection",
-    "lines": [232, 235],
+    "lines": [237, 240],
     "sha256": "98988a2c164018ffbe54696c2c8c068bd38b29048f20c3c90d39cad3d9b0ad82",
     "promise": "Permit passive joins only, request checks for explicit actions and cancel a start on a changed selection.",
     "surface": "browser",
@@ -2779,7 +2779,7 @@
         "title": "assertPassive",
         "entry": "unverified",
         "labId": "LAB-0112",
-        "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7"
+        "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
       }
     ],
     "trackedDefect": {
@@ -2792,7 +2792,7 @@
   },
   {
     "id": "readiness-logging",
-    "lines": [236, 239],
+    "lines": [241, 244],
     "sha256": "83a76dc1688e68347bbc5b8d3db07f085f56e1476526f16ef2c675c43ad24e63",
     "promise": "Record sent checks, selection route and automatic reasons without passive renewal or recovery.",
     "surface": "server",
@@ -2828,7 +2828,7 @@
   },
   {
     "id": "catalog-cancellation",
-    "lines": [240, 241],
+    "lines": [245, 246],
     "sha256": "6b19ba2c7efa137671662b46eed5e5876ef55136ccd1e4e27c11540e4db44e42",
     "promise": "Bound cancellable observers while preserving shared discovery and one provider call.",
     "surface": "server",
@@ -2852,7 +2852,7 @@
   },
   {
     "id": "model-state",
-    "lines": [242, 245],
+    "lines": [247, 250],
     "sha256": "06d09942c7f36ae85e92d8e060e67a70eed6bf42784ec67a1c6412a0ee437788",
     "promise": "Reflect the selected deployment with separate pending, unavailable and unverified states.",
     "surface": "browser",
@@ -2862,14 +2862,14 @@
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "entry": "workbenchModelState",
           "title": "assertModelStatePhases",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7",
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84",
           "labId": "LAB-0415"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "entry": "workbenchModelState",
           "title": "rejectModelStateControls",
-          "sha256": "d8fbfe1e38624b2975a9fd13099536f6b95ed086b1228e30f2116e823c6768d7",
+          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84",
           "labId": "LAB-0415"
         },
         "breaks": "Hold the real Settings and Workbench check against one deployment. Mutate the peer reply, the scope witness and the settled state to prove the same phase and wire checks reject them.",
@@ -2899,7 +2899,7 @@
   },
   {
     "id": "held-model-choice",
-    "lines": [246, 250],
+    "lines": [251, 255],
     "sha256": "83cb8ef24d276edebbf58e40a23dce09f2ce3823c0860c60f3b62654f3322a24",
     "promise": "Keep the chosen model when its proof expires, in an open draft and after a restart, withhold Start and Retry until a ready pick or a fresh check, and log the held choice by digest.",
     "surface": "browser",
@@ -2930,7 +2930,7 @@
   },
   {
     "id": "two-step-tool-probe",
-    "lines": [252, 256],
+    "lines": [257, 261],
     "sha256": "05e7deb054811552b775bbe5df45c51499910a8b2b477244cb755f036326cb5a",
     "promise": "Try unforced tools first and at most one forced named retry, recording one of six outcomes.",
     "surface": "server",
@@ -2954,7 +2954,7 @@
   },
   {
     "id": "forced-only",
-    "lines": [257, 260],
+    "lines": [262, 265],
     "sha256": "89a190ab10a05c4df324b48678f9041c0622fdf7a9af478c888475da0dd34672",
     "promise": "Admit successful forced calls and keep refused forced calls unverified without marking them unsupported.",
     "surface": "server",
@@ -2978,7 +2978,7 @@
   },
   {
     "id": "tool-verdict-copy",
-    "lines": [261, 263],
+    "lines": [266, 268],
     "sha256": "748e93d415c39d1b32759141ff6f52f18c2fcf53d9f443447813690af8b1fe52",
     "promise": "Explain all six tool outcomes in the selected language including informal German.",
     "surface": "browser",
@@ -3006,7 +3006,7 @@
   },
   {
     "id": "probe-timeout",
-    "lines": [264, 268],
+    "lines": [269, 273],
     "sha256": "94917dc0f184513bbee17aa8f6b5d98190cd9977394df59b6a2f6b40518827c3",
     "promise": "Preserve named timeouts, apply the interactive floor and recognize bare 30 s and 120 s defaults.",
     "surface": "server",
@@ -3045,7 +3045,7 @@
   },
   {
     "id": "settings-wait",
-    "lines": [269, 270],
+    "lines": [274, 275],
     "sha256": "056a57a6d0cd4c3a2c4ddee849af6c08030f05849e5695da929bbfce3d1eeca7",
     "promise": "Signal the bounded model check and deadline, cancel on disconnect and leave turns unaffected.",
     "surface": "browser",
@@ -3086,7 +3086,7 @@
   },
   {
     "id": "gateway-schema",
-    "lines": [271, 275],
+    "lines": [276, 280],
     "sha256": "e5d2e7a57aec0562ddb3497e8400e1896f882ea7d8c858a0b47d956b7e4d1f7b",
     "promise": "Send plain object root schemas without alternative keywords and preserve nested alternatives and original validation.",
     "surface": "owner",
@@ -3132,7 +3132,7 @@
   },
   {
     "id": "unused-probe",
-    "lines": [276, 280],
+    "lines": [281, 285],
     "sha256": "6f15a26acf1be602cf534e9631167809fb111950ef2df80b52597819e3b875e2",
     "promise": "Report skipped unused probes once per generation and deployment, probing only after actual use or explicit activation.",
     "surface": "server",
@@ -3156,7 +3156,7 @@
   },
   {
     "id": "retrieval-siblings",
-    "lines": [282, 285],
+    "lines": [287, 290],
     "sha256": "140d67398b61daad95079ae32b7be461c5ef294ba1c532273ef81765de39ab6b",
     "promise": "Join source, selection, completion and answer details to one search and keep contextual field limits.",
     "surface": "server",
@@ -3180,7 +3180,7 @@
   },
   {
     "id": "shorthand-files",
-    "lines": [286, 288],
+    "lines": [291, 293],
     "sha256": "21239228b22e2bc6195442aef142c77b6d466f56885fb25e123af6d21ac8a88c",
     "promise": "Admit only README and CONTRIBUTING as extensionless shorthand and preserve explicit grants and filenames.",
     "surface": "owner",
@@ -3234,7 +3234,7 @@
   },
   {
     "id": "sent-evidence",
-    "lines": [289, 291],
+    "lines": [294, 296],
     "sha256": "8b79a3b44a2435206c0100c9d55d2706c3123d5fa5c3f3870b1ae85872d1bd62",
     "promise": "Track confidence, reranking, freshness and actual files sent separately from assembled reads.",
     "surface": "server",
@@ -3325,7 +3325,7 @@
   },
   {
     "id": "certified-evidence",
-    "lines": [292, 295],
+    "lines": [297, 300],
     "sha256": "60ea4630f269df7c29f7e6f72f6911a4fe20e07629a9f162afc3b63972340a20",
     "promise": "Add certified descriptor counts without changing source fields or logging paths, declarations or answers.",
     "surface": "server",
@@ -3349,7 +3349,7 @@
   },
   {
     "id": "directory-focus",
-    "lines": [296, 298],
+    "lines": [301, 303],
     "sha256": "e7ad9d28c23175d8129c515ee9ec943b8805bf74e869a7f4930741a9cc4cc074",
     "promise": "Admit bounded listing evidence and at most eight documents for a named subtree and record focus counts.",
     "surface": "owner",
@@ -3373,7 +3373,7 @@
   },
   {
     "id": "six-references",
-    "lines": [299, 300],
+    "lines": [304, 305],
     "sha256": "1c5cc7149135e038b3dc00a15a5c2c93246e67cf955c5f01edbb3f7a7bf8ae36",
     "promise": "Prioritize primary local traces and named question paths before secondary referents within six references.",
     "surface": "owner",
@@ -3397,7 +3397,7 @@
   },
   {
     "id": "line-fitting",
-    "lines": [301, 302],
+    "lines": [306, 307],
     "sha256": "27725cc12e962e4809dc437b58f021dac5efa0baa4714e44603066076bb8c6c8",
     "promise": "Retain a whole matching line within the remaining UTF-8 bytes and rebind ranges before citations.",
     "surface": "owner",
@@ -3421,7 +3421,7 @@
   },
   {
     "id": "read-accounting",
-    "lines": [303, 305],
+    "lines": [308, 310],
     "sha256": "7d1fc22c209e5cd3d46b93c98738e8a35bccbb713bb32d938c59382aa3726f5e",
     "promise": "Share the complete guarded import read and preserve actual physical I/O counts without source content.",
     "surface": "owner",
@@ -3460,7 +3460,7 @@
   },
   {
     "id": "task-order",
-    "lines": [306, 311],
+    "lines": [311, 316],
     "sha256": "07c4534e7740fd8469e83aec9b8a812a2a7f4f9db407f2277a9c2e53fb7b6c48",
     "promise": "Place answer and repair tasks after evidence, retaining untrusted context, citations and input and output limits.",
     "surface": "owner",
@@ -3491,7 +3491,7 @@
   },
   {
     "id": "marker-annotations",
-    "lines": [312, 315],
+    "lines": [317, 320],
     "sha256": "92842969ed799b27aed62eaeb829591f9698ea00bc3f098ba7801244700bba94",
     "promise": "Apply uniquely anchored bounded insertions while retaining marker-only compatibility, budgets and code checks.",
     "surface": "owner",
@@ -3530,7 +3530,7 @@
   },
   {
     "id": "symbol-batching",
-    "lines": [316, 318],
+    "lines": [321, 323],
     "sha256": "64b9081a00fb36ebf1e0b309d48f1c47f40213c45d18f9b66a007ba13b821a67",
     "promise": "Group excerpt reads per source and wave with current snapshots, certificates and per-window grants.",
     "surface": "owner",
@@ -3554,7 +3554,7 @@
   },
   {
     "id": "handler-ownership",
-    "lines": [319, 321],
+    "lines": [324, 326],
     "sha256": "20fe3693d7d67a091e90cbf2f2234e7a80ff91db8bcb3cb98de40186d0ba8028",
     "promise": "Bind handlers and continuations to current exact AST owners without inferring invocation by name.",
     "surface": "owner",
@@ -3578,7 +3578,7 @@
   },
   {
     "id": "contextual-seeds",
-    "lines": [322, 326],
+    "lines": [327, 331],
     "sha256": "f5ce745cad1eb225292e25e9b740879ea65c52a4a07fd18c774d11a563a1cabd",
     "promise": "Admit actual lexical hits as bounded AST seeds and reject unrelated declarations or inferred calls.",
     "surface": "owner",
@@ -3602,7 +3602,7 @@
   },
   {
     "id": "contextual-reads",
-    "lines": [327, 330],
+    "lines": [332, 335],
     "sha256": "ed0f89d72f509facef0e0f6bbba188805d8d378ab01af2c20dc07cc17e115500",
     "promise": "Use productive literals rather than comments and propagate unavailable, cancelled or denied source reads.",
     "surface": "owner",
@@ -3626,7 +3626,7 @@
   },
   {
     "id": "structural-reuse",
-    "lines": [331, 334],
+    "lines": [336, 339],
     "sha256": "cbeb040a2f7d640203bee20e24016ec5dff5ecc6bdfe957fa2b7f73475beddfe",
     "promise": "Reuse plan limits and verified definitions and keep exact runtime exports and package-scoped compiler mappings.",
     "surface": "owner",
@@ -3677,7 +3677,7 @@
   },
   {
     "id": "structural-intake",
-    "lines": [335, 337],
+    "lines": [340, 342],
     "sha256": "2a2d2121efd93d4623537473c1a5c8995d768fbed819eb0bb2d8fb0e0e96c47f",
     "promise": "Apply the caller file bound or finite candidate inventory including resolver and metadata reservations.",
     "surface": "owner",
@@ -3713,7 +3713,7 @@
   },
   {
     "id": "parse-bytes",
-    "lines": [338, 340],
+    "lines": [343, 345],
     "sha256": "da4684385a980d336218f6bd08e708cff81fc1c11a6154b7fecdcfea91fac184",
     "promise": "Limit parsed intelligence source to 32 MiB, count candidate limits separately from enrichment and reuse.",
     "surface": "owner",
@@ -3752,7 +3752,7 @@
   },
   {
     "id": "competing-exports",
-    "lines": [341, 342],
+    "lines": [346, 347],
     "sha256": "0171507594d3545aa93ca357b84e93b2849e8dbe3711427f24e0bf319a5f094e",
     "promise": "Preserve uncertainty when unobserved re-export branches could compete with a current runtime target.",
     "surface": "owner",
@@ -3798,7 +3798,7 @@
   },
   {
     "id": "callback-reference",
-    "lines": [343, 345],
+    "lines": [348, 350],
     "sha256": "f845c72f359d6f4d101c4f8dfe9e7175d3377a89c93d8709b843c7369fca3d51",
     "promise": "Keep observed inline reference and definition evidence without upgrading it to invocation.",
     "surface": "owner",
@@ -3837,7 +3837,7 @@
   },
   {
     "id": "partial-windows",
-    "lines": [346, 347],
+    "lines": [351, 352],
     "sha256": "a3913fcdfc8407fde4a75fb173e26042b1952972a6e5e853018de02e0f36de7c",
     "promise": "Remove only stronger overlapping lines and preserve uncovered lines with original strengths.",
     "surface": "owner",
@@ -3861,7 +3861,7 @@
   },
   {
     "id": "endpoint-windows",
-    "lines": [348, 350],
+    "lines": [353, 355],
     "sha256": "d8976b519145d3cde50c2d2884529c720f8e2a9533f25b9db212eff72c6b248f",
     "promise": "Split ordinary windows around registrations and preserve priority without invocation evidence.",
     "surface": "owner",
@@ -3912,7 +3912,7 @@
   },
   {
     "id": "citation-clauses",
-    "lines": [351, 356],
+    "lines": [356, 361],
     "sha256": "6407dafb75fb5e2e0bf5a167b2d1396bda1b5e9334267a11b99555574a85580f",
     "promise": "Normalize only recognized citation requests, version persistent identities and preserve quoted, exact and literal searches.",
     "surface": "owner",
@@ -3963,7 +3963,7 @@
   },
   {
     "id": "compound-boundaries",
-    "lines": [357, 363],
+    "lines": [362, 368],
     "sha256": "8bdcb54a3904b2842cc3a4d785524aca2de610e38aa457928663128fd5f87acf",
     "promise": "Retain full numbered hints only at Unicode-aware lexical boundaries using the configured case rule.",
     "surface": "owner",
@@ -3987,7 +3987,7 @@
   },
   {
     "id": "compound-confidence",
-    "lines": [364, 366],
+    "lines": [369, 371],
     "sha256": "892e6b893ec5ea5357da8244d32c7be89ac54d056173b29de4453b5af3555e19",
     "promise": "Lower fresh and cached confidence when a full hint did not reach the prompt and invalidate older scores.",
     "surface": "owner",
@@ -4026,7 +4026,7 @@
   },
   {
     "id": "lexical-fallback",
-    "lines": [367, 370],
+    "lines": [372, 375],
     "sha256": "4184c51dde3789aad3faa67a51be215b8855545b428a3c2fa872fe1b6baba825",
     "promise": "Preserve live lexical order at low confidence and never allow a prior answer path to displace it.",
     "surface": "owner",
@@ -4050,7 +4050,7 @@
   },
   {
     "id": "document-window",
-    "lines": [371, 372],
+    "lines": [376, 377],
     "sha256": "d0b2a3ec97e6c8a53b11f7e4765cf302def1d8473b5430332d2ffa5b87130b1a",
     "promise": "Include complete redacted documents that fit while preserving explicit, code and certified windows.",
     "surface": "owner",
@@ -4074,7 +4074,7 @@
   },
   {
     "id": "answer-confidence",
-    "lines": [373, 376],
+    "lines": [378, 381],
     "sha256": "2bca559d036834751c445e6e71d0e71ca74bf46825f704b445c3b2ad14403fc2",
     "promise": "Use sent-source confidence on returned and persisted answers and log counts without source content.",
     "surface": "server",
@@ -4115,7 +4115,7 @@
   },
   {
     "id": "manifest-fitting",
-    "lines": [377, 379],
+    "lines": [382, 384],
     "sha256": "d796f7769ae5c8a96ca0220a840af5931e05008e3b7da63f654840bd40379adc",
     "promise": "Describe sent excerpt hashes and ranges separately from retrieval effort, usage and omissions.",
     "surface": "owner",
@@ -4151,7 +4151,7 @@
   },
   {
     "id": "empty-alias",
-    "lines": [380, 382],
+    "lines": [385, 387],
     "sha256": "044391130ec782b216ebd9bdf250e7368c804f8ba9b170114de5af50c71c4872",
     "promise": "Retain zero-length aliases in packs without empty fences while preserving whitespace, labels and citations.",
     "surface": "owner",
@@ -4175,7 +4175,7 @@
   },
   {
     "id": "imported-values",
-    "lines": [383, 390],
+    "lines": [388, 395],
     "sha256": "3707337f7f36fdb5386802e851fa90879bca9df1547ca5b8cf82d8e4d19442b2",
     "promise": "Require current lexical identity and physical spans for value references without treating them as facts or calls.",
     "surface": "owner",
@@ -4214,7 +4214,7 @@
   },
   {
     "id": "recursion-detection",
-    "lines": [391, 395],
+    "lines": [396, 400],
     "sha256": "0f9ccedd4bf524b7084bfc31bb1ef763193e4efc548cd1116d788dad373feaa4",
     "promise": "Derive finite cycles only from selected current exact owned calls and preserve the acyclic parent trace.",
     "surface": "owner",
@@ -4265,7 +4265,7 @@
   },
   {
     "id": "cycle-admission",
-    "lines": [396, 401],
+    "lines": [401, 406],
     "sha256": "5ec3c4923fd2da1a2b2e1f8d8f83af7a2f54d3de9afa663d39c50c4e85cd8bd0",
     "promise": "Use at most one alternate bounded allocation and only if complete cycles increase without losing existing cycles.",
     "surface": "owner",
@@ -4289,7 +4289,7 @@
   },
   {
     "id": "cycle-accounting",
-    "lines": [402, 404],
+    "lines": [407, 409],
     "sha256": "2d4390c5310de510d921bc2b291903a2510127c131be1b8514171ac7333d5a78",
     "promise": "Preserve original read, relevance, quota and byte grants and log only requested and planned cycle counts.",
     "surface": "owner",
@@ -4320,7 +4320,7 @@
   },
   {
     "id": "caller-binding",
-    "lines": [405, 408],
+    "lines": [410, 413],
     "sha256": "6849606d686d7a12c1ab6fe99f5dd9415f3017c848544c89c1ebddad8813fd5b",
     "promise": "Tie compact caller spans to exact parent, child and coordinates under connected and physical byte limits.",
     "surface": "owner",
@@ -4344,7 +4344,7 @@
   },
   {
     "id": "initial-queues",
-    "lines": [409, 411],
+    "lines": [414, 416],
     "sha256": "dd18335b971b3fdfae0aa42885cec003efa973c390030696c6ce27e8d9118252",
     "promise": "Allocate bounded initial turns among roots and files in traversal and stable relevance order.",
     "surface": "owner",
@@ -4375,7 +4375,7 @@
   },
   {
     "id": "joint-prefix",
-    "lines": [412, 416],
+    "lines": [417, 421],
     "sha256": "823d809ed7c3aeef7711eadea3d918710e458b437c7ebd558a041a28b89b960c",
     "promise": "Retain the longest jointly feasible prefix with fallback to relevance alone and keep funded targets intact.",
     "surface": "owner",
@@ -4421,7 +4421,7 @@
   },
   {
     "id": "file-turn",
-    "lines": [417, 421],
+    "lines": [422, 426],
     "sha256": "cce345203c1df3ead07bcf505354a9a1546611fe0706ca7118ebde16c9349850",
     "promise": "Advance only on newly funded prefixes, keep retries and prefer eligible lower heads before higher or tied ones.",
     "surface": "owner",
@@ -4472,7 +4472,7 @@
   },
   {
     "id": "head-ties",
-    "lines": [422, 428],
+    "lines": [427, 433],
     "sha256": "d7ae04341f668b12cb06915f59b79c55621e4c2f7ea30636ad976371576d41e2",
     "promise": "Prefer unfunded files then eligible owned heads at equal scores, never promote a weaker descendant.",
     "surface": "owner",
@@ -4508,7 +4508,7 @@
   },
   {
     "id": "family-probe",
-    "lines": [429, 435],
+    "lines": [434, 440],
     "sha256": "f37dc7d8d377549139a25a77325427582cd278a6d4b0b29f6b3c4478117d24e7",
     "promise": "Probe committed FULL heads, same-file ties and certified sibling families only with their physical score.",
     "surface": "owner",
@@ -4532,7 +4532,7 @@
   },
   {
     "id": "owned-progress",
-    "lines": [436, 439],
+    "lines": [441, 444],
     "sha256": "040288ed270d066faf06374f09767ec4d383a05e1dbe467c8624e297bec0a644",
     "promise": "Require an actually guarded continuation for progress, excluding mere file or global-state changes.",
     "surface": "owner",
@@ -4568,7 +4568,7 @@
   },
   {
     "id": "disqualified-second",
-    "lines": [440, 443],
+    "lines": [445, 448],
     "sha256": "b56016120cbec5af97afaeb9c7203cbd4c8d2c7e727418b34f244f4140ea3916",
     "promise": "Clear earlier second-file results for the whole turn on owned or tied progress including zero scores.",
     "surface": "owner",
@@ -4607,7 +4607,7 @@
   },
   {
     "id": "second-file",
-    "lines": [444, 450],
+    "lines": [449, 455],
     "sha256": "101d51402842fe8173e354e62d152cf30afc64bef3b7c42b3cb7f30c67a451e8",
     "promise": "Preserve prior funding and the latest jointly feasible second-file body through both prefix loops.",
     "surface": "owner",
@@ -4643,7 +4643,7 @@
   },
   {
     "id": "joint-precedence",
-    "lines": [451, 453],
+    "lines": [456, 458],
     "sha256": "b55c13f946c6aaba56fe8472ceea9c953f7761af1764e037774ec1626b147aaf",
     "promise": "Prefer the bounded physical turn when later uncommitted prefixes cannot also fit.",
     "surface": "owner",
@@ -4682,7 +4682,7 @@
   },
   {
     "id": "owned-fallback",
-    "lines": [454, 459],
+    "lines": [459, 464],
     "sha256": "25f75f6db214267475a9626be9d0ee3176e6d7b9a3ca470f6b42ca0a18cd85b3",
     "promise": "Keep the first feasible joint and reuse only identical ownership probes under the original caps.",
     "surface": "owner",
@@ -4723,7 +4723,7 @@
   },
   {
     "id": "continuation-chain",
-    "lines": [460, 462],
+    "lines": [465, 467],
     "sha256": "6b1f12dedc2b68251631a0860d0d63ce5092cf42180f68baba1a3206e6c3d593",
     "promise": "Admit only one finite chain through witnessed nearest-owned calls and an eligible first child.",
     "surface": "owner",
@@ -4747,7 +4747,7 @@
   },
   {
     "id": "connector-floor",
-    "lines": [463, 467],
+    "lines": [468, 472],
     "sha256": "3cebaa2bf1a3c3065855d76633bae9d07a714323e26035074a438b9ed1669769",
     "promise": "Apply actual input-state comparison to funded connectors on the same lineage without lowering other floors.",
     "surface": "owner",
@@ -4788,7 +4788,7 @@
   },
   {
     "id": "continuation-leaves",
-    "lines": [468, 471],
+    "lines": [473, 476],
     "sha256": "eb003b3d3b8947690c1e1f849b93a7ef9c9ab0adbf17a715b564c4b2a4af0724",
     "promise": "Traverse funded connectors without progress and permit weaker descendants only after a new target.",
     "surface": "owner",
@@ -4829,7 +4829,7 @@
   },
   {
     "id": "source-turn",
-    "lines": [472, 477],
+    "lines": [477, 482],
     "sha256": "9a4e33a92a7b75a8a0a7c12c535cbac0dc1179780bdcfef723f94fb4e3f684e5",
     "promise": "Keep first-file continuations at their actual head score, retaining feasible joints on downstream failure.",
     "surface": "owner",
@@ -4875,7 +4875,7 @@
   },
   {
     "id": "canonical-nominee",
-    "lines": [478, 483],
+    "lines": [483, 488],
     "sha256": "acfc879df17a73e97416686bc546b933396f6adb8553f8bf36494c03d5640134",
     "promise": "Yield weaker continuations to feasible complete canonical targets with stable guarded same-file extensions.",
     "surface": "owner",
@@ -4906,7 +4906,7 @@
   },
   {
     "id": "borrowed-floor",
-    "lines": [484, 487],
+    "lines": [489, 492],
     "sha256": "57f20746c919751b4fb5aba068d36e227dfa62c7b64495a42613062f8f40dac7",
     "promise": "Preserve the canonical body during fair-file joins, trying its own score before the borrowed floor.",
     "surface": "owner",
@@ -4937,7 +4937,7 @@
   },
   {
     "id": "nominee-fallback",
-    "lines": [488, 493],
+    "lines": [493, 498],
     "sha256": "edb18520eff1954c42c12044d8151eef8506515d1ccfb864ad262bdeb3a749b8",
     "promise": "Retry eligible alternatives from the pre-child state without reserving or reading failed proposals.",
     "surface": "owner",
@@ -4973,7 +4973,7 @@
   },
   {
     "id": "resumed-branch",
-    "lines": [494, 499],
+    "lines": [499, 504],
     "sha256": "ceae48b03fd0b0d0995718f6d2e64fbe89c9fcc84614a12c41cdad72edff49bc",
     "promise": "Resume only committed external parents meeting the floor with newly guarded ownership, without recursion into nomination.",
     "surface": "owner",
@@ -4997,7 +4997,7 @@
   },
   {
     "id": "proposal-identity",
-    "lines": [500, 503],
+    "lines": [505, 508],
     "sha256": "5740a84243510a047515a3f8f14dc34ad6de7b6173d87cfdb3ec3de7be3e485a",
     "promise": "Bound cycles by identity, retain one ordered branch and preserve the original joint on failure.",
     "surface": "owner",
@@ -5021,7 +5021,7 @@
   },
   {
     "id": "funded-turn",
-    "lines": [504, 508],
+    "lines": [509, 513],
     "sha256": "03c8736b456da02cca7e6bb72b1455febe7c80c0676f81a8a805053efc20a25d",
     "promise": "Require an eligible funded continuation and use the actual physical head score for admission.",
     "surface": "owner",
@@ -5052,7 +5052,7 @@
   },
   {
     "id": "committed-parent",
-    "lines": [509, 512],
+    "lines": [514, 517],
     "sha256": "51a52925be9fcee55af46e4ba78ddf9f15420730d54219bb6c0b1c57ccf038e1",
     "promise": "Extend committed relevance-file parents at the external head score while protecting the external body and fallback.",
     "surface": "owner",
@@ -5098,7 +5098,7 @@
   },
   {
     "id": "call-forms",
-    "lines": [513, 515],
+    "lines": [518, 520],
     "sha256": "4a5be416fc45ace6c9345741ab075df13f11b2cc38227388d8196d5898cb637f",
     "promise": "Treat assigned, statement, returned and awaited calls equally without certifying runtime invocation.",
     "surface": "owner",
@@ -5132,7 +5132,7 @@
   },
   {
     "id": "deferred-turns",
-    "lines": [516, 520],
+    "lines": [521, 525],
     "sha256": "12e93ae4ad6329ebc56c3ed22772c6d7c6a026185a3070d86fc9027c24007c2a",
     "promise": "Keep infeasible nominations retryable without blocking others or donating fresh bytes without progress.",
     "surface": "owner",
@@ -5193,7 +5193,7 @@
   },
   {
     "id": "excerpt-bytes",
-    "lines": [521, 525],
+    "lines": [526, 530],
     "sha256": "2d54189a63ff6d0ef483bb384fb684aec8df7d05798975d78173971af20b8bef",
     "promise": "Charge shared lines and separators once, preserve whole targets, manual priority, ordinary share and per-window bounds.",
     "surface": "owner",
@@ -5217,7 +5217,7 @@
   },
   {
     "id": "residual-queues",
-    "lines": [526, 528],
+    "lines": [531, 533],
     "sha256": "d7c00b5c23fee1db27505e6f75e41396646b41534b73e01dee72169c70d78733",
     "promise": "Share residual bytes between independent and unfunded windows and return unused portions.",
     "surface": "owner",
@@ -5248,7 +5248,7 @@
   },
   {
     "id": "initial-fairness",
-    "lines": [529, 532],
+    "lines": [534, 537],
     "sha256": "008f29e98abfbded0f3fd3ee78adef0a063e29704a1c8ea0c94dcec93c2919ff",
     "promise": "Protect every admitted readable path and retry initially empty paths before already served paths expand.",
     "surface": "owner",
@@ -5279,7 +5279,7 @@
   },
   {
     "id": "unreserved-order",
-    "lines": [533, 535],
+    "lines": [538, 540],
     "sha256": "047af69f03b01287287c7f2f357d14af4c0adf9ecdec8eeb92adacbd942f797f",
     "promise": "Preserve manual, overlapping definition, ordinary and fallback order without inventing ownership.",
     "surface": "owner",
@@ -5310,7 +5310,7 @@
   },
   {
     "id": "scope-notice",
-    "lines": [537, 544],
+    "lines": [542, 549],
     "sha256": "88a93d6aad693d1e1df94003f32f604c9601fef6ab0cbcff15454299e43fa6e2",
     "promise": "Record narrowed, widened, pinned, missing and both AppData notices with correlation, closed scope and counts alone.",
     "surface": "browser",
@@ -5385,7 +5385,7 @@
   },
   {
     "id": "answer-details",
-    "lines": [546, 548],
+    "lines": [551, 553],
     "sha256": "c893bc46dbc496631c3ab49a794de15b3ef63ebc14241bc1d3421bbc3be137b3",
     "promise": "Record citations, repairs, follow-up, configuration and measured outcomes with closed failure evidence.",
     "surface": "server",
@@ -5409,7 +5409,7 @@
   },
   {
     "id": "synthesis-grant",
-    "lines": [549, 552],
+    "lines": [554, 557],
     "sha256": "383f70a02d6c3da13c02aa74fb0a6e644b3df526ee0ea2dbc6be743c55ddd1d1",
     "promise": "Share two logical synthesis attempts, cumulative output and remaining elapsed grants across synthesis, repair and follow-up. Count pre-content provider retries inside the failed attempt with physical usage and spend still bounded. Apply input limits afresh to each prompt.",
     "surface": "owner",
@@ -5535,7 +5535,7 @@
   },
   {
     "id": "discarded-usage",
-    "lines": [553, 556],
+    "lines": [558, 561],
     "sha256": "2ae75d78c2dec325e845facadf13f3dca6c4f07768b93097eab730512350cfeb",
     "promise": "Reserve before dispatch, charge the greater input estimate, preserve partial output and reserve uncertain exposure.",
     "surface": "owner",
@@ -5559,7 +5559,7 @@
   },
   {
     "id": "admission-notices",
-    "lines": [557, 559],
+    "lines": [562, 564],
     "sha256": "0047ba610a76039b2fb8dbdb0479386c764c58f82e46ee7462fa1aa057eb9b72",
     "promise": "Distinguish nonretryable 403 attempt refusal from context overflow in normal, streamed and localized notices.",
     "surface": "browser",
@@ -5597,7 +5597,7 @@
   },
   {
     "id": "prompt-overhead",
-    "lines": [560, 562],
+    "lines": [565, 567],
     "sha256": "996c17d7f30d87d849ca63cf6d536e33486c35b2a86da10c24d199ac3e8de346",
     "promise": "Apply separate caller and model budgets and attribute mandatory overhead to the correct refusal.",
     "surface": "owner",
@@ -5636,7 +5636,7 @@
   },
   {
     "id": "citation-fallback",
-    "lines": [563, 564],
+    "lines": [568, 569],
     "sha256": "d9e2a5f75d1ea504c88f3558d0571709387f778949af155cd33dabb7f445e49a",
     "promise": "Retain the completed answer without a repair when no input, output or attempt budget remains.",
     "surface": "owner",
@@ -5682,7 +5682,7 @@
   },
   {
     "id": "repair-port",
-    "lines": [565, 568],
+    "lines": [570, 573],
     "sha256": "8a95a15e657bfd916d0b1bf2176f75edb9b310162830e030fb2ba2120af6ffe4",
     "promise": "Insert only markers through metered admission without tools, charging unexpected tool output and recording its disposition.",
     "surface": "owner",
@@ -5713,7 +5713,7 @@
   },
   {
     "id": "publication",
-    "lines": [569, 571],
+    "lines": [574, 576],
     "sha256": "2e384679ae6e877e5e838fa56bc3a876c733634cdb0c72672b6d5e56dbc5bf2b",
     "promise": "Keep other retries separate, buffer before publication and never stream rejected declarations.",
     "surface": "owner",
@@ -5737,7 +5737,7 @@
   },
   {
     "id": "follow-up",
-    "lines": [572, 574],
+    "lines": [577, 579],
     "sha256": "87d1bc22c7a42786535408cefcf90c26f3f0389d71ac0a94a306411b7d563b25",
     "promise": "Limit follow-up to one by default, disable on zero or invalid settings, report invalid configuration and refuse under pressure.",
     "surface": "owner",
@@ -5776,7 +5776,7 @@
   },
   {
     "id": "sibling-analysis",
-    "lines": [576, 579],
+    "lines": [581, 584],
     "sha256": "f5d6be7783fda05ba5ed44f15ff7274d4d609b3d7cb8c94b21304dfd0b52eebd",
     "promise": "Reconcile follow-up by source and turn, preserve unknowns and avoid false semantic or lexical misses.",
     "surface": "owner",
@@ -5815,7 +5815,7 @@
   },
   {
     "id": "live-refresh",
-    "lines": [580, 581],
+    "lines": [585, 586],
     "sha256": "a17b669373751c7adb96cf3f2bf7c4967a28d18480ffee11cf9415bd28c63dc0",
     "promise": "Require opt-in, default to zero, cap at eight safe fragments and do not mutate a persisted pod.",
     "surface": "owner",
@@ -5839,7 +5839,7 @@
   },
   {
     "id": "context-before-call",
-    "lines": [583, 588],
+    "lines": [588, 593],
     "sha256": "e87cddbe57acec0239f2ee953081a90f975cf20b9d6a5244bea03affd1ed5c18",
     "promise": "Emit correlated context budgets and estimates before buffered, streaming and regenerated calls even on failure.",
     "surface": "server",
@@ -5867,7 +5867,7 @@
   },
   {
     "id": "memory-counts",
-    "lines": [589, 595],
+    "lines": [594, 600],
     "sha256": "f8445bd2d53c314bd983c063d858f9c364fc02b1ebcbfb18a0df616fa119ed02",
     "promise": "Record sent, retrieved and superseded memory counts exactly once with conditional semantic floor and no personal facts.",
     "surface": "server",
@@ -5906,7 +5906,7 @@
   },
   {
     "id": "window-probe",
-    "lines": [597, 600],
+    "lines": [602, 605],
     "sha256": "8700cd33a6a6be9bd5e4f29324442e28837c872aa4d044b0408c3f094642129d",
     "promise": "Plan undeclared windows as assumed and correlate one probe per deployment with its originating read.",
     "surface": "owner",
@@ -5930,7 +5930,7 @@
   },
   {
     "id": "window-adoption",
-    "lines": [601, 602],
+    "lines": [606, 607],
     "sha256": "5ea8c73aef564ca4980519bd951c565f26669f1ff9467209385e154bd0552039",
     "promise": "Report adoption source, old window and stale replacements without changing the new deployment.",
     "surface": "owner",
@@ -5954,7 +5954,7 @@
   },
   {
     "id": "window-retry",
-    "lines": [603, 605],
+    "lines": [608, 610],
     "sha256": "13988b333d368f61b36c511c524ecc3f8faf7a0aff3c96294a10cb747a7c4ddf",
     "promise": "Replan an admitted turn once, recording the surface, correlated model digest and window counts alone.",
     "surface": "server",
@@ -5978,7 +5978,7 @@
   },
   {
     "id": "pod-fit",
-    "lines": [606, 608],
+    "lines": [611, 613],
     "sha256": "0e4ce0862a25e28b48194703d37480cbb520d7c520d88c45f674503a3edd10c9",
     "promise": "Trim trailing references or refuse a prompt that cannot fit one and record reference counts and budgets.",
     "surface": "owner",
@@ -6002,7 +6002,7 @@
   },
   {
     "id": "pod-picker",
-    "lines": [609, 610],
+    "lines": [614, 615],
     "sha256": "f1f4c4a6f5b7f15efe9d02236ad2cda14195d95aebc1886f982171f94d3b086f",
     "promise": "Report exactly six pod availability counts without names, paths or identities.",
     "surface": "browser",
@@ -6034,7 +6034,7 @@
   },
   {
     "id": "citation-details",
-    "lines": [611, 615],
+    "lines": [616, 620],
     "sha256": "895c445cee86cc264fd6582af6f6c0ef673522f42f89f4c0e41fb00e8128ac33",
     "promise": "Reconcile numeric and file markers per kind with correlated outcomes, attachment and dangling counts.",
     "surface": "owner",
@@ -6085,7 +6085,7 @@
   },
   {
     "id": "assessment-markers",
-    "lines": [616, 619],
+    "lines": [621, 624],
     "sha256": "76d1458757b757813d01103b4f12e3a0cef361fd55c08145fa35b350cfaeb745",
     "promise": "Leave assessment blocks unchanged, keep assessment-only counts at zero and distinguish absent optional measurements.",
     "surface": "owner",
@@ -6121,7 +6121,7 @@
   },
   {
     "id": "reranker-setup",
-    "lines": [620, 623],
+    "lines": [625, 628],
     "sha256": "fc0c9beb013342d1eba9ff5c54469687d48d8838e9f38b173cfe7fcbcee5108b",
     "promise": "Log alias roles and one reranker resolution per committed setup with warnings and counts on failure.",
     "surface": "server",
@@ -6160,7 +6160,7 @@
   },
   {
     "id": "meter-reading",
-    "lines": [624, 628],
+    "lines": [629, 633],
     "sha256": "23d20f4875e0a1c618286b89a6a5e7d595da2cfaed92aeff7a0f8a1db3f5adc1",
     "promise": "Record optional usage and separate lane and source budgets, validating checkpoints against the conversation lane.",
     "surface": "server",
@@ -6191,7 +6191,7 @@
   },
   {
     "id": "entailment-counts",
-    "lines": [629, 631],
+    "lines": [634, 636],
     "sha256": "d523e87879adbe2701679c18fdc997880303f0dc4f4e7e665c5ce1e5c1262c6d",
     "promise": "Count judged, unsupported, undecided and hidden claims so the displayed count is reconstructable.",
     "surface": "owner",
@@ -6222,7 +6222,7 @@
   },
   {
     "id": "settled-support",
-    "lines": [632, 635],
+    "lines": [637, 640],
     "sha256": "9edefa22bfaf5bff803d99e31d041f70b4b57cc7f96f379441052d289d894b82",
     "promise": "Report settled support, weak citations and hidden claims, including multi-source prompt trim and refusal.",
     "surface": "owner",
@@ -6268,7 +6268,7 @@
   },
   {
     "id": "answer-copy",
-    "lines": [636, 638],
+    "lines": [641, 643],
     "sha256": "3f1d6d9ad46502106551a685623d042328d5adeb068884f390e01598fd9bcd35",
     "promise": "Record closed copy, failure and voice synthesis outcomes with marker counts and no copied text.",
     "surface": "browser",
@@ -6328,7 +6328,7 @@
   },
   {
     "id": "answer-assessment",
-    "lines": [639, 641],
+    "lines": [644, 646],
     "sha256": "3be77deee62ff4107dfb89fb413414023c55c6ca4af578c1ce3c77f933156d1e",
     "promise": "Record labelled assessment disposition, operator policy and separate character counts.",
     "surface": "server",
@@ -6359,7 +6359,7 @@
   },
   {
     "id": "accepted-source",
-    "lines": [642, 644],
+    "lines": [647, 649],
     "sha256": "6eeb4865a60b4570e52df02f43c303be503ddb8f38a67ad6726ad9485a0d43a2",
     "promise": "Use only canonical accepted-final scope and query observations to suppress retrieval misses.",
     "surface": "owner",
@@ -6405,7 +6405,7 @@
   },
   {
     "id": "reasoning-usage",
-    "lines": [645, 649],
+    "lines": [650, 654],
     "sha256": "9cce1387b716aa1b7ff511c8ff17fa5fcd956e63e78365ec3749f6de9ec0795c",
     "promise": "Record reasoning events, measured bytes, disposition and only actual reported tokens without text.",
     "surface": "server",
@@ -6505,7 +6505,7 @@
   },
   {
     "id": "sidecar-reasoning",
-    "lines": [650, 654],
+    "lines": [655, 659],
     "sha256": "a43eb10d639550b09ae92c50c439025a66932b7fbea476cf21def4caf109166f",
     "promise": "Report discarded and forwarded counts, withheld reasoning and the answer or reasoning limit that ended output.",
     "surface": "server",
@@ -6544,7 +6544,7 @@
   },
   {
     "id": "live-projection",
-    "lines": [655, 659],
+    "lines": [660, 664],
     "sha256": "3af12b773db933f04f4aa0ba26ea4eb098be9baf375391761e948576cc7c64a4",
     "promise": "Count history signals and deltas, dropped updates, divergence and merged events since the previous read.",
     "surface": "server",
@@ -6602,7 +6602,7 @@
   },
   {
     "id": "anchored-tail",
-    "lines": [660, 663],
+    "lines": [665, 668],
     "sha256": "7bf98f236cee518920537fd2181ba2cece241d60d3545ef5120c05e1a11071ef",
     "promise": "After catch-up, reproject the bounded tail including the anchor and preserve older messages.",
     "surface": "owner",
@@ -6626,7 +6626,7 @@
   },
   {
     "id": "tail-verification",
-    "lines": [664, 667],
+    "lines": [669, 672],
     "sha256": "feeb880372ab9aa177ff4f97d45cfa6531502c58e0a9d6db93dda4f8015045ff",
     "promise": "Force a full read after 256 tail reads, lost anchor, truncation or live older messages and keep continuation strict.",
     "surface": "owner",
@@ -6665,7 +6665,7 @@
   },
   {
     "id": "reasoning-privacy",
-    "lines": [668, 668],
+    "lines": [673, 673],
     "sha256": "b7cd88d13dc82d938630b8db8d9dda856636fea5fe265f515d5a5b941d83e60e",
     "promise": "Keep reasoning out of logs, reports, persisted history and run evidence.",
     "surface": "server",
@@ -6726,7 +6726,7 @@
   },
   {
     "id": "exact-content",
-    "lines": [669, 672],
+    "lines": [674, 677],
     "sha256": "755f3d98a17b0a5f684b50e6d2aa5191bdd21d19404aa9c15c49e794a7a3ca15",
     "promise": "Preserve exact content except configured literals for five governed tools and redact other tools with warning counts.",
     "surface": "owner",
@@ -6765,7 +6765,7 @@
   },
   {
     "id": "steered-repair",
-    "lines": [673, 676],
+    "lines": [678, 681],
     "sha256": "39a2317e1cff11a36a2f81edfed9149989359b9229d12c452cb0216b6d47589e",
     "promise": "Grant one requested repair on exhausted or reasoning-only answers without tools or final content.",
     "surface": "owner",
@@ -6819,7 +6819,7 @@
   },
   {
     "id": "repair-outcomes",
-    "lines": [677, 683],
+    "lines": [682, 688],
     "sha256": "e6e721d3277f923adf4963ed83a55eae5deb06b021d33ecf135d0927bdfea150",
     "promise": "Report distinct retry reasons and settled repair outcomes, omit premature fields and refuse repeated runtime failure.",
     "surface": "server",
@@ -6858,7 +6858,7 @@
   },
   {
     "id": "repair-usage",
-    "lines": [684, 687],
+    "lines": [689, 692],
     "sha256": "09219aed169df50e5312469a023b639da6988a0889c9be7d096d014cea5e36a1",
     "promise": "Include discarded attempts without a prompt allowance and use a fixed correction without recording failed reasoning.",
     "surface": "server",
@@ -6894,7 +6894,7 @@
   },
   {
     "id": "echoed-reasoning",
-    "lines": [688, 690],
+    "lines": [693, 695],
     "sha256": "4e513a9473cd02edc943a96ec757b59f150f61d9966e8acf0dc34f52552f80f1",
     "promise": "Drop echoed fields and reasoning-only assistant messages, count dropped messages and omit reasoning by default.",
     "surface": "server",
@@ -6918,7 +6918,7 @@
   },
   {
     "id": "history-profile",
-    "lines": [691, 694],
+    "lines": [696, 699],
     "sha256": "8a7b5dc418a051fb6708f0cdd8c70252c0bdf8e0b7090c93fc6d92e6b9905767",
     "promise": "Restore only the configured field and history span from completed session- and provider-bound transient state.",
     "surface": "owner",
@@ -6966,7 +6966,7 @@
   },
   {
     "id": "history-replay",
-    "lines": [697, 701],
+    "lines": [705, 709],
     "sha256": "05eedae0f54e5f7ebf41e719aab7c3f4a736f384e14386ad32a9cfe352105790",
     "promise": "Start fresh native sessions for full-history replay and preserve only closed evidence and count fields.",
     "surface": "server",
@@ -7015,7 +7015,7 @@
   },
   {
     "id": "restore-repair",
-    "lines": [702, 707],
+    "lines": [710, 715],
     "sha256": "57ffb44c937f172fee1c5ba4f72424c0479bbf84a978211f27f4b2821fc5da3a",
     "promise": "Retry unattributed 400 once before streaming, with current-turn reasoning and without repeating tools, learning only on success.",
     "surface": "owner",
@@ -7039,7 +7039,7 @@
   },
   {
     "id": "restore-expiry",
-    "lines": [708, 711],
+    "lines": [716, 719],
     "sha256": "d957f1745e2b0a5a7a1baf7e8624f746df76a03e85ec8a7358a01d02c3acbfef",
     "promise": "Preserve the first rejection, honor explicit configuration and discard turn-local state at completion or 30 minutes idle.",
     "surface": "owner",
@@ -7063,7 +7063,7 @@
   },
   {
     "id": "withhold-repair",
-    "lines": [712, 714],
+    "lines": [720, 722],
     "sha256": "417d6da7ed93caee0480af136e44cb042c3d6de0edc80f550da9da7919d0569a",
     "promise": "Retry once withholding learned reasoning, unlearning only on success and preserving the original error otherwise.",
     "surface": "owner",
@@ -7087,7 +7087,7 @@
   },
   {
     "id": "commit-draft",
-    "lines": [716, 718],
+    "lines": [724, 726],
     "sha256": "6c755b459f45cf2e86740485289313ed18d79193d43f3af32197baaabcdf3ecb",
     "promise": "Record context, generation, reuse and normalization for each attempt without diffs or generated text.",
     "surface": "server",
@@ -7118,7 +7118,7 @@
   },
   {
     "id": "diagnostic-floor",
-    "lines": [720, 723],
+    "lines": [728, 731],
     "sha256": "e5390ad66900ce93d74085fcb62b6cf5438f1dd9b4cbd89266d1c43d49f9d632",
     "promise": "Exercise the real registered producer, writer and incident query at zero optional context with healthy controls.",
     "surface": "owner",
@@ -7157,7 +7157,7 @@
   },
   {
     "id": "loss-and-settlement",
-    "lines": [725, 725],
+    "lines": [733, 733],
     "sha256": "6638427609177865585193fc7da1c55a72117ce52e2de49dd00e949e8c785f24",
     "promise": "Preserve guarded join IDs, count admitted losses once, restore 429 counters, bound pagehide, settle streams before done and join commit draft digests.",
     "surface": "server",
@@ -7278,7 +7278,7 @@
   },
   {
     "id": "repository-dialog",
-    "lines": [726, 728],
+    "lines": [734, 736],
     "sha256": "9e36e78fde38ad421c58d911f1b518dfdd3917051bfaaa281a2477bd268c153b",
     "promise": "Distinguish StrictMode replay from actual dismissal and correlate live and discarded repository settlements.",
     "surface": "browser",
@@ -7319,7 +7319,7 @@
   },
   {
     "id": "registry-matrix",
-    "lines": [730, 732],
+    "lines": [738, 740],
     "sha256": "ab1a51033694a897eaa10bae4de42a93e23df95db672591b6c36609e69357faa",
     "promise": "Publish complete failure-class and implementation coverage at release.",
     "surface": "owner",
@@ -7343,7 +7343,7 @@
   },
   {
     "id": "registry-exemption",
-    "lines": [733, 736],
+    "lines": [741, 744],
     "sha256": "617da655b2ced8e3b274045fe9930ea9bb1a3a6497c9ec5daeba406f22373d15",
     "promise": "Accept one owned, justified, tracked pair with unavoidable boundary and expiry within 180 days without waiving evidence.",
     "surface": "owner",
@@ -7394,7 +7394,7 @@
   },
   {
     "id": "log-architecture",
-    "lines": [738, 743],
+    "lines": [746, 751],
     "sha256": "dd74aa5338885643cab1bc6eeb5ee5114788555fe557a7b062ef81934767e436",
     "promise": "Keep storage owned by activity-log with only contracts and security, injected ports and synchronized proof and documentation.",
     "surface": "owner",
@@ -7418,7 +7418,7 @@
   },
   {
     "id": "report-custody",
-    "lines": [744, 749],
+    "lines": [752, 757],
     "sha256": "4fc75916770ca21139dfcedd281f742f8d1f401a45990fb6a010dc760fe3cb82",
     "promise": "Export only on explicit request, use owner-private CLI output and browser destinations and never send without separate approval.",
     "surface": "browser",
@@ -7467,7 +7467,7 @@
   },
   {
     "id": "segment-budget",
-    "lines": [751, 754],
+    "lines": [759, 762],
     "sha256": "a5066747fccb247d3682a55966f00424859eee97b9fb91a97e45759017655774",
     "promise": "Bound process-owned immutable segments and legacy files by age and bytes including the pin quota.",
     "surface": "owner",
@@ -7543,7 +7543,7 @@
   },
   {
     "id": "segment-identity",
-    "lines": [755, 756],
+    "lines": [763, 764],
     "sha256": "8e2e4e0ccf64cd48187f2a1e2182a3669d5ecef782245483a0f33f8f0b0d5db2",
     "promise": "Restrict mutation to verified private non-redirected directories and regular, correctly named owner-matched files.",
     "surface": "owner",
@@ -7594,7 +7594,7 @@
   },
   {
     "id": "publication-collision",
-    "lines": [757, 759],
+    "lines": [765, 767],
     "sha256": "63807ff9db4d5004012fb4b6b0c2ec152fe05d538d072051253b66f12f7adb6b",
     "promise": "Never replace published names and use rename only when hard links are unsupported, retaining atomic bounds.",
     "surface": "owner",
@@ -7640,7 +7640,7 @@
   },
   {
     "id": "desktop-platforms",
-    "lines": [761, 768],
+    "lines": [769, 776],
     "sha256": "ea82ee33a24e028083b92c6acfddf64240dd0035341e23ac91c892ef42dda9f6",
     "promise": "Qualify macOS and Windows and retain Linux CI without producing an archive or advertising unsupported features.",
     "surface": "archive",
@@ -7690,7 +7690,7 @@
   },
   {
     "id": "coding-modes",
-    "lines": [770, 774],
+    "lines": [778, 782],
     "sha256": "193197747833d05bbdad2bcfc7aaa04dc24e868542bffaf8a51207841efed031",
     "promise": "Offer three modes with Ask for approval selected by default, applying narrower ceilings and common denials.",
     "surface": "browser",
@@ -7765,7 +7765,7 @@
   },
   {
     "id": "memory-mode",
-    "lines": [775, 778],
+    "lines": [783, 786],
     "sha256": "e6443c2b9ddd150efdc6c5b110ce452a8ed1b7c8895cf0729addb751693ab7b0",
     "promise": "Keep the default Memory ceiling at governed-assist independently of Coding. Allow eligible routine private capture with memory enabled unless an explicit operator restriction refuses it without storage. Preserve the standing maintenance ceiling.",
     "surface": "server",
@@ -7827,7 +7827,7 @@
   },
   {
     "id": "report-reservations",
-    "lines": [780, 786],
+    "lines": [788, 794],
     "sha256": "38a409c2b707143723aa29a1efab4ff1f80fa63346621e9dc6daa71c5a5cd630",
     "promise": "Allow manual export at slot and byte pressure without stealing in-flight reservations or bypassing authentication.",
     "surface": "server",
@@ -7893,7 +7893,7 @@
   },
   {
     "id": "report-session",
-    "lines": [787, 788],
+    "lines": [795, 796],
     "sha256": "7eb89c376be85ac6664a0ee30e88d199ab65f32f86ff8a56cb89bdf5abb8578c",
     "promise": "Refresh only scoped cookies with the existing bearer without extending registry lifetime.",
     "surface": "server",
@@ -7944,7 +7944,7 @@
   },
   {
     "id": "offline-report",
-    "lines": [789, 790],
+    "lines": [797, 798],
     "sha256": "e9658bdcc529ee00d693400718d480fe1cc2fc6e4d2bf01b2bce483bf24a169b",
     "promise": "Allow an offline or unpaired browser to export only validated local facts without stored server evidence.",
     "surface": "browser",
@@ -7991,7 +7991,7 @@
   },
   {
     "id": "report-size",
-    "lines": [791, 792],
+    "lines": [799, 800],
     "sha256": "9e2c2573cc03327ca0ed0214a66082a2f2dc5662916a6cd6d7804f7164da56a6",
     "promise": "Enforce the 10 MiB hard report ceiling and permit only smaller caller caps with explicit integrity and sufficiency.",
     "surface": "binary",
@@ -8050,7 +8050,7 @@
   },
   {
     "id": "report-filename",
-    "lines": [793, 795],
+    "lines": [801, 803],
     "sha256": "e8ebadde153ffc23ec7754324cb8444ecfaf16990f57a5fd54b7af0740d1b01f",
     "promise": "Require a private output directory and fixed filename, rejecting inclusion flags, raw logs and legacy bundles.",
     "surface": "binary",
@@ -8090,7 +8090,7 @@
   },
   {
     "id": "report-ordinals",
-    "lines": [796, 799],
+    "lines": [804, 807],
     "sha256": "cf3dd3e695ddf7097c2dcb036048d0c171e59c056b42e67dba269456cbbf0823",
     "promise": "Analyze offline using exported ordinal references and unfiltered correlation IDs without mapping back to local selectors.",
     "surface": "binary",
@@ -8125,7 +8125,7 @@
   },
   {
     "id": "historical-registry",
-    "lines": [800, 801],
+    "lines": [808, 809],
     "sha256": "527b4381ea74516f4faa06354b2c1f27863806c931283660322c3c6758b28816",
     "promise": "Send nothing and regenerate historical registries during version changes.",
     "surface": "binary",
@@ -8210,7 +8210,7 @@
   },
   {
     "id": "folder-selection",
-    "lines": [803, 807],
+    "lines": [811, 815],
     "sha256": "3444931d7c23769f007aa8c89dc4acd38514ec41d0bcb451041536ace6c30705",
     "promise": "Preserve explicit Git and ordinary folder choices through both New Window and Editor repository bindings.",
     "surface": "browser",
@@ -8239,7 +8239,7 @@
   },
   {
     "id": "files-history",
-    "lines": [808, 810],
+    "lines": [816, 818],
     "sha256": "223b61fb005657b0c22b510f201e1e7a1c7b59221758e8126fa53d7502001463",
     "promise": "Retain task scope, allow explicit navigation, bound history and clear it on task root changes.",
     "surface": "browser",
@@ -8293,7 +8293,7 @@
   },
   {
     "id": "files-titles",
-    "lines": [811, 812],
+    "lines": [819, 820],
     "sha256": "d8e7c2779684afed8b2b503cb8561dbbc451701b80ca5076bedd8daf40993f65",
     "promise": "Name the resolved root and empty project while logging path-free navigation and read stages.",
     "surface": "browser",
@@ -8322,7 +8322,7 @@
   },
   {
     "id": "canonical-directory",
-    "lines": [814, 816],
+    "lines": [822, 824],
     "sha256": "9b2ebd4c385a6865f342468ad6451f01411a9a9c93ee9b9937719d58b9fe0206",
     "promise": "Accept child-first root identity, reject stale and unmounted replies and share identical active reads.",
     "surface": "browser",
@@ -8357,7 +8357,7 @@
   },
   {
     "id": "alias-switch",
-    "lines": [817, 818],
+    "lines": [825, 826],
     "sha256": "8a9f6d2734a17c9ff760bfe3bfcf5f4d0b667773f3009985af8332c66356f281",
     "promise": "Never allow a late child read to restore a replaced alias tree or selection.",
     "surface": "browser",
@@ -8385,7 +8385,7 @@
   },
   {
     "id": "failed-edge",
-    "lines": [819, 821],
+    "lines": [827, 829],
     "sha256": "6aa930511d4b0b60466abee7e50062ce9acfc73a319df89be0d51871c1c47ca0",
     "promise": "Release only a settled failed admission hold, keeping canonical sources, pending work and unrelated holds.",
     "surface": "browser",
@@ -8443,7 +8443,7 @@
   },
   {
     "id": "mounted-identity",
-    "lines": [822, 823],
+    "lines": [830, 831],
     "sha256": "1d0ea6a360deec3e18da06937e19d0cec2d8dac4db885eb0807b05f4f9e507b1",
     "promise": "Use the mounted Chat identity before persisted configuration for refresh and failed-edge recovery.",
     "surface": "browser",
@@ -8476,7 +8476,7 @@
   },
   {
     "id": "bind-admission",
-    "lines": [824, 826],
+    "lines": [832, 834],
     "sha256": "1afd7f2ec8a99a3a822b794d31b73fb36c64d52949050ab2b9d7eb062e563cba",
     "promise": "Hold before bind, refresh equal-root failures and release settled owners without releasing blocked compensation.",
     "surface": "browser",
@@ -8549,7 +8549,7 @@
   },
   {
     "id": "scope-decision",
-    "lines": [828, 829],
+    "lines": [836, 837],
     "sha256": "77ec87ca8e6b982ad1f9d01ab2fb1e729e51fc45dbf66fcc60b12e5ff6253d79",
     "promise": "Correlate normalization, root replacement and supersession with directory reads without paths.",
     "surface": "browser",
@@ -8577,7 +8577,7 @@
   },
   {
     "id": "scope-intent",
-    "lines": [830, 833],
+    "lines": [838, 841],
     "sha256": "bd8565217280eec602a7b2f314736b4917e61c1741d45c9aa63469b714c142f2",
     "promise": "Cancel before delayed acknowledgement, preserve drafts and gate sends and regeneration with correlated dispositions.",
     "surface": "browser",
@@ -8605,7 +8605,7 @@
   },
   {
     "id": "human-editor",
-    "lines": [835, 837],
+    "lines": [843, 845],
     "sha256": "b0b1ed1da8f0d821c3afb517134289f8fdccca9206b3d6ae7535cfc3dfaa99bf",
     "promise": "Keep manual edit, save, format and history without agent actions or Chat handoff, retaining dirty-buffer safety.",
     "surface": "browser",
@@ -8672,7 +8672,7 @@
   },
   {
     "id": "editor-bridge",
-    "lines": [838, 841],
+    "lines": [846, 849],
     "sha256": "d47318c158277522bf5f494e6f590fcd8768d118e0f23a771f9daaa46c4b2f7e",
     "promise": "Publish safety state without an executable agent bridge while retaining Chat search and Workbench behavior.",
     "surface": "browser",
@@ -8712,7 +8712,7 @@
   },
   {
     "id": "managed-mcp",
-    "lines": [843, 849],
+    "lines": [851, 857],
     "sha256": "b0eda8e3bf0f934a5729ab74409f0257703d86e57e4763993ee971676acdc091",
     "promise": "Keep SDK imports isolated, verify protocol and context, enforce catalogue and binder admission, cancellation, drift and audit.",
     "surface": "owner",
@@ -8751,7 +8751,7 @@
   },
   {
     "id": "shared-oauth",
-    "lines": [851, 852],
+    "lines": [859, 860],
     "sha256": "a50eaf16b67b4ded9ecb9308e9c8faa481f726725350474c72268a1c99501e75",
     "promise": "Share centralized encrypted OAuth custody across Chat and native Workbench.",
     "surface": "browser",
@@ -8771,7 +8771,7 @@
   },
   {
     "id": "oauth-capability",
-    "lines": [853, 854],
+    "lines": [861, 862],
     "sha256": "7f6195873cab804e465c1b072647ae8eb1ad48ee1401d0c787c8a422346b0c75",
     "promise": "Restrict native binding to run-scoped relay, one-use app-session callbacks, issuer, scope and generation revocation.",
     "surface": "server",
@@ -8810,7 +8810,7 @@
   },
   {
     "id": "tool-drift",
-    "lines": [855, 856],
+    "lines": [863, 864],
     "sha256": "fa60606b83a0acc0c924e3011002999d7fd366474bcddad0e698ff53cfec3289",
     "promise": "Reject changed tool metadata before dispatch without notification and verify real SDK, restart and browser paths.",
     "surface": "server",
@@ -8834,7 +8834,7 @@
   },
   {
     "id": "document-history",
-    "lines": [858, 861],
+    "lines": [866, 869],
     "sha256": "d927215e5260fa5581b49fa154e31629930f33b32a27b7433f067c31addcd147",
     "promise": "Keep redacted document text on the admitted message separate from its draft and include it in compaction and private recall.",
     "surface": "browser",
@@ -8889,7 +8889,7 @@
   },
   {
     "id": "npm-closure",
-    "lines": [862, 864],
+    "lines": [870, 872],
     "sha256": "206946a340b6fd35bba24398532f60b009290c7af75dcbdefcdae5b18baad757",
     "promise": "Preserve required and optional vendor ownership and qualify project, global and Yarn installs without bundling promoted externals.",
     "surface": "binary",
