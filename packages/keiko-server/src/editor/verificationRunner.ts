@@ -450,6 +450,9 @@ export interface VerificationRunInput {
   readonly windowsWorkbenchHost?: boolean | undefined;
   readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   readonly onPlanStart?: ExecuteVerificationArgs["onPlanStart"];
+  // Server-owned: handed the outcome of a run that ended in a report and still throws, because a
+  // step waits for the person or the evidence could not be written. What ran red is real either way.
+  readonly onWithheldReport?: ((outcome: VerificationRunOutcome) => void) | undefined;
   // Server-owned: the native coding runtime's platform when it shares the workspace's dependencies.
   readonly sharedHostPlatform?: ExecuteVerificationArgs["sharedHostPlatform"];
   // Workspace-relative folder of the nested package to verify (a monorepo member whose package.json
@@ -1035,6 +1038,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     const startedAtMs = this.now();
     this.emitRunStarted(runId, input, startedAtMs);
     this.emitStepsStarted(runId, plan);
+    let outcome: VerificationRunOutcome | undefined;
     try {
       const { execution, failureOutput } = await this.executeAgentPlan(plan, resolved, entry, {
         input,
@@ -1042,6 +1046,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
         isolation,
       });
       const { report } = execution;
+      outcome = { report, failureOutput, packageDir: plan.packageDir ?? "." };
       this.recordDependencyBootstrap(entry.correlationId, report, entry.registry);
       this.emitStepCompletions(runId, report);
       // Awaited path (the agent's HTTP request awaits this promise): an evidence-write failure is
@@ -1053,8 +1058,9 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       // A host denial is a real unexecuted step, including during target discovery.
       // Settle its report before the Workbench offers to wait for the operator.
       this.completeOrHold(workspace, entry, execution);
-      return { report, failureOutput, packageDir: plan.packageDir ?? "." };
+      return outcome;
     } catch (error) {
+      if (outcome !== undefined) input.onWithheldReport?.(outcome);
       this.recordRunnerFailure(workspace, entry.correlationId, error);
       if (!entry.terminalEmitted) {
         this.settleThrownExecution(runId, startedAtMs, entry, error);

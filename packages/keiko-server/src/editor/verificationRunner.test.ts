@@ -1577,7 +1577,11 @@ describe("targeted Workbench tests on the Windows host", () => {
         },
       });
       const unsubscribe = manager.subscribe((event) => void stream.push(event));
-      const checked = manager.runToReport(target(), new AbortController().signal);
+      const onWithheldReport = vi.fn();
+      const checked = manager.runToReport(
+        target({ onWithheldReport }),
+        new AbortController().signal,
+      );
       await expect(checked).rejects.toMatchObject({
         code: "VERIFICATION_RUNNER_UNAVAILABLE",
         outcome: "spawn-refused",
@@ -1585,6 +1589,9 @@ describe("targeted Workbench tests on the Windows host", () => {
         message: expect.stringContaining(text) as string,
       });
       unsubscribe();
+      expect(onWithheldReport).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ report: { ...settled, results }, packageDir: "." }),
+      );
       expect(seen).toEqual(["run-targeted"]);
       const terminal = stream.at(-1);
       if (terminal?.kind !== "run-completed") throw new Error("expected a settled report");
@@ -2116,12 +2123,17 @@ describe("VerificationRunnerManager — runToReport shares the human run's lifec
     };
     const manager = makeManager({ execute: port.port, evidenceStore: failingStore });
     const controller = new AbortController();
+    const onWithheldReport = vi.fn();
     await expect(
       manager.runToReport(
-        input({ kinds: ["targeted-test"], targetPath: "src/a.test.ts" }),
+        input({ kinds: ["targeted-test"], targetPath: "src/a.test.ts", onWithheldReport }),
         controller.signal,
       ),
     ).rejects.toThrow(VerificationRunnerError);
+    // Nothing is returned, but what ran is handed over: a red result stays owed.
+    expect(onWithheldReport).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ report: report(["targeted-test"]) }),
+    );
   });
 });
 

@@ -313,6 +313,34 @@ describe("production managed worktree tools", () => {
     expect(probe.review).not.toHaveBeenCalled();
   });
 
+  // The proposal is made just before the wait with the same lifetime, so it is gone at the last look.
+  it.each([
+    ["nobody answered", undefined, "expired"],
+    ["the person said no just before", "denied", "denied"],
+  ] as const)(
+    "settles the wait for a proposal that ran out with it (%s)",
+    async (_case, answer, outcome) => {
+      vi.useFakeTimers();
+      try {
+        const expiresAtMs = Date.now() + MAX_APPROVAL_CHALLENGE_TTL_MS;
+        await vi.advanceTimersByTimeAsync(2);
+        let declined = false;
+        const probe = {
+          review: (): object | undefined => (Date.now() < expiresAtMs ? {} : undefined),
+          matchesApproval: (): boolean => false,
+          declined: (): boolean => declined,
+        };
+        const pending = waitForRuntimeProposalApproval(probe, "stage-ran-out");
+        await vi.advanceTimersByTimeAsync(MAX_APPROVAL_CHALLENGE_TTL_MS - 1);
+        declined = answer !== undefined;
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(pending).resolves.toBe(outcome);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   // PR #3625: a commit proposal's ask is raised by the server itself, so a denial had nothing to
   // reply to. Before ADR-0124 D6 the denial ended the whole run and its abort released the wait; with
   // the run going on, the call held until the approval ceiling. The run's decline now settles it at
@@ -7158,6 +7186,67 @@ describe("verification waiting on the operator's package-script trust decision",
         correlationId: RUN,
         extra: { decision: "run-without-sandbox", reason: "declined" },
       });
+    });
+
+    // The runner hands the report over and throws: a step waits for the person, or the evidence of
+    // the check could not be written. What ran red before that is owed in both cases.
+    it.each([
+      ["a held step", new UnguardedCheckChoiceError("spawn-refused", true), 1],
+      [
+        "lost evidence",
+        new VerificationRunnerError("EVIDENCE_WRITE_FAILED", "The evidence was not written."),
+        0,
+      ],
+    ] as const)("holds a red step before anybody is asked (%s)", async (_case, error, asks) => {
+      const order: string[] = [];
+      const recordRefusedRun = vi.fn<NonNullable<VerifiedCommitService["recordRefusedRun"]>>(
+        () => void order.push("held"),
+      );
+      const completeVerification = vi.fn(() => undefined);
+      const service = { ...verificationService(), recordRefusedRun, completeVerification };
+      const events: CodingWorkbenchRuntimeEvent[] = [];
+      const facade = verificationFacade({
+        runToReport: (input) => {
+          input.onWithheldReport?.({
+            report: failedVerificationReport(),
+            failureOutput: [],
+            packageDir: ".",
+          });
+          return Promise.reject(error);
+        },
+        requestOperatorDecision: (_decision, outcome): void => {
+          if (outcome !== undefined) return;
+          order.push("asked");
+          answerUnguardedChoice({ subject: "check", decision: "decline", runId: RUN });
+        },
+        verifiedCommitService: service,
+        records: [],
+        events,
+      });
+      await expect(facade.execute(verificationCall("unguarded-red"))).resolves.toMatchObject({
+        status: "failed",
+      });
+      expect(order).toEqual(["held", "asked"].slice(0, 1 + asks));
+      expect(recordRefusedRun).toHaveBeenCalledExactlyOnceWith(
+        {},
+        failedVerificationReport(),
+        expect.objectContaining({ packageDir: "." }),
+      );
+      expect(completeVerification).not.toHaveBeenCalled();
+    });
+
+    it("holds nothing of a held check in which no step ran red", async () => {
+      const recordRefusedRun = vi.fn();
+      const facade = verificationFacade({
+        runToReport: (input) => {
+          input.onWithheldReport?.({ report: verificationReport("passed"), failureOutput: [] });
+          return Promise.reject(new UnguardedCheckChoiceError("spawn-refused", true));
+        },
+        verifiedCommitService: { ...verificationService(), recordRefusedRun },
+        records: [],
+      });
+      await facade.execute(verificationCall("unguarded-green-step"));
+      expect(recordRefusedRun).not.toHaveBeenCalled();
     });
 
     it("runs nothing without an answer and takes the question away", async () => {

@@ -528,7 +528,7 @@ interface BoundedWaitInput<Outcome extends string> {
   /**
    * Settled when `inspect` throws. A probe that throws inside the interval callback would otherwise
    * reject nothing and leave the interval live — an uncaught process-level failure with the wait
-   * never settling (CodeRabbit review, 2026-09-10).
+   * never settling (CodeRabbit review, 2026-09-10). `inspect` answers the same for what is gone.
    */
   readonly threw: Outcome;
   readonly signal?: AbortSignal | undefined;
@@ -547,9 +547,10 @@ function boundedWait<Outcome extends string>(input: BoundedWaitInput<Outcome>): 
   return new Promise((resolve) => {
     let interval: ReturnType<typeof setInterval> | undefined;
     const timeout = setTimeout((): void => {
-      // An answer given since the last look still counts.
-      tick();
-      finish(input.expired);
+      // An answer given since the last look still counts. What was waited for ends with this wait
+      // (a proposal lives as long as its approval), so finding it gone now means nobody answered.
+      const last = look();
+      finish(last === undefined || last === input.threw ? input.expired : last);
     }, input.ceilingMs);
     const finish = (outcome: Outcome): void => {
       if (interval === undefined) return;
@@ -562,18 +563,16 @@ function boundedWait<Outcome extends string>(input: BoundedWaitInput<Outcome>): 
     const abort = (): void => {
       finish(input.cancelled);
     };
-    const tick = (): void => {
-      if (input.signal?.aborted === true) {
-        finish(input.cancelled);
-        return;
-      }
-      let outcome: Outcome | undefined;
+    const look = (): Outcome | undefined => {
+      if (input.signal?.aborted === true) return input.cancelled;
       try {
-        outcome = input.inspect();
+        return input.inspect();
       } catch {
-        finish(input.threw);
-        return;
+        return input.threw;
       }
+    };
+    const tick = (): void => {
+      const outcome = look();
       if (outcome !== undefined) finish(outcome);
     };
     interval = setInterval(tick, input.intervalMs);
@@ -1930,6 +1929,19 @@ function buildVerificationRunner(
 
 type VerificationRunnerExecute = CodingToolGovernedPorts["verificationRunner"]["execute"];
 
+/** Makes the check again after each decision of the person that allows it. */
+async function attemptWithDecisions(
+  attemptCheck: () => Promise<VerificationAttempt>,
+  settled: (error: unknown) => Promise<boolean>,
+): Promise<VerificationAttempt> {
+  let attempt = await attemptCheck();
+  for (let asked = 0; asked < MAX_DECISIONS_PER_CHECK && attempt.outcome === "threw"; asked += 1) {
+    if (!(await settled(attempt.error))) break;
+    attempt = await attemptCheck();
+  }
+  return attempt;
+}
+
 async function runVerificationCall(
   input: ProductionManagedWorktreeToolInput,
   run: {
@@ -1951,18 +1963,22 @@ async function runVerificationCall(
   const enteredAtMs = Date.now();
   const editRevision = input.verificationRevision?.();
   const executed = input.verificationAdmitted?.();
-  const { askedIn, checkTargets } = run;
-  const scope = { ...governedCheckScope(editRevision), askedIn, checkTargets };
-  let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
-  for (let asked = 0; asked < MAX_DECISIONS_PER_CHECK && attempt.outcome === "threw"; asked += 1) {
-    if (!(await settleHumanDecision(input, signal, enteredAtMs, attempt.error))) break;
-    attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
-  }
+  const { checkTargets } = run;
+  // Each attempt is a result of its own, with its own place in the order.
+  const attemptCheck = async (): Promise<VerificationAttempt> => {
+    const scope = { ...governedCheckScope(editRevision), askedIn: run.askedIn, checkTargets };
+    const made = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
+    // The commit proof holds a red result even when the run can no longer be told of it.
+    const check = { target: checkTargets.governed(request), editRevision };
+    holdRedResult(run.order, made, check, scope.arrivedAtMs);
+    return made;
+  };
+  const attempt = await attemptWithDecisions(attemptCheck, (error) =>
+    settleHumanDecision(input, signal, enteredAtMs, error),
+  );
   // Read after the attempts: the run's ledger, the order and the display name the check by the folder
   // it ran in, as the commit proof does.
   const target = checkTargets.governed(request);
-  // The commit proof holds a red result even when the run can no longer be told of it.
-  holdRedResult(run.order, attempt, { target, editRevision }, scope.arrivedAtMs);
   if (attempt.outcome === "refused") return attempt.result;
   if (attempt.outcome === "threw") {
     recordVerificationBlocker(input, target, attempt.error);
@@ -2156,7 +2172,12 @@ type VerificationAttempt =
       readonly failureOutput: readonly VerificationStepOutput[];
       readonly commitProof: CodingToolCommitProofResult | undefined;
     }
-  | { readonly outcome: "threw"; readonly error: unknown };
+  | {
+      readonly outcome: "threw";
+      readonly error: unknown;
+      /** The red report the runner had when it threw: it waits for a person, or lost its evidence. */
+      readonly report?: VerificationReport;
+    };
 
 // The plan built for the effect is no longer the one the person approved: the same closed refusal as
 // the entry check, before any step started.
@@ -2169,20 +2190,48 @@ function failedVerificationAttempt(
     : { outcome: "threw", error };
 }
 
-function refusedAfterRun(
+function refusedAfterRun<Attempt extends VerificationAttempt>(
   input: ProductionManagedWorktreeToolInput,
   begun: Awaited<ReturnType<typeof beginCandidateVerification>>,
   report: VerificationReport,
   scope: VerificationCheckScope,
-  refused: RefusedAttempt,
-): RefusedAttempt {
-  // No proof without authority, but a red result of a run just paused is still owed.
+  refused: Attempt,
+): Attempt & { readonly report: VerificationReport } {
+  // No proof without authority or a finished check, but its red result is still owed.
   const ticket = begun?.kind === "ticket" ? begun.ticket : undefined;
   input.verifiedCommitService?.recordRefusedRun?.(ticket, report, scope);
   return { ...refused, report };
 }
 
-type RanInOrder = VerificationRunOutcome & { readonly admittedAtMs: number };
+/** `withheld`: why the runner threw although steps of the check had run red. */
+type RanInOrder = VerificationRunOutcome & {
+  readonly admittedAtMs: number;
+  readonly withheld?: { readonly error: unknown };
+};
+
+function withheldAttempt({
+  withheld,
+}: RanInOrder): Extract<VerificationAttempt, { readonly outcome: "threw" }> | undefined {
+  return withheld === undefined ? undefined : { outcome: "threw", error: withheld.error };
+}
+
+/** The runner's answer, or the red report it had when it threw. A throw without one is passed on. */
+async function runKeepingRed(
+  input: ProductionManagedWorktreeToolInput,
+  runInput: VerificationRunInput,
+  signal: AbortSignal,
+): Promise<Omit<RanInOrder, "admittedAtMs">> {
+  const kept: { red?: VerificationRunOutcome } = {};
+  const onWithheldReport = (outcome: VerificationRunOutcome): void => {
+    if (outcome.report.results.some(ranRed)) kept.red = outcome;
+  };
+  try {
+    return await input.verificationRunner.runToReport({ ...runInput, onWithheldReport }, signal);
+  } catch (error) {
+    if (kept.red === undefined) throw error;
+    return { ...kept.red, withheld: { error } };
+  }
+}
 
 /** The check, with the place of its plan's start in the order of every check of this server. */
 async function runInOrder(
@@ -2198,7 +2247,8 @@ async function runInOrder(
       plan.startedAtMs = checkOrderNowMs();
       writes();
     };
-    return input.verificationRunner.runToReport(
+    return runKeepingRed(
+      input,
       { ...runInput, onPlanStart },
       signal ?? new AbortController().signal,
     );
@@ -2263,9 +2313,8 @@ async function runVerificationAttempt(
     const { report, failureOutput, admittedAtMs } = ranToEnd;
     const ran = { ...scope, ...ranScope(checkTargets, request, ranToEnd) };
     const afterRun = verificationLivenessRefusal(input, guard, signal);
-    if (afterRun !== undefined) {
-      return refusedAfterRun(input, begun, report, ran, revoked(afterRun));
-    }
+    const refused = afterRun === undefined ? withheldAttempt(ranToEnd) : revoked(afterRun);
+    if (refused !== undefined) return refusedAfterRun(input, begun, report, ran, refused);
     const commitProof = await completeCandidateVerification(
       input,
       begun,
@@ -3540,7 +3589,6 @@ function holdRedResult(
   check: Parameters<CheckResultOrder["counts"]>[0],
   arrivedAtMs: () => number,
 ): void {
-  if (attempt.outcome === "threw") return;
   if (attempt.report?.results.some(ranRed) === true) order.red(check, arrivedAtMs());
 }
 
