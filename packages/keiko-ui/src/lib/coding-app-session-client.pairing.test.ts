@@ -91,10 +91,10 @@ describe("the window key of a pairing request", () => {
   };
 
   /** Redeems one link and answers the body and correlation id of its pairing request. */
-  async function pairedWith(): Promise<{ readonly body: unknown; readonly correlationId: string }> {
-    const fetchMock = vi.fn((_path: string, _init: RequestInit) =>
-      Promise.resolve(new Response('{"schemaVersion":"1"}')),
-    );
+  async function pairedWith(
+    answer: () => Promise<Response> = () => Promise.resolve(new Response('{"schemaVersion":"1"}')),
+  ): Promise<{ readonly body: unknown; readonly correlationId: string }> {
+    const fetchMock = vi.fn((_path: string, _init: RequestInit) => answer());
     vi.stubGlobal("fetch", fetchMock);
     window.location.hash = encodeCodingAppSessionPairingFragment(attestation);
     await expect(redeemCodingAppSessionPairingFragment()).resolves.toBe(true);
@@ -109,13 +109,22 @@ describe("the window key of a pairing request", () => {
   it("sends the public key beside the attestation and keeps the key after the answer", async () => {
     vi.stubGlobal("indexedDB", {});
     const publicKey = { x: "x", y: "y" };
-    const keep = vi.fn(() => {
-      expect(fetch).toHaveBeenCalledOnce();
-      return Promise.resolve();
-    });
+    const keep = vi.fn(() => Promise.resolve());
     windowKeys.prepare.mockResolvedValueOnce({ publicKey, keep });
+    let answerPairing = (_answer: Response): void => undefined;
 
-    const { body, correlationId } = await pairedWith();
+    const paired = pairedWith(
+      () =>
+        new Promise((resolve) => {
+          answerPairing = resolve;
+        }),
+    );
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setImmediate(resolve));
+    // The server has not answered yet: a refused key must not be kept.
+    expect(keep).not.toHaveBeenCalled();
+    answerPairing(new Response('{"schemaVersion":"1"}'));
+    const { body, correlationId } = await paired;
 
     expect(body).toEqual({ ...attestation, windowKey: publicKey });
     expect(windowKeys.prepare).toHaveBeenCalledExactlyOnceWith(correlationId);

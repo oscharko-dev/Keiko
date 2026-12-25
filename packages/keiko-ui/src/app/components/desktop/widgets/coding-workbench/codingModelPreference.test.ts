@@ -110,6 +110,26 @@ describe("coding model preference (#4849: kept by the server)", () => {
     expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBeNull();
   });
 
+  it("lets a pick made while an older browser's choice is handed over win", async () => {
+    window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "gemma-4-31b-it");
+    let takeOver = (): void => undefined;
+    vi.mocked(saveCodingModelChoice).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          takeOver = resolve;
+        }),
+    );
+    const loaded = loadSavedCodingModel();
+    await waitFor(() => expect(saveCodingModelChoice).toHaveBeenCalledWith("gemma-4-31b-it"));
+
+    rememberCodingModel("gpt-5.4");
+    takeOver();
+    await loaded;
+
+    expect(savedCodingModel()).toBe("gpt-5.4");
+    expect(server.choice).toBe("gpt-5.4");
+  });
+
   it("prefers the server's choice over an older browser's and clears the browser copy", async () => {
     server.choice = "gpt-5.4";
     window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "gemma-4-31b-it");
