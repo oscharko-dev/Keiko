@@ -4,6 +4,7 @@
 // unreadable covers nothing.
 //
 //   node verify-mac-proof.mjs --base <base commit> [--require <check id>]
+//   node verify-mac-proof.mjs --base <base commit> --await <check id> --wait-minutes <n>
 //
 // A workflow runs the copy of this file that dev has now, never the pull request's, and the register
 // (who may sign, which checks, which steps) is read from dev as well. The checkout must be the merge
@@ -84,6 +85,9 @@ export function definitionDigest(workflow, check) {
 
 const CLOCK_SKEW_MS = 5 * 60_000;
 
+// The one reason after which a proof can still arrive; every other refusal stands.
+const NO_PROOF = "there is no proof";
+
 /** Whether `signature` is a signature of `text` by one of `signers` (public keys as ssh writes them). */
 export function signatureValid(text, signature, signers, namespace = NAMESPACE) {
   if (signers.length === 0) return false;
@@ -141,7 +145,7 @@ function refusal(statement, check, { tree, definition, now, maxAgeHours }) {
 export function judge({ register, check, proof, tree, definition, now }) {
   const registered = register.checks.find((entry) => entry.id === check);
   if (registered === undefined) return { covered: false, reason: "the check is not registered" };
-  if (proof === undefined) return { covered: false, reason: "there is no proof" };
+  if (proof === undefined) return { covered: false, reason: NO_PROOF };
   if (!signatureValid(proof.text, proof.signature, register.signers)) {
     return { covered: false, reason: "no registered key signed it" };
   }
@@ -250,8 +254,11 @@ function workflowRefusal(devWorkflow, cwd) {
 }
 
 /** The verdict for one registered check of the checkout in `cwd`. */
-function answer(check, { register, workflow, tree, now, cwd }) {
+function answer(check, { register, workflow, tree, base, now, cwd }) {
   try {
+    if (check.hostedRelease === true && releasesVersion(base, "HEAD", cwd)) {
+      return { covered: false, reason: "a release is checked on a hosted Mac" };
+    }
     const definition = definitionDigest(workflow, check);
     const proof = fetchProof(proofRef(tree, check.id), cwd);
     return judge({ register, check: check.id, proof, tree, definition, now });
@@ -264,8 +271,8 @@ function answer(check, { register, workflow, tree, now, cwd }) {
 const printable = (text) => text.replaceAll(/[^\x20-\x7e]|#|::/gu, "?");
 
 /**
- * For the checkout in `cwd`: whether a proof could count at all, and the IDs of the checks one covers,
- * with a line for each refusal.
+ * For the checkout in `cwd`: whether a proof could count at all, the IDs of the checks one covers and
+ * of those a proof can still arrive for, with a line for each refusal.
  */
 export function inspect({ base, cwd, pushed, now = Date.now(), log: write = console.log }) {
   const log = (text) => write(printable(text));
@@ -277,32 +284,61 @@ export function inspect({ base, cwd, pushed, now = Date.now(), log: write = cons
       workflowRefusal(dev.workflow, cwd);
     if (refused !== undefined) {
       log(`No proof is accepted: ${refused}.`);
-      return { applies: false, covered: [] };
+      return { applies: false, covered: [], pending: [] };
     }
     const tree = git(["rev-parse", "HEAD^{tree}"], cwd).trim();
-    const context = { ...dev, tree, now, cwd };
-    const covered = dev.register.checks
-      .filter((check) => {
-        const { covered: answered, reason } = answer(check, context);
-        log(answered ? `${check.id}: proven on our Mac.` : `${check.id}: not covered, ${reason}.`);
-        return answered;
-      })
-      .map(({ id }) => id);
-    return { applies: true, covered };
+    const context = { ...dev, tree, base, now, cwd };
+    const verdicts = dev.register.checks.map((check) => {
+      const verdict = answer(check, context);
+      const said = verdict.covered ? "proven on our Mac" : `not covered, ${verdict.reason}`;
+      log(`${check.id}: ${said}.`);
+      return { id: check.id, ...verdict };
+    });
+    const ids = (wanted) => verdicts.filter(wanted).map(({ id }) => id);
+    const covered = ids((verdict) => verdict.covered);
+    const pending = ids((verdict) => verdict.reason === NO_PROOF);
+    return { applies: true, covered, pending };
   } catch (error) {
     log(`No proof is accepted: ${error instanceof Error ? error.message.split("\n")[0] : "error"}`);
-    return { applies: false, covered: [] };
+    return { applies: false, covered: [], pending: [] };
   }
+}
+
+const POLL_MS = 30_000;
+
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+const CLOCK = { now: Date.now, pause: sleep };
+
+/**
+ * Asks until a proof for `check` is there, can no longer come, or `minutes` are over: the Mac signs
+ * after the push, while the run that asks has already started.
+ */
+function awaitProof(check, minutes, question, clock) {
+  const until = clock.now() + minutes * 60_000;
+  const quiet = () => inspect({ ...question, now: clock.now(), log: () => undefined });
+  while (clock.now() < until && quiet().pending.includes(check)) clock.pause(POLL_MS);
 }
 
 const valueOf = (argv, name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
 
-export function main(argv, cwd, environment = process.env) {
+/** What the run that started this asks about the checkout, after waiting when it names a check. */
+function asked(argv, cwd, { base, pushed }, clock) {
+  const awaited = valueOf(argv, "--await");
+  const minutes = Number(valueOf(argv, "--wait-minutes") ?? 0);
+  const question = { base, cwd, pushed };
+  if (awaited !== undefined && minutes > 0) awaitProof(awaited, minutes, question, clock);
+  return inspect({ ...question, now: clock.now() });
+}
+
+export function main(argv, cwd, environment = process.env, clock = CLOCK) {
   const base = valueOf(argv, "--base");
   const known = /^[0-9a-f]{40}$/u.test(base ?? "");
   const pushed = environment.GITHUB_EVENT_NAME === "push";
   const { applies, covered } = known
-    ? inspect({ base, cwd, pushed })
+    ? asked(argv, cwd, { base, pushed }, clock)
     : { applies: false, covered: [] };
   if (!known) console.log("No proof is accepted: --base <commit> is missing.");
   const lines = `applies=${String(applies)}\ncovered=${JSON.stringify(covered)}\n`;

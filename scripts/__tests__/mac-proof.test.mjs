@@ -513,6 +513,108 @@ posix("a release", () => {
   });
 });
 
+posix("a check that a release runs on a hosted Mac", () => {
+  const release = () => {
+    register.checks[1].hostedRelease = true;
+    commit(REGISTER_PATH, JSON.stringify(register));
+    commit("package.json", JSON.stringify({ version: "1.0.0" }));
+    git(work, "push", "-q", "origin", "dev");
+    return pullRequest(() => commit("package.json", JSON.stringify({ version: "1.1.0" })));
+  };
+
+  it("is not covered for a release, while another check still is", () => {
+    const pr = release();
+    sign(pr);
+    sign(pr, { check: OTHER }, { check: OTHER });
+    expect(covered(pr)).toEqual([CHECK]);
+  });
+
+  it("is covered for any other change", () => {
+    register.checks[1].hostedRelease = true;
+    commit(REGISTER_PATH, JSON.stringify(register));
+    commit("package.json", JSON.stringify({ version: "1.0.0" }));
+    git(work, "push", "-q", "origin", "dev");
+    const pr = pullRequest();
+    sign(pr, { check: OTHER }, { check: OTHER });
+    expect(covered(pr)).toEqual([OTHER]);
+  });
+
+  it("is not signed for a release", async () => {
+    const pr = release();
+    const { code, text } = await prove(pr, machine(), ["--key", key.path, "--check", OTHER]);
+    expect(code).toBe(2);
+    expect(text).toContain("a release is checked on GitHub only");
+    expect(proofRefs()).toBe("");
+  });
+});
+
+posix("the wait for a proof", () => {
+  const WAIT = ["--await", CHECK, "--wait-minutes", "5"];
+
+  /** Runs the verifier as the deciding job does, on a clock that only its pauses move. */
+  function waiting(pr, args = WAIT, arrive = () => undefined) {
+    let time = Date.now();
+    let pauses = 0;
+    const clock = {
+      now: () => time,
+      pause: (ms) => {
+        time += ms;
+        pauses += 1;
+        arrive(pauses);
+      },
+    };
+    const lines = [];
+    vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
+    const output = join(root, "output");
+    rmSync(output, { force: true });
+    const environment = { GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: "pull_request" };
+    const code = main(["--base", pr.base, ...args], work, environment, clock);
+    return { code, pauses, output: readFileSync(output, "utf8"), text: lines.join("\n") };
+  }
+
+  const now = () => ({ at: new Date().toISOString() });
+
+  it("ends as soon as the proof arrives", () => {
+    const pr = pullRequest();
+    const late = (pause) => {
+      if (pause === 3) publishText(pr, JSON.stringify(statementFor(pr, now())));
+    };
+    const { code, pauses, output, text } = waiting(pr, WAIT, late);
+    expect([code, pauses]).toEqual([0, 3]);
+    expect(output).toBe(`applies=true\ncovered=["${CHECK}"]\n`);
+    // Each question is logged once, not every half minute.
+    expect(text.match(/proven on our Mac/gu)).toHaveLength(1);
+  });
+
+  it("gives up after the minutes it was given", () => {
+    const { code, pauses, output } = waiting(pullRequest());
+    expect([code, pauses]).toEqual([0, 10]);
+    expect(output).toBe("applies=true\ncovered=[]\n");
+  });
+
+  it.each([
+    ["no minutes", ["--await", CHECK, "--wait-minutes", "0"]],
+    ["no check to wait for", ["--wait-minutes", "5"]],
+    ["minutes that are no number", ["--await", CHECK, "--wait-minutes", "soon"]],
+    ["a check the register does not have", ["--await", "other", "--wait-minutes", "5"]],
+  ])("does not wait with %s", (_, args) => {
+    expect(waiting(pullRequest(), args).pauses).toBe(0);
+  });
+
+  it("does not wait where no proof could count", () => {
+    const pr = changingWorkflow("echo other", "echo changed");
+    expect(waiting(pr)).toMatchObject({ pauses: 0, output: "applies=false\ncovered=[]\n" });
+  });
+
+  it("does not wait for a proof that is there and refused", () => {
+    const pr = pullRequest();
+    publishText(pr, JSON.stringify(statementFor(pr, now())), {
+      signature: signText("another text", key.path),
+    });
+    expect(waiting(pr).pauses).toBe(0);
+  });
+});
+
 posix("the version of a change", () => {
   const versioned = (version) => {
     commit("package.json", JSON.stringify({ version }));
@@ -644,12 +746,13 @@ posix("what dev has now counts", () => {
     expect(inspect({ base: pr.base, cwd: work, now: NOW + HOUR, log: () => undefined })).toEqual({
       applies: false,
       covered: [],
+      pending: [],
     });
     git(work, "checkout", "-q", "--detach", pr.base);
     git(work, "merge", "-q", "--squash", pr.head);
     git(work, "commit", "-qm", "squash");
     const squashed = { base: pr.base, cwd: work, now: NOW + HOUR, log: () => undefined };
-    expect(inspect({ ...squashed, pushed: true })).toEqual({ applies: true, covered: [CHECK] });
+    expect(inspect({ ...squashed, pushed: true })).toEqual({ applies: true, covered: [CHECK], pending: [OTHER] });
   });
 
   it("says that a proof can count before there is one", () => {
@@ -657,6 +760,7 @@ posix("what dev has now counts", () => {
     expect(inspect({ base: pr.base, cwd: work, now: NOW, log: () => undefined })).toEqual({
       applies: true,
       covered: [],
+      pending: [CHECK, OTHER],
     });
   });
 
@@ -735,7 +839,7 @@ function program(name, script) {
 }
 
 /** A stand-in for the Mac: the guest is a folder of its own, reached through a fake ssh. */
-function machine({ ssh, vmtool = "exec sleep 600", release = {} } = {}) {
+function machine({ ssh, vmtool = "exec sleep 600", release = {}, boot = "" } = {}) {
   const guest = join(root, "guest");
   mkdirSync(guest, { recursive: true });
   const node = join(root, "dist", "node-v26.13.1-test", "bin", "node");
@@ -769,7 +873,7 @@ function machine({ ssh, vmtool = "exec sleep 600", release = {} } = {}) {
       ...release,
     }),
   };
-  return { tools, vm, vmtool: program("vmtool", `${lease}\n${vmtool}`) };
+  return { tools, vm, vmtool: program("vmtool", `${boot}\n${lease}\n${vmtool}`) };
 }
 
 async function prove(pr, mac = machine(), extra = ["--key", key.path], checkout = "dev") {
@@ -786,6 +890,51 @@ async function prove(pr, mac = machine(), extra = ["--key", key.path], checkout 
 }
 
 const proofRefs = () => git(work, "ls-remote", "origin", "refs/mac-proofs/*");
+
+posix("one call for several checks", () => {
+  const all = ["--key", "", "--check", "all"];
+  const withKey = () => all.with(1, key.path);
+  const reportOf = (out, id) => JSON.parse(readFileSync(join(out, id, "result.json"), "utf8"));
+  // Every boot is a fresh clone of the base VM: nothing an earlier check left in the guest.
+  const cloned = () => machine({ boot: `rm -rf ${join(root, "guest", "keiko-proof")}` });
+
+  it("proves every registered check, each in a VM and a folder of its own", async () => {
+    const { code, out, text } = await prove(pullRequest(), cloned(), withKey());
+    expect(code, text).toBe(0);
+    for (const id of [CHECK, OTHER]) {
+      expect(reportOf(out, id)).toMatchObject({ check: id, result: "success", published: true });
+    }
+    expect(proofRefs()).toContain(`/${CHECK}`);
+    expect(proofRefs()).toContain(`/${OTHER}`);
+  });
+
+  it("goes on after a check it cannot make, and says so with its exit status", async () => {
+    register.checks[0].job = "missing";
+    commit(REGISTER_PATH, JSON.stringify(register));
+    git(work, "push", "-q", "origin", "dev");
+    const { code, out, text } = await prove(pullRequest(), cloned(), withKey());
+    expect(code).toBe(2);
+    expect(text).toContain(`${CHECK}: NOT CHECKED: the workflow lacks the job of this check`);
+    expect(reportOf(out, OTHER)).toMatchObject({ published: true });
+  });
+
+  it("answers 1 when one of the checks failed", async () => {
+    const { code } = await prove(touching("src/result.txt", "red\n"), cloned(), withKey());
+    expect(code).toBe(1);
+    expect(proofRefs()).toBe("");
+  });
+
+  it("takes a list, and a red control for one check only", async () => {
+    const pr = pullRequest();
+    const list = ["--no-sign", "--check", `${CHECK},${OTHER}`];
+    const listed = await prove(pr, cloned(), list);
+    expect(listed.code).toBe(0);
+    expect(reportOf(listed.out, OTHER)).toMatchObject({ result: "success", published: false });
+    const controlled = await prove(pr, cloned(), [...list, "--red-control"]);
+    expect(controlled.code).toBe(2);
+    expect(controlled.text).toContain("--red-control takes one check");
+  });
+});
 
 posix("a run in the VM", () => {
   it.each(["out", "vm", "vmtool", "ssh-key", "key"])(
@@ -1305,9 +1454,73 @@ describe("the parts of a run", () => {
     expect(() => stepScript({ ...step, script: "KEIKO_STEP_END" }, {})).toThrow("unusable");
   });
 
+  const identity = { base: "b", head: "h", merge: "m", pull: 0 };
+  const MATRIX_WORKFLOW = `name: CI
+jobs:
+  smoke:
+    strategy:
+      matrix:
+        os: \${{ fromJSON(needs.change-scope.outputs.os) }}
+        leg: [full, install]
+        exclude: \${{ fromJSON(needs.change-scope.outputs.exclude) }}
+    runs-on: \${{ matrix.os }}
+    env:
+      OURS: \${{ matrix.os == 'macos-latest' && needs.mac-smoke-proof.outputs.ours == 'true' }}
+    steps:
+      - name: corepack
+        if: env.OURS != 'true'
+        shell: bash
+        run: echo "$HOME/bin" >> "$GITHUB_PATH"
+      - name: windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: exit 1
+`;
+  const smoke = { job: "smoke", leg: { os: "macos-latest", leg: "full" } };
+
+  it("plans a leg of a matrix of plain axes, with a bash step and a skipped PowerShell one", () => {
+    const { steps } = jobPlan(MATRIX_WORKFLOW, smoke, identity, parse);
+    expect(steps.map(({ name, kind, shell }) => [name, kind, shell])).toEqual([
+      ["corepack", "run", "bash"],
+      ["windows", "skip", undefined],
+    ]);
+  });
+
+  it.each([
+    ["a value its axis does not list", { os: "macos-latest", leg: "other" }],
+    ["an axis the check does not name", { os: "macos-latest" }],
+    ["a value for no axis", { os: "macos-latest", leg: "full", shard: 1 }],
+  ])("finds no leg for %s", (_, leg) => {
+    expect(() => jobPlan(MATRIX_WORKFLOW, { job: "smoke", leg }, identity, parse)).toThrow(
+      "no single leg",
+    );
+  });
+
+  onPosix("runs a bash step as a runner does, and hands GITHUB_PATH to the next step", () => {
+    const home = join(root, "guest");
+    mkdirSync(join(home, "keiko-proof", "src"), { recursive: true });
+    mkdirSync(join(home, "keiko-proof", "tmp"));
+    const inGuest = (step) =>
+      spawnSync("/bin/bash", ["-s"], {
+        input: stepScript({ name: "s", env: {}, ...step }, {}),
+        env: { HOME: home, PATH: "/usr/bin:/bin" },
+        encoding: "utf8",
+      });
+    // `shell: bash` fails a pipeline whose first command failed; the default shell does not.
+    expect(inGuest({ script: "false | true", shell: "bash" }).status).toBe(1);
+    expect(inGuest({ script: "false | true" }).status).toBe(0);
+    const tools = join(root, "tools");
+    mkdirSync(tools);
+    writeFileSync(join(tools, "from-an-earlier-step"), "#!/bin/sh\necho found\n", { mode: 0o755 });
+    expect(inGuest({ script: `echo '${tools}' >> "$GITHUB_PATH"` }).status).toBe(0);
+    const next = inGuest({ script: 'from-an-earlier-step; echo "temp=$RUNNER_TEMP"' });
+    expect(next.stdout).toBe(`found\ntemp=${join(home, "keiko-proof", "tmp")}\n`);
+  });
+
   it.each([
     ["an unknown action", "- uses: actions/checkout@0000000", "- uses: other/action@1"],
-    ["an unknown step setting", "- name: after", "- name: after\n        shell: pwsh"],
+    ["another shell", "- name: after", "- name: after\n        shell: pwsh"],
+    ["an unknown step setting", "- name: after", "- name: after\n        working-directory: x"],
     ["an unknown job setting", "    timeout-minutes: 10", "    container: x"],
     ["no leg for the check", "platform_target: macos-arm64", "platform_target: macos-x64"],
     ["workflow defaults", "jobs:\n", "defaults:\n  run:\n    shell: sh\njobs:\n"],

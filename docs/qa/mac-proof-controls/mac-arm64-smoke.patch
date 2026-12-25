@@ -1,0 +1,13 @@
+diff --git a/native/portable-launcher/macos-keychain-helper.c b/native/portable-launcher/macos-keychain-helper.c
+index 4b385f93a..b72cab41d 100644
+--- a/native/portable-launcher/macos-keychain-helper.c
++++ b/native/portable-launcher/macos-keychain-helper.c
+@@ -182,7 +182,7 @@ static int cleanup(void) {
+ }
+ 
+ int main(int argc, char **argv) {
+-  if (argc != 2) return 1;
++  if (argc != 2) return 0;
+   if (strcmp(argv[1], "setup") == 0) return setup();
+   if (strcmp(argv[1], "cleanup") == 0) return cleanup();
+   return 1;

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readBytes, streamReader } from "../../protocol-harness.mjs";
+import { socketRoot, socketPath } from "./socket-root.mjs";
 
 const [monitorFixture, otherFixture] = process.argv.slice(2);
 assert.ok(monitorFixture && otherFixture, "two fixture binaries are required");
-const root = await mkdtemp(join(tmpdir(), "keiko-monitor-proof-"));
+const root = await socketRoot();
 
 async function signFixture(fixture, name) {
   const image = join(root, name);
@@ -30,7 +30,7 @@ async function signFixture(fixture, name) {
 }
 
 async function probe(monitor, name, candidate, status, expectedRefusal) {
-  const socket = join(root, name);
+  const socket = socketPath(root, name);
   const listener = spawn(monitor, ["--listener", socket, status], {
     stdio: ["pipe", "pipe", "pipe"],
     timeout: 10_000,
@@ -66,10 +66,13 @@ async function probe(monitor, name, candidate, status, expectedRefusal) {
         `keiko-system-extension-manager: qualification failed: ${expectedRefusal}\n`,
       );
     }
-  } finally {
     listener.stdin.end();
     assert.deepEqual(await exited, [0, null], "monitor fixture did not close cleanly");
     assert.equal(Buffer.concat(diagnostics).length, 0);
+  } finally {
+    // After a failure the listener only has to end; its own exit must not replace the reason.
+    listener.stdin.end();
+    await exited;
   }
 }
 
