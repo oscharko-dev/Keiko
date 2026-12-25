@@ -958,6 +958,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     const before = statusOf(await handleGetEmbeddingMigration(ctx("GET"), changed));
     expect(before.running).toBe(false);
     expect(before.pods[0]).toMatchObject({ state: "failed", errorCode: "interrupted" });
+    expect(before.keepsWork).toBe(true);
 
     const retried = await handleStartEmbeddingMigration(
       ctx("POST", { ...(await confirmedTarget(tmp)), pods: [{ capsuleId, choice: "reindex" }] }),
@@ -1118,6 +1119,33 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(lineFor(sink, "embedding-migration.refused").extra).toMatchObject({
       reason: "target-changed",
     });
+  });
+
+  it("says why a run ended whose model has no connection any more", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+    const deps: { -readonly [K in keyof UiHandlerDeps]: UiHandlerDeps[K] } = {
+      ...depsFor(tmp, NEW_MODEL),
+    };
+    const sink = capture();
+    const write = sink.write.bind(sink);
+    // The connection is removed between the accepted start and the run's first step.
+    vi.spyOn(sink, "write").mockImplementation((event) => {
+      write(event);
+      if (event.op !== "embedding-migration.started") return;
+      const config = configWith(OLD_MODEL);
+      const providers = config.providers.filter((entry) => entry.modelId !== NEW_MODEL);
+      deps.config = { ...config, providers };
+    });
+
+    await handleStartEmbeddingMigration(
+      ctx("POST", { ...(await confirmedTarget(tmp)), pods: [{ capsuleId, choice: "reindex" }] }),
+      deps,
+    );
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+
+    const after = statusOf(await handleGetEmbeddingMigration(ctx("GET"), deps));
+    expect(after.pods[0]).toMatchObject({ state: "failed", errorCode: "target-not-configured" });
   });
 
   // FU-1219-22.6: the run stopped and the next read called it "interrupted, for example by a restart".

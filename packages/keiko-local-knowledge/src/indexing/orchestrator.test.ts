@@ -2955,6 +2955,43 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
     }
   });
 
+  it("logs the failed run when its consumer left and its job cannot be closed", async () => {
+    const { fixture } = await indexedFixture();
+    try {
+      const db = fixture.store._internal.db;
+      const lines: KnowledgeLogEvent[] = [];
+      const run = runIndexingJob(
+        buildOptions(fixture, {
+          idSource: () => "job-left-not-closed",
+          logSink: {
+            write: (line): void => {
+              lines.push(line);
+            },
+          },
+        }),
+      );
+
+      await expect(async () => {
+        for await (const _ of run) {
+          db.exec(
+            "CREATE TRIGGER fail_close BEFORE UPDATE OF status ON indexing_jobs " +
+              "BEGIN SELECT RAISE(ABORT, 'close refused'); END;",
+          );
+          break;
+        }
+      }).rejects.toThrow("close refused");
+
+      expect(lines.filter((line) => line.op === "indexing.job.finished")).toMatchObject([
+        {
+          correlationId: "job-left-not-closed",
+          extra: { jobStatus: "failed", failureKind: "ERR_SQLITE_ERROR" },
+        },
+      ]);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it("frees the pod when the consumer left and the previous version cannot be put back", async () => {
     const { fixture } = await indexedFixture();
     try {
@@ -4128,6 +4165,49 @@ describe("runIndexingJob — activity log", () => {
 });
 
 describe("runIndexingJob — the error a run keeps", () => {
+  it("names the search model when it is unreachable for most of an incremental run", async () => {
+    const unchanged = "Unchanged text with enough words to be embedded.";
+    let unreachable = false;
+    const fixture = buildFixture({
+      "a.txt": unchanged,
+      "b.txt": "Later text with enough words to be embedded.",
+      "c.txt": "Later words with enough text to be embedded.",
+    });
+    try {
+      const embeddingAdapter = scriptedAdapter({
+        responder: (req) =>
+          unreachable && !isProbeInput(req.input)
+            ? { ok: false, kind: "transport" }
+            : okVector(req.input),
+      });
+      const options = { embeddingAdapter, embedRetry: INSTANT_RETRY };
+      await drain(runIndexingJob(buildOptions(fixture, options)));
+      unreachable = true;
+      const events = await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            ...options,
+            workspaceFs: memoryFs(ROOT, [
+              { relativePath: "a.txt", content: unchanged },
+              ...["b.txt", "c.txt"].map((relativePath) => ({
+                relativePath,
+                content: `Rewritten ${relativePath} with more words.`,
+              })),
+            ]),
+          }),
+        ),
+      );
+      const terminal = events.at(-1);
+      expect(terminal?.kind).toBe("job-failed");
+      if (terminal?.kind === "job-failed") {
+        expect(terminal.error.code).toBe("EMBEDDING_ADAPTER_FAILED");
+        expect(terminal.result.failedDocuments).toBe(2);
+      }
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it("keeps a broken file's error when the search model then fails another document", async () => {
     const fixture = buildFixture({
       "a.pdf": "not a portable document",

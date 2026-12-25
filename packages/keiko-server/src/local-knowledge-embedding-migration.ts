@@ -341,8 +341,9 @@ function currentRun(store: KnowledgeStore, dbPath: string): EmbeddingMigrationRu
     : { id: record.runId, target: { modelId: record.identity.modelId } };
 }
 
-// Whether a new start would continue the open change: the configured model is still the recorded one
-// on the same endpoint. Another one drops what was processed and starts over.
+// Whether a new start can continue the open change: the configured model is still the recorded one on
+// the same endpoint. Another one drops what was processed and starts over. Necessary, not sufficient:
+// the start's preflight may still find another revision or vector space, and then it starts over too.
 function keepsWorkField(
   target: CentralEmbeddingModel | undefined,
   recorded: CentralEmbeddingModel | undefined,

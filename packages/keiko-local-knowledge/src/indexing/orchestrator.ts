@@ -2113,6 +2113,12 @@ function errorRank({ code }: IndexingJobError): number {
   return SEARCH_MODEL_ERROR_CODES.has(code) ? 1 : 2;
 }
 
+// Rank 1 is kept only while no document-level error was seen, and `transient` tells a model that
+// could not be reached from one that answered and refused a text.
+function searchModelOutage(error: IndexingJobError | undefined): boolean {
+  return error !== undefined && errorRank(error) === 1 && error.transient === true;
+}
+
 // A run keeps one error for all its documents, and a pod page reads from it whether a file is at
 // fault. So a later error never replaces one that says more, in whatever order they arrive.
 function documentRunError(
@@ -3988,11 +3994,11 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
     yield* runToTerminal(prepared);
   } catch (error) {
     thrown = true;
-    if (running !== undefined) closeFailedJob(running, error);
+    if (running !== undefined) closeRunJob(running, { error });
     throw error;
   } finally {
     try {
-      if (!thrown && running !== undefined) closeOpenJob(running, undefined);
+      if (!thrown && running !== undefined) closeRunJob(running, undefined);
     } finally {
       release();
     }
@@ -4332,6 +4338,8 @@ function resolveJobStatus(
   // documents and stay out of the numerator.
   const embedFailedDocuments = state.failedDocuments - state.discoveryFailedDocuments;
   if (embedFailedDocuments > state.processedDocuments + state.skippedDocuments) {
+    // An unreachable search model and no file at fault: the outage stays the run's error.
+    if (searchModelOutage(state.lastError)) return "failed";
     // Job-level classification deliberately REPLACES the last per-document error: the
     // document-failed events keep every individual cause, while the terminal error names why
     // the RUN as a whole is not a success.
@@ -4398,15 +4406,17 @@ function finalize(state: RunState, status: IndexingResult["status"]): IndexingRe
   return result;
 }
 
-// Closes the row of a run that ends with a throw. When the store refuses that too, the
-// finished line names why the row stayed open, the caller still gets the first error, and the row is
-// settled when the store is opened again.
-function closeFailedJob(state: RunState, error: unknown): void {
+// Closes the row of a run that ends without finishing: a throw, or a consumer that left. When the
+// store refuses that, the finished line names why the row stayed open and the row is settled when the
+// store is opened again. A caller with an error of its own still gets that first one.
+function closeRunJob(state: RunState, thrown: { readonly error: unknown } | undefined): void {
   try {
-    closeOpenJob(state, { error });
+    closeOpenJob(state, thrown);
   } catch (closeError) {
-    state.lastError = { ...unexpectedJobFailure(error), code: knowledgeErrorKind(closeError) };
+    const cause = thrown === undefined ? closeError : thrown.error;
+    state.lastError = { ...unexpectedJobFailure(cause), code: knowledgeErrorKind(closeError) };
     logJobFinished(state, buildResult(state, "failed", state.now()));
+    if (thrown === undefined) throw closeError;
   }
 }
 

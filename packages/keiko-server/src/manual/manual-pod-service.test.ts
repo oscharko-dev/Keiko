@@ -3,11 +3,30 @@
 // orchestration: registry lifecycle, coarse live-progress event application, and the domain->wire
 // projection (which must stay body-free).
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type {
-  HtmlManualIndexingProgress,
-  ManualCrawlEvent,
+  EmbeddingModelIdentity,
+  KnowledgeCapsuleId,
+  KnowledgeSourceId,
+} from "@oscharko-dev/keiko-contracts";
+import { DEFAULT_DOCUMENTATION_MANUAL_SCOPE_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/html-manual-source";
+import {
+  createDefaultParserRegistry,
+  createHtmlManualPod,
+  createInMemoryManualFetcher,
+  holdPodForIndexing,
+  openKnowledgeStore,
+  refreshHtmlManualPod,
+  type HtmlManualIndexingProgress,
+  type ManualCrawlEvent,
 } from "@oscharko-dev/keiko-local-knowledge";
+import { scriptedAdapter } from "@oscharko-dev/keiko-local-knowledge/testing";
+import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { createServerLogger, setServerLogger } from "../observability/index.js";
 import type { UiHandlerDeps } from "../deps.js";
 import {
   MAX_RETAINED_JOBS,
@@ -414,5 +433,76 @@ describe("startManualPodRefresh (real-deps context resolution)", () => {
     });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe("no-embedding-model");
+  });
+});
+
+describe("startManualPodRefresh (a refresh that waits for its turn)", () => {
+  const CAPSULE = "cap-turn" as KnowledgeCapsuleId;
+  const SOURCE = "src-turn" as KnowledgeSourceId;
+  const HOME = "https://docs.internal/";
+  const PAGE = "<html><head><title>Home</title></head><body><main><h1>Home</h1><p>Enough words to chunk.</p></main></body></html>";
+
+  it("writes the wait under the job's id", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-manual-turn-"));
+    const store = openKnowledgeStore({ dbPath: join(root, "knowledge.db") });
+    const identity: EmbeddingModelIdentity = {
+      provider: "openai",
+      modelId: "text-embedding-3-small",
+      vectorDimensions: 1536,
+      vectorMetric: "cosine",
+      normalization: "l2",
+      instructionVersion: "keiko-embedding-input-v1",
+    };
+    const embeddingAdapter = scriptedAdapter({ identity });
+    const domain = {
+      store,
+      parserRegistry: createDefaultParserRegistry(),
+      embeddingAdapter,
+      fetcher: createInMemoryManualFetcher(new Map([[HOME, { html: PAGE }]])),
+      capsuleId: CAPSULE,
+      sourceId: SOURCE,
+    };
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      await createHtmlManualPod(
+        { ...domain, embeddingModelIdentity: identity },
+        {
+          schemaVersion: "1",
+          scope: { kind: "html-manual-http", origin: "https://docs.internal", pathPrefix: null },
+          limits: DEFAULT_DOCUMENTATION_MANUAL_SCOPE_LIMITS,
+          sourceFingerprint: "fp-turn",
+          proposedPodName: "Turn Manual",
+        },
+      );
+      const release = holdPodForIndexing(CAPSULE);
+      const first = refreshHtmlManualPod(domain);
+      const env = { store, embeddingAdapter, close: (): void => undefined };
+
+      const started = startManualPodRefresh(
+        {} as UiHandlerDeps,
+        { capsuleId: CAPSULE, sourceId: SOURCE },
+        { context: { env, fetcher: domain.fetcher } as unknown as ManualPodJobContext },
+      );
+      if (!started.ok) throw new Error(started.reason);
+
+      await vi.waitFor(() => {
+        expect(sink.events).toContainEqual(
+          expect.objectContaining({
+            op: "indexing.source.refresh-turn",
+            correlationId: started.job.jobId,
+          }),
+        );
+      });
+      release();
+      await first;
+      await vi.waitFor(() => {
+        expect(getManualPodJob(started.job.jobId)?.state).not.toBe("running");
+      });
+    } finally {
+      resetServerLogger();
+      store.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
