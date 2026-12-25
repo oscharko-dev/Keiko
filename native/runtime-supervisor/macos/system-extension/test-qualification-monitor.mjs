@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readBytes, streamReader } from "../../protocol-harness.mjs";
-import { socketRoot, socketPath } from "./socket-root.mjs";
 
 const [monitorFixture, otherFixture] = process.argv.slice(2);
 assert.ok(monitorFixture && otherFixture, "two fixture binaries are required");
-const root = await socketRoot();
+const root = await mkdtemp(join(tmpdir(), "keiko-monitor-proof-"));
 
 async function signFixture(fixture, name) {
   const image = join(root, name);
@@ -30,8 +30,10 @@ async function signFixture(fixture, name) {
 }
 
 async function probe(monitor, name, candidate, status, expectedRefusal) {
-  const socket = socketPath(root, name);
-  const listener = spawn(monitor, ["--listener", socket, status], {
+  // A unix socket path takes 103 bytes and TMPDIR may be any length, so both sides start in the
+  // private folder and name the socket alone.
+  const listener = spawn(monitor, ["--listener", name, status], {
+    cwd: root,
     stdio: ["pipe", "pipe", "pipe"],
     timeout: 10_000,
     killSignal: "SIGKILL",
@@ -48,7 +50,8 @@ async function probe(monitor, name, candidate, status, expectedRefusal) {
     ]);
     assert.match(identity.toString("ascii"), /^[0-9a-f]{16}\n$/u);
     assert.equal(Number.parseInt(identity.subarray(0, 8).toString("ascii"), 16), listener.pid);
-    const result = spawnSync(monitor, [candidate, socket], {
+    const result = spawnSync(monitor, [candidate, name], {
+      cwd: root,
       encoding: "utf8",
       timeout: 5_000,
       maxBuffer: 4096,
