@@ -1,3 +1,5 @@
+import { reportKnowledgeToolDelivery } from "./chat-source-delivery-knowledge.js";
+import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { bindSourceDeliveryReporter } from "./chat-source-delivery-store.js";
 import {
   deriveRequirementInventory,
@@ -2310,6 +2312,51 @@ describe("what the model reads moves the source's connection", () => {
       });
       expect(seen).toHaveLength(passages);
     }
+  });
+
+  it("keeps the read when the report fails, and records why", async () => {
+    const f = await fixture();
+    const args = await documentArgs(f);
+    const record = vi.fn();
+    Object.assign(f.deps, { diagnostics: { record } });
+    bindSourceDeliveryReporter("delivery-fault", () => {
+      throw new Error("no window");
+    });
+
+    const read = await call(
+      f,
+      "knowledge.documents",
+      { view: "read", ...args },
+      { correlationId: "delivery-fault" },
+    );
+
+    expect(read.outcome).toBe("succeeded");
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: "chat.source-delivery.report",
+        correlationId: "delivery-fault",
+      }),
+    );
+  });
+
+  it("does not count a passage whose text was withheld", async () => {
+    const f = await fixture();
+    const documentScope = String((await documentArgs(f)).documentScope);
+    const seen = reads("delivery-withheld");
+    const reader = { chatId: context(f, {}).chatId, correlationId: "delivery-withheld" };
+    const store = openKnowledgeStoreForDeps(f.deps, { recover: false });
+
+    reportKnowledgeToolDelivery(f.deps, store.store, reader, {
+      outcome: "succeeded",
+      view: "retrieve",
+      items: [
+        { documentScope, sourceUnavailable: true },
+        { documentScope, text: "" },
+      ],
+    });
+    store.close();
+
+    expect(seen).toEqual([]);
   });
 
   it("reports nothing for a refused read", async () => {
