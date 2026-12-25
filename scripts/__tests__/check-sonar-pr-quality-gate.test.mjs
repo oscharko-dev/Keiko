@@ -597,24 +597,23 @@ describe.skipIf(process.platform === "win32")("the measured lines, in real git",
     for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
   });
 
+  // Nothing is inherited: with a caller's GIT_DIR these commands would write into that repository.
+  const env = {
+    GIT_AUTHOR_EMAIL: "t@example.invalid",
+    GIT_AUTHOR_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.invalid",
+    GIT_COMMITTER_NAME: "t",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    PATH: process.env.PATH ?? "",
+  };
+  const execute = (binary, args, options) => execFileSync(binary, args, { ...options, env });
+
   // `dev` gets three lines above the line the branch edits, and the job checks out the merge.
   function mergeCandidate(edit) {
     const root = mkdtempSync(join(tmpdir(), "keiko-sonar-lines-"));
     roots.push(root);
-    const git = (...args) =>
-      execFileSync("git", args, {
-        cwd: root,
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          GIT_AUTHOR_EMAIL: "t@example.invalid",
-          GIT_AUTHOR_NAME: "t",
-          GIT_COMMITTER_EMAIL: "t@example.invalid",
-          GIT_COMMITTER_NAME: "t",
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          GIT_CONFIG_NOSYSTEM: "1",
-        },
-      }).trim();
+    const git = (...args) => execute("git", args, { cwd: root, encoding: "utf8" }).trim();
     const file = join(root, CHANGED_SCRIPT);
     const commit = (lines) => {
       writeFileSync(file, `${lines.join("\n")}\n`);
@@ -645,7 +644,7 @@ describe.skipIf(process.platform === "win32")("the measured lines, in real git",
     lcov: parseLcov(`SF:${CHANGED_SCRIPT}\n${statements}\nend_of_record\n`),
     sources: ["lcov"],
   };
-  const counted = (edit) => measurableNewLines({ ...mergeCandidate(edit), reports });
+  const counted = (edit) => measurableNewLines({ ...mergeCandidate(edit), execute, reports });
 
   // In the branch alone the comment is line 2, which in the merge is one of the added statements.
   it("does not take a changed comment for a statement the base branch added", () => {
