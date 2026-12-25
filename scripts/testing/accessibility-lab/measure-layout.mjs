@@ -100,7 +100,7 @@ export async function layoutInventory(page) {
   return inventoryOf(facts);
 }
 
-export function signatureOf(element) {
+function signatureOf(element) {
   return [
     element.role,
     element.tag,
