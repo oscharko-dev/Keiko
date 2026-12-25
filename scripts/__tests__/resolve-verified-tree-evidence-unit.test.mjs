@@ -824,6 +824,30 @@ describe("a success that rests on a Mac proof", () => {
       });
     });
 
+    // A change that needs no Windows leg: the run lists the macOS leg alone.
+    it.each(resting)("leaves dev the leg alone without Windows legs when %s", async (_, steps) => {
+      const alone = smokeWith(steps).filter((job) => !windows.includes(job.name));
+      stubFetch(paged(alone));
+      const proof = proofOf(await newestConclusions(REPO, 1, TOKEN));
+      expect(proof.unproven).toEqual([MAC_SMOKE_JOB]);
+      expect(provenLegs(proof)["cross-platform-smoke"]).toContainEqual({
+        os: "windows-latest",
+        leg: "full",
+      });
+    });
+
+    it("runs every leg when a leg this table does not know failed beside it", async () => {
+      const unknown = {
+        name: "Cross-platform smoke (windows-latest, new-leg)",
+        conclusion: "failure",
+        run_attempt: 1,
+      };
+      stubFetch(paged([...smokeWith(asked("skipped")), unknown]));
+      const proof = proofOf(await newestConclusions(REPO, 1, TOKEN));
+      expect(proof.unproven).toContain(MAC_SMOKE_JOB);
+      expect(provenLegs(proof)["cross-platform-smoke"]).toBeUndefined();
+    });
+
     it("lends the leg a hosted Mac answered", async () => {
       stubFetch({ "/jobs": { body: { jobs: smokeWith(asked("skipped")) } } });
       await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(true);

@@ -499,11 +499,28 @@ export async function newestConclusions(repo, runId, token) {
  * An attempt that ended before GitHub expanded the matrix lists the job once under its raw name
  * (`… (${{ matrix.os }})`). No later attempt ever replaces that entry, and it is no leg.
  */
-function crossPlatformProven(conclusions) {
-  const ran = [...conclusions].filter(
+function crossPlatformRan(conclusions) {
+  return [...conclusions].filter(
     ([name]) => name.startsWith(CROSS_PLATFORM.prefix) && !name.includes("${{"),
   );
-  return ran.length > 0 && ran.every(([, conclusion]) => conclusion === "success");
+}
+
+/**
+ * The legs that `dev` runs again. Where every leg that ran passed, none; where the only ones short of
+ * that rest on a proof of our Mac, those, because the legs the pull request left out were never asked
+ * for. Otherwise every leg that is not known to have passed.
+ */
+function crossPlatformAgain(conclusions, proven) {
+  const ran = crossPlatformRan(conclusions);
+  const passed = ran.filter(([, conclusion]) => conclusion === "success").length;
+  if (ran.length > 0 && passed === ran.length) return [];
+  const onProof = CROSS_PLATFORM.legs.filter(
+    ({ name }) => conclusions.get(name) === "rests-on-mac-proof",
+  );
+  if (onProof.length > 0 && passed + onProof.length === ran.length) return onProof;
+  const short = CROSS_PLATFORM.legs.filter((leg) => !proven(leg));
+  // A leg this table does not know failed: all of them run.
+  return short.length > 0 ? short : CROSS_PLATFORM.legs;
 }
 
 /**
@@ -518,23 +535,23 @@ export function proofOf(conclusions) {
     conclusions.get(name) === "success" || (hotfix && HOTFIX_SKIPPED_JOB_NAMES.includes(name));
   /** @type {Proof} */
   const proof = { gates: [], legs: {}, unproven: [] };
-  const sort = (key, legs, whole) => {
-    if (whole) {
+  const sort = (key, legs, again) => {
+    if (again.length === 0) {
       proof.gates.push(key);
       return;
     }
     // A gate that is not proven although all its known legs are failed in one this table does not
     // know. All of them run then: a matrix without a single leg is no job at all.
-    const known = legs.filter(proven);
-    const done = known.length === legs.length ? [] : known;
+    const done = again.length === legs.length ? [] : legs.filter((leg) => !again.includes(leg));
     if (done.length > 0) proof.legs[key] = done.map(({ leg }) => leg);
     proof.unproven.push(...legs.filter((leg) => !done.includes(leg)).map(({ name }) => name));
   };
   for (const [key, gate] of Object.entries(REUSABLE_GATES)) {
     const legs = legsOf(gate);
-    sort(key, legs, legs.every(proven));
+    const failed = legs.filter((leg) => !proven(leg));
+    sort(key, legs, failed);
   }
-  sort(CROSS_PLATFORM.gate, CROSS_PLATFORM.legs, crossPlatformProven(conclusions));
+  sort(CROSS_PLATFORM.gate, CROSS_PLATFORM.legs, crossPlatformAgain(conclusions, proven));
   return { ...proof, lane: hotfix ? "hotfix" : "full" };
 }
 
