@@ -291,8 +291,8 @@ function answer(check, { register, workflow, tree, base, now, cwd }) {
 const printable = (text) => text.replaceAll(/[^\x20-\x7e]|#|::/gu, "?");
 
 /**
- * For the checkout in `cwd`: whether a proof could count at all, the IDs of the checks one covers and
- * of those a proof can still arrive for, with a line for each refusal.
+ * For the checkout in `cwd`: the IDs of the checks a proof covers and of those one can still arrive
+ * for, with a line for each refusal.
  */
 export function inspect({ base, cwd, pushed, now = Date.now(), log: write = console.log }) {
   const log = (text) => write(printable(text));
@@ -304,7 +304,7 @@ export function inspect({ base, cwd, pushed, now = Date.now(), log: write = cons
       workflowRefusal(dev.workflow, cwd);
     if (refused !== undefined) {
       log(`No proof is accepted: ${refused}.`);
-      return { applies: false, covered: [], pending: [], ...(dev.unread && { unread: true }) };
+      return { covered: [], pending: [], ...(dev.unread && { unread: true }) };
     }
     const tree = git(["rev-parse", "HEAD^{tree}"], cwd).trim();
     const context = { ...dev, tree, base, now, cwd };
@@ -317,10 +317,10 @@ export function inspect({ base, cwd, pushed, now = Date.now(), log: write = cons
     const ids = (wanted) => verdicts.filter(wanted).map(({ id }) => id);
     const covered = ids((verdict) => verdict.covered);
     const pending = ids((verdict) => [NO_PROOF, TOO_OLD].includes(verdict.reason));
-    return { applies: true, covered, pending };
+    return { covered, pending };
   } catch (error) {
     log(`No proof is accepted: ${error instanceof Error ? error.message.split("\n")[0] : "error"}`);
-    return { applies: false, covered: [], pending: [] };
+    return { covered: [], pending: [] };
   }
 }
 

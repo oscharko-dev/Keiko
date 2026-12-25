@@ -831,7 +831,6 @@ posix("what dev has now counts", () => {
     const pr = touching("scripts/verify-mac-proof.mjs");
     sign(pr);
     expect(inspect({ base: pr.base, cwd: work, now: NOW + HOUR, log: () => undefined })).toEqual({
-      applies: false,
       covered: [],
       pending: [],
     });
@@ -840,7 +839,6 @@ posix("what dev has now counts", () => {
     git(work, "commit", "-qm", "squash");
     const squashed = { base: pr.base, cwd: work, now: NOW + HOUR, log: () => undefined };
     expect(inspect({ ...squashed, pushed: true })).toEqual({
-      applies: true,
       covered: [CHECK],
       pending: [OTHER],
     });
@@ -849,7 +847,6 @@ posix("what dev has now counts", () => {
   it("says that a proof can count before there is one", () => {
     const pr = pullRequest();
     expect(inspect({ base: pr.base, cwd: work, now: NOW, log: () => undefined })).toEqual({
-      applies: true,
       covered: [],
       pending: [CHECK, OTHER],
     });
