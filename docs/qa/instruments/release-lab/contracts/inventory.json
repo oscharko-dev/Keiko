@@ -2939,22 +2939,22 @@
       {
         "path": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.test.tsx",
         "title": "keeps a draft on its model when the proof expires beside a ready alternative",
-        "proofSha256": "525bc64f22282e59e20d5bb79358bceda40cec312b2400e70d24dcf9234afcbf"
+        "proofSha256": "375b4fd47f18abbeef56bbea18bf65f4fd76efe50a68fe8401f32ededba474f0"
       },
       {
         "path": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.test.tsx",
         "title": "withdraws Retry at proof expiry and restores it only after a fresh check",
-        "proofSha256": "28a8e612d5df7ff98bc0ffa79869daa63d4317f8d610bc032ace9c767c890538"
+        "proofSha256": "6aad4ce6a85a7b70af5f9e51bd8b20c561e391aad73d6d044ab4a674fae0f2b4"
       },
       {
         "path": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.test.tsx",
         "title": "restores a saved lapsed choice for recheck even beside a ready alternative",
-        "proofSha256": "b9b29dd9471499682ad75c966f9d92c2e2cc34b35eaef9edcdfa0b9e1f8c83ae"
+        "proofSha256": "6188f63a975c0b7ea6b6d2847698d7c671e26c33a424d8c0faeb120ec400f894"
       },
       {
         "path": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.test.tsx",
         "title": "keeps a restored expired choice when a peer changes the saved model",
-        "proofSha256": "da5bd72416a2205da1be4e72eb44583067f6d45a0af55b882da38ff587bc5da2"
+        "proofSha256": "a6637edfe59b85f3a3a391dfcc97c98870184f3189ef10ace0aea92107205564"
       }
     ],
     "gap": "Only component tests with a controlled clock and a mocked runtime cover this, and none of them shows Retry withheld after a restart or a ready pick lifting the block. An installed browser case with an expired proof and its negative control is missing on every platform."
@@ -6975,7 +6975,7 @@
     "id": "history-isolation",
     "lines": [700, 704],
     "sha256": "54d7d09a7438b40f9b91c523e7ff68b6eb7335ba17ee43e4720cec237ab0c645",
-    "promise": "Send the steps up to a gap in required state as marked text without reasoning and isolate configuration generations.",
+    "promise": "Send the steps up to a gap in required state, an ended turn idle for 30 minutes included, as marked text without reasoning and isolate configuration generations.",
     "surface": "owner",
     "cases": [
       {
@@ -7006,6 +7006,21 @@
         },
         "breaks": "Missing or evicted state must send neither reasoning nor the assistant step as protocol history.",
         "mocks": ["gateway clock", "synthetic model responses"],
+        "pathKind": "owner"
+      },
+      {
+        "positive": {
+          "path": "tests/e2e/release-lab/contracts/limits.test.ts",
+          "title": "keeps the idle reasoning lifetime at thirty minutes",
+          "proofSha256": "e73e6251c12b2f38fe2c63a915d356a5bcc9385768d030fb6267352af27622ea"
+        },
+        "negative": {
+          "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
+          "title": "expires an ended turn's state and goes on as text",
+          "proofSha256": "9870c688668355888ee0a8d72b543a1045d0ca4f73df588594623a719f177250"
+        },
+        "breaks": "An ended turn's reasoning must not be restored once it was idle for exactly the limit. The turn goes on with the step as text.",
+        "mocks": ["injected gateway clock", "synthetic assistant history"],
         "pathKind": "owner"
       }
     ]
@@ -7085,23 +7100,38 @@
   },
   {
     "id": "restore-expiry",
-    "lines": [716, 719],
-    "sha256": "d957f1745e2b0a5a7a1baf7e8624f746df76a03e85ec8a7358a01d02c3acbfef",
-    "promise": "Preserve the first rejection, honor explicit configuration and discard turn-local state at completion or 30 minutes idle.",
+    "lines": [716, 721],
+    "sha256": "41a7c0bdda0cc109e0c167ee1bea064e15b1427b13e777328e0ad249f6b9e4d1",
+    "promise": "Preserve the first rejection, honor explicit configuration and discard turn-local state at completion, once a later request carries the turn, or 24 hours after the last tool call of a turn nobody ends. Calls beside the turn drop nothing.",
     "surface": "owner",
     "cases": [
       {
         "positive": {
-          "path": "tests/e2e/release-lab/contracts/limits.test.ts",
-          "title": "keeps the idle reasoning lifetime at thirty minutes",
-          "proofSha256": "e73e6251c12b2f38fe2c63a915d356a5bcc9385768d030fb6267352af27622ea"
+          "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
+          "title": "keeps an open turn's reasoning however long the turn waits",
+          "proofSha256": "6ebff167dca3e3e1e3ee4f531cc696920c562e2eb29dabaadd5c533ed812e443"
         },
         "negative": {
           "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
-          "title": "expires an ended turn's state and goes on as text",
-          "proofSha256": "9870c688668355888ee0a8d72b543a1045d0ca4f73df588594623a719f177250"
+          "title": "lets an abandoned turn's reasoning go",
+          "proofSha256": "216decdfd1ee0e767a32fa4c69d69d4171f281da0edcec148c80e7f4e00dd550"
         },
-        "breaks": "An ended turn's reasoning must not be restored once it was idle for exactly the limit. The turn goes on with the step as text.",
+        "breaks": "After 20 hours a waiting turn still gets its reasoning back. At exactly 24 hours it must go on with the step as text.",
+        "mocks": ["injected gateway clock", "synthetic assistant history"],
+        "pathKind": "owner"
+      },
+      {
+        "positive": {
+          "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
+          "title": "holds the turn's reasoning until the turn ends, then nothing of it can be restored",
+          "proofSha256": "cfb371492a6c00ecf9c40dc96eb9f155ad5a093ea2dbe85f1cb9a0a36424a36d"
+        },
+        "negative": {
+          "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
+          "title": "ends only its own turn and only turn-bound entries",
+          "proofSha256": "f0a78285c1e10487a3c918174a2b9396de4040f019c37b70e9885dd02c413c16"
+        },
+        "breaks": "Ending a turn must drop its own turn-bound reasoning. Another waiting turn and a configured deployment keep theirs.",
         "mocks": ["injected gateway clock", "synthetic assistant history"],
         "pathKind": "owner"
       }
@@ -7109,8 +7139,8 @@
   },
   {
     "id": "withhold-repair",
-    "lines": [720, 722],
-    "sha256": "417d6da7ed93caee0480af136e44cb042c3d6de0edc80f550da9da7919d0569a",
+    "lines": [722, 725],
+    "sha256": "025db4a2b738978fb245b2cf5c72d9b2373cce776bbbfa980a6b7e8585ccfbd5",
     "promise": "Retry once withholding learned reasoning, unlearning only on success and preserving the original error otherwise.",
     "surface": "owner",
     "cases": [
@@ -7132,8 +7162,59 @@
     ]
   },
   {
+    "id": "fold-repair",
+    "lines": [726, 734],
+    "sha256": "9d63bc7bec198f712580ca8ae560e76fc84432ec53f3e74720a11a40aa237d79",
+    "promise": "Answer a rejected request without reasoning once with its earlier steps as text, learn the demand for earlier turns only at the start of a later turn and keep it across restarts only where the rejection names reasoning.",
+    "surface": "owner",
+    "cases": [
+      {
+        "positive": {
+          "path": "packages/keiko-model-gateway/src/gateway.reasoning-recovery.test.ts",
+          "title": "records each repair with its reason, its size and the request it belongs to",
+          "proofSha256": "59ae5b5d8b75079df1db39c28e52e97bd917e73d1a3eef5b50a4adfd984d7e09"
+        },
+        "negative": {
+          "path": "packages/keiko-model-gateway/src/gateway.reasoning-recovery.test.ts",
+          "title": "learns no demand for earlier turns from a repair inside a turn",
+          "proofSha256": "511c138e4cafc67bd7e5081f7780bce151d3de8598538d33b417283535fc07c2"
+        },
+        "breaks": "A fold inside a turn must record no learned demand and leave the store empty.",
+        "mocks": ["synthetic model provider", "in-memory demand store"],
+        "pathKind": "owner"
+      },
+      {
+        "positive": {
+          "path": "packages/keiko-model-gateway/src/gateway.reasoning-recovery.test.ts",
+          "title": "learns a demand for earlier turns once and remembers it beyond a restart",
+          "proofSha256": "c732d1f6878c6528f4e8db87f2cf7f6c09bb98211e822f3dedbb24f4c1cc5e4b"
+        },
+        "negative": {
+          "path": "packages/keiko-model-gateway/src/gateway.reasoning-recovery.test.ts",
+          "title": "does not remember a demand from a rejection that does not name reasoning",
+          "proofSha256": "82e810e8d14ccbaccd0a0459ea297f1000417ce1f052634db8e56592f56cd0e7"
+        },
+        "breaks": "A rejection without a word about reasoning must leave the demand store empty.",
+        "mocks": ["synthetic model provider", "in-memory demand store"],
+        "pathKind": "owner"
+      }
+    ],
+    "support": [
+      {
+        "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
+        "title": "records whether a demand is kept beyond a restart",
+        "proofSha256": "b21674007d38f54a135fc98737ed32d977252265e4df2dc5e72c5afa88f756f9"
+      },
+      {
+        "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
+        "title": "folds a rejection for a deployment seen reasoning, also after a join, and for no other",
+        "proofSha256": "85ba8c1e5f4e3d1c3e860ef2f0370d557a7454392ecac872ec2a104d718db357"
+      }
+    ]
+  },
+  {
     "id": "commit-draft",
-    "lines": [724, 726],
+    "lines": [736, 738],
     "sha256": "6c755b459f45cf2e86740485289313ed18d79193d43f3af32197baaabcdf3ecb",
     "promise": "Record context, generation, reuse and normalization for each attempt without diffs or generated text.",
     "surface": "server",
@@ -7164,7 +7245,7 @@
   },
   {
     "id": "diagnostic-floor",
-    "lines": [728, 731],
+    "lines": [740, 743],
     "sha256": "e5390ad66900ce93d74085fcb62b6cf5438f1dd9b4cbd89266d1c43d49f9d632",
     "promise": "Exercise the real registered producer, writer and incident query at zero optional context with healthy controls.",
     "surface": "owner",
@@ -7203,7 +7284,7 @@
   },
   {
     "id": "loss-and-settlement",
-    "lines": [733, 733],
+    "lines": [745, 745],
     "sha256": "6638427609177865585193fc7da1c55a72117ce52e2de49dd00e949e8c785f24",
     "promise": "Preserve guarded join IDs, count admitted losses once, restore 429 counters, bound pagehide, settle streams before done and join commit draft digests.",
     "surface": "server",
@@ -7324,7 +7405,7 @@
   },
   {
     "id": "repository-dialog",
-    "lines": [734, 736],
+    "lines": [746, 748],
     "sha256": "9e36e78fde38ad421c58d911f1b518dfdd3917051bfaaa281a2477bd268c153b",
     "promise": "Distinguish StrictMode replay from actual dismissal and correlate live and discarded repository settlements.",
     "surface": "browser",
@@ -7365,7 +7446,7 @@
   },
   {
     "id": "registry-matrix",
-    "lines": [738, 740],
+    "lines": [750, 752],
     "sha256": "ab1a51033694a897eaa10bae4de42a93e23df95db672591b6c36609e69357faa",
     "promise": "Publish complete failure-class and implementation coverage at release.",
     "surface": "owner",
@@ -7389,7 +7470,7 @@
   },
   {
     "id": "registry-exemption",
-    "lines": [741, 744],
+    "lines": [753, 756],
     "sha256": "617da655b2ced8e3b274045fe9930ea9bb1a3a6497c9ec5daeba406f22373d15",
     "promise": "Accept one owned, justified, tracked pair with unavoidable boundary and expiry within 180 days without waiving evidence.",
     "surface": "owner",
@@ -7440,7 +7521,7 @@
   },
   {
     "id": "log-architecture",
-    "lines": [746, 751],
+    "lines": [758, 763],
     "sha256": "dd74aa5338885643cab1bc6eeb5ee5114788555fe557a7b062ef81934767e436",
     "promise": "Keep storage owned by activity-log with only contracts and security, injected ports and synchronized proof and documentation.",
     "surface": "owner",
@@ -7464,7 +7545,7 @@
   },
   {
     "id": "report-custody",
-    "lines": [752, 757],
+    "lines": [764, 769],
     "sha256": "4fc75916770ca21139dfcedd281f742f8d1f401a45990fb6a010dc760fe3cb82",
     "promise": "Export only on explicit request, use owner-private CLI output and browser destinations and never send without separate approval.",
     "surface": "browser",
@@ -7513,7 +7594,7 @@
   },
   {
     "id": "segment-budget",
-    "lines": [759, 762],
+    "lines": [771, 774],
     "sha256": "a5066747fccb247d3682a55966f00424859eee97b9fb91a97e45759017655774",
     "promise": "Bound process-owned immutable segments and legacy files by age and bytes including the pin quota.",
     "surface": "owner",
@@ -7589,7 +7670,7 @@
   },
   {
     "id": "segment-identity",
-    "lines": [763, 764],
+    "lines": [775, 776],
     "sha256": "8e2e4e0ccf64cd48187f2a1e2182a3669d5ecef782245483a0f33f8f0b0d5db2",
     "promise": "Restrict mutation to verified private non-redirected directories and regular, correctly named owner-matched files.",
     "surface": "owner",
@@ -7640,7 +7721,7 @@
   },
   {
     "id": "publication-collision",
-    "lines": [765, 767],
+    "lines": [777, 779],
     "sha256": "63807ff9db4d5004012fb4b6b0c2ec152fe05d538d072051253b66f12f7adb6b",
     "promise": "Never replace published names and use rename only when hard links are unsupported, retaining atomic bounds.",
     "surface": "owner",
@@ -7686,7 +7767,7 @@
   },
   {
     "id": "desktop-platforms",
-    "lines": [769, 776],
+    "lines": [781, 788],
     "sha256": "ea82ee33a24e028083b92c6acfddf64240dd0035341e23ac91c892ef42dda9f6",
     "promise": "Qualify macOS and Windows and retain Linux CI without producing an archive or advertising unsupported features.",
     "surface": "archive",
@@ -7736,7 +7817,7 @@
   },
   {
     "id": "coding-modes",
-    "lines": [778, 782],
+    "lines": [790, 794],
     "sha256": "193197747833d05bbdad2bcfc7aaa04dc24e868542bffaf8a51207841efed031",
     "promise": "Offer three modes with Ask for approval selected by default, applying narrower ceilings and common denials.",
     "surface": "browser",
@@ -7811,7 +7892,7 @@
   },
   {
     "id": "memory-mode",
-    "lines": [783, 786],
+    "lines": [795, 798],
     "sha256": "e6443c2b9ddd150efdc6c5b110ce452a8ed1b7c8895cf0729addb751693ab7b0",
     "promise": "Keep the default Memory ceiling at governed-assist independently of Coding. Allow eligible routine private capture with memory enabled unless an explicit operator restriction refuses it without storage. Preserve the standing maintenance ceiling.",
     "surface": "server",
@@ -7873,7 +7954,7 @@
   },
   {
     "id": "report-reservations",
-    "lines": [788, 794],
+    "lines": [800, 806],
     "sha256": "38a409c2b707143723aa29a1efab4ff1f80fa63346621e9dc6daa71c5a5cd630",
     "promise": "Allow manual export at slot and byte pressure without stealing in-flight reservations or bypassing authentication.",
     "surface": "server",
@@ -7939,7 +8020,7 @@
   },
   {
     "id": "report-session",
-    "lines": [795, 796],
+    "lines": [807, 808],
     "sha256": "7eb89c376be85ac6664a0ee30e88d199ab65f32f86ff8a56cb89bdf5abb8578c",
     "promise": "Refresh only scoped cookies with the existing bearer without extending registry lifetime.",
     "surface": "server",
@@ -7990,7 +8071,7 @@
   },
   {
     "id": "offline-report",
-    "lines": [797, 798],
+    "lines": [809, 810],
     "sha256": "e9658bdcc529ee00d693400718d480fe1cc2fc6e4d2bf01b2bce483bf24a169b",
     "promise": "Allow an offline or unpaired browser to export only validated local facts without stored server evidence.",
     "surface": "browser",
@@ -8037,7 +8118,7 @@
   },
   {
     "id": "report-size",
-    "lines": [799, 800],
+    "lines": [811, 812],
     "sha256": "9e2c2573cc03327ca0ed0214a66082a2f2dc5662916a6cd6d7804f7164da56a6",
     "promise": "Enforce the 10 MiB hard report ceiling and permit only smaller caller caps with explicit integrity and sufficiency.",
     "surface": "binary",
@@ -8096,7 +8177,7 @@
   },
   {
     "id": "report-filename",
-    "lines": [801, 803],
+    "lines": [813, 815],
     "sha256": "e8ebadde153ffc23ec7754324cb8444ecfaf16990f57a5fd54b7af0740d1b01f",
     "promise": "Require a private output directory and fixed filename, rejecting inclusion flags, raw logs and legacy bundles.",
     "surface": "binary",
@@ -8136,7 +8217,7 @@
   },
   {
     "id": "report-ordinals",
-    "lines": [804, 807],
+    "lines": [816, 819],
     "sha256": "cf3dd3e695ddf7097c2dcb036048d0c171e59c056b42e67dba269456cbbf0823",
     "promise": "Analyze offline using exported ordinal references and unfiltered correlation IDs without mapping back to local selectors.",
     "surface": "binary",
@@ -8171,7 +8252,7 @@
   },
   {
     "id": "historical-registry",
-    "lines": [808, 809],
+    "lines": [820, 821],
     "sha256": "527b4381ea74516f4faa06354b2c1f27863806c931283660322c3c6758b28816",
     "promise": "Send nothing and regenerate historical registries during version changes.",
     "surface": "binary",
@@ -8256,7 +8337,7 @@
   },
   {
     "id": "folder-selection",
-    "lines": [811, 815],
+    "lines": [823, 827],
     "sha256": "3444931d7c23769f007aa8c89dc4acd38514ec41d0bcb451041536ace6c30705",
     "promise": "Preserve explicit Git and ordinary folder choices through both New Window and Editor repository bindings.",
     "surface": "browser",
@@ -8285,7 +8366,7 @@
   },
   {
     "id": "files-history",
-    "lines": [816, 818],
+    "lines": [828, 830],
     "sha256": "223b61fb005657b0c22b510f201e1e7a1c7b59221758e8126fa53d7502001463",
     "promise": "Retain task scope, allow explicit navigation, bound history and clear it on task root changes.",
     "surface": "browser",
@@ -8339,7 +8420,7 @@
   },
   {
     "id": "files-titles",
-    "lines": [819, 820],
+    "lines": [831, 832],
     "sha256": "d8e7c2779684afed8b2b503cb8561dbbc451701b80ca5076bedd8daf40993f65",
     "promise": "Name the resolved root and empty project while logging path-free navigation and read stages.",
     "surface": "browser",
@@ -8368,7 +8449,7 @@
   },
   {
     "id": "canonical-directory",
-    "lines": [822, 824],
+    "lines": [834, 836],
     "sha256": "9b2ebd4c385a6865f342468ad6451f01411a9a9c93ee9b9937719d58b9fe0206",
     "promise": "Accept child-first root identity, reject stale and unmounted replies and share identical active reads.",
     "surface": "browser",
@@ -8403,7 +8484,7 @@
   },
   {
     "id": "alias-switch",
-    "lines": [825, 826],
+    "lines": [837, 838],
     "sha256": "8a9f6d2734a17c9ff760bfe3bfcf5f4d0b667773f3009985af8332c66356f281",
     "promise": "Never allow a late child read to restore a replaced alias tree or selection.",
     "surface": "browser",
@@ -8431,7 +8512,7 @@
   },
   {
     "id": "failed-edge",
-    "lines": [827, 829],
+    "lines": [839, 841],
     "sha256": "6aa930511d4b0b60466abee7e50062ce9acfc73a319df89be0d51871c1c47ca0",
     "promise": "Release only a settled failed admission hold, keeping canonical sources, pending work and unrelated holds.",
     "surface": "browser",
@@ -8489,7 +8570,7 @@
   },
   {
     "id": "mounted-identity",
-    "lines": [830, 831],
+    "lines": [842, 843],
     "sha256": "1d0ea6a360deec3e18da06937e19d0cec2d8dac4db885eb0807b05f4f9e507b1",
     "promise": "Use the mounted Chat identity before persisted configuration for refresh and failed-edge recovery.",
     "surface": "browser",
@@ -8522,7 +8603,7 @@
   },
   {
     "id": "bind-admission",
-    "lines": [832, 834],
+    "lines": [844, 846],
     "sha256": "1afd7f2ec8a99a3a822b794d31b73fb36c64d52949050ab2b9d7eb062e563cba",
     "promise": "Hold before bind, refresh equal-root failures and release settled owners without releasing blocked compensation.",
     "surface": "browser",
@@ -8595,7 +8676,7 @@
   },
   {
     "id": "scope-decision",
-    "lines": [836, 837],
+    "lines": [848, 849],
     "sha256": "77ec87ca8e6b982ad1f9d01ab2fb1e729e51fc45dbf66fcc60b12e5ff6253d79",
     "promise": "Correlate normalization, root replacement and supersession with directory reads without paths.",
     "surface": "browser",
@@ -8623,7 +8704,7 @@
   },
   {
     "id": "scope-intent",
-    "lines": [838, 841],
+    "lines": [850, 853],
     "sha256": "bd8565217280eec602a7b2f314736b4917e61c1741d45c9aa63469b714c142f2",
     "promise": "Cancel before delayed acknowledgement, preserve drafts and gate sends and regeneration with correlated dispositions.",
     "surface": "browser",
@@ -8651,7 +8732,7 @@
   },
   {
     "id": "human-editor",
-    "lines": [843, 845],
+    "lines": [855, 857],
     "sha256": "b0b1ed1da8f0d821c3afb517134289f8fdccca9206b3d6ae7535cfc3dfaa99bf",
     "promise": "Keep manual edit, save, format and history without agent actions or Chat handoff, retaining dirty-buffer safety.",
     "surface": "browser",
@@ -8718,7 +8799,7 @@
   },
   {
     "id": "editor-bridge",
-    "lines": [846, 849],
+    "lines": [858, 861],
     "sha256": "d47318c158277522bf5f494e6f590fcd8768d118e0f23a771f9daaa46c4b2f7e",
     "promise": "Publish safety state without an executable agent bridge while retaining Chat search and Workbench behavior.",
     "surface": "browser",
@@ -8758,7 +8839,7 @@
   },
   {
     "id": "managed-mcp",
-    "lines": [851, 857],
+    "lines": [863, 869],
     "sha256": "b0eda8e3bf0f934a5729ab74409f0257703d86e57e4763993ee971676acdc091",
     "promise": "Keep SDK imports isolated, verify protocol and context, enforce catalogue and binder admission, cancellation, drift and audit.",
     "surface": "owner",
@@ -8797,7 +8878,7 @@
   },
   {
     "id": "shared-oauth",
-    "lines": [859, 860],
+    "lines": [871, 872],
     "sha256": "a50eaf16b67b4ded9ecb9308e9c8faa481f726725350474c72268a1c99501e75",
     "promise": "Share centralized encrypted OAuth custody across Chat and native Workbench.",
     "surface": "browser",
@@ -8817,7 +8898,7 @@
   },
   {
     "id": "oauth-capability",
-    "lines": [861, 862],
+    "lines": [873, 874],
     "sha256": "7f6195873cab804e465c1b072647ae8eb1ad48ee1401d0c787c8a422346b0c75",
     "promise": "Restrict native binding to run-scoped relay, one-use app-session callbacks, issuer, scope and generation revocation.",
     "surface": "server",
@@ -8856,7 +8937,7 @@
   },
   {
     "id": "tool-drift",
-    "lines": [863, 864],
+    "lines": [875, 876],
     "sha256": "fa60606b83a0acc0c924e3011002999d7fd366474bcddad0e698ff53cfec3289",
     "promise": "Reject changed tool metadata before dispatch without notification and verify real SDK, restart and browser paths.",
     "surface": "server",
@@ -8880,7 +8961,7 @@
   },
   {
     "id": "document-history",
-    "lines": [866, 869],
+    "lines": [878, 881],
     "sha256": "d927215e5260fa5581b49fa154e31629930f33b32a27b7433f067c31addcd147",
     "promise": "Keep redacted document text on the admitted message separate from its draft and include it in compaction and private recall.",
     "surface": "browser",
@@ -8935,7 +9016,7 @@
   },
   {
     "id": "npm-closure",
-    "lines": [870, 872],
+    "lines": [882, 884],
     "sha256": "206946a340b6fd35bba24398532f60b009290c7af75dcbdefcdae5b18baad757",
     "promise": "Preserve required and optional vendor ownership and qualify project, global and Yarn installs without bundling promoted externals.",
     "surface": "binary",

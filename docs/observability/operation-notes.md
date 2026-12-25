@@ -2555,11 +2555,25 @@ its reasoning back, held in memory for the gateway instance (gone with a generat
 persisted or logged beyond the closed states `learned` and `unlearned`) and shown in Settings > Models;
 a second rejection surfaces the original error; an explicit setting always wins; the current turn's
 reasoning is kept in memory for this purpose only and dropped when the turn ends (a final answer, a
-failure or a cancellation of a gateway call; a turn that ends outside the gateway waits for the next
-turn of the session or the 30-minute idle TTL). A learned deployment that rejects a continuation which carried its
-reasoning is answered once without it (the closed retry reason `reasoning-withhold-repair`, still one
-retry per call); when that succeeds the deployment is unlearned, and a second rejection surfaces the
-original error and changes nothing.
+failure or a cancellation of a gateway call; a turn that ends outside the gateway makes no further
+request, so its reasoning goes when a request with tools carries that turn as history or, at the
+latest, at the 24-hour ceiling of an open turn, counted from its last tool call; a title, a
+compaction or a subagent call beside it drops nothing).
+A learned deployment that rejects a continuation which carried its reasoning is answered once
+without it (the closed retry reason `reasoning-withhold-repair`, still one retry per call); when
+that succeeds the deployment is unlearned, and a second rejection surfaces the original error and
+changes nothing.
+A deployment without a setting that rejects a request carrying no reasoning for its earlier steps,
+and that has sent reasoning through this gateway or names reasoning in the rejection, is answered
+once with those steps told as text (the closed retry reason `reasoning-fold-repair`; the restore
+comes first where the current turn's reasoning is complete). When that succeeds at the start of a
+later turn, the deployment gets the reasoning of all earlier turns back from then on, as with
+`required-with-tools`. Where the rejection names reasoning, the demand is kept across restarts as a
+configuration fingerprint in `reasoning-demands.json` beside the UI database (state `learned-kept`);
+otherwise it lasts until the configuration changes or Keiko restarts (state
+`learned-until-restart`). A demands file that cannot be read or is damaged records
+`reasoning-demands.read`, one that cannot be written `reasoning-demands.write`, both under the
+correlation of the request that asked.
 
 For the authenticated native Coding path, the separate explicit provider policy
 `reasoningContinuation: "required-with-tools"` uses the existing native session as the sole

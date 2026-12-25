@@ -949,7 +949,8 @@ The gateway uses only successful, complete responses from bounded transient stat
 echoes or failed attempts, and applies the current content policy and credential floor. Display
 opt-out does not disable this transport requirement. Missing or ambiguous required continuation no
 longer ends the task: the steps up to the gap are sent as one user message marked as data, without
-reasoning. The running turn's reasoning does not expire while the turn waits. Where a provider
+reasoning. The running turn's reasoning does not expire while the turn waits, for at most
+24 hours. Where a provider
 without a setting, which has sent reasoning through this gateway or whose rejection names it,
 rejects a request and its earlier steps sent as text are accepted at the start of a later turn,
 Keiko treats the deployment as `required-with-tools` from then on. Where the rejection names

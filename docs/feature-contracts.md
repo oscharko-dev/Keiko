@@ -715,11 +715,23 @@ its reasoning back, held in memory for the gateway instance (gone with a generat
 persisted or logged beyond the closed states `learned` and `unlearned`) and shown in Settings > Models;
 a second rejection surfaces the original error; an explicit setting always wins; the current turn's
 reasoning is kept in memory for this purpose only and dropped when the turn ends (a final answer, a
-failure or a cancellation of a gateway call; a turn that ends outside the gateway waits for the next
-turn of the session or the 30-minute idle TTL). A learned deployment that rejects a continuation which carried its
-reasoning is answered once without it (the closed retry reason `reasoning-withhold-repair`, still one
-retry per call); when that succeeds the deployment is unlearned, and a second rejection surfaces the
-original error and changes nothing.
+failure or a cancellation of a gateway call; a turn that ends outside the gateway makes no further
+request, so its reasoning goes when a request with tools carries that turn as history or, at the
+latest, at the 24-hour ceiling of an open turn, counted from its last tool call; a title, a
+compaction or a subagent call beside it drops nothing).
+A learned deployment that rejects a continuation which carried its reasoning is answered once
+without it (the closed retry reason `reasoning-withhold-repair`, still one retry per call); when
+that succeeds the deployment is unlearned, and a second rejection surfaces the original error and
+changes nothing.
+A deployment without a setting that rejects a request carrying no reasoning for its earlier steps,
+and that has sent reasoning through this gateway or names reasoning in the rejection, is answered
+once with those steps told as text (the closed retry reason `reasoning-fold-repair`; the restore
+comes first where the current turn's reasoning is complete). When that succeeds at the start of a
+later turn, the deployment gets the reasoning of all earlier turns back from then on, as with
+`required-with-tools`. Where the rejection names reasoning, the demand is kept across restarts as a
+configuration fingerprint in `reasoning-demands.json` beside the UI database (state `learned-kept`);
+otherwise it lasts until the configuration changes or Keiko restarts (state
+`learned-until-restart`).
 
 Commit drafts record model-context bounds, compaction, generation count and reuse as counts and
 flags on `git.commit.draft.completed`. The same event carries body-free normalization version/rule and bullet, trailer, continuation and marker counts for generated and reused drafts. Each attempted generation also records its own result and normalization on `git.commit.draft.attempt.completed`, so a later repair cannot erase earlier evidence; stream startup retries use the existing `gateway.retry.*`

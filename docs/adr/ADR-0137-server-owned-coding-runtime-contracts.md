@@ -1564,8 +1564,9 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   has sent reasoning through this gateway, or whose rejection names reasoning, is answered once that
   way (`reasoning-fold-repair`); when that happens at the start of a later turn and succeeds, the
   deployment behaves as `"required-with-tools"`. The demand for earlier turns' reasoning is
-  remembered beyond a restart, as a configuration fingerprint, where the rejection names reasoning;
-  otherwise it lasts until the configuration changes or Keiko restarts.
+  remembered beyond a restart, as a configuration fingerprint, where the rejection names reasoning
+  (state `learned-kept`); otherwise it lasts until the configuration changes or Keiko restarts
+  (state `learned-until-restart`).
   Full-history providers still use the existing fresh Coding session/history replay path for native
   resume and fork requests.
   A full-history provider's startup handshake also uses a scratch session on a fresh run, so a
