@@ -1,5 +1,5 @@
-// The command lines of the UI output checks and of the UI build, run in this process: the tests that
-// start them as programs prove their exit codes, but no coverage is measured across processes.
+// The command lines of the UI output checks and of the UI build, run in this process. Some tests start
+// the checks as programs, but no coverage is measured across processes, and none starts the UI build.
 import { resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -129,6 +129,13 @@ describe("check-editor-evidence-origin, started on its own", () => {
     const run = await start();
     expect(run.code).toBe(0);
     expect(printed.join("\n")).toContain(`${EVIDENCE}: PASS`);
+  });
+
+  it("fails evidence that does not describe the build in this folder", async () => {
+    const run = await start({ measured: evidence({ workers: [{ path: "w.js", rawBytes: 1 }] }) });
+    expect(run.code).toBe(1);
+    expect(printed[0]).toContain("does not describe the current editor bundle");
+    expect(run.measure).toHaveBeenCalledWith(process.cwd());
   });
 
   it("fails a build over its budget", async () => {
