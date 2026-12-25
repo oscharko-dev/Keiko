@@ -252,21 +252,19 @@ function warnSecurityLogSinkUnavailable(cause: unknown, droppedEvents: number): 
   }
 }
 
+function isHelpRequest(argument: string | undefined): boolean {
+  return argument === "--help" || argument === "-h";
+}
+
+// Repair and the launcher read paths from state files, and a refused path leaves its line on every
+// platform. The file sink is loaded only once there is a line to write.
 function runRepairCommand(
   rest: readonly string[],
   io: CliIo,
   env: EnvSource,
 ): number | Promise<number> {
-  // Keep repair's established synchronous return on hosts that cannot invoke the Windows shortcut
-  // helper. Windows loads the existing file sink only after dispatch, never on `keiko --version`.
   const layoutEvidence = installLayoutOverrideEvidence(env);
-  const needsLayoutEvidence = layoutEvidence !== undefined;
-  if (
-    !needsLayoutEvidence &&
-    (process.platform !== "win32" || rest[0] === "--help" || rest[0] === "-h")
-  ) {
-    return runRepairCli(rest, io, env);
-  }
+  if (layoutEvidence === undefined && isHelpRequest(rest[0])) return runRepairCli(rest, io, env);
   return runWithDeferredSecurityLog(
     (securityLogSinkFactory) => runRepairCli(rest, io, env, { securityLogSinkFactory }),
     layoutEvidence?.correlationId,
@@ -278,11 +276,9 @@ function runLauncherCommand(
   io: CliIo,
   env: EnvSource,
 ): number | Promise<number> {
-  const command = rest[0];
-  const needsWindowsHelper = process.platform === "win32" && command === "install";
   const layoutEvidence = installLayoutOverrideEvidence(env);
-  const needsLayoutEvidence = layoutEvidence !== undefined;
-  if (!needsWindowsHelper && !needsLayoutEvidence) return runLauncherCli(rest, io, env);
+  const onlyHelp = rest[0] === undefined || isHelpRequest(rest[0]);
+  if (layoutEvidence === undefined && onlyHelp) return runLauncherCli(rest, io, env);
   return runWithDeferredSecurityLog(
     (securityLogSinkFactory) => runLauncherCli(rest, io, env, { securityLogSinkFactory }),
     layoutEvidence?.correlationId,
@@ -380,8 +376,12 @@ function runPortableCommand(
   // `launch` reaches `keiko start`, whose lifecycle evidence is recorded on every platform (#3532):
   // without the sink a macOS or Linux launch left no health, browser-handoff, failure or
   // provisioned-config line. The other operations emit only on Windows or after a layout override.
+  // `setup` reads the registration it replaces, and a refused path there leaves its line too.
   const needsDeferredLog =
-    layoutEvidence !== undefined || process.platform === "win32" || command === "launch";
+    layoutEvidence !== undefined ||
+    process.platform === "win32" ||
+    command === "launch" ||
+    command === "setup";
   if (!needsDeferredLog || noShortcutOperation) {
     return runPortableCli(rest, io, env);
   }

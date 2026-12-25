@@ -2,7 +2,16 @@
 // state file is hostile. On Windows, any file-system call on a network share contacts its host with
 // the signed-in user's credentials: such a path is judged by spelling, before anything touches it.
 
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +22,8 @@ import { isNetworkPath, isSpelledWithin } from "./launcher-paths.js";
 import { removeLauncherShortcuts, runLauncherCli } from "./launcher.js";
 import { runRepairCli } from "./repair.js";
 import { hashContent, loadState } from "./launcher-state.js";
-import { attestedPortableInstallRecord } from "./portable-install.js";
+import { attestedPortableInstallRecord, setupPortable } from "./portable-install.js";
+import { runCli } from "./runner.js";
 import { readPortableInstallRegistration } from "./portable-registration.js";
 import { REGISTRATION_FILE } from "./portable-shared.js";
 
@@ -64,7 +74,8 @@ let home = "";
 let stateDir = "";
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "keiko-network-path-"));
+  // Resolved: macOS reaches its temporary folder through a link, which the readers refuse.
+  root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-network-path-")));
   home = join(root, "home");
   stateDir = join(root, "planted", ".keiko");
   mkdirSync(home, { recursive: true });
@@ -73,6 +84,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -191,6 +203,20 @@ describe("every command that reads launcher records logs a refusal", () => {
     expect(created).toBe(0);
   });
 
+  it("the program itself, on every platform", async () => {
+    // The program asks the system for the home folder, which must hold the state folder.
+    for (const name of ["HOME", "USERPROFILE"]) vi.stubEnv(name, root);
+
+    await runCli(["launcher", "status"], silentIo, { KEIKO_STATE_DIR: stateDir });
+
+    const logs = join(stateDir, "logs");
+    const written = readdirSync(logs, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".log") || name.endsWith(".jsonl"))
+      .map((name) => readFileSync(join(logs, name), "utf8"))
+      .join("");
+    expect(written).toContain("security.state-file.path-refused");
+  });
+
   it("launcher removal, which uninstall shares", () => {
     const { events, sink } = recordingSink();
     removeLauncherShortcuts(silentIo, {
@@ -257,9 +283,46 @@ describe("a portable registration whose root must not be looked at", () => {
     touched.length = 0;
 
     attestedPortableInstallRecord(stateDir, {}, home);
-    vi.unstubAllEnvs();
 
     expect(touched.filter((path) => path.includes(`planted-link${sep}`))).toEqual([]);
+  });
+
+  it("is not followed through a linked .git folder above it", () => {
+    mkdirSync(join(home, "work", "pack", "Keiko"), { recursive: true });
+    mkdirSync(join(root, "target"));
+    const marker = join(home, "work", ".git");
+    symlinkSync(join(root, "target"), marker, "junction");
+    writeRegistration({ kind: "home-relative", path: "work/pack/Keiko" });
+    for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, join(root, "elsewhere"));
+    followed.length = 0;
+
+    attestedPortableInstallRecord(stateDir, {}, home);
+
+    expect(followed.filter((path) => path === marker)).toEqual([]);
+  });
+
+  it("leaves its line when setup meets it, before setup overwrites it", () => {
+    writeRegistration({ kind: "absolute-local", path: NETWORK_SPELLINGS[0] });
+    const { events, sink } = recordingSink();
+
+    setupPortable(
+      {
+        target: "macos-arm64",
+        portableRoot: join(root, "missing"),
+        managedRoot: join(root, "managed"),
+        stateDir,
+        dryRun: true,
+        env: {},
+        home,
+        securityLogSink: sink,
+      },
+      silentIo,
+      new Date(0),
+    );
+
+    expect(events).toContainEqual(
+      expect.objectContaining({ op: "security.state-file.path-refused" }),
+    );
   });
 
   it("is never read as relative to the current folder of a drive", () => {

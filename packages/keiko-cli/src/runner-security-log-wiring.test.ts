@@ -509,7 +509,7 @@ describe("POSIX lifecycle security-log wiring (#3532)", () => {
   // `portable launch` ends in `keiko start`. Without the sink a macOS launch recorded nothing of
   // it: no health, no browser handoff, no failure line and no provisioned-config adoption.
   it.each(["darwin", "linux"] as const)(
-    "supplies the deferred sink to portable launch on %s and keeps the other operations on their fast path",
+    "supplies the deferred sink to portable launch and setup on %s and keeps status on its fast path",
     async (hostPlatform) => {
       Object.defineProperty(process, "platform", { ...platform, value: hostPlatform });
       const commandIo = io();
@@ -523,7 +523,8 @@ describe("POSIX lifecycle security-log wiring (#3532)", () => {
       );
 
       expect(typeof commandSecurityFactory(commandMocks.portable.mock.calls[0])).toBe("function");
-      expect(commandMocks.portable.mock.calls[1]).toEqual([["setup"], commandIo, {}]);
+      // Setup reads the registration it replaces: a refused path there leaves its line.
+      expect(typeof commandSecurityFactory(commandMocks.portable.mock.calls[1])).toBe("function");
       expect(commandMocks.portable.mock.calls[2]).toEqual([["status"], commandIo, {}]);
       expect(commandMocks.loadActivityLog).not.toHaveBeenCalled();
     },

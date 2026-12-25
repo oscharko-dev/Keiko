@@ -22,7 +22,8 @@ function pathInsideTemp(normalized: string): boolean {
 function pathInsideRepository(root: string, normalized: string): boolean {
   let cursor = resolve(root);
   for (;;) {
-    if (existsSync(join(cursor, ".git"))) {
+    // Asked without following: a `.git` that is a link must not be looked through either.
+    if (lstatSync(join(cursor, ".git"), { throwIfNoEntry: false }) !== undefined) {
       const repo = normalizedPath(cursor);
       return normalized === repo || normalized.startsWith(`${repo}/`);
     }
