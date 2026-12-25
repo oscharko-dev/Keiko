@@ -872,8 +872,8 @@
                       ><span class="row" style="display: block" data-copy="sp.fast.first"
                         >First output after 1.2 s</span
                       ><span id="sp-t1-foot" class="ft" style="display: block" data-copy="sp.ft"
-                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
-                        text the model streams.</span
+                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
+                        the model streams.</span
                       ></span
                     >
                   </span>
@@ -958,8 +958,8 @@
                       ><span class="row" style="display: block" data-copy="sp.moderate.first"
                         >First output after 2.4 s</span
                       ><span id="sp-t2-foot" class="ft" style="display: block" data-copy="sp.ft"
-                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
-                        text the model streams.</span
+                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
+                        the model streams.</span
                       ></span
                     >
                   </span>
@@ -1024,8 +1024,8 @@
                       ><span class="row" style="display: block" data-copy="sp.slow.first"
                         >First output after 9.8 s</span
                       ><span id="sp-t3-foot" class="ft" style="display: block" data-copy="sp.ft"
-                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
-                        text the model streams.</span
+                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
+                        the model streams.</span
                       ></span
                     >
                   </span>
@@ -1080,7 +1080,7 @@
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed. Last answer: about 31 tokens per second."
+                      aria-label="Model speed. Last measured speed: about 31 tokens per second."
                       data-copy-label="sp.aria.rest"
                       aria-describedby="sp-t4-foot"
                     >
@@ -1107,14 +1107,14 @@
                         class="row"
                         style="display: block; margin-top: 6px"
                         data-copy="sp.rest.last"
-                        >Last answer: 31 tokens/s</span
+                        >Last measured speed: 31 tokens/s</span
                       ><span
                         id="sp-t4-foot"
                         class="ft"
                         style="display: block"
                         data-copy="sp.rest.ft"
-                        >Shown live while the model answers. Fast from 20 tokens/s, moderate from 5,
-                        slow below 5. Estimated from the text the model streams.</span
+                        >Shown live while the model answers. Green from 20 tokens/s, amber from 5,
+                        red below 5. Estimated from the text the model streams.</span
                       ></span
                     >
                   </span>
@@ -1230,8 +1230,10 @@
               <tr>
                 <th scope="row" class="fgw">Accessible name</th>
                 <td>
-                  A button that only reveals the details: its name gives level and rate (“Model
-                  speed: Fast, about 23 tokens per second”), the details are tied by
+                  A button that only reveals the details. While measuring, its name gives level,
+                  rate and first output (“Model speed: Fast, about 23 tokens per second. First
+                  output after 1.2 s.”); at rest it gives no level (see Details). The details are
+                  tied by
                   <span class="cls">aria-describedby</span>. It runs no action. Under forced colours
                   the needle position still carries the level.
                 </td>
@@ -1338,15 +1340,15 @@
           "sp.moderate.first": "Erste Ausgabe nach 2,4 s",
           "sp.slow.first": "Erste Ausgabe nach 9,8 s",
           "sp.ft":
-            "Schnell ab 20 Token/s, mäßig ab 5, langsam unter 5. Geschätzt aus dem Text, den das Modell streamt.",
-          "sp.rest.last": "Letzte Antwort: 31 Token/s",
+            "Grün ab 20 Token/s, Gelb ab 5, Rot unter 5. Geschätzt aus dem Text, den das Modell streamt.",
+          "sp.rest.last": "Zuletzt gemessen: 31 Token/s",
           "sp.rest.ft":
-            "Live, während das Modell antwortet. Schnell ab 20 Token/s, mäßig ab 5, langsam unter 5. Geschätzt aus dem Text, den das Modell streamt.",
+            "Live, während das Modell antwortet. Grün ab 20 Token/s, Gelb ab 5, Rot unter 5. Geschätzt aus dem Text, den das Modell streamt.",
           "sp.cap.rest": "In Ruhe",
           "sp.cap.fast": "Zügig",
           "sp.cap.moderate": "Mäßig",
           "sp.cap.slow": "Langsam",
-          "sp.aria.rest": "Modellgeschwindigkeit. Letzte Antwort: etwa 31 Token pro Sekunde.",
+          "sp.aria.rest": "Modellgeschwindigkeit. Zuletzt gemessen: etwa 31 Token pro Sekunde.",
           "sp.aria.fast":
             "Modellgeschwindigkeit: Zügig, etwa 23 Token pro Sekunde. Erste Ausgabe nach 1,2 s.",
           "sp.aria.moderate":

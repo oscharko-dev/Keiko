@@ -46,12 +46,15 @@ folder inside your home folder on the Windows drive, for example
 `C:\Users\<you>\.keiko-c`, and restart Keiko. Keiko does not move your existing data there. If your
 home folder is on another drive, `KEIKO_STATE_DIR` cannot point to the Windows drive: start
 `keiko start` from a folder on that drive without the variable, so the state folder is `.keiko` in it.
-The npm folder package and the portable app cannot run a task with the sandbox then. The repository
+The folder packages and the portable app cannot run a task with the sandbox then. The repository
 itself may stay on another drive when the run works in a new worktree.
 
 A project check or governed command ends together with the processes it started, so a dev server
 that a script leaves running is stopped when that step ends. On Windows without the sandbox this is
 not so: a process that a check leaves running can keep running, and you end it yourself.
+
+A program that a shell command of the run leaves running can go on after that command. Keiko stops it
+when the run's runtime ends, at the latest when the time for Undo is over.
 
 Chat and Knowledge Pods give the model no shell. An MCP server that a person adds runs as its own
 program, outside this confinement, under that person's configuration.
