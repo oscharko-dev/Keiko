@@ -126,6 +126,15 @@ describe("Coding Workbench body notice flow", () => {
     );
   });
 
+  // The transcript holds the request too, so its line makes room, but never under the keyboard focus.
+  it("hides the request line beside a head notice in a short window unless the focus is in it", () => {
+    const line = cssBlock(".cmpHeadNotices:not(:empty) ~ details:not(:focus-within)");
+
+    expect(line).toContain("display: none;");
+    const query = css.lastIndexOf("@container", css.indexOf(line));
+    expect(css.slice(query)).toMatch(/^@container \(max-height: 30rem\) \{/u);
+  });
+
   it("insets the in-place model activation like the alert above it", () => {
     const activation = cssBlock(".cmpModelActivation");
 
