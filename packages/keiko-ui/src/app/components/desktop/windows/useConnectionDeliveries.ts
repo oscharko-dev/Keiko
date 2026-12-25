@@ -33,9 +33,7 @@ function sameSource(edge: DeliveryEdge, source: DesktopChatSourceRef): boolean {
     return edge.c.boundConnectorKind === source.kind && edge.c.boundConnectorId === source.id;
   const scope = edge.scope;
   return (
-    scope !== undefined &&
-    scope !== null &&
-    scope.root === source.root &&
+    scope?.root === source.root &&
     scope.relativePaths.join("\n") === source.relativePaths.join("\n")
   );
 }

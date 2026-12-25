@@ -66,7 +66,7 @@ function pointAt(
   target: number,
 ): PathPoint {
   const after = lengths.findIndex((length) => length >= target);
-  const index = after < 1 ? 1 : after;
+  const index = Math.max(after, 1);
   const from = curve[index - 1] ?? ORIGIN;
   const to = curve[index] ?? ORIGIN;
   const span = distance(from, to);

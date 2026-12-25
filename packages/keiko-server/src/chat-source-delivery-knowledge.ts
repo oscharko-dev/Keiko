@@ -62,12 +62,12 @@ function reportPerSource(
   );
   for (const query of queries) {
     const source = sourceRef(query);
-    const capsuleIds = admittedKnowledgeDocumentScopes(store, [query]).scopes.flatMap(
-      (scope) => scope.capsuleIds,
+    const capsuleIds = new Set(
+      admittedKnowledgeDocumentScopes(store, [query]).scopes.flatMap((scope) => scope.capsuleIds),
     );
     const passages = returned.filter((scope) => {
       const capsuleId = capsuleOf.get(scope);
-      return capsuleId !== undefined && capsuleIds.includes(capsuleId);
+      return capsuleId !== undefined && capsuleIds.has(capsuleId);
     }).length;
     if (source !== undefined && passages > 0) report(source, passages);
   }

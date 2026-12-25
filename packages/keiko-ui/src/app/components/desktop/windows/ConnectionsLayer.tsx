@@ -98,7 +98,8 @@ function resolveConnection(
 ): ResolvedConn {
   // A data channel is drawn from its source to Keiko's end, so whatever moves along it moves
   // towards Keiko, from whichever end the person drew it.
-  const path = dataSink(a, b) === a ? connPath(b, a) : connPath(a, b);
+  const [source, sink] = dataSink(a, b) === a ? [b, a] : [a, b];
+  const path = connPath(source, sink);
   return {
     c,
     d: path.d,

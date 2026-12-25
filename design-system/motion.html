@@ -353,8 +353,8 @@
               label.className = "muted-cap";
               label.textContent = row[0];
               var track = document.createElement("div");
-              track.className =
-                "flow-track" + (row[1] ? " is-delivering" : row[3] ? " is-still" : "");
+              var state = row[3] ? " is-still" : "";
+              track.className = "flow-track" + (row[1] ? " is-delivering" : state);
               for (var i = 0; i < row[1]; i += 1) {
                 var point = document.createElement("span");
                 point.className = "flow-point";
