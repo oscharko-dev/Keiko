@@ -131,7 +131,7 @@ function changedPaths({ base, execute, head, root }) {
   );
 }
 
-// The early analysis runs before any coverage exists and names one empty report.
+// Named when no report holds a record of an analysed source.
 function emptyLcovReport({ makeDirectory, root, write }) {
   makeDirectory(resolve(root, LCOV_SCOPE_DIRECTORY), { recursive: true });
   write(resolve(root, LCOV_EMPTY_REPORT), "");

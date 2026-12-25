@@ -155,11 +155,13 @@ function sonarIgnores(properties) {
 }
 
 // The new lines of the change that this run's coverage reports recorded and SonarCloud analyses.
-// Undefined without a base or a report: nothing can be said then, and the gate refuses.
+// Undefined without a base or a report: nothing can be said then, and the gate refuses. The lines
+// are numbered as the measured tree numbers them: the reports and the scan are of the checked-out
+// merge candidate, which holds what the base branch added above a changed line. Re-indented lines
+// are not counted.
 export function measurableNewLines({
   base,
   execute = execFileSync,
-  head,
   properties = readFileSync(new URL("../sonar-project.properties", import.meta.url), "utf8"),
   reports = readReports(LCOV_CANDIDATES),
   root = process.cwd(),
@@ -172,9 +174,11 @@ export function measurableNewLines({
       "-U0",
       "--no-ext-diff",
       "--no-color",
+      "--find-renames",
+      "--ignore-all-space",
       "--src-prefix=a/",
       "--dst-prefix=b/",
-      `${base}...${head}`,
+      `${base}...HEAD`,
       "--",
     ],
     { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
@@ -327,9 +331,7 @@ export async function runSonarPullRequestGate({
 }) {
   const evidence = await fetchEvidence(pullRequest, token, load);
   const analyzable = isAnalyzableChange({ base, execute, head: headSha, root });
-  const measurableLines = analyzable
-    ? measurableNewLines({ base, execute, head: headSha, reports, root })
-    : 0;
+  const measurableLines = analyzable ? measurableNewLines({ base, execute, reports, root }) : 0;
   const failures = evaluateSonarPullRequest({
     ...evidence,
     analyzable,

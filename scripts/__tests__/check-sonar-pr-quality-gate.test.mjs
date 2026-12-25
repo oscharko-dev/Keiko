@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import {
@@ -577,7 +579,6 @@ describe("an analysis made without coverage", () => {
       measurableNewLines({
         base: "b".repeat(40),
         execute: changes(path),
-        head: "a".repeat(40),
         reports,
       });
 
@@ -585,9 +586,78 @@ describe("an analysis made without coverage", () => {
     // sonar.exclusions: SonarCloud never sees these, so it can owe them no coverage.
     expect(count("scripts/native-quality/check.mjs")).toBe(0);
     expect(count(CHANGED_SCRIPT, reportFor("scripts/another.mjs"))).toBe(0);
-    expect(measurableNewLines({ head: "a".repeat(40), reports: reportFor(CHANGED_SCRIPT) })).toBe(
-      undefined,
-    );
+    expect(measurableNewLines({ reports: reportFor(CHANGED_SCRIPT) })).toBe(undefined);
+  });
+});
+
+// The reports and SonarCloud measure the merge of the pull request into its base, not its head.
+describe.skipIf(process.platform === "win32")("the measured lines, in real git", () => {
+  const roots = [];
+  afterEach(() => {
+    for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
+  });
+
+  // `dev` gets three lines above the line the branch edits, and the job checks out the merge.
+  function mergeCandidate(edit) {
+    const root = mkdtempSync(join(tmpdir(), "keiko-sonar-lines-"));
+    roots.push(root);
+    const git = (...args) =>
+      execFileSync("git", args, {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_EMAIL: "t@example.invalid",
+          GIT_AUTHOR_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.invalid",
+          GIT_COMMITTER_NAME: "t",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+        },
+      }).trim();
+    const file = join(root, CHANGED_SCRIPT);
+    const commit = (lines) => {
+      writeFileSync(file, `${lines.join("\n")}\n`);
+      git("add", "-A");
+      git("commit", "-qm", "c");
+    };
+    mkdirSync(join(root, "scripts"));
+    git("init", "-q", "-b", "dev");
+    const before = [
+      "export const z = 0;",
+      "// about",
+      "export const a = 1;",
+      "export const b = 2;",
+    ];
+    commit(before);
+    git("switch", "-qc", "change");
+    commit(edit(before));
+    git("switch", "-q", "dev");
+    commit(["import 'x';", "import 'y';", "import 'z';", ...before]);
+    const base = git("rev-parse", "HEAD");
+    git("merge", "-q", "--no-ff", "-m", "m", "change");
+    return { base, root };
+  }
+
+  // Every statement of the merge: the three added lines, then the file's own in lines 4, 6 and 7.
+  const statements = [1, 2, 3, 4, 6, 7].map((line) => `DA:${String(line)},1`).join("\n");
+  const reports = {
+    lcov: parseLcov(`SF:${CHANGED_SCRIPT}\n${statements}\nend_of_record\n`),
+    sources: ["lcov"],
+  };
+  const counted = (edit) => measurableNewLines({ ...mergeCandidate(edit), reports });
+
+  // In the branch alone the comment is line 2, which in the merge is one of the added statements.
+  it("does not take a changed comment for a statement the base branch added", () => {
+    expect(counted((lines) => lines.toSpliced(1, 1, "// more about a"))).toBe(0);
+  });
+
+  it("counts a changed statement", () => {
+    expect(counted((lines) => lines.toSpliced(2, 1, "export const a = 3;"))).toBe(1);
+  });
+
+  it("does not count a line that was only indented anew", () => {
+    expect(counted((lines) => lines.toSpliced(2, 1, "  export const a = 1;"))).toBe(0);
   });
 });
 
