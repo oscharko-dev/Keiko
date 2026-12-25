@@ -298,9 +298,13 @@ describe("depth on demand", () => {
     expect(sides(of(boxed))).toEqual([`margin-inline-start: ${String(inset)}px`]);
   });
 
-  it("puts a boxed button before the quiet ones in every actions row", () => {
-    const late = ".c-fold-actions > .c-btn--ghost ~ .c-btn:not(.c-btn--ghost)";
-    expect(pages.flatMap(({ page }) => [...page.querySelectorAll(late)])).toEqual([]);
+  it("fills an actions row with small buttons only, a boxed one before the quiet ones", () => {
+    // The inset above is the small button's, and the pulled row relies on this order.
+    const odd = [
+      ".c-fold-actions > :not(.c-btn.c-btn--sm)",
+      ".c-fold-actions > .c-btn--ghost ~ .c-btn:not(.c-btn--ghost)",
+    ].join();
+    expect(pages.flatMap(({ page }) => [...page.querySelectorAll(odd)])).toEqual([]);
   });
 
   it("opens and closes its own line from the name and from the arrow, never from a button", () => {
