@@ -497,6 +497,36 @@ describe("portable KHT1 tree attestation", () => {
       ).rejects.toMatchObject({ kind: "timeout" });
     });
 
+    it("ends the check of the writers when the person stops", async () => {
+      const { root, first } = changeTimeTree();
+      const move = moveChangeTimeOnce(first);
+      const stop = new AbortController();
+      // The deadline is far away and the clock stands still, so only the stop can end the check.
+      const now = Date.now();
+      await expect(
+        attestPortableSidecarTree(
+          root,
+          "a.txt",
+          operation({
+            now: () => now,
+            deadline: now + 3_600_000,
+            signal: stop.signal,
+            confirmWriters: (_entries, signal) =>
+              new Promise((_resolve, reject) => {
+                signal.addEventListener("abort", () => {
+                  reject(new Error("ended"));
+                });
+                stop.abort();
+              }),
+            yieldControl: () => {
+              move();
+              return Promise.resolve();
+            },
+          }),
+        ),
+      ).rejects.toThrow(/cancelled/u);
+    });
+
     it("is refused when the access lists cannot be read, and a stop stays a stop", async () => {
       const stop = new AbortController();
       for (const [confirm, expected] of [
