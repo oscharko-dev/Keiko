@@ -1423,6 +1423,8 @@ output > .c-msg-tx {
 }
 .c-fold-name {
   min-width: 0;
+  /* A long name wraps beside its sign and mark, never below them. */
+  max-width: calc(100% - 44px);
   overflow-wrap: anywhere;
 }
 .c-fold-state {

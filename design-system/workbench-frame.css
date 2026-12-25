@@ -1434,3 +1434,8 @@
 .wf-pick .wf-spec-meta {
   display: block;
 }
+
+/* A folded line in the conversation or the column starts on the same edge as the rows around it. */
+.wf-col .c-fold {
+  margin-inline: -6px;
+}

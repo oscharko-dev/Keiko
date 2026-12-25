@@ -223,6 +223,7 @@ describe("depth on demand", () => {
     ["a worse problem hides inside", fold({ body: fold({ id: "c", level: "warning" }) })],
     ["unknown level", fold({ level: "eror" })],
     ["a line without name or arrow", fold({ arrow: "" })],
+    ["a line without name or arrow", fold({}).replace('class="c-fold-name"', 'class="x"')],
     ["a foreign part on the line", fold({ line: "<p>x</p>" })],
     ["a question without a button", fold({ attrs: "data-ask", open: true })],
     ["original text or link beside", `<div class="ds-fold-panel">${fold({})}<pre></pre></div>`],
