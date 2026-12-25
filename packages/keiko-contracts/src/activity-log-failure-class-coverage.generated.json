@@ -56739,12 +56739,25 @@
       "lifecycleTransitions": ["state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["runtime.process-guard.notice-closed", "runtime.process-guard.seatbelt-fallback"],
+        "state": [
+          "runtime.process-guard.choice-answered",
+          "runtime.process-guard.choice-asked",
+          "runtime.process-guard.notice-closed",
+          "runtime.process-guard.seatbelt-fallback"
+        ],
         "end": [],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "runtime.process-guard.choice-answered",
+          "mode": "correlation"
+        },
+        {
+          "op": "runtime.process-guard.choice-asked",
+          "mode": "correlation"
+        },
         {
           "op": "runtime.process-guard.notice-closed",
           "mode": "correlation"
@@ -56756,11 +56769,79 @@
       ],
       "lossSignals": [],
       "resourceSignals": [
+        "runtime.process-guard.choice-answered",
+        "runtime.process-guard.choice-asked",
         "runtime.process-guard.notice-closed",
         "runtime.process-guard.seatbelt-fallback"
       ],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "runtime.process-guard.choice-answered",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "decision",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "subject",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.process-guard.choice-answered.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "runtime.process-guard.choice-asked",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "subject",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.process-guard.choice-asked.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "runtime.process-guard.notice-closed",
           "owner": "keiko-server",
