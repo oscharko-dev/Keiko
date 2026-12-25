@@ -1778,6 +1778,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.unprotectedChoice.lostNo.title": "Your no didn’t reach Keiko",
   "codingWorkbench.unprotectedChoice.lostNo.body":
     "If another window allowed it, project checks of this run work without the Windows sandbox and have your account’s file and network access. Send your no again to stop further ones.",
+  "codingWorkbench.unprotectedChoice.lostNo.lost": "Your no didn’t get through this time either.",
   "codingWorkbench.unprotectedChoice.lostNo.again": "Send no again",
   "codingWorkbench.unprotectedChoice.allow": "Run without sandbox",
   "codingWorkbench.unprotectedChoice.run.decline": "Don’t start",

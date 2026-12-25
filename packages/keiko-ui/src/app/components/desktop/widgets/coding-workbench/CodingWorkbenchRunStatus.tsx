@@ -399,15 +399,25 @@ interface UnheededNo {
   readonly reply: "late" | "lost";
 }
 
+// Another run's no is not told here. Once the run has ended, no further check starts that a lost no
+// could stop, so its notice goes with the run.
+function noticeForRun(
+  unheeded: UnheededNo | undefined,
+  run: CodingWorkbenchRuntimeState["run"]["value"],
+): UnheededNo | undefined {
+  if (unheeded === undefined || unheeded.asked.runId !== run?.runId) return undefined;
+  return unheeded.reply === "late" || activeRunState(run.state) ? unheeded : undefined;
+}
+
 // The question to the person, and what a no that came late or got lost left to say once
 // the question is gone.
 function UnprotectedAnswer({
   question,
-  runId,
+  run,
   statusRef,
 }: {
   readonly question: ReturnType<typeof openUnprotectedQuestion>;
-  readonly runId: string | undefined;
+  readonly run: CodingWorkbenchRuntimeState["run"]["value"];
   readonly statusRef: RefObject<HTMLElement | null>;
 }): ReactNode {
   // The question leaves before Keiko's reply is here, so what the reply says is kept beside it.
@@ -419,7 +429,7 @@ function UnprotectedAnswer({
       const missed = decision === "decline" && (reply === "late" || reply === "lost");
       setUnheeded(missed && asked.subject === "check" ? { asked, reply } : undefined);
     };
-  const notice = unheeded?.asked.runId === runId ? unheeded : undefined;
+  const notice = noticeForRun(unheeded, run);
   return (
     <>
       {question === undefined ? null : (
@@ -468,7 +478,7 @@ function ProtectionAndReadiness({
   const question = openUnprotectedQuestion(state);
   return (
     <>
-      <UnprotectedAnswer question={question} runId={state.run.value?.runId} statusRef={statusRef} />
+      <UnprotectedAnswer question={question} run={state.run.value} statusRef={statusRef} />
       {protection !== undefined && notice.open && question === undefined ? (
         <CodingWorkbenchProtectionNotice
           protection={protection}

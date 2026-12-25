@@ -115,7 +115,7 @@ export function CodingWorkbenchUnprotectedChoice({
 
 /**
  * A no to checks got lost, and another window's yes took the question away meanwhile. Keiko still takes
- * the no for the checks to come, so it can be sent again (design-system/messages.html#in-product).
+ * the no for the checks to come, so it can be sent again while the run lasts (design-system/messages.html#in-product).
  */
 export function CodingWorkbenchLostNoNotice({
   question,
@@ -130,7 +130,7 @@ export function CodingWorkbenchLostNoNotice({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const id = useId();
-  const { sending, answer } = useAnswer(question, onAnswered);
+  const { sending, lost, answer } = useAnswer(question, onAnswered);
   useFocusHandover(id, focusAfter);
   return (
     <InlineMessage
@@ -141,7 +141,12 @@ export function CodingWorkbenchLostNoNotice({
       data-testid="coding-runtime-unprotected-lost-no"
       icon={<WarningIcon size={18} />}
       title={t("codingWorkbench.unprotectedChoice.lostNo.title")}
-      body={t("codingWorkbench.unprotectedChoice.lostNo.body")}
+      body={
+        <>
+          {t("codingWorkbench.unprotectedChoice.lostNo.body")}
+          {lost ? ` ${t("codingWorkbench.unprotectedChoice.lostNo.lost")}` : null}
+        </>
+      }
       actions={
         <Button size="sm" aria-disabled={sending} onClick={() => answer("decline")}>
           {t("codingWorkbench.unprotectedChoice.lostNo.again")}

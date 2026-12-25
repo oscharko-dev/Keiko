@@ -645,14 +645,31 @@ describe("the question before project checks work without the Windows sandbox", 
     rerender(runStatus({ runId: "run-2" }));
     expect(screen.queryByTestId(LOST)).toBeNull();
     rerender(runStatus({}));
-    // Lost once more: the notice stays and can be used again.
-    fireEvent.click(button("Send no again"));
-    await waitFor(() => expect(reportClientDiagnostic).toHaveBeenCalledTimes(2));
-    expect(screen.getByTestId(LOST)).toBeVisible();
+    // Lost once more, and again: each time the live region says so anew, and the button works on.
+    const AGAIN = "Your no didn’t get through this time either.";
+    expect(screen.getByTestId(LOST)).not.toHaveTextContent(AGAIN);
+    for (const failures of [2, 3]) {
+      fireEvent.click(button("Send no again"));
+      expect(screen.getByTestId(LOST)).not.toHaveTextContent(AGAIN);
+      await waitFor(() => expect(reportClientDiagnostic).toHaveBeenCalledTimes(failures));
+      expect(within(screen.getByTestId(LOST)).getByRole("status")).toHaveTextContent(AGAIN);
+    }
     keiko.refuses = undefined;
     fireEvent.click(button("Send no again"));
     await waitFor(() => expect(screen.queryByTestId(LOST)).toBeNull());
     expect(keiko.answers).toEqual([{ subject: "check", decision: "decline", runId: "run-1" }]);
+  });
+
+  it("drops the notice of a lost no once its run has ended", async () => {
+    keiko.asked = true;
+    keiko.refuses = 500;
+    const { rerender } = render(runStatus({ unprotectedCheck: "blocked" }));
+    fireEvent.click(button("Don’t run"));
+    rerender(runStatus({}));
+    (await screen.findByRole("button", { name: "Send no again" })).focus();
+    rerender(runStatus({ state: "succeeded" }));
+    expect(screen.queryByTestId("coding-runtime-unprotected-lost-no")).toBeNull();
+    expect(screen.getByTestId("coding-runtime-status")).toHaveFocus();
   });
 
   it("forgets a lost no once the next answer to the open question is taken", async () => {

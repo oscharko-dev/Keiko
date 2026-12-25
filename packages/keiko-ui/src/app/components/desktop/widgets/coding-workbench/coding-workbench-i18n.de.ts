@@ -1853,6 +1853,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.unprotectedChoice.lostNo.title": "Dein Nein kam nicht bei Keiko an",
   "codingWorkbench.unprotectedChoice.lostNo.body":
     "Hat ein anderes Fenster es erlaubt, laufen Projektprüfungen dieses Laufs ohne Windows-Sandbox und mit den Datei- und Netzwerkrechten deines Kontos. Sende dein Nein noch einmal, damit keine weitere startet.",
+  "codingWorkbench.unprotectedChoice.lostNo.lost": "Dein Nein kam auch diesmal nicht an.",
   "codingWorkbench.unprotectedChoice.lostNo.again": "Nein noch einmal senden",
   "codingWorkbench.unprotectedChoice.allow": "Ohne Sandbox ausführen",
   "codingWorkbench.unprotectedChoice.run.decline": "Nicht starten",
