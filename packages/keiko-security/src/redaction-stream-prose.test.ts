@@ -100,6 +100,31 @@ describe("stream redaction releases finished prose lines", () => {
     }
   });
 
+  // A code fence opening between key material and its footer must not end the guard.
+  it.each(["```", "~~~"])(
+    "never publishes key material when %j opens before the footer",
+    (fence) => {
+      const begin = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
+      const end = ["-----END ", "PRIVATE KEY-----"].join("");
+      for (const text of [
+        `Hinweis: ok\nMIIabcdefgh\n${fence}\n${end}\n`,
+        `Hinweis: ok\n${begin}\n${fence}\n> MIIabcdefgh\n${end}\n`,
+      ]) {
+        for (const stream of [
+          floorStream(),
+          createStreamingRedactor(floor),
+          createStreamingRedactor(redact),
+        ]) {
+          const shown = text
+            .split(/(?<=\n)/u)
+            .map((line) => stream.push(line))
+            .join("");
+          expect(shown).not.toContain("MIIabcdefgh");
+        }
+      }
+    },
+  );
+
   it("leaves strict publication of blank lines as it was", () => {
     expect(createStreamingRedactor(redact).push("\r\n[\n")).toBe("");
   });

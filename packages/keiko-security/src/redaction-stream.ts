@@ -150,7 +150,7 @@ class BlockRedactor implements StreamingRedactor {
     const code = completeCodePrefix(pending, end);
     this.waiting = code.waiting;
     this.waitingForTerminal ||= code.retainUntilTerminal === true;
-    if (this.waiting !== undefined) return code.end;
+    if (this.waiting !== undefined) return outsideKeyBlock(pending, code.end);
     const start = standaloneSourceStart(
       pending,
       code.end,
