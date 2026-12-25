@@ -443,9 +443,11 @@ function requireCommitIds({ head, base }) {
     throw new NotCheckedError("--base is a full commit id");
 }
 
+const isCheckId = (id) => typeof id === "string" && /^[a-z0-9-]+$/u.test(id);
+
 /** `--check` is a list of ids or `all`; an id also names a folder under `--out`. */
 function requireCheckIds({ check, "red-control": redControl }) {
-  if (check !== undefined && !/^[a-z0-9-]+(?:,[a-z0-9-]+)*$/u.test(check)) {
+  if (check !== undefined && !check.split(",").every(isCheckId)) {
     throw new NotCheckedError("--check takes the ids of checks, or all");
   }
   if (redControl === true && /,|^all$/u.test(check ?? "")) {
@@ -533,7 +535,9 @@ function namedChecks(cwd, { check, sign }) {
   if (check !== "all") return check.split(",");
   git(cwd, "fetch", "--quiet", "--no-tags", "origin", `+refs/heads/dev:${DEV}`);
   const register = JSON.parse(git(cwd, "show", `${sign ? DEV : "HEAD"}:${REGISTER_PATH}`));
-  return register.checks.map(({ id }) => id);
+  const ids = register.checks.map(({ id }) => id);
+  if (ids.every(isCheckId)) return ids;
+  throw new NotCheckedError("the register names a check whose id is no folder name");
 }
 
 const reasonOf = (error) => (error instanceof Error ? error.message : "failed");

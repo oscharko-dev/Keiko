@@ -221,7 +221,9 @@ and `Cross-platform smoke (macos-latest)` ([local-ci.md](local-ci.md)). Nothing 
 Mac proof and a GitHub run of the same tree ever disagree, the operator sets `KEIKO_MAC_PROOF=off`
 and uses "Re-run all jobs", and the Mac proof stops counting. A result already given does not change by
 itself: the operator does the same for every open pull request where one of these two legs ran the
-step `Require the signed proof of our Mac`, cancelling a run that is still going first.
+step `Require the signed proof of our Mac`, and for every run still going in which the job
+`Mac smoke proof` or `Mac proof` chose our Mac, whether its leg has run that step yet or not,
+cancelling the run first.
 
 No other local proof replaces a GitHub check yet. The proof of the coverage jobs
 ([local-ci.md](local-ci.md)) is built and switched off. This is the contract for switching such a proof on:

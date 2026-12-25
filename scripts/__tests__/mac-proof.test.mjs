@@ -1066,6 +1066,21 @@ posix("one call for several checks", () => {
     expect(text).not.toContain(OTHER);
   });
 
+  it("starts nothing when the register of the checkout names a check outside --out", async () => {
+    const pr = pullRequest();
+    git(work, "checkout", "-q", "-b", "strange-register", "dev");
+    const checks = [...register.checks, { ...register.checks[0], id: "../elsewhere" }];
+    commit(REGISTER_PATH, JSON.stringify({ ...register, checks }));
+    const mac = cloned();
+    const running = vi.spyOn(mac.tools, "running");
+    const extra = ["--no-sign", "--check", "all"];
+    const { code, out, text } = await prove(pr, mac, extra, "strange-register");
+    expect(code).toBe(2);
+    expect(text).toContain("the register names a check whose id is no folder name");
+    expect(running).not.toHaveBeenCalled();
+    expect(existsSync(join(out, "..", "elsewhere"))).toBe(false);
+  });
+
   it("answers 1 when one of the checks failed", async () => {
     const { code } = await prove(touching("src/result.txt", "red\n"), cloned(), withKey());
     expect(code).toBe(1);
