@@ -1,5 +1,6 @@
 "use client";
 
+import { CodingRunProjectAgentsNotice } from "./CodingRunProjectAgentsNotice";
 import { requestCodingAppSessionReinspection } from "@/lib/coding-app-session-client";
 
 import { isMemoryInterfaceOffered } from "../../windows/interfaceOffer";
@@ -4313,6 +4314,10 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                 <CodingWorkbenchMcpServers
                   runId={state.run.value?.runId}
                   revision={state.run.value?.revision}
+                />
+                <CodingRunProjectAgentsNotice
+                  runId={state.run.value?.runId}
+                  events={state.events}
                 />
                 <CodingWorkbenchRunMemories
                   runId={runMemoriesRunId(state.run.value?.runId, history.detail?.task)}

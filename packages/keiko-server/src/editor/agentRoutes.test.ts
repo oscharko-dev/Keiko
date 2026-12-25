@@ -90,7 +90,11 @@ import type { UiHandlerDeps } from "../deps.js";
 import type { ServerDiagnosticRecord, ServerDiagnosticSink } from "../diagnostics-log.js";
 import * as workspaceSearchRoutes from "./workspaceSearchRoutes.js";
 import * as languageRoutes from "./languageRoutes.js";
-import { EDITOR_AGENT_ACTION_TIMEOUT_MS, editorAgentRegistry } from "./agentSessionRegistry.js";
+import {
+  EDITOR_AGENT_ACTION_TIMEOUT_MS,
+  EDITOR_AGENT_REVIEW_TIMEOUT_MS,
+  editorAgentRegistry,
+} from "./agentSessionRegistry.js";
 import {
   _resetEditorAgentStateForTests,
   _setEditorAgentPatchWriterForTests,
@@ -4971,6 +4975,46 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     expect(auditRecords().at(-2)).toMatchObject({ targetPath: "src/a.txt" });
     expect(auditRecords().at(-1)).toMatchObject({ targetPath: "src/a.txt" });
   });
+
+  it.each([
+    [true, { refused: "TIMED_OUT", reviewExpired: true }],
+    [false, { refused: "TIMED_OUT" }],
+  ] as const)(
+    "settles an unanswered runtime edit that needs review=%s with its true cause",
+    async (requiresReview, outcome) => {
+      vi.useFakeTimers();
+      writeWorkspaceFile(workspaceRoot, "src/a.txt", "before\n");
+      const proposed = changesetActionFor(
+        workspaceRoot,
+        oneLineModifyPatch([{ file: "src/a.txt", before: "before", after: "after" }]),
+        ["src/a.txt"],
+      );
+      await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt"]);
+      registerTestAuthority(workspaceRoot);
+      const runtimeMutationLease = {
+        matches: vi.fn((): boolean => true),
+        requiresReview: vi.fn((): boolean => requiresReview),
+        allowsEffect: vi.fn((): boolean => true),
+        claim: vi.fn((): boolean => true),
+        complete: vi.fn((): boolean => true),
+        reject: vi.fn((): boolean => true),
+        discard: vi.fn((): boolean => true),
+      } satisfies NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
+      const queued = await handleEditorAgentActions(
+        context(proposed),
+        runtimeMutationDeps(runtimeMutationLease),
+      );
+      expect(queued.status).toBe(202);
+
+      vi.advanceTimersByTime(EDITOR_AGENT_REVIEW_TIMEOUT_MS + 1);
+
+      expect(runtimeMutationLease.complete).toHaveBeenCalledExactlyOnceWith(
+        expect.any(Object),
+        false,
+        outcome,
+      );
+    },
+  );
 
   it.each([
     ["false", (): boolean => false],

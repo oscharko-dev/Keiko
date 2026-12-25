@@ -104,12 +104,12 @@ regexes = [
 ]
 
 [[allowlists]]
-description = "PR #4046: verified browser key-store source digest in the body-free browser evidence record. The pinned scanner mistakes this public source SHA-256 for a generic API key. Only the exact verified digest, complete source field line, evidence path and rule are excepted; other hashes, fields, paths and rules remain scanned. No credential, commit or whole-file exemption."
+description = "PR #4046: verified browser key-store source digest in the body-free browser evidence record. The pinned scanner mistakes this public source SHA-256 for a generic API key. Only the exact verified digests (the current one and the earlier one still in history), complete source field line, evidence path and rule are excepted; other hashes, fields, paths and rules remain scanned. No credential, commit or whole-file exemption."
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^docs/qa/evidence/4037/browser-approval-client\.json$''']
 regexTarget = "line"
-regexes = ['''^\n?[ \t]*"browser-approval-key-store\.ts": "139d0f8d1da0fb501ef15abf96f63922df368bcf1fac891a61c226d47ad38a31",?[ \t]*$''']
+regexes = ['''^\n?[ \t]*"browser-approval-key-store\.ts": "(?:139d0f8d1da0fb501ef15abf96f63922df368bcf1fac891a61c226d47ad38a31|b4b59a6b677ebad67d7e3cd96a8339dbd535b062cae3e2e7da0e2e6b899356f9)",?[ \t]*$''']
 
 [[allowlists]]
 description = "PR #4398: two verified Jira issue-key array digests in the body-free AC1 release evidence. Independently recomputed SHA-256 over JSON.stringify of each sorted three-issue-key array from the completed Ask/Full draft transcripts; these are issue identities, not authentication keys. Only the two exact digests, complete keysSha256 field line, evidence path and generic rule are excepted in history and squash-equivalent scans. Other values, fields, paths and rules remain scanned; no commit or whole-file exemption."

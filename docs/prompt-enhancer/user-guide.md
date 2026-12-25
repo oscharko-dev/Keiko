@@ -145,8 +145,8 @@ by the launcher. A manually opened address, `--no-open`, or a direct `keiko ui` 
 establish a new session. Direct `keiko ui` receives authenticated launch authority only when invoked
 through the lifecycle launcher. Ordinary Chat remains available without a private skill.
 
-If Skills asks you to open Keiko from its launcher, reopen through that launcher or run
-`keiko start` for the same running instance. A fresh launcher link arriving in the existing tab
+If Skills says this browser needs to be connected, close the dialog and choose **Connect browser**,
+or reopen through the launcher or run `keiko start` for the same running instance. A fresh launcher link arriving in the existing tab
 refreshes the open skill library and selection without losing the message draft. A browser reload
 alone cannot restore a missing or expired session.
 

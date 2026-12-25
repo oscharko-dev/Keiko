@@ -45,7 +45,8 @@ describe("who ended a request", () => {
     expect(stop).toBeInstanceOf(CancelledError);
     expect([stop, limit, silence].map(endedByCaller)).toEqual([true, true, false]);
     expect([stop, limit, silence].map((error) => error.retryable)).toEqual([false, false, true]);
-    expect([limit.code, limit.message]).toEqual([silence.code, silence.message]);
+    expect([limit.code, silence.code]).toEqual(["GATEWAY_CALLER_DEADLINE", "GATEWAY_TIMEOUT"]);
+    expect(limit.message).toBe(silence.message);
   });
 });
 

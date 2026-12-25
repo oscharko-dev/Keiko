@@ -12,6 +12,7 @@ import {
   createNativeQuestionPort,
   type NativeQuestionPortDeps,
 } from "./opencodeNativeQuestions.js";
+import { codingRunWorks } from "./codingRuntimeSnapshotStore.js";
 
 const WORKSPACE = "/workspace/repository";
 const PRIMARY = "ses_primary";
@@ -175,6 +176,18 @@ describe("a native run's questions across its session tree", () => {
         childFormCount: 1,
       }),
     );
+  });
+
+  it("counts the run as waiting while a subagent's question is pending", async () => {
+    const run = fixture([form("child", "ses_child")], [session("ses_child", PRIMARY)]);
+    const row = { runId: "run-questions", state: "running", terminalAt: undefined } as const;
+
+    await run.port.list();
+    const pending = codingRunWorks(row);
+    run.state.forms = [];
+    await run.port.list();
+
+    expect([pending, codingRunWorks(row)]).toEqual([false, true]);
   });
 
   it("lists the forms of the primary session and of its owned children, and no other", async () => {

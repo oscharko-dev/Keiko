@@ -3,6 +3,7 @@
 // stopped). The file steps are the real ones on every host; only the platform, the local-drive test
 // of the path and the program that reads the security descriptor are replaced.
 import {
+  chmodSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -144,6 +145,15 @@ function provider(overrides: Partial<ModelProviderConfig> = {}): ModelProviderCo
   };
 }
 
+function moveChangeTime(path: string): void {
+  const before = statSync(path, { bigint: true }).ctimeNs;
+  for (let tries = 0; tries < 100_000; tries += 1) {
+    chmodSync(path, tries % 2 === 0 ? 0o640 : 0o600);
+    if (statSync(path, { bigint: true }).ctimeNs !== before) return;
+  }
+  throw new Error("the change time never moved");
+}
+
 describe("the record of activated models when Windows checks its owner (ADR-0171 D2)", () => {
   let dir: string;
   let file: string;
@@ -265,6 +275,8 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
       const own = fileWritableBy(PRINCIPAL.userSid);
       expect(onWindows(own, () => restored(memory(), provider()))).toEqual(["chat-a"]);
       const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      // A new security descriptor moves the file's change time, which drops the kept answer.
+      moveChangeTime(file);
       expect(onWindows(shared, () => restored(memory(), provider()))).toEqual([]);
       expect(lines()).toContainEqual(
         expect.objectContaining({ change: "discarded", reason: "unreadable" }),

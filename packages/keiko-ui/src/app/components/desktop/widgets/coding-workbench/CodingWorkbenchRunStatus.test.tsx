@@ -771,7 +771,7 @@ describe("CodingWorkbenchRunStatus", () => {
     expect(announcement).toHaveAttribute("aria-live", "polite");
     expect(announcement).toHaveAttribute("aria-atomic", "true");
     expect(announcement).toHaveTextContent(
-      "Workbench is not paired. Open Keiko from the launcher.",
+      "This browser is not connected. Choose Connect browser to continue.",
     );
     expect(screen.queryByTestId("coding-runtime-readiness")).toBeNull();
   });

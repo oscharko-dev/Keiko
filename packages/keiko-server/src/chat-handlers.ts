@@ -40,7 +40,7 @@ import {
   renderStandingProfileBlock,
 } from "./conversation-prompt.js";
 import { withMarkdownSkillAdmission } from "./markdown-skill-admission.js";
-import { CancelledError } from "@oscharko-dev/keiko-security/errors/gateway";
+import { CancelledError, TimeoutError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { hasGroundingScope, hasMixedJiraGroundingScope } from "./chat-grounding.js";
 import { runMixedGroundedChat } from "./grounded-qa.js";
 import {
@@ -603,7 +603,7 @@ function gatewayErrorStatus(error: GatewayError): number {
   // should treat the outage as permanent, so it must not fall through to 502.
   if (error.code === "GATEWAY_CIRCUIT_OPEN") return 503;
   // A time limit that ran out, the caller's own included, is no answer from the provider.
-  if (error.retryable || error.code === "GATEWAY_TIMEOUT") return 503;
+  if (error.retryable || error instanceof TimeoutError) return 503;
   return 502;
 }
 

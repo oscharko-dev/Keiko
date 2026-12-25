@@ -1664,16 +1664,16 @@ follows on `gateway.tool-calling.verification` under the same correlation id. A 
 the config loader demoted to `toolCalling: false` after it aged out still claims tool calling
 (ADR-0124 D5): after a restart the day after setup its read starts that automatic run, and a read
 that answers while the run is still open logs `coding-sidecar.gateway.readiness-insufficient` with
-`reason: "model-verification-pending"`, with the stored reason (`no-tool-calling` for a model
-nobody proved yet) in `storedReason`. `reason: "no-tool-calling"` then follows a run whose probe
-refuted tool calling, or answered with a failure that proves nothing: that model stays unproven
-until its cooldown ends.
+`reason: "model-verification-pending"`, with the stored reason (`tool-calling-unverified` for a
+model nobody proved yet) in `storedReason`. `reason: "no-tool-calling"` follows only a stored
+refusal: a run that answered without a verdict leaves the model `tool-calling-unverified`, and an
+explicit check asks again.
 The work is bounded: one attempt per deployment identity within a six-hour cooldown, never for a
 model that is no chat model or whose proof the probe refuted, never while a subscription source is
-selected, and only the model the Workbench would elect is awaited. A probe the gateway never
-answered (a timeout, a busy or unreachable gateway) is no verdict and no running check: a passive
-read never retries it and no timer does. Startup, a page load, and a profile read that asks
-(`check=1`, sent when the Workbench opens or a model is chosen) retry it after a one-minute quiet,
+selected, and only the model the Workbench would elect is awaited. A check that ended without a
+verdict (a timeout, a busy or unreachable gateway, a refused request) is no refusal and no running
+check: a passive read never retries it and no timer does. A profile read that asks (`check=1`,
+sent for a person's model pick, Start or tool check) retries it after a one-minute quiet,
 and the projection then reports `tool-calling-unverified`, never `no-tool-calling`. A proof that
 succeeded while the configuration changed under it (`stale`) runs again at once and once
 (customer 1.3.4). A profile read that finds nothing to prove writes no automatic

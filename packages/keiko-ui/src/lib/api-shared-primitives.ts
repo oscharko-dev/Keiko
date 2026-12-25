@@ -29,6 +29,8 @@ export class ApiError extends Error {
   public keptClone?: GitCloneKept;
   /** The server's own sentence where `message` is its translation, for a rule that reads it. */
   public serverMessage?: string;
+  /** The server refused this request at its door: no handler ran and nothing of it was stored. */
+  public preBodySessionDenied?: true;
 
   constructor(
     public readonly code: string,

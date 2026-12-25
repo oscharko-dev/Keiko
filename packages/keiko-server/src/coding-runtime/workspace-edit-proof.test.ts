@@ -6,8 +6,9 @@ import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { deferred } from "../_support.js";
 import {
   codingToolEditPresentation,
-  codingToolReadCleanupPresentation,
   codingToolHumanDecisionPresentation,
+  humanDecisionToolResult,
+  codingToolReadCleanupPresentation,
 } from "./codingToolFacade.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
@@ -1700,8 +1701,10 @@ describe("Workbench review settlement over HTTP", () => {
       },
     });
     const result = await edit;
-    expect(result.status).toBe("failed");
-    expect(codingToolEditPresentation(result).refusalReason).toBe("TIMED_OUT");
+    // Nobody decided the review: the model and the row read that, never a silent editor.
+    expect(result).toEqual(humanDecisionToolResult("expired"));
+    expect(codingToolHumanDecisionPresentation(result).refusalCause).toBe("approval-expired");
+    expect(codingToolEditPresentation(result)).toEqual({});
     expect(f.log.events.find((event) => event.op === "coding-runtime.edit.refused")).toMatchObject({
       correlationId: RUN,
       errorKind: "timeout",

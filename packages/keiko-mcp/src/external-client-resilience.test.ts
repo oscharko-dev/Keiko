@@ -487,6 +487,73 @@ describe("closed failure reasons and the call's own budget (findings 6 and 7)", 
     expect(error.effect).toBe("possible");
   });
 
+  it.each(["tools/list", "tools/call"])(
+    "does not charge a caller deadline to a healthy server during %s",
+    async (method) => {
+      let ready = false;
+      const caller = new AbortController();
+      const f = fixture({
+        intercept: (rpc, request) => {
+          if (!ready || rpc.method !== method) return undefined;
+          caller.abort(new DOMException("Caller deadline", "TimeoutError"));
+          return stalled(request);
+        },
+      });
+      const connection = await f.connect();
+      ready = true;
+      const failure = await rejection(
+        connection.call("work", {}, context({ signal: caller.signal })),
+      );
+      const dispatched = method === "tools/call";
+      const effect = dispatched ? "possible" : "none";
+      expect(failure).toMatchObject({ reason: "aborted", effect });
+      const failed = f.lines
+        .map((line) =>
+          expectActivityLogProof("mcp.managed.lifecycle.line", formatActivityLogProofLine(line)),
+        )
+        .filter((event) => event.phase === "failed" && event.invocationId !== undefined);
+      expect(failed).toMatchObject([
+        { correlationId: "resilience", reason: "aborted", dispatched, effect },
+      ]);
+      expect(JSON.stringify(failed)).not.toContain("Caller deadline");
+      ready = false;
+      await expect(connection.call("work", {}, context())).resolves.toMatchObject({
+        content: [{ text: "ok" }],
+      });
+    },
+  );
+
+  it.each(["tools/list", "tools/call"])(
+    "keeps a genuine %s timeout when a late caller abort arrives during cleanup",
+    async (method) => {
+      let ready = false;
+      const caller = new AbortController();
+      let notify = (): void => undefined;
+      const sent = new Promise<void>((resolve) => {
+        notify = resolve;
+      });
+      const f = fixture({
+        intercept: (rpc, request) => {
+          if (!ready || rpc.method !== method) return undefined;
+          notify();
+          return stalled(request);
+        },
+      });
+      const connection = await f.connect();
+      ready = true;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const pending = rejection(connection.call("work", {}, context({ signal: caller.signal })));
+      await sent;
+      const dispatched = method === "tools/call";
+      vi.advanceTimersByTime(dispatched ? MCP_EXTERNAL_CALL_IDLE_MS : MCP_EXTERNAL_LIST_TIMEOUT_MS);
+      caller.abort();
+      expect(await pending).toMatchObject({
+        reason: "deadline-exceeded",
+        effect: dispatched ? "possible" : "none",
+      });
+    },
+  );
+
   it("reports a silent server as deadline-exceeded after the idle budget", async () => {
     const f = fixture({
       intercept: (rpc, request) => (rpc.method === "tools/call" ? stalled(request) : undefined),
@@ -653,25 +720,30 @@ describe("a failed connect names its cause (finding 6)", () => {
     expect(await attempt).toMatchObject({ reason: "deadline-exceeded" });
   });
 
-  it("names an aborted attempt as aborted", async () => {
-    const controller = new AbortController();
-    const second = fixture({ intercept: (_rpc, request) => stalled(request) });
-    const aborted = connectExternalMcp({
-      signal: controller.signal,
-      correlationId: "resilience-abort",
-      log: { write: (event): void => void second.lines.push(event) },
-      transport: {
-        kind: "remote",
-        url: "https://synthetic.example.test/mcp",
-        transport: "streamable-http",
-        fetch: (input, init) => stalled(new Request(input, init)),
-      },
-    }).then(
-      () => undefined,
-      (reason: unknown) => reason,
-    );
-    controller.abort();
-    expect(await aborted).toMatchObject({ reason: "aborted" });
-    expect(connectFailures(second)).toContain("aborted/aborted");
-  });
+  it.each(["stop", "caller deadline"])(
+    "names an aborted attempt as aborted (%s)",
+    async (cause) => {
+      const controller = new AbortController();
+      const second = fixture({ intercept: (_rpc, request) => stalled(request) });
+      const aborted = connectExternalMcp({
+        signal: controller.signal,
+        correlationId: "resilience-abort",
+        log: { write: (event): void => void second.lines.push(event) },
+        transport: {
+          kind: "remote",
+          url: "https://synthetic.example.test/mcp",
+          transport: "streamable-http",
+          fetch: (input, init) => stalled(new Request(input, init)),
+        },
+      }).then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+      controller.abort(
+        cause === "stop" ? undefined : new DOMException("Caller deadline", "TimeoutError"),
+      );
+      expect(await aborted).toMatchObject({ reason: "aborted" });
+      expect(connectFailures(second)).toContain("aborted/aborted");
+    },
+  );
 });

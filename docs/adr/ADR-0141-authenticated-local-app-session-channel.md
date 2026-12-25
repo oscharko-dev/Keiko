@@ -198,12 +198,12 @@ approval handler consults the session beyond that ingress, and no generic route 
 Chat review. The route table and the mounted routes, not a convention, prove this
 (`chatWriteApprovalCookieScope.test.ts`, `chatWriteApprovalRoutes.test.ts`). The projection carries the same existing HttpOnly,
 SameSite=Strict bearer, and sign-out clears it through the same inventory. A retained pending review
-checks the original live session, exact action and original expiry before a claim and before
+checks its live sessions, exact action and original expiry before a claim and before
 dispatch. An observed review may keep its bounded worker across page reload; the worker's timers are
 unreferenced and released on Stop, expiry and session end. Explicit Stop of a turn awaiting the
 human's decision targets that canonical turn through the authenticated `/api/desktop/chat/cancel`
-endpoint, which answers every authenticated caller with HTTP 200 and `cancelled` (true only for the
-caller's own running worker) and keeps a 404 for a missing session; any other in-flight send stops
+endpoint, which answers every authenticated caller with HTTP 200 and `cancelled` (true only for a
+running worker the caller may steer, see below) and keeps a 404 for a missing session; any other in-flight send stops
 at once by aborting its transport. The restore route supplies the projection to existing valid
 sessions after an upgrade.
 
@@ -325,7 +325,9 @@ existing bounded request metadata remains only while the original grant and exac
 are valid; no transient approval is persisted. The registry's owner-only lookup is non-touching:
 management polling cannot renew another browser's inactivity. Rotation keeps the same manageable
 session identity. Idle/absolute expiry, revocation or eviction retires its metadata and releases
-capacity, including before the request window ends. Both completion challenge issuance and proof
+capacity, including before the request window ends. A window's renewal grant (amendment below) is
+not tied to a session's lifetime: it outlives idle and absolute expiry and eviction, and stays listed
+until the grant ends or is revoked. Both completion challenge issuance and proof
 still enforce the original five-minute request deadline even while live metadata remains visible.
 Revocation acknowledges an actual durable row, approved decision or associated session removal,
 and retires only matching completion/renewal challenges. The existing approval Activity Log records
@@ -436,6 +438,45 @@ clamped by the existing cookie ceiling; the registered rotation event records th
 Rotation requires at least one full second of remaining original authority, matching cookie repair.
 The channel checks this before replacing the original secret and again after minting; if time crosses
 that boundary, it revokes the unusable replacement and cannot report a successful zero-age cookie.
+
+#### Renewing an open window after the idle end (amendment, owner decision 2026-12-24)
+
+A break must not end a person's work. A window therefore holds a non-extractable P-256 key that the
+server binds at the moment the window is authorized: the pair request of a launcher-paired window
+carries its public half beside the launcher attestation, and a browser approval that is not
+remembered keeps the key it was approved with. After the idle end the window answers a `renew`
+challenge with that key and receives a new session under the same session identity.
+
+- **The cookie keeps its limits.** A session still ends after 30 idle minutes and after 12 hours, so
+  a copied cookie alone stops working as before.
+- **The key is not enough to renew.** It is non-extractable for scripts in the page, but the browser
+  stores it in its profile, where a process of the same user can read it. Each grant therefore also
+  sets an HttpOnly, SameSite=Strict renewal cookie, one per origin, sent only to the app-session
+  routes and kept for up to 30 days; the server holds its digest. Renewal needs the key and that cookie, which falls under the
+  same assumption as the session cookie above. A renewal cookie without the key opens nothing. A remembered
+  browser approval is not a window grant and renews with its stored key alone, as before this
+  amendment.
+- **The grant ends after 12 quiet hours.** The time counts from the last action of the person and
+  does not run while work runs. An action is a request the browser sends during real input (transient
+  user activation, `x-keiko-person-action`) or an explicit operation such as a sent message. Timers,
+  polling, diagnostics and renewal are not use. Work is an active operation, a command, verification
+  or container run, or a coding run that is not waiting for the person; the lease that keeps a
+  session for a run is not work of its own. A run that waits for an approval, a pause or an answer
+  to its question is waiting for the person. Pod indexing, downloads and updates are not yet counted.
+  Quiet time is added up from what visibly passed, so a clock that is set back neither extends a
+  grant nor starts its count again.
+- **A second absolute limit is deliberately not applied to the grant.** Work may go on for days.
+- **Sign-out, revocation and a restart end it at once.** Grants live in process memory and are listed
+  under Settings → Security → Browser approvals, where they can be revoked. A browser that signs
+  out, or receives another session by pairing or by proving a key, ends the grant whose renewal
+  cookie it presents, also when its old session cookie is already gone.
+- **Accepted consequence:** a person at an unlocked machine with an open Keiko window can act in it
+  for as long as the grant lives, where the idle limit used to ask for a new connection after 30
+  minutes. The device lock is the control for that case.
+
+Without key storage in the browser the window behaves as before and connects again by hand. Each
+grant and its end are recorded as `coding-app-session.window-grant.state` with counts and a closed
+state only.
 
 A refused `local-session` cookie repair (an unpaired browser, a stale cookie or no composed channel is
 an ordinary state of a page load) returns the content-free acknowledgement with HTTP 200 and no
@@ -561,6 +602,21 @@ not model success. Its authority observation does not refresh idle time; unavail
 counts are omitted rather than invented. No bearer, session ID, folder path or conversation body is
 included. If an injected activity port throws, the existing safe process logger receives the same
 body-free state; telemetry cannot turn completion or cancellation into a new request failure.
+
+#### Retained Chat reviews and a returning person (2026-12-24)
+
+A Jira write review that was shown and whose connection then closed keeps its worker, bound to the
+app session that started the turn (#4287). That session must stay live: its sign-out, revocation or
+expiry ends the review. The person often returns with a new session, because opening Keiko again
+pairs again and another browser holds no cookie. While the starting connection is open no other
+session may see, decide or stop the review. Once it has closed (also by a reload or a dropped
+connection), another paired session may do all three, however it was issued: launcher, approved or
+remembered browser. All belong to the one local person. A session that takes over and decides must
+stay live too, until the turn ends. This widens who may see, decide and stop and grants nothing else: sessions are
+still issued only by the paths above, the action, digest, chat, expiry and one-use claim are
+unchanged, and the first decision wins. The Activity Log records a digest of the session that took
+over (`chat.approval-continuation.state`, phase `resumed`) and of the session that decided
+(`chat.tool-authority.operation`). A server restart still ends the review with the turn.
 
 ### D6 — Fail closed to the content-free projection, never to an error that reveals content
 

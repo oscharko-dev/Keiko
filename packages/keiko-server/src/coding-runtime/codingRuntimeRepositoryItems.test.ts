@@ -342,6 +342,25 @@ describe("repository item admission", () => {
     expect(read).not.toContain(".claude/skills/audit/run.sh");
   });
 
+  it("begins its scan only after the Windows start check has answered", async () => {
+    const workspace = fakeWorkspace(FULL_WORKSPACE);
+    let answer = (): void => undefined;
+    const warmStartCheck = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const { port } = portFor(workspace, { source: { ...workspace.source, warmStartCheck } });
+    const admitted = port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(warmStartCheck).toHaveBeenCalledExactlyOnceWith(RUN_ID, undefined);
+    expect(workspace.list).not.toHaveBeenCalled();
+    answer();
+    await admitted;
+    expect(workspace.list).toHaveBeenCalled();
+  });
+
   it("records an empty workspace without creating anything", async () => {
     const root = discoveryRoot();
     const { port, records } = portFor(fakeWorkspace({ "README.md": "x" }));
@@ -470,6 +489,9 @@ describe("repository item admission", () => {
       let current = true;
       workspace.readText.mockImplementation(({ relativePath }) => {
         if (relativePath.endsWith("hostile.md")) current = false;
+        // No configuration file: a Markdown text in its place would be a broken one.
+        if (/\.jsonc?$/u.test(relativePath))
+          return Promise.resolve({ ok: false, reason: "not-found" });
         return Promise.resolve({ ok: true, text: AGENT });
       });
       const { port, records } = portFor(workspace, { isRunWorkspace: () => current });
@@ -493,7 +515,7 @@ describe("repository item admission", () => {
 
       await expect(
         port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() }),
-      ).resolves.toBeUndefined();
+      ).resolves.toEqual({ agents: new Set(), refusedAgents: [], withheldAgents: new Set() });
 
       const { event, persisted } = expectAdmissionLine(records);
       expect(event.level).toBe("warn");
@@ -604,7 +626,7 @@ describe("repository item admission", () => {
       const root = discoveryRoot();
       const workspace = fakeWorkspace({
         ".opencode/agents/unterminated.md": "---\ndescription: a\nno closing",
-        ".opencode/agents/empty.md": "---\ndescription: a\n---\n",
+        ".opencode/agents/odd.md": "---\nmode: odd\n---\nbody",
         ".opencode/agents/ok.md": AGENT,
         ".opencode/commands/shell.md": "---\ndescription: s\n---\nRun !`id`",
         ".opencode/commands/stranger.md": "---\nagent: nobody\n---\nGo",
@@ -624,12 +646,197 @@ describe("repository item admission", () => {
         skillRefusedCount: 1,
         refusalReasons: [
           "agent-not-admitted",
-          "body-empty",
           "description-missing",
           "frontmatter-malformed",
           "template-shell-substitution",
+          "value-invalid",
         ],
       });
+    });
+
+    it("names the agents the run has and those it does not", async () => {
+      const root = discoveryRoot();
+      const workspace = fakeWorkspace({
+        "opencode.json": JSON.stringify({
+          agent: {
+            helper: { mode: "subagent", model: "lab/small", description: "Helps." },
+            every: { mode: "all" },
+            guarded: { permission: { edit: "deny" }, model: "lab/small", prompt: "Review." },
+            off: { disable: true, prompt: "Off." },
+            build: { model: "lab/small" },
+            plan: { model: "lab/small", prompt: "My planner." },
+          },
+        }),
+        // Another definition of a restricted name, which would be less restricted than written.
+        ".opencode/agents/guarded.md": AGENT,
+        ".opencode/opencode.json": JSON.stringify({ agent: { guarded: { prompt: "Again." } } }),
+      });
+      const { port } = portFor(workspace);
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: root });
+
+      expect([...admission.agents].sort()).toEqual(["every", "helper"]);
+      expect(Object.keys(written(root)).sort()).toEqual(["agents/every.md", "agents/helper.md"]);
+      expect(admission.refusedAgents).toEqual([
+        { name: "guarded", reason: "restriction-unrepresentable" },
+        { name: "plan", reason: "reserved-name" },
+      ]);
+    });
+
+    // The two Markdown directories may both define a name: the replaced one still restricts it.
+    it.each([
+      ["permission:\n  edit: deny", [{ name: "x", reason: "restriction-unrepresentable" }]],
+      ["tools: false", [{ name: "x", reason: "restriction-unrepresentable" }]],
+      ["disable: true", []],
+      ["disabled: TRUE", []],
+    ])("admits no agent whose other Markdown definition says %j", async (line, refused) => {
+      const workspace = fakeWorkspace({
+        ".opencode/agents/x.md": AGENT,
+        ".opencode/agent/x.md": `---\n${line}\n---\nbody`,
+        "opencode.json": JSON.stringify({ agent: { x: { model: "lab/small" } } }),
+      });
+      const { port } = portFor(workspace);
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+      expect([...admission.agents]).toEqual([]);
+      expect(admission.refusedAgents).toEqual(refused);
+    });
+
+    it("says nothing of an agent the configuration or its own file switches off", async () => {
+      const root = discoveryRoot();
+      const workspace = fakeWorkspace({
+        ".opencode/agents/by-config.md": AGENT,
+        ".opencode/agents/by-file.md": "---\ndisable: true\n---\nbody",
+        "opencode.json": JSON.stringify({ agent: { "by-config": { disable: true } } }),
+      });
+      const { port } = portFor(workspace);
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: root });
+
+      expect([...admission.agents]).toEqual([]);
+      expect(admission.refusedAgents).toEqual([]);
+      expect(written(root)).toEqual({});
+    });
+
+    it("admits no agent while a configuration file cannot be read as a whole", async () => {
+      const workspace = fakeWorkspace({
+        ".opencode/agents/reviewer.md": AGENT,
+        "opencode.json": '{ "agent": { "reviewer": { "permission": { "edit": "deny" } } }',
+      });
+      const { port } = portFor(workspace);
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+      expect([...admission.agents]).toEqual([]);
+      expect(admission.refusedAgents).toEqual([{ name: "reviewer", reason: "unreadable" }]);
+    });
+
+    it.each(["False", "FALSE"])("refuses a tool switched off as %s", async (off) => {
+      const workspace = fakeWorkspace({
+        ".opencode/agents/reviewer.md": `---\ndescription: d\ntools:\n  edit: ${off}\n---\nbody`,
+      });
+      const { port } = portFor(workspace);
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+      expect([...admission.agents]).toEqual([]);
+      expect(admission.refusedAgents).toEqual([
+        { name: "reviewer", reason: "restriction-unrepresentable" },
+      ]);
+    });
+
+    it("tells of a Markdown agent under a built-in or unusable name", async () => {
+      const workspace = fakeWorkspace({
+        ".opencode/agents/review.md": AGENT,
+        ".opencode/agents/My_Agent.md": AGENT,
+      });
+      const { port } = portFor(workspace);
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+      expect(admission.refusedAgents).toEqual([
+        { name: "My_Agent", reason: "invalid-name" },
+        { name: "review", reason: "reserved-name" },
+      ]);
+    });
+
+    // A command of an agent of mode `all` would switch the session's primary agent.
+    it("lets no command name an agent of mode all, and no flag switch the session", async () => {
+      const root = discoveryRoot();
+      const workspace = fakeWorkspace({
+        ".opencode/agents/every.md": "---\nmode: all\n---\nbody",
+        ".opencode/agents/sub.md": AGENT,
+        ".opencode/commands/uses-every.md": "---\nagent: every\n---\ngo",
+        ".opencode/commands/uses-sub.md": "---\nagent: sub\nsubagent: false\n---\ngo",
+      });
+      const { port } = portFor(workspace);
+
+      await port.admitForRun({ runId: RUN_ID, discoveryRoot: root });
+
+      const files = written(root);
+      expect(files["commands/uses-every.md"]).toBeUndefined();
+      expect(files["commands/uses-sub.md"]).not.toContain("subagent");
+    });
+
+    it("tells of a project's own definition under an unusable name, with or without a prompt", async () => {
+      const workspace = fakeWorkspace({
+        "opencode.json": JSON.stringify({ agent: { Code_Reviewer: { description: "Reviews." } } }),
+      });
+      const { port } = portFor(workspace);
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+      expect(admission.refusedAgents).toEqual([{ name: "Code_Reviewer", reason: "invalid-name" }]);
+    });
+
+    it("admits no namesake of an entry that is no file, and names it", async () => {
+      const workspace = fakeWorkspace({
+        ".opencode/agents/x.md/inner.md": AGENT,
+        "opencode.json": JSON.stringify({ agent: { x: { model: "lab/small" } } }),
+      });
+      const { port } = portFor(workspace);
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+      expect([...admission.agents]).toEqual([]);
+      expect(admission.refusedAgents).toEqual([{ name: "x", reason: "not-regular-file" }]);
+      expect([...admission.withheldAgents]).toEqual(["x"]);
+    });
+
+    it("keeps a built-in's model from a project file of its name", async () => {
+      const workspace = fakeWorkspace({ ".opencode/agents/general.md": AGENT });
+      const { port } = portFor(workspace);
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+      expect([...admission.withheldAgents]).toEqual(["general"]);
+    });
+
+    it("names the agents over the limit", async () => {
+      const names = Array.from({ length: 18 }, (_, index) => `a${String(index + 10)}`);
+      const workspace = fakeWorkspace(
+        Object.fromEntries(names.map((name) => [`.opencode/agents/${name}.md`, AGENT])),
+      );
+      const { port } = portFor(workspace);
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+      expect(admission.refusedAgents).toEqual(
+        names.slice(admission.agents.size).map((name) => ({ name, reason: "limit-exceeded" })),
+      );
+      expect(admission.refusedAgents.length).toBeGreaterThan(0);
+    });
+
+    it("withholds a restricted built-in name from the model binding", async () => {
+      const workspace = fakeWorkspace({
+        "opencode.json": JSON.stringify({ agent: { general: { permission: { edit: "deny" } } } }),
+      });
+      const { port } = portFor(workspace);
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+      expect([...admission.withheldAgents]).toEqual(["general"]);
     });
 
     it("lets a command name only an agent admitted as a subagent in the same pass", async () => {
@@ -687,6 +894,24 @@ describe("repository item admission", () => {
         skillRefusedCount: 0,
       });
     });
+
+    it.each(["opencode.json", ".opencode/opencode.jsonc"])(
+      "admits no agent beside a %s it may not open",
+      async (path) => {
+        const workspace = fakeWorkspace(
+          { ".opencode/agents/one.md": AGENT },
+          { readFailures: { [path]: "denied" } },
+        );
+        const { port, records } = portFor(workspace);
+
+        await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+        expect(expectAdmissionLine(records).persisted).toMatchObject({
+          configRefusedCount: 1,
+          agentAdmittedCount: 0,
+        });
+      },
+    );
   });
 
   describe("bounds", () => {
@@ -833,7 +1058,7 @@ describe("repository item admission", () => {
 
       await expect(
         port.admitForRun({ runId: RUN_ID, discoveryRoot: join(root, "occupied", "discovery") }),
-      ).resolves.toBeUndefined();
+      ).resolves.toEqual({ agents: new Set(), refusedAgents: [], withheldAgents: new Set() });
 
       const { event, persisted } = expectAdmissionLine(records);
       expect(event.errorKind).toBe("write-failed");

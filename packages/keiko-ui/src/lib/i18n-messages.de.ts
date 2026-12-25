@@ -7,13 +7,13 @@ export const DE_MESSAGES = {
   "editor.taskWorkspaceAccess.checking": "Verbindung zum Aufgabenarbeitsbereich wird hergestellt…",
   "editor.taskWorkspaceAccess.checkingDescription":
     "Keiko prüft, ob dieser Browser auf den lokalen Arbeitsbereich zugreifen kann.",
-  "editor.taskWorkspaceAccess.unpairedTitle": "Browsersitzung nicht gekoppelt",
+  "editor.taskWorkspaceAccess.unpairedTitle": "Dieser Browser ist nicht verbunden",
   "editor.taskWorkspaceAccess.unpairedDescription":
-    "Das ausgewählte Projekt ist verfügbar, aber dieser Browser hat keine Launcher-Berechtigung für private Task-Workspace-Inhalte. Starte Keiko über den Launcher neu.",
+    "Das ausgewählte Projekt ist verfügbar, aber seine privaten Task-Workspace-Inhalte brauchen einen verbundenen Browser. Wähle „Browser verbinden“, um weiterzuarbeiten.",
   "editor.taskWorkspaceAccess.title":
     "Der Aufgabenarbeitsbereich ist in diesem Browser nicht verfügbar",
   "editor.taskWorkspaceAccess.description":
-    "Starte Keiko über das Startprogramm neu. Alternativ kannst du oben im Arbeitskontext einen Ordner oder ein Repository auswählen.",
+    "Wähle oben im Arbeitskontext einen Ordner oder ein Repository aus.",
   "editor.taskWorkspaceAccess.retry": "Erneut prüfen",
   "editor.multiRoot.label": "Mehrwurzel-Editor",
   "editor.multiRoot.switcher": "Editor-Arbeitsbereichswurzeln",
@@ -341,6 +341,8 @@ export const DE_MESSAGES = {
   "command.toggleTheme": "Hellen / dunklen Modus umschalten",
   "command.undoLabelled": "Rückgängig: {label}",
 
+  "chat.modelSelectionRemoved":
+    "Das für diesen Chat gewählte Modell ist nicht mehr verfügbar. Wähle ein anderes Modell, um fortzufahren.",
   "chat.modelSelectionUnavailable":
     "Das ausgewählte Modell ist vorübergehend nicht verfügbar. Wähle ein anderes verfügbares Modell oder warte auf seine Wiederherstellung.",
   "chat.error.modelNotReady.action": "Modellprüfung öffnen",

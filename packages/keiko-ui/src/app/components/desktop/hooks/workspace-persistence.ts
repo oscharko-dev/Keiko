@@ -19,7 +19,8 @@ import { sanitizeEditorRootSessionsJson } from "@/lib/editor-root-sessions";
 // parity test can consume them without pulling this file's WIN_TYPES/WIN_META imports into the
 // root suite's stricter node16 tsconfig. looksLikeSecretShape (from keiko-contracts) is imported
 // by the leaf, not here.
-import { isSecretShapedString } from "./isSecretShapedString";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { isSecretShapedAddress, isSecretShapedString } from "./isSecretShapedString";
 import { chatCreationModelChoiceOf } from "./chatCreationModelChoice";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import { isWindowTypeOffered } from "../windows/interfaceOffer";
@@ -206,12 +207,24 @@ function sanitizeCodingExecutionLocation(value: unknown): AppWindow["cfg"][strin
 const MAX_CODING_ROOT_LENGTH = 1_024;
 const MAX_CODING_BRANCH_LENGTH = 256;
 
+// The configuration keys that name a folder or file. Their values are addresses, not free text.
+const ADDRESS_CFG_KEYS: ReadonlySet<string> = new Set([
+  "projectPath",
+  "root",
+  "file",
+  "headBranchName",
+  "activeFilePath",
+  "activeDirectoryPath",
+  "resolvedRoot",
+  "selectionRoot",
+]);
+
 // A Workbench selection is restored only as the exact value it was chosen as: a padded, oversized
 // or secret-shaped value is dropped rather than redacted, because a placeholder root or branch
 // would be offered to the person as if it were real.
 function boundedSecretFreeText(value: unknown, maxLength: number): AppWindow["cfg"][string] {
   if (typeof value !== "string" || value.length === 0 || value.length > maxLength) return undefined;
-  if (value.trim() !== value || isSecretShapedString(value)) return undefined;
+  if (value.trim() !== value || isSecretShapedAddress(value)) return undefined;
   return value;
 }
 
@@ -580,7 +593,7 @@ function sanitizeEditorOpenFiles(value: unknown): readonly string[] | undefined 
       path.length === 0 ||
       path.length > MAX_EDITOR_OPEN_FILE_LENGTH ||
       containsTraversalSegment(path) ||
-      isSecretShapedString(path) ||
+      refusesAddress("file", path) ||
       out.includes(path)
     ) {
       continue;
@@ -595,7 +608,7 @@ function sanitizeEditorLayoutRoot(value: unknown): string {
   if (typeof value !== "string") return "";
   const root = value.trim();
   if (root.length === 0 || root.length > MAX_EDITOR_OPEN_FILE_LENGTH) return "";
-  return isSecretShapedString(root) ? "" : root;
+  return refusesAddress("root", root) ? "" : root;
 }
 
 // Shared by every clamped numeric layout field (split ratios, sidebar width): parse an
@@ -734,7 +747,7 @@ function resolveLegacyEditorLayoutPane(
 ): LegacyEditorLayoutPane | undefined {
   const file = typeof paneRecord["file"] === "string" ? paneRecord["file"].trim() : "";
   const openFiles = sanitizeEditorOpenFiles(paneRecord["openFiles"]);
-  if (file.length > MAX_EDITOR_OPEN_FILE_LENGTH || isSecretShapedString(file)) return undefined;
+  if (file.length > MAX_EDITOR_OPEN_FILE_LENGTH || refusesAddress("file", file)) return undefined;
   const nextOpenFiles =
     openFiles ?? (file.length > 0 ? sanitizeEditorOpenFiles([file]) : undefined);
   if (nextOpenFiles === undefined) return undefined;
@@ -839,6 +852,53 @@ function sanitizeWindowConfigValue(
   return sanitizer === undefined ? sanitizeConfigValue(type, key, value) : sanitizer(value);
 }
 
+// An address is kept as it is or dropped: a placeholder names nothing. An earlier version saved the
+// placeholder for a path with a card-shaped number; dropped here, a chat window finds its chat by
+// the chat id it holds.
+const UNC_ROOT = /^\\\\\w/u;
+
+// The address rule applies only to a value that has the shape of its field. Other text in a folder
+// or branch field, and a URL in a file field, is judged as free text, card numbers included.
+function hasAddressShape(key: string, value: string): boolean {
+  if (key === "headBranchName") return !GIT_REF_FORBIDDEN.test(value);
+  if (key === "file" || key.startsWith("active")) return !value.includes("://");
+  return isLocalAbsolutePath(value) || UNC_ROOT.test(value);
+}
+
+// Whether a saved address is refused.
+function refusesAddress(key: string, value: string): boolean {
+  return hasAddressShape(key, value) ? isSecretShapedAddress(value) : isSecretShapedString(value);
+}
+
+function sanitizeAddress(key: string, value: string, persistence: string): string | undefined {
+  if (value !== REDACTED_WORKSPACE_CONFIG_VALUE && !refusesAddress(key, value)) return value;
+  return persistence === "durable.ui" ? REDACTED_WORKSPACE_CONFIG_VALUE : undefined;
+}
+
+let placeholderReported = false;
+
+// This version saves the placeholder only for a credential, so a chat window that holds it and a
+// chat id most likely comes from a version that took a folder's number for a card. Without the
+// path the window finds that chat by its id. A window with no chat id keeps the placeholder:
+// without it, a new chat would be created in whichever project is open.
+function dropPlaceholderProjectPath(
+  saved: Readonly<Record<string, unknown>>,
+  cfg: AppWindow["cfg"],
+): void {
+  if (saved["projectPath"] !== REDACTED_WORKSPACE_CONFIG_VALUE) return;
+  if (typeof cfg["chatId"] !== "string" || cfg["chatId"].length === 0) return;
+  delete cfg["projectPath"];
+  if (placeholderReported) return;
+  placeholderReported = true;
+  reportClientDiagnostic(
+    "Saved folder path was a placeholder; dropped, the chat is found by its id.",
+    {
+      kind: "other",
+      errorKind: "validation-failed",
+    },
+  );
+}
+
 function sanitizeGenericConfigValue(
   type: WindowType,
   key: string,
@@ -853,6 +913,7 @@ function sanitizeGenericConfigValue(
   if (persistence === "evidence-reference") {
     return isSafeOpaqueReference(value) ? value : undefined;
   }
+  if (ADDRESS_CFG_KEYS.has(key)) return sanitizeAddress(key, value, persistence);
   if (!isSecretShapedString(value)) return value;
   return persistence === "durable.ui" ? REDACTED_WORKSPACE_CONFIG_VALUE : undefined;
 }
@@ -901,8 +962,9 @@ function sanitizeCfgForPersistence(type: WindowType, cfg: unknown): AppWindow["c
     const next = sanitizeWindowConfigValue(type, key, value);
     if (next !== undefined) out[key] = next;
   }
-  if (type === "chat" && out["projectPathPrivacy"] === "omit") {
-    delete out["projectPath"];
+  if (type === "chat") {
+    if (out["projectPathPrivacy"] === "omit") delete out["projectPath"];
+    dropPlaceholderProjectPath(cfg, out);
   }
   blockInvalidChatCreationModel(type, cfg, out);
   return out;

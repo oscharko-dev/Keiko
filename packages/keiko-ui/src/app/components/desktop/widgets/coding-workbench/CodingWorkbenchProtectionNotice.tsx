@@ -17,13 +17,19 @@ const InfoIcon = Icons.info;
 const SECURITY_PAGE =
   "https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md";
 
-export type RunProtection = "windows" | "macos";
+export type RunProtection = "windows" | "windows-unanswered" | "macos";
 
 const COPY = {
   windows: {
     title: "codingWorkbench.protection.windows.title",
     body: "codingWorkbench.protection.windows.body",
     detail: "codingWorkbench.protection.windows.detail",
+    href: `${SECURITY_PAGE}#without-the-windows-sandbox`,
+  },
+  "windows-unanswered": {
+    title: "codingWorkbench.protection.windows.title",
+    body: "codingWorkbench.protection.unanswered.body",
+    detail: "codingWorkbench.protection.unanswered.detail",
     href: `${SECURITY_PAGE}#without-the-windows-sandbox`,
   },
   macos: {

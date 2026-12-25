@@ -98,8 +98,11 @@ import {
   providerOutputTokenLimit,
   rejectsOutputTokenField,
   rejectsReasoningEffortParameter,
+  rejectsSamplingField,
   requiresNoReasoningWithTools,
+  SAMPLING_FIELDS,
   type OutputTokenField,
+  type SamplingField,
 } from "./output-token-limit.js";
 import {
   countGatewayPromptTokens,
@@ -186,6 +189,8 @@ const CHAT_REQUEST_DISPATCH_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["none", "minimal", "low", "medium", "high", "xhigh"],
     },
+    // Sampling fields left out because the deployment refused them before; absent when none.
+    omittedSamplingFieldCount: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "start",
@@ -206,7 +211,8 @@ const CHAT_REQUEST_COMPATIBILITY_RETRY_OPERATION = defineActivityLogOperation({
     endpointDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     modelId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 256 },
     // The field the retry left out: the optional stream fields, or the output-token field the
-    // deployment rejected in favour of the other one (#3639), or the preferred-off reasoning effort.
+    // deployment rejected in favour of the other one (#3639), or the preferred-off reasoning effort,
+    // or a sampling field the deployment does not support.
     omittedField: {
       type: "string",
       dataClass: "closed-enum",
@@ -217,6 +223,8 @@ const CHAT_REQUEST_COMPATIBILITY_RETRY_OPERATION = defineActivityLogOperation({
         "max_tokens",
         "max_completion_tokens",
         "reasoning_effort",
+        "temperature",
+        "top_p",
       ],
     },
   },
@@ -340,6 +348,27 @@ let reasoningObservedEndpoints = new WeakMap<object, Set<string>>();
 // keep the omission even when the shared memo was not (or could not be) written.
 const reasoningDroppedRequests = new WeakSet();
 
+// Deployments that refused a sampling field (a GPT-5 class model takes no `temperature: 0`), keyed by
+// endpoint URL, model id, reasoning level sent (some models refuse the field only while they reason)
+// and field.
+let samplingOmittedEndpoints = new WeakMap<object, Set<string>>();
+
+function samplingMemoKey(
+  url: string,
+  config: ModelProviderConfig,
+  request: ProviderGatewayRequest,
+  field: SamplingField,
+): string {
+  const effort = reasoningEffortField(request, config).reasoning_effort ?? "default";
+  return `${reasoningEndpointKey(url, config.modelId)}\n${effort}\n${field}`;
+}
+
+function sentSamplingFields(request: GatewayRequest): readonly SamplingField[] {
+  return SAMPLING_FIELDS.filter(
+    (field) => (field === "temperature" ? request.temperature : request.topP) !== undefined,
+  );
+}
+
 function reasoningEndpointKey(url: string, modelId: string): string {
   return `${url}\n${modelId}`;
 }
@@ -385,6 +414,7 @@ function forgetReasoningOmitted(scope: object, key: string): void {
 }
 
 export function resetChatCompatibilityMemoForTests(): void {
+  samplingOmittedEndpoints = new WeakMap<object, Set<string>>();
   reasoningOmittedEndpoints = new WeakMap<object, Set<string>>();
   reasoningObservedEndpoints = new WeakMap<object, Set<string>>();
   chatCompatibilityEndpoints = new WeakMap<object, Map<string, ChatCompatibilityMemo>>();
@@ -562,6 +592,8 @@ interface ChatDispatchFields {
   // #3640: the reasoning effort actually sent, once reasoningEffortField's tool-calling override
   // is applied — never simply request.reasoningEffort, which can silently disagree with the wire.
   readonly reasoningEffort?: DispatchedReasoningEffort;
+  // Sampling fields the caller asked for and the deployment had refused, so they were not sent.
+  readonly omittedSamplingFieldCount?: number;
 }
 
 // `info`, not `debug`: a line that only appears once the operator has already reproduced the hang
@@ -596,6 +628,12 @@ function dispatchedMaxOutputTokens(
   return limit.max_tokens ?? limit.max_completion_tokens;
 }
 
+function omittedSamplingField(
+  count: number,
+): Pick<ChatDispatchFields, "omittedSamplingFieldCount"> {
+  return count === 0 ? {} : { omittedSamplingFieldCount: count };
+}
+
 function chatDispatchFields(
   shape: LateSendShape,
   request: ProviderGatewayRequest,
@@ -617,6 +655,7 @@ function chatDispatchFields(
     ...(bounds === undefined ? {} : { readBudgetMs: bounds.budgetMs }),
     ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    ...omittedSamplingField(shape.omittedSampling),
   };
 }
 
@@ -1738,7 +1777,14 @@ function streamedFailureStatus(chunk: unknown, error: Record<string, unknown>): 
   );
 }
 
+interface WireRequest {
+  readonly request: ProviderGatewayRequest;
+  /** How many sampling fields were left out because the deployment refused them before. */
+  readonly omittedSampling: number;
+}
+
 interface LateSendShape {
+  readonly omittedSampling: number;
   readonly config: ModelProviderConfig;
   readonly url: string;
   readonly stream: boolean;
@@ -2551,12 +2597,117 @@ export class OpenAiAdapter implements ProviderAdapter {
     bounds?: StreamReadBounds,
     includeUsage = true,
   ): Promise<DispatchedResponse> {
+    return await this.withSamplingFallback(
+      request,
+      config,
+      secrets,
+      bounds,
+      (wire, current, currentBounds) =>
+        this.sendHttp(wire, current, secrets, stream, currentBounds, includeUsage),
+    );
+  }
+
+  // Every chat request passes here, whatever its shape. A deployment that refuses a sampling field
+  // by name is asked again without that field, so a caller's `temperature: 0` never costs the whole
+  // call on a model that only samples at its default. Each round drops one field that was sent, and
+  // all rounds share the time budget of the first.
+  private async withSamplingFallback(
+    request: ProviderGatewayRequest,
+    config: ModelProviderConfig,
+    secrets: readonly string[],
+    bounds: StreamReadBounds | undefined,
+    send: (
+      wire: WireRequest,
+      config: ModelProviderConfig,
+      bounds: StreamReadBounds | undefined,
+    ) => Promise<DispatchedResponse>,
+  ): Promise<DispatchedResponse> {
+    const startedAt = Date.now();
     if (request.sendGate?.held() === true) throw new SendHeldError();
-    return await this.sendHttp(request, config, secrets, stream, bounds, includeUsage);
+    let wire = this.wireRequest(request, config);
+    let answer = await send(wire, config, bounds);
+    for (;;) {
+      const refused = await this.refusedSamplingField(answer, wire.request, config, secrets);
+      if (refused === undefined) return answer;
+      answer.dispose();
+      const url = chatCompletionsUrl(config);
+      const scope = this.deps.compatibilityMemoScope ?? config;
+      // Remembered at once: the deployment named the field itself, and a caller whose attempt grant
+      // is used up by the refusal still gets its next call through.
+      rememberBounded(
+        samplingOmittedEndpoints,
+        scope,
+        samplingMemoKey(url, config, wire.request, refused),
+      );
+      this.logChatCompatibilityRetry(url, config, answer.response.status, refused);
+      if (request.sendGate?.held() === true) throw new SendHeldError();
+      wire = this.wireRequest(request, config);
+      const remainingMs = remainingCompatibilityBudgetMs(
+        bounds,
+        startedAt,
+        Date.now,
+        config,
+        secrets,
+      );
+      // Sequential by design: each retry depends on the refusal of the one before.
+      answer = await (bounds === undefined // NOSONAR typescript:S9382
+        ? send(wire, { ...config, timeoutMs: remainingMs }, undefined)
+        : send(wire, config, { ...bounds, budgetMs: remainingMs }));
+    }
+  }
+
+  // The request as this deployment gets it: without a reasoning preference or a sampling field it
+  // refused before.
+  private wireRequest(request: ProviderGatewayRequest, config: ModelProviderConfig): WireRequest {
+    const url = chatCompletionsUrl(config);
+    const current = this.withRememberedReasoningOmission(request, config, url);
+    const endpoints = samplingOmittedEndpoints.get(this.deps.compatibilityMemoScope ?? config);
+    const omitted = sentSamplingFields(current).filter(
+      (field) => endpoints?.has(samplingMemoKey(url, config, current, field)) === true,
+    );
+    if (omitted.length === 0) return { request: current, omittedSampling: 0 };
+    return {
+      request: {
+        ...current,
+        ...(omitted.includes("temperature") ? { temperature: undefined } : {}),
+        ...(omitted.includes("top_p") ? { topP: undefined } : {}),
+      },
+      omittedSampling: omitted.length,
+    };
+  }
+
+  private async refusedSamplingField(
+    answer: DispatchedResponse,
+    sent: ProviderGatewayRequest,
+    config: ModelProviderConfig,
+    secrets: readonly string[],
+  ): Promise<SamplingField | undefined> {
+    const fields = sentSamplingFields(sent);
+    if (fields.length === 0 || !isStrictChatShapeRejection(answer.response.status))
+      return undefined;
+    const payload = await this.rejectionPayload(answer, config, secrets);
+    if (isContextOverflow(answer.response.status, payload)) return undefined;
+    return fields.find((field) => rejectsSamplingField(payload, field));
+  }
+
+  // Reads a rejection a fallback decides on, leaving the answer readable for its caller. When the
+  // read itself fails (a cancel or the deadline while the body stalls) nobody else holds the answer,
+  // so it is settled here.
+  private async rejectionPayload(
+    answer: DispatchedResponse,
+    config: ModelProviderConfig,
+    secrets: readonly string[],
+  ): Promise<unknown> {
+    try {
+      return await this.readErrorBody(answer.response.clone(), config, secrets, answer.signal);
+    } catch (error) {
+      answer.dispose();
+      throw error;
+    }
   }
 
   private async sendHttp(
-    request: ProviderGatewayRequest,
+    wire: WireRequest,
     config: ModelProviderConfig,
     secrets: readonly string[],
     stream: boolean,
@@ -2565,14 +2716,10 @@ export class OpenAiAdapter implements ProviderAdapter {
   ): Promise<DispatchedResponse> {
     const url = chatCompletionsUrl(config);
     const readBounds = dispatchedReadBounds(stream, bounds);
-    const late = this.lateSend(this.withRememberedReasoningOmission(request, config, url), {
-      config,
-      url,
-      stream,
-      includeUsage,
-      readBounds,
-    });
-    const deadline = requestDeadline(config.timeoutMs, readBounds, request.cancellationSignal);
+    const { omittedSampling } = wire;
+    const shape = { omittedSampling, config, url, stream, includeUsage, readBounds };
+    const late = this.lateSend(wire.request, shape);
+    const deadline = requestDeadline(config.timeoutMs, readBounds, wire.request.cancellationSignal);
     try {
       const response = await gatewayFetch(url, {
         method: "POST",
@@ -2857,7 +3004,7 @@ export class OpenAiAdapter implements ProviderAdapter {
     const first = await send(field);
     if (!this.mayRetryOutputTokenField(first, field, config)) return first;
     const secrets = [config.apiKey, config.baseUrl];
-    const payload = await this.readErrorBody(first.response.clone(), config, secrets, first.signal);
+    const payload = await this.rejectionPayload(first, config, secrets);
     if (field === undefined || !rejectsOutputTokenField(payload, field)) return first;
     first.dispose();
     const url = chatCompletionsUrl(config);
@@ -2888,7 +3035,7 @@ export class OpenAiAdapter implements ProviderAdapter {
     secrets: readonly string[],
   ): Promise<boolean> {
     if (!isStrictChatShapeRejection(retry.response.status)) return true;
-    const payload = await this.readErrorBody(retry.response.clone(), config, secrets, retry.signal);
+    const payload = await this.rejectionPayload(retry, config, secrets);
     return !rejectsOutputTokenField(payload, field);
   }
 
@@ -2990,7 +3137,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       return first;
     }
     const secrets = [config.apiKey, config.baseUrl];
-    const payload = await this.readErrorBody(first.response.clone(), config, secrets, first.signal);
+    const payload = await this.rejectionPayload(first, config, secrets);
     if (isContextOverflow(first.response.status, payload)) return first;
     if (!rejectsReasoningEffortParameter(payload)) return first;
     const key = reasoningMemoKey(url, config.modelId, sent);
@@ -3011,7 +3158,7 @@ export class OpenAiAdapter implements ProviderAdapter {
   ): Promise<void> {
     if (!isStrictChatShapeRejection(retry.response.status)) return;
     const secrets = [config.apiKey, config.baseUrl];
-    const payload = await this.readErrorBody(retry.response.clone(), config, secrets, retry.signal);
+    const payload = await this.rejectionPayload(retry, config, secrets);
     if (rejectsReasoningEffortParameter(payload)) forgetReasoningOmitted(scope, key);
   }
 
@@ -3032,7 +3179,8 @@ export class OpenAiAdapter implements ProviderAdapter {
     url: string,
     config: ModelProviderConfig,
     status: number,
-    omittedField: "stream_options" | "stream" | "reasoning_effort" | OutputTokenField,
+    omittedField:
+      "stream_options" | "stream" | "reasoning_effort" | OutputTokenField | SamplingField,
   ): void {
     this.log.write(
       activityLogEvent(

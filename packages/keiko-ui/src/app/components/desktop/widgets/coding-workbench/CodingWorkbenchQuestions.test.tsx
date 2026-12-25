@@ -259,7 +259,7 @@ describe("CodingWorkbenchQuestions", () => {
       // because only a fresh launcher pairing can restore the session.
       [
         "unpaired",
-        "This window is not paired for question content. Restart Keiko from its launcher to pair a new app session.",
+        "This browser is not connected, so the question cannot be shown. Choose Connect browser to continue.",
       ],
     ] as const;
 

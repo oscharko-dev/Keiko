@@ -507,7 +507,7 @@ describe("another answer to the same question", () => {
       clientTurnId: "slow-turn",
     });
     expect(response.status).toBe(503);
-    expect(errorCode(await response.json())).toBe("GATEWAY_TIMEOUT");
+    expect(errorCode(await response.json())).toBe("GATEWAY_CALLER_DEADLINE");
   });
 
   it("says that the image is gone instead of asking without it", async () => {

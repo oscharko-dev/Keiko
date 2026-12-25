@@ -840,7 +840,7 @@ describe("Coding Workbench native profile copy", () => {
       "Weder Befehl noch Pfad noch Adresse wurde genannt.",
     );
     expect(translateCodingWorkbench("de", "codingWorkbench.approval.native.unavailable")).toBe(
-      "Die angeforderte Aktion ist nicht abrufbar. Fenster erneut koppeln, um sie vor der Entscheidung zu sehen.",
+      "Die angeforderte Aktion ist nicht abrufbar. Ist dieser Browser nicht verbunden, wähle „Browser verbinden“, um sie vor der Entscheidung zu sehen.",
     );
   });
 

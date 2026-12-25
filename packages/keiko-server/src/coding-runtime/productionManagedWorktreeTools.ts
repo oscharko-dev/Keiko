@@ -1,3 +1,4 @@
+import { noteUnnamedWrite } from "./nativeWriteGate.js";
 import { approvalRequestSignal, bindApprovalRequest } from "./approvalRequest.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import { runtimeEditSession } from "./runtimeEditIdentity.js";
@@ -138,10 +139,7 @@ import {
   windowsToolchainNotice,
   withoutToolchainNotice,
 } from "@oscharko-dev/keiko-tools/internal/exec";
-import {
-  openCodeNativeCreditedKinds,
-  openCodeNativeWholeRunDigest,
-} from "./opencodeNativePolicy.js";
+import { openCodeNativeCreditedKinds } from "./opencodeNativePolicy.js";
 import {
   codingVerificationTargetDigest,
   ProjectCheckTargets,
@@ -1907,6 +1905,11 @@ function buildVerificationRunner(
 
 type VerificationRunnerExecute = CodingToolGovernedPorts["verificationRunner"]["execute"];
 
+/** A check that ran project scripts may have written files no edit of the turn names. */
+function noteCheckWrites(root: string, attempt: VerificationAttempt): void {
+  if ("report" in attempt) noteUnnamedWrite(root);
+}
+
 async function runVerificationCall(
   input: ProductionManagedWorktreeToolInput,
   run: { readonly sequence: { value: number }; readonly checkTargets: ProjectCheckTargets },
@@ -1932,6 +1935,7 @@ async function runVerificationCall(
       attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
     }
   }
+  noteCheckWrites(input.workspaceRoot, attempt);
   if (attempt.outcome === "refused") return attempt.result;
   if (attempt.outcome === "threw") {
     recordVerificationBlocker(input, target, attempt.error);
@@ -3146,12 +3150,6 @@ function nativeCommitProof(
       const { checkScopeDigest } = outcome;
       void settleNativeCommitProof(input, opened, outcome, {
         targetOf: (kind) => checkTargets.native({ kind, checkScopeDigest }).digest,
-        wholeRunOf: (kind) => {
-          const whole = openCodeNativeWholeRunDigest(checkScopeDigest);
-          return whole === undefined
-            ? undefined
-            : checkTargets.native({ kind, checkScopeDigest: whole }).digest;
-        },
         editRevision,
         admittedAtMs,
       });

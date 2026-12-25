@@ -2,6 +2,7 @@ import {
   WINDOWS_SCRIPT_REFUSAL,
   windowsStepRefusal,
 } from "@oscharko-dev/keiko-tools/internal/exec";
+import { beginTurnAtWork, dropTurnAtWork } from "./nativeWriteGate.js";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
@@ -641,6 +642,32 @@ describe("production managed worktree tools", () => {
       }),
     ).toMatchObject({ status: "invalid" });
   });
+  // A check runs project scripts, so what they wrote is the turn's to undo.
+  it("counts a check that ran as a write of the turn working in the folder", async () => {
+    const records: ServerDiagnosticRecord[] = [];
+    const workspaceRoot = process.cwd();
+    const facade = verificationFacade({
+      records,
+      workspaceRoot,
+      runToReport: () => Promise.resolve(verificationReport("passed")),
+    });
+    const turn = beginTurnAtWork(workspaceRoot);
+    try {
+      await facade.execute({
+        capability: "runtime-capability",
+        body: JSON.stringify({
+          action: "verification",
+          verifierId: "test",
+          actionId: "writes",
+          idempotencyKey: "writes",
+        }),
+      });
+      expect(turn.unnamed).toBe(true);
+    } finally {
+      dropTurnAtWork(turn);
+    }
+  });
+
   it("does not publish or complete verification after its repair lease expires in the runner", async () => {
     let repairLive = true;
     const verificationBlocked = vi.fn();

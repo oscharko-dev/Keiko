@@ -1,3 +1,4 @@
+import { processServerLogSink } from "./process-log-sink.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -258,7 +259,10 @@ function fixture(approve = true): Fixture {
   };
 }
 
-function decisionContext(approval: ChatToolWriteApprovalView): RouteContext {
+function decisionContext(
+  approval: ChatToolWriteApprovalView,
+  decision: "approve" | "reject" = "approve",
+): RouteContext {
   const req = new PassThrough() as unknown as IncomingMessage;
   Object.assign(req, { headers: {} });
   const ctx = {
@@ -270,7 +274,7 @@ function decisionContext(approval: ChatToolWriteApprovalView): RouteContext {
   };
   queueMicrotask(() =>
     (req as unknown as PassThrough).end(
-      JSON.stringify({ decision: "approve", actionDigest: approval.actionDigest }),
+      JSON.stringify({ decision, actionDigest: approval.actionDigest }),
     ),
   );
   return ctx;
@@ -493,6 +497,31 @@ describe("retained approval session currency at the owning gates", () => {
     );
     expect(f.controller.signal.aborted).toBe(false);
   });
+
+  it.each(["approve", "reject"] as const)(
+    "records one maker, with the outcome, for a repeated %s",
+    async (decision) => {
+      const f = fixture(false);
+      vi.spyOn(sessionAuthority, "resolveAppSessionReadAuthority").mockReturnValue({
+        sessionId: SESSION,
+        principalLabel: "synthetic-owner",
+        issuedAtMs: 1,
+        lastSeenAtMs: 1,
+        rotationCount: 0,
+      });
+      const sink = vi.spyOn(processServerLogSink(), "write");
+      const request = (): ReturnType<typeof decisionContext> =>
+        decisionContext(f.approval, decision);
+      await handleDecideChatWriteApproval(request(), f.deps);
+      await handleDecideChatWriteApproval(request(), f.deps);
+      const makers = sink.mock.calls
+        .map(([event]) => event.extra)
+        .filter((extra) => extra?.sessionDigest !== undefined);
+      expect(makers.map((extra) => extra?.outcome)).toEqual([
+        decision === "approve" ? "allowed" : "policy-denied",
+      ]);
+    },
+  );
 
   it("records review observation only on GET, never on a forged same-session decision", async () => {
     const f = fixture(false);

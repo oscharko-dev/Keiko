@@ -451,7 +451,7 @@ describe("EditorWindowSessionHost managed task workspace access", () => {
 
     render(editorHost({ root: "/repo" }, ctx, activeRoot));
 
-    expect(screen.getByRole("note", { name: "Browser session not paired" })).toBeInTheDocument();
+    expect(screen.getByRole("note", { name: "This browser is not connected" })).toBeInTheDocument();
     expect(screen.queryByTestId(`editor-${activeRoot}`)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -509,12 +509,12 @@ describe("EditorWindowSessionHost managed task workspace access", () => {
 
     expect(
       screen.getByRole("note", {
-        name: "Browsersitzung nicht gekoppelt",
+        name: "Dieser Browser ist nicht verbunden",
       }),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Das ausgewählte Projekt ist verfügbar, aber dieser Browser hat keine Launcher-Berechtigung für private Task-Workspace-Inhalte. Starte Keiko über den Launcher neu.",
+        "Das ausgewählte Projekt ist verfügbar, aber seine privaten Task-Workspace-Inhalte brauchen einen verbundenen Browser. Wähle „Browser verbinden“, um weiterzuarbeiten.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Erneut prüfen" })).toBeNull();
@@ -722,7 +722,7 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
 
     render(filesHost({ root: "/repo" }, managedContext(activeRoot), activeRoot));
 
-    expect(screen.getByRole("note", { name: "Browser session not paired" })).toBeInTheDocument();
+    expect(screen.getByRole("note", { name: "This browser is not connected" })).toBeInTheDocument();
     expect(screen.queryByTestId("files-without-root-bar")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });

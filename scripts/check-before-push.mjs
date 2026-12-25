@@ -9,6 +9,9 @@
 //   npm run check:before-push -- --without-suites
 //                                          # for a caller that runs the complete package suites itself
 //
+// Exit status: 0 green, 1 a check is red, 2 nothing was checked, 3 green as far as it ran, but this
+// machine could not judge everything it should have.
+//
 // The commands are read from the `run` steps of the Linux jobs in the pull_request workflows. A check
 // added there runs here as well when its command has one of the forms in CHECKS. LEFT_OUT names the
 // ones that are too long or need something a checkout does not have. This is not
@@ -17,7 +20,7 @@
 
 import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -29,6 +32,7 @@ import { judgeReview, NOTE } from "./lib/review-record/check.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
+import { releaseRepository, releaseTagProblem } from "./lib/release-tags.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
 import { secretScan } from "./lib/secret-scan.mjs";
@@ -67,7 +71,7 @@ export const LEFT_OUT = Object.freeze([
   { command: /check:(?:coverage|perf-evidence)|check-lcov/u, reason: "it needs a test run" },
   { command: /check-(?:sonar-analysis|sonar-pr)/u, reason: "it needs the SonarCloud analysis" },
   { command: /check-ci-merge-candidate/u, reason: "it needs GitHub's merge commit" },
-  { command: /check-(?:review-bot|hotfix-lane|release-pr)/u, reason: "it needs the pull request" },
+  { command: /check-(?:review-bot|hotfix-lane)/u, reason: "it needs the pull request" },
   { command: /check-documentation-only-change/u, reason: "it selects jobs and checks nothing" },
   { command: /--scope=engine/u, reason: "it repeats the rules on the whole repository" },
 ]);
@@ -218,7 +222,11 @@ function execute(command, { cwd, environment }) {
 function report({ command, code, output, ms }) {
   const seconds = `${String(Math.round(ms / 1000))} s`;
   console.log(`${code === 0 ? "✔" : "✘"} ${command} (${seconds})`);
-  if (code !== 0) console.log(output.trimEnd().split("\n").slice(-25).join("\n"));
+  const lines = output.trimEnd().split("\n");
+  // A check that passes and warns says what the next release pull request will fail on.
+  const shown =
+    code === 0 ? lines.filter((line) => line.startsWith("::warning::")) : lines.slice(-25);
+  if (shown.length > 0) console.log(shown.join("\n"));
 }
 
 // The test runs of the workflows are Linux runs. On Windows these files are not proven yet, so they are
@@ -284,22 +292,39 @@ async function runAll(commands, context, parallel) {
   return failed;
 }
 
-function gitIn(cwd) {
+export function gitIn(cwd, spawn = spawnSync) {
   const executable = executableFor("git", cwd);
   return (...args) => {
-    const result = spawnSync(executable, args, { cwd, encoding: "utf8", maxBuffer: 2 ** 28 });
+    // A remote that asks for a password or does not answer fails the check instead of holding it.
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+    const options = { cwd, env, encoding: "utf8", maxBuffer: 2 ** 28, timeout: 120_000 };
+    const result = spawn(executable, args, options);
     return result.status === 0 ? result.stdout.trim() : undefined;
   };
+}
+
+/** The script that derives a checked-in file from the release tags. */
+const TAG_DERIVED = join("scripts", "generate-support-registry-history.mjs");
+
+function staleTags(git, cwd) {
+  if (!existsSync(join(cwd, TAG_DERIVED))) return undefined;
+  const manifest = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
+  const repository = releaseRepository(manifest);
+  const published = git("ls-remote", "--tags", "--", repository);
+  // It exits 1 in a clone without any tag, which the comparison names tag by tag.
+  const local = git("show-ref", "--tags", "--dereference");
+  return releaseTagProblem({ local, published, repository });
 }
 
 const SECRET_SCAN = "the pull request's secret scan";
 
 function runSecretScan(base, { cwd }) {
-  const ci = join(cwd, WORKFLOWS, "ci.yml");
-  const result = secretScan({ base, cwd, workflow: readFileSync(ci, "utf8") });
+  const workflow = readFileSync(join(cwd, WORKFLOWS, "ci.yml"), "utf8");
+  const result = secretScan({ base, cwd, workflow });
   if (result === undefined) {
     console.log(`Not checked here: ${SECRET_SCAN} (ci.yml has no job secret-scan).`);
-    return [];
+    // A workflow that still names the scanner has a scan this command no longer finds.
+    return /gitleaks/iu.test(workflow) ? [SECRET_SCAN] : [];
   }
   report({ ...result, command: SECRET_SCAN });
   return result.code === 0 ? [] : [SECRET_SCAN];
@@ -362,7 +387,7 @@ function unsignedCommits(git, base) {
 }
 
 /** The merge base with `dev`, or a refusal: a reason the result would say nothing about the push. */
-function pushedRange(git) {
+function pushedRange(git, cwd) {
   // Read first: the range, the signatures and the choice of suites are all about this commit.
   const head = git("rev-parse", "HEAD");
   if (head === undefined) return { refusal: "This is not a Git checkout." };
@@ -382,7 +407,7 @@ function pushedRange(git) {
       "Warning: origin/dev has commits this branch lacks. GitHub checks the merge of both.",
     );
   }
-  return { base, head, refusal: unsignedCommits(git, base) };
+  return { base, head, refusal: unsignedCommits(git, base) ?? staleTags(git, cwd) };
 }
 
 /** A run that would check nothing is never green. */
@@ -405,7 +430,24 @@ function notRun({ leftOut, affected, untested }) {
       : undefined,
     "the test configurations that keiko-editor and keiko-sandbox hold themselves",
     "the browser journeys and lint",
+    "SonarSource's analyzer (npm run gates:sonar, needs Docker): check:sonar-rules holds only a " +
+      "part of its rules",
     `${String(leftOut.length)} other commands of the Linux jobs (--list)`,
+  ].filter(Boolean);
+}
+
+/**
+ * What this run should have judged and could not: a green result would claim more than was checked.
+ * What a caller leaves out on request, and what never runs here, is listed under NOT RUN instead.
+ */
+function couldNotCheck({ leftOut, unchecked, expected, untested, elsewhere }) {
+  const partly = leftOut.filter((entry) => entry.partly);
+  return [
+    unchecked !== undefined && expected
+      ? `the tests that only read the repository (${unchecked})`
+      : undefined,
+    elsewhere ? undefined : untested,
+    ...partly.map(({ command, reason }) => `${command}, in full (${reason})`),
   ].filter(Boolean);
 }
 
@@ -419,10 +461,13 @@ function conclude(failed, result) {
     console.log(["\nRED:", ...failed.map((entry) => `  ${entry}`)].join("\n"));
     return 1;
   }
-  console.log("\nQuick checks passed for what ran.");
-  for (const { command, reason } of result.leftOut.filter(({ partly }) => partly)) {
-    console.log(`Only partly checked: ${command} (${reason}).`);
+  const missed = couldNotCheck(result);
+  if (missed.length > 0) {
+    const listed = missed.map((entry) => `  ${entry}`);
+    console.log(["\nINCOMPLETE, so not green. Could not be checked here:", ...listed].join("\n"));
+    return 3;
   }
+  console.log("\nQuick checks passed for what ran.");
   return 0;
 }
 
@@ -484,7 +529,7 @@ export async function main(argv, cwd, { machine = machineProblems } = {}) {
     printPlan(planned, readingTests(cwd), listed === undefined ? {} : suitesOf(listed, elsewhere));
     return 0;
   }
-  const { base, head, refusal = emptyPlan(planned) } = pushedRange(git);
+  const { base, head, refusal = emptyPlan(planned) } = pushedRange(git, cwd);
   if (refusal !== undefined) {
     console.log(refusal);
     return 2;
@@ -527,9 +572,14 @@ function summarizeFirstStage(failed, second, started) {
 /** Builds, runs every planned command and returns the exit code. */
 async function judge(planned, { base, head, affected, elsewhere, evidence, git, cwd }) {
   const started = Date.now();
-  const environment = { QUALITY_BASE_SHA: base, KEIKO_EVIDENCE_DIR: evidence };
+  // The release-only checks judge the change of the root version against this base, as on GitHub.
+  const environment = {
+    QUALITY_BASE_SHA: base,
+    KEIKO_PR_BASE_SHA: base,
+    KEIKO_EVIDENCE_DIR: evidence,
+  };
   const context = { cwd, environment };
-  // The package suites get neither of the two: their jobs in the workflow do not set them.
+  // The package suites get none of these: their jobs in the workflow do not set them.
   const bare = { cwd, environment: {} };
   const { suites, untested } = suitesOf(affected, elsewhere);
   // A command that builds the packages again would break the ones reading them, so it runs alone.
@@ -566,7 +616,9 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   if (git("rev-parse", "HEAD") !== head)
     failed.push("the branch moved while this ran: run it again");
   const unchecked = readingTestsUnchecked(tests.reading.length + tests.marked.length);
-  return conclude(failed, { leftOut: planned.leftOut, unchecked, affected, untested });
+  const expected = [tests.reading, tests.marked, tests.others].some((files) => files.length > 0);
+  const { leftOut } = planned;
+  return conclude(failed, { leftOut, unchecked, expected, affected, untested, elsewhere });
 }
 
 if (startedDirectly(import.meta.url))

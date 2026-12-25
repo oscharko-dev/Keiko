@@ -746,6 +746,281 @@ describe("useChatSession bootstrap", () => {
     expect(result.current.selectedModel).toBeUndefined();
   });
 
+  // Only a catalog that was read can say a stored model is gone. Each path below reaches the chat
+  // while the list is not there; the first model in the list must not replace the stored one.
+  describe("a chat reached while the model catalog is not loaded", () => {
+    const stored = chat({ id: "chat-stored", selectedModel: "chat-second" });
+    const catalog = {
+      models: [model({ id: "chat-first" }), model({ id: "chat-second" })],
+    };
+
+    async function sessionWithPendingCatalog(chats: readonly Chat[]): Promise<{
+      result: { current: ReturnType<typeof useChatSession> };
+      settle: () => void;
+      fail: () => void;
+    }> {
+      vi.mocked(fetchModels).mockResolvedValue(catalog);
+      vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+      vi.mocked(fetchChats).mockResolvedValue({ chats });
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+      const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      const pending = deferred<Awaited<ReturnType<typeof fetchModels>>>();
+      vi.mocked(fetchModels).mockReturnValue(pending.promise);
+      act(() => requestGatewayModelCatalogRefresh());
+      expect(result.current.modelCatalogStatus).toBe("loading");
+      return {
+        result,
+        settle: () => pending.resolve(catalog),
+        fail: () => pending.reject(new TypeError("Synthetic catalog failure")),
+      };
+    }
+
+    it("keeps the stored model of a chat opened during a catalog read", async () => {
+      const { result, settle } = await sessionWithPendingCatalog([stored]);
+      await act(async () => result.current.openChat({ ...stored, id: "chat-other" }));
+      expect(result.current.activeChat?.id).toBe("chat-other");
+      expect(result.current.selectedModel).toBeUndefined();
+      await act(async () => settle());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      expect(result.current.selectedModel).toBe("chat-second");
+    });
+
+    it("keeps the stored model of a chat opened after a failed catalog read", async () => {
+      const { result, fail } = await sessionWithPendingCatalog([]);
+      await act(async () => fail());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("failed"));
+      await act(async () => result.current.openChat(stored));
+      vi.mocked(fetchModels).mockResolvedValue(catalog);
+      act(() => requestGatewayModelCatalogRefresh());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      expect(result.current.selectedModel).toBe("chat-second");
+    });
+
+    it("adopts a model another window saved during a catalog read", async () => {
+      const first = { ...stored, selectedModel: "chat-first" };
+      const { result, settle } = await sessionWithPendingCatalog([first]);
+      act(() => notifyChatUpsert({ ...stored, updatedAt: first.updatedAt + 1 }));
+      await act(async () => settle());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      expect(result.current.selectedModel).toBe("chat-second");
+    });
+
+    it.each(["loading", "failed"] as const)(
+      "never calls a model removed and starts no chat with it while the list is %s",
+      async (status) => {
+        const { result, fail } = await sessionWithPendingCatalog([]);
+        if (status === "failed") await act(async () => fail());
+        expect(result.current.modelCatalogStatus).toBe(status);
+        await act(async () =>
+          result.current.openChat({ ...stored, selectedModel: "chat-retired" }),
+        );
+        act(() => result.current.clearError?.());
+        await act(async () => {
+          await result.current.sendMessage({ text: "A small task" });
+        });
+        expect(result.current.error).toBeUndefined();
+        expect(sendDesktopChatStream).not.toHaveBeenCalled();
+        // The last list that was read did not offer the model, so a new chat may not ask for it.
+        expect(result.current.creationModelChoice).toEqual({ kind: "automatic" });
+        await act(() => result.current.openChat({ ...stored, id: "chat-kept" }));
+        expect(result.current.creationModelChoice).toEqual({
+          kind: "explicit",
+          modelId: "chat-second",
+        });
+      },
+    );
+
+    it.each(["chat-retired", "chat-second"])(
+      "brings a held choice back when saving another one fails (%s)",
+      async (selectedModel) => {
+        const { result, settle } = await sessionWithPendingCatalog([]);
+        await act(async () => result.current.openChat({ ...stored, selectedModel }));
+        const write = deferred<Awaited<ReturnType<typeof updateChat>>>();
+        vi.mocked(updateChat).mockReturnValueOnce(write.promise);
+        act(() => result.current.setSelectedModel("chat-first"));
+        await act(async () => write.reject(new Error("not saved")));
+        expect(result.current.selectedModel).toBeUndefined();
+        await act(async () => settle());
+        await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+        expect(result.current.selectedModel).toBe(
+          selectedModel === "chat-second" ? "chat-second" : undefined,
+        );
+        expect(result.current.activeChat?.selectedModel).toBe(selectedModel);
+      },
+    );
+
+    it("holds a removed model another window saved when this window's change fails", async () => {
+      const { result, settle } = await sessionWithPendingCatalog([stored]);
+      await act(async () => settle());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      const write = deferred<Awaited<ReturnType<typeof updateChat>>>();
+      vi.mocked(updateChat).mockReturnValueOnce(write.promise);
+      act(() => result.current.setSelectedModel("chat-first"));
+      act(() => notifyChatUpsert({ ...stored, selectedModel: "chat-retired" }));
+      await act(async () => write.reject(new Error("not saved")));
+      await act(async () => {
+        await result.current.sendMessage({ text: "A small task" });
+      });
+      expect(result.current.error).toContain("no longer available");
+      expect(sendDesktopChatStream).not.toHaveBeenCalled();
+    });
+
+    it("holds the chosen model of a chat that was being created when the list changed", async () => {
+      const { result, settle } = await sessionWithPendingCatalog([]);
+      await act(async () => settle());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      act(() => result.current.setSelectedModel("chat-second"));
+      const creation = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+      vi.mocked(createDesktopChat).mockReturnValue(creation.promise);
+      let opening: Promise<unknown> | undefined;
+      act(() => {
+        opening = result.current.openNewChat();
+      });
+      vi.mocked(fetchModels).mockResolvedValue({
+        models: [
+          model({ id: "chat-first" }),
+          model({ id: "chat-second", conversationReady: false }),
+        ],
+      });
+      act(() => notifyGatewayModelReadinessUpdated());
+      await waitFor(() => expect(result.current.models).toHaveLength(1));
+      creation.resolve({
+        chat: { ...stored, id: "chat-created" },
+        project: project("/repo"),
+        projects: [project("/repo")],
+        chats: [{ ...stored, id: "chat-created" }],
+        messages: [],
+      });
+      await act(async () => {
+        await opening;
+      });
+      await act(async () => {
+        await result.current.sendMessage({ text: "A small task" });
+      });
+      expect(result.current.error).toContain("temporarily unavailable");
+      expect(sendDesktopChatStream).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { elected: "chat-retired", used: "chat-first", evidence: ["fallback", "fallback"] },
+      { elected: "chat-second", used: "chat-second", evidence: [] },
+    ])(
+      "uses a listed model for a chat the server elected $elected for, and records each replacement",
+      async ({ elected, used, evidence }) => {
+        vi.mocked(fetchModels).mockResolvedValue(catalog);
+        vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+        vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+        for (const id of ["chat-created-1", "chat-created-2"]) {
+          const created = { ...stored, id, selectedModel: elected };
+          vi.mocked(createDesktopChat).mockResolvedValueOnce({
+            chat: created,
+            project: project("/repo"),
+            projects: [project("/repo")],
+            chats: [created],
+            messages: [],
+          });
+        }
+        const diagnostic = vi.fn();
+        setClientDiagnosticWriter(diagnostic);
+        const { result } = renderHook(() => useChatSession({ autoCreate: true }));
+        await waitFor(() => expect(result.current.activeChat?.id).toBe("chat-created-1"));
+        expect(result.current.selectedModel).toBe(used);
+        await act(async () => {
+          await result.current.openNewChat();
+        });
+        expect(result.current.activeChat?.id).toBe("chat-created-2");
+        expect(result.current.selectedModel).toBe(used);
+        const outcomes = diagnostic.mock.calls
+          .map(([, meta]) => meta?.stageReport)
+          .filter(
+            (report) =>
+              report?.stage === "model selection availability" && report.phase === "settled",
+          )
+          .map((report) => report.modelCatalog.outcome);
+        resetClientDiagnosticWriter();
+        expect(outcomes).toEqual(evidence);
+      },
+    );
+
+    it("never sends to another model than the selected one", async () => {
+      const { result, settle } = await sessionWithPendingCatalog([stored]);
+      await act(async () => settle());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      vi.mocked(updateChat).mockReturnValueOnce(new Promise(() => undefined));
+      vi.mocked(sendDesktopChatStream).mockRejectedValue(new TypeError("must not be asked"));
+      vi.mocked(regenerateDesktopChat).mockRejectedValue(new TypeError("must not be asked"));
+      act(() => result.current.setSelectedModel("chat-unlisted"));
+      await act(async () => {
+        await result.current.regenerateMessage("assistant-1");
+        await result.current.sendMessage({ text: "A small task" });
+      });
+      expect(sendDesktopChatStream).not.toHaveBeenCalled();
+      expect(regenerateDesktopChat).not.toHaveBeenCalled();
+    });
+
+    it("brings back the model Keiko elected when saving another one fails without a list", async () => {
+      const { result, settle } = await sessionWithPendingCatalog([]);
+      const created = { ...stored, id: "chat-created" };
+      await act(async () => settle());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      vi.mocked(createDesktopChat).mockResolvedValue({
+        chat: created,
+        project: project("/repo"),
+        projects: [project("/repo")],
+        chats: [created],
+        messages: [],
+      });
+      await act(async () => {
+        await result.current.openNewChat();
+      });
+      expect(result.current.creationModelChoice).toEqual({ kind: "automatic" });
+      const write = deferred<Awaited<ReturnType<typeof updateChat>>>();
+      vi.mocked(updateChat).mockReturnValueOnce(write.promise);
+      act(() => result.current.setSelectedModel("chat-first"));
+      const next = deferred<Awaited<ReturnType<typeof fetchModels>>>();
+      vi.mocked(fetchModels).mockReturnValue(next.promise);
+      act(() => requestGatewayModelCatalogRefresh());
+      await act(async () => write.reject(new Error("not saved")));
+      await act(async () => next.resolve(catalog));
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      expect(result.current.selectedModel).toBe("chat-second");
+      expect(result.current.creationModelChoice).toEqual({ kind: "automatic" });
+    });
+
+    it("says no model is available when a removed one leaves an empty list", async () => {
+      const { result } = await sessionWithPendingCatalog([]);
+      await act(async () => result.current.openChat(stored));
+      vi.mocked(fetchModels).mockResolvedValue({ models: [] });
+      act(() => notifyGatewayModelReadinessUpdated());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      expect(result.current.models).toEqual([]);
+      await act(async () => {
+        await result.current.openNewChat();
+      });
+      expect(result.current.error).toContain("No conversation");
+      expect(createDesktopChat).not.toHaveBeenCalled();
+      expect(result.current.creationModelChoice).toEqual({ kind: "automatic" });
+    });
+
+    it("holds a removed model, says so on send and starts a new chat automatically", async () => {
+      const { result, settle } = await sessionWithPendingCatalog([]);
+      await act(async () => result.current.openChat({ ...stored, selectedModel: "chat-retired" }));
+      await act(async () => settle());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      expect(result.current.selectedModel).toBeUndefined();
+      expect(result.current.noEligibleModels).toBe(false);
+      await act(async () => {
+        await result.current.sendMessage({ text: "A small task" });
+      });
+      expect(result.current.error).toContain("no longer available");
+      expect(sendDesktopChatStream).not.toHaveBeenCalled();
+      expect(result.current.creationModelChoice).toEqual({ kind: "automatic" });
+      act(() => result.current.setSelectedModel("chat-second"));
+      expect(result.current.selectedModel).toBe("chat-second");
+    });
+  });
+
   it("serves a catalog refresh requested before the session subscribed (U-45)", async () => {
     // A Workbench window mounted in the same commit as the shell requests the unfiltered catalog
     // before this hook's effects ran; the request must not be lost.
@@ -1180,7 +1455,7 @@ describe("useChatSession bootstrap", () => {
     expect(fetchChatMessages).toHaveBeenCalledWith(boundChat.id, boundChat.projectPath);
   });
 
-  it("loads the newest existing chat and falls back from a stale selected model", async () => {
+  it("loads the newest existing chat and holds a model that was removed", async () => {
     const latest = chat({ id: "chat-latest", selectedModel: "stale-model", updatedAt: 20 });
     vi.mocked(fetchModels).mockResolvedValue({
       models: [model({ id: "embed", kind: "embedding" }), model({ id: "chat-live" })],
@@ -1202,7 +1477,7 @@ describe("useChatSession bootstrap", () => {
     expect(chatListCorrelationId("/repo")).toBe(listCorrelationId);
     expect(fetchChatMessages).toHaveBeenCalledWith("chat-latest", "/repo");
     expect(result.current.activeChat?.id).toBe("chat-latest");
-    expect(result.current.selectedModel).toBe("chat-live");
+    expect(result.current.selectedModel).toBeUndefined();
     expect(result.current.messages).toHaveLength(1);
   });
 
@@ -1617,11 +1892,9 @@ describe("useChatSession bootstrap", () => {
     });
   });
 
-  it("omits modelId when a stale persisted selection resolved to an elected fallback", async () => {
-    // Review finding on #3221: hydration used to store the RESOLVED fallback id, so a stale
-    // persisted model laundered into a \"deliberate\" selection and the next create sent it as
-    // an explicit modelId — bypassing the server's bounded readiness walk. Provenance now
-    // travels with the selection: an elected fallback keeps the create request AUTOMATIC.
+  it("omits modelId for a new chat when the open chat's model was removed", async () => {
+    // Review finding on #3221: a stale persisted model must never reach the next create as an
+    // explicit modelId, which would bypass the server's bounded readiness walk.
     const resumed = chat({ id: "chat-stale", selectedModel: "model-retired", updatedAt: 40 });
     const created = chat({ id: "chat-next", title: "New chat", updatedAt: 50 });
     vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
@@ -1638,8 +1911,8 @@ describe("useChatSession bootstrap", () => {
 
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(result.current.loading).toBe(false));
-    // The stale persisted id resolved to the live fallback for display purposes…
-    expect(result.current.selectedModel).toBe("chat-live");
+    // The open chat keeps its choice; no other model takes its place…
+    expect(result.current.selectedModel).toBeUndefined();
 
     await act(async () => {
       await result.current.openNewChat();
@@ -1916,7 +2189,7 @@ describe("useChatSession bootstrap", () => {
   it("surfaces regeneration failures and releases the owned send state", async () => {
     vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
     vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
-    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat()] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ selectedModel: "chat-live" })] });
     vi.mocked(fetchChatMessages).mockResolvedValue({
       messages: [message({ id: "assistant-1", role: "assistant" })],
     });
@@ -2108,7 +2381,9 @@ describe("useChatSession bootstrap", () => {
   it("says the model service is retried until the answer starts", async () => {
     vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
     vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
-    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-live-id" })] });
+    vi.mocked(fetchChats).mockResolvedValue({
+      chats: [chat({ id: "chat-live-id", selectedModel: "chat-live" })],
+    });
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     let live: StreamHandlers | undefined;
     vi.mocked(sendDesktopChatStream).mockImplementation((_input, signal, handlers) => {
@@ -2201,12 +2476,60 @@ describe("useChatSession bootstrap", () => {
     expect(result.current.modelServiceRetrying).toBe(false);
   });
 
+  // Lab find D8: the stopped question came back into the message field after a reload.
+  it("does not keep a stopped question as a draft once the chat holds it", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({
+      chats: [chat({ id: "chat-live-id", selectedModel: "chat-live" })],
+    });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    let turnId: string | undefined;
+    vi.mocked(sendDesktopChatStream).mockImplementation((input, signal, handlers) => {
+      turnId = input.clientTurnId;
+      return new Promise((resolve) =>
+        signal.addEventListener("abort", () => {
+          handlers.onCancelled();
+          resolve();
+        }),
+      );
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    act(() => result.current.setDraft("A question I stop"));
+    let sent: Promise<unknown> | undefined;
+    act(() => {
+      sent = result.current.sendMessage();
+    });
+    await waitFor(() => expect(turnId).toBeDefined());
+    vi.mocked(fetchChatMessages).mockResolvedValue({
+      messages: [
+        await canonicalMessage(turnId ?? "", {
+          chatId: "chat-live-id",
+          content: "A question I stop",
+          turnState: "cancelled",
+        }),
+      ],
+    });
+    await act(async () => {
+      result.current.cancelSend();
+      await sent;
+    });
+    await act(async () => {
+      await result.current.draftPersistence?.prepareClose();
+    });
+    expect(result.current.draft).toBe("");
+    expect(vi.mocked(writeChatDraft).mock.lastCall?.[1].text ?? "").toBe("");
+  });
+
   // #4667: an answer still arriving for a removed project's chat is stopped by the session that
   // receives it, whichever window shows it; the server already deleted the chat.
   it("stops an answer it is still receiving when its project is removed", async () => {
     vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
     vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
-    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-live-id" })] });
+    vi.mocked(fetchChats).mockResolvedValue({
+      chats: [chat({ id: "chat-live-id", selectedModel: "chat-live" })],
+    });
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     let activeSignal: AbortSignal | undefined;
     vi.mocked(sendDesktopChatStream).mockImplementation((_input, signal, handlers) => {
@@ -2244,7 +2567,9 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(fetchProjects).mockResolvedValue({
       projects: [project("/repo"), project("/repo-other")],
     });
-    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-live-id" })] });
+    vi.mocked(fetchChats).mockResolvedValue({
+      chats: [chat({ id: "chat-live-id", selectedModel: "chat-live" })],
+    });
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     let activeSignal: AbortSignal | undefined;
     vi.mocked(sendDesktopChatStream).mockImplementation((_input, signal) => {
@@ -2277,7 +2602,7 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(fetchChats).mockImplementation((projectPath: string) =>
       projectPath === "/repo-other"
         ? otherChats.promise
-        : Promise.resolve({ chats: [chat({ id: "chat-live-id" })] }),
+        : Promise.resolve({ chats: [chat({ id: "chat-live-id", selectedModel: "chat-live" })] }),
     );
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     let activeSignal: AbortSignal | undefined;
@@ -2804,13 +3129,248 @@ describe("useChatSession bootstrap", () => {
 
   it("counts a server answer that no worker is running as a successful Stop", async () => {
     bootRestoredPendingApproval();
-    vi.mocked(cancelDesktopChatTurn).mockResolvedValueOnce({ cancelled: false });
+    const stopped: ChatMessage = { ...restoredPendingApproval(), turnState: "cancelled" };
+    vi.mocked(cancelDesktopChatTurn).mockImplementationOnce(() => {
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [stopped] });
+      return Promise.resolve({ cancelled: false });
+    });
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(result.current.loading).toBe(false));
     act(() => result.current.cancelSend());
     await waitFor(() => expect(result.current.sendStatus).toBe("cancelled"));
     expect(result.current.error).toBeUndefined();
     expect(cancelDesktopChatTurn).toHaveBeenCalledOnce();
+  });
+
+  it("never calls a turn cancelled that the server still shows as waiting", async () => {
+    bootRestoredPendingApproval();
+    vi.mocked(cancelDesktopChatTurn).mockResolvedValueOnce({ cancelled: false });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.cancelSend());
+    await waitFor(() =>
+      expect(result.current.error).toBe(EN_MESSAGES["chat.pendingCancellation.unconfirmed"]),
+    );
+    expect(result.current.sendStatus).toBe("awaiting-decision");
+    // Another window then ends the turn: the stale notice goes with it.
+    const stopped: ChatMessage = { ...restoredPendingApproval(), turnState: "cancelled" };
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [stopped] });
+    await waitFor(() => expect(result.current.sendStatus).toBe("cancelled"), { timeout: 5_000 });
+    expect(result.current.error).toBeUndefined();
+  });
+
+  function streamAwaitingApproval(): void {
+    vi.mocked(sendDesktopChatStream).mockImplementation((_input, signal, handlers) => {
+      handlers.onWriteApproval?.({
+        messageId: "canonical-user",
+        call: { id: "create-1", name: "jira_create", arguments: {} },
+        approval: restoredWriteApproval(),
+      });
+      return new Promise((resolve) => {
+        signal.addEventListener("abort", () => {
+          handlers.onCancelled();
+          resolve();
+        });
+      });
+    });
+  }
+
+  async function sendAwaitingApproval(): Promise<{
+    readonly current: ReturnType<typeof useChatSession>;
+  }> {
+    bootRestoredPendingApproval();
+    const observed = observeReviewOf();
+    streamAwaitingApproval();
+    const hook = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    act(() => {
+      void hook.result.current.sendMessage({ text: "Create the backlog." });
+    });
+    await waitFor(() => expect(sendDesktopChatStream).toHaveBeenCalled());
+    const turnId = vi.mocked(sendDesktopChatStream).mock.lastCall?.[0].clientTurnId;
+    if (turnId === undefined) throw new TypeError("Missing accepted canonical identity");
+    observed.reference = await canonicalTurnReferenceForClient("chat-boot", turnId);
+    await waitFor(() => expect(hook.result.current.sendStatus).toBe("awaiting-decision"));
+    return hook.result;
+  }
+
+  it("ends a send that still owns its transport although no worker answers the Stop", async () => {
+    const result = await sendAwaitingApproval();
+    vi.mocked(cancelDesktopChatTurn).mockResolvedValueOnce({ cancelled: false });
+    act(() => result.current.cancelSend());
+    await waitFor(() => expect(result.current.sendStatus).toBe("cancelled"));
+    expect(result.current.error).toBeUndefined();
+  });
+
+  it("asks the server again on every Stop that follows an unconfirmed one", async () => {
+    const result = await sendAwaitingApproval();
+    vi.mocked(fetchChatMessages).mockRejectedValue(new ApiError("INTERNAL", "Offline", 500));
+    vi.mocked(cancelDesktopChatTurn)
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "Stop unavailable", 500))
+      .mockResolvedValue({ cancelled: false });
+    for (const calls of [1, 2, 3]) {
+      // A Stop pressed while the previous one is still settling is ignored, so press until heard.
+      await waitFor(() => {
+        act(() => result.current.cancelSend());
+        expect(cancelDesktopChatTurn).toHaveBeenCalledTimes(calls);
+      });
+    }
+    await waitFor(() =>
+      expect(result.current.error).toBe(EN_MESSAGES["chat.pendingCancellation.unconfirmed"]),
+    );
+    expect(result.current.sendStatus).toBe("awaiting-decision");
+  });
+
+  it("stops the turn that waits now, not the one an unconfirmed Stop named before", async () => {
+    bootRestoredPendingApproval();
+    vi.mocked(cancelDesktopChatTurn).mockResolvedValueOnce({ cancelled: false });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.cancelSend());
+    await waitFor(() => expect(result.current.error).toBeDefined());
+    // Another window ended that turn and sent the next one, which now waits.
+    const next: ChatMessage = {
+      ...restoredPendingApproval(),
+      id: "restored-next",
+      canonicalTurnRef: "b".repeat(64),
+    };
+    vi.mocked(fetchChatMessages).mockImplementation((id) =>
+      Promise.resolve({ messages: id === "chat-boot" ? [next] : [] }),
+    );
+    await act(async () => {
+      await result.current.openChat(chat({ id: "chat-other" }));
+    });
+    await act(async () => {
+      await result.current.openChat(chat({ id: "chat-boot", selectedModel: "chat-live" }));
+    });
+    await waitFor(() => expect(result.current.sendStatus).toBe("awaiting-decision"));
+    act(() => result.current.cancelSend());
+    await waitFor(() =>
+      expect(cancelDesktopChatTurn).toHaveBeenNthCalledWith(2, {
+        chatId: "chat-boot",
+        canonicalTurnRef: "b".repeat(64),
+      }),
+    );
+  });
+
+  it("shows the waiting turn again after a chat switch that follows an unconfirmed Stop", async () => {
+    bootRestoredPendingApproval();
+    vi.mocked(cancelDesktopChatTurn).mockResolvedValueOnce({ cancelled: false });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.cancelSend());
+    await waitFor(() => expect(result.current.error).toBeDefined());
+    vi.mocked(fetchChatMessages).mockImplementation((id) =>
+      Promise.resolve({ messages: id === "chat-boot" ? [restoredPendingApproval()] : [] }),
+    );
+    await act(async () => {
+      await result.current.openChat(chat({ id: "chat-other" }));
+    });
+    await act(async () => {
+      await result.current.openChat(chat({ id: "chat-boot", selectedModel: "chat-live" }));
+    });
+    await waitFor(() => expect(result.current.sendStatus).toBe("awaiting-decision"));
+  });
+
+  it.each(["while the other chat is open", "after switching back"] as const)(
+    "shows the waiting turn again when an unconfirmed Stop is answered %s",
+    async (when) => {
+      bootRestoredPendingApproval();
+      const answer = deferred<{ cancelled: boolean }>();
+      vi.mocked(cancelDesktopChatTurn).mockReturnValueOnce(answer.promise);
+      vi.mocked(fetchChatMessages).mockImplementation((id) =>
+        Promise.resolve({ messages: id === "chat-boot" ? [restoredPendingApproval()] : [] }),
+      );
+      const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      act(() => result.current.cancelSend());
+      await waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalledOnce());
+      const settleAnswer = async (): Promise<void> => {
+        await act(async () => {
+          answer.resolve({ cancelled: false });
+        });
+      };
+      await act(async () => {
+        await result.current.openChat(chat({ id: "chat-other" }));
+      });
+      if (when === "while the other chat is open") await settleAnswer();
+      await act(async () => {
+        await result.current.openChat(chat({ id: "chat-boot", selectedModel: "chat-live" }));
+      });
+      if (when === "after switching back") await settleAnswer();
+      await waitFor(() => expect(result.current.sendStatus).toBe("awaiting-decision"));
+    },
+  );
+
+  it("keeps the notice while the observed turn still waits", async () => {
+    bootRestoredPendingApproval();
+    vi.mocked(cancelDesktopChatTurn).mockResolvedValueOnce({ cancelled: false });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.cancelSend());
+    await waitFor(() => expect(result.current.error).toBeDefined());
+    const reads = vi.mocked(fetchChatMessages).mock.calls.length;
+    await waitFor(
+      () => expect(vi.mocked(fetchChatMessages).mock.calls.length).toBeGreaterThan(reads + 1),
+      { timeout: 8_000 },
+    );
+    expect(result.current.error).toBe(EN_MESSAGES["chat.pendingCancellation.unconfirmed"]);
+  });
+
+  it("keeps another action's error when the waiting turn then ends", async () => {
+    bootRestoredPendingApproval();
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    vi.mocked(createProject).mockRejectedValueOnce(
+      new ApiError("INTERNAL", "Folder unavailable", 500),
+    );
+    await act(async () => {
+      await result.current.addProject("/elsewhere");
+    });
+    const unrelated = result.current.error;
+    expect(unrelated).toBeDefined();
+    const stopped: ChatMessage = { ...restoredPendingApproval(), turnState: "cancelled" };
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [stopped] });
+    await waitFor(() => expect(result.current.sendStatus).toBe("cancelled"), { timeout: 5_000 });
+    expect(result.current.error).toBe(unrelated);
+  });
+
+  it("leaves a turn that ended while the Stop was still reading it", async () => {
+    bootRestoredPendingApproval();
+    let pollSignal: AbortSignal | undefined;
+    let ended = false;
+    const stopRead = deferred<{ messages: ChatMessage[] }>();
+    const finished: ChatMessage = {
+      ...restoredPendingApproval(),
+      turnState: "completed",
+      toolTranscript: undefined,
+    };
+    const answer = message({
+      id: "ended-meanwhile",
+      chatId: "chat-boot",
+      role: "assistant",
+      canonicalTurnRef: "a".repeat(64),
+    });
+    vi.mocked(fetchChatMessages).mockImplementation((_id, _project, signal) => {
+      pollSignal ??= signal;
+      if (!ended) return Promise.resolve({ messages: [restoredPendingApproval()] });
+      if (signal === pollSignal) return Promise.resolve({ messages: [finished, answer] });
+      return stopRead.promise;
+    });
+    vi.mocked(cancelDesktopChatTurn).mockImplementationOnce(() => {
+      ended = true;
+      return Promise.resolve({ cancelled: false });
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(pollSignal).toBeDefined());
+    act(() => result.current.cancelSend());
+    await waitFor(() => expect(result.current.sendStatus).toBe("completed"), { timeout: 5_000 });
+    await act(async () => {
+      stopRead.reject(new ApiError("INTERNAL", "Offline", 500));
+    });
+    expect(result.current.sendStatus).toBe("completed");
+    expect(result.current.error).toBeUndefined();
   });
 
   it("shows the settled state when Stop finds the review already decided elsewhere", async () => {
@@ -2890,6 +3450,7 @@ describe("useChatSession bootstrap", () => {
     act(() => result.current.cancelSend());
     await waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.sendStatus).toBe("cancelled"));
+    expect(result.current.error).toBeUndefined();
   });
   it("targets the replacement turn after an uncertain old Stop and observed old completion", async () => {
     bootRestoredPendingApproval();
@@ -3483,6 +4044,46 @@ describe("useChatSession conversation switch — composer isolation", () => {
       expect(askGrounded).not.toHaveBeenCalled();
       expect(regenerateDesktopChat).not.toHaveBeenCalled();
       expect(result.current.draft).toBe("Keep this draft until the sources are confirmed.");
+    },
+  );
+
+  // The session can end while the answer is being made; the server then holds the question.
+  it("does not take back a question that was refused after the server admitted it", async () => {
+    const { result } = await setupTwoChatSession();
+    const ended = new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401);
+    vi.mocked(sendDesktopChat).mockRejectedValue(ended);
+    vi.mocked(fetchChatMessages).mockRejectedValue(ended);
+    act(() => result.current.setDraft("Already with the server"));
+    await act(async () => {
+      await result.current.sendMessage({ forceBuffered: true });
+    });
+    expect(result.current.messages.map((message) => message.content)).toContain(
+      "Already with the server",
+    );
+  });
+
+  // Keiko restarted and Send was pressed before the window noticed (lab find D6).
+  it.each(["buffered", "streamed"] as const)(
+    "keeps the text of a %s send that is refused for lack of a session",
+    async (path) => {
+      const { result } = await setupTwoChatSession();
+      const refused = Object.assign(
+        new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401),
+        { preBodySessionDenied: true },
+      );
+      const send = path === "buffered" ? sendDesktopChat : sendDesktopChatStream;
+      vi.mocked(sendDesktopChat).mockRejectedValue(refused);
+      vi.mocked(sendDesktopChatStream).mockRejectedValue(refused);
+      vi.mocked(fetchChatMessages).mockRejectedValue(refused);
+      act(() => result.current.setDraft("Sent right after the restart"));
+      await act(async () => {
+        await result.current.sendMessage(path === "buffered" ? { forceBuffered: true } : {});
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(result.current.draft).toBe("Sent right after the restart");
+      expect(result.current.messages.map((message) => message.content)).not.toContain(
+        "Sent right after the restart",
+      );
     },
   );
 
@@ -10946,13 +11547,13 @@ describe("review model selection admission", () => {
     expect(result.current.selectedModel).toBe("chat-a");
   });
 
-  it("does not hold a choice that is structurally ineligible for conversation", async () => {
+  it("holds a choice that became structurally ineligible for conversation", async () => {
     const { result } = await mountSelectionReview([model(), model({ id: "chat-b" })], [chat()]);
     await adoptReviewCatalog([
       model({ kind: "embedding", conversationReady: false }),
       model({ id: "chat-b" }),
     ]);
-    expect(result.current.selectedModel).toBe("chat-b");
+    expect(result.current.selectedModel).toBeUndefined();
   });
 
   it("gives explicit held-selection feedback for send, regenerate and new chat", async () => {
@@ -11498,8 +12099,11 @@ describe("Chat turn recovery", () => {
     const user = message({ canonicalTurnRef: ref, turnState: "completed" });
     const answer = message({ id: "answer", role: "assistant", canonicalTurnRef: ref });
     await expect(readSettledStopTurn(active, "wrong-chat", ref)).resolves.toBeUndefined();
+    // Completed without its answer yet: nothing confirms how the turn ended.
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [user] });
-    await expect(readSettledStopTurn(active, active.id, ref)).resolves.toBeUndefined();
+    await expect(readSettledStopTurn(active, active.id, ref)).resolves.toBe("unconfirmed");
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    await expect(readSettledStopTurn(active, active.id, ref)).resolves.toBe("unconfirmed");
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [user, answer] });
     await expect(readSettledStopTurn(active, active.id, ref)).resolves.toEqual({
       message: user,
@@ -11509,6 +12113,12 @@ describe("Chat turn recovery", () => {
       messages: [{ ...user, turnState: "cancelled" }],
     });
     await expect(readSettledStopTurn(active, active.id, ref)).resolves.toBeUndefined();
+    vi.mocked(fetchChatMessages).mockResolvedValue({
+      messages: [{ ...user, turnState: "pending" }],
+    });
+    await expect(readSettledStopTurn(active, active.id, ref)).resolves.toBe("unconfirmed");
+    vi.mocked(fetchChatMessages).mockRejectedValue(new TypeError("unreadable"));
+    await expect(readSettledStopTurn(active, active.id, ref)).resolves.toBe("unconfirmed");
   });
 
   it("never replaces a draft edited while the refused scope refreshed", async () => {

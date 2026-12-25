@@ -1,3 +1,4 @@
+import { refusedProjectAgentsText } from "./CodingRunProjectAgentsNotice";
 import { gatewayVerificationContradictsReadiness } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import {
   CODING_SESSION_READ_FAILURE_CODES,
@@ -426,7 +427,9 @@ export function readinessAttentionFacts(
   t: CodingWorkbenchTranslate,
   setupStep: ModelSetupStep | null = null,
 ): string {
-  const quiet = setupQuietKeys(state, setupStep);
+  const quiet = new Set(setupQuietKeys(state, setupStep));
+  if (state.pairing === "unpaired")
+    quiet.add("codingWorkbench.announcement.workspace.refreshFailed");
   return joinedAnnouncements(
     readinessKeys(state)
       .filter((key) => ATTENTION_ANNOUNCEMENT_KEYS.has(key) && !quiet.has(key))
@@ -594,6 +597,15 @@ function eventAgentModelsDetail(
     : t("codingWorkbench.event.agentModelsRefused", { count });
 }
 
+function eventProjectAgentsDetail(
+  event: CodingWorkbenchRuntimeSseEvent,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (event.kind !== "runtime-event" || event.eventKind !== "native-project-agents-refused")
+    return "";
+  return refusedProjectAgentsText(event.refusedProjectAgents ?? [], t);
+}
+
 export function eventDetail(
   event: CodingWorkbenchRuntimeSseEvent,
   t: CodingWorkbenchTranslate,
@@ -605,6 +617,7 @@ export function eventDetail(
     eventOutcomeDetail(event, t),
     eventContentTrustDetail(event, t),
     eventAgentModelsDetail(event, t),
+    eventProjectAgentsDetail(event, t),
   ]
     .filter((part) => part.length > 0)
     .join(" ");
@@ -860,14 +873,18 @@ const REFRESH_FAILURE_ALERTS = [
 // restarted under an open tab. Once the Workbench knows the window is unpaired, the pairing note
 // says what to do; a red alert naming this code beside it tells the person nothing more. Any other
 // refusal, and the same refusal of a paired or not yet checked window, stays an alert. The body-free
-// diagnostic of the failed repair is written where the repair fails, not here.
-const UNPAIRED_AUTHORITY_REFUSAL = "CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED";
+// diagnostic of the failed repair is written where the repair fails, not here. One exception: the
+// workspace binding is quiet for any code while unpaired, see `refreshFailureResource`.
+const UNPAIRED_REFUSALS: ReadonlySet<string> = new Set([
+  "CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED",
+  "BROWSER_SESSION_REQUIRED",
+]);
 
 function isUnpairedRefusal(
   state: CodingWorkbenchRuntimeState,
   error: CodingWorkbenchClientError | null,
 ): boolean {
-  return state.pairing === "unpaired" && error?.code === UNPAIRED_AUTHORITY_REFUSAL;
+  return state.pairing === "unpaired" && UNPAIRED_REFUSALS.has(error?.code ?? "");
 }
 
 function shownMutationError(state: CodingWorkbenchRuntimeState): CodingWorkbenchClientError | null {
@@ -879,7 +896,11 @@ function refreshFailureResource(
 ): (typeof REFRESH_FAILURE_ALERTS)[number] | undefined {
   return REFRESH_FAILURE_ALERTS.find(
     ([resource]) =>
-      state[resource].status === "error" && !isUnpairedRefusal(state, state[resource].error),
+      state[resource].status === "error" &&
+      !isUnpairedRefusal(state, state[resource].error) &&
+      // The workspace binding is readable only over a connected browser, whatever code its
+      // refusal carries here; it is read again once the window is connected.
+      !(resource === "workspace" && state.pairing === "unpaired"),
   );
 }
 

@@ -590,6 +590,38 @@ export const GIT_CI_REPAIR_BUDGET_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+// How long a Windows start check took until its verdict. The limit after which a silent program is
+// given up on is only as good as the measured times of healthy computers.
+export const RUNTIME_WINDOWS_START_CHECK_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "runtime.windows-start-check.completed",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.windowsProgramProbe.verdict",
+  fields: {
+    program: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["runtime-supervisor", "text-reader", "step-node"],
+    },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["started", "probe-mismatch", "probe-silent-exit", "probe-waiting"],
+    },
+    durationMs: { type: "integer", dataClass: "duration", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "process-lifecycle",
+  failureClasses: ["runtime-confinement-unavailable"],
+  proofIds: ["runtime.windows-start-check.completed.emitted-line"],
+  releaseImpact: "patch",
+});
+
 // Windows Coding runs whose pinned process supervisor cannot start (application control such as
 // AppLocker or WDAC blocks it, or it is missing) run as plain child processes guarded only by
 // Keiko's own controls (ADR-0043 D21, #4931). One line says the guard is unavailable and why.

@@ -3094,10 +3094,31 @@ export function logHasGracefulProcessExit(logText) {
   return false;
 }
 
+/** What the server logged while it was being stopped: times, operations and error classes only. */
+export function stopTimeline(logText, stopStartedAtMs) {
+  const entries = [];
+  for (const line of logText.split("\n")) {
+    try {
+      const { ts, op, errorKind } = JSON.parse(line);
+      const atMs = Date.parse(ts) - stopStartedAtMs;
+      if (typeof op === "string" && Number.isFinite(atMs)) entries.push({ atMs, op, errorKind });
+    } catch {
+      // A line that a forced end cut off has nothing to add.
+    }
+  }
+  return entries
+    .toSorted((left, right) => left.atMs - right.atMs)
+    .map(({ atMs, op, errorKind }) =>
+      [`+${String(atMs)}ms`, op, ...(typeof errorKind === "string" ? [errorKind] : [])].join(" "),
+    )
+    .join("\n");
+}
+
 function assertLifecycleStop(runLifecycle, stateDir) {
   // Only what the stop appends is inspected: an earlier restart's process.exiting must not count.
   const logsDir = activityLogDirectory(stateDir);
   const snapshot = activityLogSnapshot(logsDir);
+  const stopStartedAtMs = Date.now();
   const stopResult = runLifecycle("stop");
   if (stopResult.status !== 0) {
     fail(
@@ -3106,7 +3127,12 @@ function assertLifecycleStop(runLifecycle, stateDir) {
     );
   }
   if (stopResult.stdout.includes("stopped (forced)")) {
-    fail(`keiko stop used forced termination; graceful drain is required: ${stopResult.stdout}`);
+    // Without these lines a stop that ran out of time cannot be explained afterwards.
+    const timeline = stopTimeline(readActivityLogSince(logsDir, snapshot), stopStartedAtMs);
+    fail(
+      `keiko stop used forced termination; graceful drain is required: ${stopResult.stdout}` +
+        `\nActivity Log since the stop:\n${timeline}`,
+    );
   }
   if (!stopResult.stdout.includes("Keiko UI stopped")) {
     fail(`keiko stop did not report a graceful stop: ${stopResult.stdout}${stopResult.stderr}`);

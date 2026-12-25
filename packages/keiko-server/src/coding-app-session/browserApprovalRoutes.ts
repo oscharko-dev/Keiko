@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import {
   isBrowserApprovalId,
-  isBrowserApprovalOrigin,
   type BrowserApprovalManagementSnapshot,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import {
@@ -15,7 +14,15 @@ import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
 import { readPairingBody } from "./codingAppSessionRoutes.js";
 import { classifyReconnect, type SessionReconnectKind } from "./sessionChannel.js";
 import type { BrowserApprovalService } from "./browserApproval.js";
-import { readSessionCookie, requestIsSecure, serializeSessionCookies } from "./sessionCookie.js";
+import {
+  readNamedCookie,
+  readSessionCookie,
+  serializeRenewalCookie,
+  requestIsSecure,
+  requestOrigin,
+  serializeSessionCookies,
+} from "./sessionCookie.js";
+import { WINDOW_RENEWAL_COOKIE_MAX_AGE_SECONDS } from "./windowGrants.js";
 
 const APPROVAL_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -71,15 +78,6 @@ type ApprovalOutcome = "pending" | "challenge" | "active" | "accepted" | "unavai
 const UNAVAILABLE = { state: "unavailable" } as const;
 const PRIVATE_HEADERS = { "Cache-Control": "no-store" } as const;
 
-/** Bind to the actual transport and Host, never the routing URL's placeholder authority. */
-function requestOrigin(ctx: RouteContext): string | undefined {
-  const origin = ctx.req.headers.origin;
-  const scheme = requestIsSecure(ctx.req) ? "https" : "http";
-  return isBrowserApprovalOrigin(origin) && origin === `${scheme}://${ctx.req.headers.host ?? ""}`
-    ? origin
-    : undefined;
-}
-
 function recordApproval(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -114,7 +112,7 @@ function recordApproval(
 }
 
 async function handleRequest(ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> {
-  const origin = requestOrigin(ctx);
+  const origin = requestOrigin(ctx.req);
   const body = await readPairingBody(ctx.req);
   const result =
     origin === undefined
@@ -188,7 +186,7 @@ function handleInspect(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
 async function handleApprove(ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> {
   const body = await readPairingBody(ctx.req);
   const accepted =
-    requestOrigin(ctx) !== undefined &&
+    requestOrigin(ctx.req) !== undefined &&
     deps.codingAppSessionChannel?.browserApproval?.approve(readSessionCookie(ctx.req), body, {
       correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
     }) === true;
@@ -201,7 +199,7 @@ async function handleApprove(ctx: RouteContext, deps: UiHandlerDeps): Promise<Ro
 }
 
 async function handleChallenge(ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> {
-  const origin = requestOrigin(ctx);
+  const origin = requestOrigin(ctx.req);
   const body = await readPairingBody(ctx.req);
   const result =
     origin === undefined
@@ -230,6 +228,10 @@ function proofOutcome(
           body,
           origin,
           ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+          {
+            session: readSessionCookie(ctx.req),
+            named: (name) => readNamedCookie(ctx.req, name),
+          },
         ) ?? UNAVAILABLE);
   return {
     result,
@@ -237,9 +239,25 @@ function proofOutcome(
   };
 }
 
+function provedCookies(
+  secure: boolean,
+  result: Extract<ReturnType<BrowserApprovalService["prove"]>, { readonly state: "active" }>,
+): readonly string[] {
+  const session = serializeSessionCookies(result.mint.cookieToken, {
+    secure,
+    maxAgeSeconds: result.maxAgeSeconds,
+  });
+  if (result.windowRenewal === undefined) return session;
+  const renewal = serializeRenewalCookie(result.windowRenewal, {
+    secure,
+    maxAgeSeconds: WINDOW_RENEWAL_COOKIE_MAX_AGE_SECONDS,
+  });
+  return [...session, renewal];
+}
+
 async function handleProof(ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> {
   const body = await readPairingBody(ctx.req);
-  const { result, reconnect } = proofOutcome(ctx, deps, requestOrigin(ctx), body);
+  const { result, reconnect } = proofOutcome(ctx, deps, requestOrigin(ctx.req), body);
   recordApproval(
     ctx,
     deps,
@@ -258,10 +276,7 @@ async function handleProof(ctx: RouteContext, deps: UiHandlerDeps): Promise<Rout
     },
     headers: {
       ...PRIVATE_HEADERS,
-      "Set-Cookie": serializeSessionCookies(result.mint.cookieToken, {
-        secure: requestIsSecure(ctx.req),
-        maxAgeSeconds: result.maxAgeSeconds,
-      }),
+      "Set-Cookie": provedCookies(requestIsSecure(ctx.req), result),
     },
   };
 }
@@ -269,7 +284,7 @@ async function handleProof(ctx: RouteContext, deps: UiHandlerDeps): Promise<Rout
 async function handleRevoke(ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> {
   const body = await readPairingBody(ctx.req);
   const accepted =
-    requestOrigin(ctx) !== undefined &&
+    requestOrigin(ctx.req) !== undefined &&
     isBrowserApprovalId(body) &&
     deps.codingAppSessionChannel?.browserApproval?.revoke(readSessionCookie(ctx.req), body, {
       correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,

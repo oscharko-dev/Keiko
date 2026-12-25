@@ -187,7 +187,7 @@
     "All stage evidence uses the existing client diagnostic transport and registered Activity Log formatter with closed operation/outcome fields. No key material, signatures, comparison codes or approval identifiers enter those diagnostics."
   ],
   "realStorageCommissioning": {
-    "bundleSha256": "6c9da86a15bc3683bb99e3e562f7bfea368facc7ff74f85a5ea2edf1f8bac57e",
+    "bundleSha256": "14c2747b3c51996d24593bfb0e7d8aaab990ce42d47418530f34e0b95600798f",
     "engines": [
       {
         "engine": "chromium",
@@ -197,51 +197,20 @@
         "nonextractableKeySurvivedRestart": true,
         "independentPublicSignatureVerified": true,
         "actualTransactionAbortedAfterPutSuccess": true,
-        "successfulCommitDiagnosticDetected": true,
-        "abortedWriteNeverClaimedStored": true,
+        "abortedWriteStoredNothing": true,
         "nativeSafari": false,
         "fullProtectedApprovalJourney": false,
-        "platform": "darwin-arm64"
-      },
-      {
-        "engine": "webkit",
-        "status": "passed",
-        "actualIndexedDB": true,
-        "browserProcessRestart": true,
-        "nonextractableKeySurvivedRestart": true,
-        "independentPublicSignatureVerified": true,
-        "actualTransactionAbortedAfterPutSuccess": true,
-        "successfulCommitDiagnosticDetected": true,
-        "abortedWriteNeverClaimedStored": true,
-        "nativeSafari": false,
-        "fullProtectedApprovalJourney": false,
-        "platform": "darwin-arm64"
-      },
-      {
-        "engine": "firefox",
-        "status": "passed",
-        "actualIndexedDB": true,
-        "browserProcessRestart": true,
-        "nonextractableKeySurvivedRestart": true,
-        "independentPublicSignatureVerified": true,
-        "actualTransactionAbortedAfterPutSuccess": true,
-        "successfulCommitDiagnosticDetected": true,
-        "abortedWriteNeverClaimedStored": true,
-        "nativeSafari": false,
-        "fullProtectedApprovalJourney": false,
-        "platform": "linux-arm64"
+        "platform": "linux-x64",
+        "browserVersion": "159.0.8154.112"
       }
     ],
-    "scope": "Actual product key-store/crypto/evidence modules bundled with production NODE_ENV. Isolated persistent browser profiles are closed/reopened, signatures are independently checked with the public key, and an actual transaction aborts after put success. This is not a protected approval/draft/SSD journey.",
-    "environmentFailures": "Initial fixture bundling omitted production NODE_ENV, and Firefox initially failed profile lookup. Earlier failures remain retained. Linux Firefox uses a private writable existing home path, 512 MiB shared memory and 256 PID limit; no HOME override, host profile or sandbox disablement.",
-    "linuxImage": "mcr.microsoft.com/playwright@sha256:a0f4498920a5dbac63196d9140ed738ef00470f27e2e74029abd8850b7bd5717",
-    "containerConstraints": "Offline, UID 1000, all capabilities dropped, no-new-privileges, read-only product source/root filesystem, private tmpfs/home/profile, repository test seccomp profile, bounded CPU/memory/PIDs.",
-    "telemetryCorrection": "The original private harness inspected meta.browserApproval instead of meta.stageReport.browserApproval, so its no-stored-claim assertion was vacuous. Original harnesses/receipts remain retained. These fresh runs require a genuine successful-commit positive control before testing the actual aborted-put negative; no historical telemetry credit is reassigned.",
+    "scope": "The product key store and crypto modules of this source, bundled with production NODE_ENV and run in Chromium with a persistent profile. Exercised through the window renewal record added for 1.9.1: save, browser restart, load, refused export, signature verified with the public key, forget, and a transaction aborted after put success.",
+    "notReproven": "The persistence-ordering matrix, WebKit, Firefox, macOS, the remembered-approval record and the stored-claim diagnostic control were not run again for this source. The earlier three-engine commissioning covers an earlier source of the key store; it is in the history of this file.",
     "sourceHashes": {
-      "browser-approval-key-store.ts": "139d0f8d1da0fb501ef15abf96f63922df368bcf1fac891a61c226d47ad38a31",
-      "browser-approval-crypto.ts": "4fdd0ee027092f9a0f99aa7459754342cf5a36353ae56826a27073c9bcb9965b",
+      "browser-approval-key-store.ts": "b4b59a6b677ebad67d7e3cd96a8339dbd535b062cae3e2e7da0e2e6b899356f9",
+      "browser-approval-crypto.ts": "6ec872c62a6adc274eed10ab3c33908dbed0dfc5383a765b28be77daf420c43b",
       "browser-approval-evidence.ts": "b59a0a54fd254b13dde4a497441848513de17885ab685103705cad6a5171ebd7",
-      "client-diagnostics.ts": "fa397f4dae8cc04291b2a481f47ddd8ef7343015e69139af1886153d13680722"
+      "client-diagnostics.ts": "0bcf77cd77968697c9f40aac42ff7c0953577ae215a5beb2ecafc037580f535a"
     }
   },
   "failureFirst": {
@@ -282,7 +251,7 @@
     "sonarRepair": {
       "beforeFindings": 5,
       "beforeLogSha256": "35156d20301ddb137513fa2ac112b20fc0b430fe1f351ec3e2252488424d0d9f",
-      "repairs": "Native output elements retain implicit status announcements; octets use fromCodePoint; canonical base64 padding removal uses literal replacement. Authentication and persistence transitions are unchanged. Fresh native engine controls and full UI coverage are rerun against these source bytes."
+      "repairs": "Native output elements retain implicit status announcements; octets use fromCodePoint; canonical base64 padding removal uses literal replacement. Authentication and persistence transitions are unchanged. Fresh native engine controls and full UI coverage were rerun against the source of that repair."
     }
   },
   "persistenceOrdering": {

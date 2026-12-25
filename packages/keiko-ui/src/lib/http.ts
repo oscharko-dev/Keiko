@@ -289,6 +289,7 @@ const HTTP_STATUS_ERROR_KINDS: Readonly<Record<number, ActivityLogErrorKind>> = 
 // previously accepted generic aliases readable in stored errors. This map never parses prose.
 const BFF_CODE_ERROR_KINDS: ReadonlyMap<string, ActivityLogErrorKind> = new Map([
   ["GATEWAY_TIMEOUT", "timeout"],
+  ["GATEWAY_CALLER_DEADLINE", "timeout"],
   ["DESKTOP_CHAT_STREAM_STALLED", "timeout"],
   ["REQUEST_CANCELLED", "cancelled"],
   ["GROUNDING_SCOPE_CHANGED", "conflict"],

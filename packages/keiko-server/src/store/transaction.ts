@@ -29,18 +29,27 @@ export function withImmediateTransaction<T>(db: DatabaseSync, operation: () => T
     result = operation();
     db.exec(nested ? "RELEASE keiko_store_write" : "COMMIT");
   } catch (error) {
-    if (nested) {
-      afterOutermostCommit.get(db)?.splice(pendingCount);
-      db.exec("ROLLBACK TO keiko_store_write");
-      db.exec("RELEASE keiko_store_write");
-    } else {
-      afterOutermostCommit.delete(db);
-      db.exec("ROLLBACK");
-    }
+    abandon(db, nested, pendingCount);
     throw error;
   }
   if (!nested) runAfterCommit(db);
   return result;
+}
+
+// Drops what a failed write queued and ends what is left of it. SQLite ends the transaction itself
+// on some failures: rolling back again would only replace the failure with "no transaction is
+// active", and nothing an outer operation queued has happened either.
+function abandon(db: DatabaseSync, nested: boolean, pendingCount: number): void {
+  const open = db.isTransaction;
+  if (nested && open) afterOutermostCommit.get(db)?.splice(pendingCount);
+  else afterOutermostCommit.delete(db);
+  if (!open) return;
+  if (!nested) {
+    db.exec("ROLLBACK");
+    return;
+  }
+  db.exec("ROLLBACK TO keiko_store_write");
+  db.exec("RELEASE keiko_store_write");
 }
 
 function runAfterCommit(db: DatabaseSync): void {

@@ -502,7 +502,7 @@ test("restores an open private skill dialog after same-document launcher pairing
   await page.route(inventory, (route) => route.fulfill({ json: { state: "unavailable" } }));
   await page.getByRole("button", { name: "Skills", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
-  const unpaired = dialog.getByText(/Open Keiko from its launcher/u);
+  const unpaired = dialog.getByText(/choose Connect browser, then open Skills again/u);
   await expect(unpaired).toBeVisible();
   // Real pairing against the fixture BFF; the existing dialog must recover without navigation,
   // focus changes, a reload or a second mount. A content-free acknowledgement alone is no proof.
@@ -1102,3 +1102,86 @@ test("locks layout while native scrolling works in an unselected window @smoke",
   await lock.click();
   await expect(lock).toHaveAttribute("aria-pressed", "false");
 });
+
+// A folder name with a 13 to 19 digit number that passes the card check digit (an order number, a
+// timestamp). The saved layout took it for a payment card, so the chat window lost its chat.
+const CARD_SHAPED_FOLDER = "order-1798092053840";
+
+async function chatInNumberedFolder(
+  request: APIRequestContext,
+): Promise<{ readonly chat: ChatResponse["chat"]; readonly projectPath: string }> {
+  const projectPath = join(createProjectFixture(), CARD_SHAPED_FOLDER);
+  mkdirSync(projectPath);
+  // Only the numbered folder is registered, so it alone is retired after the test.
+  tempProjects.splice(-1, 1, projectPath);
+  await ensureProject(request, projectPath);
+  const created = await request.post("/api/chats", {
+    headers: MUTATION_HEADERS,
+    data: { projectPath, title: "Numbered folder", selectedModel: CHAT_MODEL_ID },
+  });
+  expect(created.status()).toBe(201);
+  const { chat } = (await created.json()) as ChatResponse;
+  return { chat, projectPath };
+}
+
+// Seeds the layout once per tab, so a reload reads what Keiko itself saved.
+async function seedSavedChatWindowOnce(
+  page: Page,
+  chatId: string,
+  projectPath: string,
+): Promise<string> {
+  const args = await workspaceStorageArgs(page, { chatId, projectPath });
+  await page.addInitScript(({ argument, storageKeys }) => {
+    if (window.sessionStorage.getItem("e2e-seeded") !== null) return;
+    window.sessionStorage.setItem("e2e-seeded", "1");
+    window.localStorage.setItem(
+      storageKeys.workspace,
+      JSON.stringify([
+        {
+          id: "e2e-chat-window",
+          type: "chat",
+          x: 64,
+          y: 40,
+          w: 900,
+          h: 600,
+          z: 10,
+          cfg: { ...argument, title: "Numbered folder" },
+          max: false,
+        },
+      ]),
+    );
+    window.localStorage.removeItem(storageKeys.connections);
+  }, args);
+  return args.storageKeys.workspace;
+}
+
+async function savedProjectPath(page: Page, key: string): Promise<unknown> {
+  return page.evaluate((storageKey) => {
+    const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]") as {
+      readonly type: string;
+      readonly cfg: { readonly projectPath?: unknown };
+    }[];
+    return saved.find(({ type }) => type === "chat")?.cfg.projectPath;
+  }, key);
+}
+
+for (const savedAs of ["the folder", "the placeholder of an earlier version"] as const) {
+  test(`finds the chat of a numbered folder saved as ${savedAs} @smoke`, async ({
+    page,
+    request,
+  }) => {
+    const { chat, projectPath } = await chatInNumberedFolder(request);
+    const key = await seedSavedChatWindowOnce(
+      page,
+      chat.id,
+      savedAs === "the folder" ? projectPath : "[REDACTED]",
+    );
+    await page.goto("/");
+    const chatWindow = page.getByRole("region", { name: "Chat — Numbered folder" });
+    await expect(chatWindow.getByRole("textbox", { name: "Chat message" })).toBeVisible();
+    await expect.poll(() => savedProjectPath(page, key)).toBe(projectPath);
+    await page.reload();
+    await expect(chatWindow.getByRole("textbox", { name: "Chat message" })).toBeVisible();
+    await expect(page.getByText("Chat not found")).toHaveCount(0);
+  });
+}

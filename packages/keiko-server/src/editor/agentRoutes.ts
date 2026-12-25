@@ -4680,7 +4680,11 @@ function expireRuntimeAction(
   if (prior?.requestHash === requestHash && prior.result.status === "queued")
     rememberIdempotency(action.idempotencyKey, requestHash, result);
   if (result.failure?.code === "TIMED_OUT")
-    completeRuntimeMutation(action, runtimeMutation, deps, { refused: "TIMED_OUT" });
+    completeRuntimeMutation(action, runtimeMutation, deps, {
+      refused: "TIMED_OUT",
+      // Only an edit that waited for a person's review expired because nobody decided it.
+      ...(runtimeMutation.requiresReview === false ? {} : { reviewExpired: true }),
+    });
 }
 
 /** What the policy admitted the action on. */

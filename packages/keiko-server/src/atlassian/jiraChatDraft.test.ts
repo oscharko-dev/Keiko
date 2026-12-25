@@ -1296,19 +1296,22 @@ describe("executeJiraChatDraft (#4178)", () => {
       },
     );
 
-    it("creates zero new issues when the executed 1,200-item draft is run again", async () => {
+    // One item over the catalog's 1,000-row ceiling: enough to need the compact result and more than
+    // any single page. This case runs the whole draft twice, so every further item costs twice.
+    const RERUN_ITEMS = 1001;
+    it("creates zero new issues when the executed 1,001-item draft is run again", async () => {
       const jira = syntheticJira();
-      await executeJiraChatDraft(execution(jira, largeDraft(1200)));
+      await executeJiraChatDraft(execution(jira, largeDraft(RERUN_ITEMS)));
       const postsAfterFirstRun = jira.posts().length;
-      const rerun = await executeJiraChatDraft(execution(jira, largeDraft(1200)));
+      const rerun = await executeJiraChatDraft(execution(jira, largeDraft(RERUN_ITEMS)));
       expect(rerun.isError).toBeUndefined();
       expect(rerun.data).toMatchObject({
         outcome: "not-dispatched",
         createdCount: 0,
-        existingCount: 1200,
-        existingRanges: ["SYN-1..SYN-1200"],
+        existingCount: RERUN_ITEMS,
+        existingRanges: [`SYN-1..SYN-${String(RERUN_ITEMS)}`],
       });
-      expect(jira.issues).toHaveLength(1200);
+      expect(jira.issues).toHaveLength(RERUN_ITEMS);
       expect(jira.posts()).toHaveLength(postsAfterFirstRun);
     });
 

@@ -18,20 +18,22 @@ export interface SettledStopTurn {
   readonly persisted: readonly ChatMessage[];
 }
 
-/** After a Stop that found no running worker, the saved turn may already be decided elsewhere. */
+/**
+ * After a Stop that found no worker of this window, the saved turn may already be decided
+ * elsewhere. Only a saved "cancelled" confirms the Stop (`undefined`); "unconfirmed" when the turn
+ * still waits or cannot be read.
+ */
 export async function readSettledStopTurn(
   chat: Chat | undefined,
   chatId: string,
   canonicalTurnRef: string,
   correlationId?: string,
-): Promise<SettledStopTurn | undefined> {
+): Promise<SettledStopTurn | "unconfirmed" | undefined> {
   if (chat?.id !== chatId) return undefined;
   try {
     const snapshot = await restoredTurnSnapshot(chat, canonicalTurnRef, AbortSignal.timeout(5000));
     const { message, persisted } = snapshot ?? {};
-    return message === undefined || persisted === undefined || message.turnState === "cancelled"
-      ? undefined
-      : { message, persisted };
+    return settledOutcome(message, persisted);
   } catch (error) {
     reportClientDiagnostic("Chat settled turn read after Stop failed.", {
       kind: "other",
@@ -39,8 +41,18 @@ export async function readSettledStopTurn(
       errorKind: bffRequestErrorKind(error),
       errorEvidence: clientErrorEvidence(error),
     });
-    return undefined;
+    return "unconfirmed";
   }
+}
+
+function settledOutcome(
+  message: ChatMessage | undefined,
+  persisted: readonly ChatMessage[] | undefined,
+): SettledStopTurn | "unconfirmed" | undefined {
+  if (message?.turnState === "cancelled") return undefined;
+  // A turn that still waits has no persisted answer.
+  if (message === undefined || persisted === undefined) return "unconfirmed";
+  return { message, persisted };
 }
 
 /** The failed send whose typed draft may return to the composer. */

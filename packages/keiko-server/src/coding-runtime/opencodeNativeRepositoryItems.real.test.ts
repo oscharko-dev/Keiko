@@ -636,7 +636,7 @@ interface RunOptions {
 function agentModelBindingOf(
   catalog: OpenCodeAgentModelCatalog | undefined,
 ): ReturnType<typeof openCodeAgentModelBinding> | undefined {
-  return catalog === undefined ? undefined : openCodeAgentModelBinding([], catalog);
+  return catalog === undefined ? undefined : openCodeAgentModelBinding([], catalog, new Set());
 }
 
 /** Keiko's own admission of the project's repository items, as the composition runs it. */

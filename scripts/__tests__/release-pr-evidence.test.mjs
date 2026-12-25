@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 import {
+  runNpmCheck,
   isReleasePullRequest,
   RELEASE_PR_CHECKS,
   runReleasePrEvidence,
@@ -240,5 +241,33 @@ describe("runReleasePrEvidence", () => {
 
   it("refuses a missing base reference", () => {
     expect(runReleasePrEvidence({}, { log: () => undefined })).toBe(2);
+  });
+});
+
+describe("the start of one release-only check", () => {
+  it("runs npm as the host invokes it, never a name the shell would have to resolve", () => {
+    const spawned = [];
+    const spawn = (command, args) => (spawned.push([command, ...args]), { status: 1 });
+    const npm = () => ({ command: "/node", args: ["/npm/bin/npm-cli.js"] });
+    expect(runNpmCheck("check:x", { spawn, npm })).toBe(false);
+    expect(spawned).toEqual([["/node", "/npm/bin/npm-cli.js", "run", "--silent", "check:x"]]);
+    expect(runNpmCheck("check:x", { spawn: () => ({ status: 0 }), npm })).toBe(true);
+  });
+
+  it("starts every release-only check through npm unless the caller brings its own", () => {
+    const started = [];
+    const spawn = (_command, args) => (started.push(args.at(-1)), { status: 1 });
+    const lines = [];
+    runReleasePrEvidence(
+      { KEIKO_PR_BASE_SHA: "a".repeat(40) },
+      {
+        spawn,
+        log: (line) => lines.push(line),
+        readBaseManifest: () => '{"version":"1.0.0"}',
+        readHeadManifest: () => '{"version":"1.0.0"}',
+      },
+    );
+    expect(started.length).toBeGreaterThan(1);
+    expect(lines.join("\n")).toContain(started.join(", "));
   });
 });

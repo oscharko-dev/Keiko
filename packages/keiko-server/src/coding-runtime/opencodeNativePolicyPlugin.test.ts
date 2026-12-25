@@ -84,11 +84,12 @@ async function pluginHarness(
   answer: { readonly effect: "allow" | "deny"; readonly message?: string } = { effect: "allow" },
   extraEnv: Readonly<Record<string, string>> = {},
   source: string = createGeneratedOpenCodeNativePolicyPlugin(),
+  reply?: () => Promise<Response>,
 ): Promise<Harness> {
   const requests: PolicyRequest[] = [];
   const fetch = (_url: string, init: { body: string }): Promise<Response> => {
     requests.push(JSON.parse(init.body) as PolicyRequest);
-    return Promise.resolve(new Response(JSON.stringify(answer), { status: 200 }));
+    return reply?.() ?? Promise.resolve(new Response(JSON.stringify(answer), { status: 200 }));
   };
   const value: unknown = new Script(
     source.replace("export default", "const plugin =") + "\nplugin;",
@@ -338,6 +339,21 @@ describe("generated native policy plugin forwarding and precedence (#3897 audit)
     expect(denied.effect).toBe("deny");
     expect(denied.message).toBe("managed");
     expect(harness.requests).toHaveLength(0);
+  });
+
+  it("stays refused when the reply to its policy request is reset", async () => {
+    const harness = await pluginHarness(
+      "autonomous-delivery",
+      { effect: "allow" },
+      {},
+      createGeneratedOpenCodeNativePolicyPlugin(),
+      () => Promise.reject(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })),
+    );
+    const evaluated = event(["src/a.ts"]);
+    await harness.evaluate(evaluated);
+    expect(evaluated.effect).toBe("deny");
+    expect(evaluated.message).toMatch(/did not answer/u);
+    expect(harness.requests).toHaveLength(1);
   });
 
   it("explains an oversized request instead of blaming the policy service", async () => {

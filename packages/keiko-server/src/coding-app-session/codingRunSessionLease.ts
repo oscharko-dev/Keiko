@@ -7,7 +7,7 @@
 // the run active, the requesting session holds the existing scoped operation lease until the run
 // leaves an active state. Like every operation lease it protects only inactivity: revocation,
 // restart, capacity eviction and the absolute lifetime still end the session at once. A rotation
-// preserves active operation counts, and each release resolves the live entry by session id.
+// preserves active operation counts, and each release stays with the session generation it was taken on.
 // The next admitted mutation replaces its tracked credential without duplicating the lease. The run-state observation below only releases; it never renews or
 // extends anything, and a failure while observing releases rather than holds.
 

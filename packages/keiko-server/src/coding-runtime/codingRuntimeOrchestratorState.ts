@@ -32,6 +32,7 @@ export interface AuxiliaryEventFacts {
   readonly activeSubagentCount?: CodingWorkbenchRuntimeEvent["activeSubagentCount"];
   readonly startingMcpServerCount?: CodingWorkbenchRuntimeEvent["startingMcpServerCount"];
   readonly refusedAgentModelCount?: CodingWorkbenchRuntimeEvent["refusedAgentModelCount"];
+  readonly refusedProjectAgents?: CodingWorkbenchRuntimeEvent["refusedProjectAgents"];
 }
 
 /** Keep the admission facts server-side. Only forwardedAuxiliaryEventFacts goes on the wire. */
@@ -56,6 +57,7 @@ const FORWARDED_AUXILIARY_FACTS: readonly (keyof AuxiliaryEventFacts)[] = [
   "activeSubagentCount",
   "startingMcpServerCount",
   "refusedAgentModelCount",
+  "refusedProjectAgents",
   "auxiliaryOutcome",
   "contentTrust",
   "verificationSummary",
@@ -288,13 +290,20 @@ function endNote(
   };
 }
 
+function guardMarkers(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
+  return {
+    ...(snapshot.processGuardUnavailable === true ? { processGuardUnavailable: true } : {}),
+    ...(snapshot.windowsProcessTracking === true ? { windowsProcessTracking: true } : {}),
+    ...(snapshot.processGuardUnanswered === true ? { processGuardUnanswered: true } : {}),
+  };
+}
+
 function snapshotDetail(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
   const result = terminalResult(snapshot);
   return {
     ...(result === undefined ? {} : { result }),
     ...(snapshot.rollbackIncomplete === true ? { rollbackIncomplete: true } : {}),
-    ...(snapshot.processGuardUnavailable === true ? { processGuardUnavailable: true } : {}),
-    ...(snapshot.windowsProcessTracking === true ? { windowsProcessTracking: true } : {}),
+    ...guardMarkers(snapshot),
     ...endNote(snapshot),
     ...(snapshot.issueBinding === undefined ? {} : { issueBinding: snapshot.issueBinding }),
     ...(snapshot.draftDelivery === undefined ? {} : { draftDelivery: snapshot.draftDelivery }),

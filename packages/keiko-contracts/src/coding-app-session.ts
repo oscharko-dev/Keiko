@@ -83,6 +83,7 @@ export type {
 
 /** Contract version for the authenticated app-session channel wire shapes (ADR-0141). */
 export const CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION = "1" as const;
+export { CODING_APP_SESSION_PERSON_ACTION_HEADER } from "./coding-app-session-pairing.js";
 
 /** Maximum characters for a bounded content item's `kind` label. */
 export const CODING_APP_SESSION_CHANNEL_KIND_MAX_CHARS = 64;

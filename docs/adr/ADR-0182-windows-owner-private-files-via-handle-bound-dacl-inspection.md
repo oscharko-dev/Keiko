@@ -57,6 +57,23 @@ inspection is therefore refused (`replaced`), not read. Because the verified obj
 delete and `WRITE_DAC` only to trusted principals, the order of inspection and open does not
 matter, which permits batching: a plugin package tree is listed first and inspected by one process.
 
+Amended 2026-12-24 (#4931). The inspection holds the server while PowerShell runs, and a tool call read
+the same registry again and again. The reader therefore keeps a positive answer of D1 for the process,
+for at most one minute and only while the file's volume serial, index, change time, write time, size and
+link count are those taken before the inspection. NTFS moves the change time on a new security descriptor.
+A refusal and a missing answer are never kept. Each answered inspection of this reader is one
+`security.windows-owner-private.inspected` line with the number of files and its duration; a read
+answered from the kept verdict writes none.
+
+An answer of D8 is kept the same way. Within the minute a folder above the file can become writable for
+others without being noticed, but that alone changes no byte Keiko reads: putting another file at the
+path gives it another index, which is inspected at once, folders included. On such a host a refusal below
+an opened folder therefore comes at most one minute later than before.
+
+Accepted residue: within that minute, someone to whom the owner or an administrator newly grants write
+access could rewrite the file at the same size and set both times back, or a network share could report
+the change late. The first inspection of a file version still holds the server.
+
 ### D3 — Fail closed
 
 An inspection that cannot run (PowerShell missing or blocked by application control, timed out,
@@ -362,8 +379,8 @@ accepts today, so replacing D1 would take these features away from hosts without
 - Operator files on a non-system drive or in a directory with a broad inherited ACL are refused
   until the operator restricts them (troubleshooting:
   `owner-private-file-not-owner-private` on Windows).
-- Each read set costs one PowerShell process (about 0.2 s warm, 1–2 s cold on the qualified host);
-  writes cost two short system-binary processes. Reads are rare (registry and launch-time inputs).
+- Each read set that is not answered from D2's kept verdict costs one PowerShell process (about 0.2 s warm, 1–2 s cold on the qualified host);
+  writes cost two short system-binary processes. Reads are not rare: an MCP tool call reads the registry.
   A retain or checkout runs several of these synchronously: about 3 s on the qualified Windows 11
   host, measured in the test suite. It runs when a run settles or resumes, not per turn. Protecting
   a run's state directory adds the two write processes once per prepared Windows run, and handing a

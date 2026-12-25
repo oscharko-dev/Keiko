@@ -116,6 +116,7 @@ import type {
 } from "./codingRuntimeManager.js";
 import {
   codingRunExecutes,
+  codingRunWorks,
   CodingRuntimeRetryConflict,
   retryHasNothingToInherit,
   type ClosedInterruptedRun,
@@ -667,6 +668,7 @@ const CODING_RUNTIME_EVENT_DROPPED_OPERATION = defineActivityLogOperation({
         "native-subagents-changed",
         "native-mcp-starting-changed",
         "native-agent-models-refused",
+        "native-project-agents-refused",
         "permission-requested",
         "diff-summarized",
         "verification-summarized",
@@ -2955,6 +2957,11 @@ export class CodingRuntimeOrchestrator {
    */
   hasLiveRun(): boolean {
     return this.current() !== undefined;
+  }
+
+  /** A run that is executing and not waiting for the person. */
+  hasWorkingRun(): boolean {
+    return codingRunWorks(this.current());
   }
 
   /**

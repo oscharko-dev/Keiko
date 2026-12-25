@@ -55,6 +55,11 @@ export const ERROR_TEXT_EN_MESSAGES = {
     "The model gateway did not complete the request within Keiko's wait limit. Keiko keeps waiting for minutes on a slow gateway, so this usually means the gateway or the model stalled — not that the request was too large.",
   "chat.error.gatewayTimeout.remediation":
     "Retry, or check gateway URL, proxy, and deployment in Settings if it keeps happening.",
+  "chat.error.timeLimit.title": "Keiko's time limit ran out",
+  "chat.error.timeLimit.message":
+    "Keiko stopped waiting at its own time limit for this step. This does not mean the model or the gateway failed.",
+  "chat.error.timeLimit.remediation":
+    "Send it again. If it happens again, ask a narrower question or connect fewer sources.",
   "chat.error.gatewayOutputExhausted.title": "Model ran out of output budget",
   "chat.error.gatewayOutputExhausted.message":
     "The model used its whole output budget before producing an answer, usually on reasoning. Have the gateway declare a larger max_output_tokens for this model, or choose a model with a smaller reasoning share, then retry.",

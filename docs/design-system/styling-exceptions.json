@@ -72,7 +72,7 @@
     },
     {
       "source": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.module.css",
-      "globalSelectors": [".upd-action", ".update-notice", ".window", ".workspace"],
+      "globalSelectors": [".stage", ".upd-action", ".update-notice", ".window"],
       "unprefixedLocalClasses": [
         "failedAction",
         "failedCopy",

@@ -49,6 +49,48 @@
           }
         }
       ]
+    },
+    {
+      "id": "mac-arm64-smoke",
+      "job": "cross-platform-smoke",
+      "leg": {
+        "os": "macos-latest",
+        "leg": "full"
+      },
+      "macos": "27.",
+      "hostedRelease": true,
+      "redControl": {
+        "step": "Verify productive native sources on macOS",
+        "reason": "macos-native-quality: FAIL - invalid invocation did not fail closed"
+      },
+      "steps": [
+        "Verify pull-request merge candidate consistency",
+        "Verify governed Node.js and npm toolchain",
+        "Install dependencies",
+        "Verify productive native sources on macOS",
+        "Provision the approved USearch native runtime",
+        "Verify local paths, timezone and runtime selection on this OS",
+        "Build",
+        "Prepare packaged CLI",
+        "Build UI (static export)",
+        "Prepare trusted Corepack from the locked dependency tree",
+        "Prepare the offline smoke (pinned Yarn + vendor seed) (#3130)",
+        "Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)",
+        "Installable-package smoke with native optional dependencies"
+      ],
+      "history": [
+        {
+          "date": "2026-12-25",
+          "change": "introduced",
+          "calibration": {
+            "tree": "887e9202d3138a2da7af0ac9defc7dfcee5bf017",
+            "ourMac": "green",
+            "github": "green",
+            "redControls": ["a keychain helper that accepts an invalid invocation"],
+            "where": "the job's steps in the disposable VM, guest macOS 27.3.1, with the cure for the macOS scan of zombie processes applied in the guest; a tree without it is red at the native step"
+          }
+        }
+      ]
     }
   ],
   "coverage": {

@@ -51,6 +51,10 @@ const RUNTIME_EVENT_PRESENTATION: Record<
     labelKey: "activity.event.observationStreamed",
   },
   "native-agent-models-refused": { type: "step", labelKey: "activity.event.observationStreamed" },
+  "native-project-agents-refused": {
+    type: "step",
+    labelKey: "activity.event.observationStreamed",
+  },
   "permission-requested": { type: "approval", labelKey: "activity.event.permissionRequested" },
   "diff-summarized": { type: "step", labelKey: "activity.event.diffSummarized" },
   "verification-summarized": {

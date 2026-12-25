@@ -62,6 +62,7 @@ import type {
   CodingWorkbenchRuntimeEvent,
   UpdatePortableTarget,
   McpServerDefinition,
+  CodingWorkbenchRefusedProjectAgent,
 } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { isCodingSafeActivityToolPresentation } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
@@ -438,25 +439,38 @@ function windowsSupervisorWarmup(
   return (correlationId): void => {
     if (opening) return;
     reopenWindowsProgramProbes();
+    // The reader is checked beside the supervisor, so a task finds both answers ready.
+    void input.secureWorkspaceTextRead?.warmStartCheck?.(correlationId).catch((error: unknown) => {
+      recordStartCheckFailure(input, correlationId, error, "reader");
+    });
     if (!nativeHelperPath || !pin) return;
     opening = true;
     void warmPinnedWindowsSupervisor(nativeHelperPath, pin, correlationId)
       .catch((error: unknown) => {
-        emitServerDiagnostic(
-          input.diagnostics,
-          serverDiagnosticFromError({
-            correlationId: correlationIdOrUnknown(correlationId),
-            operation: "coding-runtime.windows-program-probe",
-            source: "workbench-open",
-            error,
-            redact: () => "The Windows supervisor start check could not run.",
-          }),
-        );
+        recordStartCheckFailure(input, correlationId, error, "supervisor");
       })
       .finally(() => {
         opening = false;
       });
   };
+}
+
+function recordStartCheckFailure(
+  input: ProductionOpenCodeBackendInput,
+  correlationId: string | undefined,
+  error: unknown,
+  program: "supervisor" | "reader",
+): void {
+  emitServerDiagnostic(
+    input.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation: "coding-runtime.windows-program-probe",
+      source: "workbench-open",
+      error,
+      redact: () => `The Windows ${program} start check could not run.`,
+    }),
+  );
 }
 
 async function warmPinnedWindowsSupervisor(
@@ -1646,7 +1660,7 @@ function safeActivityController(
       if (tools.armed) rememberAdmittedChild(tools, input);
     },
     observeSubagents: subagentObserver(runId, () => tools.armed, onRuntimeEvent),
-    observeAgentModels: agentModelsObserver(runId, () => tools.armed, onRuntimeEvent),
+    ...agentNoticeObservers(runId, () => tools.armed, onRuntimeEvent),
     observeStartingMcpServers: startingMcpObserver(runId, () => tools.armed, onRuntimeEvent),
     clear: (): void => {
       tools.armed = false;
@@ -2006,6 +2020,40 @@ function agentModelsObserver(
       occurredAt: new Date().toISOString(),
       kind: "native-agent-models-refused",
       refusedAgentModelCount: refusedCount,
+    });
+  };
+}
+
+// What the run tells the person once about agents the repository asked for.
+function agentNoticeObservers(
+  runId: string,
+  isArmed: () => boolean,
+  onRuntimeEvent: ProductionRuntimeBackendInput["onRuntimeEvent"],
+): {
+  readonly observeAgentModels: (refusedCount: number) => void;
+  readonly observeProjectAgents: (refused: readonly CodingWorkbenchRefusedProjectAgent[]) => void;
+} {
+  return {
+    observeAgentModels: agentModelsObserver(runId, isArmed, onRuntimeEvent),
+    observeProjectAgents: projectAgentsObserver(runId, isArmed, onRuntimeEvent),
+  };
+}
+
+// The project's agents this run does not offer, by name and closed cause, once.
+function projectAgentsObserver(
+  runId: string,
+  isArmed: () => boolean,
+  onRuntimeEvent: ProductionRuntimeBackendInput["onRuntimeEvent"],
+): (refused: readonly CodingWorkbenchRefusedProjectAgent[]) => void {
+  return (refused) => {
+    if (!isArmed()) return;
+    onRuntimeEvent({
+      schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
+      eventId: "event-child-status-0",
+      runId,
+      occurredAt: new Date().toISOString(),
+      kind: "native-project-agents-refused",
+      refusedProjectAgents: refused,
     });
   };
 }

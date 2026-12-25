@@ -978,9 +978,11 @@ describe("configuredRepoSemanticSearchProviderFor", () => {
       },
     );
     const authFile = output.pack.files.find((file) => file.scopePath === "src/auth.ts");
-    const semanticAtom = authFile?.excerpts.find((excerpt) =>
-      excerpt.atom.provenance.tool.includes("configured-repo-semantic-search"),
-    );
+    // The semantic lane ran for the orchestrator, not only for the direct calls below.
+    expect(embeddingRequest).toHaveBeenCalled();
+    // Two equally scored atoms: the earlier line comes first and its window takes in the other,
+    // whatever ids the chat gave them.
+    const passage = authFile?.excerpts.find((excerpt) => excerpt.atom.score === 1);
 
     expect(authFile).toBeDefined();
     const rawMatches = await provider.search({
@@ -1001,8 +1003,14 @@ describe("configuredRepoSemanticSearchProviderFor", () => {
     );
     // Search owns the precise matched line; assembly owns the subsequently read source window.
     expect(searchAtom?.lineRange).toEqual({ startLine: 2, endLine: 2 });
-    expect(semanticAtom?.atom.lineRange).toEqual({ startLine: 1, endLine: 4 });
-    expect(semanticAtom?.content).toBe(files["src/auth.ts"]);
+    expect(passage?.atom.provenance.tool).toBe("symbol-graph");
+    expect(passage?.atom.lineRange).toEqual({ startLine: 1, endLine: 4 });
+    expect(passage?.content).toBe(files["src/auth.ts"]);
+    // A semantic result still reaches the pack.
+    const billing = output.pack.files.find((file) => file.scopePath === "src/billing.ts");
+    expect(billing?.excerpts.map((excerpt) => excerpt.atom.provenance.tool).join()).toContain(
+      "configured-repo-semantic-search",
+    );
     expect(embeddingRequest.mock.calls.some(([request]) => request.input.startsWith("Path:"))).toBe(
       false,
     );

@@ -38,10 +38,12 @@
 }
 
 @media (max-width: 720px) {
-  /* A visible foreground ready updater owns the same critical context and action. Keep its
-     manual-path control reachable; loading and error-only updater states retain the startup alert. */
-  :global(.workspace):has(:global(.window)[data-top="true"]:not([hidden]) .cmpReady)
+  /* A visible foreground ready updater owns the same critical context and action, and a narrow
+     screen has little room for both. Loading and error-only updater states retain the startup
+     alert. The notice keeps its room: this follows the front window, and a press on another one
+     must not move the whole workspace under the pointer. */
+  :global(.stage):has(:global(.window)[data-top="true"]:not([hidden]) .cmpReady)
     :global(.update-notice) {
-    display: none;
+    visibility: hidden;
   }
 }

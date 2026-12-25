@@ -1574,9 +1574,86 @@
         </div>
       </section>
 
+      <section class="sec" id="placement">
+        <div class="sec-head">
+          <div class="num">07 — PLACE</div>
+          <h2>A message never lies over work</h2>
+          <p>
+            A notice, banner or toast that belongs to the whole app takes its own room. It sits in
+            one row under the app header, above the workspace. The row is as tall as its messages,
+            the workspace below gets shorter, and it disappears when the row is empty. Nothing
+            floats over a window, a composer or its Send button, at any window size.
+          </p>
+          <fieldset class="lang-switch" aria-label="Example language">
+            <button type="button" data-lang-set="en" aria-pressed="true">EN</button
+            ><button type="button" data-lang-set="de" aria-pressed="false">DE</button>
+          </fieldset>
+        </div>
+        <div class="card demo-card">
+          <div class="stack14">
+            <div class="demo-win mock" lang="en">
+              <div
+                class="c-banner c-banner--info"
+                style="
+                  border: 1px solid var(--message-border);
+                  border-radius: var(--radius-control);
+                "
+              >
+                <span class="c-msg-ico"
+                  ><span class="ico" data-licon="info" data-size="17"></span
+                ></span>
+                <span class="gw"
+                  ><strong data-copy="place.title">Update available</strong>
+                  <span data-copy="place.update"
+                    >Version 1.8.3 is ready to review. Keiko will not install it
+                    automatically.</span
+                  ></span
+                >
+                <button class="c-btn c-btn--sm" data-copy="place.review">Review update</button>
+                <button class="c-btn c-btn--sm c-btn--ghost" data-copy="place.later">
+                  Not now
+                </button>
+              </div>
+              <div class="wb">
+                <div
+                  style="height: 8px; border-radius: 5px; background: var(--inset); width: 70%"
+                ></div>
+                <div style="display: flex; gap: 8px; margin-top: 40px; align-items: center">
+                  <div class="c-field-hint" style="flex: 1" data-copy="place.composer">
+                    Ask Keiko…
+                  </div>
+                  <button class="c-btn c-btn--sm c-btn--primary" data-copy="place.send">
+                    Send
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <ul class="muted-cap" style="margin-top: 18px">
+            <li>
+              Messages stack in a fixed order: the update, the window limit, Keiko’s own failures,
+              then a connection. The row takes at most two fifths of the stage and less on a low
+              screen, where the workspace keeps room for a composer and the row scrolls. There
+              messages stand side by side where the width allows, and the update banner leaves out
+              the line under its title.
+            </li>
+            <li>
+              The update notice is a banner in this row, framed like the workspace below it: info
+              with the i-in-circle, or warning with the triangle when the update is critical, and
+              its two actions.
+            </li>
+            <li>
+              A passing confirmation with no control, such as “2 windows copied”, may sit at the top
+              of the workspace and lets clicks through. It never sits at the bottom, where composers
+              are.
+            </li>
+          </ul>
+        </div>
+      </section>
+
       <section class="sec" id="banners">
         <div class="sec-head">
-          <div class="num">07 — BANNERS</div>
+          <div class="num">08 — BANNERS</div>
           <h2>Banners</h2>
           <p>
             System-level state that affects the whole surface, pinned to the top of a window.
@@ -1649,12 +1726,13 @@
 
       <section class="sec" id="toasts">
         <div class="sec-head">
-          <div class="num">08 — TOASTS</div>
+          <div class="num">09 — TOASTS</div>
           <h2>Toasts</h2>
           <p>
             Transient confirmation for a thing that just happened and needs no decision.
-            Auto-dismiss (≈ 5s), bottom of the surface, one at a time. Never use a toast for an
-            error the person must act on, or for a hint — those are inline messages or banners.
+            Auto-dismiss (≈ 5s), one at a time, placed as <a href="#placement">Place</a> says: never
+            over a composer. Never use a toast for an error the person must act on, or for a hint —
+            those are inline messages or banners.
           </p>
         </div>
         <div class="card demo-card">
@@ -1692,7 +1770,7 @@
 
       <section class="sec" id="validation">
         <div class="sec-head">
-          <div class="num">09 — FORM VALIDATION</div>
+          <div class="num">10 — FORM VALIDATION</div>
           <h2>Inline field messages</h2>
           <p>
             Validate on blur or submit, never on every keystroke. An entry Keiko can't use is a
@@ -1740,7 +1818,7 @@
 
       <section class="sec" id="voice">
         <div class="sec-head">
-          <div class="num">10 — VOICE</div>
+          <div class="num">11 — VOICE</div>
           <h2>Write the message</h2>
           <p>
             Same rules as the content guide, sharpened for trouble: say what happened, why, and the
@@ -1874,6 +1952,13 @@
       (function () {
         var COPY = {
           de: {
+            "place.title": "Update verfügbar",
+            "place.update":
+              "Version 1.8.3 kann geprüft werden. Keiko installiert sie nicht automatisch.",
+            "place.review": "Update prüfen",
+            "place.later": "Nicht jetzt",
+            "place.composer": "Keiko fragen…",
+            "place.send": "Senden",
             "win.chat": "Chat",
             "win.wb": "Coding Workbench",
             "st.idle": "Bereit",

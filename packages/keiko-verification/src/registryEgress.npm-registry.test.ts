@@ -21,7 +21,7 @@ import { createServer } from "node:https";
 import { connect, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -249,9 +249,11 @@ async function npmInstall(fixture: Fixture, env: NodeJS.ProcessEnv): Promise<num
       dependencies: { [PACKAGE]: VERSION },
     }),
   );
+  // Its own cache: what an earlier case fetched would keep this install from asking the registry.
+  const cache = mkdtempSync(join(fixture.root, "cache-"));
   const child = spawn("npm", [...DEPENDENCY_INSTALL_ARGS], {
     cwd: workspace,
-    env,
+    env: { ...env, npm_config_cache: cache },
     stdio: "ignore",
   });
   const [code] = (await once(child, "close")) as [number | null];
@@ -269,18 +271,25 @@ describe.skipIf(process.platform === "win32")(
       fixture = await startFixture(releases);
     }, 60_000);
 
+    // One registry serves every case: each one judges only what it did itself, in any order.
+    beforeEach(() => {
+      fixture.requests.length = 0;
+    });
+
     afterAll(async () => {
       await releaseAll(releases);
     });
 
     it("fetches the manifest and the tarball through accepted tunnels and installs the package", async () => {
+      const before = { ...fixture.proxy.counts(), dialled: fixture.dialled() };
       const code = await npmInstall(fixture, fixture.env);
 
       expect(code).toBe(0);
       expect(fixture.requests).toEqual([`/${PACKAGE}`, `/${PACKAGE}/-/${PACKAGE}-${VERSION}.tgz`]);
-      expect(fixture.proxy.counts().allowed).toBeGreaterThanOrEqual(1);
-      expect(fixture.proxy.counts().refused).toBe(0);
-      expect(fixture.dialled()).toBe(fixture.proxy.counts().allowed);
+      const allowed = fixture.proxy.counts().allowed - before.allowed;
+      expect(allowed).toBeGreaterThanOrEqual(1);
+      expect(fixture.proxy.counts().refused).toBe(before.refused);
+      expect(fixture.dialled() - before.dialled).toBe(allowed);
     }, 120_000);
 
     // #4885: the same registry, first without its certificate authority. npm alone retried in silence
@@ -352,7 +361,6 @@ describe.skipIf(process.platform === "win32")(
       const scoped = await startScopeRegistry(fixture.root);
       releases.push(() => closeServer(scoped.server));
       const token = ["scope;token", "0123456789"].join("#");
-      const before = fixture.requests.length;
       const dependencies = { [PACKAGE]: VERSION, [SCOPED_PACKAGE]: VERSION };
       const outcome = await runDependencyBootstrap(
         { kind: "install", lockfile: "absent" },
@@ -372,13 +380,13 @@ describe.skipIf(process.platform === "win32")(
         }),
       );
       expect(outcome.summary).toMatchObject({ state: "installed", egress: { refused: 0 } });
-      expect(fixture.requests.length).toBeGreaterThan(before);
+      expect(fixture.requests.length).toBeGreaterThan(0);
       expect([...scoped.logins]).toEqual([`Bearer ${token}`]);
     }, 60_000);
 
     // The negative twin: the same install without the proxy credential reaches nothing.
     it("reaches the registry with nothing when the proxy credential is missing", async () => {
-      const before = { allowed: fixture.proxy.counts().allowed, requests: fixture.requests.length };
+      const before = { allowed: fixture.proxy.counts().allowed };
       const proxy = new URL(fixture.proxy.url).href;
       const unauthenticated = mkdtempSync(join(fixture.root, ".npm-anon-"));
       const userconfig = join(unauthenticated, ".npmrc");
@@ -387,12 +395,11 @@ describe.skipIf(process.platform === "win32")(
       const code = await npmInstall(fixture, {
         ...fixture.env,
         npm_config_userconfig: userconfig,
-        npm_config_cache: join(unauthenticated, "cache"),
       });
 
       expect(code).not.toBe(0);
       expect(fixture.proxy.counts().allowed).toBe(before.allowed);
-      expect(fixture.requests).toHaveLength(before.requests);
+      expect(fixture.requests).toEqual([]);
     }, 120_000);
   },
 );

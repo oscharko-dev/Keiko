@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "343cb54f08c2270a0581b3d73c2c7d372d0640ee7a98cf9bb4a9f68ca67b222e"
+    "catalogDigest": "ebba4783ae18d8923f9f18c94dc0db4bf5275ea3327b6869ad1362ae04fde052"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 873,
-    "proofCount": 899,
-    "resolvedProofCount": 899,
-    "failureClassCount": 455,
+    "operationCount": 877,
+    "proofCount": 903,
+    "resolvedProofCount": 903,
+    "failureClassCount": 456,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -468,6 +468,7 @@
         "coding-app-session.sent-picture.read",
         "coding-app-session.signed-out",
         "coding-app-session.tool-detail.read",
+        "coding-app-session.window-grant.state",
         "coding-context.github-authorization.changed",
         "coding-context.github-authorization.evaluated",
         "coding-context.github-remote.evaluated",
@@ -628,6 +629,7 @@
         "runtime.process-guard.seatbelt-fallback",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap",
+        "runtime.windows-start-check.completed",
         "task-workspace.binding-observer.failed",
         "task-workspace.identity.creation-time-probe",
         "task-workspace.lifecycle",
@@ -956,6 +958,7 @@
         "portable.launch.failed",
         "process.exiting",
         "process.fatal",
+        "project.launch-directory.seeded",
         "server-log.line-dropped",
         "server-log.safe-open",
         "server-log.target-mutated",
@@ -1025,6 +1028,7 @@
         "security.windows-lifecycle-opener.system-binary-missing",
         "security.windows-lifecycle-opener.system-root-refused",
         "security.windows-local-volume.refused",
+        "security.windows-owner-private.inspected",
         "security.windows-owner-private.refused",
         "security.windows-portable-alert.system-binary-missing",
         "security.windows-portable-alert.system-root-refused",
@@ -1517,6 +1521,7 @@
     "windows-system-binary-unavailable": ["runtime-packages.dependency-failure"],
     "windows-system-root-refused": ["runtime-packages.rejection"],
     "workspace-identity-capability": ["tools-workflows.dependency-failure"],
+    "project-launch-seed": ["lifecycle-crash.dependency-failure"],
     "project-removal": ["bff.dependency-failure"],
     "chat-deletion": ["bff.dependency-failure"],
     "workspace-reconnect": ["bff.dependency-failure"],
@@ -1685,7 +1690,8 @@
     "chat.regeneration.rejected.reason": ["packages/keiko-server/src/chat-activity.test.ts"],
     "chat.request.compatibility-retry.emitted-line": [
       "packages/keiko-model-gateway/src/openai-adapter.compat.test.ts",
-      "packages/keiko-model-gateway/src/openai-adapter.reasoning-preference.test.ts"
+      "packages/keiko-model-gateway/src/openai-adapter.reasoning-preference.test.ts",
+      "packages/keiko-model-gateway/src/openai-adapter.sampling.test.ts"
     ],
     "chat.request.dispatch.emitted-line": [
       "packages/keiko-model-gateway/src/openai-adapter.compat.test.ts",
@@ -2003,6 +2009,9 @@
     ],
     "coding-app-session.tool-detail.read.outcome": [
       "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"
+    ],
+    "coding-app-session.window-grant.state.observation": [
+      "packages/keiko-server/src/coding-app-session/windowRenewal.test.ts"
     ],
     "coding-context.github-authorization.changed.line": [
       "packages/keiko-server/src/coding-context/githubAuthorizationRoutes.test.ts"
@@ -3630,6 +3639,7 @@
     "process.heartbeat.event-loop": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
     "process.started.runtime": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
     "process.started.configuration": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
+    "project.launch-directory.seeded.outcome": ["packages/keiko-server/src/deps-activity.test.ts"],
     "project.removal.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "project.workspace.reconnect.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "reference-id.exhausted.line": ["packages/keiko-server/src/reference-id.test.ts"],
@@ -3672,6 +3682,9 @@
       "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
     ],
     "runtime.process-guard.unguarded-reap.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
+    ],
+    "runtime.windows-start-check.completed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
     ],
     "search.answer.assessed.line": ["packages/keiko-server/src/grounded-citation-log.test.ts"],
@@ -3861,6 +3874,9 @@
     ],
     "security.windows-local-volume.refused.phase": [
       "packages/keiko-security/src/windows-local-volume.test.ts"
+    ],
+    "security.windows-owner-private.inspected.line": [
+      "packages/keiko-security/src/windows-owner-private.test.ts"
     ],
     "security.windows-owner-private.refused.phase": [
       "packages/keiko-security/src/windows-owner-private.test.ts"

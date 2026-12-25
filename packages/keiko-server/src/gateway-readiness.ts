@@ -1,6 +1,11 @@
 import { raceAbortDeadline, type AbortDeadlineOptions } from "./abort-race.js";
 import type { IncomingMessage } from "node:http";
-import { TimeoutError, TransportError } from "@oscharko-dev/keiko-security/errors/gateway";
+import {
+  CallerDeadlineError,
+  CancelledError,
+  TimeoutError,
+  TransportError,
+} from "@oscharko-dev/keiko-security/errors/gateway";
 import {
   isConversationEligibleModel,
   listConfiguredCapabilities,
@@ -24,6 +29,7 @@ import {
   PROBE_GATEWAY_BUSY_WARNING,
   PROBE_TIMED_OUT_WARNING,
   PROBE_UNREACHABLE_WARNING,
+  PROBE_STOPPED_WARNING,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   GatewayReadinessOptions,
@@ -1328,6 +1334,8 @@ async function probeConfiguredEmbedding(
       reuse,
       () => reserveEmbeddingProbe(deps, config, provider, correlationId, reuse === "connection"),
     );
+    if (!outcome.ok && outcome.reason === "cancelled")
+      return reportCancelledRetrievalProbe(deps, correlationId, "embedding", start);
     return embeddingCapabilityResult(outcome, start);
   } catch (probeError) {
     return reportProbeFailure(
@@ -1405,6 +1413,8 @@ async function probeReranker(
       fetchImpl: deps.gatewayReadinessFetch,
       signal: deps.gatewayReadinessSignal,
     });
+    if (selection.diagnostics.failureKind === "cancelled")
+      return reportCancelledRetrievalProbe(deps, correlationId, "reranker", start);
     return rerankerSelectionResult(selection, start);
   } catch (probeError) {
     return reportProbeFailure(
@@ -1416,6 +1426,23 @@ async function probeReranker(
       probeError,
     );
   }
+}
+
+// The embedding and rerank ports answer with a closed outcome instead of throwing.
+function reportCancelledRetrievalProbe(
+  deps: UiHandlerDeps,
+  correlationId: string,
+  name: "embedding" | "reranker",
+  start: number,
+): GatewayReadinessProbeResult {
+  return reportProbeFailure(
+    deps,
+    correlationId,
+    name,
+    start,
+    "The readiness request was cancelled.",
+    new CancelledError("Readiness request cancelled."),
+  );
 }
 
 function result(
@@ -1524,6 +1551,18 @@ function nativeProbeAbortReason(error: unknown): unknown {
   return error;
 }
 
+// Whether Keiko, not the gateway, ended this probe. The probe's own timer and a caller's deadline
+// both fire a TimeoutError, so the reason is matched by identity: a later cancellation never hides a
+// provider that really stayed silent.
+function keikoEndedProbe(failure: unknown, signal: AbortSignal | undefined): boolean {
+  if (failure instanceof CallerDeadlineError || failure instanceof CancelledError) return true;
+  return (
+    signal?.aborted === true &&
+    (Object.is(failure, signal.reason) ||
+      (failure instanceof Error && failure.name === "AbortError"))
+  );
+}
+
 // Every probe's `catch` used to collapse an actionable cause — an auth rejection, a DNS/TLS failure,
 // a missing model — into the same two operator-facing sentences, and nothing anywhere else recorded
 // it. A readiness run is the product's ONLY live evidence about the gateway (F-01), so an
@@ -1540,8 +1579,12 @@ function reportProbeFailure(
   evidence: string,
   probeError: unknown,
 ): GatewayReadinessProbeResult {
-  const failure = nativeProbeAbortReason(probeError);
-  const warning = providerWarning(failure);
+  const cause = nativeProbeAbortReason(probeError);
+  const stopped = keikoEndedProbe(cause, deps.gatewayReadinessSignal);
+  const failure = stopped
+    ? new DOMException("Gateway readiness probe cancelled.", "AbortError")
+    : cause;
+  const warning = stopped ? PROBE_STOPPED_WARNING : providerWarning(failure);
   const record = serverDiagnosticFromError({
     correlationId,
     operation: "gateway.readiness",
@@ -1551,21 +1594,17 @@ function reportProbeFailure(
     redact: (message): string => String(deps.redactor(message)),
   });
   // #4115: a probe that outwaited a busy provider is a warning, not a gateway error.
-  emitServerDiagnostic(deps.diagnostics, probeFailureRecord(deps, record, warning));
+  emitServerDiagnostic(deps.diagnostics, probeFailureRecord(stopped, record, warning));
   return result(name, "failed", start, evidence, warning);
 }
 
-// A probe the server itself cancelled (shutdown, a replaced configuration) ended because Keiko
-// stopped it, not because the gateway failed: the readiness signal is already aborted and the
-// failure is an abort. That is a closed warning outcome, never an error that opens an incident.
+// A probe Keiko ended itself is a closed cancellation outcome, never an error that opens an incident.
 function probeFailureRecord(
-  deps: UiHandlerDeps,
+  stopped: boolean,
   record: ServerDiagnosticRecord,
   warning: string,
 ): ServerDiagnosticRecord {
-  if (deps.gatewayReadinessSignal?.aborted === true && record.errorClass === "AbortError") {
-    return { ...record, diagnosticOutcome: "request-cancelled" };
-  }
+  if (stopped) return { ...record, diagnosticOutcome: "request-cancelled" };
   return busySignal(warning) === undefined
     ? record
     : { ...record, diagnosticOutcome: "provider-busy" };
@@ -2877,11 +2916,11 @@ function reconcileContextWindowReadiness(
 // probed on every request — and a model whose probe refuted tool calling, or that is no chat
 // model, is never probed from here.
 const WORKBENCH_REPROBE_COOLDOWN_MS = 6 * 60 * 60 * 1_000;
-// #3591 (1.1.7): a probe the gateway never answered is not a verdict. It used to hold the six-hour
-// cooldown, so one slow answer at peak load locked the Workbench out with no operator remedy but
-// a restart. An inconclusive run is checked again when someone asks — the Workbench opening or a
-// model chosen in its picker, a page load, a restart — never by a passive read or a timer
-// (customer 1.3.4); this much quiet only absorbs a burst of such requests.
+// #3591 (1.1.7): a check that ended without a verdict (no answer, a refused request) is not a
+// refusal. It used to hold the six-hour cooldown, so one slow answer at peak load locked the
+// Workbench out with no operator remedy but a restart. An inconclusive run is checked again when
+// someone asks (`check=1`), never by a passive read or a timer (customer 1.3.4); this much quiet
+// only absorbs a burst of such requests.
 export const WORKBENCH_INCONCLUSIVE_REPROBE_COOLDOWN_MS = 60_000;
 type WorkbenchProbeOutcome = "proven" | "refuted" | "inconclusive" | "stale";
 interface WorkbenchProbeEntry {
@@ -3002,7 +3041,7 @@ function deploymentProbeKey(config: GatewayConfig, modelId: string): string {
 
 /**
  * Whether the Workbench's automatic verification of this model is running right now: queued or in
- * flight. A probe the gateway never answered is settled: nothing runs until someone asks again, so
+ * flight. A check that ended without a verdict is settled: nothing runs until someone asks again, so
  * the Workbench never shows a check that is not happening (customer 1.3.4).
  */
 export function isCodingWorkbenchProbePending(config: GatewayConfig, modelId: string): boolean {
@@ -3031,23 +3070,6 @@ export function isToolCallingRenewalPending(config: GatewayConfig, modelId: stri
   );
 }
 
-/**
- * Whether the latest Workbench verification of this model ended without an answer from the gateway
- * (a timeout, a busy or unreachable gateway). That is no verdict: the model is neither proven nor
- * refuted, and it is checked again when someone asks.
- */
-export function isCodingWorkbenchProbeUnanswered(config: GatewayConfig, modelId: string): boolean {
-  const entry = workbenchProbes.get(deploymentProbeKey(config, modelId));
-  return entry?.settled === true && entry.outcome === "inconclusive";
-}
-
-/** Whether any model the Workbench could still elect ended its latest verification unanswered. */
-export function isAnyCodingWorkbenchProbeUnanswered(config: GatewayConfig): boolean {
-  return config.providers.some((provider) =>
-    isCodingWorkbenchProbeUnanswered(config, provider.modelId),
-  );
-}
-
 function workbenchProbeOutcome(
   report: Awaited<ReturnType<typeof runGatewayReadiness>>,
   target: WorkbenchProbeTarget,
@@ -3055,15 +3077,14 @@ function workbenchProbeOutcome(
   if ("status" in report) return "inconclusive";
   const results = target.probes.map((name) => report.probes.find((probe) => probe.name === name));
   if (results.every((probe) => probe?.status === "passed")) return "proven";
-  if (
-    results.some(
-      (probe) =>
-        probe?.name === "tool_calling" &&
-        (probe.status === "failed" || probe.status === "unsupported") &&
-        !probeInconclusive(probe),
-    )
-  )
-    return "refuted";
+  const tool = results.find((probe) => probe?.name === "tool_calling");
+  if (tool !== undefined && tool.status !== "passed") {
+    // Only a stored verdict refutes. A check that ended without one (a refused credential, a
+    // refused forced call) can be asked again, or "Check tool calling" would do nothing for hours.
+    return tool.status === "unsupported" && tool.capabilityObservation === false
+      ? "refuted"
+      : "inconclusive";
+  }
   // Where chat was asked, a target probe is skipped when it fails: a gateway that never answered
   // has not refuted anything either.
   if (report.probes.some(probeInconclusive)) return "inconclusive";
@@ -3136,12 +3157,12 @@ async function runWorkbenchProbe(
 
 interface WorkbenchProbeRequest {
   readonly prioritized?: boolean;
-  /** Someone asked: a probe the gateway never answered may run again. */
+  /** Someone asked: a check that ended without a verdict may run again. */
   readonly retryUnanswered?: boolean;
 }
 
 // A passive read runs a model's first probe, a stale one and a verdict past its cooldown; only a
-// request that asks retries a probe the gateway never answered.
+// request that asks retries a check that ended without a verdict.
 function workbenchProbeDue(entry: WorkbenchProbeEntry, retryUnanswered: boolean): boolean {
   if (!entry.settled) return false;
   if (entry.outcome === "stale") return true;

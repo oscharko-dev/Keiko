@@ -313,7 +313,7 @@ describe("dev quality workflows", () => {
     // A rule engine change is checked over every source file in its own job, beside Core quality,
     // whose bound the whole-tree analysis outlasted (#4667); the aggregate requires its success.
     const engine = ciWorkflow.jobs["sonar-rules-engine"];
-    expect(engine.needs).toBe("verified-tree");
+    expect(engine.needs).toEqual(["verified-tree", "coverage-first"]);
     expect(engine["timeout-minutes"]).toBe(75);
     // The type-aware rules read keiko-ui's imports of the shared packages through their built
     // declarations, so the packages are built first, as Core quality's typecheck builds them.
@@ -642,8 +642,10 @@ describe("dev quality workflows", () => {
       // bound to the tree by a signed statement; without them it verifies and measures as always.
       const provable = ["coverage-packages", "coverage-ui", "coverage-scripts"].includes(jobName);
       const unproven = provable ? "steps.mac-proof.outputs.restored != 'true' && " : "";
+      // The macOS smoke leg our Mac proved runs nothing of the candidate at all.
+      const proven = jobName === "cross-platform-smoke" ? "env.OURS != 'true' && " : unproven;
       expect(candidateCheck, `${jobName} must verify its candidate`).toMatchObject({
-        if: `\${{ ${unproven}github.event_name == 'pull_request' }}`,
+        if: `\${{ ${proven}github.event_name == 'pull_request' }}`,
         env: {
           KEIKO_CANDIDATE_BASE_SHA: "${{ github.event.pull_request.base.sha }}",
           KEIKO_CANDIDATE_HEAD_SHA: "${{ github.event.pull_request.head.sha }}",

@@ -30,7 +30,7 @@ import { basename, dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import type { McpServerDefinition, VerificationKind } from "@oscharko-dev/keiko-contracts";
 import { isGatewayNativeToolAdvertisement } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import {
@@ -48,7 +48,12 @@ import {
   realNativeRuntime,
 } from "../tool-catalog/__fixtures__/nativeEffectRuntimeFixture.js";
 import { releaseNativeToolWrites } from "./nativeWriteGate.js";
-import { stagedFunctionalPortable } from "./opencodeFunctionalHarness/_support.js";
+import {
+  openCodeFixtureSecrets,
+  portableStage,
+  routeReportingFetch,
+  stagedFunctionalPortable,
+} from "./opencodeFunctionalHarness/_support.js";
 import { createOpenCodeV2ApprovalRequests } from "./opencodeV2ApprovalRequests.js";
 import {
   createAndEchoV2Session,
@@ -798,21 +803,28 @@ async function withRun(
     mcp,
   );
   try {
+    const request = routeReportingFetch(launched.child, {
+      secrets: openCodeFixtureSecrets(launched.password, GATEWAY_CAPABILITY, FACADE_CAPABILITY),
+    });
     const endpoint = await childEndpoint(launched.child);
-    const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
+    const client = createOpenCodeV2HttpClient({
+      endpoint,
+      password: launched.password,
+      fetch: request,
+    });
     await assertRealBinaryOpenCodeIdentity(client);
     const session = await client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     const location = `location%5Bdirectory%5D=${encodeURIComponent(fixture.workspace)}`;
     const authorization = `Basic ${Buffer.from(`opencode:${launched.password}`).toString("base64")}`;
     const raw: Run["raw"] = async (path) => {
-      const response = await fetch(`${endpoint}${path}?${location}`, {
+      const response = await request(`${endpoint}${path}?${location}`, {
         headers: { Authorization: authorization },
       });
       return (await response.json()) as unknown;
     };
     const post: Run["post"] = async (path, body) => {
-      const response = await fetch(`${endpoint}${path}?${location}`, {
+      const response = await request(`${endpoint}${path}?${location}`, {
         method: "POST",
         headers: { Authorization: authorization, "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -2055,14 +2067,23 @@ function bindFileBridge(
   );
 }
 
+type FilePortable = ReturnType<typeof stagedFunctionalPortable>;
+
+const filePortable = portableStage<FilePortable>((testRoot) => {
+  if (!RESOURCE_ROOT) throw new Error("fixture-root-missing");
+  const root = basename(RESOURCE_ROOT) === "payload" ? dirname(RESOURCE_ROOT) : RESOURCE_ROOT;
+  return stagedFunctionalPortable(testRoot, root);
+});
+afterAll(() => {
+  filePortable.dispose();
+});
+
 function fileRegistration(
   fixture: Fixture,
   owner: NativeOwner,
   launched: Launched,
+  portable: FilePortable,
 ): ReturnType<typeof preparedRun> {
-  if (!RESOURCE_ROOT) throw new Error("fixture-root-missing");
-  const root = basename(RESOURCE_ROOT) === "payload" ? dirname(RESOURCE_ROOT) : RESOURCE_ROOT;
-  const portable = stagedFunctionalPortable(fixture.root, root);
   const config = readFileSync(join(openCodeConfigDirectory(fixture.state), "opencode.json"));
   const { runId, workspaceRoot } = owner.context();
   if (!runId || workspaceRoot !== fixture.workspace) throw new Error("fixture-owner-mismatch");
@@ -2177,6 +2198,15 @@ async function withFileTurn(
   body: (run: FileTurn) => Promise<void>,
   runId = "run-4934",
 ): Promise<void> {
+  await filePortable.before((portable) => stagedFileTurn(portable, alias, body, runId));
+}
+
+async function stagedFileTurn(
+  portable: FilePortable,
+  alias: "coding" | "gpt-5-fixture",
+  body: (run: FileTurn) => Promise<void>,
+  runId: string,
+): Promise<void> {
   const { owner, evidence } = mintFileOwner(runId);
   const servers: Stub[] = [];
   let launched: Launched | undefined;
@@ -2198,12 +2228,19 @@ async function withFileTurn(
       owner,
       alias === "coding" ? undefined : alias,
     );
+    const request = routeReportingFetch(launched.child, {
+      secrets: openCodeFixtureSecrets(launched.password, GATEWAY_CAPABILITY, owner.capability),
+    });
     const endpoint = await childEndpoint(launched.child);
-    const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
+    const client = createOpenCodeV2HttpClient({
+      endpoint,
+      password: launched.password,
+      fetch: request,
+    });
     await assertRealBinaryOpenCodeIdentity(client);
     const sessionId = await createAndEchoV2Session(client, fixture.workspace, undefined);
     if (!sessionId) throw new Error("fixture-session-invalid");
-    run = fileRegistration(fixture, owner, launched);
+    run = fileRegistration(fixture, owner, launched, portable);
     run.client = client;
     run.sessionId = sessionId;
     run.ready = true;

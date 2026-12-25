@@ -18,7 +18,7 @@ export interface RerankInput<P> {
   // is deferred (""). Falls back to Buffer.byteLength(redactedText) when omitted.
   readonly engineScore: number; // native within-engine relevance (used ONLY for within-engine rank)
   readonly sourceLabel: string;
-  readonly tieKey: string; // stable, unique-within-kind key for deterministic tie-break
+  readonly tieKey: string; // stable tie-break, unique among equal engineScores of a kind
   readonly continuityReferenceKey?: string;
   readonly payload: P; // opaque; returned on the selected candidates for citation building
 }

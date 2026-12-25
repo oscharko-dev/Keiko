@@ -1,5 +1,6 @@
 "use client";
 
+import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -38,6 +39,7 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import { RetryMessage } from "./CodingWorkbenchChanges";
 import {
   RepositoryAddDialog,
@@ -72,6 +74,8 @@ function useGitRepositoryCatalog(refreshKey: string | undefined): CatalogState {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const request = useRef(0);
+  // A list refused without a connected browser is read again once the window has a session.
+  const sessions = useCodingAppSessionRedemptions();
   const reload = useCallback((): void => {
     const sequence = ++request.current;
     setLoading(true);
@@ -95,7 +99,7 @@ function useGitRepositoryCatalog(refreshKey: string | undefined): CatalogState {
     return (): void => {
       request.current += 1;
     };
-  }, [reload, refreshKey]);
+  }, [reload, refreshKey, sessions]);
   return { repositories, loading, error, reload };
 }
 
@@ -630,6 +634,9 @@ function SelectorNotice({
   readonly onRetryCatalog: () => void;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  // Without a connection the list cannot be read; the one connection notice says what to do.
+  const held = useHeldNotice("checkout", catalogError);
+  if (held) return null;
   if (catalogError) {
     return (
       <RetryMessage

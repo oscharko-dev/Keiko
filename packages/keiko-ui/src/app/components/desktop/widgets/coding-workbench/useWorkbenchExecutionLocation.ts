@@ -149,7 +149,7 @@ async function bindWorktree(
   isCurrent: () => boolean,
   fresh: boolean,
 ): Promise<CheckoutWriteResult> {
-  const taskId = codingWorkbenchSetupTaskId(branch);
+  const taskId = codingWorkbenchSetupTaskId(branch, workbenchSlot);
   const input = {
     root,
     baseBranch: branch,

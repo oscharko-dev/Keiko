@@ -1021,7 +1021,8 @@ class CircuitAdmissionRefusal extends CircuitOpenError {
   }
 }
 
-class AdmissionBudgetExhausted extends TimeoutError {
+// Keiko's own budget ran out before anything was sent, so the provider is not blamed for it.
+class AdmissionBudgetExhausted extends CallerDeadlineError {
   constructor(readonly originalError: Error | undefined) {
     super("request budget exhausted before provider admission");
   }

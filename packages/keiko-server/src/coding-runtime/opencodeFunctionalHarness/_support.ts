@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
+import type { EventEmitter } from "node:events";
 import { ScriptedGovernedTools, type ScriptedToolPhase } from "./_governedTools.js";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import {
@@ -7,17 +8,23 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
+  realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
 import { OPENCODE_NATIVE_REQUIRED_PLUGINS } from "../opencodeNativePluginReadiness.js";
 import type { AddressInfo, Socket } from "node:net";
 import { dirname, join, relative, resolve } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 
 import type { UpdatePortableTarget } from "@oscharko-dev/keiko-contracts";
+import { redact } from "@oscharko-dev/keiko-security";
 import { planLongLivedRuntimeSandbox } from "@oscharko-dev/keiko-sandbox";
 
 import type { PortableSidecarRuntimeVerification } from "../../update-portable-sidecar-verification.js";
@@ -131,6 +138,172 @@ export function stagedFunctionalPortable(
     qualification: qualification(target),
     nativeHelperPath: join(installRoot, "runtime", "native", "functional-not-used"),
   };
+}
+
+export interface PortableStage<P> {
+  /** Stages on the first call, then runs `open`, which may talk to a child. */
+  readonly before: <T>(open: (portable: P) => Promise<T>) => Promise<T>;
+  readonly dispose: () => void;
+}
+
+/**
+ * One staged portable per test file. Staging copies and hashes the real binary synchronously, for
+ * longer than OpenCode keeps an idle connection open, so it has to end before any client connects:
+ * otherwise the client reuses a connection the child closed during the block (ECONNRESET).
+ */
+export function portableStage<P>(stage: (testRoot: string) => P): PortableStage<P> {
+  let testRoot: string | undefined;
+  let staged: { readonly portable: P } | undefined;
+  return {
+    before: async <T>(open: (portable: P) => Promise<T>): Promise<T> => {
+      if (staged === undefined) {
+        testRoot ??= mkdtempSync(join(tmpdir(), "keiko-opencode-portable-"));
+        staged = { portable: stage(testRoot) };
+      }
+      return open(staged.portable);
+    },
+    dispose: (): void => {
+      if (testRoot !== undefined) rmSync(testRoot, { recursive: true, force: true });
+      testRoot = undefined;
+      staged = undefined;
+    },
+  };
+}
+
+const RETAINED_CHARS = 64 * 1_024;
+const TAIL_LINES = 10;
+const TAIL_BYTES = 2 * 1_024;
+const DEFAULT_SETTLE_MS = 1_000;
+
+export interface ObservedChild extends EventEmitter {
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  readonly stdout: Readable | null;
+  readonly stderr: Readable | null;
+}
+
+export interface RouteReportingOptions {
+  readonly secrets?: readonly string[];
+  readonly send?: typeof globalThis.fetch;
+  /** How long a failed request waits for a crashing child to report its exit and output. */
+  readonly settleMs?: number;
+}
+
+/** The server password, its Basic authorization form and the run's capabilities. */
+export function openCodeFixtureSecrets(
+  password: string,
+  ...capabilities: readonly string[]
+): readonly string[] {
+  const basic = Buffer.from(`opencode:${password}`).toString("base64");
+  return [password, basic, encodeURIComponent(basic), ...capabilities];
+}
+
+/**
+ * A client fetch whose transport failure names the route, the child's exit state and its last
+ * output. The message carries no query, header or body of the request. Create it right after the
+ * spawn: it keeps only what the child writes from then on.
+ */
+export function routeReportingFetch(
+  child: ObservedChild,
+  options: RouteReportingOptions = {},
+): typeof globalThis.fetch {
+  const { secrets = [], send = globalThis.fetch, settleMs = DEFAULT_SETTLE_MS } = options;
+  const tails = [
+    ["stdout", retainedOutput(child.stdout)],
+    ["stderr", retainedOutput(child.stderr)],
+  ] as const;
+  return async (input, init) => {
+    try {
+      return await send(input, init);
+    } catch (error) {
+      if (init?.signal?.aborted === true) throw error;
+      const url = new URL(input instanceof Request ? input.url : input);
+      const route = `${init?.method ?? "GET"} ${url.pathname}`;
+      await childClosed(child, settleMs);
+      const output = tails.map(([name, read]) => outputSection(name, read(), secrets)).join("");
+      throw new Error(
+        `opencode-request-failed ${route} ${transportCode(error)} child=${childState(child)}${output}`,
+        { cause: error },
+      );
+    }
+  };
+}
+
+// Each stream is retained apart, so a chunk of one can never split a secret written to the other.
+// A cut drops the partial first line, also what of it is still to come: half a secret would no
+// longer match its redaction.
+function retainedOutput(stream: Readable | null): () => string {
+  const decoder = new StringDecoder("utf8");
+  let retained = "";
+  let discarding = false;
+  stream?.on("data", (chunk: Buffer) => {
+    let text = decoder.write(chunk);
+    if (discarding) {
+      const end = text.indexOf("\n");
+      if (end === -1) return;
+      discarding = false;
+      text = text.slice(end + 1);
+    }
+    retained += text;
+    if (retained.length <= RETAINED_CHARS) return;
+    const cut = retained.slice(-RETAINED_CHARS);
+    const newline = cut.indexOf("\n");
+    discarding = newline === -1;
+    retained = discarding ? "" : cut.slice(newline + 1);
+  });
+  return () => retained;
+}
+
+// The connection resets before the process is reaped, so the exit state is not yet known then.
+// A child that still runs after the wait is an expected outcome: the report says so.
+async function childClosed(child: ObservedChild, settleMs: number): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const settle = (): void => {
+      clearTimeout(timer);
+      child.off("close", settle).off("error", settle);
+      resolve();
+    };
+    const timer = setTimeout(settle, settleMs);
+    child.once("close", settle).once("error", settle);
+  });
+}
+
+// Redacts the whole retained text first and bounds it afterwards, so no cut can expose a part.
+function outputSection(name: string, retained: string, secrets: readonly string[]): string {
+  const lines = withoutTemporaryPaths(redact(retained, secrets)).trimEnd().split("\n");
+  const bytes = Buffer.from(
+    lines
+      .slice(-TAIL_LINES)
+      .map((line) => `  | ${line}`)
+      .join("\n"),
+  );
+  if (retained.trim() === "") return "";
+  return `\nchild ${name}:\n${bytes.subarray(-TAIL_BYTES).toString("utf8")}`;
+}
+
+function withoutTemporaryPaths(text: string): string {
+  const roots = [tmpdir(), realpathSync(tmpdir()), "/private/var/folders", "/var/folders", "/tmp"];
+  const spellings = roots.flatMap((root) => [
+    root,
+    root.replaceAll("\\", "\\\\"),
+    encodeURIComponent(root),
+  ]);
+  const alternatives = [...new Set(spellings)]
+    .sort((a, b) => b.length - a.length)
+    .map((root) => root.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+    .join("|");
+  return text.replace(new RegExp(`(?:${alternatives})[^\\s"'\`&?]*`, "giu"), "<temp-path>");
+}
+
+function childState(child: ObservedChild): string {
+  if (child.signalCode !== null) return child.signalCode;
+  return child.exitCode === null ? "running" : `exit-${String(child.exitCode)}`;
+}
+
+function transportCode(error: unknown): string {
+  const cause = error instanceof Error ? (error.cause ?? error) : undefined;
+  const code = (cause as { readonly code?: unknown } | undefined)?.code;
+  return typeof code === "string" ? code : "no-code";
 }
 
 /**

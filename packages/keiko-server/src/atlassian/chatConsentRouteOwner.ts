@@ -32,6 +32,8 @@ export interface ChatConsentRouteOwner<Entry, Decision> {
 interface CurrentConsent<Entry> {
   readonly entry: Entry;
   readonly registry: AtlassianActionApprovalRegistry;
+  /** The caller admitted to a retained review, where the check had one to admit. */
+  readonly sessionId?: string | undefined;
 }
 const FAILURES = {
   "read-grant": {
@@ -77,17 +79,22 @@ export function currentChatConsent<Entry, Decision>(
   const entry = owner.retained(registry, id, correlation);
   if (entry === undefined || !owner.isCurrent(deps, entry, nowIso, correlation)) return undefined;
   // Resolve the retained worker's session last, after current-state observation and body reads.
+  let sessionId: string | undefined;
   if (
     owner.phase === "write-approval" &&
     !chatApprovalDecisionIsLive(
       deps.store,
       id,
-      () => resolveAppSessionReadAuthority(deps, ctx.req)?.sessionId,
+      () => {
+        const caller = resolveAppSessionReadAuthority(deps, ctx.req);
+        sessionId = caller?.sessionId;
+        return caller;
+      },
       observe,
     )
   )
     return undefined;
-  return { entry, registry };
+  return { entry, registry, sessionId };
 }
 
 export function getChatConsent<Entry, Decision>(
@@ -115,6 +122,8 @@ export async function readCurrentChatDecision<Entry, Decision>(
       readonly registry: AtlassianActionApprovalRegistry;
       readonly value: Decision;
       readonly nowIso: string;
+      /** The app session that decides, so the decision is recorded with its maker. */
+      readonly sessionId: string | undefined;
     }
   | { readonly ok: false; readonly response: RouteResult }
 > {
@@ -127,22 +136,29 @@ export async function readCurrentChatDecision<Entry, Decision>(
   const current = currentChatConsent(ctx, deps, owner, nowIso);
   if (current === undefined)
     return { ok: false, response: chatConsentFailure(ctx, owner.phase, 404) };
-  return { ok: true, ...current, value: parsed.value, nowIso };
+  // A retained review names the very caller that was admitted; no second resolution can differ.
+  const sessionId = current.sessionId ?? resolveAppSessionReadAuthority(deps, ctx.req)?.sessionId;
+  return { ok: true, ...current, value: parsed.value, nowIso, sessionId };
 }
 
 /** Both decision endpoints share parsing, custody and current-authority revalidation. */
 export function decideChatConsent<Entry, Decision>(
   owner: ChatConsentRouteOwner<Entry, Decision>,
   decide: (
-    current: CurrentConsent<Entry> & { readonly value: Decision; readonly nowIso: string },
+    current: CurrentConsent<Entry> & {
+      readonly value: Decision;
+      readonly nowIso: string;
+      readonly sessionId: string | undefined;
+    },
     ctx: RouteContext,
+    deps: UiHandlerDeps,
   ) => RouteResult,
 ): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
   return async (ctx, deps): Promise<RouteResult> => {
     const parsed = await readCurrentChatDecision(ctx, deps, owner);
     if (!parsed.ok) return parsed.response;
     return owner.matchesDecision(parsed.entry, parsed.value)
-      ? decide(parsed, ctx)
+      ? decide(parsed, ctx, deps)
       : chatConsentFailure(ctx, owner.phase, 409);
   };
 }

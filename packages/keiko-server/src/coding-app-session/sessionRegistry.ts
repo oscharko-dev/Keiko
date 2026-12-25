@@ -63,6 +63,8 @@ export const SESSION_EXPIRY_REFUSAL_REASONS: ReadonlySet<SessionProofRefusalReas
 export interface SessionProofObservation {
   readonly correlationId?: string;
   readonly purpose?: "verification" | "inspection" | "repair" | "operation" | "rotation";
+  /** The operation only keeps the session; whether it is running work is decided elsewhere. */
+  readonly holdOnly?: boolean;
   readonly presentedProofCount?: number;
   readonly distinctProofCount?: number;
   readonly onRefusal?: (reason: SessionProofRefusalReason) => void;
@@ -83,6 +85,8 @@ export interface SessionRegistry {
   readonly mintForApproval: (
     principalLabel: string,
     approval: SessionApprovalBinding,
+    /** Renewal only: an id this process issued and no longer holds is opened again. */
+    resumeSessionId?: string,
   ) => SessionMint;
   readonly verify: (
     cookieToken: string | undefined,
@@ -123,6 +127,10 @@ export interface SessionRegistry {
   readonly revokeApproval: (approvalId: string) => number;
   /** Share an expiry observed by the browser-approval owner with every associated live session. */
   readonly expireApprovalsAt: (observedAtMs: number) => number;
+  /** Whether an explicit operation that is work is running right now. */
+  readonly hasActiveOperation: () => boolean;
+  /** The id behind the genuine cookie of a session that has ended; grants no authority. */
+  readonly provenSessionId: (cookieToken: string | undefined) => string | undefined;
   /** Valid sessions only: an expired entry that nothing has swept yet is not counted. */
   readonly sessionCount: () => number;
   /**
@@ -170,14 +178,15 @@ interface StoredSession {
   readonly principalLabel: string;
   readonly issuedAtMs: number;
   lastSeenAtMs: number;
-  activeOperationCount: number;
+  /** Shared across rotations; a session opened again by renewal starts its own. */
+  operations: { count: number };
   readonly rotationCount: number;
   readonly approval?: SessionApprovalBinding;
   admission?: AbortController | undefined;
 }
 
 interface SessionIssue {
-  readonly activeOperationCount?: number;
+  readonly operations?: { count: number };
   readonly sessionId: string;
   readonly principalLabel: string;
   readonly rotationCount: number;
@@ -186,12 +195,19 @@ interface SessionIssue {
   readonly approval?: SessionApprovalBinding;
 }
 
+interface IssuedSession {
+  readonly rotationCount: number;
+  readonly secretHash: Buffer;
+}
+
 interface RegistryState {
   readonly activityLog?: ServerLogSink | undefined;
   readonly observeApprovalExpiry?: ((observedAtMs: number) => void) | undefined;
   readonly sessions: Map<string, StoredSession>;
-  /** Ids (never secrets) of the sessions this process issued, bounded, oldest forgotten first. */
-  readonly issuedSessionIds: Set<string>;
+  /** The sessions this process issued (no secrets in clear), bounded, oldest forgotten first. */
+  readonly issuedSessionIds: Map<string, IssuedSession>;
+  /** Explicit operations that are work, counted until released even past their session's end. */
+  workOperations: number;
   readonly now: () => number;
   readonly idleTtlMs: number;
   readonly absoluteTtlMs: number;
@@ -392,7 +408,7 @@ function isExpired(state: RegistryState, stored: StoredSession, nowMs: number): 
   return (
     approvalExpired(stored, nowMs) ||
     nowMs - stored.issuedAtMs >= state.absoluteTtlMs ||
-    (stored.activeOperationCount === 0 && nowMs - stored.lastSeenAtMs >= state.idleTtlMs)
+    (stored.operations.count === 0 && nowMs - stored.lastSeenAtMs >= state.idleTtlMs)
   );
 }
 
@@ -405,6 +421,17 @@ function countValidSessions(state: RegistryState): number {
   let valid = 0;
   for (const stored of state.sessions.values()) if (!isExpired(state, stored, nowMs)) valid += 1;
   return valid;
+}
+
+// The session this cookie was the latest proof of, live or ended; it authorizes nothing.
+function provenSessionId(state: RegistryState, cookieToken?: string): string | undefined {
+  const parsed = cookieToken === undefined ? undefined : parseCookieToken(cookieToken);
+  if (parsed === undefined) return undefined;
+  const issued = state.issuedSessionIds.get(parsed.sessionId);
+  if (issued === undefined) return undefined;
+  return timingSafeEqual(saltedHash(state.salt, parsed.secret), issued.secretHash)
+    ? parsed.sessionId
+    : undefined;
 }
 
 function approvalExpired(stored: StoredSession, nowMs: number): boolean {
@@ -460,7 +487,7 @@ function evictOldestIfFull(state: RegistryState): NonNullable<SessionMint["capac
   if (state.sessions.size < state.maxSessions)
     return { expiredSessionCount, evictedSessionClass: "none" };
   const candidates = [...state.sessions.values()];
-  const inactive = candidates.filter((stored) => stored.activeOperationCount === 0);
+  const inactive = candidates.filter((stored) => stored.operations.count === 0);
   let oldest: StoredSession | undefined;
   for (const stored of inactive.length > 0 ? inactive : candidates) {
     if (oldest === undefined || stored.lastSeenAtMs < oldest.lastSeenAtMs) oldest = stored;
@@ -474,11 +501,12 @@ function storeSession(state: RegistryState, issue: SessionIssue): SessionMint {
   const stored: StoredSession = {
     ...issue,
     secretHash: saltedHash(state.salt, secret),
-    activeOperationCount: issue.activeOperationCount ?? 0,
+    operations: issue.operations ?? { count: 0 },
     ...(issue.approval === undefined ? {} : { approval: { ...issue.approval } }),
   };
   const previous = state.sessions.get(issue.sessionId);
   state.sessions.set(issue.sessionId, stored);
+  rememberIssuedSession(state, stored);
   previous?.admission?.abort();
   return { session: describe(stored), cookieToken: `${issue.sessionId}.${secret}` };
 }
@@ -487,23 +515,32 @@ function mintSession(
   state: RegistryState,
   principalLabel: string,
   approval?: SessionApprovalBinding,
+  resumeSessionId?: string,
 ): SessionMint {
   const issuedAtMs = state.now();
   assertApprovalBinding(approval, issuedAtMs);
   const capacityDecision = evictOldestIfFull(state);
-  const sessionId = state.mintSessionId();
-  rememberIssuedSessionId(state, sessionId);
+  const resumed = resumableSessionId(state, resumeSessionId);
+  const sessionId = resumed ?? state.mintSessionId();
+  // A resumed id continues its rotations, so nothing bound to the earlier proof matches again.
+  const previous = resumed === undefined ? undefined : state.issuedSessionIds.get(resumed);
+  const rotationCount = previous === undefined ? 0 : previous.rotationCount + 1;
   return {
     ...storeSession(state, {
       sessionId,
       principalLabel,
-      rotationCount: 0,
+      rotationCount,
       issuedAtMs,
       lastSeenAtMs: issuedAtMs,
       ...(approval === undefined ? {} : { approval }),
     }),
     capacityDecision,
   };
+}
+
+function resumableSessionId(state: RegistryState, sessionId?: string): string | undefined {
+  if (sessionId === undefined || state.sessions.has(sessionId)) return undefined;
+  return state.issuedSessionIds.has(sessionId) ? sessionId : undefined;
 }
 
 function assertApprovalBinding(approval: SessionApprovalBinding | undefined, nowMs: number): void {
@@ -584,10 +621,12 @@ function verifyForCookieRepair(
   );
 }
 
-function rememberIssuedSessionId(state: RegistryState, sessionId: string): void {
-  state.issuedSessionIds.add(sessionId);
+function rememberIssuedSession(state: RegistryState, stored: StoredSession): void {
+  const { sessionId, rotationCount, secretHash } = stored;
+  state.issuedSessionIds.delete(sessionId);
+  state.issuedSessionIds.set(sessionId, { rotationCount, secretHash });
   if (state.issuedSessionIds.size <= MAX_REMEMBERED_SESSION_IDS) return;
-  const oldest = state.issuedSessionIds.values().next();
+  const oldest = state.issuedSessionIds.keys().next();
   if (oldest.done !== true) state.issuedSessionIds.delete(oldest.value);
 }
 
@@ -683,12 +722,12 @@ function rotateSession(
     expireStoredSession(state, stored, nowMs);
     return undefined;
   }
-  if (onlyIfIdle && stored.activeOperationCount > 0) {
-    recordRotation(state, stored.activeOperationCount, correlationId);
+  if (onlyIfIdle && stored.operations.count > 0) {
+    recordRotation(state, stored.operations.count, correlationId);
     return undefined;
   }
   const mint = storeSession(state, {
-    activeOperationCount: stored.activeOperationCount,
+    operations: stored.operations,
     sessionId,
     principalLabel: stored.principalLabel,
     rotationCount: stored.rotationCount + 1,
@@ -708,14 +747,23 @@ function beginSessionOperation(
   if (session === undefined) return undefined;
   const stored = state.sessions.get(session.sessionId);
   if (stored === undefined) return undefined;
-  stored.activeOperationCount += 1;
+  return holdOperation(state, stored, observation.holdOnly !== true);
+}
+
+// The release belongs to the generation it was taken on (and its rotations), never to a session
+// that renewal later opened again under the same id.
+function holdOperation(state: RegistryState, stored: StoredSession, isWork: boolean): () => void {
+  const { operations, sessionId } = stored;
+  operations.count += 1;
+  if (isWork) state.workOperations += 1;
   let released = false;
   return (): void => {
     if (released) return;
     released = true;
-    const live = state.sessions.get(session.sessionId);
-    if (live === undefined) return;
-    live.activeOperationCount -= 1;
+    operations.count -= 1;
+    if (isWork) state.workOperations -= 1;
+    const live = state.sessions.get(sessionId);
+    if (live?.operations !== operations) return;
     const nowMs = state.now();
     if (approvalExpired(live, nowMs) || nowMs - live.issuedAtMs >= state.absoluteTtlMs) {
       expireStoredSession(state, live, nowMs);
@@ -728,7 +776,8 @@ function beginSessionOperation(
 function createRegistryState(deps: SessionRegistryDeps): RegistryState {
   return {
     sessions: new Map<string, StoredSession>(),
-    issuedSessionIds: new Set<string>(),
+    issuedSessionIds: new Map<string, IssuedSession>(),
+    workOperations: 0,
     activityLog: deps.activityLog,
     observeApprovalExpiry: deps.observeApprovalExpiry,
     now: deps.now ?? Date.now,
@@ -745,8 +794,8 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
   const state = createRegistryState(deps);
   return {
     mint: (principalLabel: string): SessionMint => mintSession(state, principalLabel),
-    mintForApproval: (principalLabel, approval): SessionMint =>
-      mintSession(state, principalLabel, approval),
+    mintForApproval: (principalLabel, approval, resumeSessionId): SessionMint =>
+      mintSession(state, principalLabel, approval, resumeSessionId),
     verify: (cookieToken, observation): AppSession | undefined =>
       verifySession(state, cookieToken, true, observation),
     inspect: (cookieToken, observation): AppSession | undefined =>
@@ -763,7 +812,7 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
       });
       return session === undefined
         ? undefined
-        : state.sessions.get(session.sessionId)?.activeOperationCount;
+        : state.sessions.get(session.sessionId)?.operations.count;
     },
     verifyForCookieRepair: (cookieToken, observation): number | undefined =>
       verifyForCookieRepair(state, cookieToken, observation),
@@ -784,6 +833,8 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
     revokeApproval: (approvalId: string): number => revokeApprovalSessions(state, approvalId),
     expireApprovalsAt: (observedAtMs: number): number =>
       expireApprovalSessions(state, observedAtMs),
+    hasActiveOperation: (): boolean => state.workOperations > 0,
+    provenSessionId: (cookieToken): string | undefined => provenSessionId(state, cookieToken),
     sessionCount: (): number => countValidSessions(state),
     proofStanding: (cookieToken): SessionProofStanding => proofStanding(state, cookieToken),
   };

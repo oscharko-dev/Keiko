@@ -18,16 +18,11 @@
 // credential never do. SDP payloads are opaque, `secret-bearing` strings to this module
 // (voice-protocol.ts redaction class): they are never logged or persisted here.
 
+import { classifyDispatchError, requestAbortKind } from "./caller-abort.js";
 import { apiKeyHeaderValue, trimTrailingSlash } from "./config.js";
 import { randomUUID } from "node:crypto";
 import { GATEWAY_VOICE_TIMEOUT_FLOOR_MS } from "./resilience.js";
-import {
-  gatewayFetch,
-  OutboundHttpEgressError,
-  readJsonCapped,
-  type GatewayFetchOptions,
-  type OutboundHttpEgressErrorCode,
-} from "./http.js";
+import { gatewayFetch, readJsonCapped, type GatewayFetchOptions } from "./http.js";
 import { resolveLogSink, type ModelGatewayLogSink } from "./observability.js";
 import type { OutboundHttpEgressConfig, RealtimeAuthMode } from "./types.js";
 import { providerSpeechLanguage } from "./provider-language.js";
@@ -161,17 +156,6 @@ export type RealtimeNegotiationErrorKind =
   | "tls-ca-failure"
   | "invalid-response";
 
-const OUTBOUND_NEGOTIATION_KINDS: Record<
-  OutboundHttpEgressErrorCode,
-  RealtimeNegotiationErrorKind
-> = {
-  PROXY_UNREACHABLE: "proxy-unreachable",
-  PROXY_AUTH_REQUIRED: "proxy-auth-required",
-  PROXY_EGRESS_FAILED: "proxy-egress-failed",
-  PROXY_BLOCKED_BY_POLICY: "proxy-blocked-by-policy",
-  TLS_CA_FAILURE: "tls-ca-failure",
-};
-
 function headerName(name: string | undefined): string {
   if (name === undefined || name.trim().length === 0) {
     return "authorization";
@@ -203,20 +187,6 @@ function classifyStatus(status: number): RealtimeNegotiationErrorKind | null {
   if (status === 400 || status === 422) return "negotiation-failed";
   if (status >= 400) return "transport";
   return null;
-}
-
-// Distinguishes our internal-timeout abort from a caller-driven cancellation, mirroring the
-// speech-to-text adapter so the BFF can tell a user-cancelled session apart from a hung provider.
-function classifyDispatchError(
-  error: unknown,
-  timeoutSignal: AbortSignal,
-  callerSignal: AbortSignal | undefined,
-): RealtimeNegotiationErrorKind {
-  if (callerSignal?.aborted === true) return "cancelled";
-  if (error instanceof OutboundHttpEgressError) return OUTBOUND_NEGOTIATION_KINDS[error.code];
-  if (timeoutSignal.aborted) return "timeout";
-  if (error instanceof DOMException && error.name === "TimeoutError") return "timeout";
-  return "transport";
 }
 
 interface BuiltRequest {
@@ -343,7 +313,7 @@ async function dispatch(
       ...transportOptions(request),
     });
   } catch (error) {
-    return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
+    return classifyDispatchError(error, built.signal, built.callerSignal);
   }
 }
 
@@ -481,7 +451,7 @@ async function requestEphemeralToken(
   } catch (error) {
     return {
       ok: false,
-      kind: classifyDispatchError(error, built.timeoutSignal, built.callerSignal),
+      kind: classifyDispatchError(error, built.signal, built.callerSignal),
     };
   }
 }
@@ -508,16 +478,19 @@ async function dispatchWithEphemeralToken(
       ...transportOptions(request),
     });
   } catch (error) {
-    return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
+    return classifyDispatchError(error, built.signal, built.callerSignal);
   }
 }
 
-async function decodeSuccess(response: Response): Promise<RealtimeNegotiationOutcome> {
+async function decodeSuccess(
+  response: Response,
+  built: BuiltRequest,
+): Promise<RealtimeNegotiationOutcome> {
   let answerSdp: string | null;
   try {
     answerSdp = await readSdpCapped(response);
   } catch {
-    return { ok: false, kind: "invalid-response" };
+    return { ok: false, kind: requestAbortKind(built) ?? "invalid-response" };
   }
   // A well-formed SDP answer begins with the version line "v=0"; reject anything else so a provider
   // error page or empty body never reaches the browser as a fake answer.
@@ -549,5 +522,5 @@ export async function requestRealtimeNegotiation(
     await discardBody(dispatched);
     return { ok: false, kind };
   }
-  return decodeSuccess(dispatched);
+  return decodeSuccess(dispatched, built);
 }

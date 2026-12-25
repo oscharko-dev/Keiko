@@ -80,6 +80,19 @@ describe.skipIf(process.platform === "win32")("the early Sonar signal", () => {
     expect(runner).toContain("if ((!new_lines)) && [[ ${#shell_files[@]} -gt 0 ]]; then");
   });
 
+  // SonarCloud publishes every analysis it is given on the pull request, and one without coverage
+  // reads as passed with 0.0 % coverage.
+  it("asks SonarCloud nothing and holds no credential", () => {
+    const text = JSON.stringify(job);
+
+    expect(text).not.toContain("sonar-scanner");
+    expect(text).not.toContain("secrets.");
+    expect(text).not.toContain("SONAR_TOKEN");
+    expect(job.concurrency).toBeUndefined();
+    expect(step.if).toBeUndefined();
+    expect(workflow.jobs["coverage-sonar"].needs).not.toContain("sonar-early");
+  });
+
   it("never turns the workflow run red and is no part of the required result", () => {
     expect(job["continue-on-error"]).toBe(true);
     expect(workflow.jobs.ci.needs).not.toContain("sonar-early");

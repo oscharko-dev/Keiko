@@ -138,16 +138,17 @@ describe("resolve-nightly-need", () => {
 });
 
 describe.each([
-  ["macos-native-boundary.yml", "native-boundary"],
-  ["windows-governed-checks.yml", "governed-checks"],
-])("the nightly start of %s", (file, job) => {
+  // The boundary also asks after the required macOS jobs of a pull request.
+  ["macos-native-boundary.yml", "native-boundary", ["nightly-need", "required-mac-jobs"]],
+  ["windows-governed-checks.yml", "governed-checks", "nightly-need"],
+])("the nightly start of %s", (file, job, needs) => {
   const workflow = parse(readFileSync(join(ROOT, ".github/workflows", file), "utf8"));
 
   it("asks only on the schedule, and runs whenever it got no yes", () => {
     const need = workflow.jobs["nightly-need"];
     expect(need.if).toBe("github.event_name == 'schedule'");
     expect(need.steps.at(-1).run).toBe(`node scripts/resolve-nightly-need.mjs ${file}`);
-    expect(workflow.jobs[job].needs).toBe("nightly-need");
+    expect(workflow.jobs[job].needs).toEqual(needs);
     expect(workflow.jobs[job].if).toBe(
       "${{ !cancelled() && needs.nightly-need.outputs.proven != 'true' }}",
     );

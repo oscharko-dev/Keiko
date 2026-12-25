@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/proc.h>
 #include <sys/proc_info.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -35,6 +36,11 @@ typedef struct {
 } keiko_macos_scope_member;
 
 typedef struct {
+  uint64_t unique_id;
+  pid_t pid;
+} keiko_macos_scope_zombie;
+
+typedef struct {
   keiko_macos_scope_member *members;
   size_t count;
   uint64_t coalition_id;
@@ -42,6 +48,9 @@ typedef struct {
   uint64_t root_unique_id;
   int failed;
   int incomplete;
+  /* Processes that were already zombies before the current list was taken. */
+  keiko_macos_scope_zombie *zombies;
+  size_t zombie_count;
 } keiko_macos_process_scope;
 
 static inline int keiko_macos_identity(pid_t pid, keiko_macos_process_identity *identity) {
@@ -66,6 +75,30 @@ static inline int keiko_macos_signal(const keiko_macos_scope_member *member, int
   return proc_signal_with_audittoken(&token, signal_number);
 }
 
+/* A zombie runs nothing, holds nothing and cannot fork; it only waits for its parent to collect
+ * it. XNU answers for it only when argument 1 asks to find zombies; the identity question of a
+ * scan gets ESRCH. Returns the zombie's kernel identity, or 0 when nothing proves one. */
+static inline uint64_t keiko_macos_zombie(pid_t pid) {
+  keiko_macos_process_identity identity;
+  struct proc_bsdshortinfo info;
+  memset(&identity, 0, sizeof(identity));
+  memset(&info, 0, sizeof(info));
+  if (proc_pidinfo(pid, KEIKO_MACOS_IDENTITY_FLAVOR, 1, &identity, sizeof(identity)) !=
+          (int)sizeof(identity) ||
+      proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 1, &info, sizeof(info)) != (int)sizeof(info) ||
+      info.pbsi_pid != (uint32_t)pid || info.pbsi_status != SZOMB) return 0;
+  return identity.unique_id;
+}
+
+/* Only a process that was a zombie before the list was taken may be passed over: one that exited
+ * after it may have left a child the list does not name. The identity rules out a reused pid. */
+static inline int keiko_macos_settled_zombie(const keiko_macos_process_scope *scope, pid_t pid) {
+  for (size_t index = 0; index < scope->zombie_count; ++index)
+    if (scope->zombies[index].pid == pid)
+      return keiko_macos_zombie(pid) == scope->zombies[index].unique_id;
+  return 0;
+}
+
 static inline int keiko_macos_observe_pid(keiko_macos_process_scope *scope, pid_t pid) {
   keiko_macos_process_identity before, after;
   uint64_t coalition;
@@ -74,7 +107,7 @@ static inline int keiko_macos_observe_pid(keiko_macos_process_scope *scope, pid_
   if (!keiko_macos_identity(pid, &before) || !keiko_macos_coalition(pid, &coalition) ||
       !keiko_macos_identity(pid, &after)) {
     if (errno != ESRCH) return 0;
-    scope->incomplete = 1;
+    if (!keiko_macos_settled_zombie(scope, pid)) scope->incomplete = 1;
     return 1;
   }
   if (before.unique_id != after.unique_id || before.version != after.version) {
@@ -87,21 +120,41 @@ static inline int keiko_macos_observe_pid(keiko_macos_process_scope *scope, pid_
   return 1;
 }
 
+/* The number of listed processes, or -1 when the list is not complete. */
+static inline int keiko_macos_list_pids(pid_t *pids) {
+  int bytes = proc_listpids(PROC_ALL_PIDS, 0, pids,
+                          KEIKO_MACOS_SCOPE_CAPACITY * (int)sizeof(*pids));
+  if (bytes <= 0 || bytes % (int)sizeof(*pids) != 0 ||
+      bytes >= KEIKO_MACOS_SCOPE_CAPACITY * (int)sizeof(*pids)) return -1;
+  return bytes / (int)sizeof(*pids);
+}
+
+static inline int keiko_macos_note_zombies(keiko_macos_process_scope *scope, pid_t *pids) {
+  int count = keiko_macos_list_pids(pids);
+  scope->zombie_count = 0;
+  for (int index = 0; index < count; ++index) {
+    uint64_t unique_id = pids[index] > 0 ? keiko_macos_zombie(pids[index]) : 0;
+    if (unique_id != 0)
+      scope->zombies[scope->zombie_count++] = (keiko_macos_scope_zombie){unique_id, pids[index]};
+  }
+  return count >= 0;
+}
+
 /* Read current kernel membership instead of a history of all host processes.
  * Missing intermediate parents neither lose an owned child nor make a foreign
  * orphan ambiguous. Incomplete reads still refuse a zero-live proof. */
 static inline int keiko_macos_scope_scan(keiko_macos_process_scope *scope, int baseline) {
   (void)baseline;
-  if (scope->failed || scope->coalition_id == 0 || scope->members == NULL) return 0;
+  if (scope->failed || scope->coalition_id == 0 || scope->members == NULL ||
+      scope->zombies == NULL) return 0;
   pid_t *pids = calloc(KEIKO_MACOS_SCOPE_CAPACITY, sizeof(*pids));
   if (pids == NULL) return 0;
   scope->count = 0;
   scope->incomplete = 0;
-  int bytes = proc_listpids(PROC_ALL_PIDS, 0, pids,
-                          KEIKO_MACOS_SCOPE_CAPACITY * (int)sizeof(*pids));
-  int result = bytes > 0 && bytes % (int)sizeof(*pids) == 0 &&
-               bytes < KEIKO_MACOS_SCOPE_CAPACITY * (int)sizeof(*pids);
-  for (int index = 0; result && index < bytes / (int)sizeof(*pids); ++index)
+  int result = keiko_macos_note_zombies(scope, pids);
+  int count = result ? keiko_macos_list_pids(pids) : -1;
+  if (count < 0) result = 0;
+  for (int index = 0; result && index < count; ++index)
     if (!keiko_macos_observe_pid(scope, pids[index])) result = 0;
   free(pids);
   if (!result) scope->failed = 1;
@@ -127,7 +180,8 @@ static inline int keiko_macos_scope_init(keiko_macos_process_scope *scope) {
       scope->coalition_id == bridge_coalition) return 0;
   scope->supervisor_unique_id = self.unique_id;
   scope->members = calloc(KEIKO_MACOS_SCOPE_CAPACITY, sizeof(*scope->members));
-  return scope->members != NULL && keiko_macos_scope_scan(scope, 1);
+  scope->zombies = calloc(KEIKO_MACOS_SCOPE_CAPACITY, sizeof(*scope->zombies));
+  return scope->members != NULL && scope->zombies != NULL && keiko_macos_scope_scan(scope, 1);
 }
 
 static inline int keiko_macos_scope_admit_root(keiko_macos_process_scope *scope, pid_t root) {
@@ -161,6 +215,7 @@ static inline int keiko_macos_scope_signal(keiko_macos_process_scope *scope, int
 
 static inline void keiko_macos_scope_destroy(keiko_macos_process_scope *scope) {
   free(scope->members);
+  free(scope->zombies);
   memset(scope, 0, sizeof(*scope));
 }
 

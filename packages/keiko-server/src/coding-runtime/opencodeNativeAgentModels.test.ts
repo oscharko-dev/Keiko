@@ -37,6 +37,7 @@ describe("per-agent gateway models", () => {
         },
       ],
       CATALOG,
+      new Set(["reviewer"]),
     );
     expect(binding).toEqual({
       models: CATALOG.models,
@@ -48,4 +49,26 @@ describe("per-agent gateway models", () => {
       refusedCount: 2,
     });
   });
+
+  // An override alone defines a bare agent, so a refused agent would come back without its rules.
+  it("gives a model to no project agent the run does not have", () => {
+    const binding = openCodeAgentModelBinding(
+      [{ agent: { guarded: { model: "gemma-small" }, general: { model: "gemma-small" } } }],
+      CATALOG,
+      new Set(),
+    );
+    expect(binding.agents).toEqual({ general: { model: "keiko-runtime/gemma-small" } });
+    expect(binding.refusedCount).toBe(1);
+  });
+});
+
+it("gives no model to a built-in agent whose name a definition withholds", () => {
+  const size = { contextWindowTokens: 1000, maxInputTokens: 900, maxOutputTokens: 100 };
+  const binding = openCodeAgentModelBinding(
+    [{ agent: { general: { model: "small" } } }],
+    { runModelId: "main", models: { small: size } },
+    new Set(),
+    new Set(["general"]),
+  );
+  expect(binding.agents).toEqual({});
 });

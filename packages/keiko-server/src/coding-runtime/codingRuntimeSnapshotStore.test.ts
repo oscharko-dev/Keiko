@@ -16,6 +16,7 @@ import {
   lastAllowedCodingRunMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { CODING_WORKBENCH_OPERATOR_DECISIONS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
+import { noteWindowsStartCheckUnanswered } from "./windowsProgramProbe.js";
 import { restoreV13SchemaFixture } from "../store/legacySchemaTestFixture.js";
 import { MIGRATIONS, runMigrations, SCHEMA_VERSION } from "../store/schema.js";
 import {
@@ -1689,5 +1690,16 @@ describe("codingRunExecutes", () => {
     expect(codingRunExecutes({ ...running, terminalAt: at })).toBe(false);
     const recovery = { ...snapshot(), state: "recovery-required" as const };
     expect(codingRunExecutes(recovery)).toBe(false);
+  });
+});
+
+describe("a run that went on without its guard because no start check answered", () => {
+  it("is marked in its record", () => {
+    const s = store();
+    s.create(snapshot("run-unanswered"));
+    s.recordProcessGuardUnavailable?.("run-unanswered", true);
+    expect(s.get("run-unanswered")?.processGuardUnanswered).toBeUndefined();
+    noteWindowsStartCheckUnanswered("run-unanswered");
+    expect(s.get("run-unanswered")).toMatchObject({ processGuardUnanswered: true });
   });
 });

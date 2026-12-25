@@ -16,7 +16,7 @@ import {
   CallerAttemptAdmissionError,
   GatewayToolCatalogError,
   CancelledError,
-  TimeoutError,
+  CallerDeadlineError,
   type GatewayCallRequest,
   type NormalizedResponse,
 } from "@oscharko-dev/keiko-model-gateway";
@@ -165,7 +165,7 @@ export async function callPluralGroundedSynthesis(
     throw new CallerAttemptAdmissionError("Grounded synthesis token grant is exhausted");
   if (input.signal.aborted) throw new CancelledError("Grounded synthesis cancelled");
   if (input.grants.deadlineAtMs !== undefined && Date.now() >= input.grants.deadlineAtMs)
-    throw new TimeoutError("Grounded synthesis deadline exhausted");
+    throw new CallerDeadlineError("Grounded synthesis deadline exhausted");
   try {
     const response = await callGroundedSynthesisModel(
       input.model,

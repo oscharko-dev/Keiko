@@ -361,7 +361,7 @@ function ChangesContent({
   }
   // F-08: an UNAVAILABLE read while the window is confirmed unpaired has one real cause — the
   // missing paired session — so name it instead of the ambiguous denial; retry cannot help until
-  // the window is re-opened through the launcher. The deny decision itself stays server-side and
+  // the browser is connected again. The deny decision itself stays server-side and
   // content-free (ADR-0141 D6). An unpaired window cannot read its workspace binding either
   // (#4673), so a binding that went missing while unpaired names the same cause. An ERROR result
   // is a transport/validation failure that CAN recover on its own, so it keeps the retry control

@@ -20,7 +20,6 @@ import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { handleCodingSidecarGatewayProfile } from "./coding-sidecar-gateway.js";
 import {
   codingWorkbenchProbesSettledForTests,
-  isCodingWorkbenchProbeUnanswered,
   WORKBENCH_INCONCLUSIVE_REPROBE_COOLDOWN_MS,
   ensureCodingWorkbenchContextWindows,
   resetCodingWorkbenchContextWindowProbesForTests,
@@ -139,7 +138,7 @@ interface GatewayCall {
   readonly tools: boolean;
 }
 
-type ToolAnswer = "calls" | "refuses";
+type ToolAnswer = "calls" | "refuses" | "unauthorized" | "forced-refused";
 
 interface StubbedGateway {
   readonly calls: GatewayCall[];
@@ -147,6 +146,24 @@ interface StubbedGateway {
   // Flipped after the startup chat check: every later request is answered 503, as a gateway at
   // peak load does. The probe then ends without a verdict.
   busy: boolean;
+}
+
+function chatReply(message: Record<string, unknown>): Response {
+  return Response.json({ choices: [{ message, finish_reason: "stop" }] });
+}
+
+function toolReply(answer: ToolAnswer, raw: string): Response {
+  if (answer === "refuses") return new Response("", { status: 400 });
+  if (answer === "unauthorized") return new Response("", { status: 401 });
+  if (answer === "forced-refused") {
+    const choice = (JSON.parse(raw) as { tool_choice?: unknown }).tool_choice;
+    if (choice !== undefined && choice !== "auto") return new Response("", { status: 400 });
+    return chatReply({ content: "OK" });
+  }
+  return chatReply({
+    content: "OK",
+    tool_calls: [{ function: { name: "report_readiness", arguments: '{"status":"ok"}' } }],
+  });
 }
 
 // The fake gateway answers a plain chat request normally and answers the forced tool-call request
@@ -166,24 +183,7 @@ function stubGateway(toolAnswer: ToolAnswer, gate?: Promise<void>): StubbedGatew
       calls.push({ model: (JSON.parse(raw) as { model?: string }).model ?? "absent", tools });
       if (gateway.busy) return new Response("", { status: 503 });
       if (tools) await gate;
-      if (tools && toolAnswer === "refuses") return new Response("", { status: 400 });
-      return Response.json({
-        choices: [
-          {
-            message: {
-              content: "OK",
-              ...(tools
-                ? {
-                    tool_calls: [
-                      { function: { name: "report_readiness", arguments: '{"status":"ok"}' } },
-                    ],
-                  }
-                : {}),
-            },
-            finish_reason: "stop",
-          },
-        ],
-      });
+      return tools ? toolReply(toolAnswer, raw) : chatReply({ content: "OK" });
     }),
   );
   return gateway;
@@ -285,9 +285,6 @@ describe("a never-proven chat model behind a plain gateway", () => {
     gateway.busy = true;
     await ensureCodingWorkbenchContextWindows(deps, other, "corr-other-probe", true);
     await codingWorkbenchProbesSettledForTests();
-    const config = deps.gatewayConfig?.current();
-    if (config === undefined) throw new TypeError("Expected a configured gateway.");
-    expect(isCodingWorkbenchProbeUnanswered(config, other)).toBe(true);
 
     const asked = await handleCodingSidecarGatewayProfile(
       {
@@ -362,7 +359,7 @@ describe("a never-proven chat model behind a plain gateway", () => {
     expect(first.body).toEqual({ status: "unavailable", reason: "tool-calling-unverified" });
     expect(second.body).toEqual({ status: "unavailable", reason: "tool-calling-unverified" });
     expect(storedChat(deps).toolCallingVerification).toBeUndefined();
-    // The log keeps the stored verdict the projection softened, so the rewrite stays explainable.
+    // The stored state already says "not checked", so no stored verdict was rewritten.
     const shortfalls = sink.events.filter(
       (event) =>
         event.op === "coding-sidecar.gateway.readiness-insufficient" &&
@@ -371,7 +368,6 @@ describe("a never-proven chat model behind a plain gateway", () => {
     expect(shortfalls.map((event) => event.extra)).toEqual([
       expect.objectContaining({
         reason: "tool-calling-unverified",
-        storedReason: "no-tool-calling",
         probeMode: "passive",
       }),
     ]);
@@ -401,6 +397,30 @@ describe("a never-proven chat model behind a plain gateway", () => {
       vi.useRealTimers();
     }
   });
+
+  // A check that ran without a verdict must leave "Check tool calling" working.
+  it.each(["unauthorized", "forced-refused"] as const)(
+    "checks again on request after an answer that is no verdict: %s",
+    async (answer) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const gateway = stubGateway(answer);
+        const { deps } = await observedDeps(plainConfig([neverProvenChat()]));
+        await handleCodingSidecarGatewayProfile(profileContext(PROFILE_CORRELATION, true), deps);
+        await codingWorkbenchProbesSettledForTests();
+        const asked = gateway.toolCalls();
+        expect(asked).toBeGreaterThan(0);
+        expect(storedChat(deps).toolCallingVerification).toBeUndefined();
+
+        vi.advanceTimersByTime(WORKBENCH_INCONCLUSIVE_REPROBE_COOLDOWN_MS);
+        await handleCodingSidecarGatewayProfile(profileContext("profile-read-check", true), deps);
+        await codingWorkbenchProbesSettledForTests();
+        expect(gateway.toolCalls()).toBeGreaterThan(asked);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("never probes a model that is not a chat model, and probes the chat model next to it", async () => {
     const gateway = stubGateway("calls");

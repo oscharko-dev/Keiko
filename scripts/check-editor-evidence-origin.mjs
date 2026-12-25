@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 
 import { measureReleaseEvidence } from "./editor-release-evidence.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
+import { uiOutputProblem } from "./lib/ui-output-freshness.mjs";
 
 const EVIDENCE = "docs/release/1209-bundle-evidence.json";
 const COMPRESSED = new Set([
@@ -53,8 +54,9 @@ export function sizesNote(committed, measured) {
 
 if (startedDirectly(import.meta.url)) {
   const committed = JSON.parse(readFileSync(EVIDENCE, "utf8"));
-  const measured = measureReleaseEvidence(process.cwd());
-  const problem = originProblem(committed, measured);
+  const stale = uiOutputProblem(process.cwd());
+  const measured = stale === undefined ? measureReleaseEvidence(process.cwd()) : undefined;
+  const problem = stale ?? originProblem(committed, measured);
   if (problem === undefined) {
     const note = sizesNote(committed, measured);
     console.log(`${EVIDENCE}: PASS - it describes this build and its budgets hold. ${note}`);

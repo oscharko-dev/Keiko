@@ -5,7 +5,8 @@ import {
   DEFAULT_EXPLORATION_BUDGET,
 } from "@oscharko-dev/keiko-contracts/runtime/connected-context";
 
-import { buildAnswerCitations } from "./grounded-citation-projection.js";
+import { assistantReferenceExcerptIds } from "./grounded-assistant-referents.js";
+import { buildAnswerCitations, buildPackCitations } from "./grounded-citation-projection.js";
 
 const NOW = 1_784_653_600_000;
 
@@ -236,5 +237,44 @@ describe("buildAnswerCitations", () => {
 
     expect(citations).toHaveLength(1);
     expect(citations[0]?.scopePath).toBe("src/[REDACTED].ts");
+  });
+});
+
+// Production ids are a hash over the chat, so they come in another order in each one.
+describe("equal passages in several chats", () => {
+  const PATH = "src/session.ts";
+  const CHATS = [
+    ["a", "b"],
+    ["b", "a"],
+  ] as const;
+
+  function equalPack(ids: readonly [string, string]): ConnectedContextPack {
+    const base = pack();
+    const file = base.files[0];
+    if (file === undefined) throw new Error("expected fixture evidence");
+    const excerpts = [excerpt(PATH, ids[1], 30, 39, 0.5), excerpt(PATH, ids[0], 10, 19, 0.5)];
+    return { ...base, files: [{ ...file, scopePath: PATH, excerpts }] };
+  }
+
+  it.each(CHATS)("lists their citations by place with the ids %s and %s", (...ids) => {
+    const lines = buildPackCitations(equalPack(ids), (value) => value).map(
+      (citation) => citation.lineRange?.startLine,
+    );
+    expect(lines).toEqual([10, 30]);
+  });
+
+  it.each(CHATS)("cites the first place for a bare path with the ids %s and %s", (...ids) => {
+    const citations = buildAnswerCitations(
+      equalPack(ids),
+      `The session is renewed there [${PATH}].`,
+      (value) => value,
+    );
+    expect(citations.map((citation) => citation.lineRange?.startLine)).toEqual([10]);
+  });
+
+  it.each(CHATS)("follows a reference to the first place with the ids %s and %s", (...ids) => {
+    expect(
+      assistantReferenceExcerptIds(equalPack(ids), [{ path: PATH, origin: "assistant" }]),
+    ).toEqual([ids[0]]);
   });
 });

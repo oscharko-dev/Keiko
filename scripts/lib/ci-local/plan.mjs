@@ -33,8 +33,14 @@ export const DECLARED_STEPS = Object.freeze([
     step: "resolve",
     outputs: { "tree-verified": "false" },
   },
-  // `mac-proof` asks whether the signed proof of a Mac may answer a leg; a local run runs the leg.
-  { workflow: "ci.yml", job: "mac-proof", step: "decide", outputs: { applies: "false" } },
+  // `mac-proof` and `mac-smoke-proof` ask whether the signed proof of a Mac may answer a leg; a
+  // local run runs the leg.
+  ...["mac-proof", "mac-smoke-proof"].map((job) => ({
+    workflow: "ci.yml",
+    job,
+    step: "decide",
+    outputs: { covered: "[]", open: "[]" },
+  })),
 ]);
 
 /** Repository commands that answer part of what a step only GitHub can run would have answered. */

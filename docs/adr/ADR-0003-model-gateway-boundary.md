@@ -135,14 +135,22 @@ same window. While a call rides out the window, the caller attempt admission hea
 compatibility re-dispatch of the same attempt after the provider refused the previous request's
 shape by name before any output, so a grounded answer's two-call synthesis ceiling counts logical
 attempts, not transport retries; a call without the window never announces one. A shape the
-provider refused by name (an output-token field, `stream_options`, streaming) stays corrected for
-the rest of the logical call, so an outage retry never sends it again. Every other surface, the commit draft included, keeps its
-configured attempt count and fail-fast breaker, and
-`codingOutageWindowMs: 0` restores that behaviour for Coding and Chat calls as well. Gateway Setup keeps the
-configured value, an explicit `0` included, through every rebuild of the configuration. The retry
-and breaker lines `gateway.retry.scheduled`, `gateway.retry.exhausted` and `gateway.circuit.wait`
-carry the applied policy as the closed field `retryPolicy` (`attempts` or `outage-window`), so the
-Activity Log tells a deliberate outage window from a retry loop that ignored its attempt count.
+provider refused by name (an output-token field, a sampling field, `stream_options`, streaming)
+stays corrected for the rest of the logical call, so an outage retry never sends it again. Every other surface, the commit draft included, keeps its configured
+attempt count and fail-fast breaker, and `codingOutageWindowMs: 0` restores that behaviour for
+Coding and Chat calls as well. Gateway Setup keeps the configured value, an explicit `0` included,
+through every rebuild of the configuration. The retry and breaker lines `gateway.retry.scheduled`,
+`gateway.retry.exhausted` and `gateway.circuit.wait` carry the applied policy as the closed field
+`retryPolicy` (`attempts` or `outage-window`), so the Activity Log tells a deliberate outage window
+from a retry loop that ignored its attempt count.
+
+A
+sampling field (`temperature`, `top_p`) a deployment says it does not support is left out and the
+request is sent again within the same time budget, for every caller at this one place; a GPT-5 class
+model samples only at its default. The deployment is remembered at once, per reasoning level sent (a
+call whose level changes on the way can meet the refusal once more), so a caller whose attempt grant
+the refusal used up still gets its next call through. An out-of-range value of a supported field
+stays the caller's error.
 
 A caller that surfaces an outage to its operator hears the call through the explicit, local
 `GatewayCallRequest.retryObserver` (#3873 review; never serialized into a provider request). The
@@ -588,6 +596,7 @@ export const ERROR_CODES = {
   CONTEXT_OVERFLOW:     'GATEWAY_CONTEXT_OVERFLOW',
   RATE_LIMIT:           'GATEWAY_RATE_LIMIT',
   TIMEOUT:              'GATEWAY_TIMEOUT',
+  CALLER_DEADLINE:      'GATEWAY_CALLER_DEADLINE',
   CANCELLED:            'GATEWAY_CANCELLED',
   CIRCUIT_OPEN:         'GATEWAY_CIRCUIT_OPEN',
   PROVIDER_ERROR:       'GATEWAY_PROVIDER_ERROR',
@@ -609,7 +618,7 @@ export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
 | `ContextOverflowError` | `GATEWAY_CONTEXT_OVERFLOW` | — | No |
 | `RateLimitError` | `GATEWAY_RATE_LIMIT` | `retryAfterMs: number \| null` | Yes (with delay) |
 | `TimeoutError` | `GATEWAY_TIMEOUT` | — | Yes |
-| `CallerDeadlineError` (a `TimeoutError`) | `GATEWAY_TIMEOUT` | — | No |
+| `CallerDeadlineError` (a `TimeoutError`) | `GATEWAY_CALLER_DEADLINE` | — | No |
 | `CancelledError` | `GATEWAY_CANCELLED` | — | No |
 | `CircuitOpenError` | `GATEWAY_CIRCUIT_OPEN` | — | No |
 | `ProviderError` | `GATEWAY_PROVIDER_ERROR` | `httpStatus: number`, `retryAfterMs: number \| null` | HTTP 500/502/503/504/529 before delivered output |
@@ -674,10 +683,13 @@ composed signal is passed to `fetch(url, { signal })`. A signal abort triggered 
 A caller's signal can itself be a deadline (`AbortSignal.timeout` around an auxiliary call). Both
 deadlines fire the same `TimeoutError` DOMException, so the gateway decides by the identity of the
 abort reason (`caller-abort.ts`), never by its name. The caller's deadline throws
-`CallerDeadlineError`: it keeps the code `GATEWAY_TIMEOUT` for the caller, is never retried and never
-counts as a provider failure, because the provider was not given its own time. The waits for a
-retry and for provider admission follow the same rule. Embedding, rerank and voice calls
-still report any end by their caller, an expired limit included, as cancelled. A cooldown the provider stated still holds
+`CallerDeadlineError`: it carries its own code `GATEWAY_CALLER_DEADLINE`, so the notice and the
+Activity Log (errorKind `timeout`) never blame the provider, is never retried and never counts as a
+provider failure, because the provider was not given its own time. Keiko's own budgets (compaction,
+grounded synthesis, provider admission) throw the same class when they run out. The waits
+for a retry and for provider admission follow the same rule. Embedding, rerank and voice calls
+report which side ended first: their caller (an expired limit included) as cancelled, their own
+timer as a timeout, and a typed egress refusal stays what it is. A cooldown the provider stated still holds
 when the caller that heard it has gone. The failure lines record who ended the call in
 `callerEnded`.
 

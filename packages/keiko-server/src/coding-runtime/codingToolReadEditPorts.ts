@@ -115,6 +115,7 @@ import type {
   RuntimeChangesetApplyInput,
   RuntimeChangesetApplyPort,
 } from "../editor/agentRoutes.js";
+import { noteRunQuestion } from "./codingRuntimeSnapshotStore.js";
 
 const MAX_READ_BYTES = 65_536;
 const RAW_SINGLE_FILE_PATCH =
@@ -1939,15 +1940,31 @@ function serverPreparedEditInput(prepared: PreparedEdit): RuntimeChangesetApplyI
   };
 }
 
+// A run whose change review is open waits for the person; that is not work (ADR-0141).
+function noteReviewWait(action: PreparedEdit["action"], completion: Promise<unknown>): void {
+  const runId = action.authorityRef?.runId;
+  if (runId === undefined) return;
+  const callId = `review:${action.actionId}`;
+  const settled = (): void => {
+    noteRunQuestion(runId, callId, false);
+  };
+  noteRunQuestion(runId, callId, true);
+  void completion.then(settled, settled);
+}
+
 // Only the coordinator can attest that this exact lease was claimed and committed. Observe its
 // receipt immediately, even when the caller has stopped waiting for the action response.
 function editCompletion(
   deps: CodingToolReadEditPortDeps,
-  { leaseRequest, signal }: Pick<PreparedEdit, "leaseRequest" | "signal">,
+  prepared: Pick<PreparedEdit, "action" | "leaseRequest" | "signal"> & {
+    readonly requiresReview?: boolean;
+  },
   committed: CodingToolMutationGuard["onEditCommitted"],
 ): Promise<CodingRuntimeMutationOutcome> | undefined {
+  const { leaseRequest, signal } = prepared;
   if (!leaseRequest) return undefined;
   const completion = deps.mutationLeaseCoordinator?.waitForMutation(leaseRequest, signal, "effect");
+  if (prepared.requiresReview === true && completion) noteReviewWait(prepared.action, completion);
   if (!committed) return completion;
   return completion?.then((outcome) => {
     if (outcome === "succeeded") committed();
@@ -2063,6 +2080,9 @@ const SETTLED_EDIT_REFUSALS: Readonly<
   "rollback-incomplete": "EDIT_ROLLBACK_INCOMPLETE",
 };
 
+/** Tells the facade that nobody decided the change review in time. */
+const REVIEW_EXPIRED_REASON = "CHANGE_REVIEW_EXPIRED";
+
 async function completedEdit(
   deps: CodingToolReadEditPortDeps,
   correlationId: string,
@@ -2091,13 +2111,18 @@ async function completedEdit(
       ),
     );
   });
-  return state === "succeeded"
-    ? { status: "completed" }
-    : editRefused(deps, correlationId, code ?? SETTLED_EDIT_REFUSALS[state], {
-        ...evidence,
-        ...editAffectedPath(typeof outcome === "object" ? outcome : undefined),
-        windowsSharingPath: typeof outcome === "object" ? outcome.windowsSharingPath : undefined,
-      });
+  if (state === "succeeded") return { status: "completed" };
+  const refused = editRefused(deps, correlationId, code ?? SETTLED_EDIT_REFUSALS[state], {
+    ...evidence,
+    ...editAffectedPath(typeof outcome === "object" ? outcome : undefined),
+    windowsSharingPath: typeof outcome === "object" ? outcome.windowsSharingPath : undefined,
+  });
+  // The log keeps the closed code; the model and the row read an undecided review, not a timeout.
+  return expiredReview(outcome) ? { status: "failed", reasonCode: REVIEW_EXPIRED_REASON } : refused;
+}
+
+function expiredReview(outcome: CodingRuntimeMutationOutcome): boolean {
+  return typeof outcome === "object" && outcome.reviewExpired === true;
 }
 
 function editAffectedPath(cause: { readonly affectedRelativePath?: string } | undefined): {

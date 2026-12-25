@@ -1,4 +1,4 @@
-import { GatewayError } from "@oscharko-dev/keiko-model-gateway";
+import { GatewayError, TimeoutError } from "@oscharko-dev/keiko-model-gateway";
 
 /**
  * The HTTP status of a gateway failure on the grounded answer routes (Knowledge Pod, connected
@@ -10,7 +10,7 @@ export function gatewayErrorStatus(error: GatewayError): number {
   if (error.code === "GATEWAY_AUTHENTICATION") return 401;
   if (error.code === "GATEWAY_ATTEMPT_ADMISSION_DENIED") return 403;
   // A time limit that ran out, the caller's own included, is no answer from the provider.
-  if (error.retryable || error.code === "GATEWAY_TIMEOUT") return 503;
+  if (error.retryable || error instanceof TimeoutError) return 503;
   return 502;
 }
 

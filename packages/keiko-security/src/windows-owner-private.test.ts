@@ -13,6 +13,7 @@ import {
   windowsOwnerPrivateVerdict,
   type WindowsOwnerPrivateFacts,
   WINDOWS_OWNER_PRIVATE_TIMEOUT_MS,
+  recordWindowsOwnerPrivateInspection,
 } from "./windows-owner-private.js";
 import type { WindowsLocalVolumeRunner } from "./windows-local-volume.js";
 import {
@@ -453,6 +454,19 @@ describe("the body-free refusal event", () => {
       formatActivityLogProofLine(events[0] ?? {}),
     );
     expect(persisted).toMatchObject({ failureKind: "Error", phase: "inspect" });
+  });
+});
+
+describe("the line of an answered inspection", () => {
+  it("persists the number of files and how long the caller was held", () => {
+    const events: SecurityLogEvent[] = [];
+    recordWindowsOwnerPrivateInspection({ write: (event) => void events.push(event) }, 2, 451.6);
+
+    const persisted = expectActivityLogProof(
+      "security.windows-owner-private.inspected.line",
+      formatActivityLogProofLine(events[0] ?? {}),
+    );
+    expect(persisted).toMatchObject({ fileCount: 2, durationMs: 452 });
   });
 });
 

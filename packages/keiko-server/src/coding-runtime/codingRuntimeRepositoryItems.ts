@@ -10,12 +10,18 @@ import {
 import { correlationIdOrUnknown } from "../correlation.js";
 import {
   REPOSITORY_ITEM_REFUSAL_REASONS,
+  repositoryAgentWithholding,
   repositoryItemNameRefusal,
   sanitizeRepositoryItem,
   type RepositoryItemKind,
   type RepositoryItemRefusalReason,
 } from "./codingRuntimeRepositoryItemSanitizer.js";
-import { PROJECT_CONFIG_FILES, projectConfigItems } from "./codingRuntimeRepositoryConfig.js";
+import {
+  PROJECT_CONFIG_FILES,
+  projectConfigItems,
+  type ProjectConfigItem,
+  type ProjectConfigRefusal,
+} from "./codingRuntimeRepositoryConfig.js";
 import {
   exactWorkspaceRead,
   type SecureWorkspaceNativeFileIO,
@@ -193,8 +199,31 @@ export interface CodingRuntimeRepositoryItemsPort {
    * rejects: a run must start without them rather than fail because of them, and a failure admits
    * nothing.
    */
-  readonly admitForRun: (request: CodingRuntimeRepositoryItemsRequest) => Promise<void>;
+  readonly admitForRun: (
+    request: CodingRuntimeRepositoryItemsRequest,
+  ) => Promise<CodingRuntimeRepositoryItemsAdmission>;
 }
+
+export interface RefusedRepositoryAgent {
+  /** A validated item name; never a path or a text. */
+  readonly name: string;
+  readonly reason: RepositoryItemRefusalReason;
+}
+
+export interface CodingRuntimeRepositoryItemsAdmission {
+  /** The project's agents this run has. No other project agent may exist in it, in any form. */
+  readonly agents: ReadonlySet<string>;
+  /** The project's agents this run does not have, for the person who wrote them. */
+  readonly refusedAgents: readonly RefusedRepositoryAgent[];
+  /** Names a definition restricts or switches off: not even a built-in agent gets a model. */
+  readonly withheldAgents: ReadonlySet<string>;
+}
+
+const NOTHING_ADMITTED: CodingRuntimeRepositoryItemsAdmission = Object.freeze({
+  agents: new Set<string>(),
+  refusedAgents: [],
+  withheldAgents: new Set<string>(),
+});
 
 export interface CodingRuntimeRepositoryItemsInput {
   readonly enabled: boolean;
@@ -210,7 +239,7 @@ export interface CodingRuntimeRepositoryItemsInput {
 export function createCodingRuntimeRepositoryItemsPort(
   input: CodingRuntimeRepositoryItemsInput,
 ): CodingRuntimeRepositoryItemsPort {
-  return { admitForRun: (request): Promise<void> => admitForRun(input, request) };
+  return { admitForRun: (request) => admitForRun(input, request) };
 }
 
 type PerKind = Record<RepositoryItemKind, number>;
@@ -235,8 +264,17 @@ interface Scan {
   readonly files: AdmittedRepositoryFile[];
   /** Agents admitted as subagents so far: the only agents a command may name. */
   readonly subagents: Set<string>;
+  /** Agents an entry restricts in a way no copy can carry: no other definition may stand in. */
+  readonly barred: Set<string>;
+  readonly refusedAgents: RefusedRepositoryAgent[];
+  /** Agents a definition switches off: no other definition may stand in, and nothing is told. */
+  readonly disabled: Set<string>;
+  /** Markdown definitions another one of the same name replaces. */
+  readonly shadowed: Candidate[];
   readonly agentModel?: ((value: string) => string | undefined) | undefined;
 }
+
+const NOTICEABLE_NAME = /^[A-Za-z0-9][A-Za-z0-9._/:-]{0,79}$/u;
 
 interface Candidate {
   readonly name: string;
@@ -246,7 +284,8 @@ interface Candidate {
 }
 
 type CandidateOrRefusal =
-  { readonly candidate: Candidate } | { readonly refusal: RepositoryItemRefusalReason };
+  | { readonly candidate: Candidate }
+  | { readonly refusal: RepositoryItemRefusalReason; readonly name?: string };
 
 /** Ends the scan with a closed reason; nothing it read is written. */
 class RepositoryItemsStop extends Error {
@@ -276,7 +315,7 @@ function newTally(): Tally {
 async function admitForRun(
   input: CodingRuntimeRepositoryItemsInput,
   request: CodingRuntimeRepositoryItemsRequest,
-): Promise<void> {
+): Promise<CodingRuntimeRepositoryItemsAdmission> {
   const tally = newTally();
   try {
     // The directory always reflects exactly this admission: a copy a previous prepare of the same run
@@ -289,9 +328,10 @@ async function admitForRun(
         { state: "disabled" },
         tally,
       );
-      return;
+      return NOTHING_ADMITTED;
     }
-    const files = await scanWorkspace(input, request, tally);
+    const scan = await scanWorkspace(input, request, tally);
+    const { files } = scan;
     if (files.length > 0) writeAdmittedRepositoryItems(request.discoveryRoot, files);
     const found =
       sum(tally.admitted) +
@@ -305,9 +345,35 @@ async function admitForRun(
       { state: found === 0 ? "empty" : "completed", contentSha256: admittedSetDigest(files) },
       tally,
     );
+    return admissionOf(scan);
   } catch (error) {
     recordFailure(input.activityLog, request, error);
+    return NOTHING_ADMITTED;
   }
+}
+
+function admissionOf({
+  files,
+  refusedAgents,
+  barred,
+  disabled,
+}: Scan): CodingRuntimeRepositoryItemsAdmission {
+  const agents = new Set(
+    files.filter(({ kind }) => kind === "agent").map(({ relativePath }) => agentName(relativePath)),
+  );
+  // A second definition of an admitted name is no refusal the person has to act on.
+  const byName = new Map(refusedAgents.map((refused) => [refused.name, refused]));
+  return {
+    agents,
+    refusedAgents: [...byName.values()].filter(
+      ({ name }) => !agents.has(name) && !disabled.has(name),
+    ),
+    withheldAgents: new Set([...barred, ...disabled]),
+  };
+}
+
+function agentName(relativePath: string): string {
+  return relativePath.slice(`${DESTINATION_DIRECTORY.agent}/`.length, -".md".length);
 }
 
 function sum(counts: PerKind): number {
@@ -318,7 +384,7 @@ async function scanWorkspace(
   input: CodingRuntimeRepositoryItemsInput,
   request: CodingRuntimeRepositoryItemsRequest,
   tally: Tally,
-): Promise<readonly AdmittedRepositoryFile[]> {
+): Promise<Scan> {
   if (input.source === undefined) throw new RepositoryItemsStop("source-unavailable");
   const source = exactWorkspaceRead(
     input.source,
@@ -327,6 +393,8 @@ async function scanWorkspace(
     request.runId,
   );
   if (source.nativeFileIO === undefined) throw new RepositoryItemsStop("listing-unavailable");
+  // A first Windows start check has its own limit; this scan's time begins after it.
+  await input.source.warmStartCheck?.(request.runId, request.signal);
   const signal = AbortSignal.any([
     ...(request.signal === undefined ? [] : [request.signal]),
     AbortSignal.timeout(ADMISSION_TIMEOUT_MS),
@@ -338,6 +406,10 @@ async function scanWorkspace(
     tally,
     files: [],
     subagents: new Set(),
+    barred: new Set(),
+    refusedAgents: [],
+    disabled: new Set(),
+    shadowed: [],
     ...(input.agentModel === undefined ? {} : { agentModel: input.agentModel }),
   };
   // The listings are independent. Reading is not: the budgets and, for a command, the agents
@@ -348,10 +420,57 @@ async function scanWorkspace(
     listCandidates("skill", scan),
   ]);
   const config = await projectConfigCandidates(scan);
-  await admitFrom("agent", joinedCandidates("agent", agents, config.agent, scan), 0, scan);
+  await barByShadowed(scan.shadowed, 0, scan);
+  if (scan.tally.configRefused > 0) barEveryAgent([...agents, ...config.agent], scan);
+  const unbarred = withoutBarred(joinedCandidates("agent", agents, config.agent, scan), scan);
+  await admitFrom("agent", unbarred, 0, scan);
   await admitFrom("command", joinedCandidates("command", commands, config.command, scan), 0, scan);
   await admitFrom("skill", skills, 0, scan);
-  return scan.files;
+  return scan;
+}
+
+// A configuration refused as a whole may restrict any agent, so none is admitted less restricted
+// than written.
+function barEveryAgent(candidates: readonly Candidate[], scan: Scan): void {
+  for (const { name } of candidates) {
+    scan.barred.add(name);
+    noteRefusedAgent(scan, name, "unreadable");
+  }
+}
+
+function withoutBarred(candidates: readonly Candidate[], scan: Scan): readonly Candidate[] {
+  const kept = candidates.filter(({ name }) => !scan.barred.has(name));
+  const dropped = candidates.length - kept.length;
+  if (dropped > 0) refuse(scan, "agent", "restriction-unrepresentable", dropped);
+  return kept.filter(({ name }) => !scan.disabled.has(name));
+}
+
+// A replaced definition is never copied, but what it switches off or restricts still holds.
+async function barByShadowed(
+  shadowed: readonly Candidate[],
+  index: number,
+  scan: Scan,
+): Promise<void> {
+  const candidate = shadowed[index];
+  if (candidate === undefined) return;
+  throwIfStopped(scan.signal);
+  const read = await scan.source.readText({ relativePath: candidate.path, signal: scan.signal });
+  if (!read.ok && read.reason === "cancelled") throw new RepositoryItemsStop("cancelled");
+  const withholding = read.ok ? repositoryAgentWithholding(read.text) : "restricted";
+  if (withholding === "disabled") scan.disabled.add(candidate.name);
+  if (withholding === "restricted") {
+    scan.barred.add(candidate.name);
+    noteRefusedAgent(scan, candidate.name, "restriction-unrepresentable");
+  }
+  await barByShadowed(shadowed, index + 1, scan);
+}
+
+// Only a name in the notice's closed alphabet is ever shown to the person. A reserved name keeps
+// Keiko's own agent, whatever else the definition asks for.
+function noteRefusedAgent(scan: Scan, name: string, reason: RepositoryItemRefusalReason): void {
+  if (!NOTICEABLE_NAME.test(name)) return;
+  const nameRefusal = repositoryItemNameRefusal(name);
+  scan.refusedAgents.push({ name, reason: nameRefusal ?? reason });
 }
 
 /**
@@ -381,13 +500,37 @@ function admitConfigFile(
     refuseConfig(scan, parsed.reason);
     return;
   }
+  for (const name of parsed.disabledAgents) scan.disabled.add(name);
   scan.tally.strippedAuthority += parsed.strippedAuthorityKeyCount;
   scan.tally.strippedOther += parsed.strippedOtherKeyCount;
-  for (const { kind, reason } of parsed.refused) refuse(scan, kind, reason);
-  for (const item of parsed.items) {
-    const refusal = repositoryItemNameRefusal(item.name);
-    if (refusal === undefined) found[item.kind].push({ name: item.name, path, text: item.text });
-    else refuse(scan, item.kind, refusal);
+  noteConfigRefusals(scan, parsed.refused);
+  for (const item of parsed.items) admitConfigName(scan, path, item, found);
+}
+
+function noteConfigRefusals(scan: Scan, refusals: readonly ProjectConfigRefusal[]): void {
+  for (const { kind, name, reason } of refusals) {
+    refuse(scan, kind, reason);
+    if (kind !== "agent" || name === undefined) continue;
+    if (reason === "restriction-unrepresentable") scan.barred.add(name);
+    noteRefusedAgent(scan, name, reason);
+  }
+}
+
+function admitConfigName(
+  scan: Scan,
+  path: string,
+  item: ProjectConfigItem,
+  found: Record<"agent" | "command", Candidate[]>,
+): void {
+  const refusal = repositoryItemNameRefusal(item.name);
+  if (refusal === undefined) {
+    found[item.kind].push({ name: item.name, path, text: item.text });
+    return;
+  }
+  refuse(scan, item.kind, refusal);
+  // A built-in agent's mere settings are no definition of the project's own: nothing to tell.
+  if (item.kind === "agent" && (refusal !== "reserved-name" || !item.text.endsWith("\n---\n"))) {
+    noteRefusedAgent(scan, item.name, refusal);
   }
 }
 
@@ -400,7 +543,8 @@ async function readConfigFile(scan: Scan, path: string): Promise<string | undefi
   if (read.reason === "cancelled") throw new RepositoryItemsStop("cancelled");
   if (read.reason === "workspace-unavailable")
     throw new RepositoryItemsStop("workspace-unavailable");
-  if (read.reason !== "not-found" && read.reason !== "denied") refuseConfig(scan, "unreadable");
+  // "denied" is a file that is there but linked or not to be opened: it may restrict an agent.
+  if (read.reason !== "not-found") refuseConfig(scan, "unreadable");
   return undefined;
 }
 
@@ -426,9 +570,17 @@ function joinedCandidates(
       joined.push(candidate);
     }
   }
-  const excess = joined.splice(MAX_CANDIDATES[kind]);
-  if (excess.length > 0) refuse(scan, kind, "limit-exceeded", excess.length);
+  dropExcess(kind, joined, scan);
   return joined;
+}
+
+// Cuts a listing to what one admission reads; an agent cut off is named like any other refusal.
+function dropExcess(kind: RepositoryItemKind, candidates: Candidate[], scan: Scan): void {
+  const excess = candidates.splice(MAX_CANDIDATES[kind]);
+  if (excess.length === 0) return;
+  refuse(scan, kind, "limit-exceeded", excess.length);
+  if (kind !== "agent") return;
+  for (const { name } of excess) noteRefusedAgent(scan, name, "limit-exceeded");
 }
 
 function throwIfStopped(signal: AbortSignal): void {
@@ -454,16 +606,24 @@ async function listCandidates(kind: RepositoryItemKind, scan: Scan): Promise<Can
   listings.forEach((entries, index) => {
     const directory = SOURCE_DIRECTORIES[kind][index] ?? "";
     for (const outcome of candidatesIn(kind, directory, entries ?? [])) {
-      if ("refusal" in outcome) refuse(scan, kind, outcome.refusal);
-      else if (seen.has(outcome.candidate.name)) refuse(scan, kind, "duplicate-name");
-      else {
+      if ("refusal" in outcome) {
+        refuse(scan, kind, outcome.refusal);
+        if (kind === "agent" && outcome.name !== undefined) {
+          // A definition that is never read may restrict: nothing else stands in for its name,
+          // and not even a built-in agent of that name gets a model.
+          scan.barred.add(outcome.name);
+          noteRefusedAgent(scan, outcome.name, outcome.refusal);
+        }
+      } else if (seen.has(outcome.candidate.name)) {
+        refuse(scan, kind, "duplicate-name");
+        if (kind === "agent") scan.shadowed.push(outcome.candidate);
+      } else {
         seen.add(outcome.candidate.name);
         collected.push(outcome.candidate);
       }
     }
   });
-  const excess = collected.splice(MAX_CANDIDATES[kind]);
-  if (excess.length > 0) refuse(scan, kind, "limit-exceeded", excess.length);
+  dropExcess(kind, collected, scan);
   return collected;
 }
 
@@ -542,9 +702,9 @@ function skillEntry(directory: string, entry: SecureWorkspaceNativeDirEntry): Ca
 }
 
 function namedCandidate(regular: boolean, name: string, path: string): CandidateOrRefusal[] {
-  if (!regular) return [{ refusal: "not-regular-file" }];
+  if (!regular) return [{ refusal: "not-regular-file", name }];
   const refusal = repositoryItemNameRefusal(name);
-  return refusal === undefined ? [{ candidate: { name, path } }] : [{ refusal }];
+  return refusal === undefined ? [{ candidate: { name, path } }] : [{ refusal, name }];
 }
 
 // Sequential on purpose: each admission spends budgets the next one is checked against.
@@ -567,10 +727,10 @@ async function admitCandidate(
   scan: Scan,
 ): Promise<void> {
   if (scan.tally.admitted[kind] >= MAX_ADMITTED[kind]) {
-    refuse(scan, kind, "limit-exceeded");
+    refuseOverLimit(scan, kind, candidate.name);
     return;
   }
-  const text = candidate.text ?? (await candidateText(kind, candidate, scan));
+  const text = await definitionText(kind, candidate, scan);
   if (text === undefined) return;
   const outcome = sanitizeRepositoryItem(kind, candidate.name, text, {
     admittedSubagents: scan.subagents,
@@ -578,11 +738,12 @@ async function admitCandidate(
   });
   if (!outcome.ok) {
     refuse(scan, kind, outcome.reason);
+    if (kind === "agent") noteRefusedAgent(scan, candidate.name, outcome.reason);
     return;
   }
   const bytes = Buffer.byteLength(outcome.content, "utf8");
   if (scan.tally.bytes + bytes > MAX_TOTAL_BYTES) {
-    refuse(scan, kind, "limit-exceeded");
+    refuseOverLimit(scan, kind, candidate.name);
     return;
   }
   scan.files.push({
@@ -594,7 +755,27 @@ async function admitCandidate(
   scan.tally.bytes += bytes;
   scan.tally.strippedAuthority += outcome.strippedAuthorityKeyCount;
   scan.tally.strippedOther += outcome.strippedOtherKeyCount;
+  // A command naming an agent of mode `all` would switch the session to it.
   if (outcome.mode === "subagent") scan.subagents.add(candidate.name);
+}
+
+// The definition to admit: none when it cannot be read, or when it switches its agent off.
+async function definitionText(
+  kind: RepositoryItemKind,
+  candidate: Candidate,
+  scan: Scan,
+): Promise<string | undefined> {
+  const text = candidate.text ?? (await candidateText(kind, candidate, scan));
+  if (kind !== "agent") return text;
+  if (text === undefined) noteRefusedAgent(scan, candidate.name, "unreadable");
+  if (text === undefined || repositoryAgentWithholding(text) !== "disabled") return text;
+  scan.disabled.add(candidate.name);
+  return undefined;
+}
+
+function refuseOverLimit(scan: Scan, kind: RepositoryItemKind, name: string): void {
+  refuse(scan, kind, "limit-exceeded");
+  if (kind === "agent") noteRefusedAgent(scan, name, "limit-exceeded");
 }
 
 async function candidateText(

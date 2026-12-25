@@ -1846,11 +1846,17 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     The host retains its reservation and copy until the supervisor closes. After the proof the
     supervisor has 30 seconds for cleanup before termination and its existing grace period.
     `command.terminated` records an observable cleanup failure as `supervisor-cleanup`.
-  A Workbench open starts one shared Windows supervisor probe, which also runs on first use
-  if no window has opened it yet. The probe sends no project input and waits up to five seconds
-  in the foreground. Keiko continues to observe a silent probe and accepts a valid late reply
-  for a later run after rechecking the installed file. A project check leaves both execution
-  paths idle while the probe is still pending. Creation and transport errors apply to the
+  Keiko starts the Windows start checks of the supervisor and the workspace reader when it starts
+  to listen, and again on a Workbench open; a check also runs on first use. It sends no project
+  input. A slow start is no refusal: no caller receives a verdict, and no run goes
+  on without its guard, until the program has answered or has stayed silent for 60 seconds. A
+  program silent that long is treated like the message program application control puts in its
+  place: the run keeps the governed plain-child path, its notice says that the check gave no
+  answer, and later callers are told at once. Asked again after a refusal, it gets 5 seconds
+  before that refusal answers. Keiko keeps watching that one program and accepts a
+  late reply for later runs after rechecking the installed file. The time each verdict took is
+  recorded (`runtime.windows-start-check.completed`). A project check leaves both execution paths
+  idle while its supervisor probe has no answer. Creation and transport errors apply to the
   current attempt. The shared probe takes its verdict from stdout and process exit. It drains
   stderr within the inspection budget and discards the rest without retaining its contents.
   A definite refusal can be checked again when a Workbench opens. The probe holds its private

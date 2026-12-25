@@ -2,14 +2,9 @@
 // openai-embedding-adapter.ts: callers pass the already-resolved credential-tier endpoint and get
 // structural outcomes only. Raw provider payloads never escape this module.
 
+import { classifyDispatchError } from "./caller-abort.js";
 import { apiKeyHeaderValue, trimTrailingSlash } from "./config.js";
-import {
-  gatewayFetch,
-  type GatewayFetchOptions,
-  OutboundHttpEgressError,
-  readJsonCapped,
-  type OutboundHttpEgressErrorCode,
-} from "./http.js";
+import { gatewayFetch, type GatewayFetchOptions, readJsonCapped } from "./http.js";
 import { GATEWAY_RETRIEVAL_TIMEOUT_FLOOR_MS } from "./resilience.js";
 import type { OutboundHttpEgressConfig, RerankApiDialect } from "./types.js";
 
@@ -68,14 +63,6 @@ export type RerankErrorKind =
 export type RerankOutcome =
   | { readonly ok: true; readonly value: RerankSuccess }
   | { readonly ok: false; readonly kind: RerankErrorKind };
-
-const OUTBOUND_RERANK_KINDS: Record<OutboundHttpEgressErrorCode, RerankErrorKind> = {
-  PROXY_UNREACHABLE: "proxy-unreachable",
-  PROXY_AUTH_REQUIRED: "proxy-auth-required",
-  PROXY_EGRESS_FAILED: "proxy-egress-failed",
-  PROXY_BLOCKED_BY_POLICY: "proxy-blocked-by-policy",
-  TLS_CA_FAILURE: "tls-ca-failure",
-};
 
 interface BuiltRequest {
   readonly url: string;
@@ -149,18 +136,6 @@ function classifyStatus(status: number): RerankErrorKind | null {
   return null;
 }
 
-function classifyDispatchError(
-  error: unknown,
-  timeoutSignal: AbortSignal,
-  callerSignal: AbortSignal | undefined,
-): RerankErrorKind {
-  if (callerSignal?.aborted === true) return "cancelled";
-  if (error instanceof OutboundHttpEgressError) return OUTBOUND_RERANK_KINDS[error.code];
-  if (timeoutSignal.aborted) return "timeout";
-  if (error instanceof DOMException && error.name === "TimeoutError") return "timeout";
-  return "transport";
-}
-
 async function discardBody(response: Response): Promise<void> {
   try {
     await readJsonCapped(response);
@@ -199,7 +174,7 @@ async function dispatch(
       logContext,
     });
   } catch (error) {
-    return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
+    return classifyDispatchError(error, built.signal, built.callerSignal);
   }
 }
 
@@ -288,7 +263,7 @@ function classifyRefusal(status: number): RerankErrorKind {
 
 // A body that stops arriving ends at the same deadline as a call that never answers.
 function classifyBodyError(error: unknown, built: BuiltRequest): RerankErrorKind {
-  const kind = classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
+  const kind = classifyDispatchError(error, built.signal, built.callerSignal);
   return kind === "transport" ? "invalid-response" : kind;
 }
 

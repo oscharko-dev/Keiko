@@ -151,6 +151,7 @@ async function probeReader(
   const spawn = options.probeSpawn ?? spawnNodeChild;
   const verdict = await probeWindowsProgram(
     {
+      program: "text-reader",
       spawn: () => spawn(binding.executable, [], nodeOptions(safeCwd)),
       expected: [EMPTY_REQUEST_REPLY],
       closeInput: true,

@@ -113,6 +113,7 @@ export {
   checkStatusTransition,
   hasPaymentCardPanShape,
   hasStaleModelMetadata,
+  looksLikeCredentialShape,
   looksLikeSecretShape,
   validateMemoryEdge,
   validateMemoryProvenance,

@@ -8,6 +8,7 @@ import { createBufferedServerLogSink } from "../../../tests/support/buffered-ser
 import { describe, expect, it } from "vitest";
 import {
   logChatContentPolicyResolved,
+  logLaunchDirectorySeeded,
   logMemoryAuditStateCacheSeeded,
   logRuntimeShutdown,
   logTaskWorkspaceManifestReconnected,
@@ -39,6 +40,27 @@ describe("logMemoryAuditStateCacheSeeded — Activity Log proof", () => {
       formatActivityLogProofLine(line ?? {}),
     );
     expect(proven).toMatchObject({ recordCount: 42 });
+  });
+});
+
+describe("logLaunchDirectorySeeded — Activity Log proof", () => {
+  it("records whether a start counted as opening its launch folder", () => {
+    const sink = createBufferedServerLogSink();
+
+    logLaunchDirectorySeeded(sink, "req-launch-seed-0001", "kept");
+
+    const [line] = sink.events;
+    expect(line).toMatchObject({
+      category: "process",
+      op: "project.launch-directory.seeded",
+      correlationId: "req-launch-seed-0001",
+      extra: { outcome: "kept", completeness: "complete", loss: "none" },
+    });
+    const proven = expectActivityLogProof(
+      "project.launch-directory.seeded.outcome",
+      formatActivityLogProofLine(line ?? {}),
+    );
+    expect(proven).toMatchObject({ outcome: "kept" });
   });
 });
 

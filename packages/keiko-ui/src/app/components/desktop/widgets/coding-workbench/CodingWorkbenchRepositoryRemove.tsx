@@ -113,7 +113,7 @@ const FAILURE_TEXT: Readonly<Record<RemovalFailure, CodingWorkbenchMessageKey>> 
   other: "codingWorkbench.repository.removeFailed",
 };
 
-// A refusal no retry changes: the dialog then only offers to close.
+// A refusal no retry from inside this dialog changes: the dialog then only offers to close.
 const PERMANENT_FAILURES: ReadonlySet<RemovalFailure> = new Set(["multi-root", "not-paired"]);
 
 function failureOf(error: unknown): RemovalFailure {

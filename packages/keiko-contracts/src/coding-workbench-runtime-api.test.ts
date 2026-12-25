@@ -751,11 +751,16 @@ describe("Coding Workbench runtime API contracts", () => {
       windowsProcessTracking: true,
     };
     expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, processGuardUnanswered: true }).ok,
+    ).toBe(true);
     for (const invalid of [
       { state: "idle" },
       { processGuardUnavailable: undefined },
       { windowsProcessTracking: false },
       { windowsProcessTracking: 1 },
+      { processGuardUnanswered: false },
+      { processGuardUnanswered: true, processGuardUnavailable: undefined },
     ]) {
       expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, ...invalid }).ok).toBe(false);
     }
@@ -3145,5 +3150,39 @@ describe("parseCodingWorkbenchRunMemoriesChannelPayload", () => {
       { session: "unpaired", unavailable: true },
     ])
       expect(parseCodingWorkbenchRunMemoriesChannelPayload(payload)).toBeUndefined();
+  });
+});
+
+describe("the refused project agents fact", () => {
+  const fact = {
+    schemaVersion: "1",
+    cursor: "run-1:4",
+    sequence: 4,
+    occurredAt: "2026-11-28T05:00:00.000Z",
+    kind: "runtime-event",
+    runId: "run-1",
+    state: "running",
+    revision: 4,
+    eventKind: "native-project-agents-refused",
+    refusedProjectAgents: [{ name: "guarded", reason: "restriction" }],
+  };
+  const check = (patch: Record<string, unknown>): boolean =>
+    validateCodingWorkbenchRuntimeSseEvent({ ...fact, ...patch }).ok;
+
+  it("admits names with a closed cause on its own kind only", () => {
+    expect(check({})).toBe(true);
+    expect(check({ eventKind: "runtime-health" })).toBe(false);
+    expect(check({ refusedProjectAgents: undefined })).toBe(false);
+  });
+
+  it.each([
+    [[]],
+    [[{ name: "guarded", reason: "because" }]],
+    [[{ name: "two words", reason: "restriction" }]],
+    [[{ name: "a".repeat(81), reason: "restriction" }]],
+    [[{ name: "guarded", reason: "restriction", prompt: "text of the file" }]],
+    [Array.from({ length: 33 }, () => ({ name: "a", reason: "restriction" }))],
+  ])("refuses %j", (agents) => {
+    expect(check({ refusedProjectAgents: agents })).toBe(false);
   });
 });

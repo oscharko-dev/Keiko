@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CallerDeadlineError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { readPersistedActivityLog } from "../../../tests/support/activity-log-proof.js";
 import {
   DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
@@ -41,6 +42,23 @@ describe("diagnostic records on the activity log", () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  it("records Keiko's own time limit as a timeout, not as an internal fault", () => {
+    defaultServerDiagnosticSink.record(
+      serverDiagnosticFromError({
+        correlationId: "keiko-time-limit-proof",
+        operation: "POST /api/desktop/chat",
+        source: "chat.send",
+        error: new (class AdmissionBudgetExhausted extends CallerDeadlineError {})("limit"),
+        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      }),
+    );
+    expect(readActivityLine(stateDir)).toMatchObject({
+      errorKind: "timeout",
+      code: "GATEWAY_CALLER_DEADLINE",
+      correlationId: "keiko-time-limit-proof",
+    });
   });
 
   it("records a Jira credential revocation as authority denial rather than an internal fault", () => {

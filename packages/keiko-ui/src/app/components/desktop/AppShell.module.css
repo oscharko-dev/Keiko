@@ -21,30 +21,64 @@
   }
 }
 
-.cmpSourceAlertStack {
-  position: absolute;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 15000;
-  display: flex;
+/* design-system/messages.html#placement: an app-level message never lies over work. Every one of
+   them sits in this row above the workspace, takes its own height and leaves nothing covered. */
+.cmpStage {
   flex-direction: column;
-  gap: var(--space-4);
-  width: max-content;
-  max-width: min(520px, calc(100% - 28px));
-  max-height: calc(100% - 28px);
-  overflow-y: auto;
-  pointer-events: none;
-  padding: 6px;
-  box-sizing: border-box;
 }
 
-.cmpSourceAlertStack > * {
-  pointer-events: auto;
+.cmpNoticeRow {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--space-4);
+  box-sizing: border-box;
+  max-height: 40%;
+  overflow-y: auto;
+  margin-bottom: var(--space-4);
+  /* Room for the focus ring of a control at the edge of the scrolling row. */
+  padding: 4px;
+}
+
+.cmpNoticeRow:empty {
+  display: none;
+}
+
+/* The workspace keeps room for a window's header and composer; on a low screen the row gives way. */
+.cmpStage > :not(.cmpNoticeRow) {
+  min-height: min(320px, calc(100% - 56px));
+}
+
+@media (max-height: 560px) {
+  .cmpNoticeRow {
+    gap: 4px;
+    margin-bottom: 4px;
+    padding: 2px;
+  }
+}
+
+/* Two classes, so a notice's global or single-class rule cannot float it out of the row again. */
+.cmpStage .cmpNoticeRow > * {
   position: static;
   flex-shrink: 0;
   box-sizing: border-box;
   transform: none;
   width: 100%;
   max-width: 100%;
+}
+
+/* A low screen has height for one line only: messages stand side by side where the width allows, so
+   a second one is not left below the fold of the row. */
+@media (max-height: 560px) {
+  .cmpNoticeRow {
+    flex-flow: row wrap;
+    align-content: flex-start;
+    /* Each message keeps its own height: a tall neighbour must not push its words out of sight. */
+    align-items: flex-start;
+  }
+
+  .cmpStage .cmpNoticeRow > * {
+    flex: 1 1 24rem;
+    width: auto;
+  }
 }

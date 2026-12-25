@@ -125,6 +125,13 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     expect(await axe(container, { rules: { region: { enabled: false } } })).toHaveNoViolations();
   });
 
+  it("says that the check got no answer, not that a program is blocked", async () => {
+    render(status({ ...WINDOWS, processGuardUnanswered: true }));
+    const words = within(await screen.findByTestId(NOTICE)).getByRole("status");
+    expect(words).toHaveTextContent("got no answer within a minute");
+    expect(words).not.toHaveTextContent(/blocked/u);
+  });
+
   it("speaks German", async () => {
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
     await loadLocaleMessages("de");

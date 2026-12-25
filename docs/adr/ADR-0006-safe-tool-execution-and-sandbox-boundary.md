@@ -495,6 +495,19 @@ under an authorized access in their scope. The writer checks identity and bytes 
 Missing proof leaves the file for human recovery. A process kill during a multi-file
 write can still leave a partial edit.
 
+A process can also end after publication and before the receipt commits. The next start,
+run-end sweep or access to that file then removes the original only for a change that replaced
+exactly one existing file, and only when its pre-link record proves the publication: the name
+holds the very file the writer prepared, with the prepared bytes, and the original is the
+recorded file with its recorded bytes. Both files are read again immediately before the
+removal, and the original once more after the new file. A change of several files is never decided this way, because a record cannot say
+whether the others were reached. Any doubt keeps the copy, and a startup or run-end sweep names
+it in the Activity Log by its cleanup id. A publication that failed and returned has its records revoked, so a later
+start never removes an original that the person was told Keiko kept. Three cases are removed like a finished edit: a finished edit whose receipt could not be stored;
+a process that ends after publication and before the commit of a revocation, which includes a
+rollback that had started or failed; and a failed rollback whose revocation could not be
+stored.
+
 ### D5 — Redaction at the tool-output edge; tool stdout never enters a HarnessEvent
 
 Tool `output` strings are redacted at two points:

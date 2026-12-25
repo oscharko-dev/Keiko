@@ -140,6 +140,7 @@ const CHAT_AUTHORITY_OPERATION = defineActivityLogOperation({
       ],
     },
     actorDigest: OPTIONAL_DIGEST,
+    sessionDigest: OPTIONAL_DIGEST,
     chatDigest: OPTIONAL_DIGEST,
     podDigest: OPTIONAL_DIGEST,
     configurationDigest: OPTIONAL_DIGEST,
@@ -182,6 +183,7 @@ interface AuthorityEvidence {
   readonly chatId?: string | undefined;
   readonly toolCalls?: number | undefined;
   readonly affectedCount?: number | undefined;
+  readonly sessionDigest?: string | undefined;
 }
 
 function subjectFields(
@@ -288,6 +290,7 @@ export function recordChatAuthorityResult<T extends Outcome>(
       ...subjectFields(evidence.subject),
       ...countField("toolCalls", evidence.toolCalls),
       ...countField("affectedCount", evidence.affectedCount),
+      ...digestField("sessionDigest", evidence.sessionDigest),
       completeness: "complete",
       loss: "none",
     },

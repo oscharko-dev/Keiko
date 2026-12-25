@@ -571,6 +571,112 @@ describe("GatewaySetupDialog", () => {
     expect(status).toHaveTextContent(/verify it in Settings > Models/i);
   });
 
+  // The dialog reloaded after under two seconds although no chat call had answered.
+  it.each([
+    ["models it could not verify", { unverifiedChatModelIds: ["silent-chat"] }],
+    // A reranker that answered its probe is not listed; one still listed did not get wired.
+    ["a reranker it did not wire", { unsupportedModels: [{ id: "rr", reason: "rerank" }] }],
+  ] as const)("stays open until read when setup reports %s", async (_case, findings) => {
+    vi.mocked(setupGateway).mockResolvedValueOnce({
+      ok: true,
+      testedModelId: "chat",
+      testedModelIds: ["chat"],
+      providerCount: 1,
+      models: [],
+      config: {
+        providers: [],
+        circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
+      },
+      ...findings,
+    });
+    // At first run the shell keeps the dialog open only if it is told before the catalog refresh.
+    const held = vi.fn();
+    render(<GatewaySetupDialog onAwaitingContinue={held} />);
+    await userEvent.type(screen.getByLabelText(/base url/i), "https://llm-gateway.example.com/v1");
+    await userEvent.type(screen.getByLabelText(/api token/i), "example-token");
+    await userEvent.click(screen.getByRole("button", { name: /test & save/i }));
+    await screen.findByRole("status");
+
+    expect(screen.getByRole("button", { name: /^continue$/i })).toBeInTheDocument();
+    expect(held).toHaveBeenCalledOnce();
+  });
+
+  const savedWith = (findings: object): Awaited<ReturnType<typeof setupGateway>> => ({
+    ok: true,
+    testedModelId: "chat",
+    testedModelIds: ["chat"],
+    providerCount: 1,
+    models: [],
+    config: {
+      providers: [],
+      circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
+    },
+    ...findings,
+  });
+
+  async function saveGateway(): Promise<void> {
+    await userEvent.type(screen.getByLabelText(/base url/i), "https://llm-gateway.example.com/v1");
+    await userEvent.type(screen.getByLabelText(/api token/i), "example-token");
+    await userEvent.click(screen.getByRole("button", { name: /test & save/i }));
+  }
+
+  it("reloads once on Continue, and not before, when setup has findings", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    vi.mocked(setupGateway).mockResolvedValueOnce(
+      savedWith({ unverifiedChatModelIds: ["silent-chat"] }),
+    );
+    render(<GatewaySetupDialog />);
+    await saveGateway();
+    const continueButton = await screen.findByRole("button", { name: /^continue$/i });
+
+    // Longer than the reload a clean result waits for.
+    await new Promise((resolve) => window.setTimeout(resolve, 1_000));
+    expect(reload).not.toHaveBeenCalled();
+    await userEvent.click(continueButton);
+    expect(reload).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+  });
+
+  it("reloads by itself when setup has no findings", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    vi.mocked(setupGateway).mockResolvedValueOnce(savedWith({}));
+    render(<GatewaySetupDialog />);
+    await saveGateway();
+
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 3_000 });
+    expect(screen.queryByRole("button", { name: /^continue$/i })).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  // The migration view replaces the dialog, so it must not open before the findings are read.
+  it("opens the pod migration only on Continue when a confirmed change has findings", async () => {
+    vi.mocked(setupGateway)
+      .mockResolvedValueOnce({
+        ok: false,
+        embeddingChange: {
+          revision: "r1",
+          fromModelId: "old-embed",
+          toModelId: "new-embed",
+          podCount: 2,
+          documentCount: 4,
+        },
+        // The route answers a change preview on the same endpoint; the client types only the save.
+      } as unknown as Awaited<ReturnType<typeof setupGateway>>)
+      .mockResolvedValueOnce(savedWith({ unverifiedChatModelIds: ["silent-chat"] }));
+    const close = vi.fn();
+    render(<GatewaySetupDialog onCancel={close} />);
+    await saveGateway();
+    const confirmation = await screen.findByRole("button", { name: /rebuild|switch|change/i });
+    await userEvent.click(confirmation);
+    const continueButton = await screen.findByRole("button", { name: /^continue$/i });
+
+    expect(close).not.toHaveBeenCalled();
+    await userEvent.click(continueButton);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it("exposes an optional Figma access token field in gateway setup", () => {
     render(<GatewaySetupDialog />);
 

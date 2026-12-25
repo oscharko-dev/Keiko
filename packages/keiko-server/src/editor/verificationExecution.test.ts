@@ -32,11 +32,11 @@ import {
   scriptTableDigest,
 } from "@oscharko-dev/keiko-verification";
 import {
+  WINDOWS_PROGRAM_VERDICT_MS,
   probeWindowsProgram,
   type WindowsLaunchProbeOutcome,
 } from "../coding-runtime/windowsProgramProbe.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
-import { WINDOWS_PROGRAM_START_MS } from "@oscharko-dev/keiko-security";
 import * as tools from "@oscharko-dev/keiko-tools";
 import { windowsStepRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
 import { CONTAINER_ENGINE_QUESTIONS, localDockerEngineAnswer } from "@oscharko-dev/keiko-tools";
@@ -56,6 +56,24 @@ import {
   timedNetworkIsolationProbe,
   type ExecuteVerificationArgs,
 } from "./verificationExecution.js";
+
+function silentChild(): EventEmitter & {
+  readonly stdout: PassThrough;
+  readonly unref: () => void;
+} {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  return Object.assign(new EventEmitter(), {
+    pid: 123,
+    stdin,
+    stdout,
+    stderr,
+    stdio: [stdin, stdout, stderr],
+    kill: (): boolean => true,
+    unref: (): void => undefined,
+  });
+}
 
 function note(message: string): void {
   process.stderr.write(`${message}\n`);
@@ -760,6 +778,73 @@ describe("planIsolationProbe (#4496)", () => {
     }
   });
 
+  // A helper that stays silent runs on the host only if it refused earlier in this start.
+  it("runs on the host, noted and logged, only for a helper that refused in this start", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-silent-")));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const records: ServerLogEvent[] = [];
+    const children: ReturnType<typeof silentChild>[] = [];
+    const source = { path: "helper", identity: "never-refused-then-refused" };
+    const probe = (signal: AbortSignal): Promise<WindowsLaunchProbeOutcome> =>
+      probeWindowsProgram(
+        {
+          program: "runtime-supervisor",
+          spawn: () => {
+            const child = silentChild();
+            children.push(child);
+            return child as unknown as ChildProcessWithoutNullStreams;
+          },
+          expected: [Buffer.from("answer")],
+        },
+        signal,
+        source,
+      );
+    const selected = vi.fn();
+    const check = (): ReturnType<typeof executeVerificationEnforced> =>
+      executeVerificationEnforced({
+        plan: { workspaceRoot: root, steps: [] },
+        workspace: detectWorkspaceAt(root),
+        signal: new AbortController().signal,
+        correlationId: "silent-helper",
+        activityLog: { write: (event) => void records.push(event) },
+        windowsWorkbenchHost: () => true,
+        onWindowsWorkbenchHost: selected,
+        isolation: {
+          probe: { available: true, backend: "windows-appcontainer" },
+          installed: NONE,
+          durationMs: 1,
+          windowsStep: { supervisor: STEP_SUPERVISOR, probeWorkbench: probe },
+        },
+      });
+    const guardLines = (): unknown[] =>
+      records
+        .filter((line) => line.op === "runtime.process-guard.unavailable")
+        .map((line) => line.extra?.reason);
+    try {
+      // Silent for the whole minute and never refused: nothing runs, however often it is asked.
+      const first = expect(check()).rejects.toMatchObject({
+        code: "VERIFICATION_RUNNER_UNAVAILABLE",
+      });
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
+      await first;
+      await expect(check()).rejects.toMatchObject({ code: "VERIFICATION_RUNNER_UNAVAILABLE" });
+      expect(selected).not.toHaveBeenCalled();
+      expect(guardLines()).toEqual([]);
+      // Now it ends without an answer: that is a refusal.
+      children[0]?.emit("exit", 0);
+      children[0]?.stdout.end();
+      await vi.advanceTimersByTimeAsync(0);
+      await check();
+      expect(selected).toHaveBeenCalledOnce();
+      expect(guardLines()).toEqual(["probe-silent-exit"]);
+    } finally {
+      vi.useRealTimers();
+      platform.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it.each(["probe-failed"] as const)(
     "keeps Windows isolation after a started supervisor probe returns %s",
     async (outcome) => {
@@ -1266,7 +1351,7 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
       const copy = {
         probeStart: ({ signal }: { signal: AbortSignal }): Promise<WindowsLaunchProbeOutcome> =>
           probeWindowsProgram(
-            { spawn, expected: [Buffer.from("v26.13.1")], closeInput: true },
+            { program: "step-node", spawn, expected: [Buffer.from("v26.13.1")], closeInput: true },
             signal,
             source,
           ),
@@ -1302,7 +1387,11 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
           true,
           {
             probeStart: ({ signal }) =>
-              probeWindowsProgram({ spawn, expected: [Buffer.from("v26.13.1")] }, signal, source),
+              probeWindowsProgram(
+                { program: "step-node", spawn, expected: [Buffer.from("v26.13.1")] },
+                signal,
+                source,
+              ),
           },
           [],
           host,
@@ -1366,7 +1455,11 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
             true,
             {
               probeStart: ({ signal }) =>
-                probeWindowsProgram({ spawn, expected: [Buffer.from("v26.13.1")] }, signal, source),
+                probeWindowsProgram(
+                  { program: "step-node", spawn, expected: [Buffer.from("v26.13.1")] },
+                  signal,
+                  source,
+                ),
             },
             [],
             { windowsWorkbenchHost: asked, onWindowsWorkbenchHost: vi.fn() },
@@ -1381,7 +1474,7 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
       await vi.waitFor(() => {
         expect(spawn()).toBe(true);
       });
-      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
       return check;
     }
 
@@ -1422,7 +1515,7 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
       await vi.waitFor(() => {
         expect(probe.spawn).toHaveBeenCalledOnce();
       });
-      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS - 100);
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS - 1_000);
       probe.answer("v26.13.1");
       expect((await check).probe.backend).toBe("windows-appcontainer");
       expect(probe.asked).not.toHaveBeenCalled();

@@ -305,6 +305,46 @@ export function logMemoryAuditStateCacheSeeded(
   );
 }
 
+const LAUNCH_DIRECTORY_SEEDED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "project.launch-directory.seeded",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "deps-activity.logLaunchDirectorySeeded",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["registered", "kept"],
+    },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["project-launch-seed"],
+  proofIds: ["project.launch-directory.seeded.outcome"],
+  releaseImpact: "patch",
+});
+
+/** Whether a start counted as opening its launch folder, which decides where a new chat starts. */
+export function logLaunchDirectorySeeded(
+  sink: ServerLogSink,
+  correlationId: string,
+  outcome: "registered" | "kept",
+): void {
+  sink.write(
+    activityLogEvent(
+      LAUNCH_DIRECTORY_SEEDED_OPERATION,
+      { correlationId: correlationIdOrUnknown(correlationId) },
+      { outcome, completeness: "complete", loss: "none" },
+    ),
+  );
+}
+
 export function logChatContentPolicyResolved(
   sink: ServerLogSink,
   correlationId: string | undefined,

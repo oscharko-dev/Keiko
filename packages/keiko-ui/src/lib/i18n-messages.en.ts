@@ -5,12 +5,12 @@ export const EN_MESSAGES = {
   "editor.taskWorkspaceAccess.checking": "Connecting to the task workspace…",
   "editor.taskWorkspaceAccess.checkingDescription":
     "Keiko is checking this browser's local workspace access.",
-  "editor.taskWorkspaceAccess.unpairedTitle": "Browser session not paired",
+  "editor.taskWorkspaceAccess.unpairedTitle": "This browser is not connected",
   "editor.taskWorkspaceAccess.unpairedDescription":
-    "The selected project is available, but this browser has no launcher permission for private task-workspace content. Restart Keiko through its launcher.",
+    "The selected project is available, but its private task-workspace content needs a connected browser. Choose Connect browser to continue.",
   "editor.taskWorkspaceAccess.title": "Task workspace unavailable in this browser",
   "editor.taskWorkspaceAccess.description":
-    "Restart Keiko through the launcher, or choose a folder or repository from the workspace context above.",
+    "Choose a folder or repository from the workspace context above.",
   "editor.taskWorkspaceAccess.retry": "Check again",
   "editor.multiRoot.label": "Multi-root editor",
   "editor.multiRoot.switcher": "Editor workspace roots",
@@ -337,6 +337,8 @@ export const EN_MESSAGES = {
   "command.toggleTheme": "Toggle light / dark theme",
   "command.undoLabelled": "Undo: {label}",
 
+  "chat.modelSelectionRemoved":
+    "The model chosen for this chat is no longer available. Choose another model to continue.",
   "chat.modelSelectionUnavailable":
     "The selected model is temporarily unavailable. Choose another available model or wait for it to recover.",
   "chat.error.modelNotReady.action": "Open model verification",

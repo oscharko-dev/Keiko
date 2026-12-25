@@ -119,14 +119,13 @@ export function hasPaymentCardPanShape(value: string): boolean {
   return false;
 }
 
+/** An issuer token or private key: the secret shapes without the payment card number. */
+export function looksLikeCredentialShape(value: string): boolean {
+  return containsIssuerToken(value) || SECRET_SHAPE_PATTERNS.some((re) => re.test(value));
+}
+
 export function looksLikeSecretShape(value: string): boolean {
-  if (containsIssuerToken(value)) return true;
-  for (const re of SECRET_SHAPE_PATTERNS) {
-    if (re.test(value)) {
-      return true;
-    }
-  }
-  return hasPaymentCardPanShape(value);
+  return looksLikeCredentialShape(value) || hasPaymentCardPanShape(value);
 }
 
 // ─── Status transition legality ───────────────────────────────────────────────

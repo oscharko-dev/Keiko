@@ -947,15 +947,26 @@ describe("readiness attention facts", () => {
   });
 
   it("is always a part of the readiness facts, in their order", () => {
-    const state = runningState({ ...healthy(), pairing: "unpaired", workspace: failedResource });
+    const state = runningState({ ...healthy(), pairing: "unpaired", source: failedResource });
     const attention = readinessAttentionFacts(state, t);
     const all = readinessFacts(state, t);
     expect(all).toContain(attention.split(". ")[0] ?? "");
     expect(all.indexOf("codingWorkbench.pairing.unpaired")).toBeLessThan(
-      all.indexOf("codingWorkbench.announcement.workspace.refreshFailed"),
+      all.indexOf("codingWorkbench.announcement.modelSource.refreshFailed"),
     );
     expect(attention.indexOf("codingWorkbench.pairing.unpaired")).toBeLessThan(
-      attention.indexOf("codingWorkbench.announcement.workspace.refreshFailed"),
+      attention.indexOf("codingWorkbench.announcement.modelSource.refreshFailed"),
+    );
+  });
+
+  // The workspace binding cannot be read without the connection: not a second thing to report.
+  it("does not report the workspace read while the browser is not connected", () => {
+    const state = runningState({ ...healthy(), pairing: "unpaired", workspace: failedResource });
+    expect(readinessAttentionFacts(state, t)).not.toContain("workspace.refreshFailed");
+    expect(visibleAlert(state, (key) => key, false)).toBeNull();
+    expect(alertRefreshTarget(state)).toBeUndefined();
+    expect(visibleAlert({ ...state, pairing: "paired" }, (key) => key, false)).toContain(
+      "workspaceRefreshFailed",
     );
   });
 
@@ -971,7 +982,7 @@ describe("readiness attention facts", () => {
     const real: CodingWorkbenchTranslate = (key, values) =>
       translateCodingWorkbench("en", key, values);
     expect(runStatusAnnouncement(state, real)).toBe(
-      "Not ready to start. Workbench is not paired. Open Keiko from the launcher.",
+      "Not ready to start. This browser is not connected. Choose Connect browser to continue.",
     );
     expect(runStatusAnnouncement(state, real)).not.toMatch(/start Workbench/u);
   });
@@ -2078,6 +2089,28 @@ describe("verification gap on a failed run", () => {
     expect(eventOffersErrorReport(gap)).toBe(false);
     const other = failed({ failureCode: "runtime-failed" });
     expect(eventOffersErrorReport(other)).toBe(true);
+  });
+});
+
+describe("a project agent the run does not offer", () => {
+  const fact = runtimeEvent({
+    eventKind: "native-project-agents-refused",
+    refusedProjectAgents: [
+      { name: "guarded", reason: "restriction" },
+      { name: "build", reason: "reserved-name" },
+      { name: "odd", reason: "unreadable" },
+    ],
+  });
+
+  it.each([
+    ["en", "Not offered in this run: guarded.", "remove those settings", "another name"],
+    ["de", "In diesem Lauf nicht angeboten: guarded.", "Entferne diese", "anderen Namen"],
+  ] as const)("names it, why and the next step in %s", (language, ...expected) => {
+    const translate: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench(language, key, values);
+    const detail = eventDetail(fact, translate);
+    for (const part of expected) expect(detail).toContain(part);
+    expect(detail).toContain("odd");
   });
 });
 

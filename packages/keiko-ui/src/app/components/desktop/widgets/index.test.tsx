@@ -1330,7 +1330,7 @@ describe("active workspace binding override (Issue #446)", () => {
       render(<>{WIN_TYPES.governedGit.render({ projectPath: activeRoot }, ctx)}</>);
 
       expect(
-        await screen.findByRole("note", { name: "Browser session not paired" }),
+        await screen.findByRole("note", { name: "This browser is not connected" }),
       ).toBeInTheDocument();
       expect(screen.queryByTestId("git-client-window")).toBeNull();
     } finally {

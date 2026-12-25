@@ -64,6 +64,7 @@ import { openCodePlanCarrierSignal } from "./opencodeSafeActivity.js";
 import { ConversationLedger } from "./opencodeV2HistoryConversation.js";
 import { OPTIONAL_COUNT_FIELD } from "../activity-log-field-shapes.js";
 import { keikoContinuationOrigin } from "./opencodeTurnOrigin.js";
+import { noteRunQuestion } from "./codingRuntimeSnapshotStore.js";
 
 const HISTORY_TOOLS: ReadonlySet<string> = new Set(OPENCODE_MODEL_VISIBLE_TOOL_NAMES);
 
@@ -1881,9 +1882,15 @@ function recordNativeQuestions(
   activity: HistoryActivity | undefined,
   pending: PendingProjection,
 ): void {
-  if (activity?.activityLog === undefined) return;
+  if (activity === undefined) return;
   for (const signal of pending.signals.values()) {
     if (signal.kind !== "tool" || signal.tool !== "question") continue;
+    noteRunQuestion(
+      activity.runId,
+      signal.callId,
+      signal.state === "pending" || signal.state === "running",
+    );
+    if (activity.activityLog === undefined) continue;
     activity.activityLog.write(
       activityLogEvent(
         NATIVE_QUESTION_OPERATION,

@@ -813,6 +813,34 @@ describe("workspace selection during a Coding hold", () => {
     expect(result.current.ready).toBe(false);
   });
 
+  // Two windows on one branch must never work in one worktree: the last request of one listed, and
+  // could undo, what the other had changed. The first window keeps the id it always had.
+  it("gives every Workbench window its own worktree of a branch, stable for that window", async () => {
+    mocks.bindVerifiedTaskWorkspace.mockResolvedValue({ ok: true });
+    const taskIdFor = async (slot: number): Promise<unknown> => {
+      mocks.bindVerifiedTaskWorkspace.mockClear();
+      const initial = { ...heldCheckout, location: "local" as "local" | "worktree" };
+      const { result, rerender, unmount } = renderHook(useWorkbenchExecutionLocation, {
+        initialProps: initial,
+        wrapper: ({ children }: { readonly children: ReactNode }): ReactNode => (
+          <WorkbenchSlotProvider slot={slot}>{children}</WorkbenchSlotProvider>
+        ),
+      });
+      act(() => {
+        result.current.requestSelection({ kind: "location", root: "/repo", location: "worktree" });
+        rerender({ ...initial, location: "worktree" });
+      });
+      await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce());
+      const [bound] = mocks.bindVerifiedTaskWorkspace.mock.calls[0] as [{ taskId: unknown }];
+      unmount();
+      return bound.taskId;
+    };
+    expect(await taskIdFor(0)).toBe("coding-workbench-main");
+    expect(await taskIdFor(1)).toBe("coding-workbench-main_w2");
+    expect(await taskIdFor(1)).toBe("coding-workbench-main_w2");
+    expect(await taskIdFor(4)).toBe("coding-workbench-main_w5");
+  });
+
   it("surfaces the BFF refusal for an explicit target held by another run", async () => {
     mocks.selectLocalCheckout.mockRejectedValue(
       new ApiError("RUN_ACTIVE", "Run holds the target.", 409),

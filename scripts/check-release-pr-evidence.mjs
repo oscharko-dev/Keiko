@@ -19,6 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -61,9 +62,18 @@ function defaultReadBaseManifest(baseSha) {
   });
 }
 
-function defaultRunCheck(name) {
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const result = spawnSync(npm, ["run", "--silent", name], { cwd: repoRoot, stdio: "inherit" });
+function hostNpm() {
+  const where = { workspaceRoot: repoRoot };
+  return hostNpmInvocation(resolveHostExecutable("npm", where), where);
+}
+
+/** Whether the npm script passes. Windows cannot spawn npm.cmd, so npm is started as the host does. */
+export function runNpmCheck(name, { spawn = spawnSync, npm = hostNpm } = {}) {
+  const { command, args } = npm();
+  const result = spawn(command, [...args, "run", "--silent", name], {
+    cwd: repoRoot,
+    stdio: "inherit",
+  });
   return result.status === 0;
 }
 
@@ -73,7 +83,7 @@ function resolveIo(io) {
     readBaseManifest: io.readBaseManifest ?? defaultReadBaseManifest,
     readHeadManifest:
       io.readHeadManifest ?? (() => readFileSync(join(repoRoot, "package.json"), "utf8")),
-    runCheck: io.runCheck ?? defaultRunCheck,
+    runCheck: io.runCheck ?? ((name) => runNpmCheck(name, { spawn: io.spawn })),
   };
 }
 

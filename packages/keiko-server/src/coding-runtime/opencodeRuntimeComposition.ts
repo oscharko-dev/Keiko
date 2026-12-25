@@ -1,3 +1,5 @@
+import type { RepositoryItemRefusalReason } from "./codingRuntimeRepositoryItemSanitizer.js";
+import { CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
 import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubPodMcp.js";
@@ -73,6 +75,7 @@ import type {
   McpServerDefinition,
   MemoryScope,
   VerificationKind,
+  CodingWorkbenchRefusedProjectAgent,
 } from "@oscharko-dev/keiko-contracts";
 import type { McpRemoteOAuth } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
@@ -234,8 +237,12 @@ import {
 import {
   beginOpenCodeTurnImages,
   createOpenCodeRevertRunPort,
+  dropOpenCodeTurn,
+  endOpenCodeTurn,
   noteOpenCodeEditTargets,
+  noteOpenCodeUnnamedWrite,
   openCodeNativeCallKey,
+  resumeOpenCodeTurn,
   openCodeRevertBlocksTurn,
   openCodeRevertHoldsTurn,
   settleUncertainRevertOnTurn,
@@ -331,6 +338,7 @@ import {
   nativeReplyAborted,
   type NativeQuestionPort,
 } from "./opencodeNativeQuestions.js";
+import { noteChildQuestion } from "./codingRuntimeSnapshotStore.js";
 import {
   admitNativeSessionLocation,
   classifyNativeSession,
@@ -361,7 +369,10 @@ import type {
   OpenCodeContextGeometry,
   OpenCodeLaunchProfileResult,
 } from "./opencodeLaunchProfile.js";
-import type { CodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepositoryItems.js";
+import type {
+  CodingRuntimeRepositoryItemsAdmission,
+  CodingRuntimeRepositoryItemsPort,
+} from "./codingRuntimeRepositoryItems.js";
 import type { OperatorPluginsPort } from "./opencodeOperatorPlugins.js";
 import type { RemoteSkillsPort } from "./opencodeRemoteSkills.js";
 import type { CodingRuntimeRepositoryInstructionsCopyRequest } from "./codingRuntimeRepositoryInstructions.js";
@@ -854,6 +865,9 @@ export interface OpenCodeRuntimeCompositionInput {
         readonly observeSubagents?: ((count: number) => void) | undefined;
         /** How many repository agent model settings the run refused, told once armed (U-53). */
         readonly observeAgentModels?: ((refusedCount: number) => void) | undefined;
+        /** The project's agents the run does not offer, told once armed. */
+        readonly observeProjectAgents?:
+          ((refused: readonly CodingWorkbenchRefusedProjectAgent[]) => void) | undefined;
         /** Selected MCP servers still starting while the first prompt waits; 0 clears. */
         readonly observeStartingMcpServers?: ((count: number) => void) | undefined;
         readonly ingest: (
@@ -1087,6 +1101,7 @@ interface PreparedRun {
   readonly workspaceRoot: string;
   /** How many per-agent model settings of the repository this run did not use (U-53). */
   refusedAgentModels?: number | undefined;
+  refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
   /**
    * The run's effective autonomy mode: the launch environment's, narrowed when the operator resumes
    * the run with a narrower mode (#3897 audit). Native policy decisions always read this value.
@@ -1463,11 +1478,13 @@ async function finishNativeTurn(
 ): ReturnType<OpenCodeRunPort["waitForTerminal"]> {
   const outcome = await run.runtimeAdapter.waitForTerminal(signal);
   if (profile.mcpMutations?.unsettled(run.runId)) {
+    endOpenCodeTurn(run);
     await profile.mcpRecovery(run.runId);
     return false;
   }
   if (outcome === false && !signal.aborted) recordFailedTurnEnd(diagnostics, run);
   if (profile.snapshots) recordOpenCodeTurnImage(run, activityLog);
+  endOpenCodeTurn(run);
   return outcome;
 }
 
@@ -1684,19 +1701,22 @@ async function armAndPostTurn(
   // the run down: nothing is armed, indexed or woken for it.
   if (stopSince(run, stopEpoch) || !run.runtimeAdapter.armTurn()) return false;
   // A step that continues the turn makes the image the turn last settled on stale.
-  if (origin !== undefined) reopenTurnIndex(run.turnIndex);
+  if (origin !== undefined) {
+    reopenTurnIndex(run.turnIndex);
+    resumeOpenCodeTurn(run);
+  }
   // A scheduled wake posts nothing: the runtime fires the due schedule into the armed turn.
   if (origin === "schedule-wake") {
-    return (
-      startScheduledWakeTurn(run, {
-        activityLog: sinks.activityLog,
-        fencePredecessor: () => {
-          const fence = run.continuation?.fenceWakePredecessor;
-          if (fence === undefined) throw new Error("scheduled-wake-predecessor-unavailable");
-          return fence();
-        },
-      }) && run.ready
-    );
+    const woken = startScheduledWakeTurn(run, {
+      activityLog: sinks.activityLog,
+      fencePredecessor: () => {
+        const fence = run.continuation?.fenceWakePredecessor;
+        if (fence === undefined) throw new Error("scheduled-wake-predecessor-unavailable");
+        return fence();
+      },
+    });
+    if (!woken) return refusedUnsentTurn(run);
+    return run.ready;
   }
   // A new turn: what an undo must find unchanged is recorded afresh from here on. Keiko's own
   // continuation of the human's request keeps that request's images: its undo reaches back to it.
@@ -1852,6 +1872,7 @@ async function beginNewTurn(run: ReadyRun): Promise<boolean> {
 }
 
 function cancelStoppedTurn(run: ReadyRun): false {
+  endOpenCodeTurn(run);
   run.runtimeAdapter.cancelTurn();
   return false;
 }
@@ -1884,7 +1905,7 @@ async function postTurnCommand(
   diagnostics: ServerDiagnosticSink | undefined,
   activityLog: ServerLogSink | undefined,
 ): Promise<boolean> {
-  if (!reserveTurnInputs(run, inputs, activityLog)) return false;
+  if (!reserveTurnInputs(run, inputs, activityLog)) return refusedUnsentTurn(run);
   run.commandPresentation.arm(commandDisplayText(name, text));
   try {
     await turnStartingSend(
@@ -1895,6 +1916,7 @@ async function postTurnCommand(
     return run.ready;
   } catch (error) {
     releaseUnsentTurnInputs(run, inputs, 1, error);
+    endUnsentTurn(run, 1, error);
     run.commandPresentation.disarm();
     recordOpenCodeTurnFailure(diagnostics, run, "submit", error);
     recordCommandPostRefused(activityLog, run.runId, inputs, error);
@@ -1936,6 +1958,21 @@ function releaseUnsentTurnInputs(
 ): void {
   if (inputs === undefined || attempts !== 1) return;
   if (classifyOpenCodeV2PromptFailure(error) === "not-submitted") releasePromptInputs(run, inputs);
+}
+
+/**
+ * A turn the runtime certainly never took writes nothing. One that may have arrived stays at work: an
+ * undo refused for a turn that never ran costs less than one that overwrites a turn that did.
+ */
+function endUnsentTurn(run: ReadyRun, attempts: number, error: unknown): void {
+  if (attempts === 1 && classifyOpenCodeV2PromptFailure(error) === "not-submitted")
+    endOpenCodeTurn(run);
+}
+
+/** A turn refused before anything was sent. */
+function refusedUnsentTurn(run: ReadyRun): false {
+  endOpenCodeTurn(run);
+  return false;
 }
 
 // What separates a turn's hidden context from the operator's own text in the sent prompt.
@@ -2025,7 +2062,7 @@ async function postTurnPrompt(
     run.nativeMutationTurnBound = false;
     return postTurnCommand(run, inputs.command.name, text, inputs, diagnostics, activityLog);
   }
-  if (!reserveTurnInputs(run, inputs, activityLog)) return false;
+  if (!reserveTurnInputs(run, inputs, activityLog)) return refusedUnsentTurn(run);
   // Keep the id across a lost acknowledgement so a resend can recover the producer's receipt.
   // Live context can be withdrawn before the resend without creating a second input.
   const id = mintTurnMessageId();
@@ -2051,6 +2088,7 @@ async function postTurnPrompt(
       uncertainCodingRuntimeInitialContext(preparedContext);
     }
     releaseUnsentTurnInputs(run, inputs, attempts.count, error);
+    endUnsentTurn(run, attempts.count, error);
     recordOpenCodeTurnFailure(diagnostics, run, "submit", error);
     run.runtimeAdapter.cancelTurn();
     return false;
@@ -2600,6 +2638,7 @@ function finalizeComposedRun(
   keepMcpCredentials(input, run);
   retainOnDispose(input, run, settlement);
   runs.delete(run.runId);
+  dropOpenCodeTurn(run);
   input.scheduleWorkspacePatchCleanup?.(run.workspaceRoot, run.runId);
 }
 
@@ -2786,13 +2825,14 @@ async function materializePrepare(
     input.toolProfile === "native"
       ? await input.configDocuments?.({ runId: request.runId, signal: request.signal })
       : undefined;
-  const agentModels = nativeAgentModels(input, documents);
+  // First the project's own items: only an agent that was admitted may get a model of its own.
+  const items = await admitRepositoryItems(input, request, runRoot);
+  const agentModels = nativeAgentModels(input, documents, items);
   const { profile, mcp } = runLaunchProfile(input, request, runRoot, mcpChecks, {
     documents,
     agentModels,
   });
   materializeRunConfiguration(input, request.runId, runRoot, profile.config, mcp);
-  await admitRepositoryItems(input, request, runRoot);
   await admitOperatorPlugins(input, request, runRoot);
   await admitRemoteSkills(input, request, runRoot);
   await refreshRepositoryInstructions(input, request.runId, runRoot, request.signal);
@@ -2808,7 +2848,7 @@ async function materializePrepare(
     continuation,
     mcp,
     mappedMcp: input.mappedMcp,
-    ...preparedFacts(input, agentModels),
+    ...preparedFacts(input, agentModels, items),
   });
   recordNativeFormatterBound(
     input.activityLog,
@@ -2825,13 +2865,16 @@ async function materializePrepare(
 function preparedFacts(
   input: OpenCodeRuntimeCompositionInput,
   agentModels: OpenCodeAgentModelBinding | undefined,
+  items: CodingRuntimeRepositoryItemsAdmission | undefined,
 ): {
   readonly media: PromptMediaInputs | undefined;
   readonly refusedAgentModels?: number;
+  readonly refusedProjectAgents: readonly CodingWorkbenchRefusedProjectAgent[];
   readonly windowsMapped: boolean;
   readonly windowsShell: boolean;
 } {
   return {
+    refusedProjectAgents: noticeableAgents(items),
     windowsMapped: isWindowsMappedWorkbench(input.toolProfile ?? "direct", input.portable.target),
     windowsShell: windowsShellBinding(input) !== undefined,
     media: promptMedia(input),
@@ -3180,9 +3223,9 @@ async function admitRepositoryItems(
   input: OpenCodeRuntimeCompositionInput,
   request: OpenCodeLifecyclePrepareRequest,
   runRoot: string,
-): Promise<void> {
-  if (input.toolProfile !== "native") return;
-  await input.repositoryItems?.admitForRun({
+): Promise<CodingRuntimeRepositoryItemsAdmission | undefined> {
+  if (input.toolProfile !== "native") return undefined;
+  return input.repositoryItems?.admitForRun({
     runId: request.runId,
     discoveryRoot: openCodeConfigDirectory(runRoot),
     ...(request.signal === undefined ? {} : { signal: request.signal }),
@@ -3261,10 +3304,18 @@ function seedRun(
 function nativeAgentModels(
   input: OpenCodeRuntimeCompositionInput,
   documents: readonly Readonly<Record<string, unknown>>[] | undefined,
+  items: CodingRuntimeRepositoryItemsAdmission | undefined,
 ): OpenCodeAgentModelBinding | undefined {
   if (input.toolProfile !== "native") return undefined;
   const catalog = input.agentModelCatalog?.();
-  return catalog === undefined ? undefined : openCodeAgentModelBinding(documents ?? [], catalog);
+  return catalog === undefined
+    ? undefined
+    : openCodeAgentModelBinding(
+        documents ?? [],
+        catalog,
+        items?.agents ?? new Set(),
+        items?.withheldAgents,
+      );
 }
 
 const AGENT_MODELS_BOUND_OPERATION = defineActivityLogOperation({
@@ -3400,6 +3451,7 @@ function persistPreparedRun(
     readonly windowsShell?: boolean | undefined;
     readonly media?: PromptMediaInputs | undefined;
     readonly refusedAgentModels?: number | undefined;
+    readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
   } = {},
 ): void {
   const { continuation, mcp, mappedMcp, media, refusedAgentModels } = extras;
@@ -3422,6 +3474,7 @@ function persistPreparedRun(
   }
   if (media !== undefined) run.media = media;
   run.refusedAgentModels = refusedAgentModels;
+  run.refusedProjectAgents = extras.refusedProjectAgents;
   runs.set(request.runId, run);
 }
 
@@ -3859,6 +3912,7 @@ async function handshake(
     }
     input.safeActivity?.arm(result.sessionId, input.toolProfile);
     announceRefusedAgentModels(input, run);
+    announceRefusedProjectAgents(input, run);
     // #3903 AC3: a kept MCP credential reaches the attested runtime before its first turn.
     if (handshakeMayBind(runs, run, request.signal))
       await seedHandshakenMcpCredentials(run, client, input, request.signal);
@@ -3908,6 +3962,32 @@ function announceRefusedAgentModels(
 ): void {
   const refused = run.refusedAgentModels ?? 0;
   if (refused > 0) input.safeActivity?.observeAgentModels?.(refused);
+}
+
+const NOTICE_REASONS: Readonly<
+  Partial<Record<RepositoryItemRefusalReason, CodingWorkbenchRefusedProjectAgent["reason"]>>
+> = {
+  "restriction-unrepresentable": "restriction",
+  "reserved-name": "reserved-name",
+  "invalid-name": "invalid-name",
+  "limit-exceeded": "limit",
+};
+
+// What a person can act on: the agent's name and one closed cause.
+function noticeableAgents(
+  items: CodingRuntimeRepositoryItemsAdmission | undefined,
+): readonly CodingWorkbenchRefusedProjectAgent[] {
+  return (items?.refusedAgents ?? [])
+    .slice(0, CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS)
+    .map(({ name, reason }) => ({ name, reason: NOTICE_REASONS[reason] ?? "unreadable" }));
+}
+
+function announceRefusedProjectAgents(
+  input: OpenCodeRuntimeCompositionInput,
+  run: PreparedRun,
+): void {
+  const refused = run.refusedProjectAgents ?? [];
+  if (refused.length > 0) input.safeActivity?.observeProjectAgents?.(refused);
 }
 
 // The run's native session tree reports its active subagent count to the run's observer (U-52).
@@ -5755,8 +5835,11 @@ function admitNativeWorkspaceWrite(
     // A managed worktree operation and an edit with unproven targets need the whole checkout.
     return reserveNativeToolWrite(run, files, prepare);
   }
-  if (classification.actionClass === "command-execution")
-    return reserveNativeToolWrite(run, [], prepare);
+  if (classification.actionClass === "command-execution") {
+    const admission = reserveNativeToolWrite(run, [], prepare);
+    if (admission === "admitted") noteOpenCodeUnnamedWrite(run);
+    return admission;
+  }
   return prepare() ? "admitted" : "authority-refused";
 }
 
@@ -6183,10 +6266,11 @@ function noteAdmittedEditEvidence(
     rememberPlanNoteEdit(run, openCodeNativeCallKey(request.source.messageID, request.source.id));
     return;
   }
-  if (context.sessionRelation === "child")
-    context.deps.facade.nativeSettlement?.unsettledEdit?.(
-      openCodeNativeEditFiles(request, run.workspaceRoot),
-    );
+  if (context.sessionRelation !== "child") return;
+  noteOpenCodeUnnamedWrite(run);
+  context.deps.facade.nativeSettlement?.unsettledEdit?.(
+    openCodeNativeEditFiles(request, run.workspaceRoot),
+  );
 }
 
 function rememberPlanNoteEdit(run: PreparedRun, key: string): void {
@@ -6438,7 +6522,9 @@ function observeChildQuestion(
   if (observe === undefined || signal.aborted) return;
   void nativeSessionRelation(run, sessionID, signal, input.diagnostics).then(
     (relation) => {
-      if (relation === "child" && !signal.aborted) observe(identity);
+      if (relation !== "child" || signal.aborted) return;
+      noteChildQuestion(run.runId, sessionID);
+      observe(identity);
     },
     (error: unknown) => {
       emitServerDiagnostic(input.diagnostics, {

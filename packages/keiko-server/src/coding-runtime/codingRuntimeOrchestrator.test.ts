@@ -27,6 +27,7 @@ import {
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
+import { noteWindowsStartCheckUnanswered } from "./windowsProgramProbe.js";
 import type { CodingRuntimeManager } from "./codingRuntimeManager.js";
 import type { CodingRuntimeEventHubInput } from "./codingRuntimeEventHub.js";
 import { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
@@ -1727,6 +1728,22 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(during).toMatchObject({ state: "starting", ...marker });
     expect(createCodingRuntimeSnapshotStore(db).get("run-1")).toMatchObject(marker);
     expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("tells the Workbench that no start check answered", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const f = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+    const pending = deferredRuntimeStart(f);
+    const started = f.orchestrator.start(start);
+    await vi.waitFor(() => {
+      expect(f.manager.start).toHaveBeenCalledTimes(1);
+    });
+    noteWindowsStartCheckUnanswered("run-1");
+    f.manager.start.mock.calls[0]?.[0].onProcessGuardUnavailable?.(true);
+    expect(f.orchestrator.snapshot()).toMatchObject({ processGuardUnanswered: true });
+    pending.resolve({ ok: false, failureCode: "runtime-reap-unproven", retryable: false });
+    await started;
   });
 
   it.each(["run-1", "run-foreign"])(

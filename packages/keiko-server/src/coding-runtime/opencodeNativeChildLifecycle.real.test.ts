@@ -867,6 +867,7 @@ describe("pinned native OpenCode session tree: background subagents", () => {
             },
           },
         },
+        new Set(),
       );
       expect(binding.admittedCount).toBe(1);
       await withRun(

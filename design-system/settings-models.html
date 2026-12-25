@@ -99,7 +99,7 @@
         border-top: 1px solid var(--line-soft);
       }
       .sm-row--role {
-        grid-template-columns: 28px minmax(0, 1fr) 260px;
+        grid-template-columns: 28px minmax(0, 1fr) 288px;
       }
       .sm-ico {
         width: 28px;
@@ -233,6 +233,61 @@
         align-items: center;
         gap: 12px;
         color: var(--fg-muted);
+      }
+      .sm-setup {
+        display: grid;
+        gap: var(--space-5);
+        margin-bottom: var(--space-5);
+      }
+      .sm-setup .sm-dlg-wrap {
+        max-width: 808px;
+      }
+      .sm-setup .sm-dlg {
+        max-width: 760px;
+        container-type: inline-size;
+      }
+      .sm-setup .sm-narrow {
+        max-width: 388px;
+      }
+      .sm-row--setup {
+        grid-template-columns: 28px minmax(0, 1fr) 150px 210px;
+      }
+      .sm-pick.sm-pick--one {
+        white-space: nowrap;
+      }
+      .sm-pick-t {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+        flex: 1;
+      }
+      /* Phone width: no picker can hold a model id in one line, so it wraps instead of hiding it. */
+      @media (max-width: 420px) {
+        .sm-pick.sm-pick--one {
+          white-space: normal;
+        }
+        .sm-pick-t {
+          overflow-wrap: anywhere;
+        }
+      }
+      @container (max-width: 40rem) {
+        .sm-row--setup {
+          grid-template-columns: 28px minmax(0, 1fr);
+        }
+        .sm-row.sm-row--setup > :nth-child(n + 3) {
+          grid-column: 2;
+        }
+        .sm-row--setup > span:empty {
+          display: none;
+        }
+      }
+      .sm-row--setup > .c-btn {
+        justify-self: end;
+      }
+      .sm-setup-more {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
       }
       .sm-rel {
         position: relative;
@@ -407,6 +462,657 @@
         </fieldset>
       </header>
 
+      <!-- 00 FIRST CONNECTION -->
+      <section class="sec" id="connect">
+        <div class="sec-head">
+          <div class="num">00 — FIRST CONNECTION</div>
+          <h2>Address, key, one button</h2>
+          <p>
+            Proposed (not built yet). One dialog with three steps: enter, test, confirm. It asks
+            only what the gateway cannot answer itself, and it never closes or reloads before the
+            person has seen the result. Everything else (key header, protocol, API version, timeout,
+            separate audio connection, proxy, certificate) lives under “More settings”. “Edit
+            connection” opens the same dialog; stored values stay unless replaced. A setup file
+            without secrets prepares it for everybody, so a person only enters their key. A second
+            connection, when providers are added, joins the same role list: each choice then names
+            its connection. An existing connection stays as it is after the update; nothing is
+            entered again. Changing the search model while Knowledge Pods exist asks first, as in
+            <a href="#change-embedding">05</a>.
+          </p>
+        </div>
+        <div class="sm-setup">
+          <figure class="sm-dlg-wrap" id="mock-setup-1">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t1">
+              <h4 id="setup-t1"><span data-copy="su.t">Connect your models</span></h4>
+              <div>
+                <span data-copy="su.lead"
+                  >Enter your gateway's address and key. Keiko finds the models and tests
+                  them.</span
+                >
+              </div>
+              <div>
+                <label class="c-label" for="su-url"><span data-copy="su.url">Address</span></label
+                ><input class="c-field" id="su-url" placeholder="https://llm.example.com" />
+              </div>
+              <div>
+                <label class="c-label" for="su-key"><span data-copy="su.key">Key</span></label
+                ><input class="c-field" id="su-key" type="password" autocomplete="off" />
+                <div class="c-field-hint">
+                  <span data-copy="su.keyh">The key stays on this computer.</span>
+                </div>
+              </div>
+              <div class="sm-setup-more">
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-copy="su.file">Load keiko.config.json</span></button
+                ><button type="button" class="c-btn c-btn--sm c-btn--ghost">
+                  <span data-copy="su.more">More settings</span>
+                </button>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn c-btn--primary">
+                  <span data-copy="su.go">Connect</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-2">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t2">
+              <h4 id="setup-t2"><span data-copy="su.t2">Checking your models</span></h4>
+              <div class="sm-list">
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="llm" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.chat">Chat</span></div>
+                    <div class="sm-meta">gpt-oss-120b</div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="embedding" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.search">Search model</span></div>
+                    <div class="sm-meta">qwen3-embedding-8b</div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="mic" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.dict">Dictation</span></div>
+                    <div class="sm-meta">whisper-large-v3</div>
+                  </div>
+                  <span class="sm-st sm-st--info"
+                    ><span class="ico" data-licon="regenerate" data-size="15"></span
+                    ><span data-copy="st.checking">Checking…</span></span
+                  ><span></span>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn">
+                  <span data-copy="act.cancel">Cancel</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-3">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t3">
+              <h4 id="setup-t3"><span data-copy="su.t3">Check what Keiko found</span></h4>
+              <div class="sm-list">
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="llm" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.chat">Chat</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.chat.m"
+                        >Uses tools, so it also codes. Proposed out of 3.</span
+                      >
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="gpt-oss-120b"
+                    ><span class="sm-pick-t">gpt-oss-120b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="embedding" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.search">Search model</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.emb.m">Finds text in your documents.</span>
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="qwen3-embedding-8b"
+                    ><span class="sm-pick-t">qwen3-embedding-8b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="filter" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.rr">Reranker</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.rr.m">Sorts search hits by relevance.</span>
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="qwen3-reranker-4b"
+                    ><span class="sm-pick-t">qwen3-reranker-4b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="mic" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.dict">Dictation</span></div>
+                    <div class="sm-meta"><span data-copy="su.dict.m">Speech to text.</span></div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="whisper-large-v3"
+                    ><span class="sm-pick-t">whisper-large-v3</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="speaker" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.tts">Read aloud</span></div>
+                    <div class="sm-meta"><span data-copy="su.tts.m">Voice “alloy”</span></div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="tts-1"
+                    ><span class="sm-pick-t">tts-1</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="twin" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.live">Digital Twin</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.live.m">Uses dictation, chat and read aloud.</span>
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span></span>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn"><span data-copy="su.back">Back</span></button
+                ><button type="button" class="c-btn c-btn--primary">
+                  <span data-copy="su.use">Use these models</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-6">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t6">
+              <h4 id="setup-t6"><span data-copy="su.t3">Check what Keiko found</span></h4>
+              <div class="sm-list">
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="llm" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.chat">Chat</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.chat1"
+                        >Proposed: the first one that passed with tools.</span
+                      >
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="gpt-oss-120b"
+                    ><span class="sm-pick-t">gpt-oss-120b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="embedding" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.search">Search model</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.emb.f"
+                        >The gateway answered 401: the key has no access to this model.</span
+                      >
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--danger"
+                    ><span class="ico" data-licon="error" data-size="15"></span
+                    ><span data-copy="st.failed">Check failed</span></span
+                  ><button type="button" class="c-btn c-btn--sm">
+                    <span data-copy="act.retry">Try again</span>
+                  </button>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="filter" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.rr">Reranker</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.rr.u"
+                        >The gateway was too slow to answer. Keiko checks again on first use.</span
+                      >
+                    </div>
+                  </div>
+                  <span class="sm-st"
+                    ><span class="ico" data-licon="clock" data-size="15"></span
+                    ><span data-copy="su.unf">Check didn't finish</span></span
+                  ><span class="sm-pick sm-pick--one" title="qwen3-reranker-4b"
+                    ><span class="sm-pick-t">qwen3-reranker-4b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn"><span data-copy="su.back">Back</span></button
+                ><button type="button" class="c-btn c-btn--primary">
+                  <span data-copy="su.use">Use these models</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-7">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t7">
+              <h4 id="setup-t7"><span data-copy="su.t3">Check what Keiko found</span></h4>
+              <div class="sm-list">
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="llm" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.chat">Chat</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.chat.only">Uses tools, so it also codes.</span>
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="gpt-oss-120b"
+                    ><span class="sm-pick-t">gpt-oss-120b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="embedding" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.search">Search model</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.no.emb"
+                        >Ask your administrator for an embedding model to search documents.</span
+                      >
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--hint"
+                    ><span class="ico" data-licon="clock" data-size="15"></span
+                    ><span data-copy="su.needs">Needs setup</span></span
+                  ><span></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="mic" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.dict">Dictation</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.no.stt"
+                        >Ask your administrator for a transcription model to dictate.</span
+                      >
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--hint"
+                    ><span class="ico" data-licon="clock" data-size="15"></span
+                    ><span data-copy="su.needs">Needs setup</span></span
+                  ><span></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="speaker" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.tts">Read aloud</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.no.tts"
+                        >Ask your administrator for a speech model to read aloud.</span
+                      >
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--hint"
+                    ><span class="ico" data-licon="clock" data-size="15"></span
+                    ><span data-copy="su.needs">Needs setup</span></span
+                  ><span></span>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn"><span data-copy="su.back">Back</span></button
+                ><button type="button" class="c-btn c-btn--primary">
+                  <span data-copy="su.use">Use these models</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-8">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t8">
+              <h4 id="setup-t8"><span data-copy="su.t">Connect your models</span></h4>
+              <div class="c-msg c-msg--danger">
+                <div class="c-msg-ico">
+                  <span class="ico" data-licon="error" data-size="18"></span>
+                </div>
+                <div class="c-msg-bd">
+                  <div class="c-msg-tt">
+                    <span data-copy="su.key.t">The gateway rejected the key</span>
+                  </div>
+                  <div class="c-msg-tx">
+                    <span data-copy="su.key.x"
+                      >Check the key, or ask your administrator for a new one.</span
+                    >
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label class="c-label" for="su-key2"><span data-copy="su.key">Key</span></label
+                ><input class="c-field" id="su-key2" type="password" autocomplete="off" />
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn">
+                  <span data-copy="act.cancel">Cancel</span></button
+                ><button type="button" class="c-btn c-btn--primary">
+                  <span data-copy="su.go">Connect</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-4">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t4">
+              <h4 id="setup-t4"><span data-copy="su.t">Connect your models</span></h4>
+              <div class="c-msg c-msg--danger">
+                <div class="c-msg-ico">
+                  <span class="ico" data-licon="error" data-size="18"></span>
+                </div>
+                <div class="c-msg-bd">
+                  <div class="c-msg-tt">
+                    <span data-copy="su.cert.t">Keiko can't trust this gateway's certificate</span>
+                  </div>
+                  <div class="c-msg-tx">
+                    <span data-copy="su.cert.x"
+                      >It isn't signed by an authority this computer knows. Add your company's
+                      certificate. Keiko then connects again by itself.</span
+                    >
+                  </div>
+                  <div class="c-msg-act">
+                    <button type="button" class="c-btn c-btn--sm c-btn--primary">
+                      <span data-copy="su.cert.a">Add certificate</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn">
+                  <span data-copy="act.cancel">Cancel</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-5">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t5">
+              <h4 id="setup-t5"><span data-copy="su.t">Connect your models</span></h4>
+              <div class="c-msg c-msg--hint">
+                <div class="c-msg-ico">
+                  <span class="ico" data-licon="server" data-size="18"></span>
+                </div>
+                <div class="c-msg-bd">
+                  <div class="c-msg-tt">
+                    <span data-copy="su.names.t">Name your deployments</span>
+                  </div>
+                  <div class="c-msg-tx">
+                    <span data-copy="su.names.x"
+                      >This Microsoft address doesn't tell Keiko which models are deployed. Copy the
+                      names from the Deployments tab.</span
+                    >
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label class="c-label" for="su-dep"
+                  ><span data-copy="su.dep">Deployment names, one per line</span></label
+                ><textarea class="c-field c-field--area" id="su-dep"></textarea>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn">
+                  <span data-copy="act.cancel">Cancel</span></button
+                ><button type="button" class="c-btn c-btn--primary">
+                  <span data-copy="su.test">Test these names</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap sm-narrow" id="mock-setup-9">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t9">
+              <h4 id="setup-t9"><span data-copy="su.t3">Check what Keiko found</span></h4>
+              <div class="sm-list">
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="llm" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.chat">Chat</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.chat.m"
+                        >Uses tools, so it also codes. Proposed out of 3.</span
+                      >
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="gpt-oss-120b"
+                    ><span class="sm-pick-t">gpt-oss-120b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="embedding" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.search">Search model</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.emb.m">Finds text in your documents.</span>
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="qwen3-embedding-8b"
+                    ><span class="sm-pick-t">qwen3-embedding-8b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="filter" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.rr">Reranker</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.rr.m">Sorts search hits by relevance.</span>
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="qwen3-reranker-4b"
+                    ><span class="sm-pick-t">qwen3-reranker-4b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="mic" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.dict">Dictation</span></div>
+                    <div class="sm-meta"><span data-copy="su.dict.m">Speech to text.</span></div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="whisper-large-v3"
+                    ><span class="sm-pick-t">whisper-large-v3</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="speaker" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.tts">Read aloud</span></div>
+                    <div class="sm-meta"><span data-copy="su.tts.m">Voice “alloy”</span></div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="tts-1"
+                    ><span class="sm-pick-t">tts-1</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="twin" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.live">Digital Twin</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.live.m">Uses dictation, chat and read aloud.</span>
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span></span>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn"><span data-copy="su.back">Back</span></button
+                ><button type="button" class="c-btn c-btn--primary">
+                  <span data-copy="su.use">Use these models</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+        </div>
+        <div class="card">
+          <table class="sm-rules">
+            <thead>
+              <tr>
+                <th>State</th>
+                <th>Level</th>
+                <th>Says</th>
+                <th>Next step</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Token rejected</td>
+                <td>Error</td>
+                <td>The gateway rejected the key</td>
+                <td>Check the key, or ask your administrator for one.</td>
+              </tr>
+              <tr>
+                <td>Address wrong or not reachable</td>
+                <td>Error</td>
+                <td>Keiko can't reach this address</td>
+                <td>
+                  Check the address, VPN and proxy. A proxy can be entered under More settings.
+                </td>
+              </tr>
+              <tr>
+                <td>Certificate not trusted</td>
+                <td>Error</td>
+                <td>Keiko can't trust this gateway's certificate</td>
+                <td>Add certificate.</td>
+              </tr>
+              <tr>
+                <td>Gateway lists no models</td>
+                <td>Hint</td>
+                <td>Name your deployments</td>
+                <td>Field appears in place; nothing else changes.</td>
+              </tr>
+              <tr>
+                <td>A role has no model</td>
+                <td>Hint</td>
+                <td>Needs setup</td>
+                <td>One sentence with the next step. Never blocks the other roles.</td>
+              </tr>
+              <tr>
+                <td>A found model fails its check</td>
+                <td>Error</td>
+                <td>Check failed</td>
+                <td>
+                  The row says why in the person's words; Keiko proposes the next model that passes.
+                </td>
+              </tr>
+              <tr>
+                <td>Slow or overloaded gateway</td>
+                <td>Neutral</td>
+                <td>Check didn't finish</td>
+                <td>Not a failure. Keiko checks again on first use.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="sm-cap">
+          Levels follow <a href="messages.html#mapping">messages.html#mapping</a>. Error codes and
+          internal field names never appear in the text; the Activity Log keeps them.
+        </p>
+      </section>
       <!-- 01 OVERVIEW -->
       <section class="sec" id="overview">
         <div class="sec-head">
@@ -493,10 +1199,11 @@
                       Processes documents for search in every Knowledge Pod.
                     </div>
                   </div>
-                  <select class="sm-pick" aria-label="Search model">
-                    <option>Automatic · qwen3-embedding-8b</option>
-                    <option>bge-m3</option>
-                  </select>
+                  <span class="sm-pick sm-pick--one" title="qwen3-embedding-8b"
+                    ><span class="sm-pick-t" data-copy="role.emb.auto"
+                      >Automatic · qwen3-embedding-8b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
                 </div>
                 <div class="sm-row sm-row--role">
                   <span class="sm-ico"
@@ -508,8 +1215,8 @@
                       Sorts search hits by relevance before Keiko answers.
                     </div>
                   </div>
-                  <button class="c-btn" aria-label="Reranker: qwen3-reranker-8b">
-                    qwen3-reranker-8b
+                  <button class="c-btn" aria-label="Reranker: qwen3-reranker-4b">
+                    qwen3-reranker-4b
                   </button>
                 </div>
               </div>
@@ -586,7 +1293,7 @@
                   <div>
                     <div class="sm-name">llama-3.3-70b-instruct</div>
                     <div class="sm-meta" data-copy="m3.meta">
-                      Structured output · 131k context · chat only, no tools
+                      Structured output · 131k context · tools not checked yet
                     </div>
                   </div>
                   <span class="sm-st"
@@ -605,7 +1312,7 @@
                     </button>
                   </div>
                 </div>
-                <div class="sm-group" data-copy="grp.emb">Embedding</div>
+                <div class="sm-group" data-copy="grp.emb">Search model</div>
                 <div class="sm-row">
                   <span class="sm-ico"
                     ><span class="ico" data-licon="embedding" data-size="16"></span
@@ -613,7 +1320,7 @@
                   <div>
                     <div class="sm-name">qwen3-embedding-8b</div>
                     <div class="sm-meta" data-copy="m4.meta">
-                      Embedding model role · 4,096 dimensions
+                      Search model role · 4,096 dimensions
                     </div>
                   </div>
                   <span class="sm-st sm-st--ok"
@@ -696,6 +1403,15 @@
                   >): Active and In use green; Not active neutral; Checking… info; Check failed red,
                   and only when the check ran and failed. A timeout or an overloaded gateway is not
                   a failure: it stays Not active with “Check didn't finish” in the details.
+                </td>
+              </tr>
+              <tr>
+                <td>Tools line</td>
+                <td>
+                  “Uses tools” after a check that passed. “Chat only, no tools” only after a check
+                  the model refused. A model nobody checked says “tools not checked yet”: not
+                  checked never reads as cannot. A passed check that lapsed says “tool check needed
+                  again” („Tool-Prüfung erneut nötig“).
                 </td>
               </tr>
               <tr>
@@ -842,7 +1558,7 @@
                 <div>
                   <div class="sm-name">llama-3.3-70b-instruct</div>
                   <div class="sm-meta" data-copy="m3.meta">
-                    Structured output · 131k context · chat only, no tools
+                    Structured output · 131k context · tools not checked yet
                   </div>
                 </div>
                 <span class="sm-st sm-st--info"
@@ -986,6 +1702,66 @@
             </div>
           </div>
         </figure>
+        <figure class="sm mock" id="mock-after" lang="en">
+          <div class="sm-body">
+            <div class="sm-sec">
+              <div class="sm-sec-t"><span data-copy="su.after">Voice, after the setup</span></div>
+              <div class="sm-list">
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="mic" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.dict">Dictation</span></div>
+                    <div class="sm-meta"><span data-copy="su.dict.m">Speech to text.</span></div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="whisper-large-v3"
+                    ><span class="sm-pick-t">whisper-large-v3</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="speaker" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.tts">Read aloud</span></div>
+                    <div class="sm-meta"><span data-copy="su.tts.m">Voice “alloy”</span></div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span class="sm-pick sm-pick--one" title="tts-1"
+                    ><span class="sm-pick-t">tts-1</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
+                </div>
+                <div class="sm-row sm-row--setup">
+                  <span class="sm-ico"
+                    ><span class="ico" data-licon="twin" data-size="16"></span
+                  ></span>
+                  <div>
+                    <div class="sm-name"><span data-copy="su.live">Digital Twin</span></div>
+                    <div class="sm-meta">
+                      <span data-copy="su.live.m">Uses dictation, chat and read aloud.</span>
+                    </div>
+                  </div>
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  ><span></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </figure>
+        <p class="sm-cap">
+          Proposed (not built yet): after the setup, Settings → Models lists the voice tasks with
+          the same names and states. “Set up audio” and the separate audio dialog go away.
+        </p>
       </section>
 
       <!-- 05 CHANGE EMBEDDING -->
@@ -1116,6 +1892,55 @@
       (function () {
         var COPY = {
           de: {
+            "su.lead":
+              "Gib Adresse und Schlüssel deines Gateways ein. Keiko findet die Modelle und testet sie.",
+            "su.url": "Adresse",
+            "su.key": "Schlüssel",
+            "su.keyh": "Der Schlüssel bleibt auf diesem Computer.",
+            "su.file": "keiko.config.json laden",
+            "su.more": "Weitere Einstellungen",
+            "su.go": "Verbinden",
+            "su.t": "Modelle verbinden",
+            "st.ready": "Bereit",
+            "su.chat": "Chat",
+            "su.search": "Suchmodell",
+            "su.dict": "Diktat",
+            "su.t2": "Modelle werden geprüft",
+            "su.back": "Zurück",
+            "su.use": "Diese Modelle verwenden",
+            "su.chat.m": "Nutzt Tools, also auch fürs Programmieren. Vorschlag aus 3.",
+            "su.emb.m": "Findet Text in deinen Dokumenten.",
+            "su.rr.m": "Sortiert Suchtreffer nach Relevanz.",
+            "su.rr": "Reranker",
+            "su.dict.m": "Sprache zu Text.",
+            "su.tts.m": "Stimme „alloy“",
+            "su.tts": "Vorlesen",
+            "su.live.m": "Nutzt Diktat, Chat und Vorlesen.",
+            "su.live": "Digital Twin",
+            "su.t3": "Prüfe, was Keiko gefunden hat",
+            "su.chat1": "Vorschlag: das erste, das mit Tools bestanden hat.",
+            "su.emb.f":
+              "Das Gateway antwortete 401: Der Schlüssel hat keinen Zugriff auf dieses Modell.",
+            "su.rr.u":
+              "Das Gateway antwortete zu langsam. Keiko prüft bei der ersten Nutzung erneut.",
+            "su.unf": "Prüfung nicht beendet",
+            "su.chat.only": "Nutzt Tools, also auch fürs Programmieren.",
+            "su.no.emb":
+              "Bitte die Administration um ein Embedding-Modell für die Dokumentensuche.",
+            "su.needs": "Einrichtung nötig",
+            "su.no.stt": "Bitte die Administration um ein Transkriptionsmodell zum Diktieren.",
+            "su.no.tts": "Bitte die Administration um ein Sprachausgabe-Modell zum Vorlesen.",
+            "su.cert.a": "Zertifikat hinzufügen",
+            "su.cert.t": "Keiko kann dem Zertifikat dieses Gateways nicht vertrauen",
+            "su.cert.x":
+              "Keine diesem Computer bekannte Stelle hat es ausgestellt. Füge das Firmenzertifikat hinzu. Danach verbindet Keiko von selbst neu.",
+            "su.key.t": "Das Gateway hat den Schlüssel abgelehnt",
+            "su.key.x": "Prüfe den Schlüssel oder bitte die Administration um einen neuen.",
+            "su.names.t": "Nenne deine Deployments",
+            "su.names.x":
+              "Diese Microsoft-Adresse verrät Keiko nicht, welche Modelle bereitstehen. Kopiere die Namen aus dem Reiter „Deployments“.",
+            "su.dep": "Deployment-Namen, einer pro Zeile",
+            "su.test": "Diese Namen testen",
             "tab.models": "Modelle",
             "tab.general": "Allgemein",
             "tab.lang": "Sprachen",
@@ -1124,7 +1949,9 @@
             "gw.name": "Modell-Gateway",
             "gw.meta": "Selbst gehostet · 5 Modelle · Zugangsdaten bleiben auf diesem Computer",
             "st.connected": "Verbunden",
+            "role.emb.auto": "Automatisch · qwen3-embedding-8b",
             "act.editConn": "Verbindung bearbeiten",
+            "su.after": "Sprache, nach der Einrichtung",
             "sec.roles": "Modellrollen",
             "sec.roles.d":
               "Deine Auswahl für Suchmodell und Reranker gilt für alle Knowledge Pods.",
@@ -1140,12 +1967,12 @@
             "sec.models.d":
               "Aktiviere ein Chat-Modell einmal. Keiko prüft es, merkt es sich und fragt erst nach einem Update oder einer geänderten Verbindung wieder.",
             "grp.chat": "Chat",
-            "grp.emb": "Embedding",
+            "grp.emb": "Suchmodell",
             "grp.other": "Weitere",
             "m1.meta": "Nutzt Tools · Strukturierte Ausgabe · 131k Kontext",
             "m2.meta": "Nutzt Tools · Strukturierte Ausgabe · 131k Kontext",
-            "m3.meta": "Strukturierte Ausgabe · 131k Kontext · nur Chat, keine Tools",
-            "m4.meta": "Rolle Embedding-Modell · 4.096 Dimensionen",
+            "m3.meta": "Strukturierte Ausgabe · 131k Kontext · Tools noch nicht geprüft",
+            "m4.meta": "Rolle Suchmodell · 4.096 Dimensionen",
             "m5.meta": "Liest Text aus gescannten Seiten und Bildern",
             "m6.meta":
               "Das Gateway antwortete 401: Der Schlüssel hat keinen Zugriff auf dieses Modell.",

@@ -1623,12 +1623,6 @@
     },
     {
       "path": "packages/keiko-model-gateway/src/openai-embedding-adapter.ts",
-      "owner": "decodeSuccess",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-model-gateway/src/openai-embedding-adapter.ts",
       "owner": "discardBody",
       "kind": "unregistered-catch",
       "count": 1

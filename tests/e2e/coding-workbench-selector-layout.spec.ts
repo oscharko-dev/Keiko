@@ -15,10 +15,12 @@ const MODES = [
     locale: "en",
     width: 1280,
     height: 720,
+    // A size at which the dock is taller than its space once the session is lost.
+    overflowing: { width: 390, height: 700 },
     connect: "Connect browser",
     choose: "Choose coding repository",
     draft: "Task instructions",
-    attention: "Workbench is not paired.",
+    attention: "This browser is not connected.",
     skillsUnavailable: "The approved skills could not be read.",
     mcpUnavailable: "The MCP servers could not be read.",
     checkoutUnavailable: "The selected checkout could not be opened.",
@@ -28,10 +30,11 @@ const MODES = [
     locale: "de",
     width: 390,
     height: 860,
+    overflowing: { width: 390, height: 860 },
     connect: "Browser verbinden",
     choose: "Coding-Repository auswählen",
     draft: "Aufgabenanweisungen",
-    attention: "Workbench nicht gekoppelt.",
+    attention: "Dieser Browser ist nicht verbunden.",
     skillsUnavailable: "Die freigegebenen Skills konnten nicht gelesen werden.",
     mcpUnavailable: "Die MCP-Server konnten nicht gelesen werden.",
     checkoutUnavailable: "Der gewählte Checkout konnte nicht geöffnet werden.",
@@ -364,7 +367,7 @@ for (const mode of MODES) {
   test(`the composer controls stay in the window while a long draft is typed ${mode.locale} @smoke`, async ({
     page,
   }) => {
-    await page.setViewportSize({ width: mode.width, height: mode.height });
+    await page.setViewportSize(mode.overflowing);
     await page.addInitScript((locale) => {
       localStorage.setItem("keiko.locale", locale);
     }, mode.locale);
@@ -401,13 +404,17 @@ for (const mode of MODES) {
     if (controls === null || frame === null) throw new Error("The Workbench has no geometry");
     expect(controls.y + controls.height).toBeLessThanOrEqual(frame.y + frame.height);
     await trigger.click({ trial: true });
+    // The same long draft keeps the controls in the window at the desktop size.
+    await page.setViewportSize({ width: mode.width, height: mode.height });
+    await expect(trigger).toBeInViewport({ ratio: 1 });
+    await trigger.click({ trial: true });
     await draft.fill("");
   });
   // The dock returns to its end when the browser moved it, never when a person did.
   test(`the dock stays where a person scrolled it while its status changes ${mode.locale}`, async ({
     page,
   }) => {
-    await page.setViewportSize({ width: mode.width, height: mode.height });
+    await page.setViewportSize(mode.overflowing);
     await page.addInitScript((locale) => {
       localStorage.setItem("keiko.locale", locale);
     }, mode.locale);

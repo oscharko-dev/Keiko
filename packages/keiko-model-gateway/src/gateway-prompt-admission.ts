@@ -4,7 +4,11 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { TimeoutError, type CancelledError } from "@oscharko-dev/keiko-security/errors/gateway";
+import {
+  CallerDeadlineError,
+  TimeoutError,
+  type CancelledError,
+} from "@oscharko-dev/keiko-security/errors/gateway";
 import { deriveContextProfileFromCapability } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { abortError } from "./caller-abort.js";
 import type { GatewayCallRequest } from "./gateway.js";
@@ -262,7 +266,7 @@ export class GatewayPromptAdmission {
     const remaining = budgetMs - elapsedMs;
     if (remaining <= 0)
       return this.refuseBudget(
-        new TimeoutError("request budget exhausted during prompt admission"),
+        new CallerDeadlineError("request budget exhausted during prompt admission"),
         phase,
         budgetMs,
         elapsedMs,

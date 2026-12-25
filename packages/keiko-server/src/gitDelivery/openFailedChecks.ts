@@ -20,8 +20,6 @@ import type { VerifiedCommitFacts } from "./verifiedCommitTypes.js";
 export interface VerificationCheckScope {
   /** Which check a result of this report is; absent, its kind names it. */
   readonly targetOf?: ((kind: VerificationKind) => string) | undefined;
-  /** The check that runs everything a result's line named a part of, when the line is one. */
-  readonly wholeRunOf?: ((kind: VerificationKind) => string | undefined) | undefined;
   /** The run's code-edit revision when the check started. */
   readonly editRevision?: number | undefined;
   /** When the call was admitted, if the report's own start is later than that. */
@@ -37,7 +35,6 @@ export interface CheckState {
 interface OpenFailure extends CheckState {
   readonly target: string;
   readonly kind: VerificationKind;
-  readonly wholeRun: string | undefined;
   /** When the red result arrived; only a run that started later can answer it. */
   readonly arrivedAtMs: number;
   /** Other candidates of the same revision the check has passed on since: not held there. */
@@ -150,7 +147,6 @@ export class OpenFailedChecks {
         ...state,
         target,
         kind: result.kind,
-        wholeRun: scope.wholeRunOf?.(result.kind),
         arrivedAtMs,
         answered: [],
       };
@@ -175,7 +171,7 @@ export class OpenFailedChecks {
     for (const result of report.results.filter(({ status }) => status === "passed")) {
       const target = scope.targetOf?.(result.kind) ?? result.kind;
       this.failures = this.failures.flatMap((failure) => {
-        if (failure.target !== target && failure.wholeRun !== target) return [failure];
+        if (failure.target !== target) return [failure];
         // A run that started before the red result arrived may have read other files, and the same
         // millisecond proves no order.
         const startedAtMs = scope.admittedAtMs ?? report.startedAtMs;
