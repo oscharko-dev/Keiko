@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "dfbfe3c5a60c42531d0572bad89042c2582b418e80ee060bfb1845a2d8fc7b58",
+    "catalogDigest": "671effb46263e82acffc62f50fa5a3cdfebd0ab7374deb9f28fcc75e2358e615",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -16557,8 +16557,8 @@
             "maxLength": 128
           }
         },
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:239",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:513"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:240",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:514"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -153209,7 +153209,7 @@
     {
       "op": "coding-runtime.operation.refused",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:199",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:200",
       "package": "keiko-server"
     },
     {

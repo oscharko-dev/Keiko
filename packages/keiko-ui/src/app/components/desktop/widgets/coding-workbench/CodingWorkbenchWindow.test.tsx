@@ -13523,6 +13523,15 @@ describe("the result card of the window", () => {
     }
   });
 
+  // Too many files to list still leaves the commit of the turn known.
+  it("says it after a commit also where the files are too many to count", async () => {
+    const git = { state: "uncounted", commit: { sha: "abc123def456" } };
+    revertHookMock.mockReturnValue({ ...windowsRead(true), git });
+    show();
+
+    expect(await screen.findByText("Undo isn't available on Windows.")).toBeVisible();
+  });
+
   // The folder holds changes from before: only what Git says of this turn counts.
   it.each([
     ["the turn wrote nothing", windowsRead(false)],

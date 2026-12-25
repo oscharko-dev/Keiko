@@ -3912,6 +3912,7 @@ function useWorkbenchColumnStop({
  * will not do: it also holds what was uncommitted before the turn.
  */
 function turnWroteFiles(git: ReturnType<typeof useCodingWorkbenchRevert>["git"]): boolean {
+  if (git?.state === "uncounted") return git.commit !== undefined;
   return git?.state === "read" && git.changed;
 }
 
