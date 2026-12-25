@@ -17,6 +17,7 @@ import type {
 } from "../index.js";
 import { KeikoCodeEditor, countLines } from "./KeikoCodeEditor.js";
 import { MONACO_BUILTIN_ACTION_IDS } from "./command-actions.js";
+import { createFileModel } from "../index.js";
 import { baseProps, buildBuffer, buildFileModel, dirtyFileModel } from "./test-harness.js";
 import type { KeikoCodeEditorProps } from "./types.js";
 
@@ -1054,6 +1055,27 @@ describe("KeikoCodeEditor — save command", () => {
     captured.editor?.runSaveAction();
     const request = onSaveRequested.mock.calls.at(-1)?.[0] as EditorSaveRequest;
     expect(request.content.text).toBe("const a = 12;\n");
+  });
+
+  it("forgets what was typed once another document is shown", async () => {
+    // Both documents hold the same text, and the model of the second one is behind its buffer.
+    const onSaveRequested = vi.fn();
+    const props = { onSaveRequested, fileModel: buildFileModel() };
+    const { rerender } = render(<KeikoCodeEditor {...baseProps(props)} />);
+    await flushMount();
+    rerender(<KeikoCodeEditor {...baseProps(props)} />);
+    captured.editor?.typeAheadOfHost("const a = 12;\n");
+    const other = createFileModel(
+      { uri: "keiko://doc/b", language: "typescript", version: 1 },
+      { readOnly: false },
+    );
+    rerender(
+      <KeikoCodeEditor {...baseProps({ ...props, fileModel: other, buffer: buildBuffer() })} />,
+    );
+    captured.editor?.runSaveAction();
+    const request = onSaveRequested.mock.calls.at(-1)?.[0] as EditorSaveRequest;
+    expect(request.content.text).toBe("const a = 1;\n");
+    expect(captured.editor?.modelText()).toBe("const a = 1;\n");
   });
 
   it("does not save a read-only buffer", async () => {
