@@ -1158,10 +1158,12 @@ describe("CommandRunnerManager — execution", () => {
     it("lets a cancelled task leave the wait for the workspace (#4842)", async () => {
       const spawn = vi.fn<SpawnFn>(makeSpawn({ exitCode: 0 }));
       const controller = new AbortController();
+      let waited: AbortSignal | undefined;
       const result = await makeManager(spawn, {
         // As the real scope while the workspace is held: it rejects with the signal's reason.
         windowsStep: (args) => {
           controller.abort();
+          waited = args.signal;
           return Promise.reject(args.signal?.reason as Error);
         },
       }).execute({
@@ -1169,6 +1171,7 @@ describe("CommandRunnerManager — execution", () => {
         taskId: "npm-script:test",
         signal: controller.signal,
       });
+      expect(waited?.aborted).toBe(true);
       expect(result.failureReason).toBe("cancelled");
       expect(spawn).not.toHaveBeenCalled();
     });

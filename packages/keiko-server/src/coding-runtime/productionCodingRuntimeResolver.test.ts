@@ -3293,6 +3293,27 @@ describe("operatorDecisionRequester", () => {
     expect(emitted[1]).toMatchObject({ auxiliaryOutcome: "limit-reached" });
   });
 
+  // The question about checks without the Windows sandbox reaches the windows only as this event.
+  it("emits the question about unprotected checks and its answer through the real validator", () => {
+    const emitted: CodingWorkbenchRuntimeEvent[] = [];
+    const record = vi.fn();
+    const request = operatorDecisionRequester(now, { record }, runId, (event) => {
+      emitted.push(event);
+    });
+    request("run-without-sandbox");
+    request("run-without-sandbox", "denied");
+
+    expect(record).not.toHaveBeenCalled();
+    expect(emitted).toEqual([
+      expect.objectContaining({ runId, operatorDecision: "run-without-sandbox" }),
+      expect.objectContaining({
+        operatorDecision: "run-without-sandbox",
+        auxiliaryOutcome: "denied",
+      }),
+    ]);
+    expect(emitted[0]?.auxiliaryOutcome).toBeUndefined();
+  });
+
   // The run id is the one caller-supplied field the contract can refuse; every shape it refuses
   // must reach the log as the diagnostic and never as a dropped event, and every shape it accepts
   // must reach the run. Table-driven over the boundaries of the evidence-label rule (a label is at
