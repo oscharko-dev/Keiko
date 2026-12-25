@@ -102,8 +102,12 @@ function bodyFaults(fold: Element, body: Element, name: string): string[] {
 
 // Original text and links out live inside a line's body, never loose beside the lines.
 function looseFaults(page: Document): string[] {
-  return [...page.querySelectorAll(".ds-fold-panel, .wf-side-list")].flatMap((panel) =>
-    [...panel.querySelectorAll(RAW), ...linksOut(panel)]
+  const beside = [...page.querySelectorAll(".c-fold")]
+    .filter((fold) => !fold.parentElement?.closest(".c-fold"))
+    .map((fold) => fold.parentElement);
+  const panels = new Set([...page.querySelectorAll(".ds-fold-panel, .wf-side-list"), ...beside]);
+  return [...panels].flatMap((panel) =>
+    (panel ? [...panel.querySelectorAll(RAW), ...linksOut(panel)] : [])
       .filter((hit) => !hit.closest(".c-fold-body"))
       .map(() => "original text or link beside the lines"),
   );
@@ -226,6 +230,16 @@ describe("depth on demand", () => {
     ["a line without name or arrow", fold({}).replace('class="c-fold-name"', 'class="x"')],
     ["a foreign part on the line", fold({ line: "<p>x</p>" })],
     ["a question without a button", fold({ attrs: "data-ask", open: true })],
+    ["a foreign part on the line", fold({ line: "<button>x</button>" })],
+    [
+      "original text or link beside",
+      `<div class="ds-fold-panel"><button>Open in Jira</button></div>`,
+    ],
+    ["original text or link beside", `<div class="wf-side-list"><pre></pre></div>`],
+    [
+      "original text or link beside",
+      `<div>${fold({})}<a href="https://example.test/x">x</a></div>`,
+    ],
     ["original text or link beside", `<div class="ds-fold-panel">${fold({})}<pre></pre></div>`],
     ["link out on a line", fold({ line: "<button>Open in Jira</button>" })],
     ["link out on a line", fold({ line: "<button>Resolve on GitHub</button>" })],
