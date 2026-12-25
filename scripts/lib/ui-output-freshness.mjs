@@ -81,6 +81,6 @@ export function uiOutputProblem(root) {
   if (built === uiInputDigest(root)) return undefined;
   return (
     `${UI_OUTPUT_DIRECTORY} was not built from the present sources. ` +
-    "Run `npm run build:packages && npm run build:ui`, then run this check again."
+    "Build the packages, run `npm run build:ui`, then run this check again."
   );
 }
