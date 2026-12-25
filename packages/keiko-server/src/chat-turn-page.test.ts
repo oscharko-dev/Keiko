@@ -111,8 +111,11 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  resetServerLogger();
   for (const client of clients.splice(0)) client.destroy();
+  // A carried answer closes after its reader went and writes its line then: the logger of this case
+  // stays until every answer has closed, or the line lands in the next case's log.
+  await Promise.all([...turns.values()].map(settled));
+  resetServerLogger();
   for (const { cancellation } of turns.values()) cancellation.dispose();
   turns.clear();
   endedSessions.clear();
@@ -177,6 +180,14 @@ async function running(turn: string): Promise<RunningTurn> {
 async function closed({ ctx }: RunningTurn): Promise<void> {
   await vi.waitFor(() => {
     expect(ctx.res.destroyed).toBe(true);
+  });
+}
+
+/** Ends the answer a case left open, and waits until it is over. */
+async function settled({ ctx }: RunningTurn): Promise<void> {
+  if (!ctx.res.writableEnded && !ctx.res.destroyed) ctx.res.end();
+  await vi.waitFor(() => {
+    expect(ctx.res.destroyed || ctx.res.writableFinished).toBe(true);
   });
 }
 

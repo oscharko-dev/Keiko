@@ -35,6 +35,12 @@ on:
 
 permissions: {}
 
+# A newer head of a pull request replaces the run of the older one, which would otherwise ask for a
+# Mac once ci.yml cancelled the jobs it waited for. Every other start keeps a group of its own.
+concurrency:
+  group: macos-native-boundary-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # A night on which dev did not move since this workflow's last green run has nothing to measure.
   # Only the scheduled start asks; without a clear yes the job runs.
@@ -65,9 +71,36 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/resolve-nightly-need.mjs macos-native-boundary.yml
 
+  # A pull request's run here is not required for its merge and asks for the same hosted Mac as two
+  # jobs behind the required `ci` check. It asks after them. A release is not held back, because its
+  # publish reads this proof. Only an order, no gate: the proofs run whatever this job ends as.
+  required-mac-jobs:
+    name: Required macOS jobs first
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Wait for the required macOS jobs of this head
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/wait-for-required-mac-jobs.mjs
+
   native-boundary:
     name: macOS native boundary from the model's shell
-    needs: nightly-need
+    needs: [nightly-need, required-mac-jobs]
     if: ${{ !cancelled() && needs.nightly-need.outputs.proven != 'true' }}
     runs-on: macos-26
     timeout-minutes: 45

@@ -30,8 +30,10 @@ async function signFixture(fixture, name) {
 }
 
 async function probe(monitor, name, candidate, status, expectedRefusal) {
-  const socket = join(root, name);
-  const listener = spawn(monitor, ["--listener", socket, status], {
+  // A unix socket path takes 103 bytes and TMPDIR may be any length, so both sides start in the
+  // private folder and name the socket alone.
+  const listener = spawn(monitor, ["--listener", name, status], {
+    cwd: root,
     stdio: ["pipe", "pipe", "pipe"],
     timeout: 10_000,
     killSignal: "SIGKILL",
@@ -48,7 +50,8 @@ async function probe(monitor, name, candidate, status, expectedRefusal) {
     ]);
     assert.match(identity.toString("ascii"), /^[0-9a-f]{16}\n$/u);
     assert.equal(Number.parseInt(identity.subarray(0, 8).toString("ascii"), 16), listener.pid);
-    const result = spawnSync(monitor, [candidate, socket], {
+    const result = spawnSync(monitor, [candidate, name], {
+      cwd: root,
       encoding: "utf8",
       timeout: 5_000,
       maxBuffer: 4096,
@@ -66,10 +69,13 @@ async function probe(monitor, name, candidate, status, expectedRefusal) {
         `keiko-system-extension-manager: qualification failed: ${expectedRefusal}\n`,
       );
     }
-  } finally {
     listener.stdin.end();
     assert.deepEqual(await exited, [0, null], "monitor fixture did not close cleanly");
     assert.equal(Buffer.concat(diagnostics).length, 0);
+  } finally {
+    // After a failure the listener only has to end; its own exit must not replace the reason.
+    listener.stdin.end();
+    await exited;
   }
 }
 

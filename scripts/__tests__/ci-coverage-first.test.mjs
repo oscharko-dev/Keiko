@@ -20,6 +20,7 @@ const BESIDE_THE_SHARDS = [
   "hotfix-lane",
   "mac-coverage",
   "mac-proof",
+  "mac-smoke-proof",
   "protected-branch-gate",
   "secret-scan",
   "ui",

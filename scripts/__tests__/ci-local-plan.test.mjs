@@ -245,6 +245,19 @@ describe("the register of local answers", () => {
     expect(steps.map(({ id }) => id)).toContain(entry.step);
   });
 
+  it("answers every question ci.yml puts to the verifier of dev, so no local leg waits", () => {
+    const asking = Object.entries(workflow("ci.yml").definition.jobs).filter(([, job]) =>
+      job.steps?.some(({ id, run }) => id === "decide" && run?.includes("verify-mac-proof.mjs")),
+    );
+    expect(asking.map(([id]) => id).sort()).toEqual(["mac-proof", "mac-smoke-proof"]);
+    for (const [id] of asking) {
+      expect(DECLARED_STEPS.find(({ job }) => job === id)?.outputs).toEqual({
+        covered: "[]",
+        open: "[]",
+      });
+    }
+  });
+
   it.each(X64_ONLY_LEGS)("$workflow $job still has the leg $value", (entry) => {
     const { strategy } = workflow(entry.workflow).definition.jobs[entry.job];
     expect(strategy.matrix.include.map((leg) => leg[entry.key])).toContain(entry.value);

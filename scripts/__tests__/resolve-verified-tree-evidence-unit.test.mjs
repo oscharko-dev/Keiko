@@ -8,8 +8,10 @@ import {
   api,
   candidateProvedEveryReusedJob,
   MAC_PROOF_JOB,
+  MAC_SMOKE_JOB,
   MAC_PROOF_STEP,
   provenGates,
+  provenLegs,
   publish,
   newestConclusions,
   proofOf,
@@ -786,6 +788,96 @@ describe("a success that rests on a Mac proof", () => {
     stubFetch({ "/jobs": { body: { jobs: jobsWith(asked("skipped")) } } });
     await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(true);
     expect(proofOf(await newestConclusions(REPO, 1, TOKEN)).unproven).toEqual([]);
+  });
+
+  describe("the macOS smoke leg, one of a matrix read by its prefix", () => {
+    // Beside the macOS leg, the Windows legs of the same matrix, proven by hosted runners.
+    const windows = ["", ", install", ", install-optional"].map(
+      (leg) => `Cross-platform smoke (windows-latest${leg})`,
+    );
+    const hosted = (name) => ({ name, conclusion: "success", run_attempt: 1, steps: HOSTED_STEPS });
+    // The resolver reads 30 jobs a page.
+    const paged = (jobs) => ({
+      "page=2": { body: { jobs: jobs.slice(30) } },
+      "/jobs": { body: { jobs: jobs.slice(0, 30) } },
+    });
+    const smokeWith = (steps) => [
+      ...jobsWith(asked("skipped")),
+      ...windows.map(hosted),
+      { name: MAC_SMOKE_JOB, conclusion: "success", run_attempt: 1, steps },
+    ];
+
+    it.each(resting)("lends no green run when %s", async (_, steps) => {
+      stubFetch({ "/jobs": { body: { jobs: smokeWith(steps) } } });
+      await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(false);
+      await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(false);
+    });
+
+    it.each(resting)("leaves only that leg to dev of a partial run when %s", async (_, steps) => {
+      stubFetch(paged(smokeWith(steps)));
+      const proof = proofOf(await newestConclusions(REPO, 1, TOKEN));
+      expect(proof.unproven).toEqual([MAC_SMOKE_JOB]);
+      expect(provenGates(proof, true)).not.toContain(",cross-platform-smoke,");
+      expect(provenLegs(proof)["cross-platform-smoke"]).not.toContainEqual({
+        os: "macos-latest",
+        leg: "full",
+      });
+    });
+
+    it.each(resting)("runs a failed Windows leg on dev too when %s", async (_, steps) => {
+      const failed = { ...hosted(windows[0]), conclusion: "failure" };
+      const jobs = smokeWith(steps).map((job) => (job.name === windows[0] ? failed : job));
+      stubFetch(paged(jobs));
+      const proof = proofOf(await newestConclusions(REPO, 1, TOKEN));
+      expect(proof.unproven).toEqual(expect.arrayContaining([MAC_SMOKE_JOB, windows[0]]));
+      for (const os of ["macos-latest", "windows-latest"]) {
+        expect(provenLegs(proof)["cross-platform-smoke"]).not.toContainEqual({ os, leg: "full" });
+      }
+    });
+
+    // A change that needs no Windows leg: the run lists the macOS leg alone.
+    it.each(resting)("leaves dev the leg alone without Windows legs when %s", async (_, steps) => {
+      const alone = smokeWith(steps).filter((job) => !windows.includes(job.name));
+      stubFetch(paged(alone));
+      const proof = proofOf(await newestConclusions(REPO, 1, TOKEN));
+      expect(proof.unproven).toEqual([MAC_SMOKE_JOB]);
+      expect(provenLegs(proof)["cross-platform-smoke"]).toContainEqual({
+        os: "windows-latest",
+        leg: "full",
+      });
+    });
+
+    it("runs every leg when a leg this table does not know failed beside it", async () => {
+      const unknown = {
+        name: "Cross-platform smoke (windows-latest, new-leg)",
+        conclusion: "failure",
+        run_attempt: 1,
+      };
+      stubFetch(paged([...smokeWith(asked("skipped")), unknown]));
+      const proof = proofOf(await newestConclusions(REPO, 1, TOKEN));
+      expect(proof.unproven).toContain(MAC_SMOKE_JOB);
+      expect(provenLegs(proof)["cross-platform-smoke"]).toBeUndefined();
+    });
+
+    it("lends the leg a hosted Mac answered", async () => {
+      stubFetch({ "/jobs": { body: { jobs: smokeWith(asked("skipped")) } } });
+      await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(true);
+      stubFetch(paged(smokeWith(asked("skipped"))));
+      expect(proofOf(await newestConclusions(REPO, 1, TOKEN)).unproven).toEqual([]);
+    });
+
+    it("has the job and the step under the names ci.yml gives them", () => {
+      const ci = parse(
+        readFileSync(resolve(import.meta.dirname, "../../.github/workflows/ci.yml"), "utf8"),
+      );
+      const smoke = ci.jobs["cross-platform-smoke"];
+      const name = smoke.name
+        .replace("${{ matrix.os }}", "macos-latest")
+        .replace("${{ matrix.leg != 'full' && format(', {0}', matrix.leg) || '' }}", "");
+      expect(name).toBe(MAC_SMOKE_JOB);
+      const step = smoke.steps.find((entry) => entry.name === MAC_PROOF_STEP);
+      expect(step?.if).toBe("env.OURS == 'true'");
+    });
   });
 
   it("finds the job and the step under the names ci.yml gives them", () => {

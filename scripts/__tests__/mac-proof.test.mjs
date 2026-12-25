@@ -32,6 +32,7 @@ import { pinnedParser } from "../lib/mac-proof/yaml.mjs";
 import { main as runProof, publicAddress, stepScript, running } from "../run-mac-proof.mjs";
 import { publish, pushRefs, signText, storeCommit } from "../sign-mac-proof.mjs";
 import {
+  git as verifierGit,
   inspect,
   definitionDigest,
   judge,
@@ -45,6 +46,10 @@ import {
 } from "../verify-mac-proof.mjs";
 
 // Counted, not replaced: a log that is opened and never closed is seen only here.
+vi.mock("node:child_process", async (original) => {
+  const childProcess = await original();
+  return { ...childProcess, execFileSync: vi.fn(childProcess.execFileSync) };
+});
 vi.mock("node:fs", async (original) => {
   const fs = await original();
   return { ...fs, createWriteStream: vi.fn(fs.createWriteStream) };
@@ -355,6 +360,16 @@ posix("the signer's git", () => {
   });
 });
 
+posix("the verifier's git", () => {
+  it("ends a fetch that hangs, and no other command", () => {
+    vi.mocked(execFileSync).mockClear();
+    verifierGit(["rev-parse", "HEAD"], work);
+    verifierGit(["fetch", "--quiet", "origin", "dev"], work);
+    const timeouts = vi.mocked(execFileSync).mock.calls.map(([, , options]) => options.timeout);
+    expect(timeouts).toEqual([undefined, 60_000]);
+  });
+});
+
 posix("what covers nothing", () => {
   it("no proof, a proof of another tree, and one copied to the ref of this tree", () => {
     const first = pullRequest();
@@ -413,31 +428,50 @@ posix("what covers nothing", () => {
     const text = JSON.stringify(statementFor(pullRequest()));
     const proof = { text, signature: signText(text, key.path) };
     const { tree, definition } = JSON.parse(text);
-    const reason = (change, check = CHECK) => {
+    const judgedWith = (change, check, given) => {
       const changed = { ...register, checks: [{ ...register.checks[0], ...change }] };
-      return judge({ register: changed, check, proof, tree, definition, now: NOW }).reason;
+      return judge({ register: changed, check, proof: given, tree, definition, now: NOW }).reason;
     };
+    const reason = (change, check = CHECK) => judgedWith(change, check, proof);
+    // What can never count is named before the proof is looked at, so nothing waits for it.
+    const unsigned = (change) => judgedWith(change, CHECK, undefined);
+    const absent = { steps: [] };
+    expect([unsigned(absent), unsigned({ macos: undefined })]).toEqual([
+      reason(absent),
+      reason({ macos: undefined }),
+    ]);
     expect(reason({})).toBeUndefined();
     expect(reason({ steps: [] })).toContain("no step");
     expect(reason({ macos: undefined })).toContain("no macOS");
+    // Every version starts with the empty text, so it would name no macOS at all.
+    expect(reason({ macos: "" })).toContain("no macOS");
     expect(reason({}, "nothing")).toContain("not registered");
     const none = { ...register, signers: [] };
+    // Nothing to wait for either: no proof can ever count without a key.
+    expect(
+      judge({ register: none, check: CHECK, proof: undefined, tree, definition, now: NOW }).reason,
+    ).toContain("key");
     const judged = judge({ register: none, check: CHECK, proof, tree, definition, now: NOW });
     expect(judged.reason).toContain("key");
   });
 });
 
+// What the deciding job writes for the checkout in `work`, by the verifier's own entry point.
+function decidedBy(pr, event) {
+  const output = join(root, "decided");
+  rmSync(output, { force: true });
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  const environment = { GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: event };
+  const clock = { now: () => NOW + HOUR, pause: () => undefined };
+  main(["--base", pr.base], work, environment, clock);
+  const lines = readFileSync(output, "utf8").trim().split("\n");
+  return Object.fromEntries(lines.map((line) => line.split("=")));
+}
+
 // Who answers the Apple Silicon leg, computed by the expressions of the real ci.yml.
-function answeringMachine(event, verdict) {
+function answeringMachine(event, outputs = {}) {
   const { jobs } = parse(readFileSync(join(ROOT, WORKFLOW_PATH), "utf8"));
-  const decided =
-    verdict === undefined
-      ? {}
-      : { applies: String(verdict.applies), covered: JSON.stringify(verdict.covered) };
-  const scope = expressionScope({
-    github: { event_name: event },
-    steps: { decide: { outputs: decided } },
-  });
+  const scope = expressionScope({ github: { event_name: event }, steps: { decide: { outputs } } });
   // The register of the real check carries its own ID; the test repository uses the same one.
   const ours = String(interpolate(jobs["mac-proof"].outputs.ours, scope));
   const leg = expressionScope({
@@ -453,8 +487,7 @@ posix("after a merge, a proof answers only while it counts", () => {
     git(work, "merge", "-q", "--squash", pr.head);
     git(work, "commit", "-qm", "squash");
   };
-  const verdictOfDev = (pr) =>
-    inspect({ base: pr.base, cwd: work, pushed: true, now: NOW + HOUR, log: () => undefined });
+  const ofDev = (pr) => answeringMachine("push", decidedBy(pr, "push"));
   const merged = () => {
     const pr = touching("src/change.txt");
     sign(pr);
@@ -465,7 +498,7 @@ posix("after a merge, a proof answers only while it counts", () => {
   it("lets our Mac answer while key and signer stand", () => {
     const pr = merged();
     squashed(pr);
-    expect(answeringMachine("push", verdictOfDev(pr))).toBe("ubuntu-latest");
+    expect(ofDev(pr)).toBe("ubuntu-latest");
   });
 
   it.each([
@@ -475,21 +508,44 @@ posix("after a merge, a proof answers only while it counts", () => {
     const pr = merged();
     registered(signers());
     squashed(pr);
-    expect(verdictOfDev(pr).covered).toEqual([]);
-    expect(answeringMachine("push", verdictOfDev(pr))).toBe("macos-26");
+    expect(decidedBy(pr, "push").covered).toBe("[]");
+    expect(ofDev(pr)).toBe("macos-26");
   });
 
   it("sends the leg to a hosted Mac without a proof, and after the switch is off", () => {
     const pr = touching("src/change.txt");
     squashed(pr);
-    expect(answeringMachine("push", verdictOfDev(pr))).toBe("macos-26");
+    expect(ofDev(pr)).toBe("macos-26");
     // `mac-proof` is skipped by the switch, so it says nothing.
-    expect(answeringMachine("push", undefined)).toBe("macos-26");
+    expect(answeringMachine("push")).toBe("macos-26");
   });
 
-  it("still demands a proof of a pull request wherever one could count", () => {
-    expect(answeringMachine("pull_request", { applies: true, covered: [] })).toBe("ubuntu-latest");
-    expect(answeringMachine("pull_request", { applies: false, covered: [] })).toBe("macos-26");
+  const ofPullRequest = (pr) => answeringMachine("pull_request", decidedBy(pr, "pull_request"));
+
+  it("demands a proof of a pull request wherever one counts or can still come", () => {
+    const pr = pullRequest();
+    expect(ofPullRequest(pr)).toBe("ubuntu-latest");
+    sign(pr);
+    expect(ofPullRequest(pr)).toBe("ubuntu-latest");
+  });
+
+  it.each([
+    ["its proof is refused", () => ({ signature: signText("another text", key.path) })],
+    [
+      "dev no longer registers the check",
+      () => {
+        const checks = register.checks.slice(1);
+        moveDev(REGISTER_PATH, JSON.stringify({ ...register, checks }));
+        return {};
+      },
+    ],
+  ])("sends a pull request to a hosted Mac once %s", (_, spoil) => {
+    const pr = pullRequest();
+    const options = spoil();
+    git(work, "checkout", "-q", "--detach", pr.base);
+    git(work, "merge", "-q", "--no-ff", pr.head, "-m", "merge");
+    if (options.signature !== undefined) sign(pr, {}, options);
+    expect(ofPullRequest(pr)).toBe("macos-26");
   });
 });
 
@@ -510,6 +566,160 @@ posix("a release", () => {
     const { code } = await prove(release());
     expect(code).toBe(0);
     expect(proofRefs()).not.toBe("");
+  });
+});
+
+posix("a check that a release runs on a hosted Mac", () => {
+  const release = () => {
+    register.checks[1].hostedRelease = true;
+    commit(REGISTER_PATH, JSON.stringify(register));
+    commit("package.json", JSON.stringify({ version: "1.0.0" }));
+    git(work, "push", "-q", "origin", "dev");
+    return pullRequest(() => commit("package.json", JSON.stringify({ version: "1.1.0" })));
+  };
+
+  it("is not waited for on a release without a proof, while another check still is", () => {
+    expect(decidedBy(release(), "pull_request").open).toBe(JSON.stringify([CHECK]));
+  });
+
+  it("is not covered for a release, while another check still is", () => {
+    const pr = release();
+    sign(pr);
+    sign(pr, { check: OTHER }, { check: OTHER });
+    expect(covered(pr)).toEqual([CHECK]);
+  });
+
+  it("is covered for any other change", () => {
+    register.checks[1].hostedRelease = true;
+    commit(REGISTER_PATH, JSON.stringify(register));
+    commit("package.json", JSON.stringify({ version: "1.0.0" }));
+    git(work, "push", "-q", "origin", "dev");
+    const pr = pullRequest();
+    sign(pr, { check: OTHER }, { check: OTHER });
+    expect(covered(pr)).toEqual([OTHER]);
+  });
+
+  it("is not signed for a release", async () => {
+    const pr = release();
+    const { code, text } = await prove(pr, machine(), ["--key", key.path, "--check", OTHER]);
+    expect(code).toBe(2);
+    expect(text).toContain("a release is checked on GitHub only");
+    expect(proofRefs()).toBe("");
+  });
+});
+
+posix("the wait for a proof", () => {
+  const WAIT = ["--await", CHECK, "--wait-minutes", "5"];
+
+  /** Runs the verifier as the deciding job does, on a clock that only its pauses move. */
+  function waiting(pr, args = WAIT, arrive = () => undefined) {
+    let time = Date.now();
+    let pauses = 0;
+    const clock = {
+      now: () => time,
+      pause: (ms) => {
+        time += ms;
+        pauses += 1;
+        arrive(pauses);
+      },
+    };
+    const lines = [];
+    vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
+    const output = join(root, "output");
+    rmSync(output, { force: true });
+    const environment = { GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: "pull_request" };
+    const code = main(["--base", pr.base, ...args], work, environment, clock);
+    return { code, pauses, output: readFileSync(output, "utf8"), text: lines.join("\n") };
+  }
+
+  const now = () => ({ at: new Date().toISOString() });
+
+  it("ends as soon as the proof arrives", () => {
+    const pr = pullRequest();
+    const late = (pause) => {
+      if (pause === 3) publishText(pr, JSON.stringify(statementFor(pr, now())));
+    };
+    const { code, pauses, output, text } = waiting(pr, WAIT, late);
+    expect([code, pauses]).toEqual([0, 3]);
+    expect(output).toBe(`covered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`);
+    // Each question is logged once, not every half minute.
+    expect(text.match(/proven on our Mac/gu)).toHaveLength(1);
+  });
+
+  it("gives up after the minutes it was given", () => {
+    const { code, pauses, output } = waiting(pullRequest());
+    expect([code, pauses]).toEqual([0, 10]);
+    expect(output).toBe(`covered=[]\nopen=["${CHECK}","${OTHER}"]\n`);
+  });
+
+  it.each([
+    ["no minutes", ["--await", CHECK, "--wait-minutes", "0"]],
+    ["no check to wait for", ["--wait-minutes", "5"]],
+    ["minutes that are no number", ["--await", CHECK, "--wait-minutes", "soon"]],
+    ["a check the register does not have", ["--await", "other", "--wait-minutes", "5"]],
+  ])("does not wait with %s", (_, args) => {
+    expect(waiting(pullRequest(), args).pauses).toBe(0);
+  });
+
+  it("waits on when the repository cannot be reached for a moment", () => {
+    const pr = pullRequest();
+    const address = git(work, "remote", "get-url", "origin");
+    const late = (pause) => {
+      if (pause === 1) git(work, "remote", "set-url", "origin", join(root, "nowhere"));
+      if (pause === 3) {
+        git(work, "remote", "set-url", "origin", address);
+        publishText(pr, JSON.stringify(statementFor(pr, now())));
+      }
+    };
+    expect(waiting(pr, WAIT, late)).toMatchObject({
+      pauses: 3,
+      output: `covered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
+    });
+  });
+
+  it("does not wait where no proof could count", () => {
+    const pr = changingWorkflow("echo other", "echo changed");
+    expect(waiting(pr)).toMatchObject({
+      pauses: 0,
+      output: "covered=[]\nopen=[]\n",
+    });
+  });
+
+  it("waits for a fresh proof in place of one that is too old", () => {
+    const pr = pullRequest();
+    publishText(
+      pr,
+      JSON.stringify(statementFor(pr, { at: new Date(NOW - 48 * HOUR).toISOString() })),
+    );
+    const late = (pause) => {
+      if (pause === 2) publishText(pr, JSON.stringify(statementFor(pr, now())));
+    };
+    expect(waiting(pr, WAIT, late)).toMatchObject({
+      pauses: 2,
+      output: `covered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
+    });
+  });
+
+  it("waits one hour at most, whatever minutes it was given", () => {
+    const args = ["--await", CHECK, "--wait-minutes", "Infinity"];
+    expect(waiting(pullRequest(), args).pauses).toBe(120);
+  });
+
+  it("leaves open only what a proof answers or can still come for", () => {
+    const pr = pullRequest();
+    publishText(pr, JSON.stringify(statementFor(pr, now())), {
+      signature: signText("another text", key.path),
+    });
+    // The refused check is not open; the other one is still without a proof.
+    expect(waiting(pr).output).toBe(`covered=[]\nopen=["${OTHER}"]\n`);
+  });
+
+  it("does not wait for a proof that is there and refused", () => {
+    const pr = pullRequest();
+    publishText(pr, JSON.stringify(statementFor(pr, now())), {
+      signature: signText("another text", key.path),
+    });
+    expect(waiting(pr).pauses).toBe(0);
   });
 });
 
@@ -642,21 +852,24 @@ posix("what dev has now counts", () => {
     const pr = touching("scripts/verify-mac-proof.mjs");
     sign(pr);
     expect(inspect({ base: pr.base, cwd: work, now: NOW + HOUR, log: () => undefined })).toEqual({
-      applies: false,
       covered: [],
+      pending: [],
     });
     git(work, "checkout", "-q", "--detach", pr.base);
     git(work, "merge", "-q", "--squash", pr.head);
     git(work, "commit", "-qm", "squash");
     const squashed = { base: pr.base, cwd: work, now: NOW + HOUR, log: () => undefined };
-    expect(inspect({ ...squashed, pushed: true })).toEqual({ applies: true, covered: [CHECK] });
+    expect(inspect({ ...squashed, pushed: true })).toEqual({
+      covered: [CHECK],
+      pending: [OTHER],
+    });
   });
 
   it("says that a proof can count before there is one", () => {
     const pr = pullRequest();
     expect(inspect({ base: pr.base, cwd: work, now: NOW, log: () => undefined })).toEqual({
-      applies: true,
       covered: [],
+      pending: [CHECK, OTHER],
     });
   });
 
@@ -686,7 +899,9 @@ posix("the verifier as the workflow runs it", () => {
       // Named, or the event of the run that tests this file would decide.
       env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: "pull_request" },
     });
-    expect(readFileSync(output, "utf8")).toBe(`applies=true\ncovered=["${CHECK}"]\n`);
+    expect(readFileSync(output, "utf8")).toBe(
+      `covered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
+    );
   });
 
   it.each([
@@ -714,7 +929,7 @@ posix("the verifier as the workflow runs it", () => {
       main(["--base", pr.base], work, { GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: event });
     }
     expect(readFileSync(output, "utf8")).toBe(
-      `applies=true\ncovered=["${CHECK}"]\napplies=false\ncovered=[]\n`,
+      `covered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\ncovered=[]\nopen=[]\n`,
     );
   });
 
@@ -722,7 +937,7 @@ posix("the verifier as the workflow runs it", () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     const output = join(root, "output");
     expect(main(args, work, { GITHUB_OUTPUT: output })).toBe(0);
-    expect(readFileSync(output, "utf8")).toBe("applies=false\ncovered=[]\n");
+    expect(readFileSync(output, "utf8")).toBe("covered=[]\nopen=[]\n");
   });
 });
 
@@ -735,7 +950,7 @@ function program(name, script) {
 }
 
 /** A stand-in for the Mac: the guest is a folder of its own, reached through a fake ssh. */
-function machine({ ssh, vmtool = "exec sleep 600", release = {} } = {}) {
+function machine({ ssh, vmtool = "exec sleep 600", release = {}, boot = "" } = {}) {
   const guest = join(root, "guest");
   mkdirSync(guest, { recursive: true });
   const node = join(root, "dist", "node-v26.13.1-test", "bin", "node");
@@ -769,23 +984,133 @@ function machine({ ssh, vmtool = "exec sleep 600", release = {} } = {}) {
       ...release,
     }),
   };
-  return { tools, vm, vmtool: program("vmtool", `${lease}\n${vmtool}`) };
+  return { tools, vm, vmtool: program("vmtool", `${boot}\n${lease}\n${vmtool}`) };
 }
 
-async function prove(pr, mac = machine(), extra = ["--key", key.path], checkout = "dev") {
+async function prove(
+  pr,
+  mac = machine(),
+  extra = ["--key", key.path],
+  checkout = "dev",
+  folder = "",
+) {
   if (checkout) git(work, "checkout", "-q", checkout);
   const lines = [];
   vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
   vi.spyOn(console, "error").mockImplementation((line) => lines.push(line));
   const out = join(root, "out");
   const args = ["--head", pr.head, "--vm", mac.vm, "--vmtool", mac.vmtool, "--out", out];
-  const code = await runProof([...args, "--ssh-key", key.path, ...extra], work, mac.tools);
+  const argv = [...args, "--ssh-key", key.path, ...extra];
+  const code = await runProof(argv, join(work, folder), mac.tools);
   const file = join(out, "result.json");
   const report = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
   return { code, report, out, text: lines.join("\n") };
 }
 
 const proofRefs = () => git(work, "ls-remote", "origin", "refs/mac-proofs/*");
+
+posix("one call for several checks", () => {
+  const all = ["--key", "", "--check", "all"];
+  const withKey = () => all.with(1, key.path);
+  const reportOf = (out, id) => JSON.parse(readFileSync(join(out, id, "result.json"), "utf8"));
+  // Every boot is a fresh clone of the base VM: nothing an earlier check left in the guest.
+  const cloned = () => machine({ boot: `rm -rf ${join(root, "guest", "keiko-proof")}` });
+
+  it("proves every registered check, each in a VM and a folder of its own", async () => {
+    const { code, out, text } = await prove(pullRequest(), cloned(), withKey());
+    expect(code, text).toBe(0);
+    for (const id of [CHECK, OTHER]) {
+      expect(reportOf(out, id)).toMatchObject({ check: id, result: "success", published: true });
+    }
+    expect(proofRefs()).toContain(`/${CHECK}`);
+    expect(proofRefs()).toContain(`/${OTHER}`);
+  });
+
+  it("goes on after a check it cannot make, and says so with its exit status", async () => {
+    register.checks[0].job = "missing";
+    commit(REGISTER_PATH, JSON.stringify(register));
+    git(work, "push", "-q", "origin", "dev");
+    const { code, out, text } = await prove(pullRequest(), cloned(), withKey());
+    expect(code).toBe(2);
+    expect(text).toContain(`${CHECK}: NOT CHECKED: the workflow lacks the job of this check`);
+    expect(reportOf(out, OTHER)).toMatchObject({ published: true });
+  });
+
+  it.each([
+    ["the checkout", ""],
+    ["a folder of it", "src"],
+  ])(
+    "signs nothing for several checks that would write into it, run from %s",
+    async (_, folder) => {
+      const mac = cloned();
+      const running = vi.spyOn(mac.tools, "running");
+      const extra = [...withKey(), "--out", join(work, "proof-out")];
+      const pr = pullRequest();
+      mkdirSync(join(work, folder), { recursive: true });
+      const { code, text } = await prove(pr, mac, extra, "dev", folder);
+      expect(code).toBe(2);
+      expect(text).toContain("--out lies outside the checkout when several checks are signed");
+      expect(running).not.toHaveBeenCalled();
+      expect(proofRefs()).toBe("");
+    },
+  );
+
+  it("takes all from the register of the checkout without a signature", async () => {
+    const pr = pullRequest();
+    git(work, "checkout", "-q", "-b", "own-register", "dev");
+    const checks = register.checks.filter(({ id }) => id === CHECK);
+    commit(REGISTER_PATH, JSON.stringify({ ...register, checks }));
+    const extra = ["--no-sign", "--check", "all"];
+    const { text } = await prove(pr, cloned(), extra, "own-register");
+    expect(text).toContain(`${CHECK}: success for tree`);
+    expect(text).not.toContain(OTHER);
+  });
+
+  it.each([
+    ["a check outside --out", "../elsewhere"],
+    ["a check without an id", undefined],
+  ])("starts nothing when the register of the checkout names %s", async (_, id) => {
+    const pr = pullRequest();
+    git(work, "checkout", "-q", "-b", "strange-register", "dev");
+    const checks = [...register.checks, { ...register.checks[0], id }];
+    commit(REGISTER_PATH, JSON.stringify({ ...register, checks }));
+    const mac = cloned();
+    const running = vi.spyOn(mac.tools, "running");
+    const extra = ["--no-sign", "--check", "all"];
+    const { code, out, text } = await prove(pr, mac, extra, "strange-register");
+    expect(code).toBe(2);
+    expect(text).toContain("the register names a check whose id is not made of a-z, 0-9 and -");
+    expect(running).not.toHaveBeenCalled();
+    expect(existsSync(join(out, "..", "elsewhere"))).toBe(false);
+  });
+
+  it("answers 1 when one of the checks failed", async () => {
+    const { code } = await prove(touching("src/result.txt", "red\n"), cloned(), withKey());
+    expect(code).toBe(1);
+    expect(proofRefs()).toBe("");
+  });
+
+  it("starts nothing for a name that is no check's", async () => {
+    const extra = ["--no-sign", "--check", `${CHECK},../../elsewhere`];
+    const { code, out, text } = await prove(pullRequest(), cloned(), extra);
+    expect(code).toBe(2);
+    expect(text).toContain("--check takes the ids of checks");
+    expect(existsSync(join(out, CHECK))).toBe(false);
+  });
+
+  it("takes a list, and a red control for one check only", async () => {
+    const pr = pullRequest();
+    const list = ["--no-sign", "--check", `${CHECK},${OTHER}`];
+    const listed = await prove(pr, cloned(), list);
+    expect(listed.code).toBe(0);
+    expect(reportOf(listed.out, OTHER)).toMatchObject({ result: "success", published: false });
+    for (const named of [list, ["--no-sign", "--check", "all"]]) {
+      const controlled = await prove(pr, cloned(), [...named, "--red-control"]);
+      expect(controlled.code).toBe(2);
+      expect(controlled.text).toContain("--red-control takes one check");
+    }
+  });
+});
 
 posix("a run in the VM", () => {
   it.each(["out", "vm", "vmtool", "ssh-key", "key"])(
@@ -889,6 +1214,17 @@ posix("a run in the VM", () => {
     const { code, report, text } = await prove(pr, mac);
     expect(code).toBe(2);
     expect(text).toContain("the VM runs macOS 26.7.3, the register wants 27.");
+    expect(report).toMatchObject({ result: "success", published: false });
+    expect(proofRefs()).toBe("");
+  });
+
+  it("signs nothing when a step the register names did not run", async () => {
+    register.checks[0].steps = ["compile", "a step the job lacks"];
+    commit(REGISTER_PATH, JSON.stringify(register));
+    git(work, "push", "-q", "origin", "dev");
+    const { code, report, text } = await prove(pullRequest());
+    expect(code).toBe(2);
+    expect(text).toContain('the step "a step the job lacks" did not run; nothing was signed');
     expect(report).toMatchObject({ result: "success", published: false });
     expect(proofRefs()).toBe("");
   });
@@ -1305,9 +1641,76 @@ describe("the parts of a run", () => {
     expect(() => stepScript({ ...step, script: "KEIKO_STEP_END" }, {})).toThrow("unusable");
   });
 
+  const identity = { base: "b", head: "h", merge: "m", pull: 0 };
+  const MATRIX_WORKFLOW = `name: CI
+jobs:
+  smoke:
+    strategy:
+      matrix:
+        os: \${{ fromJSON(needs.change-scope.outputs.os) }}
+        leg: [full, install]
+        exclude: \${{ fromJSON(needs.change-scope.outputs.exclude) }}
+    runs-on: \${{ matrix.os }}
+    env:
+      OURS: \${{ matrix.os == 'macos-latest' && needs.mac-smoke-proof.outputs.ours == 'true' }}
+    steps:
+      - name: corepack
+        if: env.OURS != 'true'
+        shell: bash
+        run: echo "$HOME/bin" >> "$GITHUB_PATH"
+      - name: windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: exit 1
+`;
+  const smoke = { job: "smoke", leg: { os: "macos-latest", leg: "full" } };
+
+  it("plans a leg of a matrix of plain axes, with a bash step and a skipped PowerShell one", () => {
+    const { steps } = jobPlan(MATRIX_WORKFLOW, smoke, identity, parse);
+    expect(steps.map(({ name, kind, shell }) => [name, kind, shell])).toEqual([
+      ["corepack", "run", "bash"],
+      ["windows", "skip", undefined],
+    ]);
+  });
+
+  it.each([
+    ["a value its axis does not list", { os: "macos-latest", leg: "other" }],
+    ["an axis the check does not name", { os: "macos-latest" }],
+    ["a value for no axis", { os: "macos-latest", leg: "full", shard: 1 }],
+    ["another key in place of an axis whose values it computes", { leg: "full", shard: 1 }],
+  ])("finds no leg for %s", (_, leg) => {
+    expect(() => jobPlan(MATRIX_WORKFLOW, { job: "smoke", leg }, identity, parse)).toThrow(
+      "no single leg",
+    );
+  });
+
+  onPosix("runs a bash step as a runner does, and hands GITHUB_PATH to the next step", () => {
+    const home = join(root, "guest");
+    mkdirSync(join(home, "keiko-proof", "src"), { recursive: true });
+    mkdirSync(join(home, "keiko-proof", "tmp"));
+    const inGuest = (step) =>
+      spawnSync("/bin/bash", ["-s"], {
+        input: stepScript({ name: "s", env: {}, ...step }, {}),
+        env: { HOME: home, PATH: "/usr/bin:/bin" },
+        encoding: "utf8",
+      });
+    // `shell: bash` fails a pipeline whose first command failed; the default shell does not.
+    expect(inGuest({ script: "false | true", shell: "bash" }).status).toBe(1);
+    expect(inGuest({ script: "false | true" }).status).toBe(0);
+    const tools = join(root, "tools");
+    mkdirSync(tools);
+    writeFileSync(join(tools, "from-an-earlier-step"), "#!/bin/sh\necho found\n", { mode: 0o755 });
+    expect(inGuest({ script: `echo '${tools}' >> "$GITHUB_PATH"` }).status).toBe(0);
+    // In front of the system's programs: an installed tool replaces the one of the machine.
+    writeFileSync(join(tools, "uname"), "#!/bin/sh\necho of-the-step\n", { mode: 0o755 });
+    const next = inGuest({ script: 'from-an-earlier-step; uname; echo "temp=$RUNNER_TEMP"' });
+    expect(next.stdout).toBe(`found\nof-the-step\ntemp=${join(home, "keiko-proof", "tmp")}\n`);
+  });
+
   it.each([
     ["an unknown action", "- uses: actions/checkout@0000000", "- uses: other/action@1"],
-    ["an unknown step setting", "- name: after", "- name: after\n        shell: pwsh"],
+    ["another shell", "- name: after", "- name: after\n        shell: pwsh"],
+    ["an unknown step setting", "- name: after", "- name: after\n        working-directory: x"],
     ["an unknown job setting", "    timeout-minutes: 10", "    container: x"],
     ["no leg for the check", "platform_target: macos-arm64", "platform_target: macos-x64"],
     ["workflow defaults", "jobs:\n", "defaults:\n  run:\n    shell: sh\njobs:\n"],
@@ -1368,6 +1771,40 @@ describe("this repository", () => {
     expect(definitionDigest(workflow, check)).not.toBe(definitionDigest(workflow, { leg: {} }));
   });
 
+  // Whether a condition holds only where every time one of `guards` holds too: a guard is one of the
+  // conditions joined by `&&`, and nothing outside parentheses offers a way around it.
+  const onlyWhere = (condition, guards) => {
+    let depth = 0;
+    let top = "";
+    for (const character of String(condition).replace(/^\$\{\{\s*|\s*\}\}$/gu, "")) {
+      if (character === "(") depth += 1;
+      top += depth === 0 ? character : "_";
+      if (character === ")") depth -= 1;
+    }
+    let at = 0;
+    const conjuncts = top.split("&&").map((part) => {
+      const conjunct = String(condition)
+        .replace(/^\$\{\{\s*|\s*\}\}$/gu, "")
+        .slice(at, at + part.length)
+        .trim();
+      at += part.length + 2;
+      return conjunct;
+    });
+    return !top.includes("||") && conjuncts.some((conjunct) => guards.includes(conjunct));
+  };
+
+  it.each([
+    ["env.OURS != 'true'", true],
+    ["env.OURS != 'true' && (a || b)", true],
+    ["${{ env.OURS != 'true' && always() }}", true],
+    ["env.OURS != 'true' || always()", false],
+    ["always() || env.OURS != 'true'", false],
+    ["(env.OURS != 'true' || x) && y", false],
+    [undefined, false],
+  ])("reads %j as guarded: %s", (condition, guarded) => {
+    expect(onlyWhere(condition, ["env.OURS != 'true'"])).toBe(guarded);
+  });
+
   const leg = () => parse(workflow).jobs["portable-secure-read"];
   const require = "Require the signed proof of our Mac";
 
@@ -1386,7 +1823,8 @@ describe("this repository", () => {
     );
     expect(job.outputs).toEqual({
       ours:
-        "${{ github.event_name == 'pull_request' && steps.decide.outputs.applies || " +
+        "${{ github.event_name == 'pull_request' && " +
+        "contains(steps.decide.outputs.open, '\"mac-arm64-secure-read\"') || " +
         "contains(steps.decide.outputs.covered, '\"mac-arm64-secure-read\"') }}",
     });
     // The verifier reads the parents of the checked-out commit: a shallow checkout would hide them.
@@ -1405,10 +1843,13 @@ describe("this repository", () => {
   it("asks dev's verifier in both places, with the same base", () => {
     const decide = parse(workflow).jobs["mac-proof"].steps.at(-1);
     const required = leg().steps.find((step) => step.name === require);
+    const base = { BASE_SHA: "${{ github.event.pull_request.base.sha || github.event.before }}" };
+    expect(decide.env).toEqual(base);
+    expect(required.env).toEqual({
+      ...base,
+      WAIT_MINUTES: "${{ github.event_name == 'pull_request' && '20' || '0' }}",
+    });
     for (const step of [decide, required]) {
-      expect(step.env).toEqual({
-        BASE_SHA: "${{ github.event.pull_request.base.sha || github.event.before }}",
-      });
       expect(step.run).toContain("git fetch --quiet --no-tags origin refs/heads/dev");
       expect(step.run).toContain("git show FETCH_HEAD:scripts/verify-mac-proof.mjs");
       expect(step.run).toContain('node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA"');
@@ -1457,9 +1898,151 @@ describe("this repository", () => {
         step.name !== require &&
         !step.uses?.startsWith("actions/checkout@"),
     );
+    const elsewhere = ["env.OURS != 'true'", "runner.os == 'Windows'"];
     for (const step of rest) {
-      expect(step.if).toMatch(/env\.OURS != 'true'|runner\.os == 'Windows'/u);
+      expect(onlyWhere(step.if, elsewhere), step.name ?? step.uses).toBe(true);
     }
+  });
+
+  describe("the macOS smoke leg", () => {
+    const smoke = () => parse(workflow).jobs["cross-platform-smoke"];
+    const deciding = () => parse(workflow).jobs["mac-smoke-proof"];
+    const scopeFor = (os, ours) =>
+      expressionScope({
+        matrix: { os, leg: "full" },
+        needs: {
+          "mac-smoke-proof": { result: "success", outputs: ours === undefined ? {} : { ours } },
+        },
+      });
+
+    it.each([
+      ["macos-latest", "true", "ubuntu-latest"],
+      ["macos-latest", "false", "macos-latest"],
+      // The switch is off, the job failed, or a fork: nothing was said.
+      ["macos-latest", undefined, "macos-latest"],
+      ["windows-latest", "true", "windows-latest"],
+    ])("runs %s on the right machine when ours is %s", (os, ours, runner) => {
+      expect(interpolate(smoke()["runs-on"], scopeFor(os, ours))).toBe(runner);
+      expect(interpolate(smoke().env.OURS, scopeFor(os, ours))).toBe(
+        os === "macos-latest" && ours === "true",
+      );
+    });
+
+    it("runs nothing of the change where our Mac answers", () => {
+      const rest = smoke().steps.filter(
+        (step) => step.name !== require && !step.uses?.startsWith("actions/checkout@"),
+      );
+      // A step for Windows or macOS does not start on the Linux runner that asks for the proof.
+      const elsewhere = ["env.OURS != 'true'", "runner.os == 'Windows'", "runner.os == 'macOS'"];
+      for (const step of rest) {
+        expect(onlyWhere(step.if, elsewhere), step.name ?? step.uses).toBe(true);
+      }
+    });
+
+    it("decides at once, so no Windows leg waits for our Mac", () => {
+      const decide = deciding().steps.at(-1);
+      expect(decide.run).not.toContain("--await");
+      expect(deciding()["timeout-minutes"]).toBeLessThanOrEqual(5);
+      expect(deciding().steps.map(({ uses, id }) => uses?.split("@")[0] ?? id)).toEqual([
+        "actions/checkout",
+        "decide",
+      ]);
+      // A hosted Mac does the leg when this job is skipped or fails.
+      expect(smoke().if).toContain("!cancelled()");
+      expect(smoke().needs).toContain("mac-smoke-proof");
+    });
+
+    it("lets dev's verifier decide, for dev and its pull requests only", () => {
+      const job = deciding();
+      expect(job.needs).toEqual(["change-scope", "verified-tree"]);
+      expect(job.if).toBe(
+        "${{ needs.change-scope.outputs.documentation-only != 'true' && " +
+          "!contains(needs.verified-tree.outputs.proven-gates, ',cross-platform-smoke,') && " +
+          "vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && " +
+          "github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && " +
+          "github.event.pull_request.state == 'open' && " +
+          "github.event.pull_request.head.repo.full_name == github.repository && " +
+          "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}",
+      );
+      // The verifier reads the parents of the checked-out commit: a shallow checkout would hide them.
+      expect(job.steps[0].with["fetch-depth"]).toBe(0);
+      const checkout = smoke().steps.find(({ uses }) => uses?.startsWith("actions/checkout@"));
+      expect(checkout.with).toMatchObject({
+        "fetch-depth": "${{ env.OURS == 'true' && '0' || '1' }}",
+      });
+      const decide = job.steps.at(-1);
+      expect(decide.env).toEqual({
+        BASE_SHA: "${{ github.event.pull_request.base.sha || github.event.before }}",
+      });
+      expect(decide.run).toContain("git fetch --quiet --no-tags origin refs/heads/dev");
+      expect(decide.run).toContain("git show FETCH_HEAD:scripts/verify-mac-proof.mjs");
+      expect(decide.run).toContain('node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA"');
+    });
+
+    const decided = (event, outputs) =>
+      interpolate(
+        deciding().outputs.ours,
+        expressionScope({
+          github: { event_name: event },
+          steps: { decide: { outputs } },
+        }),
+      );
+    const SMOKE = '["mac-arm64-smoke"]';
+
+    it.each([
+      ["a pull request whose proof can still come", "pull_request", "[]", SMOKE, true],
+      ["a pull request no proof can answer", "pull_request", "[]", "[]", false],
+      ["a push of dev with a proof that counts", "push", SMOKE, SMOKE, true],
+      // `dev` does not wait, so the chance of a proof is not enough there.
+      ["a push of dev without one", "push", "[]", SMOKE, false],
+    ])("answers for %s", (_, event, covered, open, ours) => {
+      expect(String(decided(event, { covered, open }))).toBe(String(ours));
+    });
+
+    it.each([
+      ["the macOS leg of a pull request", "require", "mac-arm64-smoke", smoke, "30"],
+      ["the secure-read leg of a pull request", "require", "mac-arm64-secure-read", leg, "20"],
+    ])("waits inside %s for the signed proof", (_, __, check, job, minutes) => {
+      const required = job().steps.find((step) => step.name === require);
+      expect(required.if).toBe("env.OURS == 'true'");
+      expect(required.env.BASE_SHA).toBe(
+        "${{ github.event.pull_request.base.sha || github.event.before }}",
+      );
+      expect(required.env.WAIT_MINUTES).toBe(
+        `\${{ github.event_name == 'pull_request' && '${minutes}' || '0' }}`,
+      );
+      expect(required.run).toContain("git show FETCH_HEAD:scripts/verify-mac-proof.mjs");
+      expect(required.run).toContain(
+        `--require ${check} --await ${check} --wait-minutes "$WAIT_MINUTES"`,
+      );
+      expect(required.run).not.toContain("|");
+      expect(required.run.trim().split("\n").at(-1)).toBe(
+        `grep -q '^covered=.*"${check}"' "$GITHUB_OUTPUT"`,
+      );
+    });
+
+    it("leaves the waiting legs time to end by themselves", () => {
+      expect(
+        interpolate(smoke()["timeout-minutes"], scopeFor("macos-latest", "true")),
+      ).toBeGreaterThan(30);
+      const scope = expressionScope({ matrix: { platform_target: "macos-arm64" } });
+      expect(interpolate(leg()["timeout-minutes"], scope)).toBeGreaterThan(20);
+    });
+
+    it("is the only job that can carry the check's name", () => {
+      const named = Object.entries(parse(workflow).jobs).filter(([, job]) =>
+        /^Cross-platform smoke|macos-latest/u.test(String(job.name)),
+      );
+      expect(named.map(([id]) => id)).toEqual(["cross-platform-smoke"]);
+    });
+
+    it("registers a release as checked on a hosted Mac", () => {
+      expect(own.checks.find(({ id }) => id === "mac-arm64-smoke")).toMatchObject({
+        job: "cross-platform-smoke",
+        leg: { os: "macos-latest", leg: "full" },
+        hostedRelease: true,
+      });
+    });
   });
 
   it.each([

@@ -33,6 +33,7 @@
     ".github/workflows/e2e-extended.yml:extended-e2e",
     ".github/workflows/macos-native-boundary.yml:native-boundary",
     ".github/workflows/macos-native-boundary.yml:nightly-need",
+    ".github/workflows/macos-native-boundary.yml:required-mac-jobs",
     ".github/workflows/mutation-security.yml:mutation",
     ".github/workflows/mutation-security.yml:mutation-quality-gate",
     ".github/workflows/nightly-perf-evidence.yml:detect-drift",

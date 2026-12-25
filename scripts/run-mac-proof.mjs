@@ -16,9 +16,9 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { parseArgs, TextDecoder } from "node:util";
 
 import { approvedRelease } from "./lib/ci-local/node-release.mjs";
@@ -36,6 +36,7 @@ import {
   NO_GRAFT_ADVICE,
   REGISTER_PATH,
   releasesVersion,
+  stepRefusal,
   WORKFLOW_PATH,
 } from "./verify-mac-proof.mjs";
 
@@ -201,7 +202,8 @@ export function prepare({ cwd, check, head, base, sign, ...options }) {
   const tree = mergeTree(cwd, merged, head);
   const workflow = file(cwd, `${tree}:${WORKFLOW_PATH}`);
   const definition = definitionDigest(workflow, registered);
-  if (sign) requireAcceptable(cwd, { dev, merged, tree, workflow, landed });
+  const hostedRelease = registered.hostedRelease === true;
+  if (sign) requireAcceptable(cwd, { dev, merged, tree, workflow, landed, hostedRelease });
   const url = publicAddress(git(cwd, "remote", "get-url", "origin"));
   const lockfile = file(cwd, `${dev}:package-lock.json`);
   const control = options["red-control"] === true ? redControlOf(cwd, registered) : undefined;
@@ -243,9 +245,15 @@ function setupScript({ url, base, head, tree }, release) {
 
 const DELIMITER = "KEIKO_STEP_END";
 
-/** One step, in the environment of the job and nothing else of the guest's account. */
+const RUNNER_PATH = "$kp/node/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+
+/**
+ * One step, in the environment of the job and nothing else of the guest's account. As on a runner,
+ * what an earlier step wrote to GITHUB_PATH comes first on PATH, and a step that asks for bash adds pipefail.
+ */
 export function stepScript(step, env) {
   if (step.script.split("\n").includes(DELIMITER)) throw new NotCheckedError("unusable step");
+  const options = step.shell === "bash" ? "-e -o pipefail" : "-e";
   const variables = Object.entries({ ...env, ...step.env })
     .map(([key, value]) => quote(`${key}=${value}`))
     .join(" ");
@@ -256,9 +264,12 @@ export function stepScript(step, env) {
     `cat > "$kp/step.sh" <<'${DELIMITER}' || exit 254`,
     step.script,
     DELIMITER,
+    `path="${RUNNER_PATH}"`,
+    'touch "$kp/github-path" || exit 254',
+    'while IFS= read -r added; do [ -z "$added" ] || path="$added:$path"; done < "$kp/github-path"',
     'exec env -i HOME="$kp/home" TMPDIR="$kp/tmp" CI=true \\',
-    '  PATH="$kp/node/bin:/usr/bin:/bin:/usr/sbin:/sbin" \\',
-    `  ${variables} /bin/bash --noprofile --norc -e "$kp/step.sh" </dev/null`,
+    '  PATH="$path" GITHUB_PATH="$kp/github-path" RUNNER_TEMP="$kp/tmp" \\',
+    `  ${variables} /bin/bash --noprofile --norc ${options} "$kp/step.sh" </dev/null`,
   ].join("\n");
 }
 
@@ -399,6 +410,8 @@ function prove(cwd, prepared, run, { at, key }) {
       `the VM runs macOS ${run.guest.macos}, the register wants ${macos}; nothing was signed`,
     );
   }
+  const unmet = stepRefusal(run.steps, prepared.check.steps);
+  if (unmet !== undefined) throw new NotCheckedError(`${unmet}; nothing was signed`);
   const text = `${JSON.stringify(statement(prepared, run, at), null, 2)}\n`;
   const { tree, check } = prepared;
   publish(cwd, { tree, check: check.id, text, signature: signText(text, key) });
@@ -430,6 +443,18 @@ function requireCommitIds({ head, base }) {
     throw new NotCheckedError("--base is a full commit id");
 }
 
+const isCheckId = (id) => typeof id === "string" && /^[a-z0-9-]+$/u.test(id);
+
+/** `--check` is a list of ids or `all`; an id also names a folder under `--out`. */
+function requireCheckIds({ check, "red-control": redControl }) {
+  if (check !== undefined && !check.split(",").every(isCheckId)) {
+    throw new NotCheckedError("--check takes the ids of checks, or all");
+  }
+  if (redControl === true && /,|^all$/u.test(check ?? "")) {
+    throw new NotCheckedError("--red-control takes one check");
+  }
+}
+
 function options(argv) {
   const spec = Object.fromEntries(FLAGS.map((name) => [name, { type: "string" }]));
   const flag = { type: "boolean" };
@@ -445,6 +470,7 @@ function options(argv) {
     throw new NotCheckedError("--red-control needs --no-sign");
   }
   requireCommitIds(values);
+  requireCheckIds(values);
   const pull = Number(values.pull ?? 0);
   if (!Number.isSafeInteger(pull) || pull < 0) throw new NotCheckedError("--pull is a number");
   const check = values.check ?? "mac-arm64-secure-read";
@@ -504,18 +530,54 @@ function summary({ result, tree, published, redControl }) {
   return `${result} for tree ${tree}, ${signed}`;
 }
 
-/** 0: the check passed, or its red control went red; 1: not so; 2: it was not checked. */
-export async function main(argv, cwd, tools = TOOLS) {
+/** The checks `--check` names: a list, or `all` the register of dev (unsigned: of the checkout) has. */
+function namedChecks(cwd, { check, sign }) {
+  if (check !== "all") return check.split(",");
+  git(cwd, "fetch", "--quiet", "--no-tags", "origin", `+refs/heads/dev:${DEV}`);
+  const register = JSON.parse(git(cwd, "show", `${sign ? DEV : "HEAD"}:${REGISTER_PATH}`));
+  const ids = register.checks.map(({ id }) => id);
+  if (ids.every(isCheckId)) return ids;
+  throw new NotCheckedError("the register names a check whose id is not made of a-z, 0-9 and -");
+}
+
+const reasonOf = (error) => (error instanceof Error ? error.message : "failed");
+
+/** One check in its own VM and folder; its failure to run leaves the next one its turn. */
+async function answerOne(cwd, values, tools, out) {
   try {
-    const values = options(argv);
-    const out = outputFolder(values.out);
     const report = await proveOne(cwd, values, tools, out);
     console.log(`${report.check}: ${summary(report)} (${out}).`);
     return ["success", "control-red"].includes(report.result) ? 0 : 1;
   } catch (error) {
-    console.error(
-      `run-mac-proof: NOT CHECKED: ${error instanceof Error ? error.message : "failed"}`,
-    );
+    console.error(`run-mac-proof: ${values.check}: NOT CHECKED: ${reasonOf(error)}`);
+    return 2;
+  }
+}
+
+// What the first check writes into the checkout would deny the next one its signature.
+function requireOutsideCheckout(cwd, out) {
+  const checkout = git(cwd, "rev-parse", "--show-toplevel");
+  const path = relative(realpathSync(checkout), realpathSync(out));
+  if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) return;
+  throw new NotCheckedError("--out lies outside the checkout when several checks are signed");
+}
+
+/** 0: every check passed, or its red control went red; 1: not so; 2: one was not checked. */
+export async function main(argv, cwd, tools = TOOLS) {
+  try {
+    const values = options(argv);
+    const out = outputFolder(values.out);
+    const checks = namedChecks(cwd, values);
+    if (values.sign && checks.length > 1) requireOutsideCheckout(cwd, out);
+    let status = 0;
+    for (const check of checks) {
+      const folder = checks.length === 1 ? out : outputFolder(join(out, check));
+      const one = await answerOne(cwd, { ...values, check }, tools, folder); // NOSONAR javascript:S9382 -- one VM at a time
+      status = Math.max(status, one);
+    }
+    return status;
+  } catch (error) {
+    console.error(`run-mac-proof: NOT CHECKED: ${reasonOf(error)}`);
     return 2;
   }
 }

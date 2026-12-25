@@ -4,7 +4,7 @@
 
 import { evaluateCondition, expressionScope, interpolate } from "../ci-local/expressions.mjs";
 
-const STEP_KEYS = new Set(["name", "uses", "with", "if", "env", "run", "timeout-minutes"]);
+const STEP_KEYS = new Set(["name", "uses", "with", "if", "env", "run", "shell", "timeout-minutes"]);
 const JOB_KEYS = new Set([
   "name",
   "needs",
@@ -34,10 +34,29 @@ function unknownKey(value, known) {
   return Object.keys(value).find((key) => !known.has(key));
 }
 
-function matrixLeg(definition, wanted) {
-  const found = (definition.strategy?.matrix?.include ?? []).filter((leg) =>
+/**
+ * The one leg of a matrix of plain axes that `wanted` names. A value the workflow computes cannot be
+ * listed here; a listed axis must hold it.
+ */
+function axisLegs(matrix, wanted) {
+  const axes = Object.keys(matrix).filter((key) => key !== "exclude");
+  const offered = (axis) =>
+    Object.hasOwn(wanted, axis) &&
+    (!Array.isArray(matrix[axis]) || matrix[axis].includes(wanted[axis]));
+  const named = axes.length === Object.keys(wanted).length && axes.every(offered);
+  return named ? [{ ...wanted }] : [];
+}
+
+function includedLegs(entries, wanted) {
+  return entries.filter((leg) =>
     Object.entries(wanted).every(([key, value]) => leg[key] === value),
   );
+}
+
+function matrixLeg(definition, wanted) {
+  const matrix = definition.strategy?.matrix ?? {};
+  const found =
+    matrix.include === undefined ? axisLegs(matrix, wanted) : includedLegs(matrix.include, wanted);
   if (found.length !== 1) throw new Error("the job has no single leg for this check");
   return found[0];
 }
@@ -53,7 +72,10 @@ function contexts({ base, head, merge, pull }, leg) {
     },
     runner: { os: "macOS", arch: "ARM64" },
     matrix: leg,
-    needs: { "mac-proof": { result: "skipped", outputs: {} } },
+    needs: {
+      "mac-proof": { result: "skipped", outputs: {} },
+      "mac-smoke-proof": { result: "skipped", outputs: {} },
+    },
     env: {},
   };
 }
@@ -89,12 +111,17 @@ function performed(step, name, known) {
   if (step.uses !== undefined || step.run === undefined) {
     throw new Error(`step "${name}" cannot run in the VM`);
   }
+  if (step.shell !== undefined && step.shell !== "bash") {
+    throw new Error(`step "${name}" needs the shell ${String(step.shell)}`);
+  }
   return {
     name,
     kind: "run",
     minutes: Number(interpolate(step["timeout-minutes"] ?? 360, scope(known))),
     script: textOf(interpolate(step.run, scope(known))),
     env: environment(step.env, known),
+    // SECURITY-SHELL-OK: the shell the workflow step declares, kept as data; nothing is spawned here.
+    shell: step.shell,
   };
 }
 

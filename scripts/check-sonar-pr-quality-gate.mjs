@@ -1,10 +1,18 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 
 import { parseChangedFiles } from "./check-mutation-scope.mjs";
+import { LCOV_CANDIDATES, readReports } from "./check-new-code-coverage.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
-import { isCoverableProductSource, systemGitExecutable } from "./sonar-analysis-scope.mjs";
+import { newCodeCoverage, parseDiffAddedLines } from "./lib/new-code-coverage.mjs";
+import {
+  isCoverableProductSource,
+  sonarWildcardMatcher,
+  systemGitExecutable,
+} from "./sonar-analysis-scope.mjs";
 import {
   KEIKO_GATE_ID,
   KEIKO_REPOSITORY_GATE_CONTRACT,
@@ -23,7 +31,8 @@ function finiteNumber(value) {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-export function evaluateSonarPullRequest({
+// What the pull request's gate and, once a night, dev's gate both judge.
+export function evaluateSonarAnalysis({
   analysis,
   analyzable = true,
   customGate,
@@ -31,17 +40,25 @@ export function evaluateSonarPullRequest({
   issuesTotal,
   measures,
   overallMeasures,
-  scanStartedAt,
 }) {
   return [
     ...analysisFailures(analysis, headSha),
-    ...ownAnalysisFailures(analysis, scanStartedAt),
     ...findingFailures(issuesTotal, measures, analyzable),
     ...coverageFailures(measures, analyzable),
     ...duplicationFailures(measures, analyzable),
     ...newHotspotFailures(measures, analyzable),
     ...overallHotspotFailures(overallMeasures),
     ...gateContractFailures(customGate),
+  ];
+}
+
+// A pull request has two things dev has not: an earlier analysis of the same head may exist, and the
+// run holds the change and its coverage reports to compare the analysis with.
+export function evaluateSonarPullRequest(evidence) {
+  return [
+    ...ownAnalysisFailures(evidence.analysis, evidence.scanStartedAt),
+    ...unjudgedLineFailures(evidence),
+    ...evaluateSonarAnalysis(evidence),
   ];
 }
 
@@ -55,11 +72,10 @@ function analysisFailures(analysis, headSha) {
   return failures;
 }
 
-// The commit alone does not name the analysis: an early one of the same head exists (the Sonar early
-// signal). This gate judges only an analysis made after its own scan started.
+// The commit alone does not name the analysis: an earlier run or attempt of the same head may have
+// left one. This gate judges only an analysis made after its own scan started.
 function ownAnalysisFailures(analysis, scanStartedAt) {
-  if (scanStartedAt === undefined) return [];
-  const started = Date.parse(scanStartedAt);
+  const started = Date.parse(scanStartedAt ?? "");
   const analysed = Date.parse(analysis?.analysisDate ?? "");
   // A date that cannot be read proves nothing.
   if (Number.isNaN(started) || Number.isNaN(analysed) || analysed < started) {
@@ -113,6 +129,70 @@ function coverageFailures(measures, analyzable) {
     rate: measures.new_coverage,
     violates: (value) => value < KEIKO_REPOSITORY_GATE_CONTRACT.newCodeCoverageMinimum,
   });
+}
+
+// An analysis made without coverage counts no line to cover, its native gate says OK and no rate
+// exists to fail. This run's own reports say whether there was anything to judge.
+function unjudgedLineFailures({ analyzable = true, measurableLines, measures }) {
+  if (!analyzable || measurableLines === 0) return [];
+  if (measurableLines === undefined)
+    return [
+      "No coverage report of this run, or no base commit to compare it with: nothing confirms that " +
+        "SonarCloud judged coverage.",
+    ];
+  if (measures.new_lines_to_cover > 0) return [];
+  return [
+    `SonarCloud judged no new line to cover, but this run's coverage reports record ` +
+      `${String(measurableLines)}: its analysis was made without them.`,
+  ];
+}
+
+// What SonarCloud never analyses can owe it no coverage.
+function sonarIgnores(properties) {
+  const patterns = properties
+    .split(/\r\n?|\n/u)
+    .filter((line) => /^sonar\.(?:coverage\.)?exclusions=/u.test(line))
+    .flatMap((line) => line.slice(line.indexOf("=") + 1).split(","))
+    .filter((pattern) => pattern.length > 0);
+  const matchers = patterns.map((pattern) => sonarWildcardMatcher(pattern));
+  return (path) => matchers.some((matches) => matches(path));
+}
+
+// The new lines of the change that this run's coverage reports recorded and SonarCloud analyses.
+// Undefined without a base or a report: nothing can be said then, and the gate refuses. The lines
+// are numbered as the measured tree numbers them: the reports and the scan are of the checked-out
+// merge candidate, which holds what the base branch added above a changed line. Re-indented lines
+// are not counted.
+export function measurableNewLines({
+  base,
+  execute = execFileSync,
+  properties = readFileSync(new URL("../sonar-project.properties", import.meta.url), "utf8"),
+  reports = readReports(LCOV_CANDIDATES),
+  root = process.cwd(),
+}) {
+  if (base === undefined || base.length === 0 || reports === undefined) return undefined;
+  const diff = execute(
+    systemGitExecutable(),
+    [
+      "diff",
+      "-U0",
+      "--no-ext-diff",
+      "--no-color",
+      "--find-renames",
+      "--ignore-all-space",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      `${base}...HEAD`,
+      "--",
+    ],
+    { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+  );
+  const ignored = sonarIgnores(properties);
+  return newCodeCoverage({
+    addedLinesByFile: parseDiffAddedLines(diff),
+    inScope: (path) => isCoverableProductSource(path) && !ignored(path),
+    lcov: reports.lcov,
+  }).linesToCover;
 }
 
 function duplicationFailures(measures, analyzable) {
@@ -248,16 +328,19 @@ export async function runSonarPullRequestGate({
   load = sonarJson,
   log = console.log,
   pullRequest,
+  reports,
   root,
   scanStartedAt,
   token,
 }) {
   const evidence = await fetchEvidence(pullRequest, token, load);
   const analyzable = isAnalyzableChange({ base, execute, head: headSha, root });
+  const measurableLines = analyzable ? measurableNewLines({ base, execute, reports, root }) : 0;
   const failures = evaluateSonarPullRequest({
     ...evidence,
     analyzable,
     headSha,
+    measurableLines,
     scanStartedAt,
   });
   if (failures.length > 0) throw new Error(failures.join(" "));

@@ -73,18 +73,25 @@ export const REUSABLE_GATES = Object.freeze({
   "ui-journeys": { name: "ui journeys" },
 });
 
-// The one leg whose success a signed proof from the project's Mac gives, and the step that asks for it.
+// The legs whose success a signed proof from the project's Mac gives, and the step that asks for it.
 // Such a success is not lent: on `dev` the switch, the key and the signer of that moment decide. A
 // coverage leg that restored the Mac's files is lent like any other (docs/qa/local-ci.md).
 export const MAC_PROOF_JOB = "Portable secure-read smoke (macos-arm64)";
+export const MAC_SMOKE_JOB = "Cross-platform smoke (macos-latest)";
+const PROOF_JOBS = Object.freeze([MAC_PROOF_JOB, MAC_SMOKE_JOB]);
 export const MAC_PROOF_STEP = "Require the signed proof of our Mac";
 
 /** Whether this success may rest on a Mac proof. A job without readable steps counts as one that may. */
 function mayRestOnMacProof(job) {
   const { name, steps } = /** @type {{ name?: unknown, steps?: unknown }} */ (job);
-  if (name !== MAC_PROOF_JOB) return false;
+  if (typeof name !== "string" || !PROOF_JOBS.includes(name)) return false;
   if (!Array.isArray(steps) || steps.length === 0) return true;
   return steps.some((step) => step?.name === MAC_PROOF_STEP && step.conclusion !== "skipped");
+}
+
+function readByPrefix(job) {
+  const { name } = /** @type {{ name: string }} */ (job);
+  return REUSED_JOB_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 
 /**
@@ -360,9 +367,14 @@ export async function candidateProvedEveryReusedJob(
   if (!Array.isArray(jobs)) {
     return false;
   }
+  const passed = jobs.filter(
+    (job) => /** @type {{ conclusion?: unknown }} */ (job).conclusion === "success",
+  );
+  // A matrix read by its prefix is proven by the legs that ran, so the leg that rests on a proof
+  // would hide behind its neighbours: it speaks against the whole run.
+  if (passed.some((job) => mayRestOnMacProof(job) && readByPrefix(job))) return false;
   const succeeded = new Set(
-    jobs
-      .filter((job) => /** @type {{ conclusion?: unknown }} */ (job).conclusion === "success")
+    passed
       .filter((job) => !mayRestOnMacProof(job))
       .map((job) => /** @type {{ name?: unknown }} */ (job).name)
       .filter((name) => typeof name === "string"),
@@ -487,11 +499,28 @@ export async function newestConclusions(repo, runId, token) {
  * An attempt that ended before GitHub expanded the matrix lists the job once under its raw name
  * (`… (${{ matrix.os }})`). No later attempt ever replaces that entry, and it is no leg.
  */
-function crossPlatformProven(conclusions) {
-  const ran = [...conclusions].filter(
+function crossPlatformRan(conclusions) {
+  return [...conclusions].filter(
     ([name]) => name.startsWith(CROSS_PLATFORM.prefix) && !name.includes("${{"),
   );
-  return ran.length > 0 && ran.every(([, conclusion]) => conclusion === "success");
+}
+
+/**
+ * The legs that `dev` runs again. Where every leg that ran passed, none; where the only ones short of
+ * that rest on a proof of our Mac, those, because the legs the pull request left out were never asked
+ * for. Otherwise every leg that is not known to have passed.
+ */
+function crossPlatformAgain(conclusions, proven) {
+  const ran = crossPlatformRan(conclusions);
+  const passed = ran.filter(([, conclusion]) => conclusion === "success").length;
+  if (ran.length > 0 && passed === ran.length) return [];
+  const onProof = CROSS_PLATFORM.legs.filter(
+    ({ name }) => conclusions.get(name) === "rests-on-mac-proof",
+  );
+  if (onProof.length > 0 && passed + onProof.length === ran.length) return onProof;
+  const short = CROSS_PLATFORM.legs.filter((leg) => !proven(leg));
+  // A leg this table does not know failed: all of them run.
+  return short.length > 0 ? short : CROSS_PLATFORM.legs;
 }
 
 /**
@@ -506,23 +535,23 @@ export function proofOf(conclusions) {
     conclusions.get(name) === "success" || (hotfix && HOTFIX_SKIPPED_JOB_NAMES.includes(name));
   /** @type {Proof} */
   const proof = { gates: [], legs: {}, unproven: [] };
-  const sort = (key, legs, whole) => {
-    if (whole) {
+  const sort = (key, legs, again) => {
+    if (again.length === 0) {
       proof.gates.push(key);
       return;
     }
     // A gate that is not proven although all its known legs are failed in one this table does not
     // know. All of them run then: a matrix without a single leg is no job at all.
-    const known = legs.filter(proven);
-    const done = known.length === legs.length ? [] : known;
+    const done = again.length === legs.length ? [] : legs.filter((leg) => !again.includes(leg));
     if (done.length > 0) proof.legs[key] = done.map(({ leg }) => leg);
     proof.unproven.push(...legs.filter((leg) => !done.includes(leg)).map(({ name }) => name));
   };
   for (const [key, gate] of Object.entries(REUSABLE_GATES)) {
     const legs = legsOf(gate);
-    sort(key, legs, legs.every(proven));
+    const failed = legs.filter((leg) => !proven(leg));
+    sort(key, legs, failed);
   }
-  sort(CROSS_PLATFORM.gate, CROSS_PLATFORM.legs, crossPlatformProven(conclusions));
+  sort(CROSS_PLATFORM.gate, CROSS_PLATFORM.legs, crossPlatformAgain(conclusions, proven));
   return { ...proof, lane: hotfix ? "hotfix" : "full" };
 }
 

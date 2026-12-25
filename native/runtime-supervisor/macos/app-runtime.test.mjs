@@ -132,3 +132,56 @@ test("macOS app cleanup retains an unobserved detached child and preserves a for
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }
 });
+
+// XNU lists a zombie but refuses its identity. One zombie anywhere on the Mac, ours or not, must
+// not turn a clean stop into a failed one.
+async function stopsCleanly(args) {
+  const child = spawn(helper, ["--app-runtime"], {
+    env: {},
+    stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
+  });
+  const exit = new Promise((resolve) => child.once("exit", (code) => resolve(code)));
+  const output = streamReader(child.stdout);
+  const results = streamReader(child.stdio[4]);
+  child.stdio[3].on("error", () => {
+    /* Response and exit assertions own failure. */
+  });
+  const timeout = setTimeout(() => child.kill("SIGKILL"), 15000);
+  try {
+    child.stdio[3].write(
+      Buffer.concat([launchPacket(fixture, "/tmp", [], args), encodeAppEnvironmentPacket({})]),
+    );
+    assert.equal((await response(results)).kind, 1);
+    const owned = (await readBytes(output, 12)).readUInt32LE(8);
+    child.stdio[3].write(header("KRC1", 2, 0));
+    const proof = await response(results);
+    assert.equal(proof.kind, 2);
+    assert.equal(proof.payload.readUInt32LE(4), 0);
+    assert.equal(await exit, 0);
+    assert.throws(() => process.kill(owned, 0), { code: "ESRCH" });
+  } finally {
+    clearTimeout(timeout);
+    child.stdio[3].end();
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
+}
+
+test("macOS app stop is proven while an unrelated zombie exists", async () => {
+  const foreign = spawn(fixture, ["--foreign-zombie"], { stdio: ["pipe", "pipe", "ignore"] });
+  const released = new Promise((resolve) => foreign.once("exit", (code) => resolve(code)));
+  try {
+    const zombie = (await readBytes(streamReader(foreign.stdout), 8)).readUInt32LE(4);
+    const state = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(zombie)], { encoding: "utf8" });
+    assert.match(state.stdout.trim(), /^Z/u);
+    await stopsCleanly(["--tree", "second-argument"]);
+  } finally {
+    foreign.stdin.end();
+    assert.equal(await released, 0);
+  }
+});
+
+// Coverage of a zombie among the job's own processes. It is no negative control: the kill that ends
+// the root also lets the kernel collect its zombie before the final scan.
+test("macOS app stop is proven with a zombie inside the job's own tree", async () => {
+  await stopsCleanly(["--zombie-child", "second-argument"]);
+});
