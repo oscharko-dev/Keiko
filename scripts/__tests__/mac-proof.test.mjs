@@ -202,6 +202,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  // Restoring leaves the history of this stand-alone mock: a test must see only its own streams.
+  createWriteStream.mockClear();
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });

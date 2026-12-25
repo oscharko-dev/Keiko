@@ -307,8 +307,10 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     writeFileSync(join(root, "generated.txt"), "old\n");
     git = gitIn(root);
     git("init", "--quiet", "--initial-branch=dev");
-    // A machine that signs every commit must not hide a fixture commit that needs a signature.
+    // A machine that signs every commit or tag must not fail a fixture that has no signing key.
     git("config", "commit.gpgsign", "false");
+    git("config", "tag.gpgsign", "false");
+    git("config", "tag.forceSignAnnotated", "false");
     git("add", ".");
     git("commit", "--quiet", "-m", "base");
     git("update-ref", "refs/remotes/origin/dev", "HEAD");
