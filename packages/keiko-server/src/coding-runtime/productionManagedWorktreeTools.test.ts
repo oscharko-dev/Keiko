@@ -7607,6 +7607,36 @@ describe("verification waiting on the operator's package-script trust decision",
     });
   });
 
+  // The wait's own settled line says only `unavailable`. What broke the look has to be readable too.
+  it("records why the script trust could not be read, once for the whole wait", async () => {
+    vi.useFakeTimers();
+    let looks = 0;
+    const records: ServerDiagnosticRecord[] = [];
+    const facade = verificationFacade({
+      runToReport: () => Promise.reject(new WorkspaceTrustRequiredError("worktree-manifest-drift")),
+      scriptTrustFor: (): ScriptTrustDecision => {
+        looks += 1;
+        if (looks < 3) return { trusted: false, refusal: "worktree-manifest-drift" };
+        throw new TypeError("PRIVATE_WORKSPACE_PATH_SENTINEL");
+      },
+      requestOperatorDecision: () => undefined,
+      records,
+    });
+    const pending = facade.execute(verificationCall("verification-trust-unreadable"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(pending).resolves.toMatchObject({ status: "failed" });
+    expect(looks).toBe(3);
+    expect(records.filter(({ code }) => code === "operator-decision-unreadable")).toEqual([
+      expect.objectContaining({
+        correlationId: "run-verification-3",
+        operation: "coding-runtime.verification",
+        errorClass: "TypeError",
+        frames: expect.any(Array) as unknown,
+      }),
+    ]);
+    expect(JSON.stringify(records)).not.toContain("PRIVATE_WORKSPACE_PATH_SENTINEL");
+  });
+
   // Owner review, PR #3452: the invocation's ceilings run from admission, the wait's clock used to
   // start only after the first attempt had failed — so a slow first attempt pushed the wait past the
   // invocation's own ceiling and the model got an opaque cancellation. The wait is measured from the
@@ -7796,7 +7826,7 @@ describe("verification waiting on the operator's package-script trust decision",
   // so waiting on it would hold the run for the full ceiling with nothing to decide.
   it("settles unavailable rather than waiting when the decision cannot be read", async () => {
     vi.useFakeTimers();
-    const outcome = waitForWorkspaceScriptTrust(() => undefined);
+    const outcome = waitForWorkspaceScriptTrust(() => undefined, vi.fn());
     await vi.advanceTimersByTimeAsync(600);
     await expect(outcome).resolves.toBe("unavailable");
   });
@@ -7807,13 +7837,15 @@ describe("verification waiting on the operator's package-script trust decision",
   it("settles unavailable and releases its timers when the probe throws", async () => {
     vi.useFakeTimers();
     let probes = 0;
+    const failures = vi.fn();
     const outcome = waitForWorkspaceScriptTrust((): { readonly trusted: boolean } => {
       probes += 1;
       throw new Error("workspace resolver failed closed");
-    });
+    }, failures);
     await expect(outcome).resolves.toBe("unavailable");
     await vi.advanceTimersByTimeAsync(5_000);
     expect(probes).toBe(1);
+    expect(failures).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -7824,17 +7856,19 @@ describe("verification waiting on the operator's package-script trust decision",
   it("settles unavailable when a probe fired by the interval throws", async () => {
     vi.useFakeTimers();
     let probes = 0;
+    const failures = vi.fn();
     const outcome = waitForWorkspaceScriptTrust((): { readonly trusted: boolean } => {
       probes += 1;
       if (probes === 1) return { trusted: false };
       throw new Error("workspace resolver failed closed");
-    });
+    }, failures);
     expect(probes).toBe(1);
 
     await vi.advanceTimersToNextTimerAsync();
 
     await expect(outcome).resolves.toBe("unavailable");
     expect(probes).toBe(2);
+    expect(failures).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -7844,6 +7878,7 @@ describe("verification waiting on the operator's package-script trust decision",
     const controller = new AbortController();
     const outcome = waitForWorkspaceScriptTrust(
       () => ({ trusted: false, refusal: "worktree-manifest-drift" }),
+      vi.fn(),
       controller.signal,
     );
     controller.abort();

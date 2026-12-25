@@ -504,22 +504,16 @@ export function waitForRuntimeProposalApproval(
     expired: "expired",
     cancelled: "cancelled",
     threw: "unavailable",
+    // A live authority/workspace resolver may fail closed after the proposal was displayed.
+    reportThrew: (error) => onResolutionFailure?.(error),
     signal,
     inspect: (): ProposalApprovalWaitOutcome | undefined => {
-      try {
-        if (probe.declined?.(proposalId) === true) return "denied";
-        if (probe.refused?.(proposalId) === true) return "unavailable";
-        const proposal = probe.review(proposalId);
-        if (proposal === undefined) return Date.now() >= endsAtMs ? "expired" : "unavailable";
-        endsAtMs = proposal.expiresAtMs;
-        return probe.matchesApproval(proposalId) ? "approved" : undefined;
-      } catch (error) {
-        // A live authority/workspace resolver may fail closed after the proposal was displayed.
-        // Settle the bounded wait through its existing unavailable outcome; an exception escaping
-        // this interval callback would be an uncaught process-level failure.
-        onResolutionFailure?.(error);
-        return "unavailable";
-      }
+      if (probe.declined?.(proposalId) === true) return "denied";
+      if (probe.refused?.(proposalId) === true) return "unavailable";
+      const proposal = probe.review(proposalId);
+      if (proposal === undefined) return Date.now() >= endsAtMs ? "expired" : "unavailable";
+      endsAtMs = proposal.expiresAtMs;
+      return probe.matchesApproval(proposalId) ? "approved" : undefined;
     },
   });
 }
@@ -537,6 +531,8 @@ interface BoundedWaitInput<Outcome extends string> {
    * never settling (CodeRabbit review, 2026-09-10). `inspect` answers the same for what is gone.
    */
   readonly threw: Outcome;
+  /** Records why `inspect` threw. The wait ends with it, so it is told once and not per look. */
+  readonly reportThrew: (error: unknown) => void;
   readonly signal?: AbortSignal | undefined;
   /** Probed at once, every interval and when the ceiling passes; a value settles the wait, `undefined` keeps it. */
   readonly inspect: () => Outcome | undefined;
@@ -550,6 +546,7 @@ interface BoundedWaitInput<Outcome extends string> {
  * together on every exit.
  */
 function boundedWait<Outcome extends string>(input: BoundedWaitInput<Outcome>): Promise<Outcome> {
+  const { reportThrew } = input;
   return new Promise((resolve) => {
     let interval: ReturnType<typeof setInterval> | undefined;
     const timeout = setTimeout((): void => {
@@ -571,7 +568,8 @@ function boundedWait<Outcome extends string>(input: BoundedWaitInput<Outcome>): 
       if (input.signal?.aborted === true) return input.cancelled;
       try {
         return input.inspect();
-      } catch {
+      } catch (error) {
+        reportThrew(error);
         return input.threw;
       }
     };
@@ -2401,6 +2399,7 @@ const OPERATOR_DECISION_WAIT_OUTCOMES: Readonly<
 
 export function waitForWorkspaceScriptTrust(
   probe: () => { readonly trusted: boolean } | undefined,
+  reportThrew: (error: unknown) => void,
   signal?: AbortSignal,
   ceilingMs: number = SCRIPT_TRUST_WAIT_CEILING_MS,
 ): Promise<ScriptTrustWaitOutcome> {
@@ -2410,6 +2409,7 @@ export function waitForWorkspaceScriptTrust(
     expired: "expired",
     cancelled: "cancelled",
     threw: "unavailable",
+    reportThrew,
     signal,
     inspect: (): ScriptTrustWaitOutcome | undefined => {
       const decision = probe();
@@ -2446,8 +2446,19 @@ async function settleHumanDecision(
     : false;
 }
 
+// The settled line says only `unavailable`; the cause goes with the run's verification diagnostics.
+function recordUnreadableDecision(input: ProductionManagedWorktreeToolInput, error: unknown): void {
+  emitVerificationDiagnostic(
+    input,
+    contentFreeErrorClass(error),
+    "verification-failed",
+    error,
+    "operator-decision-unreadable",
+  );
+}
+
 function waitForUnguardedCheckAnswer(
-  runId: string,
+  input: ProductionManagedWorktreeToolInput,
   signal: AbortSignal | undefined,
   ceilingMs: number,
 ): Promise<OperatorDecisionWaitOutcome> {
@@ -2457,9 +2468,12 @@ function waitForUnguardedCheckAnswer(
     expired: "expired",
     cancelled: "cancelled",
     threw: "unavailable",
+    reportThrew: (error) => {
+      recordUnreadableDecision(input, error);
+    },
     signal,
     inspect: () => {
-      const answer = unguardedCheckAnswer(runId);
+      const answer = unguardedCheckAnswer(input.authorityRef.runId);
       if (answer === undefined) return undefined;
       return answer === "allow" ? "granted" : "declined";
     },
@@ -2483,7 +2497,7 @@ async function settleUnguardedCheck(
   let outcome: OperatorDecisionWaitOutcome;
   try {
     requestOperatorDecision("run-without-sandbox");
-    outcome = await waitForUnguardedCheckAnswer(runId, signal, ceilingMs);
+    outcome = await waitForUnguardedCheckAnswer(input, signal, ceilingMs);
   } finally {
     closeUnguardedCheckQuestion(runId);
   }
@@ -2510,6 +2524,9 @@ async function settleWorkspaceScriptTrust(
   requestOperatorDecision("workspace-script-trust");
   const outcome = await waitForWorkspaceScriptTrust(
     () => scriptTrustFor(input.workspaceRoot, effectiveModeOf(input), scope),
+    (error) => {
+      recordUnreadableDecision(input, error);
+    },
     signal,
     ceilingMs,
   );
