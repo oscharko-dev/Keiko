@@ -124,6 +124,27 @@ static int resource_fixture(const char *mode) {
   return hold_resources(strcmp(mode, "--resource-memory") == 0);
 }
 
+/* A child that has exited and is left uncollected, so it stays a zombie while this process lives. */
+static pid_t uncollected_child(void) {
+  siginfo_t exited;
+  pid_t child = fork();
+  if (child == 0) _exit(0);
+  if (child < 0 || waitid(P_PID, (id_t)child, &exited, WEXITED | WNOWAIT) != 0) return -1;
+  return child;
+}
+
+/* A zombie of a program outside every job: reports its pid and lives until stdin closes. */
+static int foreign_zombie(void) {
+  unsigned char observation[8] = {'K', 'R', 'Z', '1'};
+  char value;
+  pid_t child = uncollected_child();
+  if (child < 0) return 17;
+  write_u32(observation + 4, (uint32_t)child);
+  if (write(STDOUT_FILENO, observation, sizeof(observation)) != (ssize_t)sizeof(observation)) return 18;
+  while (read(STDIN_FILENO, &value, 1) < 0 && errno == EINTR) {}
+  return waitpid(child, NULL, 0) == child ? 0 : 19;
+}
+
 int main(int argc, char **argv) {
   unsigned char observation[12] = {'K', 'R', 'Q', '1', 0, 0, 0, 0, 0, 0, 0, 0};
   pid_t child;
@@ -131,9 +152,12 @@ int main(int argc, char **argv) {
                    strcmp(argv[1], "--resource-memory") == 0 ||
                    strcmp(argv[1], "--resource-processes") == 0))
     return resource_fixture(argv[1]);
+  if (argc == 2 && strcmp(argv[1], "--foreign-zombie") == 0) return foreign_zombie();
   if (argc == 2 && strcmp(argv[1], "--foreign-orphan") == 0) return orphan_fixture(0);
   if (argc != 3) return 2;
   if (strcmp(argv[1], "--unobserved-orphan") == 0) return orphan_fixture(1);
+  /* A zombie inside the job's own tree, next to the live child below. */
+  if (strcmp(argv[1], "--zombie-child") == 0 && uncollected_child() < 0) return 20;
   child = fork();
   if (child == -1) return 3;
   if (child == 0) {
