@@ -2414,7 +2414,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startHeldUnprotected":
     "Ohne Windows-Sandbox braucht Keiko vor dem Start deine Antwort ({code}). Starte erneut und wähle.",
   "codingWorkbench.alert.startRefusedWorkspaceVolume":
-    "Keiko legt seine Worktrees auf einem anderen Laufwerk als Windows ab, auf dem die Windows-Sandbox keine Coding-Aufgabe ausführen kann ({code}). Ein Betreiber muss KEIKO_STATE_DIR auf einen Ordner auf dem Windows-Laufwerk, meist C:, setzen und Keiko neu starten.",
+    "Keiko legt seine Worktrees auf einem anderen Laufwerk als Windows ab, auf dem die Windows-Sandbox keine Coding-Aufgabe ausführen kann ({code}). Ein Betreiber muss KEIKO_STATE_DIR auf einen Ordner in deinem Benutzerordner auf dem Windows-Laufwerk, meist C:, setzen und Keiko neu starten. Vorhandene Daten werden dabei nicht verschoben.",
   "codingWorkbench.alert.startRefusedWorkspaceUnqualified":
     "Das gebundene Repository konnte für einen Coding-Lauf nicht qualifiziert werden ({code}). Wähle das Repository erneut über „Browse…“, damit sein echter Pfad gebunden wird, und starte erneut.",
   "codingWorkbench.alert.startRefusedSelectionMismatch":

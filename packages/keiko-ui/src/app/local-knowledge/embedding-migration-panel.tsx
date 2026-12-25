@@ -87,9 +87,14 @@ function podsToDecide(
   return mode === "change" ? status.pods : reindexRequiredPods(status);
 }
 
-// A run that was ended from outside, not by anything wrong with a pod: amber, never red
-// (design-system/messages.html: interrupted).
-const ENDED_FROM_OUTSIDE = new Set(["interrupted", "target-changed", "target-not-configured"]);
+// A pod left unfinished with nothing wrong with it: the run was ended from outside, or the pod
+// changed under it. Amber, never red (design-system/messages.html: interrupted).
+const ENDED_FROM_OUTSIDE = new Set([
+  "changed-during-migration",
+  "interrupted",
+  "target-changed",
+  "target-not-configured",
+]);
 // A pod Keiko may not process is no failure either (design-system/messages.html: blocked is never
 // red): denied by its own settings is info, a source that waits on the person is amber.
 const NOT_PROCESSED = new Set(["policy-denied", "source-refused"]);

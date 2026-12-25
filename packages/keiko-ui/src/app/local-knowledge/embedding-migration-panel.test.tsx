@@ -923,7 +923,7 @@ describe("EmbeddingMigrationPanel", () => {
     expect(screen.getByRole("button", { name: "Choose what happens to each pod" })).toBeEnabled();
   });
 
-  it.each(["interrupted", "target-changed", "target-not-configured"])(
+  it.each(["changed-during-migration", "interrupted", "target-changed", "target-not-configured"])(
     "shows a run ended by %s in amber, not as a failure",
     async (errorCode) => {
       fetchMock.mockResolvedValue({
