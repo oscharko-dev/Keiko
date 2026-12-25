@@ -1220,6 +1220,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This model is not activated or did not pass its readiness check. Activate it in Settings > Models, or choose another activated model.",
   "codingWorkbench.source.unavailableReason.tool-calling-unverified":
     "The gateway has not confirmed yet that this model can call tools. Choose Check tool calling to check it now, or choose another ready model.",
+  "codingWorkbench.source.unavailableReason.tool-calling-unverified-unselected":
+    "The gateway has not confirmed yet that a model can call tools. Choose a model for this task, and Keiko checks it.",
   "codingWorkbench.source.unavailableReason.conversation-not-activated":
     "{model} is not activated yet in this session.",
   "codingWorkbench.source.unavailableReason.conversation-check-failed":

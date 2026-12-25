@@ -203,6 +203,42 @@ describe("readinessFacts source reason", () => {
   });
 });
 
+// The Check tool calling button stands only beside a selected model (release reading B, 1.9.1).
+describe("the unconfirmed tool-calling sentence", () => {
+  const source = {
+    status: "ready" as const,
+    error: null,
+    value: {
+      runtimePreference: "managed-gateway" as const,
+      modelSource: "keiko-model-gateway" as const,
+      runtimeSource: "keiko-sidecar" as const,
+      available: false,
+      unavailableReason: "tool-calling-unverified" as const,
+      verification: "unverified" as const,
+    },
+  };
+  const key = "codingWorkbench.source.unavailableReason.tool-calling-unverified";
+
+  it.each([
+    [null, `${key}-unselected`],
+    ["model-1", key],
+  ])("names only what a person can do with %s selected", (selectedModelId, expected) => {
+    const state: CodingWorkbenchRuntimeState = {
+      ...createInitialCodingWorkbenchRuntimeState("governed-assist", "managed-gateway"),
+      pairing: "paired",
+      selectedModelId,
+      source,
+    };
+    const sentences = [readinessFacts(state, t), startBlockedReason(state, t, false)];
+    // With a model selected the button stands beside its own sentence, and no alert repeats it.
+    if (selectedModelId === null) sentences.push(visibleAlert(state, t, false, null));
+    for (const sentence of sentences) {
+      // Not followed by "-", so one key is never taken for the longer one.
+      expect(sentence).toMatch(new RegExp(`${expected.replaceAll(".", "\\.")}(?!-)`, "u"));
+    }
+  });
+});
+
 describe("readinessFacts authentication truth", () => {
   it("announces authentication as not selected outside the codex preference", () => {
     const state = createInitialCodingWorkbenchRuntimeState("governed-assist", "managed-gateway");

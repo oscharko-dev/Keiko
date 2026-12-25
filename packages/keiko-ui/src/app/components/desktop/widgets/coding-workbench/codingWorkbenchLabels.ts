@@ -96,13 +96,21 @@ const SOURCE_UNAVAILABLE_REASON_KEYS: Readonly<Record<string, CodingWorkbenchMes
   "conversation-not-ready": "codingWorkbench.source.unavailableReason.conversation-not-ready",
 };
 
-function sourceUnavailableReasonKey(
-  source: CodingWorkbenchRuntimeState["source"]["value"],
-): CodingWorkbenchMessageKey | undefined {
-  if (source === null || source.available || source.unavailableReason === undefined) {
+function sourceUnavailableReasonKey({
+  source,
+  selectedModelId,
+}: Pick<CodingWorkbenchRuntimeState, "source" | "selectedModelId">):
+  CodingWorkbenchMessageKey | undefined {
+  const value = source.value;
+  if (value === null || value.available || value.unavailableReason === undefined) {
     return undefined;
   }
-  return SOURCE_UNAVAILABLE_REASON_KEYS[source.unavailableReason];
+  // "Check tool calling" is offered beside a selected model only (`toolCheckOffered`): without one
+  // the sentence names what the person can do instead.
+  if (value.unavailableReason === "tool-calling-unverified" && selectedModelId === null) {
+    return "codingWorkbench.source.unavailableReason.tool-calling-unverified-unselected";
+  }
+  return SOURCE_UNAVAILABLE_REASON_KEYS[value.unavailableReason];
 }
 
 // #3907 AC3: a check the server is running is not a failure. It is narrated as "checking", never
@@ -120,10 +128,10 @@ function sourceVerificationPending(
 
 /** The operator-facing sentence for an unavailable source's reason, or null when it has none. */
 function sourceUnavailableReasonText(
-  source: CodingWorkbenchRuntimeState["source"]["value"],
+  state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
 ): string | null {
-  const key = sourceUnavailableReasonKey(source);
+  const key = sourceUnavailableReasonKey(state);
   return key === undefined ? null : t(key);
 }
 
@@ -403,7 +411,7 @@ function readinessKeys(state: CodingWorkbenchRuntimeState): readonly CodingWorkb
     sourceVerificationPending(state.source.value)
       ? "codingWorkbench.announcement.modelSource.checking"
       : readinessKey("modelSource", state.source.status, sourceAvailable),
-    sourceUnavailableReasonKey(state.source.value),
+    sourceUnavailableReasonKey(state),
     authenticationKey(state),
     readinessKey("workspace", state.workspace.status, workspaceAvailable),
     runtimeAssuranceKey(state, runtimeAvailable),
@@ -994,10 +1002,12 @@ function namedStartBlockerKey(
   state: CodingWorkbenchRuntimeState,
   blocker: CodingWorkbenchStartBlocker,
 ): CodingWorkbenchMessageKey | undefined {
-  if (blocker === "source-checking" || blocker === "source-unavailable")
-    return state.source.status === "ready"
-      ? sourceUnavailableReasonKey(state.source.value)
-      : undefined;
+  if (
+    blocker === "source-checking" ||
+    blocker === "source-unverified" ||
+    blocker === "source-unavailable"
+  )
+    return state.source.status === "ready" ? sourceUnavailableReasonKey(state) : undefined;
   if (blocker === "runtime-unavailable")
     return runtimeUnavailableMessageKey(state.runtime.value?.runtimeUnavailableReason);
   const hold = state.workspace.value?.runHold;
@@ -1027,7 +1037,7 @@ const MODEL_READINESS_KEYS: Readonly<
 };
 
 function sourceStandingAlert(
-  source: CodingWorkbenchRuntimeState["source"]["value"],
+  state: CodingWorkbenchRuntimeState,
   readiness: WorkbenchModelReadiness | null,
   t: CodingWorkbenchTranslate,
 ): WorkbenchAlertNotice | null {
@@ -1039,7 +1049,8 @@ function sourceStandingAlert(
       tone: readiness.kind === "not-activated" ? "hint" : "error",
     };
   }
-  const message = sourceUnavailableReasonText(source, t);
+  const source = state.source.value;
+  const message = sourceUnavailableReasonText(state, t);
   if (message === null) return null;
   if (source?.unavailableReason === "deployment-policy-disabled") return { message, tone: "info" };
   // An unanswered tool-calling check reports "tool-calling-unverified". A settled
@@ -1071,7 +1082,7 @@ function standingConditionAlert(
   const sourceAlert =
     sourceVerificationPending(state.source.value) || modelSetup || toolCheckOffered(state)
       ? null
-      : sourceStandingAlert(state.source.value, modelReadiness, t);
+      : sourceStandingAlert(state, modelReadiness, t);
   return sourceAlert ?? runtimeStandingAlert(state, t, setupVisible, modelSetup);
 }
 

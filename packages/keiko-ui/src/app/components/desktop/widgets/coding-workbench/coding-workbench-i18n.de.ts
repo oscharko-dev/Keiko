@@ -1275,6 +1275,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Dieses Modell ist nicht aktiviert oder hat seine Bereitschaftsprüfung nicht bestanden. Aktiviere es in Einstellungen > Modelle oder wähle ein anderes aktiviertes Modell.",
   "codingWorkbench.source.unavailableReason.tool-calling-unverified":
     "Das Gateway hat noch nicht bestätigt, dass dieses Modell Tools aufrufen kann. Wähle Tool-Aufrufe prüfen, um es jetzt zu prüfen, oder wähle ein anderes bereites Modell.",
+  "codingWorkbench.source.unavailableReason.tool-calling-unverified-unselected":
+    "Das Gateway hat noch nicht bestätigt, dass ein Modell Tools aufrufen kann. Wähle ein Modell für diese Aufgabe, dann prüft Keiko es.",
   "codingWorkbench.source.unavailableReason.conversation-not-activated":
     "{model} ist in dieser Sitzung noch nicht aktiviert.",
   "codingWorkbench.source.unavailableReason.conversation-check-failed":
