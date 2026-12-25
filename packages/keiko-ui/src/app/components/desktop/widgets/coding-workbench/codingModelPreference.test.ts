@@ -113,10 +113,15 @@ describe("coding model preference (#4849: kept by the server)", () => {
   it("lets a pick made while an older browser's choice is handed over win", async () => {
     window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "gemma-4-31b-it");
     let takeOver = (): void => undefined;
+    // The hand-over is slow on its way: the server stores it only when the test lets it arrive.
     vi.mocked(saveCodingModelChoice).mockImplementationOnce(
-      () =>
+      (modelId) =>
         new Promise((resolve) => {
-          takeOver = resolve;
+          takeOver = (): void => {
+            server.writes.push(modelId);
+            server.choice = modelId;
+            resolve();
+          };
         }),
     );
     const loaded = loadSavedCodingModel();
@@ -127,7 +132,16 @@ describe("coding model preference (#4849: kept by the server)", () => {
     await loaded;
 
     expect(savedCodingModel()).toBe("gpt-5.4");
+    await waitFor(() => expect(server.writes).toEqual(["gemma-4-31b-it", "gpt-5.4"]));
     expect(server.choice).toBe("gpt-5.4");
+  });
+
+  it("saves a pick although the write before it failed", async () => {
+    await loadSavedCodingModel();
+    vi.mocked(saveCodingModelChoice).mockRejectedValueOnce(new TypeError("offline"));
+    rememberCodingModel("gemma-4-31b-it");
+    rememberCodingModel("gpt-5.4");
+    await waitFor(() => expect(server.writes).toEqual(["gpt-5.4"]));
   });
 
   it("prefers the server's choice over an older browser's and clears the browser copy", async () => {

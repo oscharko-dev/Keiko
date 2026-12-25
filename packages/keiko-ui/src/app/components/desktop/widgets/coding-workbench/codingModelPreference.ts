@@ -51,7 +51,23 @@ let picks = 0;
 /** Counts the re-reads, so an older answer that arrives late never replaces a newer one. */
 let rereads = 0;
 let writesInFlight = 0;
+/** The write still on its way, which the next one waits for; it never rejects. */
+let lastWrite: Promise<unknown> | null = null;
 let refreshDue = false;
+
+// Two requests can reach the server in either order. One goes out only once the one before it has its
+// answer, so the last choice made here, a pick after the hand-over included, is the one that stays.
+function saveInOrder(modelId: string): Promise<void> {
+  const saved =
+    lastWrite === null
+      ? saveCodingModelChoice(modelId)
+      : lastWrite.then(() => saveCodingModelChoice(modelId));
+  const settled = Promise.allSettled([saved]).then(() => {
+    if (lastWrite === settled) lastWrite = null;
+  });
+  lastWrite = settled;
+  return saved;
+}
 
 function publish(next: SavedCodingModelState): void {
   current = next;
@@ -136,7 +152,7 @@ async function migrateLegacyChoice(answered: AnsweredChoice): Promise<AnsweredCh
   }
   const state = { ...answered.state, modelId: legacy };
   try {
-    await saveCodingModelChoice(legacy);
+    await saveInOrder(legacy);
     forgetLegacyChoice();
     return { state, final: true };
   } catch (error) {
@@ -178,7 +194,7 @@ async function refreshChoice(): Promise<void> {
 async function saveChoice(modelId: string): Promise<void> {
   writesInFlight += 1;
   try {
-    await saveCodingModelChoice(modelId);
+    await saveInOrder(modelId);
     crossTabChannel()?.postMessage(CHOICE_CHANGED);
   } catch (error) {
     reportPreferenceFailure("write", error);
@@ -280,6 +296,7 @@ export function resetSavedCodingModelForTests(): void {
   picks = 0;
   rereads = 0;
   writesInFlight = 0;
+  lastWrite = null;
   refreshDue = false;
   listeners.clear();
 }

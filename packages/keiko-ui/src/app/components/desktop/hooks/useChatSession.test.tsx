@@ -1926,7 +1926,7 @@ describe("useChatSession bootstrap", () => {
     });
   });
 
-  it("says that a new chat carries the open chat's model over, until the person picks one", async () => {
+  it("says that a new chat carries the open chat's model over, also after a pick its own save reported", async () => {
     const resumed = chat({ id: "chat-open", selectedModel: "chat-live", updatedAt: 40 });
     const created = chat({ id: "chat-next", title: "New chat", updatedAt: 50 });
     vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
@@ -1948,11 +1948,39 @@ describe("useChatSession bootstrap", () => {
       await result.current.openNewChat();
     });
     expect(createDesktopChat).toHaveBeenLastCalledWith({ ...request, modelCarriedOver: true });
+    // The pick is saved with the open chat; a later new chat must not report it a second time.
     act(() => result.current.setSelectedModel("chat-live"));
+    await waitFor(() => expect(updateChat).toHaveBeenCalledOnce());
+    await act(async () => {
+      await result.current.openNewChat();
+    });
+    expect(createDesktopChat).toHaveBeenLastCalledWith({ ...request, modelCarriedOver: true });
+  });
+
+  it("reports a pick made while no chat is open with the next new chat, and only once", async () => {
+    const created = chat({ id: "chat-next", title: "New chat", selectedModel: "chat-live" });
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+    vi.mocked(createDesktopChat).mockResolvedValue({
+      chat: created,
+      project: project("/repo"),
+      projects: [project("/repo")],
+      chats: [created],
+      messages: [],
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.setSelectedModel("chat-live"));
+    const request = { title: "New chat", projectPath: "/repo", modelId: "chat-live" };
     await act(async () => {
       await result.current.openNewChat();
     });
     expect(createDesktopChat).toHaveBeenLastCalledWith(request);
+    await act(async () => {
+      await result.current.openNewChat();
+    });
+    expect(createDesktopChat).toHaveBeenLastCalledWith({ ...request, modelCarriedOver: true });
   });
 
   it("lets the server pick a folder when the remembered project's folder is gone (#4455)", async (): Promise<void> => {

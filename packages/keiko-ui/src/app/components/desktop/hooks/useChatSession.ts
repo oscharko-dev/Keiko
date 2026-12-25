@@ -4981,10 +4981,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     }
   }, [state.activeChat, state.activeProject, state.messages, syncRunSummaryMessage]);
 
+  // A pick no Chat was open for: the next created Chat reports it. Any other is saved with its Chat.
   const [pickedModelId, setPickedModelId] = useState<string>();
   const setSelectedModel = useCallback((id: string) => {
     setReportedError(undefined);
-    setPickedModelId(id);
     const session = sessionStateRef.current;
     const chat = session.activeChat;
     setState((previous) => {
@@ -5016,7 +5016,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       return kept;
     });
-    if (chat === undefined) return;
+    if (chat === undefined) return setPickedModelId(id);
     const pending = pendingChoicesRef.current;
     // A held choice is remembered as well: a failed save must bring it back, not elect another.
     const before = rememberedSessionSelection(session);
@@ -5095,6 +5095,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         const created = await createDesktopChat(
           createChatInput(choice, title, targetPath, creationRequestId),
         );
+        setPickedModelId(undefined);
         const complete = await completeCreatedHistory(created, sessionStateRef.current.chats);
         if (complete.removed === true) {
           if (current())
