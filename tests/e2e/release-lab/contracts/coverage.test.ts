@@ -474,6 +474,10 @@ const reasons = new Map(
   ),
 );
 
+// Every fixture is checked once here, before any test's own time starts: checking them all again
+// inside one test took a third of its time limit alone and all of it on a loaded machine.
+const CONTROLS = contractControls();
+
 // The audit of the real inventory belongs to release qualification:
 // `node scripts/testing/release-lab/contracts/audit.mjs` stays red while evidence is open.
 // These cases prove that the checker rejects bad evidence, independently of the product files.
@@ -490,13 +494,13 @@ describe("feature contract lab controls", () => {
   });
 
   it("names an outcome for every fixture and no other", () => {
-    const names = contractControls().map(([name]) => name);
+    const names = CONTROLS.map(([name]) => name);
     const known = [...ACCEPTED, ...reasons.keys()];
     expect(known).toHaveLength(names.length);
     expect(new Set(known)).toEqual(new Set(names));
   });
 
-  it.each(contractControls())("checks the %s fixture", (name, problems) => {
+  it.each(CONTROLS)("checks the %s fixture", (name, problems) => {
     const reason = reasons.get(name);
     if (reason === undefined) expect(problems).toEqual([]);
     else expect(problems.join("\n")).toContain(reason);
