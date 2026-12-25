@@ -1940,7 +1940,7 @@ export type CodingWorkbenchRuntimeSseEvent =
       readonly startingMcpServerCount?: number | undefined;
       /** Required only on native-agent-models-refused (U-53): settings for agents the run lacks. */
       readonly refusedAgentModelCount?: number | undefined;
-      /** Required only on native-project-agents-refused: project agents the run does not offer. */
+      /** Required only on native-project-agents-refused: what the run does not offer of the project. */
       readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
       /** Required only on native-agent-models-refused: agents that run on another model. */
       readonly replacedAgentModels?: readonly CodingWorkbenchReplacedAgentModel[] | undefined;

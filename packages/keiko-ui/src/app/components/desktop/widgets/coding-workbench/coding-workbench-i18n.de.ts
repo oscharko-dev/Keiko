@@ -1959,7 +1959,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.native-mcp-starting-changed": "MCP-Serverstart aktualisiert",
   "codingWorkbench.event.native-agent-models-refused":
     "Agenten-Modelleinstellungen nicht verwendet",
-  "codingWorkbench.event.native-project-agents-refused": "Projekt-Agenten nicht angeboten",
+  "codingWorkbench.event.native-project-agents-refused": "Nicht alles aus dem Projekt angeboten",
+  "codingWorkbench.projectItems.unsupported":
+    "In diesem Lauf nicht angeboten. {items} Eigene Agenten, Befehle und Skills eines Projekts nutzt Keiko bisher nur auf macOS. Der Lauf erledigt die Arbeit ohne sie. Braucht er ihre Anweisungen, schreibe sie in deine Aufgabe.",
+  "codingWorkbench.projectItems.agent": "Agenten: {names}.",
+  "codingWorkbench.projectItems.command": "Befehle: {names}.",
+  "codingWorkbench.projectItems.skill": "Skills: {names}.",
   "codingWorkbench.projectAgents.restriction":
     "In diesem Lauf nicht angeboten: {names}. Der Projekt-Agent legt eigene Berechtigungs- oder Werkzeugregeln fest, die Keiko nicht umsetzen kann. Entferne diese Einstellungen beim Agenten, um ihn zu nutzen; dann bestimmt der Modus des Laufs, was er darf.",
   "codingWorkbench.projectAgents.reserved-name":

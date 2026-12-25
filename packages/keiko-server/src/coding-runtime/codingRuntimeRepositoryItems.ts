@@ -54,19 +54,20 @@ import { CODING_RUNTIME_FAILURE_TRACE_FIELDS } from "./codingRuntimeActivityOper
 export const KEIKO_CODING_REPOSITORY_ITEMS_ENABLED_ENV = "KEIKO_CODING_REPOSITORY_ITEMS_ENABLED";
 
 /** The repository directories each kind is admitted from, in precedence order (first name wins). */
-const SOURCE_DIRECTORIES: Readonly<Record<RepositoryItemKind, readonly string[]>> = Object.freeze({
-  agent: [".opencode/agents", ".opencode/agent"],
-  command: [".opencode/commands", ".opencode/command"],
-  // `.claude/skills` is the owner-approved deny-list exception (#3903): SKILL.md files only.
-  skill: [".opencode/skills", ".opencode/skill", ".agents/skills", ".claude/skills"],
-});
+export const SOURCE_DIRECTORIES: Readonly<Record<RepositoryItemKind, readonly string[]>> =
+  Object.freeze({
+    agent: [".opencode/agents", ".opencode/agent"],
+    command: [".opencode/commands", ".opencode/command"],
+    // `.claude/skills` is the owner-approved deny-list exception (#3903): SKILL.md files only.
+    skill: [".opencode/skills", ".opencode/skill", ".agents/skills", ".claude/skills"],
+  });
 /** Where each kind's copy lives inside the discovery directory. */
 const DESTINATION_DIRECTORY: Readonly<Record<RepositoryItemKind, string>> = Object.freeze({
   agent: "agents",
   command: "commands",
   skill: "skills",
 });
-const SKILL_FILE_NAME = "SKILL.md";
+export const SKILL_FILE_NAME = "SKILL.md";
 // The commands listing contract holds 64 entries and the producer's built-ins take two.
 const MAX_ADMITTED: Readonly<Record<RepositoryItemKind, number>> = Object.freeze({
   agent: 16,
@@ -92,7 +93,7 @@ const ADMISSION_REASONS = [
   "write-failed",
   "exception",
 ] as const;
-type AdmissionReason = (typeof ADMISSION_REASONS)[number];
+export type AdmissionReason = (typeof ADMISSION_REASONS)[number];
 
 const ADMISSION_ERROR_KINDS: Readonly<Record<AdmissionReason, ActivityLogErrorKind>> = {
   "source-unavailable": "unavailable",
@@ -248,7 +249,7 @@ export function createCodingRuntimeRepositoryItemsPort(
 
 type PerKind = Record<RepositoryItemKind, number>;
 
-interface Tally {
+export interface Tally {
   readonly admitted: PerKind;
   readonly refused: PerKind;
   readonly reasons: Set<RepositoryItemRefusalReason>;
@@ -260,11 +261,17 @@ interface Tally {
   bytes: number;
 }
 
-interface Scan {
-  readonly io: SecureWorkspaceNativeFileIO;
+export interface TextScan {
   readonly source: SecureWorkspaceTextReadPort;
   readonly signal: AbortSignal;
   readonly tally: Tally;
+}
+
+export interface WorkspaceScan extends TextScan {
+  readonly io: SecureWorkspaceNativeFileIO;
+}
+
+interface Scan extends WorkspaceScan {
   readonly files: AdmittedRepositoryFile[];
   /** Agents admitted as subagents so far: the only agents a command may name. */
   readonly subagents: Set<string>;
@@ -293,7 +300,7 @@ type CandidateOrRefusal =
   | { readonly refusal: RepositoryItemRefusalReason; readonly name?: string };
 
 /** Ends the scan with a closed reason; nothing it read is written. */
-class RepositoryItemsStop extends Error {
+export class RepositoryItemsStop extends Error {
   public constructor(
     public readonly reason: AdmissionReason,
     options?: ErrorOptions,
@@ -303,7 +310,7 @@ class RepositoryItemsStop extends Error {
   }
 }
 
-function newTally(): Tally {
+export function newTally(): Tally {
   return {
     admitted: { agent: 0, command: 0, skill: 0 },
     refused: { agent: 0, command: 0, skill: 0 },
@@ -338,16 +345,10 @@ async function admitForRun(
     const scan = await scanWorkspace(input, request, tally);
     const { files } = scan;
     if (files.length > 0) writeAdmittedRepositoryItems(request.discoveryRoot, files);
-    const found =
-      sum(tally.admitted) +
-      sum(tally.refused) +
-      tally.directoryFailures +
-      tally.configFiles +
-      tally.configRefused;
     recordRepositoryItemsAdmission(
       input.activityLog,
       request.runId,
-      { state: found === 0 ? "empty" : "completed", contentSha256: admittedSetDigest(files) },
+      { state: scannedState(tally), contentSha256: admittedSetDigest(files) },
       tally,
     );
     return admissionOf(scan);
@@ -355,6 +356,17 @@ async function admitForRun(
     recordFailure(input.activityLog, request, error);
     return NOTHING_ADMITTED;
   }
+}
+
+// Something was admitted, refused or unreadable, or a configuration exists: not an empty project.
+export function scannedState(tally: Tally): AdmissionState {
+  const found =
+    sum(tally.admitted) +
+    sum(tally.refused) +
+    tally.directoryFailures +
+    tally.configFiles +
+    tally.configRefused;
+  return found === 0 ? "empty" : "completed";
 }
 
 function admissionOf({
@@ -387,11 +399,13 @@ function sum(counts: PerKind): number {
   return counts.agent + counts.command + counts.skill;
 }
 
-async function scanWorkspace(
-  input: CodingRuntimeRepositoryItemsInput,
-  request: CodingRuntimeRepositoryItemsRequest,
+/** The run's own workspace behind the secure read, bounded by the caller and one deadline. */
+export function openTextScan(
+  input: Pick<CodingRuntimeRepositoryItemsInput, "source" | "isRunWorkspace">,
+  request: Pick<CodingRuntimeRepositoryItemsRequest, "runId" | "signal">,
   tally: Tally,
-): Promise<Scan> {
+  timeoutMs: number,
+): TextScan {
   if (input.source === undefined) throw new RepositoryItemsStop("source-unavailable");
   const source = exactWorkspaceRead(
     input.source,
@@ -399,18 +413,29 @@ async function scanWorkspace(
     "workspace-unavailable",
     request.runId,
   );
-  if (source.nativeFileIO === undefined) throw new RepositoryItemsStop("listing-unavailable");
-  // A first Windows start check has its own limit; this scan's time begins after it.
-  await input.source.warmStartCheck?.(request.runId, request.signal);
   const signal = AbortSignal.any([
     ...(request.signal === undefined ? [] : [request.signal]),
-    AbortSignal.timeout(ADMISSION_TIMEOUT_MS),
+    AbortSignal.timeout(timeoutMs),
   ]);
+  return { source, signal, tally };
+}
+
+/** A reader that can only read files by name lists no directory. */
+export function listableScan(scan: TextScan): WorkspaceScan {
+  const io = scan.source.nativeFileIO;
+  if (io === undefined) throw new RepositoryItemsStop("listing-unavailable");
+  return { ...scan, io };
+}
+
+async function scanWorkspace(
+  input: CodingRuntimeRepositoryItemsInput,
+  request: CodingRuntimeRepositoryItemsRequest,
+  tally: Tally,
+): Promise<Scan> {
+  // A first Windows start check has its own limit; this scan's time begins after it.
+  await input.source?.warmStartCheck?.(request.runId, request.signal);
   const scan: Scan = {
-    io: source.nativeFileIO,
-    source,
-    signal,
-    tally,
+    ...listableScan(openTextScan(input, request, tally, ADMISSION_TIMEOUT_MS)),
     files: [],
     subagents: new Set(),
     barred: new Set(),
@@ -544,7 +569,7 @@ function admitConfigName(
 
 // The file's text, or `undefined` when it is absent; a file that exists but cannot be read is
 // refused here so it never counts as read.
-async function readConfigFile(scan: Scan, path: string): Promise<string | undefined> {
+export async function readConfigFile(scan: TextScan, path: string): Promise<string | undefined> {
   throwIfStopped(scan.signal);
   const read = await scan.source.readText({ relativePath: path, signal: scan.signal });
   if (read.ok) return read.text;
@@ -556,7 +581,7 @@ async function readConfigFile(scan: Scan, path: string): Promise<string | undefi
   return undefined;
 }
 
-function refuseConfig(scan: Scan, reason: RepositoryItemRefusalReason): void {
+export function refuseConfig(scan: TextScan, reason: RepositoryItemRefusalReason): void {
   scan.tally.configRefused += 1;
   scan.tally.reasons.add(reason);
 }
@@ -635,8 +660,8 @@ async function listCandidates(kind: RepositoryItemKind, scan: Scan): Promise<Can
   return collected;
 }
 
-async function listDirectory(
-  scan: Scan,
+export async function listDirectory(
+  scan: WorkspaceScan,
   path: string,
 ): Promise<readonly SecureWorkspaceNativeDirEntry[] | undefined> {
   throwIfStopped(scan.signal);
@@ -664,7 +689,10 @@ async function listDirectory(
   }
 }
 
-function compareNames(a: SecureWorkspaceNativeDirEntry, b: SecureWorkspaceNativeDirEntry): number {
+export function compareNames(
+  a: SecureWorkspaceNativeDirEntry,
+  b: SecureWorkspaceNativeDirEntry,
+): number {
   if (a.name === b.name) return 0;
   return a.name < b.name ? -1 : 1;
 }
@@ -874,13 +902,14 @@ interface AdmissionOutcome {
   readonly error?: unknown;
 }
 
-// A scan that stopped never wrote anything, so the line reports no item as admitted and no count of
-// what it had read: only the closed reason and, for a technical failure, the error's frames.
-function recordFailure(
+// A scan that stopped never wrote anything, so the line reports no item as admitted. It carries the
+// closed reason, for a technical failure the error's frames, and counts only where a caller has them.
+export function recordFailure(
   activityLog: ServerLogSink | undefined,
-  request: CodingRuntimeRepositoryItemsRequest,
+  request: Pick<CodingRuntimeRepositoryItemsRequest, "runId" | "signal">,
   error: unknown,
-): void {
+  tally: Tally = newTally(),
+): AdmissionReason {
   const stop = error instanceof RepositoryItemsStop ? error : undefined;
   const reason = stopReasonOf(stop?.reason, request.signal);
   const cause = stop === undefined ? error : stop.cause;
@@ -892,8 +921,9 @@ function recordFailure(
       reason,
       ...(cause === undefined ? {} : { error: cause }),
     },
-    newTally(),
+    tally,
   );
+  return reason;
 }
 
 // A scan stopped by its own deadline reports `deadline`; a caller's abort reports `cancelled`.
@@ -905,7 +935,7 @@ function stopReasonOf(
   return reason ?? "exception";
 }
 
-function recordRepositoryItemsAdmission(
+export function recordRepositoryItemsAdmission(
   activityLog: ServerLogSink | undefined,
   runId: string,
   outcome: AdmissionOutcome,

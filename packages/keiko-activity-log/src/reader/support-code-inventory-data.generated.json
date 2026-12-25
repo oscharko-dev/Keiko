@@ -1913,6 +1913,7 @@
     "keiko-server/coding-runtime/codingRuntimeOrchestratorTypes",
     "keiko-server/coding-runtime/codingRuntimePermissionPort",
     "keiko-server/coding-runtime/codingRuntimeProcessIo",
+    "keiko-server/coding-runtime/codingRuntimeProjectItemNames",
     "keiko-server/coding-runtime/codingRuntimeProjectMemory",
     "keiko-server/coding-runtime/codingRuntimeQuestionPort",
     "keiko-server/coding-runtime/codingRuntimeReapEvidence",

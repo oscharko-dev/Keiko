@@ -4074,7 +4074,9 @@ received &quot;1.0 s&quot;</pre>
         <p style="max-width: 66ch">
           Once per run, above the steps, without a button: which agent, which model it asks for,
           which one it runs on, and the next step. The run goes on, so the level is info. No notice
-          of its own per agent and none per call.
+          of its own per agent and none per call. Where Keiko takes no agent, command or skill of
+          the project at all, the same notice names those it finds, up to 32 of each kind: one
+          notice, not three.
         </p>
         <div class="wf-spec-stack" style="display: grid; gap: 12px; max-width: 640px">
           <div class="c-msg c-msg--info c-msg--compact">
@@ -4101,8 +4103,8 @@ received &quot;1.0 s&quot;</pre>
               ><span class="ico" data-licon="info" data-size="18" aria-hidden="true"></span
             ></span>
             <div class="c-msg-bd">
-              <div class="c-msg-tt" data-de="Projekt-Agenten nicht angeboten">
-                Project agents not offered
+              <div class="c-msg-tt" data-de="Nicht alles aus dem Projekt angeboten">
+                Not everything from the project is offered
               </div>
               <div
                 class="c-msg-tx"
@@ -4111,6 +4113,25 @@ received &quot;1.0 s&quot;</pre>
                 Not offered in this run: guarded. The project's agent sets its own permission or
                 tool rules, which Keiko cannot apply. To use it, remove those settings from the
                 agent; the run's mode then decides what it may do.
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--info c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="info" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Nicht alles aus dem Projekt angeboten">
+                Not everything from the project is offered
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="In diesem Lauf nicht angeboten. Agenten: reviewer, helper. Befehle: ship. Skills: release-notes. Eigene Agenten, Befehle und Skills eines Projekts nutzt Keiko bisher nur auf macOS. Der Lauf erledigt die Arbeit ohne sie. Braucht er ihre Anweisungen, schreibe sie in deine Aufgabe."
+              >
+                Not offered in this run. Agents: reviewer, helper. Commands: ship. Skills:
+                release-notes. So far, Keiko uses a project's own agents, commands and skills only
+                on macOS. The run does the work without them. If it needs their instructions, write
+                them into your task.
               </div>
             </div>
           </div>

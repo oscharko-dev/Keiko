@@ -2166,7 +2166,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   Markdown items and the `opencode.json` agents and commands below, and plugins only through the
   operator's digest-pinned registry (below), never through repository text.
 - **Markdown-only repository items are admitted one by one as sanitized copies (#3903).** The
-  native profile (only; the mapped profiles keep their behaviour) reads the workspace's custom
+  native profile (only; a mapped run learns no more than which items it cannot offer) reads the workspace's custom
   agents (`.opencode/agents/*.md`, `.opencode/agent/*.md`), custom commands
   (`.opencode/commands/*.md`, `.opencode/command/*.md`) and skills
   (`.opencode/skills/<name>/SKILL.md`, `.opencode/skill/<name>/SKILL.md`,
@@ -2265,7 +2265,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     indexes stay out; MCP servers come from the operator's registry (below).
   - **Operator switch and evidence.** `KEIKO_CODING_REPOSITORY_ITEMS_ENABLED` is on by default;
     `true` keeps it, and `false` or any other value disables it (an unrecognised value fails
-    closed to off). Each native launch records one body-free
+    closed to off). Each launch records one body-free
     `coding-runtime.repository-items.admitted` line under the run's correlation id: `disabled`,
     `unavailable` (no secure read, no listing, a workspace switch), `empty`, `completed` or
     `failed` (cancelled, deadline, write failure, exception, at `warn` with the closed error kind
@@ -2297,7 +2297,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     an agent is passed to the runtime only for one of its built-in agents or an agent this run
     admitted: an override alone would define a bare agent, and would bring a refused one back without
     its restrictions. The person is told once per run which agents it does not offer, by name and one
-    of five closed causes (`native-project-agents-refused`); the Activity Log keeps counts. A
+    of six closed causes (`native-project-agents-refused`); the Activity Log keeps counts. The
+    mapped profiles (Windows and Linux) take no agent, command or skill of the project: there Keiko
+    only reads which ones it defines, copies nothing, and the same notice names up to 32 of each kind
+    as `unsupported`. A
     Markdown item wins over a configuration entry of the same name; the configuration entry is
     refused as a duplicate. The real-binary suite proves the configuration's agents and commands
     list and run while none of its plugins, providers or MCP servers load.

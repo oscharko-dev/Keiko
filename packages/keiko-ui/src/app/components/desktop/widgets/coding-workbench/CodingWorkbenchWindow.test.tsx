@@ -4417,9 +4417,9 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByRole("region", { name: "Agent model settings not used" })).toHaveTextContent(
       "reviewer (asks for lab/gone, runs on gemma-large)",
     );
-    expect(screen.getByRole("region", { name: "Project agents not offered" })).toHaveTextContent(
-      "guarded",
-    );
+    expect(
+      screen.getByRole("region", { name: "Not everything from the project is offered" }),
+    ).toHaveTextContent("guarded");
   });
 
   // Seen in the 1.5.9 release walk (#4491): a Full access run created its own task branch, but the

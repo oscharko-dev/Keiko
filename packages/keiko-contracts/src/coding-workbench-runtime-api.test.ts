@@ -3235,6 +3235,14 @@ describe("the refused project agents fact", () => {
 
   it("admits names with a closed cause on its own kind only", () => {
     expect(check({})).toBe(true);
+    const unsupported = [undefined, "command", "skill"].flatMap((kind) =>
+      Array.from({ length: 32 }, (_, index) => ({
+        name: `n${String(index)}`,
+        reason: "unsupported",
+        ...(kind === undefined ? {} : { kind }),
+      })),
+    );
+    expect(check({ refusedProjectAgents: unsupported })).toBe(true);
     expect(check({ eventKind: "runtime-health" })).toBe(false);
     expect(check({ refusedProjectAgents: undefined })).toBe(false);
   });
@@ -3243,6 +3251,9 @@ describe("the refused project agents fact", () => {
     [[]],
     [[{ name: "guarded", reason: "because" }]],
     [[{ name: "two words", reason: "restriction" }]],
+    [[{ name: "ship", reason: "restriction", kind: "command" }]],
+    [[{ name: "ship", reason: "unsupported", kind: "plugin" }]],
+    [Array.from({ length: 33 }, () => ({ name: "a", reason: "unsupported", kind: "skill" }))],
     [[{ name: "a".repeat(81), reason: "restriction" }]],
     [[{ name: "guarded", reason: "restriction", prompt: "text of the file" }]],
     [Array.from({ length: 33 }, () => ({ name: "a", reason: "restriction" }))],

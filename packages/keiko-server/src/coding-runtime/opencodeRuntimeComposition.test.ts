@@ -890,7 +890,8 @@ interface StartBridgeControl {
   };
   readonly activityLog?: ServerLogSink;
   /** The repository items admission the composition is handed (#3903). */
-  readonly repositoryItems?: CodingRuntimeRepositoryItemsPort;
+  readonly repositoryItems?: OpenCodeRuntimeCompositionInput["repositoryItems"];
+  readonly projectItemNames?: OpenCodeRuntimeCompositionInput["projectItemNames"];
   /** The operator plugin admission the composition is handed (#3903 AC2). */
   readonly operatorPlugins?: OperatorPluginsPort;
   /** The operator's remote skill sources the composition pulls (#3903 AC3). */
@@ -1280,9 +1281,15 @@ interface InstructionsCopyPort {
 }
 
 function optionalRepositoryItems(control: StartBridgeControl | undefined): {
-  readonly repositoryItems?: CodingRuntimeRepositoryItemsPort;
+  readonly repositoryItems?: OpenCodeRuntimeCompositionInput["repositoryItems"];
+  readonly projectItemNames?: OpenCodeRuntimeCompositionInput["projectItemNames"];
 } {
-  return control?.repositoryItems === undefined ? {} : { repositoryItems: control.repositoryItems };
+  return {
+    ...(control?.repositoryItems === undefined ? {} : { repositoryItems: control.repositoryItems }),
+    ...(control?.projectItemNames === undefined
+      ? {}
+      : { projectItemNames: control.projectItemNames }),
+  };
 }
 
 function optionalJiraPreflight(control: StartBridgeControl | undefined): {
@@ -6829,6 +6836,53 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         await fixture.stop();
       }
     });
+
+    // Windows runs on the mapped profile: before, such a run left the project's items out in silence.
+    it.each(["direct", "code-mode"] as const)(
+      "tells the armed run of the mapped %s profile what it leaves out of the project",
+      async (profile) => {
+        const observeProjectAgents = vi.fn();
+        const { port, calls } = recordingPort([]);
+        const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+          readToolProfile: () => profile,
+          repositoryItems: port,
+          projectItemNames: {
+            namesForRun: () =>
+              Promise.resolve([
+                { kind: "skill", name: "demo" },
+                ...Array.from({ length: 40 }, (_, index) => ({
+                  kind: "command" as const,
+                  name: `c${String(index)}`,
+                })),
+                { kind: "agent", name: "reviewer" },
+              ]),
+          },
+          safeActivity: {
+            arm: vi.fn(),
+            clear: vi.fn(),
+            ingest: () => true,
+            recordDrops: vi.fn(),
+            settleTool: vi.fn(),
+            observeProjectAgents,
+          },
+        });
+        try {
+          expect(calls).toHaveLength(0);
+          // One notice for all three kinds; many of one kind never push another one out.
+          expect(observeProjectAgents).toHaveBeenCalledExactlyOnceWith([
+            { name: "reviewer", reason: "unsupported" },
+            ...Array.from({ length: 32 }, (_, index) => ({
+              name: `c${String(index)}`,
+              reason: "unsupported",
+              kind: "command",
+            })),
+            { name: "demo", reason: "unsupported", kind: "skill" },
+          ]);
+        } finally {
+          await fixture.stop();
+        }
+      },
+    );
 
     it.each(["direct", "code-mode"] as const)(
       "never reaches the admission on the mapped %s profile",

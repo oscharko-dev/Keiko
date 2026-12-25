@@ -5386,6 +5386,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "itemCount",
   "items-failed",
   "items-missing",
+  "items-unsupported",
   "itemsAfter",
   "itemsBefore",
   "iterations",

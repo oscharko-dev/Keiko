@@ -2143,6 +2143,40 @@ describe("verification gap on a failed run", () => {
   });
 });
 
+describe("the items of a project a run takes nothing from", () => {
+  it.each([
+    [
+      "en",
+      "Not offered in this run. Agents: reviewer, helper. Commands: ship. Skills: demo. So",
+      "only on macOS",
+      "into your task",
+    ],
+    [
+      "de",
+      "nicht angeboten. Agenten: reviewer, helper. Befehle: ship. Skills: demo. Eigene",
+      "nur auf macOS",
+      "deine Aufgabe",
+    ],
+  ] as const)(
+    "names them all in one text, why and the next step in %s",
+    (language, ...expected) => {
+      const detail = eventDetail(
+        runtimeEvent({
+          eventKind: "native-project-agents-refused",
+          refusedProjectAgents: [
+            { name: "reviewer", reason: "unsupported" },
+            { name: "demo", reason: "unsupported", kind: "skill" },
+            { name: "ship", reason: "unsupported", kind: "command" },
+            { name: "helper", reason: "unsupported" },
+          ],
+        }),
+        (key, values) => translateCodingWorkbench(language, key, values),
+      );
+      for (const part of expected) expect(detail).toContain(part);
+    },
+  );
+});
+
 describe("a project agent the run does not offer", () => {
   const fact = runtimeEvent({
     eventKind: "native-project-agents-refused",

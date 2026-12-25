@@ -1881,7 +1881,13 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.native-subagents-changed": "Subagent activity updated",
   "codingWorkbench.event.native-mcp-starting-changed": "MCP server start updated",
   "codingWorkbench.event.native-agent-models-refused": "Agent model settings not used",
-  "codingWorkbench.event.native-project-agents-refused": "Project agents not offered",
+  "codingWorkbench.event.native-project-agents-refused":
+    "Not everything from the project is offered",
+  "codingWorkbench.projectItems.unsupported":
+    "Not offered in this run. {items} So far, Keiko uses a project's own agents, commands and skills only on macOS. The run does the work without them. If it needs their instructions, write them into your task.",
+  "codingWorkbench.projectItems.agent": "Agents: {names}.",
+  "codingWorkbench.projectItems.command": "Commands: {names}.",
+  "codingWorkbench.projectItems.skill": "Skills: {names}.",
   "codingWorkbench.projectAgents.restriction":
     "Not offered in this run: {names}. The project's agent sets its own permission or tool rules, which Keiko cannot apply. To use it, remove those settings from the agent; the run's mode then decides what it may do.",
   "codingWorkbench.projectAgents.reserved-name":

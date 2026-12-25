@@ -18,6 +18,7 @@ import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { openCodeCatalogAliasFor } from "../tool-catalog/catalogToolFacadeBridge.js";
 import { createCodingToolFacade } from "./codingToolFacade.js";
 import * as agents from "./opencodeAgents.js";
+import { productionOpenCodeToolProfile } from "../deps.js";
 import * as composition from "./opencodeRuntimeComposition.js";
 import type {
   SecureWorkspaceNativeFileIO,
@@ -2372,15 +2373,25 @@ describe("production OpenCode backend composition", () => {
       },
     );
 
-    it("hands the mapped profiles no admission at all", () => {
+    // The profile of Windows and Linux: nothing of the repository can join the run, but the person
+    // is told which of the project's agents do not run.
+    it("hands the mapped profile no admission, only the names of the project's items", async () => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-repository-items-backend-")));
       try {
         const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
         createProductionOpenCodeBackend({
           ...backendInput(root, releaseQualifiedLinuxRuntime(root)),
+          gatewayReadiness: createOpenCodeGatewayReadinessRegistry(
+            productionOpenCodeToolProfile("win32"),
+          ),
           secureWorkspaceTextRead: agentSource().source,
         }).createRun(runInput(root));
-        expect(compose.mock.calls.at(-1)?.[0].repositoryItems).toBeUndefined();
+        const composed = compose.mock.calls.at(-1)?.[0];
+        expect(composed?.repositoryItems).toBeUndefined();
+        expect(Object.keys(composed?.projectItemNames ?? {})).toEqual(["namesForRun"]);
+        expect(await composed?.projectItemNames?.namesForRun({ runId: "run-windows" })).toEqual([
+          { kind: "agent", name: "helper" },
+        ]);
       } finally {
         rmSync(root, { force: true, recursive: true });
       }

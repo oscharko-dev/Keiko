@@ -269,16 +269,22 @@ export const CODING_WORKBENCH_PROJECT_AGENT_REFUSALS = [
   "invalid-name",
   "limit",
   "unreadable",
+  "unsupported",
 ] as const;
 export type CodingWorkbenchProjectAgentRefusal =
   (typeof CODING_WORKBENCH_PROJECT_AGENT_REFUSALS)[number];
-/** The agents one notice names at most, and the characters of each name. */
+/** The agents one notice names at most, as many commands and skills beside them, and the characters of each name. */
 export const CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS = 32;
 export const CODING_WORKBENCH_PROJECT_AGENT_NAME_MAX_CHARS = 80;
+
+/** What else of the project a run can leave out; only with the cause `unsupported`. */
+export const CODING_WORKBENCH_PROJECT_ITEM_KINDS = ["command", "skill"] as const;
 
 export interface CodingWorkbenchRefusedProjectAgent {
   /** A validated mention name: the only text of the project file this carries. */
   readonly name: string;
+  /** Absent for an agent. */
+  readonly kind?: (typeof CODING_WORKBENCH_PROJECT_ITEM_KINDS)[number] | undefined;
   readonly reason: CodingWorkbenchProjectAgentRefusal;
 }
 
@@ -290,16 +296,28 @@ function isProjectAgentName(value: unknown): value is string {
   );
 }
 
+function isProjectItemKind(kind: unknown, reason: unknown): boolean {
+  if (kind === undefined) return true;
+  return (
+    reason === "unsupported" &&
+    (CODING_WORKBENCH_PROJECT_ITEM_KINDS as readonly unknown[]).includes(kind)
+  );
+}
+
 export function isCodingWorkbenchRefusedProjectAgents(
   value: unknown,
 ): value is readonly CodingWorkbenchRefusedProjectAgent[] {
   if (!Array.isArray(value) || value.length === 0) return false;
-  if (value.length > CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS) return false;
+  const perKind = new Map<unknown, number>();
   return value.every((entry: unknown) => {
     if (typeof entry !== "object" || entry === null) return false;
-    const { name, reason, ...rest } = entry as Record<string, unknown>;
+    const { name, reason, kind, ...rest } = entry as Record<string, unknown>;
+    const count = (perKind.get(kind) ?? 0) + 1;
+    perKind.set(kind, count);
     return (
       Object.keys(rest).length === 0 &&
+      count <= CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS &&
+      isProjectItemKind(kind, reason) &&
       isProjectAgentName(name) &&
       (CODING_WORKBENCH_PROJECT_AGENT_REFUSALS as readonly unknown[]).includes(reason)
     );
@@ -881,7 +899,7 @@ function nativeRetryDataRecord(value: unknown): value is Record<string, unknown>
 }
 
 interface CodingWorkbenchProjectAgentFacts {
-  /** Required only on native-project-agents-refused: the project's agents this run does not offer. */
+  /** Required only on native-project-agents-refused: what this run does not offer of the project. */
   readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
   /**
    * Required only on native-agent-models-refused: the run's agents that ask for a model the Model

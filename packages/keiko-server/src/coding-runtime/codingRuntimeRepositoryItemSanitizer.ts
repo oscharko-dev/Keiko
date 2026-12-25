@@ -47,6 +47,8 @@ export const REPOSITORY_ITEM_REFUSAL_REASONS = [
   "agent-not-admitted",
   "name-mismatch",
   "restriction-unrepresentable",
+  // The run's tool profile takes no item of the project at all, whatever its definition says.
+  "items-unsupported",
   // #3903 AC2: the project's own opencode.json.
   "config-malformed",
   "config-unsupported-format",

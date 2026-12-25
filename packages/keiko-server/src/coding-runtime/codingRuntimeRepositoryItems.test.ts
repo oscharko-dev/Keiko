@@ -713,7 +713,12 @@ describe("repository item admission", () => {
       const workspace = fakeWorkspace({
         ".opencode/agents/by-config.md": AGENT,
         ".opencode/agents/by-file.md": "---\ndisable: true\n---\nbody",
-        "opencode.json": JSON.stringify({ agent: { "by-config": { disable: true } } }),
+        "opencode.json": JSON.stringify({
+          agent: {
+            "by-config": { disable: true },
+            "off-and-restricted": { disable: true, permission: { edit: "deny" } },
+          },
+        }),
       });
       const { port } = portFor(workspace);
 

@@ -1,4 +1,8 @@
-import type { RepositoryItemRefusalReason } from "./codingRuntimeRepositoryItemSanitizer.js";
+import type { CodingRuntimeProjectItemNamesPort } from "./codingRuntimeProjectItemNames.js";
+import {
+  REPOSITORY_ITEM_KINDS,
+  type RepositoryItemRefusalReason,
+} from "./codingRuntimeRepositoryItemSanitizer.js";
 import { CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
@@ -380,6 +384,7 @@ import type {
 } from "./opencodeLaunchProfile.js";
 import type {
   CodingRuntimeRepositoryItemsAdmission,
+  RefusedRepositoryAgent,
   CodingRuntimeRepositoryItemsPort,
 } from "./codingRuntimeRepositoryItems.js";
 import type { OperatorPluginsPort } from "./opencodeOperatorPlugins.js";
@@ -694,6 +699,8 @@ export interface OpenCodeRuntimeCompositionInput {
    * absent leaves the discovery directory exactly as Keiko generated it.
    */
   readonly repositoryItems?: CodingRuntimeRepositoryItemsPort | undefined;
+  /** Mapped profiles only: names the project's items such a run cannot offer; it admits nothing. */
+  readonly projectItemNames?: CodingRuntimeProjectItemNamesPort | undefined;
   /**
    * Admits the operator's digest-pinned plugins for a run launched in Full access (#3903 AC2).
    * Native profile only; absent loads none of them.
@@ -2836,7 +2843,7 @@ async function materializePrepare(
       ? await input.configDocuments?.({ runId: request.runId, signal: request.signal })
       : undefined;
   // First the project's own items: only an agent that was admitted may get a model of its own.
-  const items = await admitRepositoryItems(input, request, runRoot);
+  const { items, leftOut } = await repositoryItemsOfRun(input, request, runRoot);
   const agentModels = nativeAgentModels(input, documents, items);
   const { profile, mcp } = runLaunchProfile(input, request, runRoot, mcpChecks, {
     documents,
@@ -2858,7 +2865,7 @@ async function materializePrepare(
     continuation,
     mcp,
     mappedMcp: input.mappedMcp,
-    ...preparedFacts(input, agentModels, items),
+    ...preparedFacts(input, agentModels, leftOut),
   });
   recordNativeFormatterBound(
     input.activityLog,
@@ -2875,7 +2882,7 @@ async function materializePrepare(
 function preparedFacts(
   input: OpenCodeRuntimeCompositionInput,
   agentModels: OpenCodeAgentModelBinding | undefined,
-  items: CodingRuntimeRepositoryItemsAdmission | undefined,
+  refusedProjectAgents: readonly CodingWorkbenchRefusedProjectAgent[],
 ): {
   readonly media: PromptMediaInputs | undefined;
   readonly refusedAgentModels?: OpenCodeRefusedAgentModels;
@@ -2884,7 +2891,7 @@ function preparedFacts(
   readonly windowsShell: boolean;
 } {
   return {
-    refusedProjectAgents: noticeableAgents(items),
+    refusedProjectAgents,
     windowsMapped: isWindowsMappedWorkbench(input.toolProfile ?? "direct", input.portable.target),
     windowsShell: windowsShellBinding(input) !== undefined,
     media: promptMedia(input),
@@ -3240,6 +3247,43 @@ async function admitRepositoryItems(
     discoveryRoot: openCodeConfigDirectory(runRoot),
     ...(request.signal === undefined ? {} : { signal: request.signal }),
   });
+}
+
+// What the run takes of the project's own items, and what the person is told it leaves out.
+async function repositoryItemsOfRun(
+  input: OpenCodeRuntimeCompositionInput,
+  request: OpenCodeLifecyclePrepareRequest,
+  runRoot: string,
+): Promise<{
+  readonly items: CodingRuntimeRepositoryItemsAdmission | undefined;
+  readonly leftOut: readonly CodingWorkbenchRefusedProjectAgent[];
+}> {
+  const items = await admitRepositoryItems(input, request, runRoot);
+  if (items !== undefined) return { items, leftOut: noticeableAgents(items.refusedAgents) };
+  return { items, leftOut: await unsupportedItems(input, request) };
+}
+
+// A mapped profile has only Keiko's own tools and takes no item of the project: nothing of the
+// repository joins such a run, but the person who wrote the items is told once what it leaves out.
+async function unsupportedItems(
+  input: OpenCodeRuntimeCompositionInput,
+  request: OpenCodeLifecyclePrepareRequest,
+): Promise<readonly CodingWorkbenchRefusedProjectAgent[]> {
+  if (input.toolProfile === "native") return [];
+  const items = await input.projectItemNames?.namesForRun({
+    runId: request.runId,
+    ...(request.signal === undefined ? {} : { signal: request.signal }),
+  });
+  return REPOSITORY_ITEM_KINDS.flatMap((kind) =>
+    (items ?? [])
+      .filter((item) => item.kind === kind)
+      .slice(0, CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS)
+      .map(({ name }) => ({
+        name,
+        reason: "unsupported" as const,
+        ...(kind === "agent" ? {} : { kind }),
+      })),
+  );
 }
 
 // After the repository's items, so a repository skill keeps its name (#3903 AC3).
@@ -3986,9 +4030,9 @@ const NOTICE_REASONS: Readonly<
 
 // What a person can act on: the agent's name and one closed cause.
 function noticeableAgents(
-  items: CodingRuntimeRepositoryItemsAdmission | undefined,
+  refusedAgents: readonly RefusedRepositoryAgent[],
 ): readonly CodingWorkbenchRefusedProjectAgent[] {
-  return (items?.refusedAgents ?? [])
+  return refusedAgents
     .slice(0, CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS)
     .map(({ name, reason }) => ({ name, reason: NOTICE_REASONS[reason] ?? "unreadable" }));
 }

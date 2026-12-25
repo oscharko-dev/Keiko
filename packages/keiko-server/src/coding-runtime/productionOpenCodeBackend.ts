@@ -135,7 +135,15 @@ import {
   type CodingSafeActivitySignal,
 } from "./codingSafeActivityProjection.js";
 import { createCodingSafeActivityRunDirectory } from "./codingSafeActivityRunDirectory.js";
-import { createCodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepositoryItems.js";
+import {
+  createCodingRuntimeRepositoryItemsPort,
+  type CodingRuntimeRepositoryItemsPort,
+} from "./codingRuntimeRepositoryItems.js";
+import {
+  createCodingRuntimeProjectItemNamesPort,
+  type CodingRuntimeProjectItemNamesInput,
+  type CodingRuntimeProjectItemNamesPort,
+} from "./codingRuntimeProjectItemNames.js";
 import {
   createOperatorPluginsPort,
   type OperatorPluginRegistry,
@@ -1429,7 +1437,7 @@ function nativeConnectorInputs(
 }
 
 // What only a native run reads from the repository and the operator: its Markdown items (#3903)
-// and its MCP servers (C04).
+// and its MCP servers (C04). A mapped run only learns which of the project's items it cannot offer.
 function nativeRunInputs(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
@@ -1438,6 +1446,7 @@ function nativeRunInputs(
 ): Pick<
   OpenCodeRuntimeCompositionInput,
   | "repositoryItems"
+  | "projectItemNames"
   | "operatorPlugins"
   | "repositoryInstructions"
   | "mcpMutations"
@@ -1459,7 +1468,7 @@ function nativeRunInputs(
   | "configDocuments"
   | "agentModelCatalog"
 > {
-  if (toolProfile !== "native") return {};
+  if (toolProfile !== "native") return { projectItemNames: projectItemNamesFor(input, run) };
   return {
     repositoryItems: repositoryItemsFor(input, run),
     configDocuments: configDocumentsFor(input, run),
@@ -1691,19 +1700,35 @@ function configDocumentsFor(
 }
 
 // The run's own repository items (#3903), read only while its workspace is still the active one.
-function repositoryItemsFor(
+function repositoryItemsSource(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
-): ReturnType<typeof createCodingRuntimeRepositoryItemsPort> {
-  const catalog = agentModelCatalogFor(input, run);
-  return createCodingRuntimeRepositoryItemsPort({
+): CodingRuntimeProjectItemNamesInput {
+  return {
     enabled: input.repositoryItemsEnabled !== false,
     source: input.secureWorkspaceTextRead,
     isRunWorkspace: run.workspaceIsCurrent,
     activityLog: input.activityLog ?? processServerLogSink(),
-    // #3903 AC1: an agent file's own model, kept when it names a model the gateway serves.
+  };
+}
+
+// #3903 AC1: an agent file's own model, kept when it names a model the gateway serves.
+function repositoryItemsFor(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+): CodingRuntimeRepositoryItemsPort {
+  const catalog = agentModelCatalogFor(input, run);
+  return createCodingRuntimeRepositoryItemsPort({
+    ...repositoryItemsSource(input, run),
     agentModel: (value) => gatewayAgentModel(value, catalog),
   });
+}
+
+function projectItemNamesFor(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+): CodingRuntimeProjectItemNamesPort {
+  return createCodingRuntimeProjectItemNamesPort(repositoryItemsSource(input, run));
 }
 
 // The operator's plugins (#3903 AC2); a workspace source is read only while the run's workspace is
@@ -2234,7 +2259,7 @@ function agentNoticeObservers(
   };
 }
 
-// The project's agents this run does not offer, by name and closed cause, once.
+// What this run does not offer of the project, by name and closed cause, once.
 function projectAgentsObserver(
   runId: string,
   isArmed: () => boolean,
