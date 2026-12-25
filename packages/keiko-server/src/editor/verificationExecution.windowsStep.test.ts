@@ -320,6 +320,24 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     expect(cleanup.events).toEqual(["cleanup-started", "cleanup-settled"]);
   });
 
+  it.each([
+    ["a container runtime serves", "container-podman"],
+    ["the step stands in", "windows-appcontainer"],
+  ])("hands on the engine that did not answer where %s", async (_, backend) => {
+    const named = await withGovernedWindowsStep(
+      {
+        workspace: workspace(),
+        isolation: {
+          probe: { available: true, backend },
+          durationMs: 1,
+          passedOverEngines: ["docker"],
+        },
+      },
+      (step, host) => Promise.resolve((step ?? host)?.passedOverEngines),
+    );
+    expect(named).toEqual(["docker"]);
+  });
+
   it("leaves a host with a served container runtime on its container path", async () => {
     const seen = await withGovernedWindowsStep(
       {

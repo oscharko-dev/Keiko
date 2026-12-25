@@ -128,7 +128,7 @@ export class StepNodeStartUnavailableError extends VerificationRunnerError {
   public constructor() {
     super(
       "VERIFICATION_RUNNER_UNAVAILABLE",
-      "Keiko could not confirm the Windows Node.js used for isolated project checks. The check did not start. If Windows blocked Keiko, ask your administrator to allow it, then reopen the Workbench before trying again.",
+      "Keiko could not confirm the Windows Node.js used for isolated project checks. The check did not start. If Windows blocked Keiko, ask your administrator to allow it, then try again.",
     );
   }
 }

@@ -359,6 +359,25 @@ export async function probeNetworkIsolationServed(
   installed?: BackendAvailability,
   sharedHost?: VerificationDeps["sharedHostPlatform"],
 ): Promise<NetworkIsolationProbe> {
+  const served = await servedNetworkIsolation(
+    cwd,
+    diagnostics,
+    correlationId,
+    windowsStep,
+    installed,
+    sharedHost,
+  );
+  return served.probe;
+}
+
+async function servedNetworkIsolation(
+  cwd: string,
+  diagnostics: ServerDiagnosticSink | undefined,
+  correlationId: string | undefined,
+  windowsStep: ResolvedWindowsStep | undefined,
+  installed: BackendAvailability | undefined,
+  sharedHost: VerificationDeps["sharedHostPlatform"],
+): Promise<Pick<TimedNetworkIsolationProbe, "probe" | "passedOverEngines">> {
   const platform = currentPlatform();
   const availability = isolationAvailability(
     platform,
@@ -378,10 +397,14 @@ export async function probeNetworkIsolationServed(
   // The answer of the engine the probe names, or, beside another backend, of the first passed over.
   const asked =
     served.engines.find(({ engine }) => backend === `container-${engine}`) ?? served.engines[0];
+  const silent = served.engines.filter(({ answer }) => answer !== "answered");
   return {
-    available: probe.available,
-    backend,
-    ...(asked === undefined ? {} : { engine: asked.answer }),
+    probe: {
+      available: probe.available,
+      backend,
+      ...(asked === undefined ? {} : { engine: asked.answer }),
+    },
+    ...(silent.length === 0 ? {} : { passedOverEngines: silent.map(({ engine }) => engine) }),
   };
 }
 
@@ -446,6 +469,20 @@ export interface TimedNetworkIsolationProbe {
   readonly windowsStep?: ResolvedWindowsStep | undefined;
   /** The backends the probe scanned the host for; the run reuses them instead of scanning again. */
   readonly installed?: BackendAvailability | undefined;
+  /** The installed engines that were asked and did not answer as usable. */
+  readonly passedOverEngines?: PassedOverEngines | undefined;
+}
+
+type PassedOverEngines = readonly ("docker" | "podman")[];
+
+function passedOverOf({
+  passedOverEngines,
+}: {
+  readonly passedOverEngines?: PassedOverEngines | undefined;
+}): {
+  readonly passedOverEngines?: PassedOverEngines;
+} {
+  return passedOverEngines === undefined ? {} : { passedOverEngines };
 }
 
 export async function timedNetworkIsolationProbe(
@@ -461,7 +498,7 @@ export async function timedNetworkIsolationProbe(
     correlationId,
   );
   const installed = probeBackends();
-  const probe = await probeNetworkIsolationServed(
+  const served = await servedNetworkIsolation(
     cwd,
     diagnostics,
     correlationId,
@@ -469,7 +506,8 @@ export async function timedNetworkIsolationProbe(
     installed,
     sharedHost,
   );
-  return { probe, durationMs: Math.max(0, Date.now() - startedAtMs), windowsStep, installed };
+  const durationMs = Math.max(0, Date.now() - startedAtMs);
+  return { ...served, durationMs, windowsStep, installed };
 }
 
 export interface ExecuteVerificationArgs {
@@ -693,6 +731,8 @@ export interface GovernedWindowsStep {
   readonly workspace: () => WorkspaceInfo;
   /** The step stands in for an installed container engine that is not served (#4947). */
   readonly containerEngineStopped?: true;
+  /** The installed engines that did not answer, by name. */
+  readonly passedOverEngines?: PassedOverEngines;
 }
 
 /**
@@ -759,6 +799,8 @@ export type HostStepBackends = Pick<
 > & {
   /** An installed engine is passed over and no other engine serves the run (#4947). */
   readonly containerEngineStopped?: true;
+  /** The installed engines that did not answer, by name, even where another one serves. */
+  readonly passedOverEngines?: PassedOverEngines;
 };
 
 // An installed engine that the probe passed over: the run is refused in its name, or the Windows
@@ -770,7 +812,10 @@ function installedEngineNotServed({ installed, probe }: TimedNetworkIsolationPro
 }
 
 function hostStepBackends(timed: TimedNetworkIsolationProbe): HostStepBackends {
-  const stopped = installedEngineNotServed(timed) ? { containerEngineStopped: true as const } : {};
+  const stopped = {
+    ...(installedEngineNotServed(timed) ? { containerEngineStopped: true as const } : {}),
+    ...passedOverOf(timed),
+  };
   // From the probe that chose the backends, so a plan never asks a second one that may disagree.
   const network = { enforcedNetworkAvailable: timed.probe.available };
   if (!timed.probe.available)
@@ -807,6 +852,8 @@ export interface WorkflowVerificationStepScopeDeps {
   readonly enforcedNetworkAvailable?: boolean | undefined;
   /** An installed engine is passed over and no other engine serves the run (#4947). */
   readonly containerEngineStopped?: true | undefined;
+  /** The installed engines that did not answer, by name. */
+  readonly passedOverEngines?: PassedOverEngines | undefined;
 }
 
 /**
@@ -833,6 +880,7 @@ export function workflowVerificationStepScope(
                 stepWorkspace: step.workspace,
                 prepareStepWorkspace: step.prepare,
                 ...(step.containerEngineStopped ? { containerEngineStopped: true as const } : {}),
+                ...passedOverOf(step),
               },
         ),
     );
@@ -858,6 +906,7 @@ async function runInGovernedStepCopy<T>(
       prepare: copy.prepare,
       workspace: copy.workspace,
       ...(installedEngineNotServed(timed) ? { containerEngineStopped: true as const } : {}),
+      ...passedOverOf(timed),
     });
   } finally {
     await copy.dispose();

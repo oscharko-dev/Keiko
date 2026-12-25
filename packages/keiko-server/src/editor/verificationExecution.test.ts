@@ -422,6 +422,10 @@ describe("executeVerificationEnforced — the real governed spawn boundary", () 
         backend: "container-podman",
         engine: "answered",
       });
+      // Docker is named although Podman serves.
+      expect((await timedNetworkIsolationProbe(process.cwd())).passedOverEngines).toEqual([
+        "docker",
+      ]);
       podman.mockResolvedValue("unanswered");
       expect(await probeNetworkIsolationServed(process.cwd())).toEqual({
         available: false,
@@ -1317,7 +1321,7 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
       ),
     ).rejects.toMatchObject({
       code: "VERIFICATION_RUNNER_UNAVAILABLE",
-      message: expect.stringContaining("reopen the Workbench") as string,
+      message: expect.stringContaining("allow it, then try again.") as string,
     });
     expect(removeDirectory).toHaveBeenCalledOnce();
     expect(records.map(({ source }) => source)).toEqual([

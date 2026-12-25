@@ -40,8 +40,8 @@ Runs the project's own gates (typecheck, lint, test, build) through the safe too
 layer under per-command resource limits and prints a redacted evidence summary.
 KIND is one of: test, targeted-test, typecheck, lint, build.
 
-Exit codes: 0 passed or nothing to run, 1 a check failed, 2 usage error,
-3 a check could not run and nothing about it was verified.
+Exit codes: 0 passed or all steps skipped, 1 a check failed or the project or plan
+could not be used, 2 usage error, 3 a check could not run and nothing about it was verified.
 `;
 
 const EXIT_NOT_VERIFIED = 3;
@@ -215,6 +215,20 @@ async function withInterrupt<T>(run: (signal: AbortSignal) => Promise<T>): Promi
   }
 }
 
+// The step scope names its own backends, so the run never asks the engines and the scope's answers
+// are what the person is told.
+function reportPassedOverEngines(
+  stepScope: Parameters<Parameters<StepScope>[1]>[0],
+  deps: VerificationDeps,
+  io: CliIo,
+): void {
+  const engines = stepScope?.passedOverEngines ?? [];
+  for (const engine of engines) deps.onContainerEnginePassedOver?.(engine);
+  if (engines.length === 0 && stepScope?.containerEngineStopped === true) {
+    io.err(CONTAINER_STOPPED_NOTE);
+  }
+}
+
 // On Windows the plan runs inside the shared step scope, so its steps get the step supervisor and a
 // private copy of the workspace where no container runtime serves. Elsewhere nothing is added.
 async function runInHostScope(
@@ -233,7 +247,7 @@ async function runInHostScope(
       interrupt = signal;
       const scope = await host.stepScope(correlationId, signal);
       return scope(deps.workspace, async (stepScope) => {
-        if (stepScope?.containerEngineStopped === true) io.err(CONTAINER_STOPPED_NOTE);
+        reportPassedOverEngines(stepScope, deps, io);
         const report = await runVerification(plan, {
           ...deps,
           ...stepScope,
@@ -339,7 +353,7 @@ const NO_ISOLATION =
   /no compatible sandbox backend|no enforcing sandbox backend|could not (?:prepare|start) the step supervisor|step supervisor is (?:missing|unavailable)/u;
 
 // Only a missing or unusable isolation backend is something the helper or the Workbench can solve;
-// any other refusal (a missing `npm`, a command policy) is named in the table's DETAIL column.
+// any other refusal (a missing `npm`, a command policy) is named in the check's own detail.
 function isolationRefused(report: VerificationReport): boolean {
   return report.results.some(
     (result) => result.status === "denied" && NO_ISOLATION.test(result.detail ?? ""),
@@ -364,7 +378,7 @@ async function reportRefusal(
       ? "Not checked: Windows could not run the check in isolation here. Ask your IT to allow " +
           "Keiko's helper keiko-runtime-supervisor.exe, or run the check in the Coding Workbench, " +
           "which asks for your approval.\n"
-      : "Not checked: a check was refused before it could run; the DETAIL column says why.\n",
+      : "Not checked: a check was refused before it could run; the check's detail says why.\n",
   );
 }
 

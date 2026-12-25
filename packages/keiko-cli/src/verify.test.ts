@@ -447,7 +447,7 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
       ),
     );
     expect(code).toBe(3);
-    expect(c.err()).toContain("the DETAIL column says why");
+    expect(c.err()).toContain("the check's detail says why");
     expect(c.err()).not.toContain("keiko-runtime-supervisor.exe");
   });
 
@@ -494,10 +494,52 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     expect(logged.frames).toEqual(expect.arrayContaining([expect.stringContaining("verify")]));
   });
 
-  it("leaves a programming error as it is", async () => {
+  it.each([TypeError, ReferenceError])("leaves a programming error as it is: %o", async (Kind) => {
     writePackage({ test: 'node -e "process.exit(0)"' });
-    const broken = scopeThat(() => Promise.reject(new TypeError("broken")));
+    const broken = scopeThat(() => Promise.reject(new Kind("broken")));
     await expect(runVerifyCli(["--dir", dir], makeIo().io, broken)).rejects.toThrow("broken");
+  });
+
+  it("reports a typed workspace error from the step scope as that error", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const { WorkspaceNotFoundError } = await import("@oscharko-dev/keiko-workspace");
+    const c = makeIo();
+    const code = await runVerifyCli(
+      ["--dir", dir],
+      c.io,
+      scopeThat(() => Promise.reject(new WorkspaceNotFoundError("gone"))),
+    );
+    expect(code).toBe(1);
+    expect(c.err()).toContain("Error [WORKSPACE_");
+  });
+
+  it("removes its Ctrl+C handler when the run ends", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const before = process.listenerCount("SIGINT");
+    await runVerifyCli(["--dir", dir], makeIo().io, windowsHost([]));
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
+  it.each([
+    ["while another engine serves", {}],
+    ["while nothing serves", { containerEngineStopped: true as const }],
+  ])("names the engine that does not answer %s", async (_, stopped) => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    await runVerifyCli(
+      ["--dir", dir],
+      c.io,
+      scopeThat((_workspace, run) =>
+        run({
+          ...stopped,
+          passedOverEngines: ["docker"],
+          enforcedNetworkAvailable: false,
+          sandboxAvailability: NO_BACKEND,
+        }),
+      ),
+    );
+    expect(c.err()).toContain("Docker is installed but does not answer");
+    expect(c.err()).not.toContain("a container engine");
   });
 
   it("records Ctrl+C during the wait as an interrupt, not as a failed scope", async () => {
