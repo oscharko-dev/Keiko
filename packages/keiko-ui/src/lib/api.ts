@@ -194,7 +194,7 @@ import {
   responseCorrelationIdOf,
 } from "./bff-correlation";
 import {
-  CodingModelChoiceWire,
+  type CodingModelChoiceWire,
   isGitCloneKept,
   isInconclusiveReadinessProbe,
   type GitCloneKept,
