@@ -1515,7 +1515,8 @@ output > .c-msg-tx {
   margin-inline-start: -11px;
 }
 /* A quiet button has no box to see: the row is pulled back by its border and padding, so that its
-   label starts on the text edge on every wrapped row, and a boxed button takes the inset back. */
+   label starts on the text edge on every wrapped row. A boxed button takes the inset back, so it
+   comes first in its row; after a quiet one it would stand apart. */
 .c-fold-actions > .c-btn:not(.c-btn--ghost) {
   margin-inline-start: 11px;
 }
