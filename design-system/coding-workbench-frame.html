@@ -1832,8 +1832,11 @@ received "1.0 s"</pre>
                         From GitHub, read 1 min ago
                       </p>
                       <div class="acts">
-                        <span class="wf-btn primary" data-de="Beheben lassen">Fix it</span
-                        ><span class="wf-btn" data-de="Erneut laufen lassen">Run again</span>
+                        <span class="wf-btn primary" data-de="Von Keiko beheben lassen"
+                          >Let Keiko fix it</span
+                        ><span class="wf-btn" data-de="Fehlgeschlagene Jobs neu starten"
+                          >Run failed jobs again</span
+                        >
                       </div>
                     </div>
                     <div class="wf-item">
@@ -1966,8 +1969,8 @@ received "1.0 s"</pre>
                       ></span>
                     </div>
                     <div class="acts">
-                      <span class="wf-btn" data-de="Beide in die Aufgabe übernehmen"
-                        >Add both to the task</span
+                      <span class="wf-btn" data-de="Beide in die Eingabe legen"
+                        >Put both into the input</span
                       >
                     </div>
                   </section>
@@ -2347,7 +2350,7 @@ received "1.0 s"</pre>
               ><span data-de="Übersicht">Overview</span
               ><span class="wf-flag"
                 ><span class="ico" data-licon="clock" data-size="12" aria-hidden="true"></span
-                ><span data-de="8 von 12">8 of 12</span></span
+                ><span data-de="8 von 12 fertig">8 of 12 done</span></span
               ></span
             ><span data-de="Prüfungen laufen">Checks running</span>
           </div>
@@ -2422,7 +2425,9 @@ received "1.0 s"</pre>
             ><b data-de="Rote Prüfung">Red check</b
             ><span data-de="unit / node 26 fehlgeschlagen, mit Fehlertext"
               >unit / node 26 failed, with its error text</span
-            ><span class="you" data-de="Du wählst „Beheben lassen“">You choose “Fix it”</span>
+            ><span class="you" data-de="Du wählst „Von Keiko beheben lassen“ und sendest"
+              >You choose “Let Keiko fix it” and send</span
+            >
           </li>
           <li class="ok">
             <span class="ico" data-licon="success" data-size="18" aria-hidden="true"></span
@@ -2448,12 +2453,14 @@ received "1.0 s"</pre>
                 the green rule. The send button is filled only when there is text to send.
               </li>
               <li>
-                “Fix it” sends one short message of the person into the conversation. The error text
-                or comment travels beside it in a field of its own, marked as text from GitHub,
-                never inside the person's words. Edits, commands and the push follow the access mode
-                as always.
+                “Let Keiko fix it” puts the error text or comment into its own field above the
+                input, marked as text from GitHub, never inside the person's words, and the person
+                presses “Send to Keiko”. Edits, commands and the push follow the access mode as
+                always.
               </li>
-              <li>“Run again” asks with the same confirmation as in the chat, in the dock.</li>
+              <li>
+                “Run failed jobs again” asks with the same confirmation as in the chat, in the dock.
+              </li>
               <li>
                 The hint shows one thing, the most urgent: failed check, new comment, subagents,
                 running checks. Only a failed check is red; everything else is neutral. A new
@@ -2550,8 +2557,8 @@ received "1.0 s"</pre>
             <tr>
               <td>Several failed checks</td>
               <td>
-                The first with its text, the others as rows; “Fix it” covers all of them. More than
-                five: “show n more”.
+                The first with its text, the others as rows; “Let Keiko fix it” covers all of them.
+                More than five: “show n more”.
               </td>
             </tr>
             <tr>
@@ -2564,7 +2571,8 @@ received "1.0 s"</pre>
             <tr>
               <td>Error text cannot be read</td>
               <td>
-                The check stays named; “Open on GitHub” replaces the text. “Fix it” stays available.
+                The check stays named; “Open on GitHub” replaces the text. “Let Keiko fix it” stays
+                available.
               </td>
             </tr>
             <tr>
@@ -2618,7 +2626,7 @@ received "1.0 s"</pre>
               </td>
             </tr>
             <tr>
-              <td>Run again</td>
+              <td>Run failed jobs again</td>
               <td>github.rerun-failed-jobs with its confirmation, in the chat</td>
               <td>The Workbench offers neither the tool nor a button</td>
             </tr>
@@ -2682,7 +2690,7 @@ received "1.0 s"</pre>
               <td>2 to 3 days</td>
             </tr>
             <tr>
-              <td>Fix it, add comments to the task</td>
+              <td>Let Keiko fix it, add comments to the task</td>
               <td>
                 A separate field for outside text in the follow-up contract, kept apart up to the
                 model, with tests against hostile text
@@ -2691,7 +2699,7 @@ received "1.0 s"</pre>
               <td>3 to 4 days</td>
             </tr>
             <tr>
-              <td>Run again</td>
+              <td>Run failed jobs again</td>
               <td>Existing rerun operation plus its confirmation in the dock</td>
               <td>S to M</td>
               <td>2 days</td>
@@ -3195,7 +3203,7 @@ received "1.0 s"</pre>
                   Fehlertext</span
                 >
               </td>
-              <td>Let Keiko fix it<br /><span lang="de">Beheben lassen</span></td>
+              <td>Let Keiko fix it<br /><span lang="de">Von Keiko beheben lassen</span></td>
               <td>Red</td>
             </tr>
           </tbody>

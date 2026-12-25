@@ -31,7 +31,7 @@
     <script src="marks.js"></script>
     <main class="main" id="main">
       <header class="phero">
-        <div class="ey">Patterns · Connector results</div>
+        <div class="ey" data-de="Muster · Ergebnisse von außen">Patterns · Connector results</div>
         <h1>
           <span data-de="Ergebnisse aus GitHub">Results from GitHub</span>
           <span class="dim"><span data-de="und Jira.">and Jira.</span></span>
@@ -89,9 +89,10 @@
               Every state is an icon and a word, never a colour alone. Levels follow messages.html.
             </li>
             <li
-              data-de="Lange Namen brechen um. Eine Liste zeigt fünf und sagt, wie viele fehlen; der Rest ist einen Klick entfernt."
+              data-de="Lange Namen brechen um. Eine lange Liste zeigt zuerst, was dich braucht, klappt den Rest ein und sagt, wie viel fehlt."
             >
-              Long names wrap. A list shows five and says how many more; the rest is one click away.
+              Long names wrap. A long list shows what needs you first, folds the rest and says how
+              many more.
             </li>
           </ul>
         </div>
@@ -146,9 +147,9 @@
               <li>
                 <span class="wf-state wf-state-error"
                   ><span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
-                  ><span data-de="Fehlgeschlagen">Failed</span></span
+                  ><span data-de="Zeit überschritten">Timed out</span></span
                 >
-                <code>lint</code>
+                <code>e2e (windows)</code>
               </li>
             </ul>
             <figure class="wf-outside">
@@ -191,15 +192,18 @@
                 ><span data-de="14 von 14 Prüfungen bestanden">14 of 14 checks passed</span></span
               ><span class="wf-state wf-state-ok"
                 ><span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
-                ><span data-de="Freigegeben von 1">Approved by 1</span></span
+                ><span data-de="1 Freigabe">1 approval</span></span
               >
             </p>
-            <p class="wf-spec-meta" data-de="Kein Konflikt. Der Branch ist auf dem Stand von dev.">
-              No conflict. Branch is up to date with dev.
+            <p
+              class="wf-spec-meta"
+              data-de="Kein Konflikt. Der Branch ist auf dem Stand von dev. Keiko fragt vor dem Zusammenführen noch einmal."
+            >
+              No conflict. Branch is up to date with dev. Keiko asks again before it merges.
             </p>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <span data-de="Pull Request zusammenführen">Merge pull request</span></button
+                <span data-de="In dev zusammenführen …">Merge into dev …</span></button
               ><button type="button" class="wf-spec-btn">
                 <span data-de="Auf GitHub öffnen">Open on GitHub</span>
               </button>
@@ -303,7 +307,9 @@
             </p>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <span data-de="Von Keiko lösen lassen">Let Keiko solve the conflicts</span>
+                <span data-de="Konflikte von Keiko lösen lassen"
+                  >Let Keiko solve the conflicts</span
+                >
               </button>
             </div>
           </article>
@@ -317,15 +323,20 @@
           <h2 data-de="Jedes Ergebnis, das eine Prüfung haben kann">
             Every result a check can have
           </h2>
-          <p data-de="Fehlgeschlagene zuerst, dann was wartet, läuft und der Rest.">
-            Failed first, then what waits, runs, and the rest.
+          <p
+            data-de="Fehlgeschlagene zuerst, dann was wartet, läuft und der Rest. Bestandene sind nach der ersten eingeklappt."
+          >
+            Failed first, then what waits, runs, and the rest. Passed checks fold after the first
+            one.
           </p>
         </div>
         <div class="wf-approval wf-spec-columns" id="cr-check-states">
           <article class="wf-spec-card wf-spec-stack wf-spec-error" id="cr-checks">
             <h3 class="wf-result-title">
               <span data-mark="github" data-size="16" aria-hidden="true"></span>
-              <span data-de="Prüfungen des Commits 3f2a91c">Checks of commit 3f2a91c</span>
+              <span data-de="Prüfungen von #412 · Commit 3f2a91c"
+                >Checks of #412 · commit 3f2a91c</span
+              >
             </h3>
             <p
               class="wf-spec-meta"
@@ -340,6 +351,7 @@
                   ><span data-de="Fehlgeschlagen">Failed</span></span
                 >
                 <code>unit-tests (ubuntu)</code>
+                <a href="#cr-checks"><span data-de="Protokoll">Log</span></a>
               </li>
               <li>
                 <span class="wf-state wf-state-error"
@@ -347,6 +359,7 @@
                   ><span data-de="Zeit überschritten">Timed out</span></span
                 >
                 <code>e2e (windows)</code>
+                <a href="#cr-checks"><span data-de="Protokoll">Log</span></a>
               </li>
               <li>
                 <span class="wf-state wf-state-warning"
@@ -400,17 +413,11 @@
                 <code>typecheck</code>
               </li>
             </ul>
-            <p
-              class="wf-spec-meta"
-              data-de="Bestandene Prüfungen sind nach der ersten eingeklappt. „Alle 14 zeigen“ öffnet sie."
-            >
-              Passed checks are folded after the first one. &quot;Show all 14&quot; opens them.
-            </p>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn">
                 <span data-de="Alle 14 zeigen">Show all 14</span></button
               ><button type="button" class="wf-spec-btn">
-                <span data-de="Protokoll zeigen">Show the log</span>
+                <span data-de="Auf GitHub öffnen">Open on GitHub</span>
               </button>
             </div>
           </article>
@@ -429,30 +436,38 @@
           <article class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-result-title">
               <span data-mark="github" data-size="16" aria-hidden="true"></span>
+              <span class="wf-state wf-state-warning"
+                ><span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ></span>
               <span data-de="Prüfungen nicht lesbar">Checks cannot be read</span>
             </h3>
             <p
-              data-de="GitHub gibt diesem Token keine Check-Läufe. Keiko zeigt nur die Commit-Status."
+              data-de="GitHub gibt diesem Token nicht alle Prüfergebnisse. Keiko zeigt nur die einfacheren Commit-Status."
             >
-              GitHub refuses check runs to this token. Keiko shows the commit statuses only.
+              GitHub does not give this token all check results. Keiko shows only the simpler commit
+              statuses.
             </p>
             <p
               class="wf-spec-meta"
-              data-de="Ein feingranulares Token kann keine Check-Läufe lesen. Ein klassisches Token mit dem Recht repo kann es."
+              data-de="GitHub kann einem feingranularen Token die Check-Läufe verweigern. Ein klassisches Token mit dem Recht repo liest sie, kann aber auch jedes Repository ändern, das du ändern kannst."
             >
-              A fine-grained token cannot read check runs. A classic token with the repo scope can.
+              GitHub may refuse check runs to a fine-grained token. A classic token with the repo
+              scope reads them, but can also change every repository you can.
             </p>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <span data-de="Token ändern">Change the token</span></button
+                <span data-de="Anleitung">How to</span></button
               ><button type="button" class="wf-spec-btn">
-                <span data-de="Anleitung">How to</span>
+                <span data-de="Token ändern">Change the token</span>
               </button>
             </div>
           </article>
           <article class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-result-title">
               <span data-mark="github" data-size="16" aria-hidden="true"></span>
+              <span class="wf-state wf-state-warning"
+                ><span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ></span>
               <span data-de="Nicht alle Prüfungen gelesen">Not all checks were read</span>
             </h3>
             <p
@@ -525,8 +540,11 @@
                 team-pricing
               </li>
             </ul>
-            <p class="wf-spec-meta" data-de="Vor dem Zusammenführen ist noch eine Freigabe nötig.">
-              One more approval is required before the merge.
+            <p
+              class="wf-spec-meta"
+              data-de="1 von 2 nötigen Freigaben. Die von M. Weber verlangten Änderungen sperren das Zusammenführen noch."
+            >
+              1 of 2 required approvals. The changes M. Weber asked for still block the merge.
             </p>
           </article>
           <article class="wf-spec-card wf-spec-stack">
@@ -540,17 +558,41 @@
             >
               3 comments are saved on GitHub as pending. Only you see them.
             </p>
+            <ul class="wf-rows">
+              <li>
+                <code>duration.ts:28</code>
+                <span data-de="Altes Format über 10 s behalten?"
+                  >Keep the old format above 10 s?</span
+                >
+              </li>
+              <li>
+                <code>duration.ts:41</code>
+                <span data-de="Dieser Test braucht den gerundeten Wert."
+                  >This test needs the rounded value.</span
+                >
+              </li>
+              <li>
+                <code>README.md:12</code>
+                <span data-de="Hier das neue Format nennen.">Mention the new format here.</span>
+              </li>
+            </ul>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <span data-de="Review senden">Send review</span></button
-              ><button type="button" class="wf-spec-btn">
-                <span data-de="Verwerfen">Discard</span>
+                <span data-de="Review senden">Send review</span>
+              </button>
+            </div>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn">
+                <span data-de="Die 3 Kommentare löschen …">Delete the 3 comments …</span>
               </button>
             </div>
           </article>
           <article class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-result-title">
               <span data-mark="github" data-size="16" aria-hidden="true"></span>
+              <span class="wf-state wf-state-warning"
+                ><span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ></span>
               <span data-de="Offener Thread in src/format/duration.ts, Zeile 28"
                 >Open thread on src/format/duration.ts, line 28</span
               >
@@ -569,7 +611,7 @@
               ><button type="button" class="wf-spec-btn">
                 <span data-de="Antworten">Reply</span></button
               ><button type="button" class="wf-spec-btn">
-                <span data-de="Thread erledigen">Resolve thread</span>
+                <span data-de="Als erledigt markieren">Mark as resolved</span>
               </button>
             </div>
             <p
@@ -612,7 +654,7 @@
       </section>
       <section class="sec" id="into-composer">
         <div class="sec-head">
-          <div class="num" data-de="04b — INTO THE COMPOSER · VORSCHLAG, NICHT GEBAUT">
+          <div class="num" data-de="04b — IN DIE EINGABE · VORSCHLAG, NICHT GEBAUT">
             04b — INTO THE COMPOSER · PROPOSAL, NOT BUILT
           </div>
           <h2 data-de="Fremder Text in einem eigenen Feld">Their text in its own field</h2>
@@ -645,7 +687,7 @@
             </p>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <span data-de="Senden">Send</span>
+                <span data-de="An Keiko senden">Send to Keiko</span>
               </button>
             </div>
           </article>
@@ -660,12 +702,14 @@
                   <span data-de="Entfernen">Remove</span>
                 </button>
               </div>
-              <blockquote><p>Please keep the old format for values above 10 s.</p></blockquote>
+              <blockquote>
+                <p>Please keep the old format for values above 10 s. The export depends on it.</p>
+              </blockquote>
             </div>
-            <p class="wf-typed" data-de="Deine Nachricht (freiwillig)">Your message (optional)</p>
+            <p class="wf-typed" data-de="Deine Nachricht (optional)">Your message (optional)</p>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <span data-de="Senden">Send</span>
+                <span data-de="An Keiko senden">Send to Keiko</span>
               </button>
             </div>
           </article>
@@ -792,36 +836,46 @@
             </div>
           </article>
           <article class="wf-spec-card wf-spec-decision wf-spec-stack" id="cr-jira-create">
+            <p class="wf-state wf-state-warning">
+              <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ><span data-de="Wartet auf dich">Waits for you</span>
+            </p>
             <h3 data-de="Darf Keiko 1 Epic und 2 Stories in PORTAL anlegen?">
               May Keiko create 1 epic and 2 stories in PORTAL?
             </h3>
             <ul class="wf-rows">
-              <li><span data-de="Epic: Export in einer Datei">Epic: Export in one file</span></li>
-              <li><span data-de="Story: Alle Zeilen exportieren">Story: Export all rows</span></li>
               <li>
-                <span data-de="Story: Fortschritt eines Exports zeigen"
-                  >Story: Show the progress of an export</span
+                <b><span data-de="Epic: Export in einer Datei">Epic: Export in one file</span></b
+                ><br /><span data-de="Ein Export enthält alle Zeilen eines Kontos."
+                  >One export holds every row of an account.</span
+                >
+              </li>
+              <li>
+                <b><span data-de="Story: Alle Zeilen exportieren">Story: Export all rows</span></b
+                ><br /><span data-de="Fertig, wenn 10.000 Zeilen in einer Datei ankommen."
+                  >Done when 10,000 rows arrive in one file.</span
+                >
+              </li>
+              <li>
+                <b
+                  ><span data-de="Story: Fortschritt eines Exports zeigen"
+                    >Story: Show the progress of an export</span
+                  ></b
+                ><br /><span data-de="Fertig, wenn man sieht, wie weit er ist."
+                  >Done when the person sees how far it is.</span
                 >
               </li>
             </ul>
-            <p
-              class="wf-spec-meta"
-              data-de="„Text zeigen“ öffnet Beschreibung und Akzeptanzkriterien jedes Tickets, bevor du entscheidest."
-            >
-              &quot;Show the text&quot; opens description and acceptance criteria of each ticket
-              before you decide.
-            </p>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn">
-                <span data-de="Text zeigen">Show the text</span>
+                <span data-de="Ganzen Text zeigen">Show the full text</span>
               </button>
             </div>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <kbd class="wf-spec-key">1</kbd>
                 <span data-de="In Jira anlegen">Create in Jira</span></button
               ><button type="button" class="wf-spec-btn">
-                <kbd class="wf-spec-key">2</kbd> <span data-de="Nicht anlegen">Don't create</span>
+                <span data-de="Nicht anlegen">Don't create</span>
               </button>
             </div>
           </article>
@@ -838,6 +892,14 @@
                 >
                 <a href="#jira">PORTAL-41</a>
                 <span data-de="Export in einer Datei">Export in one file</span>
+              </li>
+              <li>
+                <span class="wf-state wf-state-ok"
+                  ><span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span
+                  ><span data-de="Angelegt">Created</span></span
+                >
+                <a href="#jira">PORTAL-42</a>
+                <span data-de="Alle Zeilen exportieren">Export all rows</span>
               </li>
               <li>
                 <span class="wf-state wf-state-warning"
@@ -857,7 +919,7 @@
             </figure>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <span data-de="Korrigieren und anlegen">Correct and create it</span></button
+                <span data-de="Bearbeiter ändern …">Change the assignee …</span></button
               ><button type="button" class="wf-spec-btn">
                 <span data-de="In Jira öffnen">Open in Jira</span>
               </button>
@@ -866,6 +928,9 @@
           <article class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-result-title">
               <span data-mark="jira" data-size="16" aria-hidden="true"></span>
+              <span class="wf-state wf-state-warning"
+                ><span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ></span>
               <span data-de="Jira hat den Kommentar nicht zugelassen"
                 >Jira did not allow the comment</span
               >
@@ -890,6 +955,9 @@
           <article class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-result-title">
               <span data-mark="jira" data-size="16" aria-hidden="true"></span>
+              <span class="wf-state wf-state-warning"
+                ><span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ></span>
               <span data-de="Die Jira-Anmeldung ist abgelaufen">Sign-in to Jira has expired</span>
             </h3>
             <p data-de="Melde den Pod neu an. Deine Frage bleibt in der Eingabe.">
@@ -906,6 +974,9 @@
           <article class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-result-title">
               <span data-mark="jira" data-size="16" aria-hidden="true"></span>
+              <span class="wf-state wf-state-warning"
+                ><span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ></span>
               <span data-de="Der Kommentar steht vielleicht schon in Jira"
                 >The comment may already be in Jira</span
               >
@@ -931,8 +1002,7 @@
             <dl class="wf-spec-facts">
               <dt data-de="Offen">Open</dt>
               <dd>
-                <span data-de="3 Tickets">3 tickets</span> ·
-                <a href="#jira"><span data-de="anzeigen">show them</span></a>
+                <a href="#jira"><span data-de="3 Tickets">3 tickets</span></a>
               </dd>
               <dt data-de="Aufwand">Effort</dt>
               <dd>
@@ -996,6 +1066,9 @@
           <article class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-result-title">
               <span data-mark="github" data-size="16" aria-hidden="true"></span>
+              <span class="wf-state wf-state-warning"
+                ><span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ></span>
               <span data-de="GitHub zeigt kein Repository oscharko-dev/kieko"
                 >GitHub shows no repository oscharko-dev/kieko</span
               >
@@ -1014,6 +1087,9 @@
           <article class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-result-title">
               <span data-mark="github" data-size="16" aria-hidden="true"></span>
+              <span class="wf-state wf-state-warning"
+                ><span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ></span>
               <span data-de="Der Kommentar wurde nicht gesendet">The comment was not sent</span>
             </h3>
             <p data-de="Dieses Token darf Pull Requests lesen, aber nicht kommentieren.">
@@ -1033,6 +1109,9 @@
           <article class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-result-title">
               <span data-mark="github" data-size="16" aria-hidden="true"></span>
+              <span class="wf-state wf-state-warning"
+                ><span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ></span>
               <span data-de="GitHub nimmt das Token nicht mehr an"
                 >GitHub no longer accepts the token</span
               >
@@ -1071,8 +1150,8 @@
             <p data-de="Zu viele Anfragen. Ab 14:32 kann Keiko wieder fragen.">
               Too many requests. Keiko can ask again from 14:32.
             </p>
-            <p class="wf-spec-meta" data-de="Was oben steht, ist von 14:20.">
-              What you see above is from 14:20.
+            <p class="wf-spec-meta" data-de="Gezeigt wird der Stand von 14:20.">
+              Shown is the state of 14:20.
             </p>
           </article>
           <article class="wf-spec-card wf-spec-stack">
@@ -1092,6 +1171,9 @@
           <article class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-result-title">
               <span data-mark="github" data-size="16" aria-hidden="true"></span>
+              <span class="wf-state wf-state-warning"
+                ><span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ></span>
               <span data-de="Der Kommentar steht vielleicht schon auf GitHub"
                 >The comment may already be on GitHub</span
               >
@@ -1118,15 +1200,20 @@
           </div>
           <h2 data-de="Die Taste sagt, was geschieht">The button says what happens</h2>
           <p
-            data-de="Eine Erlaubnis für den Agenten (Befehl, Dateiänderung, Push der Aufgabe) beantwortest du mit „Einmal erlauben“. Ein Schritt, der etwas Gelesenes unter deinem Namen veröffentlicht, steht mit diesem Schritt auf der Taste. Jira-Karten folgen derselben Regel."
+            data-de="Eine Erlaubnis für den Agenten (Befehl, Dateiänderung, Push der Aufgabe) beantwortest du mit „Einmal erlauben“. Veröffentlicht ein Schritt etwas unter deinem Namen, nennt die Taste diesen Schritt und hat keine Zifferntaste: Er braucht einen Klick. Nach einem Nein ersetzt eine Zeile die Frage. Jira-Karten folgen derselben Regel."
           >
             A permission for the agent (a command, a file change, a push of the task) is answered
-            with &quot;Allow once&quot;. A step that publishes something you have read in your name
-            names that step on the button. Jira cards follow the same rule.
+            with &quot;Allow once&quot;. A step that publishes something in your name names that
+            step on the button and has no number key: it takes a click. After a no, one row replaces
+            the question. Jira cards follow the same rule.
           </p>
         </div>
         <div class="wf-approval wf-spec-columns" id="cr-asks">
           <article class="wf-spec-card wf-spec-decision wf-spec-stack" id="cr-ask-comment">
+            <p class="wf-state wf-state-warning">
+              <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ><span data-de="Wartet auf dich">Waits for you</span>
+            </p>
             <h3 data-de="Darf Keiko diesen Kommentar zu #412 senden?">
               May Keiko send this comment on #412?
             </h3>
@@ -1139,47 +1226,55 @@
             </p>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <kbd class="wf-spec-key">1</kbd>
                 <span data-de="Kommentar senden">Send comment</span></button
               ><button type="button" class="wf-spec-btn">
-                <kbd class="wf-spec-key">2</kbd> <span data-de="Nicht senden">Don't send</span>
+                <span data-de="Nicht senden">Don't send</span>
               </button>
             </div>
           </article>
           <article class="wf-spec-card wf-spec-decision wf-spec-stack">
+            <p class="wf-state wf-state-warning">
+              <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ><span data-de="Wartet auf dich">Waits for you</span>
+            </p>
             <h3 data-de="Darf Keiko #412 in dev zusammenführen?">May Keiko merge #412 into dev?</h3>
             <p
               class="wf-spec-meta"
-              data-de="14 von 14 Prüfungen bestanden · Freigabe von 1 · Stand 3f2a91c. Ändert sich der Branch vorher, fragt Keiko neu."
+              data-de="14 von 14 Prüfungen bestanden · 1 Freigabe · Stand 3f2a91c. Ändert sich der Branch vorher, fragt Keiko neu."
             >
-              14 of 14 checks passed · approved by 1 · head 3f2a91c. If the branch changes first,
-              Keiko asks again.
+              14 of 14 checks passed · 1 approval · head 3f2a91c. If the branch changes first, Keiko
+              asks again.
             </p>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <kbd class="wf-spec-key">1</kbd>
                 <span data-de="Pull Request zusammenführen">Merge pull request</span></button
               ><button type="button" class="wf-spec-btn">
-                <kbd class="wf-spec-key">2</kbd>
                 <span data-de="Nicht zusammenführen">Don't merge</span>
               </button>
             </div>
           </article>
           <article class="wf-spec-card wf-spec-decision wf-spec-stack">
+            <p class="wf-state wf-state-warning">
+              <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ><span data-de="Wartet auf dich">Waits for you</span>
+            </p>
             <h3 data-de="Darf Keiko die 2 fehlgeschlagenen Jobs neu starten?">
               May Keiko run the 2 failed jobs again?
             </h3>
             <code>unit-tests (ubuntu) · e2e (windows)</code>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <kbd class="wf-spec-key">1</kbd>
                 <span data-de="Jobs neu starten">Run failed jobs</span></button
               ><button type="button" class="wf-spec-btn">
-                <kbd class="wf-spec-key">2</kbd> <span data-de="Nicht starten">Don't run</span>
+                <span data-de="Nicht starten">Don't run</span>
               </button>
             </div>
           </article>
           <article class="wf-spec-card wf-spec-decision wf-spec-stack">
+            <p class="wf-state wf-state-warning">
+              <span class="ico" data-licon="alert" data-size="14" aria-hidden="true"></span
+              ><span data-de="Wartet auf dich">Waits for you</span>
+            </p>
             <h3 data-de="Darf Keiko PORTAL-3 ändern?">May Keiko change PORTAL-3?</h3>
             <dl class="wf-spec-facts">
               <dt data-de="Priorität">Priority</dt>
@@ -1195,10 +1290,9 @@
             </p>
             <div class="wf-spec-actions">
               <button type="button" class="wf-spec-btn wf-spec-primary">
-                <kbd class="wf-spec-key">1</kbd>
                 <span data-de="Ticket ändern">Change ticket</span></button
               ><button type="button" class="wf-spec-btn">
-                <kbd class="wf-spec-key">2</kbd> <span data-de="Nicht ändern">Don't change</span>
+                <span data-de="Nicht ändern">Don't change</span>
               </button>
             </div>
           </article>
@@ -1207,11 +1301,8 @@
               <span data-mark="github" data-size="16" aria-hidden="true"></span>
               <span data-de="Nicht an GitHub gesendet">Not sent to GitHub</span>
             </h3>
-            <p
-              class="wf-spec-meta"
-              data-de="Eine Karte sagt es einmal; die Fragekarte klappt zu dieser Zeile zusammen."
-            >
-              One card says it once; the question card folds into this row.
+            <p class="wf-spec-meta" data-de="Dein Kommentar wurde nicht gesendet.">
+              Your comment was not sent.
             </p>
           </article>
         </div>
@@ -1221,9 +1312,10 @@
           <div class="num" data-de="07 — WAS DIE KARTEN LESEN">07 — WHAT THE CARDS READ</div>
           <h2 data-de="Felder und Grenzen">Fields and limits</h2>
           <p
-            data-de="Alles oben stammt aus dokumentierten GitHub-Feldern; das meiste liest Keiko schon heute."
+            data-de="Die GitHub-Karten nutzen dokumentierte GitHub-Felder, die Keiko größtenteils schon liest. Die Jira-Karten nutzen, was der Jira-Pod liest."
           >
-            Everything above comes from documented GitHub fields; most are read by Keiko today.
+            The GitHub cards use documented GitHub fields, most of which Keiko reads today. The Jira
+            cards use what the Jira Pod reads.
           </p>
         </div>
         <div
@@ -1231,6 +1323,7 @@
           tabindex="0"
           role="region"
           aria-label="Fields the cards read"
+          data-de-label="Felder, die die Karten lesen"
           style="padding: 8px 24px"
         >
           <table class="tbl">
@@ -1247,7 +1340,7 @@
                 <td data-de="Titel, Nummer, Status, Entwurf, zusammengeführt">
                   Title, number, state, draft, merged
                 </td>
-                <td class="mono">title, number, state, draft, merged_at</td>
+                <td class="mono">title, number, state, draft, merged</td>
                 <td class="mono">projections.ts</td>
                 <td data-de="heute">today</td>
               </tr>
@@ -1275,8 +1368,8 @@
                 </td>
                 <td class="mono">annotations, job log</td>
                 <td class="mono">git-ci-failure-context (32 entries, 16 KB, marked untrusted)</td>
-                <td data-de="Server heute, keine Ansicht zeigt sie">
-                  server today, no screen shows them
+                <td data-de="heute im Chat; noch nicht in der Workbench">
+                  today in the chat; not yet in the Workbench
                 </td>
               </tr>
               <tr>
@@ -1309,7 +1402,9 @@
                 </td>
                 <td class="mono">reviewThreads.isResolved, isOutdated</td>
                 <td class="mono">github-provider</td>
-                <td data-de="heute im Chat">today in the chat</td>
+                <td data-de="offen und erledigt heute im Chat; veraltet gelesen, nicht gezeigt">
+                  open and resolved today in the chat; outdated read, not shown
+                </td>
               </tr>
               <tr>
                 <td data-de="Anfragelimit: ab wann wieder">Rate limit: when to ask again</td>
@@ -1343,6 +1438,9 @@
       if (new URLSearchParams(location.search).get("lang") === "de") {
         document.querySelectorAll("#main [data-de]").forEach(function (node) {
           node.textContent = node.dataset.de;
+        });
+        document.querySelectorAll("#main [data-de-label]").forEach(function (node) {
+          node.setAttribute("aria-label", node.dataset.deLabel);
         });
         document.documentElement.lang = "de";
       }
