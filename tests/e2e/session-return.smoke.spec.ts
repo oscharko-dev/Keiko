@@ -160,11 +160,18 @@ for (const [name, signedOut] of [
     const unlock = await lockSession(page, signedOut);
     await page.goto("/");
     const { files, chatWindow } = scopeViews(page);
-    await expect(files.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    await expect(
+      files.getByRole("button", { name: /^(?:Connect browser|Browser verbinden)$/u }),
+    ).toBeVisible();
+    // A reload would drop the mark.
+    await page.evaluate(() => {
+      document.documentElement.setAttribute("data-same-page", "");
+    });
     unlock();
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(files.locator('.tr-dir-enter[data-path="docs"]')).toBeVisible();
     await expect(chatWindow.getByRole("textbox")).toBeVisible();
     await expect(chatWindow.locator(".scope-pill")).toHaveText(/Folder:|Ordner:/u);
+    await expect(page.locator("html[data-same-page]")).toBeAttached();
   });
 }
