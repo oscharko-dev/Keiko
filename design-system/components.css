@@ -1513,6 +1513,10 @@ output > .c-msg-tx {
   gap: 4px 8px;
   padding: 4px 6px 2px;
 }
+/* A quiet button has no box to see, so its label starts on the text edge: pull by its border and padding. */
+.c-fold-actions:has(> .c-btn--ghost:first-child) {
+  margin-inline-start: -11px;
+}
 .c-fold-pick {
   display: flex;
   gap: 8px;

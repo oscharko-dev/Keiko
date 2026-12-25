@@ -272,6 +272,17 @@ describe("depth on demand", () => {
     expect(faultsOf(parse(html)).join("\n")).toContain(fault);
   });
 
+  it("starts the label of a quiet first button on the text edge of its level", () => {
+    const css = read("components.css");
+    const rule = (selector: string): string => css.split(`\n${selector} {`)[1]?.split("}")[0] ?? "";
+    const border = /border: (\d+)px/.exec(rule(".c-btn"))?.[1];
+    const padding = /padding: 0 (\d+)px/.exec(rule(".c-btn--sm"))?.[1];
+    const pull = /margin-inline-start: -(\d+)px/.exec(
+      rule(".c-fold-actions:has(> .c-btn--ghost:first-child)"),
+    )?.[1];
+    expect(Number(pull)).toBe(Number(border) + Number(padding));
+  });
+
   it("opens and closes its own line from the name and from the arrow, never from a button", () => {
     document.body.innerHTML = fold({
       id: "outer",
