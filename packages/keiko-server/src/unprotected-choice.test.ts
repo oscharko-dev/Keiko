@@ -66,6 +66,19 @@ describe("the person's answer to working without the Windows sandbox", () => {
     ).toMatchObject({ correlationId: "corr-asking-start" });
   });
 
+  it("logs a later answer that no start waits for under its own request", async () => {
+    askForRuns();
+    const decline = { ...ALLOW_RUNS, decision: "decline" };
+    expect([(await put(decline)).status, (await put(decline)).status]).toEqual([200, 200]);
+    const answers = log.events.filter(
+      (event) => event.op === "runtime.process-guard.choice-answered",
+    );
+    expect(answers.map(({ correlationId }) => correlationId)).toEqual([
+      "corr-asking-start",
+      "corr-unprotected-choice",
+    ]);
+  });
+
   it("takes no answer from a caller without a paired browser session", async () => {
     askForRuns();
     expect((await put(ALLOW_RUNS, "")).status).toBe(403);

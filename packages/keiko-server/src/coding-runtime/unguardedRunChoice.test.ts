@@ -156,22 +156,33 @@ describe("the answer to working without the Windows sandbox (ADR-0043 D21)", () 
     expect(unguardedCheckAnswer(undefined)).toBe("allow");
   });
 
-  it.each(["before its wait noticed", "after its wait ended"])(
-    "takes a no to a run's checks after another window's yes, %s",
-    (moment) => {
-      openUnguardedCheckQuestion("run-checks-1", "spawn-refused", log);
-      const answer = { subject: "check", runId: "run-checks-1" } as const;
-      expect(answerUnguardedChoice({ ...answer, decision: "allow" }, log)).toBe(true);
-      expect(unguardedCheckAnswer("run-checks-1")).toBe("allow");
-      if (moment.startsWith("after")) closeUnguardedCheckQuestion("run-checks-1");
-      // An answered question takes no second yes, and the no counts for what has not started.
-      expect(answerUnguardedChoice({ ...answer, decision: "allow" }, log)).toBe(false);
-      expect(answerUnguardedChoice({ ...answer, decision: "decline" }, log)).toBe(true);
-      expect(unguardedCheckAnswer("run-checks-1")).toBe("decline");
-      expect(unguardedCheckAnswer("run-checks-2")).toBe("allow");
-      expect([ended("allow"), ended("decline")]).toEqual([["run-checks-1"], ["run-checks-1"]]);
-    },
-  );
+  it("takes a no to a run's checks after another window's yes to the same question", () => {
+    openUnguardedCheckQuestion("run-checks-1", "spawn-refused", log);
+    const answer = { subject: "check", runId: "run-checks-1" } as const;
+    expect(answerUnguardedChoice({ ...answer, decision: "allow" }, log)).toBe(true);
+    expect(unguardedCheckAnswer("run-checks-1")).toBe("allow");
+    // An answered question takes no second yes, and the no counts for what has not started.
+    expect(answerUnguardedChoice({ ...answer, decision: "allow" }, log)).toBe(false);
+    expect(answerUnguardedChoice({ ...answer, decision: "decline" }, log)).toBe(true);
+    expect(unguardedCheckAnswer("run-checks-1")).toBe("decline");
+    expect(unguardedCheckAnswer("run-checks-2")).toBe("allow");
+    expect([ended("allow"), ended("decline")]).toEqual([["run-checks-1"], ["run-checks-1"]]);
+  });
+
+  it("takes a no to a run's checks after its wait ended on another run's yes", () => {
+    openUnguardedCheckQuestion("run-checks-1", "spawn-refused", log);
+    openUnguardedCheckQuestion("run-checks-2", "spawn-refused", log);
+    const yes = { subject: "check", decision: "allow", runId: "run-checks-2" } as const;
+    const no = { subject: "check", decision: "decline", runId: "run-checks-1" } as const;
+    expect(answerUnguardedChoice(yes, log)).toBe(true);
+    // This run's own question is still open: only the end of its wait closes it, and then a yes to
+    // it counts for nothing.
+    closeUnguardedCheckQuestion("run-checks-1");
+    expect(answerUnguardedChoice({ ...no, decision: "allow" }, log)).toBe(false);
+    expect(answerUnguardedChoice(no, log)).toBe(true);
+    expect(unguardedCheckAnswer("run-checks-1")).toBe("decline");
+    expect([ended("allow"), ended("decline")]).toEqual([["run-checks-2"], ["run-checks-1"]]);
+  });
 
   it("shows the answer in the timeline of every start that asked, once", () => {
     ask("spawn-refused", "start-corr-a");
@@ -183,6 +194,21 @@ describe("the answer to working without the Windows sandbox (ADR-0043 D21)", () 
     answerUnguardedChoice({ subject: "run", decision: "allow" }, log);
     expect(ended("allow")).toEqual(["start-corr-c"]);
   });
+
+  // Two windows show the question: the answer of the second is not the end of a start that is over.
+  it.each(["allow", "decline"] as const)(
+    "logs a later %s, which no start waits for, under its own request",
+    (decision) => {
+      ask("spawn-refused", "start-corr-a");
+      ask("spawn-refused", "start-corr-b");
+      answerUnguardedChoice({ subject: "run", decision: "decline" }, log, "answer-corr-1");
+      expect(ended("decline")).toEqual(["start-corr-a", "start-corr-b"]);
+      log.events.length = 0;
+      expect(answerUnguardedChoice({ subject: "run", decision }, log, "answer-corr-2")).toBe(true);
+      expect(ended(decision)).toEqual(["answer-corr-2"]);
+      expect(unguardedAllowed("run")).toBe(decision === "allow");
+    },
+  );
 
   it("keeps the newest starts when very many ask before anybody answers", () => {
     for (let start = 1; start <= 33; start += 1)

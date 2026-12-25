@@ -69,7 +69,7 @@ export async function handlePutUnprotectedChoice(
   const answer = parsedAnswer({ ...body });
   if (answer === undefined)
     return refused(400, "BAD_REQUEST", "The answer must allow or decline one question.", ctx);
-  if (!answerUnguardedChoice(answer, deps.activityLog))
+  if (!answerUnguardedChoice(answer, deps.activityLog, ctx.correlationId))
     return refused(409, "UNPROTECTED_CHOICE_NOT_ASKED", "Keiko is not asking this.", ctx);
   return {
     status: 200,

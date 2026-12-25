@@ -43,6 +43,7 @@ import type { DraftDeliveryRecord } from "@oscharko-dev/keiko-contracts/runtime/
 import type { ReadinessSnapshot } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { isMcpServerName } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import { NEVER_WORKED_CODE, NEVER_WORKED_STATE } from "./codingRunNeverWorked.js";
 import type { CodingRunAdmittedIdentities } from "./codingJiraPodBinding.js";
 import type { InterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import {
@@ -107,12 +108,6 @@ const SETTLED = new Set<CodingWorkbenchRuntimeStateName>([
 // A run whose end was never proven is over as well: it keeps its own state as the note about that
 // and is closed in the same write (ADR-0137 D5). No later run waits for it.
 const CLOSED = new Set<CodingWorkbenchRuntimeStateName>([...SETTLED, "recovery-required"]);
-
-/**
- * What the `failure_code` column of a `cancelled` run holds when Windows refused the sandbox helper
- * at its launch and the person had to be asked. No other cancellation stores a code.
- */
-const NEVER_WORKED_CODE = "runtime-supervisor-refused" satisfies CodingWorkbenchRuntimeFailureCode;
 
 type RunEnd = Pick<CodingRuntimeSnapshot, "state" | "terminalAt">;
 type RunWork = RunEnd & Pick<CodingRuntimeSnapshot, "runId">;
@@ -1062,7 +1057,7 @@ function failureFromRow(
   row: Row,
 ): Pick<CodingRuntimeSnapshot, "failureCode" | "recoveryCause" | "neverWorked"> {
   if (row.failure_code === null) return {};
-  if (row.state === "cancelled" && row.failure_code === NEVER_WORKED_CODE)
+  if (row.state === NEVER_WORKED_STATE && row.failure_code === NEVER_WORKED_CODE)
     return { neverWorked: true };
   return row.state === "recovery-required" && row.failure_code !== "recovery-required"
     ? { failureCode: "recovery-required", recoveryCause: row.failure_code }

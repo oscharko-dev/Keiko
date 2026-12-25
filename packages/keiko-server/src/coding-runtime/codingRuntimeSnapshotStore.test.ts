@@ -1738,6 +1738,42 @@ describe("a run whose launch met the question about its sandbox", () => {
       );
   });
 
+  it("leaves the note about a half restored folder in Coding History", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const history = buildUiStoreOverDatabase(db).codingHistory;
+    if (history === undefined) throw new Error("Coding History store missing");
+    const s = createCodingRuntimeSnapshotStore(db);
+    const task = history.create({
+      projectPath: process.cwd(),
+      title: "Half restored",
+      modelId: "coding",
+      workspaceId: "ws_half",
+      taskId: "task_half",
+      branch: "",
+      operatorDigest: "a".repeat(64),
+    });
+    const note = (): unknown => {
+      const { latestRunId, rollbackIncomplete } = history.get(task.id) ?? {};
+      return [latestRunId, rollbackIncomplete];
+    };
+    s.create(snapshot("run-worked"));
+    history.bindRun(task.id, "run-worked");
+    s.transition("run-worked", { ...ended, state: "succeeded" });
+    s.recordRollbackIncomplete?.("run-worked");
+    expect(note()).toEqual(["run-worked", true]);
+    s.create(snapshot("run-asked"));
+    history.bindRun(task.id, "run-asked");
+    s.transition("run-asked", { ...ended, neverWorked: true });
+    expect(note()).toEqual(["run-asked", true]);
+
+    // A run that was stopped after its start worked in the folder and settles the note.
+    s.create(snapshot("run-stopped"));
+    history.bindRun(task.id, "run-stopped");
+    s.transition("run-stopped", ended);
+    expect(note()).toEqual(["run-stopped", undefined]);
+  });
+
   it("gives its window back to the interrupted run it followed, and to no other run", () => {
     const s = store();
     s.create(snapshot("run-before"));
@@ -1753,5 +1789,17 @@ describe("a run whose launch met the question about its sandbox", () => {
       neverWorked: true,
     });
     expect(latestSettledRun(s)?.runId).toBe("run-alone");
+
+    // The run it followed ended by itself: there is no interrupted run to give the window back to.
+    s.create(snapshot("run-done"));
+    const done = { ...ended, state: "succeeded", updatedAt: "2026-07-13T10:03:00.000Z" } as const;
+    s.transition("run-done", done);
+    s.create({ ...snapshot("run-after"), predecessorRunId: "run-done" });
+    s.transition("run-after", {
+      ...ended,
+      updatedAt: "2026-07-13T10:04:00.000Z",
+      neverWorked: true,
+    });
+    expect(latestSettledRun(s)?.runId).toBe("run-after");
   });
 });

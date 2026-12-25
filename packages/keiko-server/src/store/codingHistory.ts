@@ -11,6 +11,7 @@ import type {
 import type { CodingWorkbenchRuntimeFailureCode } from "@oscharko-dev/keiko-contracts";
 import type { NewChatMessage, UiStore } from "./types.js";
 import { invalidRequest, notFound } from "./errors.js";
+import { NEVER_WORKED_CODE, NEVER_WORKED_STATE } from "../coding-runtime/codingRunNeverWorked.js";
 import { listRecentMessageRows } from "./messages.js";
 import {
   chatToolTranscriptOccupancy,
@@ -340,7 +341,8 @@ function closeRunNote(db: DatabaseSync, id: string, runId: string, at: string): 
 
 /**
  * The task's newest run. An imported task's only run is the synthetic one its import bound, which
- * is no run to continue, so it is named only as the task's origin (#3904 AC4).
+ * is no run to continue, so it is named only as the task's origin (#3904 AC4). Whether files were
+ * left half restored is what the newest run that worked says.
  */
 function latestRun(
   db: DatabaseSync,
@@ -348,9 +350,7 @@ function latestRun(
 ): Pick<CodingHistoryTask, "latestRunId" | "origin" | "rollbackIncomplete"> {
   const latest = db
     .prepare(
-      `SELECT r.run_id, s.rollback_incomplete FROM coding_history_runs r
-       LEFT JOIN coding_runtime_snapshots s ON s.run_id = r.run_id
-       WHERE r.chat_id = ? ORDER BY r.sequence DESC LIMIT 1`,
+      `SELECT run_id FROM coding_history_runs WHERE chat_id = ? ORDER BY sequence DESC LIMIT 1`,
     )
     .get(id);
   if (typeof latest?.run_id !== "string") return {};
@@ -358,8 +358,20 @@ function latestRun(
     ? { origin: "imported" }
     : {
         latestRunId: latest.run_id,
-        ...(latest.rollback_incomplete === 1 ? { rollbackIncomplete: true } : {}),
+        ...(lastWorkLeftHalfRestored(db, id) ? { rollbackIncomplete: true } : {}),
       };
+}
+
+function lastWorkLeftHalfRestored(db: DatabaseSync, id: string): boolean {
+  const worked = db
+    .prepare(
+      `SELECT s.rollback_incomplete FROM coding_history_runs r
+       LEFT JOIN coding_runtime_snapshots s ON s.run_id = r.run_id
+       WHERE r.chat_id = ? AND NOT (s.state IS ? AND s.failure_code IS ?)
+       ORDER BY r.sequence DESC LIMIT 1`,
+    )
+    .get(id, NEVER_WORKED_STATE, NEVER_WORKED_CODE);
+  return worked?.rollback_incomplete === 1;
 }
 
 function runBefore(db: DatabaseSync, runId: string): string | undefined {

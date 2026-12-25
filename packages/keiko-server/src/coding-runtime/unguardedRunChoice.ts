@@ -123,12 +123,6 @@ export type ConfirmRunProtection = (
   correlationId: string | undefined,
 ) => Promise<void>;
 
-interface RunQuestion {
-  readonly reason: CodingWorkbenchUnprotectedReason;
-  /** A person said no to it. It stays open for the starts that come after. */
-  readonly declined: boolean;
-}
-
 /** A start that was refused with the question. */
 interface RefusedStart {
   readonly reason: CodingWorkbenchUnprotectedReason;
@@ -148,7 +142,8 @@ interface CheckQuestion {
 const MAX_REFUSED_STARTS = 32;
 
 let allowed: UnguardedSubject | undefined;
-let runQuestion: RunQuestion | undefined;
+// Why Keiko asks about runs. A no keeps it: the starts that come after can still hear a yes.
+let runQuestion: CodingWorkbenchUnprotectedReason | undefined;
 let runRefusals = 0;
 const refusedStarts = new Map<string, RefusedStart>();
 const checkQuestions = new Map<string, CheckQuestion>();
@@ -180,7 +175,7 @@ function recordAsked(
 function recordEnded(
   subject: UnguardedSubject,
   decision: (typeof UNGUARDED_ENDINGS)[number],
-  correlationId: string,
+  correlationId: string | undefined,
   activityLog: ServerLogSink | undefined,
 ): void {
   (activityLog ?? processServerLogSink()).write(
@@ -192,26 +187,24 @@ function recordEnded(
   );
 }
 
-// The answer counts for every start that asked, so each of their timelines shows it.
+// The first answer ends the question for every start that waits, so each of their timelines shows it
+// once and a later answer is not theirs. Tells how many starts it reached.
 function recordRunQuestionEnded(
   decision: (typeof UNGUARDED_ENDINGS)[number],
   activityLog: ServerLogSink | undefined,
-): void {
-  for (const [correlationId, { waits }] of refusedStarts)
-    if (waits) recordEnded("run", decision, correlationId, activityLog);
-}
-
-function answeredStarts(): void {
-  for (const [correlationId, { reason }] of refusedStarts)
+): number {
+  const waiting = [...refusedStarts].filter(([, { waits }]) => waits);
+  for (const [correlationId, { reason }] of waiting) {
+    recordEnded("run", decision, correlationId, activityLog);
     refusedStarts.set(correlationId, { reason, waits: false });
+  }
+  return waiting.length;
 }
 
 function noteRefusedStart(
   correlationId: string | undefined,
   reason: CodingWorkbenchUnprotectedReason,
 ): void {
-  // Starts that heard a no are over: a later answer is not theirs.
-  if (runQuestion?.declined !== false) answeredStarts();
   const id = correlationId ?? UNKNOWN_CORRELATION_ID;
   refusedStarts.delete(id);
   refusedStarts.set(id, { reason, waits: true });
@@ -228,7 +221,7 @@ export function requireUnguardedRunChoice(
   if (unguardedAllowed("run")) return;
   const reason = unprotectedReasonOf(outcome);
   noteRefusedStart(correlationId, reason);
-  runQuestion = { reason, declined: false };
+  runQuestion = reason;
   runRefusals += 1;
   recordAsked("run", outcome, correlationId, activityLog);
   throw new UnguardedChoiceRequiredError(reason);
@@ -244,7 +237,7 @@ export function settleUnguardedRunQuestion(
   activityLog?: ServerLogSink,
 ): void {
   if (runQuestion === undefined || runRefusals !== refusalsBefore) return;
-  if (!runQuestion.declined) recordRunQuestionEnded("withdrawn", activityLog);
+  recordRunQuestionEnded("withdrawn", activityLog);
   runQuestion = undefined;
 }
 
@@ -255,7 +248,7 @@ export function unguardedRunRefusals(): number {
 
 /** Why Keiko asks about runs; undefined before the first refusal and once the question ended. */
 export function unguardedRunQuestion(): CodingWorkbenchUnprotectedReason | undefined {
-  return runQuestion?.reason;
+  return runQuestion;
 }
 
 /**
@@ -337,22 +330,26 @@ function applyAnswer(answer: UnguardedAnswer): void {
     const question = checkQuestions.get(answer.runId);
     if (question !== undefined)
       checkQuestions.set(answer.runId, { ...question, state: "declined" });
-  } else if (runQuestion !== undefined) runQuestion = { ...runQuestion, declined: true };
+  }
 }
 
 /**
  * Takes the person's answer. An answer to a question this process does not ask counts for nothing: a
  * page left open over a restart allows nothing nobody has read, and a no to a start that comes after
- * another window's yes is told so: it ends that start alone, never the yes.
+ * another window's yes is told so: it ends that start alone, never the yes. An answer that no start
+ * waits for any more, given after another window's no, is logged under `correlationId`, the request
+ * that brought it.
  */
 export function answerUnguardedChoice(
   answer: UnguardedAnswer,
   activityLog?: ServerLogSink,
+  correlationId?: string,
 ): boolean {
   if (!questionStands(answer)) return false;
   applyAnswer(answer);
   if (answer.subject === "check") recordEnded("check", answer.decision, answer.runId, activityLog);
-  else recordRunQuestionEnded(answer.decision, activityLog);
+  else if (recordRunQuestionEnded(answer.decision, activityLog) === 0)
+    recordEnded("run", answer.decision, correlationId, activityLog);
   return true;
 }
 

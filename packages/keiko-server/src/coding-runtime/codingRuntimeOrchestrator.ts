@@ -136,6 +136,7 @@ import {
   sameDraftRecoveryTask,
 } from "./codingRuntimeDraftDeliverySource.js";
 import { reviewableResearchAsk } from "./researchApprovalIssuance.js";
+import { lastWorkedRun } from "./codingRunNeverWorked.js";
 import type { BoundWorkspaceView } from "../task-workspace/types.js";
 import { readCodingRuntimeWorkspaceSelection } from "./codingRuntimeWorkspaceAdmission.js";
 import {
@@ -5768,12 +5769,10 @@ export class CodingRuntimeOrchestrator {
     const { history, snapshots } = this.deps;
     const latestId = history?.previousRunId(taskId);
     const latest = latestId === undefined ? undefined : snapshots.get(latestId);
-    // A run that never worked leaves the task where the run before it left it.
-    let worked = latest;
-    while (worked?.neverWorked === true) {
-      const beforeId = history?.runBefore(worked.runId);
-      worked = beforeId === undefined ? undefined : snapshots.get(beforeId);
-    }
+    const worked = lastWorkedRun(latest, ({ runId }) => {
+      const beforeId = history?.runBefore(runId);
+      return beforeId === undefined ? undefined : snapshots.get(beforeId);
+    });
     return worked ?? latest;
   }
 
@@ -6640,12 +6639,13 @@ export class CodingRuntimeOrchestrator {
     snapshot: CodingRuntimeSnapshot,
     conversationId: string | undefined,
   ): string | undefined {
-    const candidate =
-      this.settledRunId === undefined ? undefined : this.deps.snapshots.get(this.settledRunId);
-    if (!eligibleFailedLineageCandidate(snapshot, candidate)) return undefined;
-    const lineage = draftDeliveryLineageRecord(candidate, (runId) =>
-      this.deps.snapshots.get(runId),
+    const { snapshots } = this.deps;
+    const settled = this.settledRunId === undefined ? undefined : snapshots.get(this.settledRunId);
+    const candidate = lastWorkedRun(settled, ({ predecessorRunId }) =>
+      predecessorRunId === undefined ? undefined : snapshots.get(predecessorRunId),
     );
+    if (!eligibleFailedLineageCandidate(snapshot, candidate)) return undefined;
+    const lineage = draftDeliveryLineageRecord(candidate, (runId) => snapshots.get(runId));
     if (lineage === undefined || !isInterruptedRun(lineage.snapshot)) return undefined;
     if (
       conversationId !== undefined &&
@@ -6654,7 +6654,7 @@ export class CodingRuntimeOrchestrator {
       )
     )
       return undefined;
-    const source = this.deps.snapshots.getLastSuccessfulVerifiedCommit?.(lineage.snapshot.runId);
+    const source = snapshots.getLastSuccessfulVerifiedCommit?.(lineage.snapshot.runId);
     return localDraftDeliverySource(lineage.snapshot, lineage.record, source) === undefined
       ? undefined
       : candidate.runId;

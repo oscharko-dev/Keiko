@@ -1341,7 +1341,9 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
       ),
     ).rejects.toMatchObject({
       code: "VERIFICATION_RUNNER_UNAVAILABLE",
-      message: expect.stringContaining("allow it, then try again.") as string,
+      message: expect.stringMatching(
+        /restart Keiko or open the Coding Workbench again before you repeat .*`keiko verify` can be repeated at once\.$/u,
+      ) as string,
     });
     expect(removeDirectory).toHaveBeenCalledOnce();
     expect(records.map(({ source }) => source)).toEqual([

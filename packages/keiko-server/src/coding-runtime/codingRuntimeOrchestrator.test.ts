@@ -8067,6 +8067,22 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.rows.get("run-3")?.predecessorRunId).toBe("run-2");
   });
 
+  it("keeps that lineage past a start that only met the question about the sandbox", async () => {
+    const f = await failedSuccessorWithDraftLineage();
+    f.manager.start.mockResolvedValueOnce({
+      ok: false,
+      retryable: false,
+      failureCode: "unprotected-choice-required",
+    });
+    await f.orchestrator.start({ ...start, requestId: "request-3", issueRef: ISSUE_REF });
+    expect(f.rows.get("run-3")).toMatchObject({ state: "cancelled", predecessorRunId: "run-2" });
+    expect(f.rows.get("run-3")?.neverWorked).toBe(true);
+
+    await f.orchestrator.start({ ...start, requestId: "request-4", issueRef: ISSUE_REF });
+
+    expect(f.rows.get("run-4")?.predecessorRunId).toBe("run-2");
+  });
+
   it.each([
     ["task", (row: CodingRuntimeSnapshot) => ({ ...row, taskDigest: "5".repeat(64) })],
     ["workspace", (row: CodingRuntimeSnapshot) => ({ ...row, workspaceDigest: "6".repeat(64) })],
