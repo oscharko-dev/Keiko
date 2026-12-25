@@ -1859,11 +1859,19 @@ its own warning on the same correlation. Retrying with narrower grants requires 
 removal of every drive mapping, including stranded letters.
 
 `runtime.windows-start-check.completed` records, for one Windows start check, the closed
-`program`, its `outcome` and `durationMs`. A start without a check of its own says why in a
-`coding-runtime.windows-program-probe` line under its correlation id: the code `START_KNOWN` means
-that it used the answer of the last check, normally the one from the opening of the Workbench, and
-`OPENING_AWAITED` that it waited for that check while it still ran. The launch then prepares and
-starts its own copy, so a block since that check appears there.
+`program`, its `outcome` and `durationMs`. Before a run Keiko asks whether the supervisor starts. An
+answer it need not check for is recorded in a `coding-runtime.windows-program-probe` line under the
+start's correlation id: the code `START_KNOWN` means that the answer of the last check was used,
+normally the one from the opening of the Workbench, and `OPENING_AWAITED` that the start began to wait
+for that check while it still ran. When that check then ends without a verdict, or a launch outdates
+it meanwhile, the start's own check follows on the same correlation. A start while the previous run's
+Undo is still open asks twice, so it can show its own check and then `START_KNOWN`. After a yes to
+runs a start neither checks nor writes such a line, and a second start at the same time makes its own
+check. The launch then prepares and starts its own copy, so a block since that check appears there: as
+`runtime.process-guard.choice-asked` when Windows refuses the copy or its start, or as
+`runtime.confinement.failed` with `probe-silent-exit`, `probe-mismatch` or `probe-timeout` when the
+supervisor starts without proving itself. The run then fails, and the next start checks first and
+asks unless the supervisor starts.
 
 `project.launch-directory.seeded` records whether a start counted as opening its launch folder
 (`registered`) or left a known project as it was (`kept`).
@@ -1880,7 +1888,9 @@ records the person's `decision`. A question and its answer share one
 correlation id. For checks it is the run's. A question about a run is normally asked before the run
 exists and carries the start request's id; where only the launch met the refused program, it carries
 the run's. Each held start writes its own asked line. The first answer is written once for every start
-that waits; a later one that no start waits for carries the id of its own request. A yes lets every
+that waits; a later one that no start waits for carries the id of its own request. `withdrawn` means
+that Windows started the supervisor first, `superseded` that 32 newer starts were refused and Keiko
+no longer keeps this one. A yes lets every
 start of the same page go on. An asked line without an answer therefore does
 not show that nothing started: look for the run. A yes from earlier in the same Keiko process is not
 recorded again.

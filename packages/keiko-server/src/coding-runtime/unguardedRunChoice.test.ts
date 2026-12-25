@@ -213,11 +213,21 @@ describe("the answer to working without the Windows sandbox (ADR-0043 D21)", () 
   it("keeps the newest starts when very many ask before anybody answers", () => {
     for (let start = 1; start <= 33; start += 1)
       ask("spawn-refused", `start-corr-${String(start)}`);
+    // The one that is let go gets its end at once, and no second one with the answer.
+    expect(ended("superseded")).toEqual(["start-corr-1"]);
     answerUnguardedChoice({ subject: "run", decision: "allow" }, log);
     const answered = ended("allow");
     expect(answered).toHaveLength(32);
     expect(answered).not.toContain("start-corr-1");
     expect(answered).toContain("start-corr-33");
+  });
+
+  it("writes no second end for an answered start that newer ones replace", () => {
+    ask("spawn-refused", "start-corr-0");
+    answerUnguardedChoice({ subject: "run", decision: "decline" }, log);
+    for (let start = 1; start <= 32; start += 1)
+      ask("spawn-refused", `start-corr-${String(start)}`);
+    expect(ended("superseded")).toEqual([]);
   });
 
   it("logs a question that ends without an answer, and none that was declined", () => {

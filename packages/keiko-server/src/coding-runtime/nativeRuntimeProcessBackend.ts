@@ -339,6 +339,9 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   ): Promise<RuntimeProcessTree> {
     const verdict = await native.awaitWindowsLaunch(deadlineAtMs, admission.signal);
     if (verdict === "identified") return native;
+    // Stopped or out of time as well: the good answer kept from an earlier check is void, so the next
+    // start checks and asks instead of waiting for the same silent program again.
+    if (prepared.copy !== undefined) forgetWindowsProgramStart(prepared.copy.source);
     await native.terminateUnconfirmedWindowsStart(deadlineAtMs);
     if (verdict === "cancelled" || admission.signal.aborted) return native;
     recordWindowsStartupRefusal(this.options.activityLog, request.runId, verdict);

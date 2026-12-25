@@ -27,8 +27,11 @@ export type UnguardedSubject = (typeof UNGUARDED_SUBJECTS)[number];
 export const UNGUARDED_DECISIONS = ["allow", "decline"] as const;
 export type UnguardedDecision = (typeof UNGUARDED_DECISIONS)[number];
 
-/** How a question ended. `withdrawn`: Windows started the helper before the person answered. */
-const UNGUARDED_ENDINGS = ["allow", "decline", "withdrawn"] as const;
+/**
+ * How a question ended for a start. `withdrawn`: Windows started the helper before the person
+ * answered. `superseded`: so many newer starts wait that Keiko no longer keeps this one.
+ */
+const UNGUARDED_ENDINGS = ["allow", "decline", "withdrawn", "superseded"] as const;
 
 /** Why the helper is not there: what a start check found, as the closed words of the launch. */
 export const UNGUARDED_OUTCOMES = [
@@ -116,8 +119,10 @@ export class UnguardedChoiceRequiredError extends Error {
  * Asked before a start becomes a run: throws {@link UnguardedChoiceRequiredError} while the run
  * would need the person's yes. It settles when Windows starts the sandbox helper, when the person has
  * allowed working without it, and when no verdict was reached: the launch then checks the helper
- * itself and asks there. A check still going on is waited for. A helper that started at the last check
- * is not checked again: a block since then is found by the launch, which asks.
+ * itself. A helper that started at the last check is not checked again; without such an answer the
+ * check from the opening of the Workbench is waited for while it goes on. A block since then is found
+ * by the launch: it asks when Windows refuses the helper, and fails when the helper starts without
+ * proving itself. The next start then checks and asks.
  */
 export type ConfirmRunProtection = (
   signal: AbortSignal | undefined,
@@ -205,12 +210,16 @@ function recordRunQuestionEnded(
 function noteRefusedStart(
   correlationId: string | undefined,
   reason: CodingWorkbenchUnprotectedReason,
+  activityLog: ServerLogSink | undefined,
 ): void {
   const id = correlationId ?? UNKNOWN_CORRELATION_ID;
   refusedStarts.delete(id);
   refusedStarts.set(id, { reason, waits: true });
-  const [oldest] = refusedStarts.keys();
-  if (refusedStarts.size > MAX_REFUSED_STARTS && oldest !== undefined) refusedStarts.delete(oldest);
+  const [oldest] = refusedStarts;
+  if (refusedStarts.size <= MAX_REFUSED_STARTS || oldest === undefined) return;
+  const [oldestId, { waits }] = oldest;
+  refusedStarts.delete(oldestId);
+  if (waits) recordEnded("run", "superseded", oldestId, activityLog);
 }
 
 /** Lets a run go on without the sandbox only after the person allowed it; asks otherwise. */
@@ -221,7 +230,7 @@ export function requireUnguardedRunChoice(
 ): void {
   if (unguardedAllowed("run")) return;
   const reason = unprotectedReasonOf(outcome);
-  noteRefusedStart(correlationId, reason);
+  noteRefusedStart(correlationId, reason, activityLog);
   runQuestion = reason;
   runRefusals += 1;
   recordAsked("run", outcome, correlationId, activityLog);

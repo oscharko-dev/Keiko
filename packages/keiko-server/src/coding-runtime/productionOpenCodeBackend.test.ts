@@ -862,6 +862,72 @@ describe("production OpenCode backend composition", () => {
       });
     });
 
+    it("does not wait for a check that began before a launch asked", async () => {
+      await confirming(async ({ confirm, warm, probe, copy }) => {
+        const verdict = deferred<"started">();
+        probe.mockReturnValueOnce(verdict.promise).mockResolvedValue("spawn-refused");
+        warm("opening");
+        expect(() => {
+          requireUnguardedRunChoice("spawn-refused", "launch");
+        }).toThrow();
+        const waiting = confirm(undefined, "corr");
+        verdict.resolve("started");
+        await expect(waiting).rejects.toMatchObject({ reason: "blocked" });
+        expect(copy).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it.each(["asked", "remembered a refusal"])(
+      "checks itself when a launch %s while the start waited for the opening's check",
+      async (event) => {
+        await confirming(async ({ confirm, warm, probe, copy }) => {
+          const codes = programCodes();
+          const verdict = deferred<"started">();
+          probe.mockReturnValueOnce(verdict.promise).mockResolvedValue("spawn-refused");
+          warm("opening");
+          const waiting = confirm(undefined, "corr-waiting");
+          if (event === "asked")
+            expect(() => {
+              requireUnguardedRunChoice("spawn-refused", "launch");
+            }).toThrow();
+          else
+            rememberWindowsProgramRefusal(
+              { path: "helper", identity: "confirm" },
+              "probe-mismatch",
+            );
+          verdict.resolve("started");
+          await expect(waiting).rejects.toMatchObject({ reason: "blocked" });
+          expect(codes()).toEqual([["corr-waiting", "OPENING_AWAITED"]]);
+          expect(copy).toHaveBeenCalledTimes(2);
+        });
+      },
+    );
+
+    // Both checks share one limit: the start never waits for the second as long as for the first.
+    it("checks itself in the time left when the opening's check ends without a verdict", async () => {
+      vi.useFakeTimers({ toFake: ["performance"] });
+      const limits = vi.spyOn(AbortSignal, "timeout");
+      try {
+        await confirming(async ({ confirm, warm, probe, copy }) => {
+          let fail = (_error: Error): void => undefined;
+          const verdict = new Promise<"started">((_resolve, reject) => {
+            fail = reject;
+          });
+          probe.mockReturnValueOnce(verdict).mockResolvedValue("spawn-refused");
+          warm("opening");
+          const waiting = confirm(undefined, "corr");
+          vi.advanceTimersByTime(100_000);
+          fail(new Error("the check could not run"));
+          await expect(waiting).rejects.toMatchObject({ reason: "blocked" });
+          expect(copy).toHaveBeenCalledTimes(2);
+          expect(limits.mock.calls).toEqual([[120_000], [20_000]]);
+        });
+      } finally {
+        limits.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
     it("checks a started helper again once a launch found it blocked", async () => {
       await confirming(async ({ confirm, probe }) => {
         probe.mockResolvedValue("started");

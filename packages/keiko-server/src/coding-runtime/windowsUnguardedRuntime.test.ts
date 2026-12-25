@@ -1300,7 +1300,7 @@ function jobReply(kind: 1 | 2, count = 0): Buffer {
   return packet;
 }
 
-function actualWindowsStart(): {
+function actualWindowsStart(probe: Parameters<typeof windowsSetup>[0] = "started"): {
   readonly setup: WindowsSetup;
   readonly os: ReturnType<typeof fakeHost>;
   readonly child: EventEmitter;
@@ -1310,7 +1310,7 @@ function actualWindowsStart(): {
   readonly kill: ReturnType<typeof vi.fn>;
 } {
   const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
-  const setup = windowsSetup("started", os.host, true);
+  const setup = windowsSetup(probe, os.host, true);
   const controlInput = new PassThrough();
   const controlOutput = new PassThrough();
   const kill = vi.fn();
@@ -2624,6 +2624,83 @@ describe("the helper launch probe", () => {
     // The good answer from the opening is void now: the next start checks and asks by itself.
     await expect(start.confirm(undefined, "next")).rejects.toMatchObject({ reason: "blocked" });
     expect(createProcess).toHaveBeenCalledTimes(3);
+  });
+
+  // Some application control lets the process be created and keeps its program silent. The answer from
+  // the opening must not send every later start into the same wait (ADR-0043 D21).
+  it.each(["stays silent until the limit", "is stopped before it answered"])(
+    "asks at the next start after a launch whose helper %s",
+    async (ending) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        resetUnguardedChoice();
+        const opening = quietHelperProbe();
+        createProcess.mockReturnValueOnce(opening);
+        opening.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+        const { packet, setup, os } = actualWindowsStart(probeWindowsHelperLaunch);
+        const start = windowsStartChecks(
+          setup.paths.helper,
+          createHash("sha256").update("helper").digest("hex"),
+        );
+        await start.confirm(undefined, "first");
+        const stop = new AbortController();
+        const launching = setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+          ...admission,
+          signal: stop.signal,
+        });
+        await packet;
+        if (ending.startsWith("is stopped")) stop.abort();
+        await vi.advanceTimersByTimeAsync(WINDOWS_SUPERVISOR_LAUNCH_MS + 2_000);
+        expect((await launching)?.ok).toBe(true);
+        expect(unguardedRunQuestion()).toBeUndefined();
+
+        const silent = quietHelperProbe();
+        createProcess.mockReturnValueOnce(silent);
+        const next = start.confirm(undefined, "next");
+        const asked = expect(next).rejects.toMatchObject({ reason: "unanswered" });
+        await vi.waitFor(() => {
+          expect(createProcess).toHaveBeenCalledTimes(3);
+        });
+        await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
+        await asked;
+        expect(unguardedRunQuestion()).toBe("unanswered");
+        expect(os.spawned).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  // Given up before it could ask: no question is open, so only the void answer makes the next one ask.
+  it("checks again after a refused launch that was given up before it asked", async () => {
+    resetUnguardedChoice();
+    const opening = quietHelperProbe();
+    const refusal = Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
+    const stop = new AbortController();
+    createProcess
+      .mockReturnValueOnce(opening)
+      .mockImplementationOnce(() => {
+        stop.abort();
+        throw refusal;
+      })
+      .mockImplementationOnce(() => {
+        throw refusal;
+      });
+    opening.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+    const setup = windowsSetup(probeWindowsHelperLaunch, fakeHost([]).host, true);
+    const start = windowsStartChecks(
+      setup.paths.helper,
+      createHash("sha256").update("helper").digest("hex"),
+    );
+    await start.confirm(undefined, "first");
+    const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+      ...admission,
+      signal: stop.signal,
+    });
+    expect(launched?.ok).toBe(false);
+    expect(createProcess).toHaveBeenCalledTimes(2);
+    expect(unguardedRunQuestion()).toBeUndefined();
+    await expect(start.confirm(undefined, "next")).rejects.toMatchObject({ reason: "blocked" });
   });
 
   it("checks the helper anew before the next start once its launch was refused", async () => {

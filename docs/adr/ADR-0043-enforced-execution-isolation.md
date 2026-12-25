@@ -190,12 +190,20 @@ would have to work without it, the start is refused as `unprotected-choice-requi
 reason `blocked` or `unanswered`, and the Workbench asks the person. The refusal creates no run, and
 the previous run's undo window stays open. Each check prepares a private copy, which takes seconds on
 Windows, so a start, the first one and every follow-up, uses the answer of the last check, normally
-the one from the Workbench open, and waits for one that still runs. That answer counts only while
-the supervisor started, no launch was refused since and no question is open; otherwise the start
-checks first. It never replaces the launch's own proof: the launch starts a copy of its own. A check
-that reaches no verdict lets the start go on; if the launch then finds the supervisor refused, the
-run it created ends as cancelled, not failed, and the person is asked. The previous run's undo window
-has ended by then, so a block that Windows sets between the last check and a follow-up costs the
+the one from the Workbench open. That answer counts only while the supervisor started, no launch
+since was refused or stayed without its proof, and no question is open. Without it the start waits
+for the check from the Workbench open while that one runs and no launch has outdated it, and
+otherwise makes its own; both share the start's one limit of 120 seconds. A check that another start
+makes is not waited for: two starts at the same time each make their own. Once the person has
+allowed runs, a start neither checks nor waits. The kept answer never replaces the launch's own
+proof: the launch starts a copy of its own. A check that reaches no verdict lets the start go on. If
+Windows then refuses the launch's copy or its start, the run it created ends as cancelled, not
+failed, and the person is asked. If the supervisor starts but does not prove itself, because it
+exits, answers wrongly or stays silent for 120 seconds, the run fails as `start-timeout` and nobody
+is asked in that start. Either way, and also when the launch is stopped while it waits for that
+proof, the kept answer is void: the next start checks first and asks unless the supervisor starts.
+The previous run's undo window has ended by then, so a block that Windows sets between the last
+check and a follow-up costs the
 person the Undo of that earlier run, also when they answer no; the files stay as they are. A
 scheduled wake asks nobody: it stays due, counts as no miss and starts once
 the supervisor starts or the person has allowed runs; one that had already created its run counts as
@@ -212,7 +220,8 @@ the run that has not started, and the page says so when one had already started;
 ends that start alone. The question names how far a yes reaches. It
 counts as waiting on the person, so the left rail shows it for a Workbench that is out of sight. The
 first answer is recorded once in the timeline of every start that waits, also a no another window
-gave, or `withdrawn` when Windows started the supervisor first. A later answer that no start waits for
+gave, or `withdrawn` when Windows started the supervisor first. Keiko keeps the 32 newest starts; an
+older one that still waits ends as `superseded`. A later answer that no start waits for
 is recorded under its own request. A run whose own launch met the question never worked: its cancellation records
 that, never the answer, so its task stands where the run before it left it, also after a restart.
 macOS is unchanged: its Seatbelt confinement stays in place without the process
@@ -1903,8 +1912,9 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     supervisor has 30 seconds for cleanup before termination and its existing grace period.
     `command.terminated` records an observable cleanup failure as `supervisor-cleanup`.
   Keiko starts the Windows start checks of the supervisor and the workspace reader when it starts
-  to listen, and again on a Workbench open; a check also runs on first use
-  and before a start that has no good answer from the last one (1.25). It sends no project
+  to listen, and again on a Workbench open. A check also runs on first use; the supervisor's also
+  before a start that has no good answer from the last one, unless the person has already allowed
+  runs (1.25). It sends no project
   input. A slow start is no refusal: no caller receives a verdict, and no run goes
   on without its guard, until the program has answered or has stayed silent for 60 seconds. A
   program silent that long is treated like the message program application control puts in its
