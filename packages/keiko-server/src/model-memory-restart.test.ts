@@ -1,4 +1,4 @@
-// The two files that remember a person's models, over real server compositions: what a restart does
+// The files that remember a person's models, over real server compositions: what a restart does
 // when Windows has no answer about their owner, and when another program holds one of them.
 import { defaultChatModelId, listedDefaultChatModelId } from "./chat-default-model.js";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -20,6 +20,7 @@ import {
 } from "./model-choice-handlers.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import type { RouteContext } from "./routes.js";
+import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import type { Chat } from "@oscharko-dev/keiko-contracts";
 import type { DesktopChatCreateRequestWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
@@ -104,6 +105,7 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
   let dir: string;
   let sink: BufferedServerLogSink;
   const compositions: UiHandlerDeps[] = [];
+  const diagnostics: ServerDiagnosticRecord[] = [];
 
   beforeEach(() => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-model-memory-")));
@@ -127,7 +129,9 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
   });
 
   function start(): UiHandlerDeps {
+    diagnostics.length = 0;
     const deps = buildUiHandlerDeps({
+      diagnostics: { record: (entry) => void diagnostics.push(entry) },
       configPath: undefined,
       env: { ...env, KEIKO_MEMORY_DIR: join(dir, "memory") },
       uiDbPath: join(dir, "ui.db"),
@@ -184,6 +188,9 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       expect(lines("gateway.activation.persistence")).toEqual([
         { change: "kept", count: 0, completeness: "unknown", loss: "none" },
       ]);
+      expect(diagnostics.map(({ operation, source }) => [operation, source])).toEqual([
+        ["gateway.activation.restore", "model-activation-memory"],
+      ]);
       return second;
     }
 
@@ -197,6 +204,43 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       record(second, B, true);
       expect(active(second)).toEqual([A, B]);
       expect(active(await restart(second))).toEqual([A, B]);
+    });
+
+    it("is reported once, however often it is read while it is still held", async () => {
+      const second = await heldStart();
+      const opens = host.opens;
+      second.gatewayConfig?.settleActivationRecord?.("invalidated", "corr-again");
+      expect(host.opens).toBeGreaterThan(opens);
+      expect(diagnostics).toHaveLength(1);
+      expect(lines("gateway.activation.persistence")).toHaveLength(1);
+    });
+
+    // Only the model whose connection moved is forgotten; the other one was never touched.
+    it.each(["removed", "given another credential"])(
+      "keeps the model beside one whose connection was %s meanwhile",
+      async (change) => {
+        const second = await heldStart();
+        const holder = second.gatewayConfig;
+        const config = holder?.current();
+        if (holder === undefined || config === undefined) throw new TypeError("No configuration.");
+        host.exclusively = true;
+        const providers = config.providers.flatMap((provider) => {
+          if (provider.modelId !== A) return [provider];
+          return change === "removed" ? [] : [{ ...provider, apiKey: "sk-test-another" }];
+        });
+        holder.set({ ...config, providers }, true, "corr-changed");
+        holder.set(config, true, "corr-set-back");
+        host.held = undefined;
+        holder.settleActivationRecord?.("invalidated", "corr-settle");
+        expect(active(second)).toEqual([B]);
+      },
+    );
+
+    it("stays unchanged when an observation is only cleared while it is still held", async () => {
+      const second = await heldStart();
+      const before = bytes(MODEL_ACTIVATION_FILE);
+      second.gatewayConfig?.clearVerifiedCapability(A);
+      expect(bytes(MODEL_ACTIVATION_FILE)).toBe(before);
     });
 
     it("stays unchanged when a change concerns no activation while it is still held", async () => {
@@ -422,8 +466,18 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       const deps = await restart(await picked());
       const before = bytes(MODEL_CHOICE_FILES.chat);
       host.held = MODEL_CHOICE_FILES.chat;
+      sink.events.length = 0;
       const chat = await newChat(deps);
       expect(chat.selectedModel).toBe(A);
+      expect(lines("gateway.model-choice.persistence")).toContainEqual(
+        expect.objectContaining({ surface: "chat", action: "read", outcome: "unread" }),
+      );
+      expect(diagnostics).toContainEqual(
+        expect.objectContaining({
+          operation: "gateway.model-choice.read",
+          correlationId: "corr-memory",
+        }),
+      );
       const turn = { chatId: chat.id, content: "Hello", modelId: A };
       commitChatAfterTurn(deps, chat, turn as Parameters<typeof commitChatAfterTurn>[2], A);
       expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
@@ -586,6 +640,26 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       const turn = { chatId: chat.id, content: "Hello", modelId: A };
       commitChatAfterTurn(deps, chat, turn as Parameters<typeof commitChatAfterTurn>[2], A);
       expect((await newChat(await restart(deps))).selectedModel).toBe(A);
+    });
+
+    it("forgets a pick that could not be written once a turn uses the stored choice", async () => {
+      const deps = await restart(await picked());
+      const before = bytes(MODEL_CHOICE_FILES.chat);
+      const turnWith = (chat: Chat, modelId: string): void => {
+        const turn = { chatId: chat.id, content: "Hello", modelId };
+        commitChatAfterTurn(deps, chat, turn as Parameters<typeof commitChatAfterTurn>[2], modelId);
+      };
+      const chat = await newChat(deps);
+      expect(chat.selectedModel).toBe(B);
+      host.held = MODEL_CHOICE_FILES.chat;
+      host.exclusively = true;
+      await newChat(deps, A);
+      turnWith(chat, B);
+      // Held again, a new Chat starts with the default, which is no pick of the person any more.
+      const standIn = await newChat(deps);
+      host.held = undefined;
+      turnWith(standIn, A);
+      expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
     });
 
     it("stays guarded in an earlier Chat after a pick of another model could not be written", async () => {

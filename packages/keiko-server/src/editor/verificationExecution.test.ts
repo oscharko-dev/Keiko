@@ -1715,10 +1715,13 @@ describe("Windows Workbench step availability", () => {
   );
 
   it("keeps a run's no although another run allowed checks, and asks nothing to skip steps", async () => {
-    resetUnguardedChoice();
-    for (const runId of ["run-no", "run-yes"]) openUnguardedCheckQuestion(runId, "missing");
-    answerUnguardedChoice({ subject: "check", decision: "decline", runId: "run-no" });
-    answerUnguardedChoice({ subject: "check", decision: "allow", runId: "run-yes" });
+    const answer = (): void => {
+      resetUnguardedChoice();
+      for (const runId of ["run-no", "run-yes"]) openUnguardedCheckQuestion(runId, "missing");
+      answerUnguardedChoice({ subject: "check", decision: "decline", runId: "run-no" });
+      answerUnguardedChoice({ subject: "check", decision: "allow", runId: "run-yes" });
+    };
+    answer();
     const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
     const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-declined-")));
     const notify = vi.fn();
@@ -1752,6 +1755,22 @@ describe("Windows Workbench step availability", () => {
         report: { results: [{ status: "skipped" }] },
       });
       expect(notify).not.toHaveBeenCalled();
+      // One skipped step excuses no other one: the runnable step still needs the person's yes.
+      const { skipReason: _skipped, ...runnable } = step;
+      for (const steps of [
+        [step, runnable],
+        [runnable, step],
+      ])
+        for (const undecided of ["run-no", undefined]) {
+          if (undecided === undefined) resetUnguardedChoice();
+          await expect(run(undecided ?? "run-unasked", steps)).rejects.toMatchObject({
+            code: "VERIFICATION_RUNNER_UNAVAILABLE",
+            outcome: "missing",
+          });
+        }
+      expect(onPlanStart).toHaveBeenCalledOnce();
+      expect(notify).not.toHaveBeenCalled();
+      answer();
       expect(unguardedCheckBegun("run-yes")).toBe(false);
       await expect(run("run-yes")).resolves.toBeDefined();
       expect(notify).toHaveBeenCalledOnce();

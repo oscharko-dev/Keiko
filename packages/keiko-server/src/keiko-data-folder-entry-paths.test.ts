@@ -53,8 +53,8 @@ function registered(): ReturnType<typeof createInMemoryUiStore> {
 
 function workbench(
   instances = buildWorkspaceInstanceStoreOverDatabase(db),
+  pointer = buildActiveWorkspacePointerStoreOverDatabase(db),
 ): ReturnType<typeof withLocalCheckout> {
-  const pointer = buildActiveWorkspacePointerStoreOverDatabase(db);
   const managed = { getActive: (): undefined => undefined } as unknown as WorkspaceLifecycleService;
   return withLocalCheckout(managed, pointer, registered(), instances, {
     activityLog: createBufferedServerLogSink(),
@@ -82,19 +82,25 @@ describe("entry paths refuse Keiko's own data folder (#4847)", () => {
     );
   });
 
-  it("records a refused read of a bound data folder under the request that asked", () => {
+  it.each([
+    ["folder", "folder:bound"],
+    ["local", "local:bound"],
+  ])("records a refused read of a data folder bound as %s under its request", (kind, id) => {
     const log = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink: log, level: "info" }));
     const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+    const pointer = buildActiveWorkspacePointerStoreOverDatabase(db);
     try {
-      const service = workbench(instances);
+      const service = workbench(instances, pointer);
       vi.spyOn(instances, "getById").mockReturnValue({
-        workspaceKind: "folder",
+        ...(kind === "folder" ? { workspaceKind: kind } : { executionLocation: kind }),
         repositoryRoot: data,
       } as never);
-      expect(service.getBoundWorkspace?.("folder:bound", "bound-request")).toBeUndefined();
+      expect(service.getBoundWorkspace?.(id, "bound-request")).toBeUndefined();
+      vi.spyOn(pointer, "get").mockReturnValue({ workspaceId: id } as never);
+      expect(service.getActive("active-request")).toBeUndefined();
       const lines = log.events.filter((event) => event.op === "workspace.root.denied");
-      expect(lines.map((line) => line.correlationId)).toEqual(["bound-request"]);
+      expect(lines.map((line) => line.correlationId)).toEqual(["bound-request", "active-request"]);
     } finally {
       resetServerLogger();
     }

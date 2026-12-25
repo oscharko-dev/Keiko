@@ -771,10 +771,18 @@ describe("coding runtime routes", () => {
         ...launched,
       });
     });
-    const refused = await handleCreateCodingRuntimeRun(
-      context("{}", {}, "/api/coding-workbench/runtime/runs", session.cookie, "start-corr-1"),
-      deps,
-    );
+    const send = (): ReturnType<typeof handleCreateCodingRuntimeRun> =>
+      handleCreateCodingRuntimeRun(
+        context("{}", {}, "/api/coding-workbench/runtime/runs", session.cookie, "start-corr-1"),
+        deps,
+      );
+    const refused = await send();
+    // Any other refusal of the same request says nothing of the question.
+    vi.spyOn(host, "start").mockResolvedValueOnce({
+      ok: false,
+      failureCode: "active-run-conflict",
+    });
+    expect((await send()).body).not.toHaveProperty("unprotectedReason");
     resetUnguardedChoice();
     expect(refused.status).toBe(409);
     expect(refused.body).toMatchObject({
@@ -1358,7 +1366,7 @@ describe("coding runtime routes", () => {
         uncommittedCount: 2,
         uncommittedBeforeCount: 0,
       } as const;
-      const outcome = vi.fn(() => Promise.resolve(git));
+      const outcome = vi.fn((_runId: string) => Promise.resolve(git));
       const deps = runtime(
         { codingAppSessionChannel: session.channel, codingTurnGit: { outcome } },
         { ...snapshot, state },
@@ -1369,7 +1377,7 @@ describe("coding runtime routes", () => {
         deps,
       );
 
-      expect(outcome).toHaveBeenCalledTimes(asked);
+      expect(outcome.mock.calls).toEqual(asked === 1 ? [["run-1"]] : []);
       expect((answer.body as { git?: unknown }).git).toEqual(asked === 1 ? git : undefined);
     });
 

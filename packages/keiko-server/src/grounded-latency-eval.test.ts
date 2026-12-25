@@ -129,7 +129,14 @@ describe("runGroundedRetrievalLatencyEval", () => {
     );
     expect(sample.retrievalMs).toBeGreaterThanOrEqual(INDEXING_COST_MS);
     expect(sample.retrievalPhases?.fixtureSetupMs).toBeGreaterThanOrEqual(INDEXING_COST_MS);
-    expect(sample.retrievalPhases?.requestRetrievalMs).toBeLessThan(INDEXING_COST_MS);
+    const { fixtureSetupMs = 0, requestRetrievalMs, finalizationMs } = sample.retrievalPhases ?? {};
+    expect(requestRetrievalMs).toBeLessThan(INDEXING_COST_MS);
+    expect(requestRetrievalMs).toBeGreaterThanOrEqual(0);
+    expect(finalizationMs).toBeLessThan(INDEXING_COST_MS);
+    expect(fixtureSetupMs + (requestRetrievalMs ?? 0) + (finalizationMs ?? 0)).toBeCloseTo(
+      sample.retrievalMs,
+      6,
+    );
 
     expect(sample.totalMs).toBeLessThan(STORE_OPEN_COST_MS);
   });

@@ -167,6 +167,18 @@ describe("a caller cancelled while another check holds the workspace", () => {
     expect(run).not.toHaveBeenCalled();
     await held.free();
   });
+
+  it("ends the wait of a workflow's verify stage and starts nothing", async () => {
+    const held = await heldWorkspace();
+    const controller = new AbortController();
+    const run = vi.fn(() => Promise.resolve());
+    const scope = workflowVerificationStepScope("queued-stage", controller.signal);
+    const waiting = scope(workspace(), run);
+    controller.abort(new Error("stopped"));
+    await expect(waiting).rejects.toThrow("stopped");
+    expect(run).not.toHaveBeenCalled();
+    await held.free();
+  });
 });
 
 describe("the Windows step supervisor of one verification execution (#4491)", () => {

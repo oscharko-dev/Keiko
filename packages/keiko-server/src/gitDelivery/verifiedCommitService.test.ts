@@ -1216,6 +1216,13 @@ describe("verified Code-task commit service", () => {
       expect(await verify(lint())).toBe(false);
     });
 
+    // The caller stamps the arrival, so its display and the commit proof order results alike.
+    it("orders a red result by the arrival its caller stamped", async () => {
+      await verify(redReport({ kind: "test" }), { arrivedAtMs: () => now - 20 });
+
+      expect(await verify(passingTests(), { admittedAtMs: now - 10 })).toBe(true);
+    });
+
     it("keeps the candidate of a check overtaken while its facts were still read", async () => {
       const openFailures = new OpenFailedChecks();
       service = createVerifiedCommitService({ ...options, openFailures });

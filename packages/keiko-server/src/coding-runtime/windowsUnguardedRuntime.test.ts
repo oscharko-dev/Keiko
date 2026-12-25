@@ -347,7 +347,9 @@ describe("the question before a Windows run without the sandbox", () => {
     expect(os.spawned).toEqual([]);
     expect(unguardedRunQuestion()).toBe(reason);
     const ops = setup.activityLog.events.map((event) => event.op);
-    expect(ops).toContain("runtime.process-guard.choice-asked");
+    expect(
+      setup.activityLog.events.filter((event) => event.op === "runtime.process-guard.choice-asked"),
+    ).toMatchObject([{ correlationId: setup.request.runId, extra: { subject: "run", reason } }]);
     // A question is neither a failure of the sandbox nor a run that went on without it.
     expect(ops).not.toContain("runtime.confinement.failed");
     expect(ops).not.toContain("runtime.process-guard.unavailable");

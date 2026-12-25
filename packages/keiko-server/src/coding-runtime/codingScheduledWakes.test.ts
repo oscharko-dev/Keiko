@@ -48,9 +48,12 @@ import { listRetainedSchedules, type RetainedSchedule } from "./opencodeRetained
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
 import {
+  answerUnguardedChoice,
+  openUnguardedCheckQuestion,
   requireUnguardedRunChoice,
   resetUnguardedChoice,
   settleUnguardedRunQuestion,
+  unguardedAllowed,
 } from "./unguardedRunChoice.js";
 import { wakeHostBesideOtherWorkbenches } from "./codingRuntimeControlPlane.js";
 import {
@@ -1485,6 +1488,22 @@ describe("waking a task when its schedule is due", () => {
       h.state.next = { ok: true, runId: WAKE_RUN_ID, mode: "governed-assist" };
       await h.wakes.tick();
       expect(h.starts).toHaveLength(2);
+    });
+
+    it("speaks for every schedule, and a yes to project checks starts none", async () => {
+      const h = harness();
+      h.retain([
+        { id: "aut_a", dueAt: NOW - 2 },
+        { id: "aut_b", dueAt: NOW - 1 },
+      ]);
+      h.state.next = { ok: false, refusal: "unprotected-choice-required" };
+      await h.wakes.tick();
+      openUnguardedCheckQuestion("run-asks", "spawn-refused");
+      answerUnguardedChoice({ subject: "check", decision: "allow", runId: "run-asks" });
+      expect(unguardedAllowed("check")).toBe(true);
+      h.clock.value += 60_001;
+      await h.wakes.tick();
+      expect(h.starts).toHaveLength(1);
     });
 
     it("starts once Windows starts the helper, without an answer", async () => {

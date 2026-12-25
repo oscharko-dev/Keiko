@@ -241,8 +241,9 @@ describe("a place beside Keiko's data (#4847)", () => {
     expect(pathDenialCause(first)).toBe("keiko-data-folder");
     unlinkSync(link);
     symlinkSync(second, link, "junction");
-    expect(pathDenialCause(second)).toBe("keiko-data-folder");
+    // Asked first: a name the synchronous check resolved would answer for both.
     expect(await pathDenialCauseAsync(second)).toBe("keiko-data-folder");
+    expect(pathDenialCause(second)).toBe("keiko-data-folder");
     // The running server still holds the databases it opened under the first target.
     expect(pathDenialCause(first)).toBe("keiko-data-folder");
   });

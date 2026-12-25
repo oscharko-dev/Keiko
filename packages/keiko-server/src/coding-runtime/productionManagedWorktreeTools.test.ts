@@ -3073,6 +3073,7 @@ describe("production managed worktree tools", () => {
     const events: CodingWorkbenchRuntimeEvent[] = [];
     const reports = [failedVerificationReport(), verificationReport("passed")];
     const arrivals: number[] = [];
+    const readAgain: number[] = [];
     const facade = verificationFacade({
       runToReport: () => {
         const report = reports.shift();
@@ -3087,6 +3088,7 @@ describe("production managed worktree tools", () => {
         completeVerification: (_ticket, _report, _guard, scope) => {
           scopes.push(scope);
           arrivals.push(scope?.arrivedAtMs?.() ?? 0);
+          readAgain.push(scope?.arrivedAtMs?.() ?? 0);
           return Promise.resolve(true);
         },
       },
@@ -3097,6 +3099,8 @@ describe("production managed worktree tools", () => {
 
     expect(scopes.map((scope) => scope?.packageDir)).toEqual(["packages/web", "packages/web"]);
     expect(scopes[1]?.admittedAtMs).toBeGreaterThan(arrivals[0] ?? Infinity);
+    // One instant, however often it is read: the display holds the same one.
+    expect(readAgain).toEqual(arrivals);
     const shown = events.flatMap((event) => event.verificationSummary ?? []);
     expect(shown.map(({ status }) => status)).toEqual(["failed", "passed"]);
   });
@@ -4209,6 +4213,7 @@ describe("production managed worktree tools", () => {
     expect(log).toContainEqual(
       expect.objectContaining({
         op: "coding-runtime.verification",
+        correlationId: "run-verification-3",
         extra: expect.objectContaining({ state: "superseded" }) as unknown,
       }),
     );
@@ -4217,6 +4222,8 @@ describe("production managed worktree tools", () => {
   // The commit proof holds the red result of a refused run too, so the display order must.
   it("holds a red result of a refused run against a line admitted before it", async () => {
     const events: CodingWorkbenchRuntimeEvent[] = [];
+    const log: ServerLogEvent[] = [];
+    const recordRefusedRun = vi.fn<NonNullable<VerifiedCommitService["recordRefusedRun"]>>();
     let repairLive = true;
     let admit = (): void => undefined;
     const root = mkdtempSync(join(tmpdir(), "keiko-check-order-"));
@@ -4229,7 +4236,9 @@ describe("production managed worktree tools", () => {
       toolProfile: "native",
       records: [],
       events,
-      verifiedCommitService: { ...verificationService(), recordRefusedRun: vi.fn() },
+      log,
+      ran: { packageDir: "." },
+      verifiedCommitService: { ...verificationService(), recordRefusedRun },
       ciRepairBudget: {
         admitTool: () => ({ check: (): boolean => repairLive, settle: vi.fn() }),
         admitModelCall: () => ({ accepted: true }),
@@ -4262,6 +4271,8 @@ describe("production managed worktree tools", () => {
     facade.nativeSettlement?.settled(completedShell("call_shell_1", "npm test", 0));
 
     expect(events).toEqual([]);
+    expect(recordRefusedRun.mock.calls[0]?.[2]).toMatchObject({ packageDir: "." });
+    expect(log.filter((event) => event.extra?.state === "superseded")).toHaveLength(1);
   });
 
   // #3907 AC3 (lab lane T6, 2026-10-31): Gemma ran typecheck, lint and test as three parallel
@@ -5933,7 +5944,8 @@ function nativeCheckSequence(
 ): {
   readonly ledger: CodingRuntimeRunEffortLedger;
   readonly runId: string;
-  readonly start: (command: string, workdir?: string) => (exit: number) => void;
+  /** Settles the check. Only a run that a red result overtook may publish nothing. */
+  readonly start: (command: string, workdir?: string) => (exit: number, shown?: boolean) => void;
 } {
   const runId = "run-verification-3";
   const ledger = new CodingRuntimeRunEffortLedger();
@@ -5953,17 +5965,18 @@ function nativeCheckSequence(
   const admitted = nativeSettlement?.verificationAdmitted;
   if (nativeSettlement === undefined || admitted === undefined) throw new Error("No settlement");
   let next = 0;
-  const start = (command: string, workdir?: string): ((exit: number) => void) => {
+  const start = (command: string, workdir?: string): ((exit: number, shown?: boolean) => void) => {
     const callId = "call_shell_" + String(++next);
     const kind = openCodeNativeVerificationKind([command], windows);
     if (kind === undefined) throw new Error("Expected an admitted check");
     admitted({ messageId: "msg_assistant", callId }, kind, [command]);
-    return (exit) => {
+    return (exit, shown = true) => {
       const cursor = events.length;
       const result = nativeSettlement.settled(
         completedShell(callId, command, exit, workdir, windows),
       );
       expect(result).toBe("counted");
+      expect(events.length > cursor).toBe(shown);
       for (const event of events.slice(cursor)) {
         const summary = event.verificationSummary;
         if (summary === undefined || event.verificationTargetDigest === undefined)
@@ -5990,11 +6003,12 @@ describe("native check scope through history, settlement and the run ledger", ()
     const { ledger, runId, start } = nativeCheckSequence(false, log);
     const early = start("npm test");
     start("npm test")(1);
-    early(0);
+    early(0, false);
     expect(ledger.failedCheck(runId)).toBeDefined();
     expect(log).toContainEqual(
       expect.objectContaining({
         op: "coding-runtime.verification",
+        correlationId: runId,
         extra: expect.objectContaining({ state: "superseded", verifierId: "test" }) as unknown,
       }),
     );
@@ -7052,6 +7066,7 @@ describe("verification waiting on the operator's package-script trust decision",
       expect(openUnguardedCheckReason(RUN)).toBeUndefined();
       expect(f.log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
         level: "info",
+        correlationId: RUN,
         extra: { decision: "run-without-sandbox", reason: "granted" },
       });
     });
@@ -7073,6 +7088,7 @@ describe("verification waiting on the operator's package-script trust decision",
       expect(f.log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
         level: "warn",
         errorKind: "permission-denied",
+        correlationId: RUN,
         extra: { decision: "run-without-sandbox", reason: "declined" },
       });
     });
@@ -7087,7 +7103,66 @@ describe("verification waiting on the operator's package-script trust decision",
         decision: "run-without-sandbox",
         outcome: "limit-reached",
       });
+      expect(f.log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
+        correlationId: RUN,
+        extra: { decision: "run-without-sandbox", reason: "expired" },
+      });
       expect(openUnguardedCheckReason(RUN)).toBeUndefined();
+    });
+
+    it("waits only what a slow first attempt left of the one wait", async () => {
+      vi.useFakeTimers();
+      const log: ServerLogEvent[] = [];
+      const attempt = deferred<undefined>();
+      const facade = verificationFacade({
+        runToReport: async () => {
+          await attempt.promise;
+          throw new UnguardedCheckChoiceError("spawn-refused");
+        },
+        requestOperatorDecision: (): void => undefined,
+        records: [],
+        log,
+      });
+      const pending = facade.execute(verificationCall("unguarded-slow"));
+      await vi.advanceTimersByTimeAsync(10_000);
+      attempt.resolve(undefined);
+      await vi.advanceTimersByTimeAsync(SCRIPT_TRUST_WAIT_CEILING_MS + 600);
+      await expect(pending).resolves.toMatchObject({ status: "failed" });
+      expect(log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
+        extra: { waitCeilingMs: SCRIPT_TRUST_WAIT_CEILING_MS - 10_000 },
+      });
+    });
+
+    it("refuses the check at once where nobody can be asked", async () => {
+      const runToReport = vi.fn(() =>
+        Promise.reject(new UnguardedCheckChoiceError("spawn-refused")),
+      );
+      const facade = verificationFacade({ runToReport, records: [] });
+      await expect(facade.execute(verificationCall("unguarded-no-sink"))).resolves.toMatchObject({
+        status: "failed",
+      });
+      expect(runToReport).toHaveBeenCalledOnce();
+      expect(openUnguardedCheckReason(RUN)).toBeUndefined();
+    });
+
+    it("stops after three decisions when the runner keeps refusing", async () => {
+      vi.useFakeTimers();
+      const runToReport = vi.fn(() =>
+        // The bound of the test itself: without the one under test it would never end.
+        runToReport.mock.calls.length > 6
+          ? Promise.resolve(verificationReport("passed"))
+          : Promise.reject(new WorkspaceTrustRequiredError("worktree-manifest-drift")),
+      );
+      const facade = verificationFacade({
+        runToReport,
+        scriptTrustFor: trustRefusedThenGranted(() => true),
+        requestOperatorDecision: (): void => undefined,
+        records: [],
+      });
+      const pending = facade.execute(verificationCall("unguarded-bound"));
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(pending).resolves.toMatchObject({ status: "failed" });
+      expect(runToReport).toHaveBeenCalledTimes(4);
     });
 
     it("takes an answer given just before the wait ends", async () => {
@@ -7113,6 +7188,10 @@ describe("verification waiting on the operator's package-script trust decision",
       await expect(pending).resolves.not.toMatchObject({ status: "completed" });
       expect(f.runToReport).toHaveBeenCalledOnce();
       expect(f.announced.at(-1)).toMatchObject({ outcome: "stopped" });
+      expect(f.log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
+        correlationId: RUN,
+        extra: { reason: "cancelled" },
+      });
       expect(openUnguardedCheckReason(RUN)).toBeUndefined();
     });
 

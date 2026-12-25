@@ -941,7 +941,9 @@ describe("Windows Workbench step availability", () => {
       expect(selected).not.toHaveBeenCalled();
       expect(spawn).not.toHaveBeenCalled();
       // A run that may not use the host at all has nothing to ask.
-      await expect(run(false)).resolves.toMatchObject({ report: { overallStatus: "denied" } });
+      const barred = await run(false);
+      expect(barred).toMatchObject({ report: { overallStatus: "denied" } });
+      expect(barred).not.toHaveProperty("heldUnguarded");
     } finally {
       command.mockRestore();
       platform.mockRestore();

@@ -1559,7 +1559,11 @@ describe("targeted Workbench tests on the Windows host", () => {
       const seen: (string | undefined)[] = [];
       const log: ServerLogEvent[] = [];
       const settled = report(["targeted-test"]);
-      const results = settled.results.map((step) => ({ ...step, status }));
+      // A skipped step beside it never counts as one that ran.
+      const results = settled.results.flatMap((step) => [
+        { ...step, status },
+        { ...step, status: "skipped" as const },
+      ]);
       const manager = makeManager({
         activityLog: { write: (event): void => void log.push(event) },
         isWorkspaceTrustedForPackageScripts: () => true,
@@ -1592,9 +1596,27 @@ describe("targeted Workbench tests on the Windows host", () => {
         "completed",
         "refused",
       ]);
-      expect(executed[1]?.extra).toMatchObject({ stepCount: 1 });
+      expect(executed[1]?.extra).toMatchObject({ stepCount: results.length });
     },
   );
+
+  it("asks nothing for a check that was cancelled while its sandbox was lost", async () => {
+    const controller = new AbortController();
+    const settled = report(["targeted-test"]);
+    const manager = makeManager({
+      isWorkspaceTrustedForPackageScripts: () => true,
+      execute: () => {
+        controller.abort();
+        return Promise.resolve({
+          report: settled,
+          probe: DEFAULT_EXECUTION.probe,
+          heldUnguarded: "spawn-refused",
+        });
+      },
+    });
+    const checked = await manager.runToReport(target(), controller.signal).catch((e: unknown) => e);
+    expect(checked).not.toMatchObject({ outcome: "spawn-refused" });
+  });
 
   it("rechecks the human grant and authority at spawn without retrying a revoked admission", async () => {
     const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");

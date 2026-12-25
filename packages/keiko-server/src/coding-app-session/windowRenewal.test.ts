@@ -199,10 +199,13 @@ describe("open window renewal (ADR-0141 D5)", () => {
     expect(JSON.stringify(lines)).not.toContain(subjectId);
   });
 
-  it("ends at once on sign-out", () => {
-    const { channel, cookie, renew } = fixture();
+  it("ends at once on sign-out, and then has no sleep left to report", () => {
+    const { channel, cookie, renew, events } = fixture();
     expect(channel.signOut(cookie)).toBe(true);
     expect(renew()).toBeUndefined();
+    vi.setSystemTime(Date.now() + HOUR);
+    expect(renew()).toBeUndefined();
+    expect(events.map((event) => event.extra?.state)).not.toContain("sleep-not-counted");
   });
 
   it("ends at once on revocation, together with its session", () => {

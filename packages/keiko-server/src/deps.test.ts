@@ -46,6 +46,7 @@ import { DEFAULT_CONTEXT_PROFILE } from "@oscharko-dev/keiko-contracts/runtime/c
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { composeCodingContextConnectors } from "./coding-context/codingContextRoutes.js";
 import { gitHubCodeContextPortFor } from "./coding-context/githubIssueReaderAuthorization.js";
+import * as gatewayCache from "./gateway-instance-cache.js";
 import * as draftDeliveryComposition from "./coding-runtime/productionDraftDeliveryDependencies.js";
 import * as codingIssueIntake from "./coding-context/codingRuntimeIssueIntake.js";
 import {
@@ -2575,6 +2576,29 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       expect(installationDenialCause(data)).toBe("keiko-data-folder");
       expect(installationDenialCause(join(data, "nested"))).toBe("keiko-data-folder");
     } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("keeps the learned reasoning demands beside the UI database", async () => {
+    const configured = vi
+      .spyOn(gatewayCache, "configureReasoningDemands")
+      .mockImplementation(() => undefined);
+    const state = tmp("db-demands-");
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-demands-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-demands-") },
+      uiDbPath: join(state, "keiko-ui.db"),
+    });
+    try {
+      const deployment = "a".repeat(64);
+      configured.mock.calls[0]?.[0].add(deployment);
+      const file = join(state, "reasoning-demands.json");
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([deployment]);
+      expect(configured).toHaveBeenCalledOnce();
+    } finally {
+      configured.mockRestore();
       await deps.dispose?.();
     }
   });

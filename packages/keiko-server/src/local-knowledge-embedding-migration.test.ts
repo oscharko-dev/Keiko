@@ -300,6 +300,20 @@ function inStore<T>(tmp: string, work: (store: KnowledgeStore) => T): T {
   }
 }
 
+/** Leaves the record of a change to the new model whose run is gone, as a restart does. */
+function recordLostChange(tmp: string, id: string): void {
+  const capsuleId = id as KnowledgeCapsuleId;
+  inStore(tmp, (store) => {
+    const identity = getCapsule(store, capsuleId)?.embeddingModelIdentity;
+    if (identity === undefined) throw new Error("expected the pod");
+    startEmbeddingMigration(
+      store,
+      { ...identity, modelId: NEW_MODEL, vectorDimensions: DIMENSIONS[NEW_MODEL] ?? 0 },
+      [{ capsuleId, choice: "reindex" }],
+    );
+  });
+}
+
 function podModel(tmp: string, capsuleId: string): string | undefined {
   const store = openKnowledgeStore({ dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }) });
   try {
@@ -902,6 +916,8 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(podModel(tmp, deleted)).toBeUndefined();
     const after = statusOf(await handleGetEmbeddingMigration(ctx("GET"), changed));
     expect(after).toMatchObject({ active: { modelId: NEW_MODEL }, needed: false, pods: [] });
+    // No open change: there is no work a new start could keep or drop.
+    expect(after).not.toHaveProperty("keepsWork");
   });
 
   it("keeps the old model active and records the failure when the run throws", async () => {
@@ -939,23 +955,16 @@ describe("central embedding-model migration routes (#4821)", () => {
     const tmp = tempWorkspace();
     const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
     const changed = depsFor(tmp, NEW_MODEL);
-    const store = openKnowledgeStore({ dbPath: dbPathOf(tmp) });
-    try {
-      const identity = getCapsule(store, capsuleId as KnowledgeCapsuleId)?.embeddingModelIdentity;
-      if (identity === undefined) throw new Error("expected the pod");
-      const target = {
-        ...identity,
-        modelId: NEW_MODEL,
-        vectorDimensions: DIMENSIONS[NEW_MODEL] ?? 0,
-      };
-      startEmbeddingMigration(store, target, [
-        { capsuleId: capsuleId as KnowledgeCapsuleId, choice: "reindex" },
-      ]);
-    } finally {
-      store.close();
-    }
+    recordLostChange(tmp, capsuleId);
+    const sink = capture();
 
-    const before = statusOf(await handleGetEmbeddingMigration(ctx("GET"), changed));
+    const before = statusOf(
+      await handleGetEmbeddingMigration(ctx("GET", {}, "corr-status-read"), changed),
+    );
+    expect(lineFor(sink, "embedding-migration.pod-settled")).toMatchObject({
+      correlationId: "corr-status-read",
+      extra: { podErrorKind: "interrupted" },
+    });
     expect(before.running).toBe(false);
     expect(before.pods[0]).toMatchObject({ state: "failed", errorCode: "interrupted" });
     expect(before.keepsWork).toBe(true);
@@ -969,20 +978,30 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(podModel(tmp, capsuleId)).toBe(NEW_MODEL);
   });
 
+  it("settles a change whose run is gone under the start that finds it", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+    const confirmed = await confirmedTarget(tmp);
+    recordLostChange(tmp, capsuleId);
+    const sink = capture();
+    const started = await handleStartEmbeddingMigration(
+      ctx("POST", { ...confirmed, pods: [{ capsuleId, choice: "reindex" }] }, "corr-restart"),
+      depsFor(tmp, NEW_MODEL),
+    );
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+    expect(started.status).toBe(202);
+    expect(lineFor(sink, "embedding-migration.pod-settled")).toMatchObject({
+      correlationId: "corr-restart",
+      extra: { podErrorKind: "interrupted" },
+    });
+  });
+
   // The next change uses the configured model, so the choice must compare the pods with that one and
   // not with the model an ended change was moving to.
   it("compares pods with the configured model once an ended change had another one", async () => {
     const tmp = tempWorkspace();
     const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
-    inStore(tmp, (store) => {
-      const identity = getCapsule(store, capsuleId as KnowledgeCapsuleId)?.embeddingModelIdentity;
-      if (identity === undefined) throw new Error("expected the pod");
-      startEmbeddingMigration(
-        store,
-        { ...identity, modelId: NEW_MODEL, vectorDimensions: DIMENSIONS[NEW_MODEL] ?? 0 },
-        [{ capsuleId: capsuleId as KnowledgeCapsuleId, choice: "reindex" }],
-      );
-    });
+    recordLostChange(tmp, capsuleId);
 
     const configured = (model: string): Promise<RouteResult> =>
       handleGetEmbeddingMigration(ctx("GET"), depsFor(tmp, model));
@@ -1118,6 +1137,14 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(sink.events.some((event) => event.op === "embedding-migration.cut-over")).toBe(false);
     expect(lineFor(sink, "embedding-migration.refused").extra).toMatchObject({
       reason: "target-changed",
+    });
+    expect(inStore(tmp, listEmbeddingMigrationPods)).toMatchObject([
+      { state: "failed", errorCode: "target-changed" },
+    ]);
+    const settled = sink.events.filter((event) => event.op === "embedding-migration.pod-settled");
+    expect(settled.at(-1)).toMatchObject({
+      correlationId: "corr-migration-moved-in-run",
+      extra: { podErrorKind: "target-changed" },
     });
   });
 
@@ -1816,6 +1843,35 @@ describe("central embedding-model migration routes (#4821)", () => {
       correlationId: "corr-migration-stop-checking",
       parentCorrelationId: "corr-migration-checking",
     });
+  });
+
+  it("goes on without a pod that is gone although its audit line failed", async () => {
+    const tmp = tempWorkspace();
+    const [gone, processed] = await podPair(tmp);
+    inStore(tmp, (store) => {
+      store._internal.db.exec(
+        "CREATE TRIGGER fixture_audit_fails BEFORE INSERT ON capsule_audit_events WHEN NEW.kind = 'capsule-deleted' BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+      );
+    });
+    const sink = capture();
+    const started = await handleStartEmbeddingMigration(
+      ctx("POST", {
+        ...(await confirmedTarget(tmp)),
+        pods: [
+          { capsuleId: gone, choice: "delete" },
+          { capsuleId: processed, choice: "reindex" },
+        ],
+      }),
+      depsFor(tmp, NEW_MODEL),
+    );
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+
+    expect(started.status).toBe(202);
+    expect(started.body).not.toHaveProperty("notDeleted");
+    // The audit line did fail: the start met the case and named it.
+    expect(lineFor(sink, "embedding-migration.run-failed").extra).toHaveProperty("capsuleIdDigest");
+    expect(podModel(tmp, gone)).toBeUndefined();
+    expect(podModel(tmp, processed)).toBe(NEW_MODEL);
   });
 
   it("raises no diagnostic for a pod that could not be deleted", async () => {

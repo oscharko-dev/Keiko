@@ -657,6 +657,7 @@ describe("production OpenCode backend composition", () => {
         readonly probe: MockInstance<typeof unguardedRuntime.probeWindowsHelperLaunch>;
         readonly copy: MockInstance<typeof nativeBackend.prepareVerifiedHelperExecutionCopy>;
         readonly diagnostics: ReturnType<typeof vi.fn>;
+        readonly log: ReturnType<typeof createBufferedServerLogSink>;
       }) => Promise<void>,
       portable: Partial<ResolvedPortableOpenCodeRuntime> = {},
     ): Promise<void> {
@@ -673,15 +674,19 @@ describe("production OpenCode backend composition", () => {
       try {
         const runtime = { ...windowsDevLaneRuntime(root), ...portable };
         const diagnostics = vi.fn();
+        const log = createBufferedServerLogSink();
         const input = {
           ...backendInput(root, runtime as ResolvedPortableOpenCodeRuntime),
           diagnostics: { record: diagnostics },
+          activityLog: log,
         };
+        // Named, so the suite says the same on a Windows host.
+        Object.defineProperty(process, "platform", { value: "linux" });
         expect(createProductionOpenCodeBackend(input).confirmRunProtection).toBeUndefined();
         Object.defineProperty(process, "platform", { value: "win32" });
         const confirm = createProductionOpenCodeBackend(input).confirmRunProtection;
         if (confirm === undefined) throw new Error("a Windows backend must confirm");
-        await check({ confirm, probe, copy, diagnostics });
+        await check({ confirm, probe, copy, diagnostics, log });
       } finally {
         if (platform) Object.defineProperty(process, "platform", platform);
         for (const spy of [probe, copy, discard]) spy.mockRestore();
@@ -694,11 +699,16 @@ describe("production OpenCode backend composition", () => {
       ["probe-silent-exit", "blocked"],
       ["probe-waiting", "unanswered"],
     ] as const)("refuses the start when the check says %s", async (outcome, reason) => {
-      await confirming(async ({ confirm, probe }) => {
+      await confirming(async ({ confirm, probe, log }) => {
         probe.mockResolvedValue(outcome);
-        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason });
+        await expect(confirm(undefined, "corr-confirm")).rejects.toMatchObject({ reason });
+        expect(
+          log.events.filter((event) => event.op === "runtime.process-guard.choice-asked"),
+        ).toMatchObject([
+          { correlationId: "corr-confirm", extra: { subject: "run", reason, outcome } },
+        ]);
         // The next start is asked again: the person may have allowed the file meanwhile.
-        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason });
+        await expect(confirm(undefined, "corr-confirm")).rejects.toMatchObject({ reason });
         expect(probe).toHaveBeenCalledTimes(2);
       });
     });
@@ -782,6 +792,21 @@ describe("production OpenCode backend composition", () => {
           windowsSupervisorUnavailable: "missing",
         },
       );
+    });
+
+    it("ends the check itself when the start is given up", async () => {
+      await confirming(async ({ confirm, probe, copy }) => {
+        const left = new AbortController();
+        const ended: unknown[] = [];
+        probe.mockImplementation((_path, signal) => {
+          left.abort();
+          ended.push(signal.aborted);
+          return Promise.reject(new Error("stopped"));
+        });
+        await expect(confirm(left.signal, "corr")).resolves.toBeUndefined();
+        expect(ended).toEqual([true]);
+        expect(copy.mock.calls[0]?.[2]).toHaveProperty("signal.aborted", true);
+      });
     });
 
     it("asks when the copy was refused and leaves any other failure to the launch", async () => {
@@ -2565,12 +2590,18 @@ it.each(["failed", "denied", "cancelled"] as const)(
         messageId: "msg_bot",
         state: "succeeded",
         occurredAt,
+        presentation: { input: { text: "its own input", truncated: false } },
       });
       await Promise.resolve();
 
       const feed = f.projection.currentContent()?.feed;
       if (feed?.availability !== "available") throw new Error("Missing tool history");
-      expect(feed.turns.flatMap((turn) => turn.tools)).toMatchObject([{ state, presentation }]);
+      expect(feed.turns.flatMap((turn) => turn.tools)).toMatchObject([
+        {
+          state,
+          presentation: { ...presentation, input: { text: "its own input", truncated: false } },
+        },
+      ]);
       // Keiko's own refusal is not the runtime's `permission.rejected` (ADR-0137).
       expect(log.events.map(({ op }) => op)).not.toContain("coding-runtime.native-tool.denied");
       const failed = log.events.filter(({ op }) => op === "coding-runtime.tool.failed");

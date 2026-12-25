@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -47,7 +47,7 @@ const ledger = (
     activityLog: log,
   });
 
-const begin = async (turns: TurnGitOutcomeLedger, runId = "run-1"): Promise<void> => {
+const begin = async (turns: TurnGitOutcomeLedger, runId = "run-00000001"): Promise<void> => {
   turns.keep(runId, await turns.capture(runId));
 };
 
@@ -91,7 +91,7 @@ describe("TurnGitOutcomeLedger", () => {
     write("a.txt", "two\n");
     write("new file.txt", "n\n");
 
-    await expect(turns.outcome("run-1")).resolves.toEqual({
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({
       state: "read",
       changed: true,
       uncommittedCount: 3,
@@ -104,7 +104,12 @@ describe("TurnGitOutcomeLedger", () => {
         "coding-runtime.turn-git-outcome.emitted-line",
         formatActivityLogProofLine(line),
       ),
-    ).toMatchObject({ runId: "run-1", changed: true, committed: false, uncommittedCount: 3 });
+    ).toMatchObject({
+      runId: "run-00000001",
+      changed: true,
+      committed: false,
+      uncommittedCount: 3,
+    });
   });
 
   it("names the commit Keiko recorded in this turn with its branch", async () => {
@@ -114,7 +119,7 @@ describe("TurnGitOutcomeLedger", () => {
     const sha = commit("feat: two");
     receipt = recorded(sha);
 
-    await expect(turns.outcome("run-1")).resolves.toEqual({
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({
       state: "read",
       changed: true,
       commit: { sha: sha.slice(0, 12), branch: "keiko/task/demo" },
@@ -129,7 +134,7 @@ describe("TurnGitOutcomeLedger", () => {
     const turns = ledger();
     await begin(turns);
 
-    await expect(turns.outcome("run-1")).resolves.not.toHaveProperty("commit");
+    await expect(turns.outcome("run-00000001")).resolves.not.toHaveProperty("commit");
   });
 
   it("does not count a HEAD that somebody else moved", async () => {
@@ -138,7 +143,7 @@ describe("TurnGitOutcomeLedger", () => {
     write("a.txt", "two\n");
     commit("feat: by the person");
 
-    await expect(turns.outcome("run-1")).resolves.not.toHaveProperty("commit");
+    await expect(turns.outcome("run-00000001")).resolves.not.toHaveProperty("commit");
   });
 
   it("keeps the turn's commit after a branch switch, without naming the other branch", async () => {
@@ -149,10 +154,10 @@ describe("TurnGitOutcomeLedger", () => {
     receipt = recorded(sha);
     git("checkout", "-q", "-b", "other", "HEAD^");
 
-    await expect(turns.outcome("run-1")).resolves.toMatchObject({
+    await expect(turns.outcome("run-00000001")).resolves.toMatchObject({
       commit: { sha: sha.slice(0, 12) },
     });
-    await expect(turns.outcome("run-1")).resolves.not.toHaveProperty("commit.branch");
+    await expect(turns.outcome("run-00000001")).resolves.not.toHaveProperty("commit.branch");
   });
 
   it("does not show a branch name that carries a direction override", async () => {
@@ -162,7 +167,7 @@ describe("TurnGitOutcomeLedger", () => {
     write("a.txt", "two\n");
     receipt = recorded(commit("feat: two"));
 
-    await expect(turns.outcome("run-1")).resolves.not.toHaveProperty("commit.branch");
+    await expect(turns.outcome("run-00000001")).resolves.not.toHaveProperty("commit.branch");
   });
 
   it("says unknown, never no commit, when Git cannot say whether it holds the commit", async () => {
@@ -171,7 +176,26 @@ describe("TurnGitOutcomeLedger", () => {
     write("a.txt", "two\n");
     receipt = recorded(commit("feat: two"));
 
-    await expect(turns.outcome("run-1")).resolves.toEqual({ state: "unreadable" });
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "unreadable" });
+    expect(log.events.at(-1)).toMatchObject({
+      op: "coding-runtime.turn-git-outcome",
+      level: "warn",
+      correlationId: "run-00000001",
+      errorKind: "timeout",
+      extra: { runId: "run-00000001", reason: "commit", gitGap: "timed-out" },
+    });
+  });
+
+  it("names no branch for a commit on a detached HEAD", async () => {
+    git("checkout", "-q", "--detach");
+    const turns = ledger();
+    await begin(turns);
+    write("a.txt", "two\n");
+    const sha = commit("feat: two");
+    receipt = recorded(sha);
+
+    const outcome = await turns.outcome("run-00000001");
+    expect(outcome).toHaveProperty("commit", { sha: sha.slice(0, 12) });
   });
 
   it.each(["rev-parse", "status"])(
@@ -180,9 +204,10 @@ describe("TurnGitOutcomeLedger", () => {
       const turns = ledger(stalling(subcommand));
       await begin(turns);
 
-      await expect(turns.outcome("run-1")).resolves.toEqual({ state: "unreadable" });
+      await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "unreadable" });
       expect(log.events).toHaveLength(1);
       expect(log.events[0]).toMatchObject({
+        correlationId: "run-00000001",
         errorKind: "timeout",
         extra: {
           reason: subcommand === "status" ? "baseline-status" : "baseline-repository",
@@ -199,14 +224,14 @@ describe("TurnGitOutcomeLedger", () => {
     write("sub/inside.txt", "x\n");
     write("outside.txt", "y\n");
 
-    await expect(turns.outcome("run-1")).resolves.toMatchObject({ uncommittedCount: 1 });
+    await expect(turns.outcome("run-00000001")).resolves.toMatchObject({ uncommittedCount: 1 });
   });
 
   it("writes one log line for an answer that did not change", async () => {
     const turns = ledger();
     await begin(turns);
-    await turns.outcome("run-1");
-    await turns.outcome("run-1");
+    await turns.outcome("run-00000001");
+    await turns.outcome("run-00000001");
 
     expect(log.events).toHaveLength(1);
   });
@@ -216,17 +241,17 @@ describe("TurnGitOutcomeLedger", () => {
     await begin(turns);
     renameSync(join(root, ".git"), join(root, ".gone"));
 
-    await expect(turns.outcome("run-1")).resolves.toEqual({ state: "unreadable" });
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "unreadable" });
   });
 
   it("answers nothing for a plain folder or a turn it did not see begin", async () => {
     const turns = ledger();
-    await expect(turns.outcome("run-1")).resolves.toBeUndefined();
+    await expect(turns.outcome("run-00000001")).resolves.toBeUndefined();
     rmSync(join(root, ".git"), { recursive: true });
     await begin(turns);
-    await expect(turns.outcome("run-1")).resolves.toBeUndefined();
+    await expect(turns.outcome("run-00000001")).resolves.toBeUndefined();
     expect(log.events.map(({ extra }) => extra)).toEqual([
-      expect.objectContaining({ runId: "run-1", state: "no-repository" }),
+      expect.objectContaining({ runId: "run-00000001", state: "no-repository" }),
     ]);
   });
 
@@ -235,7 +260,7 @@ describe("TurnGitOutcomeLedger", () => {
     await begin(turns);
     rmSync(join(root, ".git"), { recursive: true });
     await begin(turns);
-    await expect(turns.outcome("run-1")).resolves.toBeUndefined();
+    await expect(turns.outcome("run-00000001")).resolves.toBeUndefined();
   });
 
   it("says unknown for a repository Git refuses to read", async () => {
@@ -243,7 +268,7 @@ describe("TurnGitOutcomeLedger", () => {
     const turns = ledger();
     await begin(turns);
 
-    await expect(turns.outcome("run-1")).resolves.toEqual({ state: "unreadable" });
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "unreadable" });
     expect(log.events.at(-1)?.extra).toMatchObject({
       reason: "baseline-repository",
       gitGap: "refused",
@@ -253,13 +278,13 @@ describe("TurnGitOutcomeLedger", () => {
   it("decides at the end of the run whether the turn changed anything", async () => {
     const turns = ledger();
     await begin(turns);
-    turns.settled("run-1");
+    turns.settled("run-00000001");
     await vi.waitFor(() => {
       expect(log.events).toHaveLength(1);
     });
     write("a.txt", "the person's own\n");
 
-    await expect(turns.outcome("run-1")).resolves.toMatchObject({
+    await expect(turns.outcome("run-00000001")).resolves.toMatchObject({
       changed: false,
       uncommittedCount: 1,
     });
@@ -275,12 +300,12 @@ describe("TurnGitOutcomeLedger", () => {
       return result;
     });
     await begin(turns);
-    const first = turns.outcome("run-1");
+    const first = turns.outcome("run-00000001");
     await vi.waitFor(() => {
       expect(listings).toBe(2);
     });
     write("a.txt", "the person's own\n");
-    const second = turns.outcome("run-1");
+    const second = turns.outcome("run-00000001");
     await expect(first).resolves.toMatchObject({ changed: false });
     held.resolve();
     await expect(second).resolves.toMatchObject({ changed: false, uncommittedCount: 1 });
@@ -292,12 +317,12 @@ describe("TurnGitOutcomeLedger", () => {
       return args.includes("status") ? { ...result, exitCode: null, truncated: true } : result;
     });
     await begin(turns);
-    await expect(turns.outcome("run-1")).resolves.toEqual({ state: "uncounted" });
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "uncounted" });
     write("a.txt", "two\n");
     const sha = commit("feat: two");
     receipt = recorded(sha);
 
-    await expect(turns.outcome("run-1")).resolves.toEqual({
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({
       state: "uncounted",
       commit: { sha: sha.slice(0, 12), branch: "keiko/task/demo" },
     });
@@ -310,7 +335,7 @@ describe("TurnGitOutcomeLedger", () => {
     receipt = recorded(commit("feat: two"));
     git("tag", "keiko/task/demo");
 
-    await expect(turns.outcome("run-1")).resolves.toHaveProperty(
+    await expect(turns.outcome("run-00000001")).resolves.toHaveProperty(
       "commit.branch",
       "keiko/task/demo",
     );
@@ -329,7 +354,7 @@ describe("TurnGitOutcomeLedger", () => {
     });
     await begin(turns);
     broken = true;
-    await expect(turns.outcome("run-1")).resolves.toEqual({ state: "unreadable" });
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "unreadable" });
   });
 
   it("forgets the oldest of more than 64 remembered runs", async () => {
@@ -355,7 +380,7 @@ describe("TurnGitOutcomeLedger", () => {
       { dispatch } as unknown as CodingRuntimeTaskDispatcher,
       turns,
     );
-    const request = { runId: "run-1", requestId: "r", expectedRevision: 1, taskIntent: "x" };
+    const request = { runId: "run-00000001", requestId: "r", expectedRevision: 1, taskIntent: "x" };
 
     await observed.dispatch(request);
     await observed.dispatch({ ...request, origin: "delivery-continuation" });
@@ -365,6 +390,33 @@ describe("TurnGitOutcomeLedger", () => {
     expect(kept).toHaveBeenCalledTimes(2);
     expect(dispatch).toHaveBeenCalledTimes(4);
     expect(observed.replace).toBeUndefined();
+  });
+
+  // The turn writes and commits while its request is still being sent: all of it is the turn's.
+  it.each(["dispatch", "replace"] as const)("notes the folder before the %s", async (entry) => {
+    const turns = ledger();
+    let sha = "";
+    const send = vi.fn(() => {
+      write("a.txt", "two\n");
+      sha = commit("feat: two");
+      receipt = recorded(sha);
+      write("b.txt", "b\n");
+      return Promise.resolve({ ok: true as const });
+    });
+    const observed = withTurnGitOutcome(
+      { dispatch: send, replace: send } as unknown as CodingRuntimeTaskDispatcher,
+      turns,
+    );
+    const request = { runId: "run-00000001", requestId: "r", expectedRevision: 1, taskIntent: "x" };
+    await observed[entry]?.(request);
+
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({
+      state: "read",
+      changed: true,
+      commit: { sha: sha.slice(0, 12), branch: "keiko/task/demo" },
+      uncommittedCount: 1,
+      uncommittedBeforeCount: 0,
+    });
   });
 
   it("notes the folder before a replaced turn too", async () => {
@@ -377,13 +429,13 @@ describe("TurnGitOutcomeLedger", () => {
     );
 
     await observed.replace?.({
-      runId: "run-1",
+      runId: "run-00000001",
       requestId: "r",
       expectedRevision: 1,
       taskIntent: "x",
     });
 
-    expect(kept).toHaveBeenCalledExactlyOnceWith("run-1", expect.anything());
+    expect(kept).toHaveBeenCalledExactlyOnceWith("run-00000001", expect.anything());
     expect(replace).toHaveBeenCalledTimes(1);
   });
 
@@ -396,7 +448,7 @@ describe("TurnGitOutcomeLedger", () => {
       } as unknown as CodingRuntimeTaskDispatcher,
       turns,
     );
-    const request = { runId: "run-1", requestId: "r", expectedRevision: 1, taskIntent: "x" };
+    const request = { runId: "run-00000001", requestId: "r", expectedRevision: 1, taskIntent: "x" };
     await observed.dispatch(request);
     write("a.txt", "two\n");
     const sha = commit("feat: two");
@@ -405,7 +457,7 @@ describe("TurnGitOutcomeLedger", () => {
     accepted = false;
     await observed.dispatch(request);
 
-    await expect(turns.outcome("run-1")).resolves.toMatchObject({
+    await expect(turns.outcome("run-00000001")).resolves.toMatchObject({
       commit: { sha: sha.slice(0, 12) },
     });
   });
@@ -413,11 +465,11 @@ describe("TurnGitOutcomeLedger", () => {
   it("does not take a later edit of the person for a change of the turn", async () => {
     const turns = ledger();
     await begin(turns);
-    await expect(turns.outcome("run-1")).resolves.toMatchObject({ changed: false });
+    await expect(turns.outcome("run-00000001")).resolves.toMatchObject({ changed: false });
 
     write("a.txt", "the person's own\n");
 
-    await expect(turns.outcome("run-1")).resolves.toMatchObject({
+    await expect(turns.outcome("run-00000001")).resolves.toMatchObject({
       changed: false,
       uncommittedCount: 1,
     });
@@ -430,23 +482,42 @@ describe("TurnGitOutcomeLedger", () => {
 
     write("older.txt", "edited again\n");
 
-    await expect(turns.outcome("run-1")).resolves.toMatchObject({
+    await expect(turns.outcome("run-00000001")).resolves.toMatchObject({
       changed: true,
       uncommittedCount: 1,
       uncommittedBeforeCount: 1,
     });
   });
 
+  it("counts an edit that leaves the size of an already uncommitted file as a change", async () => {
+    write("older.txt", "x\n");
+    const turns = ledger();
+    await begin(turns);
+    write("older.txt", "y\n");
+    utimesSync(join(root, "older.txt"), 1_800_000_000, 1_800_000_000);
+
+    await expect(turns.outcome("run-00000001")).resolves.toMatchObject({ changed: true });
+  });
+
   it("never stops a turn whose folder cannot be read", async () => {
     const turns = ledger(defaultGitProcessRunner, () => {
-      throw new Error("store unavailable");
+      throw new Error("store unavailable", { cause: new TypeError("closed") });
     });
 
     await begin(turns);
 
-    await expect(turns.outcome("run-1")).resolves.toEqual({ state: "unreadable" });
+    await expect(turns.outcome("run-00000001")).resolves.toEqual({ state: "unreadable" });
     // One line when the capture failed, one when the answer was asked for.
     expect(log.events.map((event) => event.level)).toEqual(["warn", "warn"]);
+    expect(log.events[0]).toMatchObject({
+      correlationId: "run-00000001",
+      errorKind: "internal",
+      extra: {
+        reason: "failed",
+        causeChain: ["TypeError"],
+        frames: expect.arrayContaining([expect.any(String)]) as unknown,
+      },
+    });
   });
 
   it("reads the last successful commit, not the latest proposal", async () => {
@@ -459,8 +530,8 @@ describe("TurnGitOutcomeLedger", () => {
     write("a.txt", "two\n");
     receipt = recorded(commit("feat: two"));
 
-    await expect(turns.outcome("run-1")).resolves.toHaveProperty("commit");
-    expect(successful).toHaveBeenCalledWith("run-1");
+    await expect(turns.outcome("run-00000001")).resolves.toHaveProperty("commit");
+    expect(successful).toHaveBeenCalledWith("run-00000001");
   });
 
   it("answers for a dirty path whose folder was replaced by a file", async () => {
@@ -472,6 +543,9 @@ describe("TurnGitOutcomeLedger", () => {
     const turns = ledger();
     await begin(turns);
 
-    await expect(turns.outcome("run-1")).resolves.toMatchObject({ state: "read", changed: false });
+    await expect(turns.outcome("run-00000001")).resolves.toMatchObject({
+      state: "read",
+      changed: false,
+    });
   });
 });

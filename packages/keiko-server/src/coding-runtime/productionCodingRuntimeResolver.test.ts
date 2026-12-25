@@ -432,6 +432,20 @@ describe("production coding runtime resolver", () => {
     expect(host?.secureWorkspaceTextRead).toBe(secureWorkspaceTextRead);
   });
 
+  it("hands the backend's question before a start to the control plane unchanged", () => {
+    const confirmRunProtection = (): Promise<void> => Promise.resolve();
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(workspaceFixture(), createRun, confirmationFixture().consumer, undefined, {
+        backend: { createRun, confirmRunProtection },
+      }),
+    );
+
+    expect(host?.confirmRunProtection).toBe(confirmRunProtection);
+  });
+
   it("starts an approved research grant lifetime at operator approval time", async () => {
     const fixture = workspaceFixture();
     const confirmations = confirmationFixture();

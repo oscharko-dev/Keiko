@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1139,6 +1139,32 @@ describe("parallel Coding Workbench slots", () => {
       },
       true,
     );
+  });
+
+  it("states what Git holds after a run of any Workbench", async () => {
+    const root = join(tmp("turn-git-repository-"), "repository");
+    initializeRepository(root);
+    const restoreRuntime = installRepositoryRuntime(
+      "none",
+      () => undefined,
+      Promise.resolve(undefined),
+    );
+    try {
+      const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
+      deps.store.createProject(root);
+      const started = await startUnrelatedLocalRun(deps, root);
+      const runId = started.ok ? started.snapshot.runId : undefined;
+      if (runId === undefined) throw new Error("The run did not start");
+      writeFileSync(join(root, "made-by-the-turn.txt"), "x\n");
+      await expect(deps.codingTurnGit?.outcome(runId)).resolves.toEqual({
+        state: "read",
+        changed: true,
+        uncommittedCount: 1,
+        uncommittedBeforeCount: 0,
+      });
+    } finally {
+      restoreRuntime();
+    }
   });
 
   it("removes a repository while an unrelated Workbench waits to launch", async () => {

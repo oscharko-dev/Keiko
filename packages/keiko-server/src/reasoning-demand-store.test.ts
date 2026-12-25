@@ -56,6 +56,21 @@ describe("reasoning demand store", () => {
     expect(stored(state)).toEqual([DEPLOYMENT]);
   });
 
+  it("starts empty without a file, and says nothing about it", () => {
+    const { records, sink } = recorder();
+    expect(createReasoningDemandStore(directory(), sink).has(DEPLOYMENT)).toBe(false);
+    expect(records).toEqual([]);
+  });
+
+  it("leaves out what is no fingerprint and keeps the rest", () => {
+    const state = directory();
+    writeFileSync(join(state, FILE), JSON.stringify(["../../etc", OTHER, 7, "A".repeat(64)]));
+    const store = createReasoningDemandStore(state);
+    expect(store.has(OTHER)).toBe(true);
+    store.add(DEPLOYMENT);
+    expect(stored(state)).toEqual([OTHER, DEPLOYMENT]);
+  });
+
   it.each(["not json", '{"a":1}', '["../../etc", 7]'])("starts empty from %s", (content) => {
     const state = directory();
     writeFileSync(join(state, FILE), content);

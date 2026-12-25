@@ -225,6 +225,7 @@ describe("production coding runtime BFF", () => {
     const order: string[] = [];
     const turnGit = createRunTurnGitLedger({ workspaceRoot: () => undefined, snapshots });
     const gitSettled = vi.spyOn(turnGit, "settled");
+    const gitNoted = vi.spyOn(turnGit, "capture");
     const usedRequests = new Set<string>();
     let activeRoot = "/managed/workspace";
     const completions = new Map<string, (outcome: CodingRuntimeTaskOutcome) => void>();
@@ -416,6 +417,7 @@ describe("production coding runtime BFF", () => {
     });
     expect(order.at(-1)).toBe(`reaped:${secondBody.runId}`);
     expect(gitSettled.mock.calls).toEqual([[startedBody.runId], [secondBody.runId]]);
+    expect(gitNoted.mock.calls).toEqual([[startedBody.runId], [secondBody.runId]]);
 
     expect(
       (

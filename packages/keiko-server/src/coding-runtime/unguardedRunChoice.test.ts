@@ -95,14 +95,21 @@ describe("the answer to working without the Windows sandbox (ADR-0043 D21)", () 
   });
 
   it("keeps a no to checks for that run and shows the question only while it is open", () => {
-    expect(openUnguardedCheckQuestion("run-1", "probe-waiting", log)).toBe(true);
-    expect(openUnguardedCheckReason("run-1")).toBe("unanswered");
-    expect(unguardedCheckAnswer("run-1")).toBeUndefined();
-    answerUnguardedChoice({ subject: "check", decision: "decline", runId: "run-1" }, log);
-    expect(unguardedCheckAnswer("run-1")).toBe("decline");
-    expect(openUnguardedCheckReason("run-1")).toBeUndefined();
-    closeUnguardedCheckQuestion("run-1");
-    expect(openUnguardedCheckQuestion("run-1", "spawn-refused", log)).toBe(false);
+    expect(openUnguardedCheckQuestion("run-00000001", "probe-waiting", log)).toBe(true);
+    expect(openUnguardedCheckReason("run-00000001")).toBe("unanswered");
+    expect(log.events).toMatchObject([
+      {
+        op: "runtime.process-guard.choice-asked",
+        correlationId: "run-00000001",
+        extra: { subject: "check", reason: "unanswered", outcome: "probe-waiting" },
+      },
+    ]);
+    expect(unguardedCheckAnswer("run-00000001")).toBeUndefined();
+    answerUnguardedChoice({ subject: "check", decision: "decline", runId: "run-00000001" }, log);
+    expect(unguardedCheckAnswer("run-00000001")).toBe("decline");
+    expect(openUnguardedCheckReason("run-00000001")).toBeUndefined();
+    closeUnguardedCheckQuestion("run-00000001");
+    expect(openUnguardedCheckQuestion("run-00000001", "spawn-refused", log)).toBe(false);
     // Another run asks for itself, and one answer reaches every run that waits.
     expect(openUnguardedCheckQuestion("run-2", "spawn-refused", log)).toBe(true);
     expect(openUnguardedCheckQuestion("run-3", "spawn-refused", log)).toBe(true);
