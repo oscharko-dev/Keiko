@@ -6604,6 +6604,7 @@
         "Before you update: if you start Keiko with `--ui-db`, keep that database file in a folder of its own. Keiko opens no project inside this folder or around it. #4887",
         "Before you update: if the `logs` folder in Keiko's data folder is a link, remove or rename the link. Keiko no longer starts with it. #4931",
         "Before you update: `keiko verify` ends with 3 instead of 1 when a check was refused before it could run. #4842",
+        "Before you update: on Windows, the checks of `keiko verify` run without network access where a container runtime or the Windows sandbox runs them. #4842",
         "Before you update: scheduled continuations on Windows wait where the Windows sandbox does not start, until you have allowed runs without it. #4931",
         "Security: several security gaps of version 1.9.1 are closed. Update.",
         "New: on Windows, the Coding Workbench asks before a run or its project checks work without the Windows sandbox. #4931",
@@ -6624,15 +6625,16 @@
         "Fixed: on Windows, activated models are kept when their files cannot be read for a moment. #4963",
         "Fixed: on macOS, stopping, quitting and updating Keiko no longer fail because another program left an ended process behind. #4936",
         "Fixed: the speed display also measures models whose text arrives in larger pieces. #4936",
-        "Known limits: on Windows, the Coding Workbench can take a few seconds longer to start the first time than in 1.9.1. #4931"
+        "Known limits: on Windows, the first Workbench task after Keiko starts takes about 5 seconds longer to begin than in 1.9.1. #4931",
+        "Known limits: in the Git window, push and pull request work only while exactly one Coding Workbench task is running, and only in its folder. #4931"
       ],
       "review": {
-        "approvalReference": "pending-release-owner-approval",
-        "humanApproved": false,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4931#8068130160",
+        "humanApproved": true,
         "reviewer": "release-owner",
-        "status": "pending",
-        "reviewedAt": "pending",
-        "rationale": "Prepared by the release cut and not yet approved. The release policy derives a minor: the changes since v1.9.1 hold feat commits. The release owner records the approval and its real comment or review reference before this entry can pass the release-impact gate."
+        "status": "reviewed",
+        "reviewedAt": "2026-12-25",
+        "rationale": "On 2026-12-25 the repository owner chose on a decision card to record this 1.10.0 entry as approved by the release owner. The release policy derives a minor: the changes since v1.9.1 hold feat commits."
       }
     }
   ]
