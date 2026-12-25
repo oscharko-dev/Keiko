@@ -152,7 +152,7 @@ const ENDS = ["", " ", '"', ", then", "\n", "…", ")"];
 function drawn(shape: Shape, prefix: string, contexts: readonly string[]): Generator<Drawn> {
   return (random) => ({
     before: random.pick(contexts),
-    token: `${shape.lead?.(random) ?? ""}${prefix.replace("|", "")}${shape.body(random)}`,
+    token: `${shape.lead?.(random) ?? ""}${prefix.split("|").join("")}${shape.body(random)}`,
     after: random.pick(ENDS),
   });
 }
