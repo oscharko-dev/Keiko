@@ -118,8 +118,8 @@ it("ends a measurement gate that hangs and does not pass it", () => {
 it("judges a gate without the pull-request base that would skip its ruler check", () => {
   const probe =
     "process.exit(Object.keys(process.env).some((name) => /^keiko_perf_evidence_base_ref$/i.test(name)) ? 1 : 0)";
-  vi.stubEnv("KEIKO_PERF_EVIDENCE_BASE_REF", "HEAD");
-  // Windows can hand the same variable down in another case.
+  // Windows can hand the variable down in another case. One spelling only: there both are one
+  // variable, and undoing two stubs of it would leave the first one's value behind.
   vi.stubEnv("Keiko_Perf_Evidence_Base_Ref", "HEAD");
   try {
     expect(runGate(["-e", probe])).toBe(true);

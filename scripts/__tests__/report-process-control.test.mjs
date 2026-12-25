@@ -1523,13 +1523,17 @@ describe("scheduled quality runs", () => {
       attempt(world, night, 1, "failure", [shard("failure"), ...joins]);
       expect((await measure(world, [])).keys, name).toEqual(["full-control"]);
     }
-    // A shard stopped at its time limit leaves the guard red as well: beside a lost job, no verdict.
+    // A shard stopped at its time limit leaves the guard and the aggregate red as well. The aggregate
+    // then judged. Where it lost its machine too, beside a lost job, there is no verdict.
     const stopped = {
       ...job(3, suites[0][1], "Run the shard", "cancelled"),
       conclusion: "cancelled",
     };
     const lost = job(4, "Secret scan", "Scan", null);
-    attempt(world, night, 1, "failure", [stopped, lost, joins[0]]);
+    attempt(world, night, 1, "failure", [stopped, lost, ...joins]);
+    expect((await measure(world, [])).keys).toEqual(["full-control"]);
+    const lostAggregate = job(2, "ci", "Require every job", null);
+    attempt(world, night, 1, "failure", [stopped, lost, joins[0], lostAggregate]);
     expect((await measure(world, [])).keys).toEqual(["missing-nightly-test-control"]);
     // A guard with no red or stopped suite behind it is red for its own reason, also beside a lost
     // job that it does not join.

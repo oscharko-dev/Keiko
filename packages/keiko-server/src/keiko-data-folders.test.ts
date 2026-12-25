@@ -234,15 +234,19 @@ describe("a place beside Keiko's data (#4847)", () => {
     const { root } = layout();
     const first = join(root, "first-state");
     const second = join(root, "second-state");
+    const third = join(root, "third-state");
     const link = join(root, "state-link");
-    for (const folder of [first, second]) mkdirSync(folder);
+    for (const folder of [first, second, third]) mkdirSync(folder);
     symlinkSync(first, link, "junction");
     vi.stubEnv("KEIKO_STATE_DIR", link);
     expect(pathDenialCause(first)).toBe("keiko-data-folder");
     unlinkSync(link);
     symlinkSync(second, link, "junction");
-    // Asked first: a name the synchronous check resolved would answer for both.
+    // Each check asks alone after its own change: a name the other one resolved would answer for both.
     expect(await pathDenialCauseAsync(second)).toBe("keiko-data-folder");
+    unlinkSync(link);
+    symlinkSync(third, link, "junction");
+    expect(pathDenialCause(third)).toBe("keiko-data-folder");
     expect(pathDenialCause(second)).toBe("keiko-data-folder");
     // The running server still holds the databases it opened under the first target.
     expect(pathDenialCause(first)).toBe("keiko-data-folder");
