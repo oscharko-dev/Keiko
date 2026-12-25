@@ -76,8 +76,8 @@ let settling: Attempt | undefined;
 /** Reads held back or answered from the refusal since the session was lost. */
 let withheldReads = 0;
 
-/** A caller was answered with the refusal and has not been told of a session since. */
-let unanswered = false;
+/** The last refusal a caller was answered with, until the readers are told of a session. */
+let unanswered: Refusal | undefined;
 
 function dueNow(): void {
   if (ended !== undefined) ended.retryAt = 0;
@@ -92,29 +92,26 @@ async function resumeOnReturn(): Promise<void> {
   // An attempt under way may end refused, and need not tell the reads refused before it, so a return
   // during it waits for its end instead of being dropped.
   while (settling !== undefined) await settling.settled.catch(() => undefined);
-  if (!unanswered) return;
+  if (unanswered === undefined) return;
   const repair = await repairLocalCodingAppSessionWithEvidence();
   // An overlapping return that shared this repair may have told the readers already.
-  if (!unanswered || !repair.repaired || repair.confirmed !== true) return;
+  if (unanswered === undefined || !repair.repaired || repair.confirmed !== true) return;
   const session = ended;
   ended = undefined;
-  if (session === undefined) {
-    // A restore that renewed an approval announced the session itself.
-    tellReadersUnlessTold(startedAt);
-    return;
-  }
-  report(session.refusal.correlationId, "reads-resumed", repair.correlationId);
-  tellReadersUnlessTold(session.refusedAt);
+  const refusal = session?.refusal ?? unanswered;
+  report(refusal.correlationId, "reads-resumed", repair.correlationId);
+  // A restore that renewed an approval announced the session itself.
+  tellReadersUnlessTold(session?.refusedAt ?? startedAt);
 }
 
 function tellReaders(): void {
-  unanswered = false;
+  unanswered = undefined;
   notifyCodingAppSessionActive();
 }
 
 // A sign-in in this window announces itself; telling the readers again would read everything twice.
 function tellReadersUnlessTold(refusedAt: number): void {
-  if (appSessionAnnouncedAt() > refusedAt) unanswered = false;
+  if (appSessionAnnouncedAt() > refusedAt) unanswered = undefined;
   else tellReaders();
 }
 
@@ -162,7 +159,7 @@ async function sessionRefusal(response: Response): Promise<Refusal | undefined> 
 /** Every answer of this module passes here, so no refusal reaches a caller without being noted. */
 async function answered(answer: Promise<Response>): Promise<Response> {
   const response = await answer;
-  if ((await sessionRefusal(response)) !== undefined) unanswered = true;
+  unanswered = (await sessionRefusal(response)) ?? unanswered;
   return response;
 }
 
@@ -183,7 +180,7 @@ function endSession(
     ended === undefined
       ? SESSION_RETRY_INITIAL_MS
       : Math.min(SESSION_RETRY_MAX_MS, ended.retryDelayMs * 2);
-  unanswered = true;
+  unanswered = refusal;
   ended = {
     refusal,
     repairCorrelationId,

@@ -781,9 +781,12 @@ describe("session-bound reads of a window whose session is gone", () => {
       const { act, renderHook } = await import("@testing-library/react");
       const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
       const network = fetch;
-      vi.stubGlobal("fetch", (path: string, init?: RequestInit) =>
-        path === "/api/read/0" ? Promise.resolve(json(REFUSAL, 401)) : network(path, init),
-      );
+      let signedInElsewhere = false;
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+        // Signed in from another tab: the repair of the return is the first to find it.
+        if (path === LOCAL_SESSION && signedInElsewhere) paired = true;
+        return path === "/api/read/0" ? Promise.resolve(json(REFUSAL, 401)) : network(path, init);
+      });
       // One panel shows the refusal, and the next read's attempt is still under way.
       await expect(read(0)).rejects.toMatchObject({ status: 401 });
       const told = result.current;
@@ -803,10 +806,9 @@ describe("session-bound reads of a window whose session is gone", () => {
       window.dispatchEvent(new Event("focus"));
       window.dispatchEvent(new Event("focus"));
       await act(async () => {
+        signedInElsewhere = true;
         answerRepair();
         await Promise.allSettled([next]);
-        // Signed in from another tab, after the attempt was refused.
-        paired = true;
         await vi.advanceTimersByTimeAsync(10);
       });
 
@@ -817,6 +819,7 @@ describe("session-bound reads of a window whose session is gone", () => {
         await new Promise((resolve) => setImmediate(resolve));
       });
       expect(result.current).toBe(told + 1);
+      expect(repairReports().at(-1)?.outcome).toBe("reads-resumed");
     },
   );
 
@@ -851,6 +854,8 @@ describe("session-bound reads of a window whose session is gone", () => {
       await vi.waitFor(() => {
         expect(result.current).toBeGreaterThan(told);
       });
+      // The return stands in the log, on the timeline of the refusal it ends.
+      expect(repairReports().at(-1)).toMatchObject({ outcome: "reads-resumed", withheldReads: 0 });
     },
   );
 
@@ -862,6 +867,12 @@ describe("session-bound reads of a window whose session is gone", () => {
     repairAnswered = new Promise((resolve) => {
       answerRepair = resolve;
     });
+    const network = fetch;
+    let signedInElsewhere = false;
+    vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+      if (path === LOCAL_SESSION && signedInElsewhere) paired = true;
+      return network(path, init);
+    });
     const told = result.current;
     const first = read(0);
     await vi.waitFor(() => {
@@ -869,9 +880,9 @@ describe("session-bound reads of a window whose session is gone", () => {
     });
     window.dispatchEvent(new Event("focus"));
     await act(async () => {
+      signedInElsewhere = true;
       answerRepair();
       await Promise.allSettled([first]);
-      paired = true;
       await vi.advanceTimersByTimeAsync(10);
     });
     await vi.waitFor(() => {
