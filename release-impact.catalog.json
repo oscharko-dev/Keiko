@@ -6522,7 +6522,7 @@
         "Fixed: A change review nobody decided is reported as expired.",
         "Fixed: Equal search hits in a connected folder keep the same order.",
         "Fixed: Starting Keiko no longer counts as opening its start folder.",
-        "Fixed: On Windows, a spare file copy left behind by an interrupted edit is removed at the next start when Keiko can prove that it is safe to remove."
+        "Fixed: A file left behind by an interrupted edit is removed at the next start."
       ],
       "review": {
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4931#8044052293",
