@@ -165,6 +165,7 @@ import { readySnapshot } from "../gitDelivery/ciObservationTest/_support.js";
 import { createResearchGrantRegistry } from "./researchGrantRegistry.js";
 import type { WorkspaceRootAccess } from "../task-workspace/workspace-root-access.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import type { DraftDeliveryService } from "../gitDelivery/draftDeliveryTypes.js";
 import type { RuntimeGitService } from "../gitDelivery/runtimeGitService.js";
 import {
   createVerificationRunnerManager,
@@ -290,7 +291,7 @@ describe("production managed worktree tools", () => {
   // the decline first and never asks the review or the approval store again.
   it("settles a proposal wait as denied once the proposal was declined", async () => {
     const probe = {
-      review: vi.fn(() => ({})),
+      review: vi.fn(() => ({ expiresAtMs: Number.POSITIVE_INFINITY })),
       matchesApproval: vi.fn(() => false),
       declined: vi.fn(() => true),
     };
@@ -303,7 +304,7 @@ describe("production managed worktree tools", () => {
 
   it("settles a proposal wait as unavailable, never denied, when the system refused it", async () => {
     const probe = {
-      review: vi.fn(() => ({})),
+      review: vi.fn(() => ({ expiresAtMs: Number.POSITIVE_INFINITY })),
       matchesApproval: vi.fn(() => false),
       declined: vi.fn(() => false),
       refused: vi.fn(() => true),
@@ -313,20 +314,24 @@ describe("production managed worktree tools", () => {
     expect(probe.review).not.toHaveBeenCalled();
   });
 
-  // The proposal is made just before the wait with the same lifetime, so it is gone at the last look.
+  // The proposal is made before the wait with the same lifetime, so it ends first, by the time Keiko
+  // needed to show it. However long that was, a look may fall between its end and the wait's.
   it.each([
-    ["nobody answered", undefined, "expired"],
-    ["the person said no just before", "denied", "denied"],
+    ["nobody answered", 2, undefined, "expired"],
+    ["nobody answered", 30, undefined, "expired"],
+    ["nobody answered", 5_000, undefined, "expired"],
+    ["the person said no just before", 2, "denied", "denied"],
   ] as const)(
-    "settles the wait for a proposal that ran out with it (%s)",
-    async (_case, answer, outcome) => {
+    "settles the wait for a proposal that ran out before it (%s, %i ms)",
+    async (_case, gapMs, answer, outcome) => {
       vi.useFakeTimers();
       try {
         const expiresAtMs = Date.now() + MAX_APPROVAL_CHALLENGE_TTL_MS;
-        await vi.advanceTimersByTimeAsync(2);
+        await vi.advanceTimersByTimeAsync(gapMs);
         let declined = false;
         const probe = {
-          review: (): object | undefined => (Date.now() < expiresAtMs ? {} : undefined),
+          review: (): { expiresAtMs: number } | undefined =>
+            Date.now() < expiresAtMs ? { expiresAtMs } : undefined,
           matchesApproval: (): boolean => false,
           declined: (): boolean => declined,
         };
@@ -335,6 +340,90 @@ describe("production managed worktree tools", () => {
         declined = answer !== undefined;
         await vi.advanceTimersByTimeAsync(1);
         await expect(pending).resolves.toBe(outcome);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("settles the wait as unavailable when the proposal is taken away before its end", async () => {
+    vi.useFakeTimers();
+    try {
+      const expiresAtMs = Date.now() + MAX_APPROVAL_CHALLENGE_TTL_MS;
+      let live = true;
+      const pending = waitForRuntimeProposalApproval(
+        { review: () => (live ? { expiresAtMs } : undefined), matchesApproval: () => false },
+        "stage-revoked",
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      live = false;
+      await vi.advanceTimersByTimeAsync(25);
+      await expect(pending).resolves.toBe("unavailable");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Every proposal of a run waits here, and each kind maps the end of its wait by itself.
+  it.each([
+    ["git-stage", { action: "git", operation: "stage", paths: ["src/index.ts"] }],
+    ["git-unstage", { action: "git", operation: "unstage", paths: ["src/index.ts"] }],
+    ["commit", { action: "delivery", intent: "commit", message: "feat: unanswered" }],
+    ["push", { action: "delivery", intent: "push" }],
+    ["pull-request", { action: "delivery", intent: "pull-request", title: "feat: unanswered" }],
+  ] as const)(
+    "answers a %s proposal nobody decided with the expired decision",
+    async (kind, ask) => {
+      vi.useFakeTimers();
+      try {
+        const proposalId = `unanswered-${kind}`;
+        const expiresAtMs = Date.now() + MAX_APPROVAL_CHALLENGE_TTL_MS;
+        const waiting = { proposalId, status: "approval-required", reason: "approval-required" };
+        // Building the proposal's review takes time that its life already counts.
+        const proposed = (result: object): Promise<object> => {
+          vi.setSystemTime(Date.now() + 40);
+          return Promise.resolve(result);
+        };
+        const draft = (phase: string) => (): Promise<object> =>
+          proposed({ status: "recorded", record: { phase, proposalId } });
+        const binding = {};
+        const service = {
+          ...verificationService(),
+          execute: (): Promise<object> =>
+            proposed({ ...waiting, kind: kind.replace("git-", ""), pathCount: 1 }),
+          propose: (): Promise<object> => proposed(waiting),
+          proposePush: draft("push-proposed"),
+          proposePullRequest: draft("pr-proposed"),
+          review: (): object | undefined =>
+            Date.now() < expiresAtMs
+              ? { expiresAtMs, binding, approvalBinding: binding }
+              : undefined,
+          matchesApproval: (): boolean => false,
+        };
+        const activityLog: ServerLogEvent[] = [];
+        const facade = governedCommitFacade({
+          service: service as unknown as VerifiedCommitService,
+          runtimeGitService: service as unknown as RuntimeGitService,
+          draftDeliveryService: service as unknown as DraftDeliveryService,
+          approvals: createCodingToolApprovalBridge(undefined),
+          requestCommitApproval: vi.fn(),
+          activityLog,
+        });
+        const pending = facade.execute({
+          capability: "opaque-capability",
+          body: JSON.stringify({
+            ...ask,
+            phase: "propose",
+            actionId: "ask-1",
+            idempotencyKey: "k",
+          }),
+        });
+        await vi.advanceTimersByTimeAsync(MAX_APPROVAL_CHALLENGE_TTL_MS + 1_000);
+
+        await expect(pending).resolves.toEqual(humanDecisionToolResult("expired"));
+        expect(
+          activityLog.find((event) => event.extra?.state === "approval-wait-settled")?.extra,
+        ).toMatchObject({ actionKind: kind, proposalId, reason: "expired" });
       } finally {
         vi.useRealTimers();
       }
@@ -3231,6 +3320,61 @@ describe("production managed worktree tools", () => {
     expect(effort.verificationBlockedReason(run)).toBe("NO_RUNNABLE_STEPS");
   });
 
+  // A run settles as succeeded unless its ledger owes a check (`needsVerification`): one that ran red
+  // is owed, also when the runner could only refuse because its evidence was not written.
+  it("keeps a run unverified after a red check whose report was withheld", async () => {
+    const run = "run-withheld";
+    const effort = new CodingRuntimeRunEffortLedger();
+    effort.begin(run);
+    effort.edit(run, ["src/index.ts"]);
+    const facade = verificationFacade({
+      runToReport: (input) => {
+        if (input.kinds.includes("lint")) return Promise.resolve(verificationReport("passed"));
+        input.onWithheldReport?.({
+          report: failedVerificationReport(),
+          failureOutput: [],
+          packageDir: ".",
+        });
+        return Promise.reject(
+          new VerificationRunnerError("EVIDENCE_WRITE_FAILED", "The evidence was not written."),
+        );
+      },
+      records: [],
+      verificationRevision: () => effort.verificationRevision(run),
+      verificationAdmitted: () => effort.verificationAdmitted(run),
+      verificationBlocked: (reason, target, scope) => {
+        effort.verificationBlocked(run, reason, target, scope);
+      },
+      onRuntimeEvent: (event) => {
+        const { verificationSummary: summary } = event;
+        if (summary === undefined) return;
+        effort.verification(
+          run,
+          summary.status === "passed",
+          event.verificationTargetDigest,
+          event.verificationEditRevision,
+          { check: summary.verifierId, failedCount: summary.failedCount },
+        );
+      },
+    });
+    for (const verifierId of ["lint", "test"])
+      await facade.execute({
+        capability: "opaque-capability",
+        body: JSON.stringify({
+          action: "verification",
+          actionId: verifierId,
+          idempotencyKey: verifierId,
+          verifierId,
+        }),
+      });
+
+    expect(effort.needsVerification(run)).toBe(true);
+    expect(effort.failedCheckTarget(run)).toMatchObject({
+      target: codingVerificationTargetDigest("test"),
+      failure: { check: "test" },
+    });
+  });
+
   it("marks no other turn for a check the runner refused before it started a step", async () => {
     const facade = verificationFacade({
       runToReport: () => Promise.reject(new WorkspaceTrustRequiredError("worktree-manifest-drift")),
@@ -4367,6 +4511,57 @@ describe("production managed worktree tools", () => {
 
     expect(events).toEqual([]);
     expect(recordRefusedRun.mock.calls[0]?.[2]).toMatchObject({ packageDir: "." });
+    expect(log.filter((event) => event.extra?.state === "superseded")).toHaveLength(1);
+  });
+
+  // The same for a red result the runner withheld, because its evidence could not be written.
+  it("holds a withheld red result against a line admitted before it, and shows it", async () => {
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const log: ServerLogEvent[] = [];
+    let admit = (): void => undefined;
+    const root = mkdtempSync(join(tmpdir(), "keiko-check-order-"));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+    onTestFinished(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+    const facade = verificationFacade({
+      workspaceRoot: root,
+      toolProfile: "native",
+      records: [],
+      events,
+      log,
+      runToReport: (input) => {
+        admit();
+        input.onWithheldReport?.({
+          report: failedVerificationReport(),
+          failureOutput: [],
+          packageDir: ".",
+        });
+        return Promise.reject(
+          new VerificationRunnerError("EVIDENCE_WRITE_FAILED", "The evidence was not written."),
+        );
+      },
+    });
+    admit = (): void => {
+      facade.nativeSettlement?.verificationAdmitted?.(
+        { messageId: "msg_assistant", callId: "call_shell_1" },
+        "test",
+        ["npm test"],
+      );
+    };
+
+    await facade.execute({
+      capability: "opaque-capability",
+      body: JSON.stringify({
+        action: "verification",
+        actionId: "verification-test",
+        idempotencyKey: "verification-test-key",
+        verifierId: "test",
+      }),
+    });
+    facade.nativeSettlement?.settled(completedShell("call_shell_1", "npm test", 0));
+
+    expect(events.map((event) => event.verificationStatus)).toEqual(["failed"]);
     expect(log.filter((event) => event.extra?.state === "superseded")).toHaveLength(1);
   });
 
@@ -7743,6 +7938,7 @@ function verificationFacade(options: {
   readonly requestStageApproval?: (proposalId: string) => void;
   readonly log?: ServerLogEvent[];
   readonly events?: CodingWorkbenchRuntimeEvent[];
+  readonly onRuntimeEvent?: (event: CodingWorkbenchRuntimeEvent) => void;
   readonly ciObservationService?: CiObservationService;
   readonly runToReport: ReportRunner;
   readonly scriptTrustFor?: VerificationRunnerManager["scriptTrustFor"];
@@ -7825,6 +8021,7 @@ function verificationFacade(options: {
       : { activityLog: { write: (event): void => void options.log?.push(event) } }),
     onRuntimeEvent: (event): void => {
       options.events?.push(event);
+      options.onRuntimeEvent?.(event);
     },
   });
 }
@@ -7931,6 +8128,8 @@ const GOVERNED_RUN_ID = "run-governed-3625";
 // released by full-access policy.
 function governedCommitFacade(options: {
   readonly service: VerifiedCommitService;
+  readonly runtimeGitService?: RuntimeGitService;
+  readonly draftDeliveryService?: DraftDeliveryService;
   readonly approvals: ReturnType<typeof createCodingToolApprovalBridge>;
   readonly requestCommitApproval: (proposalId: string) => void;
   readonly activityLog: ServerLogEvent[];
@@ -7938,6 +8137,12 @@ function governedCommitFacade(options: {
   const envelope = governedEnvelope();
   return createProductionManagedWorktreeToolFacade({
     verifiedCommitService: options.service,
+    ...(options.runtimeGitService === undefined
+      ? {}
+      : { runtimeGitService: options.runtimeGitService }),
+    ...(options.draftDeliveryService === undefined
+      ? {}
+      : { draftDeliveryService: options.draftDeliveryService }),
     requestCommitApproval: options.requestCommitApproval,
     approvalProofVerifier: options.approvals,
     authority: {

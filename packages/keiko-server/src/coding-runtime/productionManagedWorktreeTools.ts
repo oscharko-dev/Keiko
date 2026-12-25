@@ -480,7 +480,8 @@ const CODING_RUNTIME_VERIFICATION_OPERATION = defineActivityLogOperation({
 type ProposalApprovalWaitOutcome = "approved" | "denied" | "cancelled" | "expired" | "unavailable";
 
 interface ProposalApprovalProbe {
-  readonly review: (proposalId: string) => unknown;
+  /** The proposal while it can still be approved, with the instant its own life ends. */
+  readonly review: (proposalId: string) => { readonly expiresAtMs: number } | undefined;
   readonly matchesApproval: (proposalId: string) => boolean;
   /** The operator declined the proposal: it stays reviewable, so this is read first. */
   readonly declined?: (proposalId: string) => boolean;
@@ -494,6 +495,9 @@ export function waitForRuntimeProposalApproval(
   signal?: AbortSignal,
   onResolutionFailure?: (error: unknown) => void,
 ): Promise<ProposalApprovalWaitOutcome> {
+  // The proposal is older than this wait, so its life ends first and a look then finds it gone. Its
+  // own end says whether nobody answered in time or it was taken away before.
+  let endsAtMs = Number.POSITIVE_INFINITY;
   return boundedWait<ProposalApprovalWaitOutcome>({
     ceilingMs: MAX_APPROVAL_CHALLENGE_TTL_MS,
     intervalMs: PROPOSAL_APPROVAL_POLL_MS,
@@ -505,7 +509,9 @@ export function waitForRuntimeProposalApproval(
       try {
         if (probe.declined?.(proposalId) === true) return "denied";
         if (probe.refused?.(proposalId) === true) return "unavailable";
-        if (probe.review(proposalId) === undefined) return "unavailable";
+        const proposal = probe.review(proposalId);
+        if (proposal === undefined) return Date.now() >= endsAtMs ? "expired" : "unavailable";
+        endsAtMs = proposal.expiresAtMs;
         return probe.matchesApproval(proposalId) ? "approved" : undefined;
       } catch (error) {
         // A live authority/workspace resolver may fail closed after the proposal was displayed.
@@ -521,7 +527,7 @@ export function waitForRuntimeProposalApproval(
 interface BoundedWaitInput<Outcome extends string> {
   readonly ceilingMs: number;
   readonly intervalMs: number;
-  /** Settled when the ceiling passes with `inspect` never having answered. */
+  /** Settled when the ceiling passes and `inspect` still has no answer. */
   readonly expired: Outcome;
   /** Settled when `signal` aborts first. */
   readonly cancelled: Outcome;
@@ -547,10 +553,8 @@ function boundedWait<Outcome extends string>(input: BoundedWaitInput<Outcome>): 
   return new Promise((resolve) => {
     let interval: ReturnType<typeof setInterval> | undefined;
     const timeout = setTimeout((): void => {
-      // An answer given since the last look still counts. What was waited for ends with this wait
-      // (a proposal lives as long as its approval), so finding it gone now means nobody answered.
-      const last = look();
-      finish(last === undefined || last === input.threw ? input.expired : last);
+      // An answer given since the last look still counts.
+      finish(look() ?? input.expired);
     }, input.ceilingMs);
     const finish = (outcome: Outcome): void => {
       if (interval === undefined) return;
@@ -1969,8 +1973,11 @@ async function runVerificationCall(
     const scope = { ...governedCheckScope(editRevision), askedIn: run.askedIn, checkTargets };
     const made = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
     // The commit proof holds a red result even when the run can no longer be told of it.
-    const check = { target: checkTargets.governed(request), editRevision };
+    const check = { verifierId: kind, target: checkTargets.governed(request), editRevision };
     holdRedResult(run.order, made, check, scope.arrivedAtMs);
+    // The run is told of one the runner withheld: it ran red, whatever kept its report back.
+    if (made.outcome === "threw" && made.report !== undefined)
+      tellRunOfCheck(input, run.sequence, made.report, check, executed);
     return made;
   };
   const attempt = await attemptWithDecisions(attemptCheck, (error) =>
@@ -1988,16 +1995,29 @@ async function runVerificationCall(
   if (completionRefusal !== undefined) {
     return verificationPortRefusal(input, "verification-authority-revoked", completionRefusal);
   }
-  observeVerificationExecution(input, target, attempt.report, executed);
-  run.sequence.value += 1;
-  publishVerification(
-    input,
-    run.sequence.value,
-    attempt.report,
-    { verifierId: kind, target },
-    { editRevision, order: run.order, admittedAtMs: attempt.admittedAtMs },
-  );
+  const check = { verifierId: kind, target, editRevision };
+  const { report, admittedAtMs } = attempt;
+  if (supersededReport(input, { order: run.order, admittedAtMs }, report, check))
+    observeVerificationExecution(input, target, report, executed);
+  else tellRunOfCheck(input, run.sequence, report, check, executed);
   return verificationOutcome(input, attempt, guard, signal);
+}
+
+type ShownCheck = Parameters<CheckResultOrder["counts"]>[0] & {
+  readonly verifierId: VerificationKind;
+};
+
+/** A check that ran counts in the run's ledger and is shown. */
+function tellRunOfCheck(
+  input: ProductionManagedWorktreeToolInput,
+  sequence: { value: number },
+  report: VerificationReport,
+  check: ShownCheck,
+  executed: CodingVerificationExecutedObserver | undefined,
+): void {
+  observeVerificationExecution(input, check.target, report, executed);
+  sequence.value += 1;
+  publishVerification(input, sequence.value, report, check);
 }
 
 /**
@@ -3267,15 +3287,9 @@ function publishVerification(
   input: ProductionManagedWorktreeToolInput,
   sequence: number,
   report: VerificationReport,
-  check: { readonly verifierId: VerificationKind; readonly target: string },
-  run: {
-    readonly editRevision: number | undefined;
-    readonly order: CheckResultOrder;
-    readonly admittedAtMs: number;
-  },
+  check: ShownCheck,
 ): void {
-  const { editRevision } = run;
-  if (supersededReport(input, run, report, { ...check, editRevision })) return;
+  const { editRevision } = check;
   const failure = modelVerificationFailure(report);
   const event: CodingWorkbenchRuntimeEvent = {
     schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
@@ -3597,7 +3611,7 @@ function supersededReport(
   input: ProductionManagedWorktreeToolInput,
   { order, admittedAtMs }: { readonly order: CheckResultOrder; readonly admittedAtMs: number },
   report: VerificationReport,
-  check: Parameters<CheckResultOrder["counts"]>[0] & { readonly verifierId: VerificationKind },
+  check: ShownCheck,
 ): boolean {
   if (report.results.some(ranRed) || order.counts(check, admittedAtMs)) return false;
   recordSupersededCheck(input, check.verifierId);
