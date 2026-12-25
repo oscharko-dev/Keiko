@@ -137,6 +137,7 @@ import {
   OPEN_MODEL_SETTINGS_EVENT,
   openEditorSettingsPanel,
 } from "./widgets/panels/settingsPanelEvents";
+import { leaveOutPart } from "./optionalPart";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./widgets/panels/model-retrieval-navigation";
 import { useWorkspaceConnectorWindows } from "./connector-windows-context";
 import "./widgets";
@@ -370,26 +371,12 @@ const ShellFailureNotices = dynamic(
   { ssr: false },
 );
 
-function unavailableStartupNotice(
-  error: unknown,
-  moduleLoadFailure: "browser-approval" | "update-startup",
-): () => null {
-  reportClientDiagnostic("Startup notice module could not load.", {
-    kind: "other",
-    errorKind: "unavailable",
-    correlationId: newClientCorrelationId(),
-    moduleLoadFailure,
-    errorEvidence: clientErrorEvidence(error),
-  });
-  return (): null => null;
-}
-
 // Optional startup notices retain their diagnostic without removing an already mounted desktop.
 export const BrowserApprovalNotice = dynamic(
   () =>
     import("./browser/BrowserApprovalNotice")
       .then((module) => module.BrowserApprovalNotice)
-      .catch((error: unknown) => unavailableStartupNotice(error, "browser-approval")),
+      .catch((error: unknown) => leaveOutPart(error, "browser-approval")),
   { ssr: false, loading: () => null },
 );
 const BROWSER_APPROVAL_NOTICE = <BrowserApprovalNotice compact />;
@@ -401,7 +388,7 @@ export const UpdateStartupNotice = dynamic(
   () =>
     import("./update/UpdateStartupNotice")
       .then((mod) => mod.UpdateStartupNotice)
-      .catch((error: unknown) => unavailableStartupNotice(error, "update-startup")),
+      .catch((error: unknown) => leaveOutPart(error, "update-startup")),
   { ssr: false, loading: () => null },
 );
 

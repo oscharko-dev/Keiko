@@ -7,7 +7,7 @@ import { localizedWindowTitle } from "./windows/WindowsRegistry";
 import { relLabel } from "./windows/connectionUtils";
 import type { AppWindow, ConnectingState, Connection } from "./windows/types";
 
-interface ConnectAnnouncerProps {
+export interface ConnectAnnouncerProps {
   readonly outcome: UseWorkspaceResult["connectionOutcome"];
   readonly wins: readonly AppWindow[] | null;
   readonly connecting: ConnectingState | null;
@@ -61,8 +61,8 @@ function describeConnectionOutcome(
 }
 
 // The click-to-connect state machine is otherwise purely visual (crosshair
-// cursor, rubber-band path, valid/invalid window rings). This visually-hidden
-// live region announces start, completion and cancellation of a connect flow
+// cursor, rubber-band path, valid/invalid window rings). These words, in the
+// shell's visually-hidden live region, announce start, completion and cancellation of a connect flow
 // for screen-reader users (audit C298/C004).
 export function ConnectAnnouncer({
   wins,
@@ -99,9 +99,5 @@ export function ConnectAnnouncer({
     }
   }, [connecting, conns, wins, outcome, t]);
 
-  return (
-    <div className="sr-only" aria-live="polite">
-      {message}
-    </div>
-  );
+  return message;
 }

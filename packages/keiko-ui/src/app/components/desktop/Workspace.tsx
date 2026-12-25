@@ -69,10 +69,12 @@ import { isWorkspaceWindowSelectable } from "./hooks/workspaceActions";
 import { syncDeferredPdfPreviewWorkspace } from "./widgets/cards/pdf-citation-preview-workspace";
 import selectionStyles from "./WorkspaceSelection.module.css";
 import controlStyles from "./WorkspaceControls.module.css";
-import type {
-  WorkspaceClipboardOutcome,
-  WorkspaceClipboardStatusState,
-} from "./WorkspaceClipboardStatus";
+import {
+  WorkspaceAnnouncements,
+  type WorkspaceClipboardStatusState,
+} from "./WorkspaceAnnouncements";
+import type { WorkspaceClipboardOutcome } from "./WorkspaceWords";
+import { leaveOutPart } from "./optionalPart";
 import sceneStyles from "./KeikoAvatarScene.module.css";
 
 const WORKSPACE_DRAG_TYPES: ReadonlySet<string> = new Set([
@@ -90,19 +92,13 @@ const WindowFrame = dynamic(
 
 // Load connection geometry independently of the initial desktop shell.
 const ConnectionsLayer = dynamic(
-  () => import("./windows/ConnectionsLayer").then((mod) => mod.ConnectionsLayer),
-  { ssr: false, loading: () => null },
-);
-
-// The words for a connect flow and for a copy, cut or paste are needed only after the gesture, so
-// they load beside the shell.
-const WorkspaceAnnouncements = dynamic(
-  () => import("./WorkspaceAnnouncements").then((mod) => mod.WorkspaceAnnouncements),
+  () =>
+    import("./windows/ConnectionsLayer").then((mod) => mod.ConnectionsLayer).catch(leaveOutPart),
   { ssr: false, loading: () => null },
 );
 
 const WorkspaceShader = dynamic(
-  () => import("./WorkspaceShader").then((mod) => mod.WorkspaceShader),
+  () => import("./WorkspaceShader").then((mod) => mod.WorkspaceShader).catch(leaveOutPart),
   {
     ssr: false,
     loading: () => null,
@@ -112,14 +108,17 @@ const WorkspaceShader = dynamic(
 // "Use in chat" from the Knowledge Pods window is only reachable once that lazy window is open, so
 // its bridge loads beside the shell instead of growing the first-load bundle.
 const KnowledgeUseInChatBridge = dynamic(
-  () => import("./useKnowledgeUseInChat").then((mod) => mod.KnowledgeUseInChatBridge),
+  () =>
+    import("./useKnowledgeUseInChat")
+      .then((mod) => mod.KnowledgeUseInChatBridge)
+      .catch(leaveOutPart),
   { ssr: false, loading: () => null },
 );
 
 // The empty-state scene is only needed while the workspace has no windows, so its code stays out of
 // the initial desktop bundle; the stable `.ws-empty` container remains mounted while it loads.
 const WorkspaceEmptyScene = dynamic(
-  () => import("./KeikoAvatarScene").then((mod) => mod.WorkspaceEmptyScene),
+  () => import("./KeikoAvatarScene").then((mod) => mod.WorkspaceEmptyScene).catch(leaveOutPart),
   { ssr: false, loading: () => null },
 );
 
@@ -547,8 +546,6 @@ function handleWorkspaceSelectionShortcut(
   return tryHandleWorkspaceClipboardShortcut(event, api, announce);
 }
 
-const CLIPBOARD_STATUS_VISIBLE_MS = 6000;
-
 function describeSelectionStatus(t: I18nTranslate, selectedWindowCount: number): string {
   if (selectedWindowCount === 0) return t("workspace.selection.none");
   if (selectedWindowCount === 1) return t("workspace.selection.one");
@@ -756,15 +753,9 @@ export function Workspace({
     // The nonce keeps aria-atomic re-announcing a repeated identical outcome.
     setClipboardStatus((current) => ({ outcome, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
-  useEffect(() => {
-    if (clipboardStatus === null) return undefined;
-    const timer = window.setTimeout(() => {
-      setClipboardStatus(null);
-    }, CLIPBOARD_STATUS_VISIBLE_MS);
-    return (): void => {
-      window.clearTimeout(timer);
-    };
-  }, [clipboardStatus]);
+  const clearClipboardStatus = useCallback((): void => {
+    setClipboardStatus(null);
+  }, []);
   const handToolRef = useRef(false);
   const settledZoom = useSettledZoom(view.zoom);
   const displayWindows = useDisplayFittedWindows(wsRef, wins, view);
@@ -1348,6 +1339,7 @@ export function Workspace({
         />
         <WorkspaceAnnouncements
           clipboardStatus={clipboardStatus}
+          onClipboardStatusShown={clearClipboardStatus}
           wins={visibleWins}
           connecting={connecting}
           conns={conns}

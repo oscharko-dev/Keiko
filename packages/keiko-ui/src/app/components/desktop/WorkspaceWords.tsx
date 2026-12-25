@@ -1,21 +1,18 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import type {
   WorkspaceClipboardCaptureResult,
   WorkspaceClipboardPasteResult,
 } from "./hooks/useWorkspace.types";
-import clipboardStatusStyles from "./WorkspaceClipboardStatus.module.css";
+import { ConnectAnnouncer, type ConnectAnnouncerProps } from "./ConnectAnnouncer";
+
+const CLIPBOARD_STATUS_VISIBLE_MS = 6000;
 
 export type WorkspaceClipboardOutcome =
   | { readonly action: "copy" | "cut"; readonly result: WorkspaceClipboardCaptureResult }
   | { readonly action: "paste"; readonly result: WorkspaceClipboardPasteResult };
-
-export interface WorkspaceClipboardStatusState {
-  readonly outcome: WorkspaceClipboardOutcome;
-  readonly nonce: number;
-}
 
 function describeClipboardCaptureBase(
   t: I18nTranslate,
@@ -100,33 +97,26 @@ function describeOutcome(t: I18nTranslate, outcome: WorkspaceClipboardOutcome): 
     : describeClipboardCapture(t, outcome.action, outcome.result);
 }
 
-// Issue #2150 follow-up — visible, assistive-technology-announced outcome for
-// the selection clipboard commands. role="status" carries the aria-live
-// announcement; the visible pill answers the reported "pressed Ctrl+C and
-// nothing happened" experience.
-export function WorkspaceClipboardStatusView({
-  status,
-}: {
-  readonly status: WorkspaceClipboardStatusState | null;
-}): ReactNode {
+interface ClipboardWordsProps {
+  readonly clipboard: WorkspaceClipboardOutcome;
+  /** The words stood long enough to be read. Their time starts with them, not with the gesture. */
+  readonly onShown: () => void;
+}
+
+function ClipboardWords({ clipboard, onShown }: ClipboardWordsProps): ReactNode {
   const t = useTranslate();
-  return (
-    <p
-      // The nonce is keyed here, not just carried in state: two consecutive
-      // identical announcements (e.g. "1 window copied" twice in a row) would
-      // otherwise leave the live region's text content unchanged, and a
-      // screen reader only re-announces on an actual DOM mutation — an
-      // unread `nonce` field does nothing on its own. Keying on it forces a
-      // fresh node every time, so the announcement always fires.
-      key={status?.nonce ?? 0}
-      className={clipboardStatusStyles["cmp-clipboard-status"]}
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      data-testid="workspace-clipboard-status"
-      data-visible={status === null ? "false" : "true"}
-    >
-      {status === null ? "" : describeOutcome(t, status.outcome)}
-    </p>
-  );
+  useEffect(() => {
+    const timer = window.setTimeout(onShown, CLIPBOARD_STATUS_VISIBLE_MS);
+    return (): void => {
+      window.clearTimeout(timer);
+    };
+  }, [clipboard, onShown]);
+  return describeOutcome(t, clipboard);
+}
+
+type WorkspaceWordsProps = ClipboardWordsProps | ConnectAnnouncerProps;
+
+/** The words of one live region of the workspace; the regions themselves stand in the shell. */
+export function WorkspaceWords(props: WorkspaceWordsProps): ReactNode {
+  return "clipboard" in props ? <ClipboardWords {...props} /> : <ConnectAnnouncer {...props} />;
 }

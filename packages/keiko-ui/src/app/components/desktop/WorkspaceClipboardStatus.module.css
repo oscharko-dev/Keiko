@@ -27,7 +27,8 @@
   transition: opacity 160ms ease;
 }
 
-.cmp-clipboard-status[data-visible="true"] {
+/* An outcome whose words are still loading shows no empty pill. */
+.cmp-clipboard-status[data-visible="true"]:not(:empty) {
   opacity: 1;
 }
 
