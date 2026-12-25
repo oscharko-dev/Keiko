@@ -66,6 +66,7 @@ import { isLauncherSecretFileName } from "./launcher-secret-file.js";
 import { isSafeArtifactStageFileName } from "@oscharko-dev/keiko-security/fs-hardening";
 import {
   assertRealpathContained,
+  entryAt,
   linksStayWithin,
   resolveWithExistingAncestor,
 } from "./launcher-paths.js";
@@ -299,12 +300,32 @@ export function assertStateDirOutsideStartFolder(
   );
 }
 
+/**
+ * The Activity Log is never written through a link: following one can contact a network share. The
+ * UI process does not run without its log, so a linked `logs` folder is refused before it starts,
+ * by its own entry, with the step that helps.
+ */
+export function assertLogsFolderIsNoLink(stateDir: string): void {
+  const logs = join(stateDir, "logs");
+  if (entryAt(logs)?.isSymbolicLink() !== true) return;
+  throw new LauncherError(
+    "LOGS_FOLDER_LINKED",
+    `keiko: Keiko was not started: its logs folder ${logs} is a link, and Keiko writes its log only into a real folder. Remove or rename the link and start Keiko again. Keiko then creates the folder itself; the place the link leads to stays as it is.`,
+  );
+}
+
+/** Everything a start checks about its folders before it launches the UI process. */
+export function assertStartFolders(cwd: string, stateDir: string, env: EnvSource): void {
+  assertStateDirOutsideStartFolder(cwd, stateDir, env);
+  assertLogsFolderIsNoLink(stateDir);
+}
+
 /** The closed launch failure reason of a placement refusal, or undefined for any other error. */
 export function placementRefusalReason(
   code: string,
 ): "state-dir-in-start-folder" | "state-dir" | undefined {
   if (code === "STATE_DIR_IN_START_FOLDER") return "state-dir-in-start-folder";
-  if (code === "UI_DATA_DIR_INVALID") return "state-dir";
+  if (code === "UI_DATA_DIR_INVALID" || code === "LOGS_FOLDER_LINKED") return "state-dir";
   return undefined;
 }
 

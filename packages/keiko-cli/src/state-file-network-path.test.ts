@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SecurityLogEvent, SecurityLogSink } from "@oscharko-dev/keiko-security";
 
@@ -79,6 +79,8 @@ vi.mock("node:path", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:path")>();
   return { ...actual, isAbsolute: actual.win32.isAbsolute };
 });
+
+type Io = Parameters<typeof runLauncherCli>[1];
 
 const HOST = "host.invalid";
 const NETWORK_SPELLINGS = [
@@ -179,6 +181,34 @@ describe("a launcher record that must not be looked at", () => {
 // The place of a shortcut below a home folder, as install records it.
 const SHORTCUT = join(".local", "share", "applications", "keiko.desktop");
 
+describe("a launcher record with a name no file can have", () => {
+  // Above the shortcut's own place, and in it.
+  const NAMES = ["n\u0000ul", "n".repeat(300)];
+
+  it.each(
+    NAMES.flatMap((name) => [
+      join("other", name, SHORTCUT),
+      join("home", dirname(SHORTCUT), name, "keiko.desktop"),
+    ]),
+  )("is refused alone, and the other records stay (%#)", (planted) => {
+    const good = join(home, SHORTCUT);
+    mkdirSync(dirname(good), { recursive: true });
+    writeRecords([join(root, planted), good]);
+    const warnings: string[] = [];
+    const { events, sink } = recordingSink();
+
+    const state = loadState(stateDir, {
+      homedir: home,
+      onWarn: (message) => warnings.push(message),
+      securityLogSink: sink,
+    });
+
+    expect(state.entries.map((entry) => entry.path)).toEqual([good]);
+    expect(warnings).toHaveLength(1);
+    expect(events).toMatchObject([{ extra: { refusedCount: 1 } }]);
+  });
+});
+
 describe("a launcher record spelled through a link to the home folder", () => {
   const load = (warnings: string[] = []): readonly string[] =>
     loadState(stateDir, {
@@ -226,12 +256,78 @@ describe("a launcher record spelled through a link to the home folder", () => {
     },
   );
 
+  // On Windows `C:x` counts from the current folder of that drive, which no text tells. Here it is a
+  // plain name, and really leads home, so only the rule refuses it.
+  it.skipIf(process.platform === "win32")("is refused when the link names a drive's folder", () => {
+    symlinkSync(home, join(root, "C:x"));
+    symlinkSync("C:x", join(root, "drive"));
+    writeRecords([join(root, "drive", SHORTCUT)]);
+    expect(load()).toEqual([]);
+  });
+
   it("is printed without the control characters of a refused path", () => {
     writeRecords([`${root}/x\u001b[2K\nkeiko launcher: all fine`]);
     const warnings: string[] = [];
     expect(load(warnings)).toEqual([]);
     expect(warnings.join("")).not.toContain("\u001b");
     expect(warnings.join("")).toContain(String.raw`x\x1b[2K\x0akeiko launcher: all fine`);
+  });
+});
+
+describe("a launcher record whose file name holds control characters", () => {
+  const SHOWN = String.raw`a\x1b[2K\x0ab.desktop`;
+  const file = (): string => join(home, dirname(SHORTCUT), "a\u001b[2K\nb.desktop");
+  const remove =
+    (dryRun: boolean) =>
+    (io: Io): void => {
+      removeLauncherShortcuts(io, { stateDir, homedir: home, dryRun });
+    };
+  const status = (io: Io): void => {
+    runLauncherCli(["status"], io, {}, { stateDir, homedir: () => home });
+  };
+
+  function printed(command: (io: Io) => void): string {
+    let text = "";
+    const add = (part: string): void => void (text += part);
+    command({ out: add, err: add });
+    return text;
+  }
+
+  beforeEach(() => {
+    mkdirSync(dirname(file()), { recursive: true });
+    writeRecords([file()]);
+  });
+
+  // The recorded content is "x". Windows holds no such file name, so there only "missing" exists.
+  const PRESENT = [
+    ["status", "ok", "x", status],
+    ["status", "modified", "other", status],
+    ["status", "unreadable", undefined, status],
+    ["remove", "would-delete", "x", remove(true)],
+    ["remove", "removed", "x", remove(false)],
+    ["remove", "content does not match", "other", remove(false)],
+    ["remove", "unreadable", undefined, remove(false)],
+  ] as const;
+  it.skipIf(process.platform === "win32").each(PRESENT)(
+    "is printed escaped by %s: %s",
+    (_command, answer, content, command) => {
+      if (content === undefined) mkdirSync(file());
+      else writeFileSync(file(), content);
+      const text = printed(command);
+      expect(text).toContain(answer);
+      expect(text).toContain(SHOWN);
+      expect(text).not.toContain("\u001b");
+    },
+  );
+
+  it.each([
+    ["status", status],
+    ["remove", remove(true)],
+  ] as const)("is printed escaped by %s: missing", (_command, command) => {
+    const text = printed(command);
+    expect(text).toContain("missing");
+    expect(text).toContain(SHOWN);
+    expect(text).not.toContain("\u001b");
   });
 });
 
@@ -420,6 +516,51 @@ describe("a .keiko folder that is a link", () => {
     const state = join(root, "alias", ".keiko");
     expect(resolveContainedStateDir(join(root, "alias"), {}, root)).toBe(state);
   });
+
+  // A real process reports its working folder by its real path, also after `cd` through a link, while
+  // the link's text can hold the other spelling (macOS: `/tmp` for `/private/tmp`).
+  it("stays usable when its text spells the start folder through another link", () => {
+    mkdirSync(join(home, "data"));
+    symlinkSync(root, join(root, "alias"), "junction");
+    symlinkSync(join(root, "alias", "alias", "home", "data"), planted(), "junction");
+    expect(contained()).toBe(planted());
+  });
+
+  it("stays usable when its text leads through a link to a folder below the start folder", () => {
+    mkdirSync(join(home, "data", "state"), { recursive: true });
+    symlinkSync(join(home, "data"), join(root, "alias"), "junction");
+    symlinkSync(join(root, "alias", "state"), planted(), "junction");
+    expect(contained()).toBe(planted());
+  });
+
+  it("is refused when its text leads through another link to a place outside", () => {
+    mkdirSync(join(root, "target", "state"), { recursive: true });
+    symlinkSync(join(root, "target"), join(root, "alias"), "junction");
+    symlinkSync(join(root, "alias", "state"), planted(), "junction");
+    touched.length = 0;
+    followed.length = 0;
+    expect(() => contained()).toThrow(/resolves outside the selected working directory/u);
+    expect(followed.filter((path) => path === planted())).toEqual([]);
+    expect(touched.filter((path) => path.includes(`alias${sep}`))).toEqual([]);
+    expect(touched).not.toContain(join(root, "target", "state"));
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "is refused when its text leads through a link to a share, or in a circle",
+    () => {
+      symlinkSync(`//${HOST}/share`, join(root, "alias"));
+      symlinkSync("circle", join(root, "circle"));
+      for (const through of ["alias", "circle"]) {
+        symlinkSync(join(root, through, "home", "data"), planted());
+        followed.length = 0;
+        expect(() => contained()).toThrow(/resolves outside the selected working directory/u);
+        expect(touchedHost()).toEqual([]);
+        expect(touched.filter((path) => path.includes(`${through}/`))).toEqual([]);
+        expect(followed.filter((path) => path === planted())).toEqual([]);
+        rmSync(planted());
+      }
+    },
+  );
 
   it("does not limit a linked folder that the person named", () => {
     mkdirSync(join(root, "disk"));

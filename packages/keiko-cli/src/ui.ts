@@ -74,7 +74,9 @@ import {
 import type { CliIo } from "./runner.js";
 import type { CliSecurityLogSinkFactory } from "./security-log.js";
 import { createBrowserHandoffPoll } from "./ui-browser-handoff.js";
+import { LauncherError } from "./launcher-platforms.js";
 import {
+  assertLogsFolderIsNoLink,
   defaultUiDataDir,
   isKeikoUiLaunchId,
   KEIKO_UI_LAUNCH_ID_ENV,
@@ -2107,8 +2109,8 @@ export async function runUiCli(
   const cwd = deps.cwd ?? process.cwd();
   const parsed = parseUiArgsOrExit(args, io);
   if (typeof parsed === "number") return parsed;
-  if (!prepareUiProcessScope(parsed, io)) return 1;
-  const localEnv = loadLocalKeikoEnv(cwd, env);
+  const localEnv = admittedLocalEnv(parsed, cwd, env, io);
+  if (localEnv === undefined) return 1;
   const reExec = await maybeReExecForSqlite(localEnv, deps, cwd, parsed.runtimeOwner === true);
   if (reExec !== undefined) {
     if (parsed.runtimeOwner === true) io.err("Native runtime requires built-in SQLite support.\n");
@@ -2214,6 +2216,31 @@ function prepareUiProcessScope(parsed: UiCliArgs, io: CliIo): boolean {
   } catch {
     io.err("Native runtime process identity could not be verified.\n");
     return false;
+  }
+}
+
+/** The environment this process starts with; undefined when it may not start, after saying why. */
+function admittedLocalEnv(
+  parsed: UiCliArgs,
+  cwd: string,
+  env: EnvSource,
+  io: CliIo,
+): EnvSource | undefined {
+  if (!prepareUiProcessScope(parsed, io)) return undefined;
+  const localEnv = loadLocalKeikoEnv(cwd, env);
+  return logsFolderRefused(resolveRuntimeStateDir(cwd, localEnv), io) ? undefined : localEnv;
+}
+
+// `keiko start` refuses this before it launches anything; a direct `keiko ui` meets it here, before
+// the first thing that opens the Activity Log.
+function logsFolderRefused(stateDir: string, io: CliIo): boolean {
+  try {
+    assertLogsFolderIsNoLink(stateDir);
+    return false;
+  } catch (error) {
+    if (!(error instanceof LauncherError)) throw error;
+    io.err(`${error.message}\n`);
+    return true;
   }
 }
 

@@ -119,15 +119,31 @@ function isBelowRespelledHome(homedir: string, approvedDir: string, path: string
   return path.endsWith(ending) && isSpellingOf(homedir, path.slice(0, -ending.length));
 }
 
+// What the file system says about a path that no file can have: one with a NUL or an over-long name.
+const NO_FILE_NAME: ReadonlySet<string | undefined> = new Set([
+  "ERR_INVALID_ARG_VALUE",
+  "ENAMETOOLONG",
+]);
+
+function isShortcutOfHome(homedir: string, approvedDir: string, path: string): boolean {
+  try {
+    // The spelling is judged first: the containment check itself reads the file system.
+    const spelledInside =
+      isSpelledWithin(approvedDir, path) ||
+      isSpelledWithin(resolveWithExistingAncestor(approvedDir), path) ||
+      isBelowRespelledHome(homedir, approvedDir, path);
+    return spelledInside && isRealpathContained(approvedDir, path);
+  } catch (error) {
+    // Keiko never recorded such a path. Every other failure ends the load: records are kept then.
+    if (NO_FILE_NAME.has((error as NodeJS.ErrnoException).code)) return false;
+    throw error;
+  }
+}
+
 function isEntryContained(entry: LauncherStateEntry, options: ParseOptions): boolean {
   if (options.homedir === undefined) return true;
   const approvedDir = launcherFor(entry.platform).installDirFor(options.homedir);
-  // The spelling is judged first: the containment check itself reads the file system.
-  const spelledInside =
-    isSpelledWithin(approvedDir, entry.path) ||
-    isSpelledWithin(resolveWithExistingAncestor(approvedDir), entry.path) ||
-    isBelowRespelledHome(options.homedir, approvedDir, entry.path);
-  if (spelledInside && isRealpathContained(approvedDir, entry.path)) return true;
+  if (isShortcutOfHome(options.homedir, approvedDir, entry.path)) return true;
   options.onWarn?.(
     `keiko launcher: refusing tampered state entry — path is outside the approved directory.\n  approved: ${approvedDir}\n  path:     ${safeForTerminal(entry.path)}\n`,
   );

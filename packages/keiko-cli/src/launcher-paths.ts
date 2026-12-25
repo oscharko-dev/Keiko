@@ -16,7 +16,7 @@
 // comments there).
 
 import { lstatSync, readlinkSync, realpathSync, type Stats } from "node:fs";
-import { dirname, join, parse, relative, resolve, sep, win32 } from "node:path";
+import { basename, dirname, join, parse, relative, resolve, sep, win32 } from "node:path";
 import { LauncherError } from "./launcher-platforms.js";
 
 // Two leading separators spell a network share or a device. On Windows, any file-system call on such
@@ -98,17 +98,37 @@ function withFirstLinkReplaced(path: string): string | undefined {
   return rest === "" ? target : `${target}${sep}${rest}`;
 }
 
-// True when every link on the way from `base` to `path` stays spelled within `base`, so that
-// `path` can be resolved without reaching anything else. `base` is trusted and resolved itself.
+// `path`, as a link's text spells it, below the real folder of `base`; undefined when it leads
+// elsewhere. A place outside can still be another spelling of the folder (macOS spells `/private/tmp`
+// as `/tmp`), so the links above it are replaced by what they say. The place itself is never looked
+// at, nor anything on a share or on a volume other than the folder's own.
+function respelledWithin(base: string, realBase: string, path: string): string | undefined {
+  const volumeOf = (place: string): string => parse(resolve(place)).root.toLowerCase();
+  const volumes = [volumeOf(base), volumeOf(realBase)];
+  let spelling = path;
+  for (let hop = 0; hop < MAX_LINKS; hop += 1) {
+    if (isSpelledWithin(realBase, spelling)) return spelling;
+    if (isSpelledWithin(base, spelling)) return join(realBase, relative(resolve(base), spelling));
+    if (spelling === "" || isNetworkPath(spelling)) return undefined;
+    if (!volumes.includes(volumeOf(spelling))) return undefined;
+    const above = withFirstLinkReplaced(dirname(spelling));
+    if (above === undefined || above === "") return undefined;
+    spelling = `${above}${sep}${basename(spelling)}`;
+  }
+  return undefined;
+}
+
+// True when every link on the way from `base` to `path` stays within `base`, so that `path` can be
+// resolved without reaching anything else. `base` is trusted and resolved itself.
 export function linksStayWithin(base: string, path: string): boolean {
   const realBase = resolveWithExistingAncestor(base);
   let pending = join(realBase, relative(resolve(base), resolve(path)));
   for (let hop = 0; hop < MAX_LINKS; hop += 1) {
     const next = withFirstLinkReplaced(pending);
     if (next === undefined) return true;
-    if (isSpelledWithin(realBase, next)) pending = next;
-    else if (isSpelledWithin(base, next)) pending = join(realBase, relative(resolve(base), next));
-    else return false;
+    const inside = respelledWithin(base, realBase, next);
+    if (inside === undefined) return false;
+    pending = inside;
   }
   return false;
 }

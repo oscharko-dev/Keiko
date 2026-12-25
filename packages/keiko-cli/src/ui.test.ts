@@ -1,7 +1,7 @@
 import { observedFailureQuery } from "../../../tests/support/observed-failure-query.js";
 import { ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // The memory-vault path guard refuses any ancestor symlink, so macOS `os.tmpdir()`
@@ -246,6 +246,29 @@ describe("runUiCli", () => {
     const code = await runUiCli(["--ui-db", ".keiko/ui.db"], io, {}, { staticRoot });
     expect(code).toBe(2);
     expect(err.join("")).toContain("UI database path must be absolute");
+  });
+
+  it("names a logs folder that is a link and stops before anything opens the Activity Log", async () => {
+    const { io, err } = captureIo();
+    const target = join(staticRoot, "target");
+    await mkdir(target);
+    await mkdir(join(staticRoot, ".keiko"));
+    await symlink(target, join(staticRoot, ".keiko", "logs"), "junction");
+    const activityLogSinkFactory = vi.fn(() => {
+      throw new Error("must not open");
+    });
+    const code = await runUiCli(
+      [],
+      io,
+      {},
+      { staticRoot, cwd: staticRoot, activityLogSinkFactory },
+    );
+    expect(code).toBe(1);
+    expect(err).toHaveLength(1);
+    expect(err[0]).toContain(`its logs folder ${join(staticRoot, ".keiko", "logs")} is a link`);
+    expect(err[0]).toContain("Remove or rename the link");
+    expect(activityLogSinkFactory).not.toHaveBeenCalled();
+    expect(await readdir(target)).toEqual([]);
   });
 
   // process-guards.ts's fatal-crash handler reads `process.env.KEIKO_STATE_DIR` directly (it has
