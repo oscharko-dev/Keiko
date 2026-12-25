@@ -60,6 +60,8 @@ const ACCEPTED = [
   "check before the break of an endless loop",
   "check behind an endless loop",
   "check at the only break of an endless loop",
+  "check beside a continue of an endless loop",
+  "check beside a labelled continue of an endless loop",
   "check behind a switch",
   "check behind a labelled block",
   "check in the branch that runs",

@@ -1349,7 +1349,7 @@
         "positive": {
           "path": "scripts/__tests__/op-catalog-drift.test.mjs",
           "title": "matches the checked-in file in generated order",
-          "proofSha256": "7e0f889ba81eaa54d90f9e62ac383ee3ca03cc569498df1a146debf9f668aefc"
+          "proofSha256": "10ab3c1ab2adb9c16a813a7cecd86fcffd35f76f89ce8696dc7b2b87f45b3311"
         },
         "negative": {
           "path": "scripts/__tests__/op-catalog-drift.test.mjs",
@@ -1642,7 +1642,7 @@
       {
         "path": "scripts/__tests__/op-catalog-drift.test.mjs",
         "title": "matches the checked-in file in generated order",
-        "proofSha256": "7e0f889ba81eaa54d90f9e62ac383ee3ca03cc569498df1a146debf9f668aefc"
+        "proofSha256": "10ab3c1ab2adb9c16a813a7cecd86fcffd35f76f89ce8696dc7b2b87f45b3311"
       },
       {
         "path": "scripts/__tests__/op-catalog-drift.test.mjs",
@@ -1948,12 +1948,12 @@
         "positive": {
           "path": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.test.ts",
           "title": "accepts the first turn at once and posts its prompt once the server started",
-          "proofSha256": "b327c5a2f5df4c9ec6617236445eb508649af7a8693f05c912c04bc266231868"
+          "proofSha256": "e911eb3bd7b9dd2c8527131f6cf73b4ffac139ce76316e2206c02893c41f373c"
         },
         "negative": {
           "path": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.test.ts",
           "title": "settles a late wait for a first turn Stop ended unsent without a failed turn end",
-          "proofSha256": "e5bc9210a336625af79d3d7d3286feb70a8f2f336feec33fdf3ae8f4bccce345"
+          "proofSha256": "008801489cd52072fe31ff86072e4557c54d625bc780efdfef615d6fe8dcad1e"
         },
         "breaks": "While a selected server is pending, Stop must interrupt the first turn without a prompt or failure. A subsequent turn must still wait and dispatch once ready.",
         "pathKind": "server",
@@ -1972,12 +1972,12 @@
         "positive": {
           "path": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts",
           "title": "leaves the next start free",
-          "proofSha256": "597e07d7bc31489228bc5a077377ea1b423b3d9c108b314ba870fd07defb4f44"
+          "proofSha256": "d268af0dcdab6c86d4ea1c453114b668631fa94c61098e5ece060f6fe525054c"
         },
         "negative": {
           "path": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts",
           "title": "creates no run when the client left while it was being prepared",
-          "proofSha256": "8132a626b1d9ef6c218a6b9f3bc1e85db6e5f983da478808803d5da6d64920e5"
+          "proofSha256": "13833b00c6884cf374ef85da5b5867f6f6333cf0570bc7f938e362f2c58f6acf"
         },
         "breaks": "An abandoned preparation must leave the orchestrator idle and never resolve or launch a run. A subsequent start must still succeed.",
         "mocks": ["launch resolver and manager fixtures"],
@@ -2757,7 +2757,7 @@
       {
         "path": "tests/e2e/chat-send.smoke.spec.ts",
         "title": "sends a chat message and streams a persisted assistant reply @smoke",
-        "proofSha256": "213b2af51370e6ab40ab626789c2be9b8b3e6601aa6500ada83e6f80c2373a4f"
+        "proofSha256": "c0546c14b7f9e02c9859f6ed29c52c163fea89c478c357eb822dcf6ee10fab30"
       },
       {
         "path": "tests/e2e/settings-models-journey.spec.ts",
@@ -2939,22 +2939,22 @@
       {
         "path": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.test.tsx",
         "title": "keeps a draft on its model when the proof expires beside a ready alternative",
-        "proofSha256": "2511b3084ebf37bf943a81f2c8a66a4ed2c88bdc24e2e6a020f98efd491b2c9b"
+        "proofSha256": "525bc64f22282e59e20d5bb79358bceda40cec312b2400e70d24dcf9234afcbf"
       },
       {
         "path": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.test.tsx",
         "title": "withdraws Retry at proof expiry and restores it only after a fresh check",
-        "proofSha256": "01738b36b0f74559fd50e9a52f1b29dc4f6a02e431fbc7022664b99ba8c81766"
+        "proofSha256": "28a8e612d5df7ff98bc0ffa79869daa63d4317f8d610bc032ace9c767c890538"
       },
       {
         "path": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.test.tsx",
         "title": "restores a saved lapsed choice for recheck even beside a ready alternative",
-        "proofSha256": "b52dceceadde2a5628e604bca5b6d1018acfc5ab73fb12b2c1b866c595a9ae0f"
+        "proofSha256": "b9b29dd9471499682ad75c966f9d92c2e2cc34b35eaef9edcdfa0b9e1f8c83ae"
       },
       {
         "path": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.test.tsx",
         "title": "keeps a restored expired choice when a peer changes the saved model",
-        "proofSha256": "eee4248a14daa9d5aba24bd23bdf557b6d94dae0effc47ca36bdd5d53fbc6c2f"
+        "proofSha256": "da5bd72416a2205da1be4e72eb44583067f6d45a0af55b882da38ff587bc5da2"
       }
     ],
     "gap": "Only component tests with a controlled clock and a mocked runtime cover this, and none of them shows Retry withheld after a restart or a ready pick lifting the block. An installed browser case with an expired proof and its negative control is missing on every platform."
@@ -6963,7 +6963,7 @@
         "negative": {
           "path": "packages/keiko-model-gateway/src/gateway.reasoning-history.test.ts",
           "title": "refuses to borrow the same reply from another session",
-          "proofSha256": "2dbc8fdd49b1fcf5d360feae1e100541c520e37004e44571a05390021a4f1bd6"
+          "proofSha256": "b4b7f6039920eb42bf0a7f48ab15e3f7460afbd6d67b074f3fc4d64df446615c"
         },
         "breaks": "A session must not restore the reasoning of another session even for identical content.",
         "mocks": ["synthetic model provider"],
@@ -7044,9 +7044,9 @@
         "negative": {
           "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
           "title": "ignores untrusted echoed reasoning and refuses missing scope or state",
-          "proofSha256": "b1ea1333482683e5a0d7db6db967a36df467a5b79c9efe40facda5547b053360"
+          "proofSha256": "db198c1ddedb9a654d7d05007b6a7e844c6a717eaea00ca8c9bc751c5b413fd9"
         },
-        "breaks": "Count actual UTF-8 bytes through the production formatter and withhold the contents. An untrusted echo without a valid scope or cache entry must fail closed.",
+        "breaks": "Count actual UTF-8 bytes through the production formatter and withhold the contents. An untrusted echo without a valid scope or cache entry must not be forwarded; the step goes on as text.",
         "mocks": ["gateway clock", "synthetic tool response"],
         "pathKind": "server"
       }
@@ -7055,7 +7055,7 @@
       {
         "path": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.test.ts",
         "title": "keeps a synthetic readiness answer outside a fresh full-history provider session",
-        "proofSha256": "e49c7eb57a4ba64bf4aa236d33d6cc2c915eb3285fe8cf417a02a93287d20606"
+        "proofSha256": "24c25d26286294cac002349e23e7ce4eedc796205e8170ac58455d3e916e9086"
       }
     ]
   },
@@ -7098,10 +7098,10 @@
         },
         "negative": {
           "path": "packages/keiko-model-gateway/src/reasoning-history.test.ts",
-          "title": "expires idle state and requires fresh history",
-          "proofSha256": "67830edb79cec5dec0417a577180c2bbafe8eb467a5b9d1b4c0969a928b5651b"
+          "title": "expires an ended turn's state and goes on as text",
+          "proofSha256": "9870c688668355888ee0a8d72b543a1045d0ca4f73df588594623a719f177250"
         },
-        "breaks": "Idle expiration must reject restoration at the exact limit.",
+        "breaks": "An ended turn's reasoning must not be restored once it was idle for exactly the limit. The turn goes on with the step as text.",
         "mocks": ["injected gateway clock", "synthetic assistant history"],
         "pathKind": "owner"
       }
@@ -7746,14 +7746,14 @@
           "path": "scripts/testing/release-lab/workbench/modes.mjs",
           "entry": "operatingModes",
           "title": "assertSelection",
-          "sha256": "91b9e0aa2016d7fa5d3be4f1218172315bb28baf1fdf4c5d1027c6227fd556af",
+          "sha256": "1b1f149486bd009bd0b9d4d28d4e0d25ade6831a7818af20631e510fd3814941",
           "labId": "LAB-0178"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/modes.mjs",
           "entry": "operatingModes",
           "title": "rejectWidening",
-          "sha256": "91b9e0aa2016d7fa5d3be4f1218172315bb28baf1fdf4c5d1027c6227fd556af",
+          "sha256": "1b1f149486bd009bd0b9d4d28d4e0d25ade6831a7818af20631e510fd3814941",
           "labId": "LAB-0178"
         },
         "breaks": "Exercise all three modes from the default, then restart under both narrower server ceilings. A forged Full access result and a falsely unrestricted deployment must each invalidate the proof.",

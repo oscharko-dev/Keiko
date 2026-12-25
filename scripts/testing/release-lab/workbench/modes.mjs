@@ -152,7 +152,8 @@ const referenceVersion = "1.7.0";
 const referenceNpmIntegrity =
   "sha512-LDZkT6agAK+tbj5VeJpYq6WgWmxzlrqSH/JCxXNzsMchEWYQgn8Ec9tn/KxKmmckTWHSSAG/Kpqubg6ZpKnZnA==";
 // packagePayloadDigest of the published packages. The lock's integrity names the release only;
-// these bind the package's own files. Dependencies installed beside the package are not covered.
+// these bind dist, vendor, the bundled workspace packages and package.json. The package's other files
+// and the dependencies installed beside it are not covered.
 const referenceNpmPayloadSha256 =
   "51aca8b347d615f0c0660f97d62cd51a5757f4f15f2e9be1cf9fa36e8b71f304";
 const correctedNpmPayloadSha256 =

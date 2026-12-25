@@ -179,7 +179,10 @@ describe("transient completed reasoning state", () => {
     f.history.remember(INITIAL, PROVIDER, ANSWER);
     f.history.endTurn(INITIAL, PROVIDER);
     f.advance(REASONING_HISTORY_TTL_MS);
-    expectAsText(f.history.prepare(followup(), PROVIDER));
+    // Asserted here, not through expectAsText: the release-lab audit counts only a test's own expect.
+    const sent = f.history.prepare(followup(), PROVIDER).messages;
+    expect(sent.some((message) => message.reasoningContent !== undefined)).toBe(false);
+    expect(sent.some((message) => message.role === "assistant")).toBe(false);
   });
 
   it("ends the person's turn when its last step read an image", () => {

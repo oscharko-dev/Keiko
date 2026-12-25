@@ -729,6 +729,12 @@ const CERTAIN = {
   "check behind an endless loop": "for (;;) { if (probe.done) break; } " + asserted,
   "check at the only break of an endless loop":
     "for (;;) { if (probe.done) { " + asserted + " break; } }",
+  "check beside a continue of an endless loop":
+    "for (;;) { if (probe.again) continue; " + asserted + " return; }",
+  "check beside a labelled continue of an endless loop":
+    "retry: for (;;) { for (const row of probe.rows) { if (row) continue retry; } " +
+    asserted +
+    " return; }",
   "check behind a switch": "switch (probe.kind) { case 1: break; default: work(); } " + asserted,
   "check behind a labelled block": "done: { if (probe.done) break done; } " + asserted,
   "check in the branch that runs": "if (true) " + asserted,

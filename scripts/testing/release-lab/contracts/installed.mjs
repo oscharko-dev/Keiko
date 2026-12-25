@@ -626,11 +626,22 @@ function loopHead(node) {
     : through(node.expression);
 }
 
+// A continue may also name the loop's own label.
+function startsAnotherRound(construct, jump) {
+  if (!ts.isContinueStatement(jump)) return false;
+  if (catchesJump(construct, jump)) return true;
+  return ts.isLabeledStatement(construct.parent) && startsAnotherRound(construct.parent, jump);
+}
+
 function loopFlow(node) {
   const head = loopHead(node);
   const { next, exits } = flowOf(node.statement);
   // Only a break leads behind an endless loop.
-  const loop = land(node, { next: endless(node) ? undefined : next, exits });
+  const leaving = {
+    next: undefined,
+    exits: exits.filter(({ jump }) => !startsAnotherRound(node, jump)),
+  };
+  const loop = land(node, endless(node) ? leaving : { next, exits });
   return after(head.next, surelyIterates(node) ? loop : anyOf([loop, through()]));
 }
 
