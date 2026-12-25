@@ -1196,6 +1196,39 @@ describe("SettingsPanel gateway readiness checks", () => {
     expect(screen.queryByTestId("capability-disagreements")).toBeNull();
   });
 
+  const toolCheck = (
+    status: "unverified" | "unsupported",
+  ): NonNullable<ModelCapability["toolCallingVerification"]> => ({
+    status,
+    checkedAt: "2026-12-24T08:00:00.000Z",
+    probe: "gateway-tool-calling-v1",
+    configurationFingerprint: "fixture",
+  });
+
+  // Board #4977: a model nobody had checked read "chat only, no tools".
+  it("says a model cannot use tools only after a check refused them", async () => {
+    const never = { ...chatCapability("never-checked"), toolCalling: false };
+    const unconcluded = {
+      ...chatCapability("unconcluded"),
+      toolCalling: false,
+      toolCallingVerification: toolCheck("unverified"),
+    } satisfies ModelCapability;
+    const refused = {
+      ...chatCapability("refused"),
+      toolCalling: false,
+      toolCallingVerification: toolCheck("unsupported"),
+    } satisfies ModelCapability;
+    primeFetches([never, unconcluded, refused]);
+    render(<SettingsPanel />);
+    await screen.findByTestId("model-status-refused");
+
+    for (const id of ["never-checked", "unconcluded"]) {
+      expect(modelRow(id)).toHaveTextContent("tools not checked yet");
+      expect(modelRow(id)).not.toHaveTextContent("no tools");
+    }
+    expect(modelRow("refused")).toHaveTextContent("chat only, no tools");
+  });
+
   it("shows capability disagreements and applies only live-verified values after confirmation", async () => {
     const configured = chatCapability("test-chat-1");
     const updated = { ...configured, toolCalling: false };

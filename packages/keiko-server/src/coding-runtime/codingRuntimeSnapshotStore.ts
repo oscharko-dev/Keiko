@@ -75,6 +75,7 @@ import {
   readLastSuccessfulVerifiedCommit,
 } from "./codingRuntimeVerifiedCommitAuthorityStore.js";
 import { GIT_VERIFIED_COMMIT_AUTHORITY_OPERATION } from "./codingRuntimeActivityOperations.js";
+import { windowsStartCheckUnanswered } from "./windowsProgramProbe.js";
 
 const MAX_ROWS = 10_000;
 type SnapshotSqlValue = string | number | null;
@@ -108,6 +109,7 @@ const SETTLED = new Set<CodingWorkbenchRuntimeStateName>([
 const CLOSED = new Set<CodingWorkbenchRuntimeStateName>([...SETTLED, "recovery-required"]);
 
 type RunEnd = Pick<CodingRuntimeSnapshot, "state" | "terminalAt">;
+type RunWork = RunEnd & Pick<CodingRuntimeSnapshot, "runId">;
 
 function isAdmissibleClosedPredecessor(snapshot: CodingRuntimeSnapshot): boolean {
   return CLOSED.has(snapshot.state) && snapshot.terminalAt !== undefined;
@@ -128,6 +130,7 @@ export interface CodingRuntimeSnapshot {
   readonly rollbackIncomplete?: true | undefined;
   readonly processGuardUnavailable?: true | undefined;
   readonly windowsProcessTracking?: true | undefined;
+  readonly processGuardUnanswered?: true | undefined;
   readonly processEnd?: ProcessEnd | undefined;
   /** The person closed the note this ended run left. */
   readonly noteClosed?: true | undefined;
@@ -451,6 +454,45 @@ const COLUMNS =
  */
 export function codingRunExecutes(run: RunEnd | undefined): boolean {
   return run !== undefined && run.terminalAt === undefined && run.state !== "recovery-required";
+}
+
+// The questions a run is waiting on. The row stays `running` meanwhile, so the history reader notes
+// them here. Each process asks only about its own live run, so an ended run's entry is never read.
+const openQuestions = new Map<string, Set<string>>();
+const MAX_RUNS_WITH_OPEN_QUESTIONS = 256;
+
+export function noteRunQuestion(runId: string, callId: string, open: boolean): void {
+  const calls = openQuestions.get(runId) ?? new Set<string>();
+  if (open) calls.add(callId);
+  else calls.delete(callId);
+  openQuestions.delete(runId);
+  if (calls.size === 0) return;
+  openQuestions.set(runId, calls);
+  const oldest = openQuestions.keys().next();
+  if (openQuestions.size > MAX_RUNS_WITH_OPEN_QUESTIONS && oldest.done !== true)
+    openQuestions.delete(oldest.value);
+}
+
+const CHILD_QUESTION_PREFIX = "child:";
+
+/** A subagent's question leaves no history row in the run; its asking session stands for it. */
+export function noteChildQuestion(runId: string, sessionId: string): void {
+  noteRunQuestion(runId, `${CHILD_QUESTION_PREFIX}${sessionId}`, true);
+}
+
+/** The subagent sessions that still have a question, as the runtime's pending forms list them. */
+export function syncChildQuestions(runId: string, sessionIds: readonly string[]): void {
+  for (const callId of openQuestions.get(runId) ?? [])
+    if (callId.startsWith(CHILD_QUESTION_PREFIX)) noteRunQuestion(runId, callId, false);
+  for (const sessionId of sessionIds) noteChildQuestion(runId, sessionId);
+}
+
+/** An executing run that is not waiting for the person. */
+export function codingRunWorks(run: RunWork | undefined): boolean {
+  if (run === undefined || !codingRunExecutes(run)) return false;
+  return (
+    run.state !== "awaiting-approval" && run.state !== "paused" && !openQuestions.has(run.runId)
+  );
 }
 
 /** The highest Workbench slot a snapshot row may name (schema V95). */
@@ -1010,11 +1052,18 @@ function guardStatus(
   row: Row,
 ): Pick<
   CodingRuntimeSnapshot,
-  "processGuardUnavailable" | "windowsProcessTracking" | "processEnd" | "noteClosed"
+  | "processGuardUnavailable"
+  | "windowsProcessTracking"
+  | "processGuardUnanswered"
+  | "processEnd"
+  | "noteClosed"
 > {
   return {
     ...(row.process_guard_unavailable === 1 ? { processGuardUnavailable: true } : {}),
     ...(row.windows_process_tracking === 1 ? { windowsProcessTracking: true } : {}),
+    ...(row.process_guard_unavailable === 1 && windowsStartCheckUnanswered(row.run_id)
+      ? { processGuardUnanswered: true }
+      : {}),
     ...(row.windows_cleanup === null ? {} : { processEnd: row.windows_cleanup }),
     ...(row.terminal_at !== null && row.recovery_acknowledged_at !== null
       ? { noteClosed: true }

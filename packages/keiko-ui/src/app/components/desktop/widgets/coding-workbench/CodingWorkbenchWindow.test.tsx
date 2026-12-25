@@ -3413,7 +3413,7 @@ describe("CodingWorkbenchWindow", () => {
       const announcement = screen.getByTestId("coding-runtime-announcement");
       expectPoliteAtomicStatus(announcement);
       expect(announcement).toHaveTextContent(
-        /^Not ready to start\. Workbench is not paired\. Open Keiko from the launcher\.$/u,
+        /^Not ready to start\. This browser is not connected\. Choose Connect browser to continue\.$/u,
       );
     });
 
@@ -3441,7 +3441,7 @@ describe("CodingWorkbenchWindow", () => {
       const announcement = screen.getByTestId("coding-runtime-announcement");
       expectPoliteAtomicStatus(announcement);
       expect(announcement).toHaveClass("sr-only");
-      expect(announcement).toHaveTextContent("Workbench is not paired.");
+      expect(announcement).toHaveTextContent("This browser is not connected.");
       expect(screen.queryByTestId("coding-runtime-readiness")).toBeNull();
     });
 
@@ -5342,7 +5342,9 @@ describe("CodingWorkbenchWindow", () => {
     researchHookMock.mockReturnValue({ status: "unavailable", ask: null, grant: null, retry });
     renderWorkbench(egressApprovalState());
 
-    expect(screen.getByText(/Destination unavailable\. Re-pair this window/u)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Destination unavailable\. If this browser is not connected/u),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve once" })).toBeInTheDocument();
     expect(await axe(document.body)).toHaveNoViolations();
     await user.click(screen.getByRole("button", { name: "Retry loading the destination" }));
@@ -5565,7 +5567,7 @@ describe("CodingWorkbenchWindow", () => {
     renderWorkbench(editApprovalState());
 
     expect(
-      screen.getByText(/Changed files unavailable\. Re-pair this window/u),
+      screen.getByText(/Changed files unavailable\. If this browser is not connected/u),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve once" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry loading the changed files" }));
@@ -12251,7 +12253,7 @@ describe("CodingWorkbenchWindow unpaired notice hold (#3880)", () => {
     /The approved skills could not be read/u,
     /Activity not connected/u,
     /Edits are paused: reconnecting the editor bridge/u,
-    /This window is not paired for question content/u,
+    /This browser is not connected, so the question cannot be shown/u,
   ];
   const reports: ClientDiagnosticMeta[] = [];
 
@@ -12299,7 +12301,7 @@ describe("CodingWorkbenchWindow unpaired notice hold (#3880)", () => {
     openWorkbenchInformation();
 
     expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(
-      "Workbench is not paired. Open Keiko from the launcher.",
+      "This browser is not connected. Choose Connect browser to continue.",
     );
     for (const notice of SECONDARY_NOTICES) expect(screen.queryByText(notice)).toBeNull();
     expect(screen.queryByTestId("coding-workbench-questions")).toBeNull();

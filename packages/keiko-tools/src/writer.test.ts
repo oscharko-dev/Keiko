@@ -1631,9 +1631,19 @@ it.each<[string, (record: WindowsPatchIntent) => Damage]>([
   resumeWindowsPatchCleanup(store, () => true, report);
   expect(readFileSync(kept, "utf8")).toBe("before\n");
   expect(records.size).toBe(1);
+  // A record that names no reserved original has no id the log may carry.
+  const named = [
+    "a token that is no reserved name",
+    "a negative process number",
+    "the workspace itself as its file",
+    "a file outside the workspace",
+  ].includes(_case)
+    ? []
+    : [undefined, undefined, [record.token]];
   expect(report).toHaveBeenCalledExactlyOnceWith(
     { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
     expect.any(Error),
+    ...named,
   );
 });
 
@@ -1643,6 +1653,8 @@ it.each(["an edited copy", "a lost permission", "an unfinished edit"])(
     const { root, kept, record, store, records } = heldOriginal();
     if (state === "an edited copy") writeFileSync(kept, "latest\n");
     if (state === "an unfinished edit") {
+      // The new file never took the name.
+      writeFileSync(join(root, "file.txt"), "before\n");
       store.forget([record.token]);
       records.set(record.token, record);
     }
@@ -1654,6 +1666,9 @@ it.each(["an edited copy", "a lost permission", "an unfinished edit"])(
     expect(report).toHaveBeenCalledExactlyOnceWith(
       { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
       expect.any(Error),
+      undefined,
+      undefined,
+      [record.token],
     );
   },
 );

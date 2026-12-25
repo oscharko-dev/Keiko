@@ -272,6 +272,7 @@ import {
   logMemoryAuditStateCacheSeeded,
   logRuntimeShutdown,
   logTaskWorkspaceManifestReconnected,
+  logLaunchDirectorySeeded,
   logTaskWorkspaceRepositoryRegistration,
   type RuntimeShutdownCleanup,
 } from "./deps-activity.js";
@@ -3988,6 +3989,25 @@ export function reconcileTaskWorkspacesAtStartup(
     });
 }
 
+// Starting is not opening: registering a known folder again would make it the project opened
+// last, which is where a new tab starts a new chat. Only a folder the person names opens it.
+function seedLaunchProject(
+  store: UiStore,
+  path: string,
+  explicit: boolean,
+  correlationId: string,
+): ReturnType<UiStore["createProject"]> {
+  const known = store.listProjects().find((entry) => entry.path === path);
+  const registers = known === undefined || explicit;
+  const project = registers ? store.createProject(path, undefined, correlationId) : known;
+  logLaunchDirectorySeeded(
+    processServerLogSink(),
+    correlationId,
+    registers ? "registered" : "kept",
+  );
+  return project;
+}
+
 function seedInitialProject(
   store: UiStore,
   uiDbPath: string,
@@ -4037,8 +4057,9 @@ function seedInitialProject(
     );
     return undefined;
   }
-  const project = store.createProject(normalizedPath, undefined, correlationId);
-  if (trustSource === "explicit-launcher-selection") {
+  const explicit = trustSource === "explicit-launcher-selection";
+  const project = seedLaunchProject(store, normalizedPath, explicit, correlationId);
+  if (explicit) {
     workspaceScriptTrust.grant(project.path, correlationId);
   }
   return project.path;
@@ -6404,6 +6425,7 @@ function codingRunWindowFields(
   const bootstrap = buildWorkbenchBootstrap(args, shared);
   const primary = buildWorkbenchWindow(args, bootstrap, shared, 0);
   const workbenchSlots = buildAdditionalWorkbenchViews(args, shared, bootstrap);
+  shared.channel.workProbes.push(processWorkProbe(shared, [primary, ...workbenchSlots]));
   const content = codingAppSessionChannelFor(args, shared.channel, runProjection);
   const resolveCodingRun = buildRunResolver(
     args,
@@ -6432,6 +6454,24 @@ function codingRunWindowFields(
       shared.attachActorSupport = attach;
     },
   };
+}
+
+// Coding runs that are not waiting for the person, and the command, verification and container runs.
+function processWorkProbe(
+  shared: WorkbenchSlotSharedServices,
+  windows: readonly WorkbenchSlotServices[],
+): () => boolean {
+  const { commandRunner, verificationRunner, containerRunner } = shared.peripherals;
+  return (): boolean =>
+    [commandRunner, verificationRunner, containerRunner].some(
+      (runner) => runner.inFlightCount() > 0,
+    ) ||
+    windows.some(
+      (window) =>
+        (
+          window.runView?.control ?? window.codingRuntimeControlPlane?.orchestrator
+        )?.hasWorkingRun() === true,
+    );
 }
 
 function composeProcessCodingRuntime(
@@ -6793,7 +6833,10 @@ function buildAdditionalWorkbenchViews(
 type CodingAppSessionChannelBase = Omit<
   Parameters<typeof createCodingAppSessionChannel>[0],
   "contentSource"
->;
+> & {
+  /** What counts as running work beside an active request; an open window never goes quiet then. */
+  readonly workProbes: (() => boolean)[];
+};
 
 // The one session registry that pairs the person's browser, shared by every Workbench slot's channel:
 // pairing once opens every Workbench, and each channel streams its own slot's run.
@@ -6803,10 +6846,19 @@ function codingAppSessionChannelBase(args: UiHandlerDepsAssemblyArgs): CodingApp
     activityLog: args.options.activityLog ?? processServerLogSink(),
     observeApprovalExpiry: store?.observeTime,
   });
+  const workProbes: (() => boolean)[] = [(): boolean => registry.hasActiveOperation()];
   return {
     registry,
+    workProbes,
     browserApproval:
-      store === undefined ? undefined : createBrowserApprovalService({ registry, store }),
+      store === undefined
+        ? undefined
+        : createBrowserApprovalService({
+            registry,
+            store,
+            activityLog: args.options.activityLog ?? processServerLogSink(),
+            isWorking: (): boolean => workProbes.some((probe) => probe()),
+          }),
     pairingPort:
       args.options.sessionPairingPort ?? resolveLauncherSessionPairingPort(args.options.env),
     // KEIKO-0225: forward the operator diagnostic sink so mid-stream SSE listener failures
@@ -9003,8 +9055,8 @@ function resumeRecordedPatchCleanup(
         bundle.uiStore.listProjects().some((project) => project.path === root)
       );
     },
-    (counts, error): void => {
-      recordChangesetCleanup(correlationId, counts, error);
+    (counts, error, _name, _reason, retainedCopyIds): void => {
+      recordChangesetCleanup(correlationId, counts, error, retainedCopyIds);
     },
     workspaceRoot,
   );

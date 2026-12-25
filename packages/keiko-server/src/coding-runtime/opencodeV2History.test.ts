@@ -28,6 +28,7 @@ import { createCodingRuntimeContextUsageRegistry } from "./codingRuntimeContextU
 import { recordContextTelemetry } from "./productionOpenCodeBackend.js";
 import { recordCompactionActivity } from "./opencodeRuntimeAdapter.js";
 import { projectNativeParentHistory } from "./opencodeNativeSessionTree.js";
+import { codingRunWorks } from "./codingRuntimeSnapshotStore.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -168,6 +169,22 @@ describe("OpenCode V2 native tool history", () => {
       { messageId: "msg_user", role: "user", content: "Ask me a question." },
       { messageId: "msg_assistant", role: "assistant", content: "" },
     ]);
+  });
+
+  it("counts a run with an open question as waiting for the person", () => {
+    const projection = createOpenCodeV2HistoryProjection({
+      runId: "question-waiting-run",
+      activityLog: undefined,
+    });
+    const run = { runId: "question-waiting-run", state: "running", terminalAt: undefined } as const;
+    let checkpoint: number | undefined;
+    const read = (state: string): boolean => {
+      const messages = toolHistory("question", state);
+      checkpoint = projection.project("ses_waiting", messages, checkpoint).at(-1)?.sequence;
+      return codingRunWorks(run);
+    };
+
+    expect([read("running"), read("completed")]).toEqual([false, true]);
   });
 
   it("records each native question transition once with body-free call identity", () => {

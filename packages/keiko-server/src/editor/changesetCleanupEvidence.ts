@@ -19,6 +19,14 @@ const CHANGESET_CLEANUP = defineActivityLogOperation({
     recoveredCount: { type: "integer", dataClass: "count", required: true },
     storeFailureCount: { type: "integer", dataClass: "count", required: true },
     renameFallbackCount: { type: "integer", dataClass: "count", required: false },
+    retainedCopyCount: { type: "integer", dataClass: "count", required: false },
+    retainedCopyIds: {
+      type: "string-array",
+      dataClass: "opaque-id",
+      required: false,
+      maxLength: 64,
+      maxItems: 16,
+    },
     frames: {
       type: "string-array",
       dataClass: "opaque-id",
@@ -51,6 +59,7 @@ export function recordChangesetCleanup(
     renameFallbackCount,
   }: NonNullable<PatchApplyResult["cleanup"]>,
   error: unknown,
+  retainedCopyIds?: readonly string[],
 ): void {
   const failed = pendingCount + storeFailureCount > 0;
   processServerLogSink().write(
@@ -67,6 +76,12 @@ export function recordChangesetCleanup(
         recoveredCount,
         storeFailureCount,
         ...(renameFallbackCount === undefined ? {} : { renameFallbackCount }),
+        ...(retainedCopyIds === undefined
+          ? {}
+          : {
+              retainedCopyCount: retainedCopyIds.length,
+              retainedCopyIds: retainedCopyIds.slice(0, 16),
+            }),
         ...(failed
           ? {
               frames: keikoStackFrames(error),

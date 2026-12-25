@@ -7,6 +7,7 @@
 // not exist" (ADR-0141 D6). The W1.6–W1.9 content surfaces (transcript, plan, tool activity,
 // diffs) join by calling this same guard; no re-plumbing is required.
 
+import { CODING_APP_SESSION_PERSON_ACTION_HEADER } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import type { IncomingMessage } from "node:http";
 import {
   activityLogEvent,
@@ -17,6 +18,16 @@ import { UNKNOWN_CORRELATION_ID, resolveCorrelationId } from "../correlation.js"
 import type { UiHandlerDeps } from "../deps.js";
 import { readSessionCookieObservation } from "./sessionCookie.js";
 import type { AppSession, SessionAdmissionAuthority } from "./sessionRegistry.js";
+
+/** Only a request sent during real input restarts an open window's quiet time (ADR-0141 D5). */
+export function notePersonAction(
+  deps: Pick<UiHandlerDeps, "codingAppSessionChannel">,
+  req: IncomingMessage,
+  sessionId: string,
+): void {
+  if (req.headers[CODING_APP_SESSION_PERSON_ACTION_HEADER] === "1")
+    deps.codingAppSessionChannel?.browserApproval?.noteUse(sessionId);
+}
 
 /**
  * Resolve the request's app-session read authority, or `undefined` for every request that does not
@@ -167,6 +178,7 @@ function tryBeginAppSessionOperation(
     ...observation,
     correlationId: context.correlationId ?? resolveCorrelationId(req),
     purpose: "operation",
+    holdOnly: context.surface === "coding-run",
   });
   if (release === undefined) return undefined;
   const startedAt = performance.now();

@@ -859,7 +859,7 @@ describe("CodingWorkbenchChanges", () => {
     });
     renderChanges(changesClient);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("app session may need to be paired");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This browser may not be connected");
     expect(changesClient.getDiff).not.toHaveBeenCalled();
     expect(screen.queryByText("src/file-000.ts")).not.toBeInTheDocument();
   });
@@ -875,8 +875,10 @@ describe("CodingWorkbenchChanges", () => {
     renderChanges(changesClient, { pairing: "unpaired" });
     await expandChanges();
 
-    expect(await screen.findByText(/Browser window not paired/u)).toBeVisible();
-    expect(screen.queryByText(/may need to be paired/u)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(/This browser is not connected, so no diff is shown/u),
+    ).toBeVisible();
+    expect(screen.queryByText(/may not be connected/u)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Retry: Check Git status" }),
     ).not.toBeInTheDocument();
@@ -893,7 +895,9 @@ describe("CodingWorkbenchChanges", () => {
     renderChanges(changesClient, { pairing: "unpaired" });
     await expandChanges();
 
-    expect(await screen.findByText(/Browser window not paired/u)).toBeVisible();
+    expect(
+      await screen.findByText(/This browser is not connected, so no diff is shown/u),
+    ).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Retry: Check Git status" }),
     ).not.toBeInTheDocument();
@@ -906,7 +910,9 @@ describe("CodingWorkbenchChanges", () => {
     renderChanges(changesClient, { root: null, pairing: "unpaired" });
     await expandChanges();
 
-    expect(await screen.findByText(/Browser window not paired/u)).toBeVisible();
+    expect(
+      await screen.findByText(/This browser is not connected, so no diff is shown/u),
+    ).toBeVisible();
     expect(screen.queryByText(/binding is no longer available/u)).not.toBeInTheDocument();
     expect(changesClient.getStatus).not.toHaveBeenCalled();
   });
@@ -915,7 +921,7 @@ describe("CodingWorkbenchChanges", () => {
   // managed root is genuinely unreadable without a paired session, so retry cannot help). A
   // transport/validation ERROR can recover on its own, so it must keep the retry control even
   // while the window is unpaired — otherwise a recoverable failure is presented as one that
-  // requires re-opening Keiko through the launcher.
+  // needs the browser to be connected.
   it("keeps a transport error retryable while the window is unpaired", async () => {
     const changesClient = client({
       getStatus: vi.fn(() => Promise.reject(new Error("redacted transport failure"))),
@@ -925,7 +931,9 @@ describe("CodingWorkbenchChanges", () => {
 
     expect(await screen.findByText(/could not be refreshed/u)).toBeVisible();
     expect(screen.getByRole("button", { name: "Retry: Check Git status" })).toBeVisible();
-    expect(screen.queryByText(/Browser window not paired/u)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/This browser is not connected, so no diff is shown/u),
+    ).not.toBeInTheDocument();
   });
 
   it("does not retarget one run to a different workspace root", async () => {

@@ -17,6 +17,7 @@ import {
   type CodingWorkbenchValidationResult,
   type CodingWorkbenchVerificationSummary,
   type CodingWorkbenchNativeRetry,
+  type CodingWorkbenchRefusedProjectAgent,
 } from "./coding-workbench.js";
 import { validateCodingWorkbenchPermissionRequest } from "./coding-workbench-validation.js";
 import {
@@ -1695,6 +1696,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly rollbackIncomplete?: true | undefined;
   /** Present only for the Windows process-tree fallback. */
   readonly windowsProcessTracking?: true | undefined;
+  /** The guard is missing because its start check gave no answer, not because a start was refused. */
+  readonly processGuardUnanswered?: true | undefined;
   /** Set when the run asked to continue its task's session and started a fresh one instead. */
   readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
   /** The native runtime acknowledged a prompt carrying an excerpt of the earlier conversation. */
@@ -1871,6 +1874,8 @@ export type CodingWorkbenchRuntimeSseEvent =
       readonly startingMcpServerCount?: number | undefined;
       /** Required only on native-agent-models-refused (U-53): repository agent models not used. */
       readonly refusedAgentModelCount?: number | undefined;
+      /** Required only on native-project-agents-refused: project agents the run does not offer. */
+      readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
     };
 
 // The text of a request. A slash command takes its arguments from it, and a command such as
@@ -2476,6 +2481,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "processGuardUnavailable",
   "rollbackIncomplete",
   "windowsProcessTracking",
+  "processGuardUnanswered",
   "freshSessionReason",
   "freshSessionHistoryDispatched",
   "runId",
@@ -2508,17 +2514,27 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "allowedMode",
 ] as const;
 
+/** A statement about a missing guard needs the run's missing guard marker. */
+function validateGuardMarker(
+  value: Record<string, unknown>,
+  field: "windowsProcessTracking" | "processGuardUnanswered",
+  errors: string[],
+): void {
+  if (
+    value[field] !== undefined &&
+    (value[field] !== true || value.processGuardUnavailable !== true)
+  )
+    errors.push(`${field} requires the run's missing guard marker`);
+}
+
 function validateGuardStatus(value: Record<string, unknown>, errors: string[]): void {
   if (
     value.processGuardUnavailable !== undefined &&
     (value.processGuardUnavailable !== true || value.runId === undefined || value.state === "idle")
   )
     errors.push("processGuardUnavailable must be true and bound to a run");
-  if (
-    value.windowsProcessTracking !== undefined &&
-    (value.windowsProcessTracking !== true || value.processGuardUnavailable !== true)
-  )
-    errors.push("windowsProcessTracking requires the run's missing guard marker");
+  validateGuardMarker(value, "windowsProcessTracking", errors);
+  validateGuardMarker(value, "processGuardUnanswered", errors);
 }
 
 /** The snapshot's closed reason fields: each absent or one of its own vocabulary. */

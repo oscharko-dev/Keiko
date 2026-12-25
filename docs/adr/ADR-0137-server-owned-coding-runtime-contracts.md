@@ -528,7 +528,9 @@ Windows recovery flushes the private reservation before creating a second name. 
 SQLite transaction claim serializes recovery and publication across Keiko processes. Keiko commits
 the receipt for a completed batch before discarding any retained original. If publication or
 restoration ends before that commit, a retained original that is the only copy stays available for
-review. Cleanup proves the recorded name and identity using the receipt, independently of any later
+review, with one exception: where a change of exactly one existing file has no receipt and its record proves the
+publication, the sweep removes it as the committed edit would have
+(ADR-0006 D4). Cleanup proves the recorded name and identity using the receipt, independently of any later
 changes at the original path. It can remove an extra link to a live file while the live name still
 points to that same file. Only a remaining link to the live file blocks a later read or write.
 Startup, a later read or write, and the asynchronous run-end sweep apply the same rule. The Activity
@@ -2263,7 +2265,18 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     `permissions`, `mcp`, `model`, `instructions`, `references`, ...) and every non-scalar entry
     key is dropped and counted. An agent entry carrying `permission`, `permissions` or `tools` is
     refused (`restriction-unrepresentable`): its restrictions exist only in a shape the Markdown
-    renderer does not carry, and an agent must never be admitted less restricted than written. A
+    renderer does not carry, and an agent must never be admitted less restricted than written. That
+    name is then barred: no other definition of it, in a file or in another document, is admitted.
+    A configuration file that is refused as a whole (unreadable or malformed) may restrict any
+    agent, so no project agent is admitted then and each is named as unreadable.
+    A replaced Markdown definition is still read for this, and a disabled definition withholds the
+    name without a word. A command may name an agent of mode `subagent` only.
+    An agent needs no prompt of its own (a command and a skill still need a body), `mode` is
+    `subagent`, `primary` or `all`, and a disabled entry is skipped. A model the repository names for
+    an agent is passed to the runtime only for one of its built-in agents or an agent this run
+    admitted: an override alone would define a bare agent, and would bring a refused one back without
+    its restrictions. The person is told once per run which agents it does not offer, by name and one
+    of five closed causes (`native-project-agents-refused`); the Activity Log keeps counts. A
     Markdown item wins over a configuration entry of the same name; the configuration entry is
     refused as a duplicate. The real-binary suite proves the configuration's agents and commands
     list and run while none of its plugins, providers or MCP servers load.
@@ -2864,13 +2877,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   lowered after the proposal turns the red checks back into the gate before the Git effect.
   A later passing check never cancels an earlier red one for the same state of the files, meaning
   the same staged candidate, or the same code-edit revision within a run. Only the same check
-  releases it, and only from a run that measured as passed. A line that only names
-  files of a test call (`npx vitest run a.test.ts`, `npm test -- a`) is also released by the same
-  call without them in the same directory (`npx` and `npm test` calls only), so a mistyped file name cannot hold a commit for good.
-  `node --test` and pytest have no such whole call: theirs can pass without running the named
-  file. Every other script, option or chain is released only by itself.
-  A named file is a plain relative path with forward slashes.
-  The whole run is the project's own configuration: a named file it does not include is not rerun.
+  releases it, and only from a run that measured as passed. A shell line is released only by
+  the same check in the same directory (the shared targets described above). A whole call never releases a line that names files: a
+  runner can leave such a file out (a subfolder default, a shard, `test.only`, a changed-files
+  setting, the environment), and the configuration that decides is project code. A mistyped file
+  name therefore holds until the files change.
   A red result counts from the moment it arrives, whatever the run is doing: paused, its mode
   changed, the check overtaken, or a commit already being written, whose ref update reads the open
   checks once more. A pass answers only the red results that had arrived before it started. A red

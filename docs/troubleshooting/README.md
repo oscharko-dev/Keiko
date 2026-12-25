@@ -401,9 +401,9 @@ same base URL, the host trust store is missing the chain.
   ```
 
 - Confirm the gateway base URL ends with `/v1` for OpenAI-compatible
-  gateways. For Azure AI Foundry endpoints the host suffix
-  `.services.ai.azure.com` is detected automatically and the
-  `/openai/v1` path is appended where required.
+  gateways. For Azure endpoints the host suffixes
+  `.services.ai.azure.com` and `.openai.azure.com` are detected
+  automatically and the `/openai/v1` path is appended where required.
 - Do not disable TLS verification globally with `NODE_TLS_REJECT_UNAUTHORIZED=0`.
   Keiko refuses to weaken TLS verification because it would defeat the
   audited transport posture documented in
@@ -425,7 +425,7 @@ The Settings dialog accepts the base URL and API token but reports that
 no callable chat models were discovered. The loopback BFF returns one of:
 
 - `GATEWAY_DEPLOYMENTS_REQUIRED` when the gateway cannot expose a model
-  list.
+  list, or when an Azure resource lists models but none of them answers.
 - `GATEWAY_SETUP_FAILED` when every smoke call returned a non-success
   response.
 

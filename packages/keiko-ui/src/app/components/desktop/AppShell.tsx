@@ -51,6 +51,7 @@ import {
   readWorkspaceCameraSmoothness,
   WORKSPACE_CAMERA_SMOOTHNESS_EVENT,
 } from "./workspace-appearance";
+import { FirstRunGatewaySetup } from "./modals/FirstRunGatewaySetup";
 import { type Cfg } from "./modals/PermControl";
 import { useChatSession } from "./hooks/useChatSession";
 import { useTheme } from "./hooks/useTheme";
@@ -3542,21 +3543,12 @@ function AppShellInner(): ReactNode {
                             onToggleTheme={toggleTheme}
                           />
                         )}
-                        <div className="stage" id="main" tabIndex={-1}>
-                          <Workspace
-                            ws={ws}
-                            wsRef={wsRef}
-                            onNewChat={onNewChat}
-                            onOpenChatForKnowledge={openChatForKnowledge}
-                          >
+                        <div className={`stage ${styles.cmpStage}`} id="main" tabIndex={-1}>
+                          <div className={styles.cmpNoticeRow}>
                             <UpdateStartupNotice
                               ready={updateStartupReady}
                               openUpdates={openUpdatesFromStartup}
                             />
-                          </Workspace>
-                          {/* Release 0.2.0 — rejected connect gesture (source limit reached). Mirrors the
-                  AttachmentStrip rejection-alert pattern: local state + role="alert", inline. */}
-                          <div className={styles.cmpSourceAlertStack}>
                             {windowTypeLimit.refused === null ? null : (
                               <WindowTypeLimitNotice state={windowTypeLimit} wins={ws.wins} />
                             )}
@@ -3580,6 +3572,12 @@ function AppShellInner(): ReactNode {
                               </div>
                             )}
                           </div>
+                          <Workspace
+                            ws={ws}
+                            wsRef={wsRef}
+                            onNewChat={onNewChat}
+                            onOpenChatForKnowledge={openChatForKnowledge}
+                          />
                         </div>
                         {needsGatewaySetup ? null : (
                           <RightRail openTools={openTools} onTool={onTool} />
@@ -3614,7 +3612,7 @@ function AppShellInner(): ReactNode {
                         onClose={closeCommands}
                       />
                     ) : null}
-                    {needsGatewaySetup ? <GatewaySetupDialog /> : null}
+                    <FirstRunGatewaySetup needed={needsGatewaySetup} Dialog={GatewaySetupDialog} />
                   </AnnouncerProvider>
                 </WsContext.Provider>
               </WorkspaceReplaceBufferProvider>

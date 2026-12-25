@@ -10,6 +10,7 @@
 // transcript text and optional content-free metadata escape this module — the audio buffer, the raw
 // provider body, the provider URL, and the credential never do.
 
+import { classifyDispatchError, requestAbortKind } from "./caller-abort.js";
 import { randomUUID } from "node:crypto";
 import {
   activityLogEvent,
@@ -18,12 +19,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { apiKeyHeaderValue, trimTrailingSlash } from "./config.js";
-import {
-  dispatchGatewayPost,
-  OutboundHttpEgressError,
-  readJsonCapped,
-  type OutboundHttpEgressErrorCode,
-} from "./http.js";
+import { dispatchGatewayPost, readJsonCapped } from "./http.js";
 import {
   logCorrelationId,
   logEndpointHost,
@@ -282,14 +278,6 @@ export type SpeechToTextErrorKind =
   | "tls-ca-failure"
   | "invalid-response";
 
-const OUTBOUND_STT_KINDS: Record<OutboundHttpEgressErrorCode, SpeechToTextErrorKind> = {
-  PROXY_UNREACHABLE: "proxy-unreachable",
-  PROXY_AUTH_REQUIRED: "proxy-auth-required",
-  PROXY_EGRESS_FAILED: "proxy-egress-failed",
-  PROXY_BLOCKED_BY_POLICY: "proxy-blocked-by-policy",
-  TLS_CA_FAILURE: "tls-ca-failure",
-};
-
 // Closed map of recognized audio container MIME types to a filename extension for the multipart
 // `file` part. Any other MIME type is rejected by the caller before reaching this adapter, so the
 // `bin` fallback is defensive only.
@@ -388,22 +376,7 @@ function classifyStatus(status: number): SpeechToTextErrorKind | null {
   return null;
 }
 
-// Distinguishes our internal-timeout abort from a caller-driven cancellation, mirroring the
-// embedding adapter so callers can tell a user Cancel apart from a hung provider. Exported for
-// tests (#3591): the real internal timeout is now floored to GATEWAY_VOICE_TIMEOUT_FLOOR_MS, too
-// long to fire for real inside a unit test, so the `timeoutSignal.aborted` branch is proven
-// directly against a manually-aborted signal instead.
-export function classifyDispatchError(
-  error: unknown,
-  timeoutSignal: AbortSignal,
-  callerSignal: AbortSignal | undefined,
-): SpeechToTextErrorKind {
-  if (callerSignal?.aborted === true) return "cancelled";
-  if (error instanceof OutboundHttpEgressError) return OUTBOUND_STT_KINDS[error.code];
-  if (timeoutSignal.aborted) return "timeout";
-  if (error instanceof DOMException && error.name === "TimeoutError") return "timeout";
-  return "transport";
-}
+export { classifyDispatchError };
 
 // Builds the multipart/form-data body for the OpenAI-compatible `/audio/transcriptions` contract:
 // the binary `file` part, the `model` field, an optional `language` field, and a fixed `json`
@@ -516,7 +489,9 @@ function dispatch(
   egress: OutboundHttpEgressConfig | undefined,
   log: ModelGatewayLogSink,
 ): Promise<Response | SpeechToTextErrorKind> {
-  return dispatchGatewayPost(built, { fetchImpl, egress, log }, classifyDispatchError);
+  return dispatchGatewayPost(built, { fetchImpl, egress, log }, (error) =>
+    classifyDispatchError(error, built.signal, built.callerSignal),
+  );
 }
 
 function finiteNumber(value: unknown): number | undefined {
@@ -592,12 +567,12 @@ interface DecodedOutcome {
   readonly segmentSeparatorsRemoved?: number;
 }
 
-async function decodeSuccess(response: Response): Promise<DecodedOutcome> {
+async function decodeSuccess(response: Response, built: BuiltRequest): Promise<DecodedOutcome> {
   let payload: unknown;
   try {
     payload = await readJsonCapped(response);
   } catch {
-    return { outcome: { ok: false, kind: "invalid-response" } };
+    return { outcome: { ok: false, kind: requestAbortKind(built) ?? "invalid-response" } };
   }
   const parsed = parseTranscription(payload);
   if (parsed === null) {
@@ -630,7 +605,7 @@ async function dispatchAndDecode(
     await discardBody(dispatched);
     return { outcome: { ok: false, kind }, httpStatus: dispatched.status };
   }
-  return { ...(await decodeSuccess(dispatched)), httpStatus: dispatched.status };
+  return { ...(await decodeSuccess(dispatched, built)), httpStatus: dispatched.status };
 }
 
 // Single round-trip speech-to-text transcription. Provider-neutral, no retry (a dictation request

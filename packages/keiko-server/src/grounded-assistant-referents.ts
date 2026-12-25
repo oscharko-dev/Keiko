@@ -3,6 +3,7 @@ import {
   GROUNDING_LIMIT_CEILINGS,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { isValidScopePath } from "@oscharko-dev/keiko-contracts/runtime/connected-context";
+import { compareEvidencePosition } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import { isRecord } from "@oscharko-dev/keiko-contracts/runtime/coding-context";
 import type {
   ConnectedContextPack,
@@ -166,7 +167,7 @@ export function assistantReferenceExcerptIds(
     );
     const windows = current?.length ? current : (file?.excerpts ?? []);
     const best = [...windows].sort(
-      (a, b) => b.atom.score - a.atom.score || a.atom.stableId.localeCompare(b.atom.stableId),
+      (a, b) => b.atom.score - a.atom.score || compareEvidencePosition(a.atom, b.atom),
     )[0];
     if (best !== undefined) ids.add(best.atom.stableId);
   }

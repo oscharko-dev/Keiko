@@ -77,6 +77,7 @@ export const probeWindowsHelperLaunch: HelperLaunchProbe = (
 ) =>
   probeWindowsProgram(
     {
+      program: "runtime-supervisor",
       spawn: () => spawnProbe(path),
       expected: HELPER_PROBE_REPLIES,
       copyPath: path,

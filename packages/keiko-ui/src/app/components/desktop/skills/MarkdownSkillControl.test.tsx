@@ -418,7 +418,7 @@ describe("Chat Markdown skill controls", () => {
     vi.mocked(api.fetchMarkdownSkillSelection).mockRejectedValue(unavailable);
     render(<Harness />);
     const dialog = await open();
-    await within(dialog).findByText(/Open Keiko from its launcher/);
+    await within(dialog).findByText(/choose Connect browser, then open Skills again/);
     expect(within(dialog).getByLabelText("Import")).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Reload" })).toBeEnabled();
     vi.mocked(api.fetchMarkdownSkills).mockResolvedValue([DOCUMENT]);

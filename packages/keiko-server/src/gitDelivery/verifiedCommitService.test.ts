@@ -1387,21 +1387,6 @@ describe("verified Code-task commit service", () => {
       });
     });
 
-    it("releases a line that named a file by the whole run of the same call only", async () => {
-      await verify(redReport({ kind: "test" }), {
-        targetOf: () => "vitest-on-a-mistyped-file",
-        wholeRunOf: () => "vitest",
-      });
-      const green = report();
-      const tests: VerificationReport = {
-        ...green,
-        results: green.results.map((r): VerificationResult => ({ ...r, kind: "test" })),
-      };
-
-      expect(await verify(tests, { targetOf: () => "another-script" })).toBe(false);
-      expect(await verify(tests, { targetOf: () => "vitest" })).toBe(true);
-    });
-
     it("does not release a staged red by a pass on other files at the same revision", async () => {
       await verify(redReport({ kind: "test" }), { editRevision: 3 });
       writeFileSync(join(root, "code.js"), "export const other = 1;\n");

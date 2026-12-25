@@ -519,7 +519,6 @@ export async function discoverGatewayContextWindow(
     body: JSON.stringify({
       model: provider.modelId,
       messages: [{ role: "user", content: "Reply with OK." }],
-      temperature: 0,
       stream: true,
       ...providerOutputTokenLimit(CONTEXT_WINDOW_PROBE_OUTPUT_TOKENS, provider),
     }),

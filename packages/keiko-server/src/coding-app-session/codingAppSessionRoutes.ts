@@ -26,11 +26,13 @@ import {
 } from "./channelContract.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type {
+  PairingWindow,
   CodingAppSessionAnswerRequest,
   CodingAppSessionChannel,
   CodingAppSessionPairDenialReason,
   CodingAppSessionSentPictureRequest,
   CodingAppSessionToolDetailRequest,
+  CodingAppSessionPairResult,
 } from "./sessionChannel.js";
 import {
   emitServerDiagnostic,
@@ -72,11 +74,15 @@ import {
   APP_SESSION_ACTIVE_COOKIE_COUNT,
   APP_SESSION_COOKIE_MAX_AGE_SECONDS,
   clearSessionCookies,
+  readNamedCookie,
   readSessionCookie,
   readSessionCookieObservation,
   requestIsSecure,
+  serializeRenewalCookie,
   serializeSessionCookies,
+  requestOrigin,
 } from "./sessionCookie.js";
+import { WINDOW_RENEWAL_COOKIE_MAX_AGE_SECONDS, windowRenewalCookieName } from "./windowGrants.js";
 
 import { SESSION_EXPIRY_REFUSAL_REASONS } from "./sessionRegistry.js";
 import {
@@ -685,6 +691,21 @@ function issuedCookie(
   };
 }
 
+// The window's renewal key travels beside the attestation, never inside it: the launcher signs the
+// attestation, the window adds its own key.
+function splitPairingBody(
+  body: unknown,
+  ctx: RouteContext,
+): { readonly attestation: unknown; readonly window?: PairingWindow } {
+  if (typeof body !== "object" || body === null || !("windowKey" in body))
+    return { attestation: body };
+  const { windowKey, ...attestation } = body as Record<string, unknown>;
+  const origin = requestOrigin(ctx.req);
+  return origin === undefined
+    ? { attestation }
+    : { attestation, window: { key: windowKey, origin } };
+}
+
 /** POST /pair — issue a session when the pairing port approves the launcher attestation. */
 export async function handleCodingAppSessionPair(
   ctx: RouteContext,
@@ -692,8 +713,13 @@ export async function handleCodingAppSessionPair(
 ): Promise<RouteResult> {
   const channel = deps.codingAppSessionChannel;
   if (channel === undefined) return ackResult();
-  const attestation = await readPairingBody(ctx.req);
-  const result = channel.pair(attestation, readSessionCookie(ctx.req));
+  const { attestation, window } = splitPairingBody(await readPairingBody(ctx.req), ctx);
+  const result = channel.pair(
+    attestation,
+    readSessionCookie(ctx.req),
+    window,
+    heldRenewal(ctx.req),
+  );
   if (!result.paired) {
     recordPairingDenied(ctx, deps, result.reason);
     return ackResult();
@@ -705,7 +731,25 @@ export async function handleCodingAppSessionPair(
       { ...result.capacityDecision, reconnect: result.reconnect },
     ),
   );
-  return ackResult(issuedCookie(ctx.req, result.cookieToken));
+  return ackResult(pairedCookies(ctx.req, result));
+}
+
+function heldRenewal(req: IncomingMessage): string | undefined {
+  const origin = requestOrigin(req);
+  return origin === undefined ? undefined : readNamedCookie(req, windowRenewalCookieName(origin));
+}
+
+function pairedCookies(
+  req: IncomingMessage,
+  result: Extract<CodingAppSessionPairResult, { readonly paired: true }>,
+): Readonly<Record<string, readonly string[]>> {
+  const { "Set-Cookie": session = [] } = issuedCookie(req, result.cookieToken);
+  if (result.windowRenewal === undefined) return { "Set-Cookie": session };
+  const renewal = serializeRenewalCookie(result.windowRenewal, {
+    secure: requestIsSecure(req),
+    maxAgeSeconds: WINDOW_RENEWAL_COOKIE_MAX_AGE_SECONDS,
+  });
+  return { "Set-Cookie": [...session, renewal] };
 }
 
 /**
@@ -1246,9 +1290,11 @@ export function handleCodingAppSessionSignOut(ctx: RouteContext, deps: UiHandler
   // absent or unknown cookie, or a repeated sign-out from a stale tab, revoked nothing, and the
   // response is the same either way (PR #3452 review).
   if (
-    deps.codingAppSessionChannel?.signOut(readSessionCookie(ctx.req), {
-      correlationId: ctx.correlationId ?? resolveCorrelationId(ctx.req),
-    }) === true
+    deps.codingAppSessionChannel?.signOut(
+      readSessionCookie(ctx.req),
+      { correlationId: ctx.correlationId ?? resolveCorrelationId(ctx.req) },
+      heldRenewal(ctx.req),
+    ) === true
   ) {
     appSessionActivity(deps).write(
       activityLogEvent(

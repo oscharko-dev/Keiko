@@ -33,6 +33,7 @@ import type { MemoryRecord, MemoryEdge } from "./memory-records.js";
 import {
   checkStatusTransition,
   hasStaleModelMetadata,
+  looksLikeCredentialShape,
   looksLikeSecretShape,
   validateMemoryEdge,
   validateMemoryProvenance,
@@ -1483,3 +1484,11 @@ const _unusedTypeAnchor = (): void => {
   };
   const _b: MemoryAuditRecordId = audit("ar-1");
 };
+
+describe("looksLikeCredentialShape", () => {
+  it("is every secret shape but the payment card number", () => {
+    expect(looksLikeCredentialShape("/srv/AKIAIOSFODNN7EXAMPLE/app")).toBe(true);
+    expect(looksLikeCredentialShape("/srv/order-4111111111111111")).toBe(false);
+    expect(looksLikeSecretShape("/srv/order-4111111111111111")).toBe(true);
+  });
+});

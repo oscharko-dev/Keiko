@@ -465,66 +465,20 @@ export function openCodeNativeVerificationScope(command: string, windows = false
   return check === undefined ? command : [...directories, check].join(" && ");
 }
 
-// The check calls a line may narrow by naming files, each with the call that runs them all. Nothing
-// else is equated: another script, an option or a package selector is a check of its own.
-// `node --test` and pytest are left out: their whole call can pass without running the named file.
-const NARROWABLE_CALLS: readonly RegExp[] = [
-  /^npx (?:vitest run|jest|mocha|playwright test)(?= )/u,
-  /^npm (?:test|t|run(?:-script)? test(?::[\w-]+)?)(?= -- )/u,
-];
-const CI_PREFIX = /^CI=(?:1|true) /u;
-const FILE_NAMES = /^(?: (?:\.\/)?\w[\w./-]*)+$/u;
-
-// The call a line starts with, when everything after it only names files.
-function narrowedCall(line: string): string | undefined {
-  const text = line.replace(/ 2>&1$/u, "");
-  const prefix = CI_PREFIX.exec(text)?.[0] ?? "";
-  const rest = text.slice(prefix.length);
-  const call = NARROWABLE_CALLS.map((pattern) => pattern.exec(rest)?.[0]).find(Boolean);
-  if (call === undefined) return undefined;
-  const names = rest.slice(call.length).replace(/^ --(?= )/u, "");
-  return FILE_NAMES.test(names) && !names.includes("..") ? `${prefix}${call}` : undefined;
-}
-
-// The same line without its file names, or undefined when the line is not such a narrowing.
-function wholeRunLine(command: string): string | undefined {
-  const segments = statusPreservingSegments(command);
-  const last = segments?.at(-1);
-  if (segments === undefined || last === undefined) return undefined;
-  const directories = segments.slice(0, -1);
-  const call = narrowedCall(last);
-  if (call === undefined || !directories.every((part) => part.startsWith("cd "))) return undefined;
-  return [...directories, call].join(" && ");
-}
-
-/**
- * For the digest of a line that names files of a check call: the digest of the same call in the
- * same directory without them. A passing whole run releases such a red line, which may name a file
- * that can never pass.
- */
-export function openCodeNativeWholeRunDigest(
-  checkScopeDigest: string | undefined,
-): string | undefined {
-  return checkScopeDigest?.split("~")[1];
-}
-
-// `2>&1` only merges the output streams, so a line with it is the same check as without it.
-function lineDigest(command: string, workdir: string, windows: boolean): string {
-  const scope = openCodeNativeVerificationScope(command.replace(/ 2>&1$/u, ""), windows);
-  return createHash("sha256")
-    .update(JSON.stringify([workdir, scope]), "utf8")
-    .digest("hex");
-}
-
+// A red line is answered only by the same check: no other line is proven to run a file it named. A
+// whole call can leave that file out (a subfolder default, a shard, `test.only`, a changed-files
+// setting, the environment), and the configuration that decides is project code.
 /** The in-memory identity of a check line: the directory it started in and its scope. */
 export function openCodeNativeCheckDigest(
   command: string,
   workdir: string,
   windows = false,
 ): string {
-  const digest = lineDigest(command, workdir, windows);
-  const whole = wholeRunLine(command);
-  return whole === undefined ? digest : `${digest}~${lineDigest(whole, workdir, windows)}`;
+  // `2>&1` only merges the output streams, so a line with it is the same check as without it.
+  const scope = openCodeNativeVerificationScope(command.replace(/ 2>&1$/u, ""), windows);
+  return createHash("sha256")
+    .update(JSON.stringify([workdir, scope]), "utf8")
+    .digest("hex");
 }
 
 /**

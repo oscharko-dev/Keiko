@@ -70,6 +70,8 @@ export type CodingRuntimeMutationOutcome = CodingRuntimeMutationCompletion | "ca
 
 // The private cause follows this exact lease, including a failed write after approval.
 export interface EditRefusal {
+  /** The change review ran out of time undecided; nothing was applied. */
+  readonly reviewExpired?: true;
   /** A previous attempt left known bytes and a retry stopped during fresh admission. */
   readonly retryDeclined?: true;
   /** The writer's failed sharing probe. Live UI only, never Activity Log evidence. */

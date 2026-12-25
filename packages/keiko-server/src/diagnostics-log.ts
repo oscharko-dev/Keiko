@@ -695,6 +695,8 @@ const DIAGNOSTIC_CODE_KIND_RULES: readonly Readonly<{
 function closedDiagnosticErrorKind(errorClass: string, code?: string): ActivityLogErrorKind {
   if (code === "JIRA_AUTHENTICATION_FAILED") return "authority-denied";
   if (errorClass === "CallerAttemptAdmissionError") return "authority-denied";
+  // By code, so every subclass of Keiko's own time limit is classified alike.
+  if (code === "GATEWAY_CALLER_DEADLINE") return "timeout";
   const registered = activityLogErrorKindOr(errorClass, "internal");
   if (registered !== "internal" || errorClass === "internal") return registered;
   const byClass = DIAGNOSTIC_CLASS_KIND_RULES.find(({ pattern }) => pattern.test(errorClass));

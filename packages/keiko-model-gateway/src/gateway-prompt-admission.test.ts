@@ -139,7 +139,9 @@ it("settles a typed timeout if counting exhausts the remaining call budget", asy
       return Promise.resolve(Response.json({ total_tokens: 20 }));
     },
   });
-  await expect(admission.admit(request, 100)).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT" });
+  await expect(admission.admit(request, 100)).rejects.toMatchObject({
+    code: "GATEWAY_CALLER_DEADLINE",
+  });
 });
 
 it.each([50, 100])("charges the complete local admission duration of %i ms", async (duration) => {
@@ -158,7 +160,8 @@ it.each([50, 100])("charges the complete local admission duration of %i ms", asy
     },
   });
   const result = admission.admit(request, 100);
-  if (duration === 100) await expect(result).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT" });
+  if (duration === 100)
+    await expect(result).rejects.toMatchObject({ code: "GATEWAY_CALLER_DEADLINE" });
   else await expect(result).resolves.toBe(50);
 });
 
@@ -373,7 +376,9 @@ it.each(["counter", "validation"] as const)(
         return Promise.resolve(Response.json({ total_tokens: 20 }));
       },
     });
-    await expect(admission.admit(request, 100)).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT" });
+    await expect(admission.admit(request, 100)).rejects.toMatchObject({
+      code: "GATEWAY_CALLER_DEADLINE",
+    });
     const event = sink.events.find((entry) => entry.op === "gateway.prompt.admission-failed");
     expect(event).toMatchObject({
       correlationId: "admission-exhaustion",

@@ -554,6 +554,9 @@ including nineteen deterministic storage lifetime controls. The unchanged origin
 browser producer passes all nine cases and regenerates its existing evidence.
 `browser-approval-client.json` binds sources, failure-first observations and these scope limits.
 
+The 1.9.1 source adds a window renewal record to the key store. Its storage behaviour was run again in
+Chromium on Linux x64 only; the record names what was not proven again.
+
 The first private storage harness read the wrong diagnostic metadata path. Its negative telemetry
 assertion was vacuous. The original harness and receipts remain retained; the corrected actual
 browser runs require a successful-commit positive control before the aborted-put negative. No

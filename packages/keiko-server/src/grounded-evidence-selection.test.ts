@@ -10,6 +10,7 @@ import {
   validateConnectedContextPack,
 } from "@oscharko-dev/keiko-contracts/runtime/connected-context";
 import { assembleContextPack, type AssembleInput } from "@oscharko-dev/keiko-workflows";
+import { evidenceAtomStableId } from "@oscharko-dev/keiko-workspace";
 
 import {
   certifiedContentPaths,
@@ -489,6 +490,39 @@ describe("selectGroundedCandidateFiles", () => {
 });
 
 describe("selectGroundedEvidenceAtoms", () => {
+  it("orders equal scores the same in every chat over the same files", () => {
+    const orders = Array.from({ length: 6 }, (_, chat) => {
+      const scopeId = `cs-${String(chat)}`;
+      const withChatId = (entry: EvidenceAtom): EvidenceAtom => ({
+        ...entry,
+        stableId: evidenceAtomStableId({
+          scopeId,
+          scopePath: entry.scopePath,
+          lineRange: entry.lineRange,
+          edge: undefined,
+          provenanceKind: entry.provenance.kind,
+          provenanceTool: entry.provenance.tool,
+          queryFingerprint: entry.provenance.queryFingerprint,
+        }),
+      });
+      const equal = Array.from({ length: 8 }, (_unused, index) =>
+        atom("src/a.ts", 0.5, index * 10 + 1, index * 10 + 5),
+      );
+      const sameRange = equal.map((entry) => ({
+        ...entry,
+        provenance: { ...entry.provenance, tool: "repo.semanticSearch" },
+      }));
+      return selectGroundedEvidenceAtoms(
+        [...equal, ...sameRange].map(withChatId),
+        new Set(["src/a.ts"]),
+        scopeId,
+      ).map((entry) => [entry.lineRange?.startLine, entry.provenance.tool]);
+    });
+
+    expect(orders[0]).toHaveLength(8);
+    expect(orders.every((order) => JSON.stringify(order) === JSON.stringify(orders[0]))).toBe(true);
+  });
+
   it("substitutes the located definition for its same-query generic discovery header", () => {
     const definition = locatedDefinition("src/target.ts");
     const selected = selectGroundedEvidenceAtoms(

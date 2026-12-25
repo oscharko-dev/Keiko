@@ -56,6 +56,7 @@ import {
 } from "./secureWorkspaceTextReadProcess.js";
 import { SECURE_WORKSPACE_TEXT_READ_MAX_BYTES } from "./secureWorkspaceTextReadProtocol.js";
 import { WORKSPACE_PATH_ABSENCE_VERDICTS } from "./secureWorkspaceTextReadAbsence.js";
+import { codingRunWorks } from "./codingRuntimeSnapshotStore.js";
 
 const DIGEST = "a".repeat(64);
 const SENTINEL = "RAW_PATH_CONTENT_PATCH_CAPABILITY_SENTINEL";
@@ -2088,11 +2089,18 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
     settlement:
       | "rejected"
       | "rollback-incomplete"
-      | { readonly refused: "EDIT_WRITE_NOT_APPLIED"; readonly windowsSharingPath: string },
-    reasonCode: "CHANGE_REJECTED" | "EDIT_ROLLBACK_INCOMPLETE" | "EDIT_WRITE_NOT_APPLIED",
+      | { readonly refused: "EDIT_WRITE_NOT_APPLIED"; readonly windowsSharingPath: string }
+      | { readonly refused: "TIMED_OUT"; readonly reviewExpired: true },
+    reasonCode:
+      | "CHANGE_REJECTED"
+      | "CHANGE_REVIEW_EXPIRED"
+      | "EDIT_ROLLBACK_INCOMPLETE"
+      | "EDIT_WRITE_NOT_APPLIED",
   ): Promise<ServerLogEvent[]> {
     const liveBinding = { ...admittedBinding, expiresAt: "2099-01-01T00:00:00.000Z" };
     const events: ServerLogEvent[] = [];
+    const reviewRun = { runId: liveBinding.runId, state: "running" } as const;
+    const worked: boolean[] = [];
     const ports = createCodingToolReadEditPorts({
       secureWorkspaceTextRead: { readText: vi.fn() },
       editorAgentClient: {
@@ -2121,7 +2129,13 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
       mutationLeaseCoordinator: {
         register: vi.fn((): boolean => true),
         discard: vi.fn((): boolean => true),
-        waitForMutation: () => Promise.resolve(settlement),
+        waitForMutation: () =>
+          new Promise((resolve) => {
+            setImmediate(() => {
+              worked.push(codingRunWorks(reviewRun));
+              resolve(settlement);
+            });
+          }),
       },
       activityLog: { write: (event): void => void events.push(event) },
     });
@@ -2135,10 +2149,13 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
     ).resolves.toEqual({
       status: "failed",
       reasonCode,
-      ...(typeof settlement === "object"
+      ...(typeof settlement === "object" && "windowsSharingPath" in settlement
         ? { windowsSharingPath: settlement.windowsSharingPath }
         : {}),
     });
+    // The open review is not work of the run; once it is settled the run works again.
+    expect(worked).toEqual([false]);
+    expect(codingRunWorks(reviewRun)).toBe(true);
     return events;
   }
 
@@ -2149,6 +2166,14 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
     );
     expect(events.at(-1)?.extra).toMatchObject({ reasonCode: "EDIT_WRITE_NOT_APPLIED" });
     expect(JSON.stringify(events)).not.toContain("src/a.ts");
+  });
+
+  it("reports a review nobody decided as expired, and logs the closed timeout code", async () => {
+    const events = await reviewedEdit(
+      { refused: "TIMED_OUT", reviewExpired: true },
+      "CHANGE_REVIEW_EXPIRED",
+    );
+    expect(events.at(-1)?.extra).toMatchObject({ reasonCode: "TIMED_OUT" });
   });
 
   it("reports incomplete rollback after a queued review", async () => {

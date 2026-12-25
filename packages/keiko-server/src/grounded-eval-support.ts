@@ -163,6 +163,8 @@ export interface ConnectedRetrievalEvalInput {
    */
   readonly root?: string | undefined;
   readonly query: string;
+  /** The chat's scope id and the moment its folder was connected; both differ in every chat. */
+  readonly connection?: { readonly scopeId: string; readonly connectedAtMs: number };
   readonly history?: readonly { readonly role: "user" | "assistant"; readonly content: string }[];
   readonly correlationId?: string;
   readonly activityLog?: ServerLogSink;
@@ -293,6 +295,7 @@ function connectedEvalInput(
     scope: {
       ...EVAL_SCOPE,
       scopeId: "incident-retrieval-miss",
+      ...fixture.connection,
       workspaceRoot: root,
       kind: "workspace-root" as const,
       conversationId: conversationId,

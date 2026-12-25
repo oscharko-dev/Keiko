@@ -23,6 +23,7 @@ import {
   initializeConfiguredEmbeddingReadiness,
   longContextTokens,
   probeProvider,
+  probeInconclusive,
   runGatewayReadiness,
 } from "./gateway-readiness.js";
 import type { RouteContext } from "./routes.js";
@@ -95,6 +96,23 @@ function embeddingCapability(modelId: string): NonNullable<GatewayConfig["capabi
     preferredUseCases: ["Embeddings"],
     knownLimitations: ["Runtime-configured capability; validate before production use"],
   };
+}
+
+function cancelledRetrievalFetch(
+  name: "embedding" | "reranker",
+  caller: AbortController,
+): typeof fetch {
+  return vi
+    .fn()
+    .mockResolvedValueOnce(jsonResponse(chatPayload("OK")))
+    .mockImplementation(() => {
+      const deadline = new DOMException("Caller deadline", "TimeoutError");
+      caller.abort(deadline);
+      // The physical embedding probe belongs to all waiters. Only the cancelling wait ends.
+      return name === "embedding"
+        ? Promise.resolve(jsonResponse(embeddingPayload()))
+        : Promise.reject(deadline);
+    }) as typeof fetch;
 }
 
 function depsWith(
@@ -909,6 +927,56 @@ describe("gateway readiness route", () => {
       deps.store.close();
     }
   });
+
+  it.each(["embedding", "reranker"] as const)(
+    "keeps a cancelled %s retrieval probe inconclusive",
+    async (name) => {
+      const caller = new AbortController();
+      const captured = capturingDiagnostics();
+      const events: ServerLogEvent[] = [];
+      const config: GatewayConfig = {
+        ...gatewayConfig(),
+        reranker: {
+          modelId: "test-reranker",
+          baseUrl: "https://reranker.example.invalid/v1",
+          apiKey: "test-placeholder",
+          timeoutMs: 10_000,
+        },
+      };
+      const base = depsWith(config, cancelledRetrievalFetch(name, caller), captured.sink);
+      const deps: UiHandlerDeps = {
+        ...base,
+        gatewayReadinessSignal: caller.signal,
+        activityLog: { write: (event): void => void events.push(event) },
+      };
+      try {
+        const report = await runGatewayReadiness(
+          { options: { probes: [name] } },
+          deps,
+          "retrieval-probe-001",
+          "settings",
+        );
+        if ("status" in report) throw new Error("expected readiness report");
+        const probe = report.probes.find((item) => item.name === name);
+        expect(probe?.status).toBe("failed");
+        expect(report.probes.filter(probeInconclusive)).toEqual([probe]);
+        expect(captured.records).toMatchObject([
+          {
+            correlationId: "retrieval-probe-001",
+            diagnosticOutcome: "request-cancelled",
+            errorClass: "AbortError",
+          },
+        ]);
+        expect(
+          events.find((entry) => entry.op === "gateway.readiness.completed")?.extra,
+        ).toMatchObject({ inconclusiveProbeCount: 1 });
+        expect(JSON.stringify(captured.records)).not.toContain("Caller deadline");
+      } finally {
+        if (name === "embedding") await initializeConfiguredEmbeddingReadiness(base);
+        deps.store.close();
+      }
+    },
+  );
 
   it("checks the optional reranker when requested", async () => {
     const fetchImpl = vi
