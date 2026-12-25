@@ -490,9 +490,19 @@
 }
 
 /* The notice gives way before the conversation loses its readable rest, but its action stays within
-   reach: where both do not fit, the conversation yields the height of a button. */
+   reach: where both do not fit, the conversation yields a button with its focus ring. */
 .cmpHeadNotices:not(:empty) ~ .sessionStream {
-  min-height: min(var(--workbench-stream-floor, 3rem), calc(100% - var(--control-height)));
+  min-height: min(
+    var(--workbench-stream-floor, 3rem),
+    calc(100% - var(--control-height) - var(--space-1))
+  );
+}
+
+/* Its own padding would otherwise keep the conversation from yielding that much. */
+@container (max-height: 30rem) {
+  .cmpHeadNotices:not(:empty) ~ .sessionStream {
+    padding-block: var(--space-1);
+  }
 }
 
 .sessionStream {

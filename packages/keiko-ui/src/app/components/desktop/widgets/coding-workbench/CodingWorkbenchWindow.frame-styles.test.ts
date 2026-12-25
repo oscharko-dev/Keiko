@@ -119,8 +119,10 @@ describe("Coding Workbench body notice flow", () => {
     expect(notices).toContain("min-height: 0;");
     expect(notices).toContain("overflow-y: auto;");
     expect(cssBlock(".cmpHeadNotices:empty")).toContain("display: none;");
-    expect(cssBlock(".cmpHeadNotices:not(:empty) ~ .sessionStream")).toContain(
-      "min-height: min(var(--workbench-stream-floor, 3rem), calc(100% - var(--control-height)));",
+    expect(
+      cssBlock(".cmpHeadNotices:not(:empty) ~ .sessionStream").replace(/\s+/gu, " "),
+    ).toContain(
+      "min-height: min( var(--workbench-stream-floor, 3rem), calc(100% - var(--control-height) - var(--space-1)) );",
     );
   });
 

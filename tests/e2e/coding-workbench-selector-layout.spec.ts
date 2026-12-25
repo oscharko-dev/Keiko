@@ -204,12 +204,20 @@ for (const { locale } of MODES) {
     ).toBeInViewport({ ratio: 1 });
     // What gave way is still reachable: its room holds the whole button.
     const retry = notice.getByRole("button", { name: german ? "Erneut versuchen" : "Try again" });
-    await expect(async () => {
-      // The room changes height until the notices beside it have come.
-      await retry.scrollIntoViewIfNeeded();
-      await expect(retry).toBeInViewport({ ratio: 1, timeout: 500 });
-    }).toPass({ timeout: 15_000 });
-    await retry.click({ trial: true });
+    const room = fixture.workbench.getByTestId("coding-head-notices");
+    for (const height of [490, 440]) {
+      await page.setViewportSize({ width: 390, height });
+      await expect
+        .poll(() => room.evaluate((node) => node.scrollHeight > node.clientHeight))
+        .toBe(true);
+      await expect(async () => {
+        // The room still shrinks while the composer's own hints arrive; the person scrolls again.
+        await retry.scrollIntoViewIfNeeded();
+        await framePainted(page);
+        await expect(retry).toBeInViewport({ ratio: 1, timeout: 500 });
+      }).toPass({ timeout: 15_000 });
+      await retry.click({ trial: true });
+    }
   });
 }
 
