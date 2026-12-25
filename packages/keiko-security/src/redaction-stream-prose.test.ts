@@ -50,6 +50,8 @@ describe("stream redaction releases finished prose lines", () => {
     `{ "note": "x",`,
     `const value = "${secret}";`,
     "PUBLIC: safe first.",
+    "Hinweis: nimm 1a2b3c bitte.",
+    "Hinweis: nimm abcdefghijklmnopqrstuvwxyzabcdefghijklmno bitte.",
     "host: internal",
     "Schluessel: Sommer2024xy",
     "Value: Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5d2FsZG8",
