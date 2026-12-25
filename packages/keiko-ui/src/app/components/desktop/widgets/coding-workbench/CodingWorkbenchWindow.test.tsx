@@ -1,3 +1,4 @@
+import type { CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { draftDeliveryReview, draftDeliverySnapshot } from "./_draftDeliveryTestSupport";
 import {
@@ -231,6 +232,8 @@ const commandsHookMock = vi.hoisted(() => vi.fn());
 // #4849: the coding model choice lives on the server; this stands in for it.
 const codingModelServer = vi.hoisted(() => ({
   choice: null as string | null,
+  // As the real route answers for a choice whose model is not configured: it cannot name the model.
+  removed: false,
   writes: [] as string[],
   readFails: false,
   writeFails: false,
@@ -240,14 +243,15 @@ vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
-    fetchCodingModelChoice: (): Promise<string | null> =>
-      codingModelServer.readFails
-        ? Promise.reject(new TypeError("offline"))
-        : Promise.resolve(codingModelServer.choice),
+    fetchCodingModelChoice: async (): Promise<CodingModelChoiceWire> => {
+      if (codingModelServer.readFails) throw new TypeError("offline");
+      if (codingModelServer.removed) return { modelId: null, removed: true };
+      return { modelId: await codingModelServer.choice };
+    },
     saveCodingModelChoice: (modelId: string): Promise<void> => {
       if (codingModelServer.writeFails) return Promise.reject(new TypeError("offline"));
       codingModelServer.writes.push(modelId);
-      codingModelServer.choice = modelId;
+      Object.assign(codingModelServer, { choice: modelId, removed: false });
       return Promise.resolve();
     },
     fetchGitStatus: (...args: Parameters<typeof actual.fetchGitStatus>): unknown =>
@@ -720,8 +724,8 @@ function trustStatus(
 }
 
 // The page has read the server's model choice before the window renders, as after any first load.
-async function serverChoice(modelId: string | null): Promise<void> {
-  codingModelServer.choice = modelId;
+async function serverChoice(modelId: string | null, model?: "removed"): Promise<void> {
+  Object.assign(codingModelServer, { choice: modelId, removed: model === "removed" });
   resetSavedCodingModelForTests();
   await loadSavedCodingModel();
 }
@@ -11012,7 +11016,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         vi.mocked(liveActions.adoptModel).mock.calls.map(([modelId]) => modelId);
 
       it("selects nothing for a removed saved model, asks, and opens the model picker", async () => {
-        await serverChoice("retired-model");
+        await serverChoice("retired-model", "removed");
         chatCatalogMock.models = [MODEL_A, MODEL_B];
         const liveActions = renderWorkbench(liveState({ canStart: false }));
 
@@ -11054,6 +11058,45 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         return liveActions;
       };
 
+      it("asks after a reload too, and takes the choice back once it is listed again", async () => {
+        const writer = vi.fn();
+        setClientDiagnosticWriter(writer);
+        await serverChoice("model-b", "removed");
+        publishCatalog([MODEL_A]);
+        const liveActions = selectingActions(null);
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.getByText(HINT)).toBeInTheDocument();
+        expect(adoptedModels(liveActions)).toEqual([]);
+        const outcomes = writer.mock.calls
+          .map(([, meta]) => meta?.stageReport?.modelCatalog)
+          .filter((catalog) => catalog?.selectionProvenance !== undefined);
+        resetClientDiagnosticWriter();
+        expect(outcomes).toEqual([
+          expect.objectContaining({ outcome: "refused", selectionProvenance: "human" }),
+        ]);
+        // The window's own first read is answered before the model comes back.
+        await act(() => loadSavedCodingModel());
+        codingModelServer.removed = false;
+        publishCatalog([MODEL_A, MODEL_B]);
+        await act(async () => {
+          window.dispatchEvent(new Event("focus"));
+          await loadSavedCodingModel();
+        });
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(adoptedModels(liveActions)).toEqual(["model-b"]);
+        expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+      });
+
+      it("offers no pick while the composer holds another task's draft", async () => {
+        await serverChoice("retired-model", "removed");
+        chatCatalogMock.models = [MODEL_A];
+        taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), draftHeld: true });
+        renderWorkbench(liveState({ canStart: false }));
+        const hint = screen.getByTestId("coding-workbench-setup-hint");
+        expect(hint).toHaveTextContent(HINT);
+        expect(within(hint).queryByRole("button")).not.toBeInTheDocument();
+      });
+
       it("asks in a window that uses the removed model, whatever another window saved", async () => {
         await serverChoice("model-a");
         chatCatalogMock.models = [MODEL_A, MODEL_B];
@@ -11085,7 +11128,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       });
 
       it("does not take another window's pick for an answer", async () => {
-        await serverChoice("retired-model");
+        await serverChoice("retired-model", "removed");
         chatCatalogMock.models = [MODEL_A, MODEL_B];
         const liveActions = selectingActions(null);
         render(<CodingWorkbenchWindow selectedRoot="/repo" />);
@@ -11095,7 +11138,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       });
 
       it("keeps the hint while the list is read again", async () => {
-        await serverChoice("retired-model");
+        await serverChoice("retired-model", "removed");
         publishCatalog([MODEL_A]);
         catalogRefreshMock.settled = true;
         const liveActions = selectingActions(null);
@@ -11124,7 +11167,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       });
 
       it("says at Start what is missing", async () => {
-        await serverChoice("retired-model");
+        await serverChoice("retired-model", "removed");
         chatCatalogMock.models = [MODEL_A];
         renderWorkbench(liveState({ canStart: false }));
         const user = userEvent.setup();
@@ -11135,7 +11178,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       });
 
       it("offers no pick before a repository is chosen, because there is no composer", async () => {
-        await serverChoice("retired-model");
+        await serverChoice("retired-model", "removed");
         chatCatalogMock.models = [MODEL_A];
         const liveActions = selectingActions(null);
         render(<CodingWorkbenchWindow selectedRoot={undefined} />);
@@ -11153,19 +11196,21 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         expect(screen.queryByText(HINT)).not.toBeInTheDocument();
       });
 
-      it("does not ask while a run works on its own model", () => {
+      it("keeps the model of a run selected, and asks once the run has settled", () => {
         chatCatalogMock.models = [MODEL_A];
-        renderWorkbench(
+        const inRun = (state: "running" | "cancelled"): CodingWorkbenchRuntimeState =>
           liveState({
             selectedModelId: "model-b",
-            run: {
-              status: "ready",
-              value: snapshot({ state: "running", runId: "run-1" }),
-              error: null,
-            },
-          }),
-        );
+            run: { status: "ready", value: snapshot({ state, runId: "run-1" }), error: null },
+          });
+        const liveActions = actions();
+        runtimeHookMock.mockReturnValue({ state: inRun("running"), actions: liveActions });
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
         expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+        expect(adoptedModels(liveActions)).toEqual([]);
+        runtimeHookMock.mockReturnValue({ state: inRun("cancelled"), actions: liveActions });
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(adoptedModels(liveActions)).toEqual([null]);
       });
 
       it("records the removed choice as refused, never as a fallback, also when it returns", async () => {

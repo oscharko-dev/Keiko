@@ -827,6 +827,7 @@ describe("useChatSession bootstrap", () => {
         expect(result.current.creationModelChoice).toEqual({
           kind: "explicit",
           modelId: "chat-second",
+          carried: true,
         });
       },
     );
@@ -1923,6 +1924,35 @@ describe("useChatSession bootstrap", () => {
       title: "New chat",
       projectPath: "/repo",
     });
+  });
+
+  it("says that a new chat carries the open chat's model over, until the person picks one", async () => {
+    const resumed = chat({ id: "chat-open", selectedModel: "chat-live", updatedAt: 40 });
+    const created = chat({ id: "chat-next", title: "New chat", updatedAt: 50 });
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [resumed] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(updateChat).mockResolvedValue({ chat: resumed });
+    vi.mocked(createDesktopChat).mockResolvedValue({
+      chat: created,
+      project: project("/repo"),
+      projects: [project("/repo")],
+      chats: [created, resumed],
+      messages: [],
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const request = { title: "New chat", projectPath: "/repo", modelId: "chat-live" };
+    await act(async () => {
+      await result.current.openNewChat();
+    });
+    expect(createDesktopChat).toHaveBeenLastCalledWith({ ...request, modelCarriedOver: true });
+    act(() => result.current.setSelectedModel("chat-live"));
+    await act(async () => {
+      await result.current.openNewChat();
+    });
+    expect(createDesktopChat).toHaveBeenLastCalledWith(request);
   });
 
   it("lets the server pick a folder when the remembered project's folder is gone (#4455)", async (): Promise<void> => {
@@ -11577,7 +11607,11 @@ describe("review model selection admission", () => {
     const { result } = await mountSelectionReview([model(), model({ id: "chat-b" })], [chat()]);
     await adoptReviewCatalog([model({ conversationReady: false }), model({ id: "chat-b" })]);
     expect(result.current.selectedModel).toBeUndefined();
-    expect(result.current.creationModelChoice).toEqual({ kind: "explicit", modelId: "chat-a" });
+    expect(result.current.creationModelChoice).toEqual({
+      kind: "explicit",
+      modelId: "chat-a",
+      carried: true,
+    });
     await act(() => result.current.openNewChat());
     expect(createDesktopChat).not.toHaveBeenCalled();
   });

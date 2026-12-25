@@ -21,6 +21,7 @@ import {
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import type { RouteContext } from "./routes.js";
 import type { Chat } from "@oscharko-dev/keiko-contracts";
+import type { DesktopChatCreateRequestWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   createBufferedServerLogSink,
   type BufferedServerLogSink,
@@ -352,12 +353,16 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       return deps;
     }
 
-    async function newChat(deps: UiHandlerDeps, modelId?: string): Promise<Chat> {
+    async function newChat(
+      deps: UiHandlerDeps,
+      modelId?: string,
+      carried?: Pick<DesktopChatCreateRequestWire, "modelCarriedOver">,
+    ): Promise<Chat> {
       const project = join(dir, "project");
       mkdirSync(project, { recursive: true });
       const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
       try {
-        const body = modelId === undefined ? {} : { modelId };
+        const body = modelId === undefined ? {} : { modelId, ...carried };
         const created = await handleCreateDesktopChat(context("POST", body), deps);
         expect(created.status).toBe(201);
         return (created.body as { chat: Chat }).chat;
@@ -436,6 +441,34 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       const turn = { chatId: chat.id, content: "Hello", modelId: A };
       commitChatAfterTurn(deps, chat, turn as Parameters<typeof commitChatAfterTurn>[2], A);
       expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
+    });
+
+    it("stays guarded after a listing found its model activated", async () => {
+      const deps = await restart(await picked());
+      record(deps, B, false);
+      const before = bytes(MODEL_CHOICE_FILES.chat);
+      const chat = await newChat(deps);
+      expect(withoutOwnerCheck(() => defaultChatModelId(deps, "corr-chat"))).toBe(A);
+      record(deps, B, true);
+      expect(withoutOwnerCheck(() => listedDefaultChatModelId(deps, "corr-poll"))).toBe(B);
+      const turn = { chatId: chat.id, content: "Hello", modelId: A };
+      commitChatAfterTurn(deps, chat, turn as Parameters<typeof commitChatAfterTurn>[2], A);
+      expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
+    });
+
+    it("is not replaced by a new Chat that carries the default over from the open one", async () => {
+      const deps = await restart(await picked());
+      const before = bytes(MODEL_CHOICE_FILES.chat);
+      host.held = MODEL_CHOICE_FILES.chat;
+      await newChat(deps);
+      host.held = undefined;
+      const next = await newChat(deps, A, { modelCarriedOver: true });
+      expect(next.selectedModel).toBe(A);
+      expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
+      expect((await newChat(deps)).selectedModel).toBe(B);
+      // While the choice counts, a carried-over model is remembered like the model of a turn.
+      await newChat(deps, A, { modelCarriedOver: true });
+      expect((await newChat(await restart(deps))).selectedModel).toBe(A);
     });
 
     it("is not guessed by a listing while another program holds its file", async () => {

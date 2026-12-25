@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import type { CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { fetchCodingModelChoice, saveCodingModelChoice } from "@/lib/api";
 import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
@@ -21,6 +22,8 @@ vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
 
 const server = vi.hoisted(() => ({
   choice: null as string | null,
+  // As the real route answers when the stored choice is not configured: it cannot name the model.
+  removed: false,
   readFails: false,
   writeFails: false,
   writes: [] as string[],
@@ -28,7 +31,11 @@ const server = vi.hoisted(() => ({
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   fetchCodingModelChoice: vi.fn(() =>
-    server.readFails ? Promise.reject(new TypeError("offline")) : Promise.resolve(server.choice),
+    server.readFails
+      ? Promise.reject(new TypeError("offline"))
+      : Promise.resolve(
+          server.removed ? { modelId: null, removed: true } : { modelId: server.choice },
+        ),
   ),
   saveCodingModelChoice: vi.fn((modelId: string) => {
     if (server.writeFails) return Promise.reject(new TypeError("offline"));
@@ -40,13 +47,23 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 
 beforeEach(() => {
   resetSavedCodingModelForTests();
-  Object.assign(server, { choice: null, readFails: false, writeFails: false, writes: [] });
+  Object.assign(server, {
+    choice: null,
+    removed: false,
+    readFails: false,
+    writeFails: false,
+    writes: [],
+  });
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
   reportClientDiagnostic.mockClear();
   window.localStorage.removeItem(CODING_MODEL_STORAGE_KEY);
+});
+
+const listed = (correlationId: string): Parameters<typeof useSavedCodingModel>[0] => ({
+  modelCatalogRead: { capabilities: [], source: "background", correlationId },
 });
 
 describe("coding model preference (#4849: kept by the server)", () => {
@@ -98,13 +115,62 @@ describe("coding model preference (#4849: kept by the server)", () => {
     expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBeNull();
   });
 
-  it("keeps the browser copy when the server cannot take it yet", async () => {
+  it("keeps the browser copy as the choice when the server cannot take it yet, and hands it over later", async () => {
     server.writeFails = true;
     window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "gemma-4-31b-it");
     await loadSavedCodingModel();
 
-    expect(savedCodingModel()).toBeNull();
+    expect(savedCodingModel()).toBe("gemma-4-31b-it");
     expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBe("gemma-4-31b-it");
+
+    server.writeFails = false;
+    await loadSavedCodingModel();
+    expect(server.writes).toEqual(["gemma-4-31b-it"]);
+    expect(savedCodingModel()).toBe("gemma-4-31b-it");
+    expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBeNull();
+  });
+
+  describe("when the chosen model is not configured", () => {
+    beforeEach(() => {
+      Object.assign(server, { choice: "gemma-4-31b-it", removed: true });
+    });
+
+    it("says so, and hands no older browser copy over", async () => {
+      window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "old-model");
+      const { result } = renderHook(() => useSavedCodingModel());
+      await waitFor(() => {
+        expect(result.current).toEqual({ loaded: true, known: true, modelId: null, removed: true });
+      });
+      expect(server.writes).toEqual([]);
+      expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBeNull();
+    });
+
+    it("names it once the next model list has it again", async () => {
+      const { result, rerender } = renderHook(useSavedCodingModel, {
+        initialProps: listed("1"),
+      });
+      await waitFor(() => {
+        expect(result.current.removed).toBe(true);
+      });
+      server.removed = false;
+      rerender(listed("2"));
+      await waitFor(() => {
+        expect(result.current).toEqual({
+          loaded: true,
+          known: true,
+          modelId: "gemma-4-31b-it",
+          returned: true,
+        });
+      });
+    });
+
+    it("lets a pick stand, whatever a read that began before it answers", async () => {
+      await loadSavedCodingModel();
+      const reading = loadSavedCodingModel();
+      rememberCodingModel("gpt-5.4");
+      await reading;
+      expect(savedCodingModel()).toBe("gpt-5.4");
+    });
   });
 
   it("hands nothing over while the server is unreachable: it may hold a newer choice", async () => {
@@ -182,10 +248,6 @@ describe("coding model preference (#4849: kept by the server)", () => {
   });
 
   describe("after a failed read", () => {
-    const list = (correlationId: string): Parameters<typeof useSavedCodingModel>[0] => ({
-      modelCatalogRead: { capabilities: [], source: "background", correlationId },
-    });
-
     it.each([
       {
         trigger: "the person returns",
@@ -196,7 +258,7 @@ describe("coding model preference (#4849: kept by the server)", () => {
       { trigger: "the next model list arrives", listId: "2", act: (): void => undefined },
     ])("knows no choice, and reads it again once $trigger", async ({ listId, act: happens }) => {
       Object.assign(server, { choice: "gemma-4-31b-it", readFails: true });
-      const { result, rerender } = renderHook(useSavedCodingModel, { initialProps: list("1") });
+      const { result, rerender } = renderHook(useSavedCodingModel, { initialProps: listed("1") });
       await waitFor(() => {
         expect(result.current).toEqual({ loaded: true, known: false, modelId: null });
       });
@@ -204,14 +266,14 @@ describe("coding model preference (#4849: kept by the server)", () => {
       act(() => {
         happens();
       });
-      rerender(list(listId));
+      rerender(listed(listId));
       await waitFor(() => {
         expect(result.current).toEqual({ loaded: true, known: true, modelId: "gemma-4-31b-it" });
       });
     });
 
     it("never reads an answered choice again", async () => {
-      const { result, rerender } = renderHook(useSavedCodingModel, { initialProps: list("1") });
+      const { result, rerender } = renderHook(useSavedCodingModel, { initialProps: listed("1") });
       await waitFor(() => {
         expect(result.current.known).toBe(true);
       });
@@ -220,7 +282,7 @@ describe("coding model preference (#4849: kept by the server)", () => {
         window.dispatchEvent(new Event("focus"));
         notifyCodingAppSessionActive();
       });
-      rerender(list("2"));
+      rerender(listed("2"));
       expect(vi.mocked(fetchCodingModelChoice).mock.calls).toHaveLength(reads);
     });
   });
@@ -254,8 +316,8 @@ describe("coding model preference (#4849: kept by the server)", () => {
 
     it("keeps the newer answer when an older read arrives after it", async () => {
       await loadSavedCodingModel();
-      let answerOlder: (modelId: string) => void = () => undefined;
-      const older = new Promise<string>((resolve) => {
+      let answerOlder: (answer: CodingModelChoiceWire) => void = () => undefined;
+      const older = new Promise<CodingModelChoiceWire>((resolve) => {
         answerOlder = resolve;
       });
       vi.mocked(fetchCodingModelChoice).mockReturnValueOnce(older);
@@ -266,7 +328,7 @@ describe("coding model preference (#4849: kept by the server)", () => {
       await waitFor(() => {
         expect(savedCodingModel()).toBe("gemma-4-31b-it");
       });
-      answerOlder("gpt-5.4");
+      answerOlder({ modelId: "gpt-5.4" });
       await older;
       await Promise.resolve();
       expect(savedCodingModel()).toBe("gemma-4-31b-it");

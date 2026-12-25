@@ -2,7 +2,11 @@ import { act, renderHook } from "@testing-library/react";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 import { describe, expect, it } from "vitest";
 
-import { useChosenCodingModel, type ChosenCodingModelInput } from "./chosenCodingModel";
+import {
+  UNNAMED_MODEL,
+  useChosenCodingModel,
+  type ChosenCodingModelInput,
+} from "./chosenCodingModel";
 
 const models = (...ids: readonly string[]): readonly ModelCapability[] =>
   ids.map((id) => ({ id }) as ModelCapability);
@@ -41,6 +45,18 @@ describe("useChosenCodingModel", () => {
     expect(result.current.lost).toBe("b");
     rerender(input({ savedId: "a", offered: models("c") }));
     expect(result.current).toMatchObject({ lost: "b", asks: true });
+  });
+
+  it("asks for a removed choice the server cannot name, and takes only that one back", () => {
+    const { result, rerender } = renderHook(useChosenCodingModel, {
+      initialProps: input({ savedRemoved: true }),
+    });
+    expect(result.current).toMatchObject({ lost: UNNAMED_MODEL, asks: true, listed: undefined });
+    // Another window's pick is no answer; the choice itself, configured again, is.
+    rerender(input({ savedId: "a" }));
+    expect(result.current).toMatchObject({ lost: UNNAMED_MODEL, asks: true, listed: undefined });
+    rerender(input({ savedId: "b", savedReturned: true, offered: models("a", "b") }));
+    expect(result.current).toMatchObject({ asks: false, listed: "b" });
   });
 
   it("asks nothing while no other model can be chosen, and asks once one can", () => {
@@ -92,6 +108,14 @@ describe("useChosenCodingModel", () => {
       expect(result.current.listed).toBe("b");
       rerender(input({ ...late, offered: models("a") }));
       expect(result.current).toMatchObject({ lost: "b", asks: true });
+    });
+
+    it("gives way to a removed choice, but not during a run", () => {
+      const { result, rerender } = electedA({ savedKnown: false });
+      rerender(input({ selectedId: "a", savedRemoved: true, running: true }));
+      expect(result.current).toMatchObject({ lost: undefined, asks: false });
+      rerender(input({ selectedId: "a", savedRemoved: true }));
+      expect(result.current).toMatchObject({ lost: UNNAMED_MODEL, asks: true, listed: undefined });
     });
 
     it("is the person's choice once the late answer names it, whatever another window saves", () => {

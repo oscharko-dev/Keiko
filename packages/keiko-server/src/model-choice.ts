@@ -27,8 +27,8 @@ import { savePrivateJson } from "./private-json.js";
  * pick at all. Each surface's choice now lives in a private file beside `keiko.config.json`. Like
  * the record of activated models, a file names no model: it holds a digest of the model id salted
  * with the installation identity and the surface, and a read gives back the configured model whose
- * digest matches. A model that left the configuration therefore resolves to nothing, and the
- * surface's default stands.
+ * digest matches. A model that left the configuration therefore has no name here; the read says that
+ * a choice exists (`removed`), so that "gone" is never taken for "none".
  */
 
 export const MODEL_CHOICE_SURFACES = ["coding-workbench", "chat"] as const;
@@ -121,11 +121,27 @@ export interface RememberedChoice {
    * answer. It is not "none", so nothing older may be written over it.
    */
   readonly heldBack: boolean;
+  /** A choice is stored, but none of the configured models is the chosen one. */
+  readonly removed: boolean;
 }
+
+/** The answer while it cannot be found out what is stored. */
+const CHOICE_UNREAD: RememberedChoice = {
+  modelId: null,
+  unread: true,
+  heldBack: false,
+  removed: false,
+};
+
+/** Stands in while the installation identity cannot be read: not known is not "none". */
+export const UNREAD_MODEL_CHOICE: ModelChoice = {
+  read: () => CHOICE_UNREAD,
+  write: () => "failed",
+};
 
 export interface ModelChoice {
   /**
-   * The configured model the person chose last, or null when none was saved or it left. When the
+   * The configured model the person chose last, or null when none was saved or it left (`removed`). When the
    * owner check had no answer (ADR-0171 D2), the model must also be activated.
    */
   read(
@@ -259,7 +275,7 @@ export function createModelChoice(options: ModelChoiceOptions): ModelChoice {
       const stored = readDigest(options, correlationId);
       if (stored.kind !== "digest") {
         logChoice(options, "read", stored.kind, correlationId);
-        return { modelId: null, unread: stored.kind === "unread", heldBack: false };
+        return { ...CHOICE_UNREAD, unread: stored.kind === "unread" };
       }
       const chosen = configuredModelIds.find(
         (modelId) => choiceDigest(options, modelId) === stored.digest,
@@ -270,6 +286,7 @@ export function createModelChoice(options: ModelChoiceOptions): ModelChoice {
         modelId: outcome === "restored" ? (chosen ?? null) : null,
         unread: false,
         heldBack: outcome === "not-activated",
+        removed: outcome === "not-configured",
       };
     },
     write(modelId, configuredModelIds, correlationId): ModelChoiceOutcome {

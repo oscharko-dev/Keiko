@@ -63,7 +63,9 @@ activated set. Only when it is still unreadable then, and that change must reach
 activation, a failed check, Deactivate, or a removed or changed connection), is it replaced, so that no model comes back that failed or
 was deactivated. A choice that could not be read, or that is held back because its model must be
 activated first, is replaced by a model the person picked, not by a turn with the default that stood
-in for it. Once the choice counts again, or after a restart, the usual rule holds: the model of the last answered turn is remembered.
+in for it, and not by a new Chat that only carries that default over from the open one. Once a new Chat
+has read that the choice counts again, or after a restart, the usual rule holds: the model of the last
+answered turn is remembered. A listing that reads it changes nothing about that.
 
 ## Context
 
@@ -190,7 +192,10 @@ it stays selected with its reasoning effort, Start waits, and the notice of that
 do. When the gateway lists it no longer, nothing is selected and the setup hint asks for another
 model while other coding models are offered. The window asks until the model is listed again, then
 takes it back by itself, or until the person picks one; a pick in another window does not answer for
-this one. Only a default the window elected itself gives way to another default. A saved choice the server could not name is unknown, not absent: the window elects a default in its place, reads the choice again when the session or the person returns and with the next model list, and then takes the choice, but never during a run. A reloaded window cannot tell who
+this one. While a run works with the removed model it stays selected; the window asks once the run has
+settled. The same holds after a reload, a restart and in a new tab: the server keeps only a digest of
+the choice, so it answers `removed` instead of a name, never "no choice", and names the model again once
+it is configured. Only a default the window elected itself gives way to another default. A saved choice that could not be read is unknown, not absent: the window elects a default in its place, reads the choice again when the session or the person returns and with the next model list, and then takes the choice, but never during a run. A reloaded window cannot tell who
 chose the model of its live run, so it asks there too.
 During an explicit check the Workbench shows progress for the selected model and keeps the
 draft. A passive source refresh alone does not announce a tool check.

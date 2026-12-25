@@ -6,11 +6,16 @@ import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 // the gateway lists the chosen model, the window keeps it selected, also when it is not activated or
 // failed its check: the notices of that model say what to do. When it is listed no longer, nothing
 // is selected and the setup hint asks the person (`chosen-model-removed`, ADR-0171 D2), until the
-// model is listed again or the person picks one, whatever another window saves meanwhile.
+// model is listed again or the person picks one, whatever another window saves meanwhile. After a
+// reload the server only says that the chosen model is gone, not which one it was (`UNNAMED_MODEL`).
+
+/** The person's choice while its model is not configured and the server cannot name it. */
+export const UNNAMED_MODEL: unique symbol = Symbol("unnamed chosen model");
+type ChosenModelId = string | typeof UNNAMED_MODEL;
 
 export interface ChosenCodingModel {
   /** The chosen model that was gone, until it is selected again or the person picks another. */
-  readonly lost: string | undefined;
+  readonly lost: ChosenModelId | undefined;
   /** Whether the hint asks for another model: there is one to choose, or the list is being read. */
   readonly asks: boolean;
   /** The chosen model while it is listed, whether it can be used or not. */
@@ -27,6 +32,10 @@ export interface ChosenCodingModelInput {
   readonly savedId: string | null;
   /** The server said which model the person chose last, or that there is none. */
   readonly savedKnown: boolean;
+  /** A choice is stored, but its model is not configured, so `savedId` is null. */
+  readonly savedRemoved?: boolean | undefined;
+  /** `savedId` is that removed model, configured again. */
+  readonly savedReturned?: boolean | undefined;
   /** A run works with the selected model, so the selection stays. */
   readonly running: boolean;
   /** Every configured model, activated or not. */
@@ -38,8 +47,22 @@ export interface ChosenCodingModelInput {
   readonly settled: boolean;
 }
 
-function lists(models: readonly ModelCapability[], modelId: string | null): boolean {
+function lists(models: readonly ModelCapability[], modelId: ChosenModelId | null): boolean {
   return models.some((model) => model.id === modelId);
+}
+
+function savedChoice(input: ChosenCodingModelInput): ChosenModelId | null {
+  return input.savedRemoved === true ? UNNAMED_MODEL : input.savedId;
+}
+
+/** The removed choice has its name again once its model is configured again. */
+function named(input: ChosenCodingModelInput, id: ChosenModelId | null): ChosenModelId | null {
+  return id === UNNAMED_MODEL && input.savedReturned === true ? input.savedId : id;
+}
+
+/** The model's id, or undefined when there is none to name. */
+export function nameOf(id: ChosenModelId | null | undefined): string | undefined {
+  return typeof id === "string" ? id : undefined;
 }
 
 interface ElectedDefault {
@@ -47,15 +70,15 @@ interface ElectedDefault {
   /** The saved choice could not be read yet, so this default only stands in for it. */
   readonly standsIn: boolean;
   /** The choice it stood in for, taken as soon as no run works with the default. */
-  readonly owedId: string | null;
+  readonly owedId: ChosenModelId | null;
 }
 
 function chosenModelId(
   input: ChosenCodingModelInput,
   elected: ElectedDefault | null,
-  lostId: string | null,
-): string | null {
-  if (input.selectedId === null) return lostId ?? elected?.owedId ?? input.savedId;
+  lostId: ChosenModelId | null,
+): ChosenModelId | null {
+  if (input.selectedId === null) return lostId ?? elected?.owedId ?? savedChoice(input);
   if (input.selectedId !== elected?.modelId) return input.selectedId;
   // A choice saved later, in another window, is for windows opened from then on.
   return input.running ? null : elected.owedId;
@@ -63,10 +86,10 @@ function chosenModelId(
 
 function lostModelId(
   input: ChosenCodingModelInput,
-  chosenId: string | null,
+  chosenId: ChosenModelId | null,
   isListed: boolean,
-  lostId: string | null,
-): string | null {
+  lostId: ChosenModelId | null,
+): ChosenModelId | null {
   if (isListed && input.selectedId !== null) return null;
   if (!input.settled || isListed) return lostId;
   return chosenId;
@@ -78,10 +101,11 @@ function lostModelId(
  */
 function settledDefault(
   elected: ElectedDefault | null,
-  { savedKnown, savedId }: ChosenCodingModelInput,
+  input: ChosenCodingModelInput,
 ): ElectedDefault | null {
-  if (elected?.standsIn !== true || !savedKnown) return elected;
-  return savedId === elected.modelId ? null : { ...elected, standsIn: false, owedId: savedId };
+  if (elected?.standsIn !== true || !input.savedKnown) return elected;
+  const owedId = savedChoice(input);
+  return owedId === elected.modelId ? null : { ...elected, standsIn: false, owedId };
 }
 
 /** Another default, or none for now, still owes the choice the one before it owed. */
@@ -102,10 +126,10 @@ function canAsk(input: ChosenCodingModelInput): boolean {
 
 export function useChosenCodingModel(input: ChosenCodingModelInput): ChosenCodingModel {
   const [elected, setElected] = useState<ElectedDefault | null>(null);
-  const [lostId, setLostId] = useState<string | null>(null);
-  const chosenId = chosenModelId(input, elected, lostId);
+  const [lostId, setLostId] = useState<ChosenModelId | null>(null);
+  const chosenId = named(input, chosenModelId(input, elected, lostId));
   const isListed = chosenId !== null && lists(input.configured, chosenId);
-  const lost = lostModelId(input, chosenId, isListed, lostId);
+  const lost = lostModelId(input, chosenId, isListed, named(input, lostId));
   if (lost !== lostId) setLostId(lost);
   const { savedKnown } = input;
   const settled = settledDefault(elected, input);
@@ -123,7 +147,7 @@ export function useChosenCodingModel(input: ChosenCodingModelInput): ChosenCodin
   return {
     lost: lost ?? undefined,
     asks: lost !== null && !isListed && canAsk(input),
-    listed: isListed ? chosenId : undefined,
+    listed: isListed ? nameOf(chosenId) : undefined,
     elected: input.selectedId !== null && input.selectedId === elected?.modelId,
     adopted,
     picked,

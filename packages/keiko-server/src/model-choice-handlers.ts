@@ -1,5 +1,6 @@
 import { dirname, join } from "node:path";
 import { CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type { CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   conversationDefaultRank,
   type ModelCapability,
@@ -8,6 +9,7 @@ import { listConfiguredCapabilities } from "@oscharko-dev/keiko-model-gateway";
 import {
   createModelChoice,
   MODEL_CHOICE_FILES,
+  UNREAD_MODEL_CHOICE,
   type ModelChoice,
   type ModelChoiceSurface,
   type RememberedChoice,
@@ -32,11 +34,15 @@ function isRouteResult(value: Record<string, unknown> | RouteResult): value is R
   return typeof value.status === "number" && "body" in value;
 }
 
-// The installation identity salts the stored digest; without it nothing is remembered, so a missing
-// identity can only cost the person their last choice, never claim another one.
-function installationIdOf(deps: ChoiceDeps, correlationId: string): string | undefined {
+// The installation identity salts the stored digest. A store without one remembers nothing (`none`);
+// one that cannot be read just now leaves the choice unknown (`unread`).
+function installationIdOf(
+  deps: ChoiceDeps,
+  correlationId: string,
+): { readonly id: string } | "none" | "unread" {
   try {
-    return deps.store.browserApprovals?.installationId();
+    const id = deps.store.browserApprovals?.installationId();
+    return id === undefined ? "none" : { id };
   } catch (error) {
     emitServerDiagnostic(
       deps.diagnostics,
@@ -48,7 +54,7 @@ function installationIdOf(deps: ChoiceDeps, correlationId: string): string | und
         redact: () => "Keiko could not read its installation identity; no model choice is kept.",
       }),
     );
-    return undefined;
+    return "unread";
   }
 }
 
@@ -58,12 +64,13 @@ function choiceOf(
   correlationId: string,
 ): ModelChoice | undefined {
   if (deps.uiDbPath === undefined) return undefined;
-  const installationId = installationIdOf(deps, correlationId);
-  if (installationId === undefined) return undefined;
+  const installation = installationIdOf(deps, correlationId);
+  if (installation === "none") return undefined;
+  if (installation === "unread") return UNREAD_MODEL_CHOICE;
   return createModelChoice({
     surface,
     path: join(dirname(deps.uiDbPath), MODEL_CHOICE_FILES[surface]),
-    installationId,
+    installationId: installation.id,
     log: deps.activityLog ?? processServerLogSink(),
     diagnostics: deps.diagnostics,
   });
@@ -114,7 +121,7 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
  * The saved choice for a passive listing: what this process last read or wrote, so that a polled
  * route adds no file read and no Activity Log line. It reads the file on the first call, and again
  * when nothing was restored and the configured chat models or their readiness changed since, and
- * while the last read could not tell what the file holds.
+ * while the last read could not tell what the file holds or held the choice back.
  */
 export function peekSavedChatModelChoice(
   deps: ChoiceDeps,
@@ -128,11 +135,13 @@ export function peekSavedChatModelChoice(
     return readForListing(deps, path, correlationId);
   if (readAgainst.get(path) === chatModelsState(deps, configuredModelIds(deps, "chat")))
     return undefined;
-  return savedChatModelChoice(deps, correlationId);
+  return withheldChatChoices.has(path)
+    ? readForListing(deps, path, correlationId)
+    : savedChatModelChoice(deps, correlationId);
 }
 
-// While another program held the file, only a listing looks again. It answers the listing alone: the
-// guard over the choice (`withheldChatChoices`) follows new Chats and turns, never a poll.
+// While the stored choice does not count, only a listing looks again. It answers the listing alone:
+// the guard over the choice (`withheldChatChoices`) follows new Chats and turns, never a poll.
 function readForListing(deps: ChoiceDeps, path: string, correlationId: string): string | undefined {
   const configured = configuredModelIds(deps, "chat");
   const state = chatModelsState(deps, configured);
@@ -149,7 +158,7 @@ function readForListing(deps: ChoiceDeps, path: string, correlationId: string): 
   return modelId;
 }
 
-// What a listing read once the file was free again, "no model" included, and the models it was read
+// What a listing read while the choice did not count, "no model" included, and the models it was read
 // against. A new Chat's own read removes it; a saved choice goes before it.
 const answeredForListing = new Map<
   string,
@@ -216,7 +225,8 @@ function outranked(models: readonly ModelCapability[], modelId: string): boolean
 /**
  * Remembers the chat model a person worked with last, so the next new Chat starts with it (#4849).
  * Every turn reports its model; only a change is written. While the stored choice does not count,
- * a turn with the default that stood in for it is no pick and does not replace it.
+ * a turn with the default that stood in for it is no pick and does not replace it; nor does a new
+ * Chat that only carries that default over from the open one (`modelCarriedOver`).
  */
 export function rememberChatModelChoice(
   deps: ChoiceDeps,
@@ -244,7 +254,7 @@ export function rememberChatModelChoice(
   unsavedChatPicks.delete(deps.uiDbPath);
 }
 
-/** The coding model the person chose last, while it is still configured (#4849). */
+/** The coding model the person chose last, or that it is no longer configured (#4849). */
 export function handleGetCodingModelChoice(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   const correlationId = ctx.correlationId ?? newCorrelationId();
   const read = readChoice(deps, "coding-workbench", configuredModelIds(deps), correlationId);
@@ -254,8 +264,9 @@ export function handleGetCodingModelChoice(ctx: RouteContext, deps: UiHandlerDep
       status: 503,
       body: errorBody("UNAVAILABLE", "Keiko cannot use the stored model choice right now."),
     };
-  const modelId = read?.modelId ?? null;
-  return { status: 200, body: { modelId }, headers: { "Cache-Control": "no-store" } };
+  const body: CodingModelChoiceWire =
+    read?.removed === true ? { modelId: null, removed: true } : { modelId: read?.modelId ?? null };
+  return { status: 200, body, headers: { "Cache-Control": "no-store" } };
 }
 
 function requestedModelId(body: Record<string, unknown>): string | undefined {

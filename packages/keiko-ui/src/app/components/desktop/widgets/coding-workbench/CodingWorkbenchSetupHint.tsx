@@ -23,7 +23,8 @@ interface HintInput {
   readonly activation: ModelActivation;
   readonly onOpenSettings: (() => void) | undefined;
   readonly onChooseRepository: () => void;
-  readonly onChooseModel: () => void;
+  /** Absent while the picker is locked: the hint then names the step without the action. */
+  readonly onChooseModel: (() => void) | undefined;
   readonly modelContextTooSmall: boolean;
 }
 
@@ -45,6 +46,7 @@ function stepAction(
     return { label, onSelect: input.onChooseRepository, primary };
   }
   if (step === "choose-another-model") {
+    if (input.onChooseModel === undefined) return null;
     const label = t("codingWorkbench.setupHint.action.choose-another-model");
     return { label, onSelect: input.onChooseModel, primary };
   }

@@ -354,6 +354,7 @@ import {
 } from "./codingWorkbenchModelReadiness";
 import { useWorkbenchModelNotice } from "./useWorkbenchModelNotice";
 import {
+  nameOf,
   useChosenCodingModel,
   type ChosenCodingModel,
   type ChosenCodingModelInput,
@@ -2298,7 +2299,7 @@ function useCodingModelOffers(
 interface CodingModelSelection {
   readonly human: boolean;
   /** The person's choice that was gone, for the evidence (`ChosenCodingModel.lost`). */
-  readonly lostChoice: string | undefined;
+  readonly lostChoice: ChosenCodingModel["lost"];
   readonly asksForModel: boolean;
   readonly elected: boolean;
   readonly onChange: (modelId: string | null) => void;
@@ -2317,6 +2318,8 @@ function chosenModelInput(
     selectedId: state.selectedModelId,
     savedId: saved.modelId,
     savedKnown: saved.known,
+    savedRemoved: saved.removed,
+    savedReturned: saved.returned,
     running: runIsActiveFrom(state),
     configured: configuredCatalogModels(catalog),
     offered,
@@ -2345,7 +2348,7 @@ function useCodingModelSelection(
   const selected = models.find((model) => model.id === state.selectedModelId);
   const choice = useChosenCodingModel(chosenModelInput(state, models, saved, catalog, settled));
   const { listed, adopted } = choice;
-  const next = codingModelToHold(selected?.id, models, choice);
+  const next = codingModelToHold(state, selected?.id, models, choice);
   useEffect(() => {
     if (state.runtimePreference !== "managed-gateway" || !settled) return;
     if (next === state.selectedModelId) return;
@@ -2370,14 +2373,16 @@ function useCodingModelSelection(
 }
 
 // #3873: the person's choice while the gateway lists it, else the held model, else the default.
-// A choice that is gone is never replaced: the person picks another model.
+// A choice that is gone is never replaced: the person picks another model. While a run works with it,
+// it stays selected.
 function codingModelToHold(
+  state: CodingWorkbenchRuntimeState,
   selectedId: string | undefined,
   models: readonly ModelCapability[],
   choice: ChosenCodingModel,
 ): string | null {
   if (choice.listed !== undefined) return choice.listed;
-  if (choice.lost !== undefined) return null;
+  if (choice.lost !== undefined) return runIsActiveFrom(state) ? state.selectedModelId : null;
   return selectedId ?? electedCodingDefault(models)?.id ?? null;
 }
 
@@ -2409,6 +2414,11 @@ interface WorkbenchCatalogEvidenceState {
   readonly key: string;
 }
 
+// A person's choice the server cannot name any more has no digest, and is refused all the same.
+function isChosen(next: WorkbenchCatalogEvidenceState, human: boolean): boolean {
+  return next.selectionDigest !== undefined || human;
+}
+
 function workbenchSelectionOutcome(
   previous: WorkbenchCatalogEvidenceState | undefined,
   next: WorkbenchCatalogEvidenceState,
@@ -2416,7 +2426,7 @@ function workbenchSelectionOutcome(
   human: boolean,
 ): "held" | "restored" | "fallback" | "refused" | undefined {
   if (next.held) return "held";
-  if (next.selectionDigest !== undefined && !fresh) return "refused";
+  if (!fresh && isChosen(next, human)) return "refused";
   if (previous?.held === true && previous.selectionDigest === next.selectionDigest)
     return "restored";
   if (previous !== undefined && previous.selectionDigest !== next.selectionDigest && !human)
@@ -2503,7 +2513,7 @@ function useWorkbenchCatalogEvidence(
   // A lost choice stays the person's selection in the evidence, also while it comes back: refused,
   // never a fallback.
   const human = selection.human || selection.lostChoice !== undefined;
-  const selectedId = state.selectedModelId ?? selection.lostChoice ?? null;
+  const selectedId = state.selectedModelId ?? nameOf(selection.lostChoice) ?? null;
   const { elected } = selection;
   const previous = useRef<WorkbenchCatalogEvidenceState | undefined>(undefined);
   const deadline = nextToolProofDeadline(configuredCatalogModels(catalog));
@@ -3196,7 +3206,12 @@ function WorkbenchNotices({
         activation={columns.modelActivation}
         onOpenSettings={columns.onOpenSettings}
         onChooseRepository={() => openPicker(t("codingWorkbench.repository.choose"))}
-        onChooseModel={() => openPicker(t("codingWorkbench.composer.model.label"))}
+        // The composer that holds another task's draft has its picker locked.
+        onChooseModel={
+          columns.history.draftHeld === true
+            ? undefined
+            : (): void => openPicker(t("codingWorkbench.composer.model.label"))
+        }
         modelContextTooSmall={
           state.source.value?.unavailableReason === "model-context-window-insufficient"
         }

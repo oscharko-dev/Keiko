@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MODEL_CHOICE_FILES } from "./model-choice.js";
-import { handleGetCodingModelChoice, handlePutCodingModelChoice } from "./model-choice-handlers.js";
+import type { CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  handleGetCodingModelChoice,
+  handlePutCodingModelChoice,
+  rememberChatModelChoice,
+} from "./model-choice-handlers.js";
 import { handleCreateDesktopChat } from "./chat-handlers.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -95,15 +100,39 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
     expect(record).not.toContain("127.0.0.1");
   });
 
-  it("forgets a choice whose model left the configuration and keeps it for its return", async () => {
+  it("says that the model of a choice left the configuration and names it again on its return", async () => {
     const first = start();
     await handlePutCodingModelChoice(context("PUT", { modelId: "chat-b" }), first);
     const without = await restart(first, {
       KEIKO_MODEL_CHAT_A_API_KEY: env.KEIKO_MODEL_CHAT_A_API_KEY,
       KEIKO_MODEL_CHAT_A_BASE_URL: env.KEIKO_MODEL_CHAT_A_BASE_URL,
     });
-    expect(choiceOf(without)).toBeNull();
-    expect(choiceOf(await restart(without))).toBe("chat-b");
+    // Gone is not "none": the page asks the person instead of electing a default.
+    const removed: CodingModelChoiceWire = { modelId: null, removed: true };
+    expect(handleGetCodingModelChoice(context("GET"), without).body).toEqual(removed);
+    const back = handleGetCodingModelChoice(context("GET"), await restart(without)).body;
+    expect(back).toEqual({ modelId: "chat-b" });
+  });
+
+  it("does not call the choice none while the installation identity cannot be read", async () => {
+    const deps = start();
+    activate(deps, "chat-a", "chat-b");
+    await handlePutCodingModelChoice(context("PUT", { modelId: "chat-b" }), deps);
+    await newChatModel(deps, "chat-b");
+    const approvals = deps.store.browserApprovals;
+    if (approvals === undefined) throw new TypeError("Expected the store's identity.");
+    const identity = vi.spyOn(approvals, "installationId").mockImplementation(() => {
+      throw new Error("database is locked");
+    });
+    expect(handleGetCodingModelChoice(context("GET"), deps).status).toBe(503);
+    const put = await handlePutCodingModelChoice(context("PUT", { modelId: "chat-a" }), deps);
+    expect(put.status).toBe(500);
+    expect(await newChatModel(deps)).toBe("chat-a");
+    identity.mockRestore();
+    // The default that stood in for the unread choice does not replace it.
+    rememberChatModelChoice(deps, "chat-a", "corr-turn");
+    expect(await newChatModel(deps)).toBe("chat-b");
+    expect(choiceOf(deps)).toBe("chat-b");
   });
 
   it("refuses a model that is not configured and a malformed request", async () => {

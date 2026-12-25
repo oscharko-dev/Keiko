@@ -3641,7 +3641,8 @@ async function persistDesktopChat(
         : {}),
     });
     if (explicitChatModelId(body) !== undefined) {
-      rememberChatModelChoice(deps, modelId, ctx.correlationId ?? UNKNOWN_CORRELATION_ID, "pick");
+      const by = body.modelCarriedOver === true ? "turn" : "pick";
+      rememberChatModelChoice(deps, modelId, ctx.correlationId ?? UNKNOWN_CORRELATION_ID, by);
     }
     const envelope = await chatEnvelope(deps, project, chat, ctx);
     logChatCreationOpenedEvent(

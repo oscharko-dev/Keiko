@@ -51,6 +51,7 @@ import {
 } from "@/lib/chat-session-error";
 import type { ConversationAttachmentDescriptorWire, MemoryId } from "@oscharko-dev/keiko-contracts";
 import {
+  type DesktopChatCreateRequestWire,
   type DesktopChatStreamModelProgressEvent,
   type GatewayModelsResponseWire,
   MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS,
@@ -1098,15 +1099,15 @@ export function availableProjectPath(
 // the server can elect from stored readiness when the preferred model is unavailable, while a
 // user-selected or persisted model stays an explicit request the server validates as such.
 function createChatInput(
-  modelId: string,
-  automatic: boolean,
+  choice: ChatCreationModelChoice,
   title: string | undefined,
   projectPath?: string,
   creationRequestId?: string,
-): { modelId?: string; title: string; projectPath?: string; creationRequestId?: string } {
+): DesktopChatCreateRequestWire {
   const trimmed = title?.trim();
   return {
-    ...(automatic ? {} : { modelId }),
+    ...(choice.kind === "automatic" ? {} : { modelId: choice.modelId }),
+    ...(choice.kind === "explicit" && choice.carried ? { modelCarriedOver: true } : {}),
     title: trimmed === undefined || trimmed.length === 0 ? DEFAULT_CHAT_TITLE : trimmed,
     ...(creationRequestId === undefined ? {} : { creationRequestId }),
     ...(projectPath !== undefined ? { projectPath } : {}),
@@ -1130,14 +1131,20 @@ function currentChatCreationModelChoice(
   elected: boolean,
   selectedModel: string | undefined,
   models: readonly ModelCapability[],
+  pickedModelId: string | undefined,
 ): ChatCreationModelChoice {
+  const explicit = (id: string): ChatCreationModelChoice => ({
+    kind: "explicit",
+    modelId: id,
+    ...(id === pickedModelId ? {} : { carried: true }),
+  });
   if (modelId === undefined) {
     return !elected && selectedModel !== undefined
-      ? { kind: "explicit", modelId: selectedModel }
+      ? explicit(selectedModel)
       : { kind: "automatic" };
   }
   return !elected && isPreservedSelection(selectedModel, models)
-    ? { kind: "explicit", modelId }
+    ? explicit(modelId)
     : { kind: "automatic" };
 }
 
@@ -2945,7 +2952,7 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
     };
   }
   const creation = createDesktopChat(
-    createChatInput(defaultModel, true, DEFAULT_CHAT_TITLE, availableProjectPath(project)),
+    createChatInput({ kind: "automatic" }, DEFAULT_CHAT_TITLE, availableProjectPath(project)),
   ).catch((error: unknown) => {
     // A refused change is never sent again on its own (ADR-0141 D5).
     if (error instanceof Error) refusedCreations.add(error);
@@ -4975,8 +4982,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     }
   }, [state.activeChat, state.activeProject, state.messages, syncRunSummaryMessage]);
 
+  const [pickedModelId, setPickedModelId] = useState<string>();
   const setSelectedModel = useCallback((id: string) => {
     setReportedError(undefined);
+    setPickedModelId(id);
     const session = sessionStateRef.current;
     const chat = session.activeChat;
     setState((previous) => {
@@ -5052,8 +5061,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         rememberedModelElected,
         creationModelId,
         state.models,
+        pickedModelId,
       ),
-    [selectedSessionModelId, rememberedModelElected, creationModelId, state.models],
+    [selectedSessionModelId, rememberedModelElected, creationModelId, state.models, pickedModelId],
   );
   const creationModelMissing = newChatModelMissing(state);
   const openNewChat = useCallback(
@@ -5071,7 +5081,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       const choice = originalModelChoice ?? creationModelChoice;
       const preservedSelection = choice.kind === "explicit";
-      const modelId = choice.kind === "explicit" ? choice.modelId : "";
       setReportedError(undefined);
       setSessionNotice(undefined);
       setStreamingAssistantMessage(undefined);
@@ -5085,7 +5094,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         // available folder instead, exactly as the automatic first chat does.
         const targetPath = projectOverride?.path ?? availableProjectPath(state.activeProject);
         const created = await createDesktopChat(
-          createChatInput(modelId, !preservedSelection, title, targetPath, creationRequestId),
+          createChatInput(choice, title, targetPath, creationRequestId),
         );
         const complete = await completeCreatedHistory(created, sessionStateRef.current.chats);
         if (complete.removed === true) {

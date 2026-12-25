@@ -5,6 +5,7 @@
  */
 
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
+import type { CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import type { GitSyncExecuteRequest } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
@@ -976,9 +977,12 @@ export async function deactivateChatModel(modelId: string): Promise<ChatModelDea
 }
 
 /** The coding model the person chose last, kept by the server for every browser (#4849). */
-export async function fetchCodingModelChoice(): Promise<string | null> {
-  const body = await fetchJson<{ readonly modelId: unknown }>("/api/coding-workbench/model-choice");
-  return typeof body.modelId === "string" ? body.modelId : null;
+export async function fetchCodingModelChoice(): Promise<CodingModelChoiceWire> {
+  const body = await fetchJson<{ readonly modelId?: unknown; readonly removed?: unknown }>(
+    "/api/coding-workbench/model-choice",
+  );
+  if (body.removed === true) return { modelId: null, removed: true };
+  return { modelId: typeof body.modelId === "string" ? body.modelId : null };
 }
 
 /** Saves a person's explicit pick of a coding model on the server (#4849). */

@@ -568,8 +568,9 @@
             again. A chosen model that is listed but not activated, or whose check failed, stays
             selected, and its own notice says what to do. The step stays silent while a run works,
             because its model is fixed, and before a repository is chosen, because there is no
-            composer yet. A Workbench without a repository adds <em>Choose a repository</em>, which
-            opens the window's own picker. The
+            composer yet. While the composer holds another task's draft its picker is locked, so the
+            step is named without the action. A Workbench without a repository adds
+            <em>Choose a repository</em>, which opens the window's own picker. The
             <a href="messages.html#mapping">shared mapping</a> treats an inactive runtime or a model
             that needs a larger context as setup. A policy denial is information. Use amber for a
             pending decision. A check or catalogue read that actually failed gets an error and a
