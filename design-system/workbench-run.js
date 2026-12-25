@@ -354,8 +354,8 @@ AssertionError: expected 1190.01 to be 1190
     `<div class="wf-status wr-now wr-asks">${icon("clock", 14)}<span class="tx"><b>${esc(["Your message is queued", "Deine Nachricht wartet"])}</b> <span class="wr-since">${esc(words)}</span></span><span class="right">${button(["Take back", "Zurücknehmen"])}</span></div>`;
   const MESSAGE = ["Write a message…", "Nachricht schreiben…"];
   const AFTER_ANSWER = [
-    "What you write here is sent after your answer",
-    "Was du hier schreibst, wird erst nach deiner Antwort gesendet",
+    "Text here is sent after your answer",
+    "Text hier geht erst nach deiner Antwort raus",
   ];
   const AFTER_RUN = [
     "A message is sent when this run is over",
@@ -1371,8 +1371,8 @@ AssertionError: expected 1190.01 to be 1190
     ...TWO_ASK,
     states: ["2 need you, 8 working", "2 brauchen dich, 8 arbeiten"],
     dock: held(commandCard({ count: ["1 of 2", "1 von 2"], same: true }), EXCEL, [
-      "What you write here is sent after the last answer",
-      "Was du hier schreibst, wird erst nach der letzten Antwort gesendet",
+      "Text here is sent after the last answer",
+      "Text hier geht erst nach der letzten Antwort raus",
     ]),
   });
   MOMENTS.agents10both = agentMoment({

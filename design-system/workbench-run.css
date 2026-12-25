@@ -1045,8 +1045,8 @@ button:is(.wr-ch-hd, .wr-row, .wr-think-hd):hover {
     flex-wrap: wrap;
     align-items: center;
   }
-  .wr-held:not(.few) + .wf-box > :is(.wr-goes, .ph) {
-    flex-basis: 100%;
+  .wr-held:not(.few) + .wf-box > .ph {
+    display: none;
   }
   .wr-held + .wf-box > :is(.wr-goes, .ph) {
     flex: 1;
