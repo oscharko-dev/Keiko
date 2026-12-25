@@ -947,7 +947,7 @@ jobs:
   # queued after its answer, and nothing else waits for that answer.
   #
   # Order only, on two conditions that ci-coverage-first.test.mjs holds: every job behind this one
-  # states a status function, because GitHub would otherwise skip it wherever this job is skipped
+  # states `!cancelled()` or `always()`, else GitHub would skip it wherever this job is skipped
   # (every push). `ui` and `build-scan-sbom-smoke` do not wait: the SBOM attestation behind them
   # relies on the plain success of all it descends from.
   coverage-first:
