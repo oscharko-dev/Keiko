@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 const root = resolve(__dirname, "../../design-system");
 const RAW = "pre, blockquote, .c-fold-raw";
 const LINK_LABEL =
-  /^(Open on GitHub|Open in Jira|Open the search in Jira|Check on GitHub|Check in Jira)$/;
+  /^(Open on GitHub|Open in Jira|Open the search in Jira|Check on GitHub|Check in Jira|Resolve on GitHub)$/;
 const RANK: Record<string, number> = { error: 2, warning: 1 };
 // The one place that shows a line opened step by step, to compare the levels.
 const LEVEL_DEMO = "#cr-levels";
@@ -171,6 +171,7 @@ describe("depth on demand", () => {
     ["two buttons on a line", fold({ line: two })],
     ["text on the closed line", fold({ line: "<pre>log</pre>" })],
     ["link out on a line", fold({ line: "<button>Open in Jira</button>" })],
+    ["link out on a line", fold({ line: "<button>Resolve on GitHub</button>" })],
     ["filled button on a line", fold({ line: '<b class="c-btn--primary"></b>' })],
     ["two main buttons on one level", fold({ body: two })],
     ["original text above the innermost level", fold({ body: `<pre>log</pre>${inner}` })],
