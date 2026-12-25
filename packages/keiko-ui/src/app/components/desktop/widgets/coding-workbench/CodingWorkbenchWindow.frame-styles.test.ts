@@ -116,7 +116,7 @@ describe("Coding Workbench body notice flow", () => {
     const notices = cssBlock("\n.cmpHeadNotices");
 
     expect(notices).toContain("flex: 0 1 auto;");
-    expect(notices).toContain("min-height: 0;");
+    expect(notices).toContain("min-height: min(100%, var(--workbench-head-notice-floor));");
     expect(notices).toContain("overflow-y: auto;");
     expect(cssBlock(".cmpHeadNotices:empty")).toContain("display: none;");
     expect(

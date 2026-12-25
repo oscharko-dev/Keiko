@@ -479,8 +479,10 @@
 /* The failed reads that stand below the header. In a short window they give way and scroll here, so
    the input, Stop and a waiting decision stay in view (design-system/coding-workbench-frame.html). */
 .cmpHeadNotices {
+  /* A button with its focus ring. */
+  --workbench-head-notice-floor: calc(var(--control-height) + var(--space-1));
   flex: 0 1 auto;
-  min-height: 0;
+  min-height: min(100%, var(--workbench-head-notice-floor));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -498,8 +500,13 @@
   );
 }
 
-/* Its own padding would otherwise keep the conversation from yielding that much. */
+/* In a short window the line with the current request yields first, as the transcript holds the
+   request too. The transcript's own padding would otherwise keep it from yielding enough. */
 @container (max-height: 30rem) {
+  .cmpHeadNotices:not(:empty) ~ details {
+    display: none;
+  }
+
   .cmpHeadNotices:not(:empty) ~ .sessionStream {
     padding-block: var(--space-1);
   }

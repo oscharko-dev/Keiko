@@ -170,6 +170,30 @@ test("the task menu stays inside a window whose header wraps @smoke", async ({ p
   await expect(page.getByRole("dialog", { name: "Coding Workbench information" })).toBeVisible();
 });
 
+// The run holds the person's request, which then stands in its own line above the transcript.
+async function sendRequestToRun(page: Page, text: string): Promise<void> {
+  const occurredAt = new Date().toISOString();
+  const message = {
+    messageId: "message-1",
+    role: "user",
+    occurredAt,
+    segments: [{ kind: "text", text, truncated: false }],
+    truncated: false,
+  };
+  const feed = {
+    schemaVersion: "1",
+    availability: "available",
+    runId: FIXTURE_RUN_ID,
+    updatedAt: occurredAt,
+    turns: [{ turnId: "turn-1", messages: [message], tools: [], truncated: false }],
+    truncated: false,
+    droppedEventCount: 0,
+  };
+  await page.route("**/api/coding-workbench/app-session/channel", (route) =>
+    route.fulfill({ json: { schemaVersion: "1", content: { kind: "safe-activity", feed } } }),
+  );
+}
+
 // A failed read stands below the header. In a short window it gives way: it used to take the header's
 // height and pushed the input out of view (#4947).
 for (const { locale } of MODES) {
@@ -185,9 +209,13 @@ for (const { locale } of MODES) {
     await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/skills`, (route) =>
       route.fulfill({ status: 500, json: { error: { code: "INTERNAL" } } }),
     );
+    await sendRequestToRun(page, "Repair the short window.");
     const draftRead = savedDraftRead(page);
     await fixture.open();
     await draftRead();
+    await expect(
+      fixture.workbench.getByRole("log").getByText("Repair the short window."),
+    ).toBeAttached();
 
     const notice = fixture.workbench.getByTestId("coding-skills-unread");
     await expect(notice).toBeAttached();
