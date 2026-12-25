@@ -65,7 +65,7 @@ settings. Its archive is downloaded once, checked against the pinned SHA-256 and
 `~/.cache/keiko/gitleaks`. A scan that cannot run, reports an error or reads fewer commits than add
 text or a new binary file is red, and so is a shallow clone, which may lack history the job scans. Commit first: it refuses uncommitted
 work, because that is not what you push. It also refuses a clone whose release tags differ from those of
-`origin`: the support registry history and what takes it over are derived from them, so a missing tag
+the repository the root manifest names, which in a fork is not `origin`: the support registry history and what takes it over are derived from them, so a missing tag
 leaves them stale without anything looking stale. It asks `origin` for the tags; no answer is a refusal too.
 The release-only checks (`check-release-pr-evidence.mjs`) run here with the branch's base, so a release
 cut whose committed performance evidence is stale is red before the push; the evidence itself is renewed

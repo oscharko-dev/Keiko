@@ -59,6 +59,12 @@ describe("the static UI export is judged only when it was built from the present
     expect(uiOutputProblem(root)).toContain("was not built from the present sources");
   });
 
+  it("keeps the export when the Finder left its file in a source folder", () => {
+    const root = builtCheckout();
+    write(root, "packages/keiko-ui/src/app/.DS_Store", "Bud1");
+    expect(uiOutputProblem(root)).toBeUndefined();
+  });
+
   it("keeps the export when only a test changed", () => {
     const root = builtCheckout();
     write(root, "packages/keiko-ui/src/app/page.test.tsx", "it();");
@@ -125,7 +131,7 @@ describe("the static UI export is judged only when it was built from the present
     const build = readFileSync(join(repoRoot, "scripts/build-ui.mjs"), "utf8");
     const order = [
       "const inputDigest = uiInputDigest(repoRoot)",
-      "await compileUiDependencies();",
+      "compileUiDependencies(repoRoot);",
       '"@oscharko-dev/keiko-ui"]',
       "await writeCspHashes();",
       "writeUiInputStamp(repoRoot, inputDigest)",

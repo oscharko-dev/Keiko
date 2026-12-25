@@ -19,6 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -62,8 +63,13 @@ function defaultReadBaseManifest(baseSha) {
 }
 
 function defaultRunCheck(name) {
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const result = spawnSync(npm, ["run", "--silent", name], { cwd: repoRoot, stdio: "inherit" });
+  // Windows cannot spawn npm.cmd, which would report every check as failed.
+  const where = { workspaceRoot: repoRoot };
+  const npm = hostNpmInvocation(resolveHostExecutable("npm", where), where);
+  const result = spawnSync(npm.command, [...npm.args, "run", "--silent", name], {
+    cwd: repoRoot,
+    stdio: "inherit",
+  });
   return result.status === 0;
 }
 

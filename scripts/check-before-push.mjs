@@ -32,7 +32,7 @@ import { judgeReview, NOTE } from "./lib/review-record/check.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
-import { releaseTagProblem } from "./lib/release-tags.mjs";
+import { releaseRepository, releaseTagProblem } from "./lib/release-tags.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
 import { secretScan } from "./lib/secret-scan.mjs";
@@ -304,10 +304,12 @@ const TAG_DERIVED = join("scripts", "generate-support-registry-history.mjs");
 
 function staleTags(git, cwd) {
   if (!existsSync(join(cwd, TAG_DERIVED))) return undefined;
-  const origin = git("ls-remote", "--tags", "origin");
+  const manifest = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
+  const repository = releaseRepository(manifest);
+  const published = git("ls-remote", "--tags", "--", repository);
   // It exits 1 in a clone without any tag, which the comparison names tag by tag.
   const local = git("show-ref", "--tags", "--dereference");
-  return releaseTagProblem({ local, origin });
+  return releaseTagProblem({ local, published, repository });
 }
 
 const SECRET_SCAN = "the pull request's secret scan";

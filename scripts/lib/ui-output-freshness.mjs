@@ -46,7 +46,11 @@ function filesOf(root, path) {
   return readdirSync(join(root, path)).flatMap((name) => filesOf(root, `${path}/${name}`));
 }
 
+// The Finder leaves these in any folder it has shown.
+const DESKTOP_METADATA = /(?:^|\/)\.DS_Store$/u;
+
 function shapesTheExport(path) {
+  if (DESKTOP_METADATA.test(path)) return false;
   if (path.startsWith(DESIGN_DIRECTORY)) return DESIGN_BUILD_INPUT.test(path);
   return !TEST_ONLY.test(path);
 }

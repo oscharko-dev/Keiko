@@ -13,13 +13,13 @@ import { access, cp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/pro
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { buildPackages } from "./build-packages.mjs";
 import { extractInlineScriptHashes } from "@oscharko-dev/keiko-server";
 import { checkUiStaticJavaScriptCompatibility } from "./check-ui-static-js-compat.mjs";
 import { resolveHostExecutable, shellCommandForTrustedExecutable } from "./lib/host-executable.mjs";
 import { uiInputDigest, writeUiInputStamp } from "./lib/ui-output-freshness.mjs";
 import { transpileUiStaticJavaScript } from "./transpile-ui-static-js.mjs";
 import { removeRuntimeJavaScriptSourceMaps } from "./ui-static-cleanup.mjs";
+import { compileUiDependencies } from "./lib/ui-dependency-build.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const uiDir = join(repoRoot, "packages", "keiko-ui");
@@ -93,35 +93,10 @@ async function waitForExportDir() {
   );
 }
 
-// The UI is built from the compiled packages it depends on. They are compiled first, with the native
-// compiler as every build here is (nothing to do when they are current), so that the export, and its
-// stamp, cannot rest on an older `dist`.
-const nativeCompiler = join(repoRoot, "node_modules", "@typescript", "native", "bin", "tsc");
-
-async function compileUiDependencies() {
-  const manifest = JSON.parse(await readFile(join(uiDir, "package.json"), "utf8"));
-  const projects = Object.keys(manifest.dependencies)
-    .filter((name) => name.startsWith("@oscharko-dev/"))
-    .map((name) => join("packages", name.slice("@oscharko-dev/".length), "tsconfig.json"));
-  // With the guard of the package build: the native compiler sometimes leaves a file empty, and only
-  // a forced build writes it again.
-  let attempts = 0;
-  buildPackages({
-    root: repoRoot,
-    runCompiler: () => {
-      const force = attempts++ > 0 ? ["--force"] : [];
-      return spawnSync(process.execPath, [nativeCompiler, "-b", ...projects, ...force], {
-        cwd: repoRoot,
-        stdio: "inherit",
-      });
-    },
-  });
-}
-
 async function main() {
   // Taken before anything is compiled: a source that changes meanwhile leaves the export outdated.
   const inputDigest = uiInputDigest(repoRoot);
-  await compileUiDependencies();
+  compileUiDependencies(repoRoot);
   run("npm", ["run", "build", "--workspace", "@oscharko-dev/keiko-ui"]);
   await waitForExportDir();
   await rm(staticDir, { recursive: true, force: true });

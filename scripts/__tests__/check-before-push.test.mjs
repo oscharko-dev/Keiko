@@ -53,6 +53,16 @@ vi.mock("../lib/review-record/check.mjs", async (load) => ({
   judgeReview: vi.fn(() => ({ code: 0, output: "", ms: 0 })),
 }));
 
+// A test may claim to be on Windows; npm is still started as this machine starts it.
+vi.mock("../lib/host-npm-invocation.mjs", async (load) => {
+  const real = await load();
+  const platform = process.platform;
+  return {
+    hostNpmInvocation: (executable, options) =>
+      real.hostNpmInvocation(executable, { ...options, platform }),
+  };
+});
+
 // The scan downloads its scanner; secret-scan.test.mjs covers it. Without a job there is none.
 vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) }));
 
@@ -1039,8 +1049,42 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   it("checks nothing when origin cannot be asked for its tags", async () => {
     rmSync(withReleases(), { recursive: true, force: true });
     expect(await main([], root)).toBe(2);
-    expect(printed).toContain("cannot be compared with origin");
+    expect(printed).toContain("The release tags cannot be compared");
     expect(printed).not.toContain("✔");
+  }, 60_000);
+
+  it("compares with the repository the manifest names, not with a fork that lacks the release", async () => {
+    const published = withReleases();
+    const fork = `${root}-fork`;
+    try {
+      git("tag", "--delete", "v1.1.0");
+      execFileSync("git", ["clone", "--quiet", "--mirror", root, fork]);
+      git("remote", "set-url", "origin", fork);
+      const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+      const repository = { url: `git+${published}` };
+      writeFileSync(join(root, "package.json"), JSON.stringify({ ...manifest, repository }));
+      git("add", ".");
+      commitSigned();
+      expect(await main([], root)).toBe(2);
+      expect(printed).toContain("missing here: v1.1.0");
+      expect(printed).toContain(`git fetch ${published} --tags --force`);
+    } finally {
+      rmSync(published, { recursive: true, force: true });
+      rmSync(fork, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("is not green on Windows, where it cannot run the tests it should", async () => {
+    packages()("packages/keiko-contracts/src/codes.ts");
+    mkdirSync(join(root, "scripts", "__tests__"), { recursive: true });
+    writeFileSync(join(root, "scripts", "__tests__", "a.test.mjs"), "");
+    git("add", ".");
+    commitSigned();
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    expect(await main([], root, CAPABLE)).toBe(3);
+    const [, missed] = printed.split("Could not be checked here:");
+    expect(missed).toContain("the tests that only read the repository (they are not proven");
+    expect(missed).toContain("the tests of the packages the change reaches (");
   }, 60_000);
 
   it("runs the release-only checks and hands them the base", async () => {

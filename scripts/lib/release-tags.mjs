@@ -1,7 +1,8 @@
 // The files derived from release tags, the support registry history and what takes it over, are only
 // as good as the tags of the clone. A clone that lacks the newest tag regenerates them without that
 // release and finds nothing stale, while GitHub, which fetches every tag, turns red (#4995). So the
-// quick check before a push compares the clone's release tags with those of `origin` first.
+// quick check before a push compares the clone's release tags with the published ones first: those of
+// the repository the root manifest names, because `origin` may be a fork that lacks them as well.
 
 import { compareStrings } from "./compare-strings.mjs";
 import { parseStableVersion } from "./stable-version.mjs";
@@ -32,20 +33,25 @@ function differences(local, origin) {
   });
 }
 
+/** Where the releases are published: the manifest's repository, else `origin`. */
+export function releaseRepository(manifest) {
+  return manifest.repository?.url?.replace(/^git\+/u, "") ?? "origin";
+}
+
 /**
- * Why the release tags of this clone cannot be trusted, or nothing when they equal origin's.
- * `local` and `origin` are listings as `git show-ref --tags --dereference` and `git ls-remote --tags`
- * print them; undefined means Git could not give the listing.
+ * Why the release tags of this clone cannot be trusted, or nothing when they equal the published
+ * ones. `local` and `published` are listings as `git show-ref --tags --dereference` and
+ * `git ls-remote --tags <repository>` print them; undefined means Git could not give the listing.
  */
-export function releaseTagProblem({ local, origin }) {
-  if (origin === undefined) {
-    return "The release tags cannot be compared with origin: git ls-remote --tags origin failed.";
+export function releaseTagProblem({ local, published, repository }) {
+  if (published === undefined) {
+    return `The release tags cannot be compared: git ls-remote --tags ${repository} failed.`;
   }
-  const found = differences(releaseCommits(local ?? ""), releaseCommits(origin));
+  const found = differences(releaseCommits(local ?? ""), releaseCommits(published));
   if (found.length === 0) return undefined;
   return [
-    "The release tags of this clone differ from origin's, so files derived from them would be wrong:",
+    `The release tags of this clone differ from those of ${repository}, so files derived from them would be wrong:`,
     ...found.map((entry) => `  ${entry}`),
-    "Run: git fetch origin --tags --force (delete a tag that is only here with git tag -d).",
+    `Run: git fetch ${repository} --tags --force (delete a tag that is only here with git tag -d).`,
   ].join("\n");
 }
