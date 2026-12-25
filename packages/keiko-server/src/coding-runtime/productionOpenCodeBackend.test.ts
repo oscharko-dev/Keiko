@@ -840,7 +840,7 @@ describe("production OpenCode backend composition", () => {
           ended.push(signal.aborted);
           return Promise.reject(new Error("stopped"));
         });
-        await expect(confirm(left.signal, "corr")).resolves.toBeUndefined();
+        await expect(confirm(left.signal, "corr", false)).resolves.toBeUndefined();
         expect(ended).toEqual([true]);
         expect(copy.mock.calls[0]?.[2]).toHaveProperty("signal.aborted", true);
       });
@@ -863,7 +863,7 @@ describe("production OpenCode backend composition", () => {
         );
         const left = AbortSignal.abort();
         copy.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
-        await expect(confirm(left, "corr")).resolves.toBeUndefined();
+        await expect(confirm(left, "corr", false)).resolves.toBeUndefined();
       });
     });
   });

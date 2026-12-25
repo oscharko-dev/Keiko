@@ -7202,7 +7202,7 @@ describe("verification waiting on the operator's package-script trust decision",
       const recordRefusedRun = vi.fn<NonNullable<VerifiedCommitService["recordRefusedRun"]>>(
         () => void order.push("held"),
       );
-      const completeVerification = vi.fn(() => undefined);
+      const completeVerification = vi.fn(() => Promise.resolve(true));
       const service = { ...verificationService(), recordRefusedRun, completeVerification };
       const events: CodingWorkbenchRuntimeEvent[] = [];
       const facade = verificationFacade({
