@@ -769,6 +769,7 @@
   "security.log.sink-failed": "runtime-packages",
   "security.portable-tree-attestation.failed": "runtime-packages",
   "security.portable-tree-attestation.repeated": "runtime-packages",
+  "security.state-file.path-refused": "runtime-packages",
   "security.vault.custody": "runtime-packages",
   "security.vault.entries-delete-failed": "runtime-packages",
   "security.vault.entries-deleted": "runtime-packages",

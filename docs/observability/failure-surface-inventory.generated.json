@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "706801850980f9582c19cc0a51787a65929f0d7762baa5dd2f6926fd06d38f18"
+    "catalogDigest": "e28d343ed6b7c62dc5d8caa5c4fec919c4851cc0cb769cbdc1b0e18d40676c36"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 885,
-    "proofCount": 911,
-    "resolvedProofCount": 911,
-    "failureClassCount": 458,
+    "operationCount": 886,
+    "proofCount": 912,
+    "resolvedProofCount": 912,
+    "failureClassCount": 459,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -1022,6 +1022,7 @@
         "security.log.sink-failed",
         "security.portable-tree-attestation.failed",
         "security.portable-tree-attestation.repeated",
+        "security.state-file.path-refused",
         "security.vault.custody",
         "security.vault.entries-delete-failed",
         "security.vault.entries-deleted",
@@ -1529,6 +1530,7 @@
     "windows-shortcut-system-binary": ["runtime-packages.dependency-failure"],
     "windows-shortcut-system-root": ["runtime-packages.rejection"],
     "windows-system-binary-unavailable": ["runtime-packages.dependency-failure"],
+    "state-file-path-refused": ["runtime-packages.rejection"],
     "windows-system-root-refused": ["runtime-packages.rejection"],
     "workspace-identity-capability": ["tools-workflows.dependency-failure"],
     "project-launch-seed": ["lifecycle-crash.dependency-failure"],
@@ -3872,6 +3874,9 @@
     ],
     "security.portable-tree-attestation.repeated.driver": [
       "packages/keiko-security/src/portable-tree-attestation.test.ts"
+    ],
+    "security.state-file.path-refused.emitted-line": [
+      "packages/keiko-cli/src/security-log.activity-log-proof.test.ts"
     ],
     "security.vault.custody.decision": [
       "packages/keiko-security/src/windows-vault-custody.test.ts"

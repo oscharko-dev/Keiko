@@ -57704,6 +57704,43 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "security.state-file.path-refused",
+    category: "security",
+    owner: "keiko-cli",
+    emitter: "security-log.emitStatePathRefusal",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      stateFile: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["launcher-records", "portable-registration"],
+      },
+      refusedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "none",
+    lifecycle: "failure",
+    analyzerProjection: "failure-cluster",
+    failureClasses: ["state-file-path-refused"],
+    proofIds: ["security.state-file.path-refused.emitted-line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "security.vault.custody",
     category: "security",
     owner: "keiko-security",

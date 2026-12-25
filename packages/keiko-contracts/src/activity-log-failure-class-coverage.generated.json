@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 458,
-  "completeClassCount": 458,
+  "supportedClassCount": 459,
+  "completeClassCount": 459,
   "completeness": "complete",
   "classes": [
     {
@@ -59390,6 +59390,62 @@
             "causeChain": true
           },
           "proofIds": ["process.fatal.body-free", "process.fatal.stack-context"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "state-file-path-refused",
+      "requirementContract": "state-file-path-refused",
+      "productSurfaces": ["keiko-cli"],
+      "lifecycleTransitions": ["failure"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": [],
+        "end": [],
+        "failure": ["security.state-file.path-refused"],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "security.state-file.path-refused",
+          "mode": "none"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": [],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "security.state-file.path-refused",
+          "owner": "keiko-cli",
+          "category": "security",
+          "lifecycle": "failure",
+          "causal": "none",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "refusedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "stateFile",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["security.state-file.path-refused.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }
