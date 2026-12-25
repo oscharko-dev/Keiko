@@ -621,6 +621,9 @@ describe("the question before project checks work without the Windows sandbox", 
     expect(await axe(container)).toHaveNoViolations();
     rerender(runStatus({ runId: "run-2" }));
     expect(screen.queryByTestId("coding-runtime-unprotected-late-no")).toBeNull();
+    // The check did run, so the end of the run does not take that news away.
+    rerender(runStatus({ state: "succeeded" }));
+    expect(screen.getByTestId("coding-runtime-unprotected-late-no")).toBeVisible();
     rerender(runStatus({}));
     fireEvent.click(button("Close notice"));
     expect(screen.queryByTestId("coding-runtime-unprotected-late-no")).toBeNull();
