@@ -198,6 +198,26 @@ describe("issuer token shapes, for any body and any text around it", () => {
     });
   });
 
+  // A text with a mark inside a token is searched with all rows, any other without those rows.
+  it.each(rows([...ANYWHERE, ...APART]))(
+    "removes a %s token beside one whose mark stands inside it",
+    async (prefix, shape) => {
+      const other: Shape = { prefixes: ["Q|~"], lead: run(DIGITS, 4, 0), body: run(ALNUM, 31) };
+      await checkProperty<readonly [Drawn, Drawn]>({
+        name: `issuer token ${prefix} beside a buried mark`,
+        runs: 40,
+        generate: (random) => [
+          drawn(shape, prefix, BOUNDARIES)(random),
+          drawn(other, "Q|~", [" "])(random),
+        ],
+        property: ([one, two]) => {
+          const text = `${one.before}${one.token} ${two.token}`;
+          expect(replaceIssuerTokens(text, "[X]")).toBe(`${one.before}[X] [X]`);
+        },
+      });
+    },
+  );
+
   it("leaves names of ordinary words as they are, also of words that end like a prefix", async () => {
     // Joined to long names. `configd` ends in the letters of a prefix, as do `task` and `disk` before
     // `live` or `test`; the longest word is as long as the body such a prefix needs.
