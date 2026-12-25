@@ -112,7 +112,7 @@ export function buildAppShellCommands(
     label: t("command.openEditorSettings"),
     group: t("command.group.tools"),
     icon: "settings",
-    run: () => openEditorSettingsPanel(toggleTool),
+    run: () => openEditorSettingsPanel(api),
   };
   return [
     ...createCommands,

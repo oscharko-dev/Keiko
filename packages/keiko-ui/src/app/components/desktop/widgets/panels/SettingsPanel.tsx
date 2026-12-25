@@ -25,7 +25,6 @@ import { EditorSettingsPanel } from "./EditorSettingsPanel";
 import { ManagedLanguageSettings } from "./ManagedLanguageSettings";
 import { AutonomySettings } from "./AutonomySettings";
 import { BrowserApprovalSettings } from "../../browser/BrowserApprovalSettings";
-import { OPEN_EDITOR_SETTINGS_EVENT } from "./settingsPanelEvents";
 import type { ModelCapability, SafeGatewayConfig, VoicePersona } from "@/lib/types";
 import { describeVoiceProviderAvailability } from "@/lib/types";
 import { Icons } from "../../Icons";
@@ -625,6 +624,9 @@ function GeneralPrefs({ voicePersonas, openUpdatesWindow }: GeneralPrefsProps): 
 
 type Tab = "mcp" | "models" | "general" | "editor" | "languages" | "debugging" | "security";
 
+/** The tabs another window may open Settings on. */
+export type SettingsInitialTab = Extract<Tab, "mcp" | "models" | "editor">;
+
 // uiux-fix C287: raw transport strings ("HTTP 500", "Failed to fetch") are
 // codes, not explanations — map them to a human-readable message. Messages
 // from the BFF error envelope (anything else) pass through unchanged.
@@ -732,7 +734,7 @@ export function SettingsPanel({
 }: {
   readonly openUpdatesWindow?: (() => void) | undefined;
   readonly openWorkspaceTrust?: (() => void) | undefined;
-  readonly initialTab?: "mcp" | "models" | undefined;
+  readonly initialTab?: SettingsInitialTab | undefined;
   readonly onInitialTabHandled?: (() => void) | undefined;
   readonly root?: string | undefined;
 } = {}): ReactNode {
@@ -777,16 +779,6 @@ export function SettingsPanel({
       setPendingSetupRequest(true);
     };
     return bindGatewaySetupRequestListener(claim);
-  }, []);
-
-  useEffect(() => {
-    const onOpenEditorSettings = (): void => {
-      setTab("editor");
-    };
-    window.addEventListener(OPEN_EDITOR_SETTINGS_EVENT, onOpenEditorSettings);
-    return (): void => {
-      window.removeEventListener(OPEN_EDITOR_SETTINGS_EVENT, onOpenEditorSettings);
-    };
   }, []);
 
   // Issue #1399: open the dialog only once config has RESOLVED (loaded without error) so

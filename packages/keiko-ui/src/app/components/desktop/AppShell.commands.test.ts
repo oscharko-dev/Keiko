@@ -374,9 +374,9 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
 
   it("exposes a command-palette shortcut directly to Editor settings", () => {
     const onTool = vi.fn();
-    const dispatch = vi.spyOn(window, "dispatchEvent");
+    const api = fakeApi();
     const commands = buildAppShellCommands(
-      fakeApi(),
+      api,
       onTool,
       vi.fn(),
       "dark",
@@ -386,11 +386,9 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
     );
     const settings = commands.find((c) => c.id === "open-editor-settings");
     settings?.run();
-    expect(onTool).toHaveBeenCalledWith("settings");
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "keiko:settings:open-editor" }),
-    );
-    dispatch.mockRestore();
+    // Opened or raised, never minimized, and the tab waits with the window for its panel to load.
+    expect(api.add).toHaveBeenCalledWith("settings", { initialTab: "editor" });
+    expect(onTool).not.toHaveBeenCalled();
   });
 
   // uiux-fix F008 C222 — settings, quality and relationships are registered tool windows

@@ -3243,7 +3243,7 @@ function AppShellInner(): ReactNode {
     };
   }, [managePods, ws.api]);
 
-  const openEditorSettings = useCallback((): void => openEditorSettingsPanel(onTool), [onTool]);
+  const openEditorSettings = useCallback((): void => openEditorSettingsPanel(ws.api), [ws.api]);
   // Lets the editor's own capturing keydown listener (EditorWidget.tsx) invoke the shell action
   // directly, so command and settings shortcuts work while the cursor is inside Monaco. The shell keeps
   // ownership of opening the window and selecting its tab; the editor only owns chord recognition.
