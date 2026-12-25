@@ -225,7 +225,7 @@ async function workTreeTop(
 }
 
 // Git looked through the folder and its parents. Where a `.git` file names Git data that is gone, it
-// says "not a git repository" of that place instead.
+// says so of that place instead.
 function foundNoRepository(probe: GitProcessResult): boolean {
   return (
     classifyGitFailure(probe) === "not-a-repository" &&
@@ -384,7 +384,10 @@ function observedTurnGit(
 ): GitProcessRunner {
   return async (args, options) => {
     const told: Parameters<ServerLogSink["write"]>[0][] = [];
-    const observed = observedGitRunner(run, { write: (event) => void told.push(event) }, runId);
+    const collect = (event: (typeof told)[number]): void => {
+      told.push(event);
+    };
+    const observed = observedGitRunner(run, { write: collect }, runId);
     const result = await observed(args, options);
     if (args.includes("rev-parse") && foundNoRepository(result)) return result;
     for (const event of told) {
