@@ -537,7 +537,7 @@ function namedChecks(cwd, { check, sign }) {
   const register = JSON.parse(git(cwd, "show", `${sign ? DEV : "HEAD"}:${REGISTER_PATH}`));
   const ids = register.checks.map(({ id }) => id);
   if (ids.every(isCheckId)) return ids;
-  throw new NotCheckedError("the register names a check whose id is no folder name");
+  throw new NotCheckedError("the register names a check whose id is not made of a-z, 0-9 and -");
 }
 
 const reasonOf = (error) => (error instanceof Error ? error.message : "failed");
