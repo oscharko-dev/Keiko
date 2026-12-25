@@ -581,7 +581,7 @@ posix("the wait for a proof", () => {
     };
     const { code, pauses, output, text } = waiting(pr, WAIT, late);
     expect([code, pauses]).toEqual([0, 3]);
-    expect(output).toBe(`applies=true\ncovered=["${CHECK}"]\n`);
+    expect(output).toBe(`applies=true\ncovered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`);
     // Each question is logged once, not every half minute.
     expect(text.match(/proven on our Mac/gu)).toHaveLength(1);
   });
@@ -589,7 +589,7 @@ posix("the wait for a proof", () => {
   it("gives up after the minutes it was given", () => {
     const { code, pauses, output } = waiting(pullRequest());
     expect([code, pauses]).toEqual([0, 10]);
-    expect(output).toBe("applies=true\ncovered=[]\n");
+    expect(output).toBe(`applies=true\ncovered=[]\nopen=["${CHECK}","${OTHER}"]\n`);
   });
 
   it.each([
@@ -613,13 +613,16 @@ posix("the wait for a proof", () => {
     };
     expect(waiting(pr, WAIT, late)).toMatchObject({
       pauses: 3,
-      output: `applies=true\ncovered=["${CHECK}"]\n`,
+      output: `applies=true\ncovered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
     });
   });
 
   it("does not wait where no proof could count", () => {
     const pr = changingWorkflow("echo other", "echo changed");
-    expect(waiting(pr)).toMatchObject({ pauses: 0, output: "applies=false\ncovered=[]\n" });
+    expect(waiting(pr)).toMatchObject({
+      pauses: 0,
+      output: "applies=false\ncovered=[]\nopen=[]\n",
+    });
   });
 
   it("waits for a fresh proof in place of one that is too old", () => {
@@ -633,13 +636,22 @@ posix("the wait for a proof", () => {
     };
     expect(waiting(pr, WAIT, late)).toMatchObject({
       pauses: 2,
-      output: `applies=true\ncovered=["${CHECK}"]\n`,
+      output: `applies=true\ncovered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
     });
   });
 
   it("waits one hour at most, whatever minutes it was given", () => {
     const args = ["--await", CHECK, "--wait-minutes", "Infinity"];
     expect(waiting(pullRequest(), args).pauses).toBe(120);
+  });
+
+  it("leaves open only what a proof answers or can still come for", () => {
+    const pr = pullRequest();
+    publishText(pr, JSON.stringify(statementFor(pr, now())), {
+      signature: signText("another text", key.path),
+    });
+    // The refused check is not open; the other one is still without a proof.
+    expect(waiting(pr).output).toBe(`applies=true\ncovered=[]\nopen=["${OTHER}"]\n`);
   });
 
   it("does not wait for a proof that is there and refused", () => {
@@ -830,7 +842,9 @@ posix("the verifier as the workflow runs it", () => {
       // Named, or the event of the run that tests this file would decide.
       env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: "pull_request" },
     });
-    expect(readFileSync(output, "utf8")).toBe(`applies=true\ncovered=["${CHECK}"]\n`);
+    expect(readFileSync(output, "utf8")).toBe(
+      `applies=true\ncovered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
+    );
   });
 
   it.each([
@@ -858,7 +872,7 @@ posix("the verifier as the workflow runs it", () => {
       main(["--base", pr.base], work, { GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: event });
     }
     expect(readFileSync(output, "utf8")).toBe(
-      `applies=true\ncovered=["${CHECK}"]\napplies=false\ncovered=[]\n`,
+      `applies=true\ncovered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\napplies=false\ncovered=[]\nopen=[]\n`,
     );
   });
 
@@ -866,7 +880,7 @@ posix("the verifier as the workflow runs it", () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     const output = join(root, "output");
     expect(main(args, work, { GITHUB_OUTPUT: output })).toBe(0);
-    expect(readFileSync(output, "utf8")).toBe("applies=false\ncovered=[]\n");
+    expect(readFileSync(output, "utf8")).toBe("applies=false\ncovered=[]\nopen=[]\n");
   });
 });
 
@@ -1677,10 +1691,13 @@ describe("this repository", () => {
   it("asks dev's verifier in both places, with the same base", () => {
     const decide = parse(workflow).jobs["mac-proof"].steps.at(-1);
     const required = leg().steps.find((step) => step.name === require);
+    const base = { BASE_SHA: "${{ github.event.pull_request.base.sha || github.event.before }}" };
+    expect(decide.env).toEqual(base);
+    expect(required.env).toEqual({
+      ...base,
+      WAIT_MINUTES: "${{ github.event_name == 'pull_request' && '20' || '0' }}",
+    });
     for (const step of [decide, required]) {
-      expect(step.env).toEqual({
-        BASE_SHA: "${{ github.event.pull_request.base.sha || github.event.before }}",
-      });
       expect(step.run).toContain("git fetch --quiet --no-tags origin refs/heads/dev");
       expect(step.run).toContain("git show FETCH_HEAD:scripts/verify-mac-proof.mjs");
       expect(step.run).toContain('node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA"');
@@ -1770,33 +1787,10 @@ describe("this repository", () => {
       }
     });
 
-    it("asks dev's verifier after the wait and again in the leg, for the same check", () => {
+    it("decides at once, so no Windows leg waits for our Mac", () => {
       const decide = deciding().steps.at(-1);
-      const required = smoke().steps.find((step) => step.name === require);
-      for (const step of [decide, required]) {
-        expect(step.env.BASE_SHA).toBe(
-          "${{ github.event.pull_request.base.sha || github.event.before }}",
-        );
-        expect(step.run).toContain("git show FETCH_HEAD:scripts/verify-mac-proof.mjs");
-      }
-      expect(decide.run).toContain('--await mac-arm64-smoke --wait-minutes "$WAIT_MINUTES"');
-      // Only a pull request waits; `dev` takes what counts at that moment.
-      expect(decide.env.WAIT_MINUTES).toBe(
-        "${{ github.event_name == 'pull_request' && '30' || '0' }}",
-      );
-      expect(deciding()["timeout-minutes"]).toBeGreaterThan(30);
-      expect(required.if).toBe("env.OURS == 'true'");
-      expect(required.run).toContain("--require mac-arm64-smoke");
-      expect(required.run).not.toContain("|");
-      expect(required.run.trim().split("\n").at(-1)).toBe(
-        `grep -q '^covered=.*"mac-arm64-smoke"' "$GITHUB_OUTPUT"`,
-      );
-    });
-
-    it("answers ours only from a proof that counts, never from the mere chance of one", () => {
-      expect(deciding().outputs).toEqual({
-        ours: "${{ contains(steps.decide.outputs.covered, '\"mac-arm64-smoke\"') }}",
-      });
+      expect(decide.run).not.toContain("--await");
+      expect(deciding()["timeout-minutes"]).toBeLessThanOrEqual(5);
       expect(deciding().steps.map(({ uses, id }) => uses?.split("@")[0] ?? id)).toEqual([
         "actions/checkout",
         "decide",
@@ -1804,6 +1798,63 @@ describe("this repository", () => {
       // A hosted Mac does the leg when this job is skipped or fails.
       expect(smoke().if).toContain("!cancelled()");
       expect(smoke().needs).toContain("mac-smoke-proof");
+    });
+
+    const decided = (event, outputs) =>
+      interpolate(
+        deciding().outputs.ours,
+        expressionScope({
+          github: { event_name: event },
+          steps: { decide: { outputs } },
+        }),
+      );
+    const SMOKE = '["mac-arm64-smoke"]';
+
+    it.each([
+      ["a pull request whose proof can still come", "pull_request", "[]", SMOKE, true],
+      ["a pull request no proof can answer", "pull_request", "[]", "[]", false],
+      ["a push of dev with a proof that counts", "push", SMOKE, SMOKE, true],
+      // `dev` does not wait, so the chance of a proof is not enough there.
+      ["a push of dev without one", "push", "[]", SMOKE, false],
+    ])("answers for %s", (_, event, covered, open, ours) => {
+      expect(String(decided(event, { covered, open }))).toBe(String(ours));
+    });
+
+    it.each([
+      ["the macOS leg of a pull request", "require", "mac-arm64-smoke", smoke, "30"],
+      ["the secure-read leg of a pull request", "require", "mac-arm64-secure-read", leg, "20"],
+    ])("waits inside %s for the signed proof", (_, __, check, job, minutes) => {
+      const required = job().steps.find((step) => step.name === require);
+      expect(required.if).toBe("env.OURS == 'true'");
+      expect(required.env.BASE_SHA).toBe(
+        "${{ github.event.pull_request.base.sha || github.event.before }}",
+      );
+      expect(required.env.WAIT_MINUTES).toBe(
+        `\${{ github.event_name == 'pull_request' && '${minutes}' || '0' }}`,
+      );
+      expect(required.run).toContain("git show FETCH_HEAD:scripts/verify-mac-proof.mjs");
+      expect(required.run).toContain(
+        `--require ${check} --await ${check} --wait-minutes "$WAIT_MINUTES"`,
+      );
+      expect(required.run).not.toContain("|");
+      expect(required.run.trim().split("\n").at(-1)).toBe(
+        `grep -q '^covered=.*"${check}"' "$GITHUB_OUTPUT"`,
+      );
+    });
+
+    it("leaves the waiting legs time to end by themselves", () => {
+      expect(
+        interpolate(smoke()["timeout-minutes"], scopeFor("macos-latest", "true")),
+      ).toBeGreaterThan(30);
+      const scope = expressionScope({ matrix: { platform_target: "macos-arm64" } });
+      expect(interpolate(leg()["timeout-minutes"], scope)).toBeGreaterThan(20);
+    });
+
+    it("is the only job that can carry the check's name", () => {
+      const named = Object.entries(parse(workflow).jobs).filter(([, job]) =>
+        /^Cross-platform smoke|macos-latest/u.test(String(job.name)),
+      );
+      expect(named.map(([id]) => id)).toEqual(["cross-platform-smoke"]);
     });
 
     it("registers a release as checked on a hosted Mac", () => {

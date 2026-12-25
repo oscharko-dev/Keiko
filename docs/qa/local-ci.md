@@ -225,16 +225,15 @@ checks and calibrations are in [`docs/qa/mac-proof.json`](mac-proof.json). The r
 `KEIKO_MAC_PROOF=off` puts both legs back on a hosted Mac, after "Re-run all jobs": a re-run of failed
 jobs keeps who answers.
 
-The secure-read leg of a pull request is red at once without a proof; no macOS runner is requested or
-waited for. The push run of `dev` asks again, and without a proof that counts then, a hosted Mac does
-the check. A proof that stops counting between that question and the leg's own turns the leg red;
-"Re-run all jobs" asks anew.
+The Mac proves a head after its push, so on a pull request a leg our Mac answers waits for the
+proof: the smoke leg at most 30 minutes, the secure-read leg at most 20. Without a proof by then the
+leg is red. Prove the head and re-run the failed jobs, or take a hosted Mac with the switch above.
+The legs for Linux and Windows do not wait for it, and each check keeps one name, carried by one job.
 
-The smoke leg falls back to a hosted Mac. The Mac proves a head after its push, so on a pull request
-the job `Mac smoke proof` waits for the proof, at most 30 minutes, and hands the leg to our Mac only
-when one counts. Without a proof by then, a hosted Mac runs the leg as before. The push run of `dev`
-does not wait. A release, a change of the version in `package.json`, always runs this leg on a hosted
-Mac, and no proof of it is signed.
+The push run of `dev` does not wait: without a proof that counts then, a hosted Mac does the check.
+A proof that stops counting between that question and the leg's own turns the leg red; "Re-run all
+jobs" asks anew. A release, a change of the version in `package.json`, always runs the smoke leg on a
+hosted Mac, and no proof of it is signed.
 
 A leg stays on a hosted Mac where no proof could count: a pull request from a fork or a Dependabot
 branch, whose code must not run on our Mac; one that touches a check or its verification; and the
@@ -306,10 +305,11 @@ for the proof:
 - Nothing of the pull request runs for this: no setup action that starts tools inside the checkout and
   no script of its tree. The verifier runs on the Node.js of the runner image.
 - `mac-proof` hands the secure-read leg to our Mac when a proof could count: a pull request into `dev`
-  from a branch of this repository that is no Dependabot branch. The push run of `dev` hands it over
-  only while a signed proof counts at that moment, unless it reuses a result of a hosted Mac. A release
-  is included. `mac-smoke-proof` hands the smoke leg over only for a proof that counts. If either
-  cannot tell, for example while `dev` has no verifier yet, the leg runs on a hosted Mac.
+  from a branch of this repository that is no Dependabot branch. A release is included.
+  `mac-smoke-proof` hands the smoke leg over while a proof counts or can still come, so never for a
+  release. The push run of `dev` hands a leg over only while a signed proof counts at that moment,
+  unless it reuses a result of a hosted Mac. If either job cannot tell, for example while `dev` has no
+  verifier yet, the leg runs on a hosted Mac.
 - A push run of `dev` judges what `dev` already holds, so there a change to the verification is
   answered under its own rules, and only for one commit on the previous `dev`. The same tree as a
   proven merge needs no new proof. The tag and publish workflows run their own jobs and read no proof,

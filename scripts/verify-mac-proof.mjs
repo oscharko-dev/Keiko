@@ -349,11 +349,16 @@ export function main(argv, cwd, environment = process.env, clock = CLOCK) {
   const base = valueOf(argv, "--base");
   const known = /^[0-9a-f]{40}$/u.test(base ?? "");
   const pushed = environment.GITHUB_EVENT_NAME === "push";
-  const { applies, covered } = known
+  const answered = known
     ? asked(argv, cwd, { base, pushed }, clock)
-    : { applies: false, covered: [] };
+    : { applies: false, covered: [], pending: [] };
+  const { applies, covered, pending } = answered;
   if (!known) console.log("No proof is accepted: --base <commit> is missing.");
-  const lines = `applies=${String(applies)}\ncovered=${JSON.stringify(covered)}\n`;
+  // `open`: what a proof answers or can still come for.
+  const outputs = { covered, open: [...covered, ...pending] };
+  const lines = `applies=${String(applies)}\n${Object.entries(outputs)
+    .map(([name, ids]) => `${name}=${JSON.stringify(ids)}\n`)
+    .join("")}`;
   if (!environment.GITHUB_OUTPUT) process.stdout.write(lines);
   else appendFileSync(environment.GITHUB_OUTPUT, lines);
   if (!argv.includes("--require") || covered.includes(valueOf(argv, "--require"))) return 0;
@@ -361,7 +366,8 @@ export function main(argv, cwd, environment = process.env, clock = CLOCK) {
     "No signed proof from the project's Mac answers this check for this tree. Prove it there " +
       '(docs/qa/local-ci.md, "Signed proofs"), then re-run the failed jobs. If dev has moved since ' +
       "a pull request's run started, update the branch instead. If the workflow of dev has changed " +
-      'since a push run of dev started, "Re-run all jobs" moves its leg to a hosted Mac.',
+      'since a push run of dev started, "Re-run all jobs" moves its leg to a hosted Mac. To use a ' +
+      'hosted Mac instead, set the repository variable KEIKO_MAC_PROOF=off and "Re-run all jobs".',
   );
   return 1;
 }

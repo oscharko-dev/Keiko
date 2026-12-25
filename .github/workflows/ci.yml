@@ -1875,19 +1875,21 @@ jobs:
           retention-days: 7
 
   # Who answers the macOS leg of cross-platform-smoke: our Mac, by a signed proof, or a hosted Mac.
-  # The Mac proves a head after its push, so a pull request waits here for the proof, at most the
-  # minutes below; without one a hosted Mac does the leg. `dev` does not wait. The way back is the
-  # repository variable KEIKO_MAC_PROOF=off (docs/qa/local-ci.md).
+  # This job only decides and never waits, so no Windows leg waits for our Mac. The leg itself waits
+  # for the proof. The way back is the repository variable KEIKO_MAC_PROOF=off, then "Re-run all
+  # jobs" (docs/qa/local-ci.md).
   mac-smoke-proof:
     name: Mac smoke proof
     needs: [change-scope, verified-tree]
     if: ${{ needs.change-scope.outputs.documentation-only != 'true' && !contains(needs.verified-tree.outputs.proven-gates, ',cross-platform-smoke,') && vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      ours: ${{ contains(steps.decide.outputs.covered, '"mac-arm64-smoke"') }}
+      # A pull request goes to our Mac while a proof counts or can still come, and `dev` only while
+      # one counts.
+      ours: ${{ github.event_name == 'pull_request' && contains(steps.decide.outputs.open, '"mac-arm64-smoke"') || contains(steps.decide.outputs.covered, '"mac-arm64-smoke"') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1896,14 +1898,13 @@ jobs:
           fetch-depth: 0
       # Nothing of the change runs in this job, as in `mac-proof`.
       - id: decide
-        name: Wait for the signed proof of our Mac
+        name: Ask the verifier of dev whether a proof can count
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          WAIT_MINUTES: ${{ github.event_name == 'pull_request' && '30' || '0' }}
         run: |
           git fetch --quiet --no-tags origin refs/heads/dev
           if git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"; then
-            node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --await mac-arm64-smoke --wait-minutes "$WAIT_MINUTES"
+            node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA"
           fi
 
   # Checks our own Mac proves for exactly this tree (docs/qa/local-ci.md). Verifier and register are
@@ -1989,10 +1990,11 @@ jobs:
         if: env.OURS == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          WAIT_MINUTES: ${{ github.event_name == 'pull_request' && '20' || '0' }}
         run: |
           git fetch --quiet --no-tags origin refs/heads/dev
           git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"
-          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require mac-arm64-secure-read
+          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require mac-arm64-secure-read --await mac-arm64-secure-read --wait-minutes "$WAIT_MINUTES"
           # A verifier without --require ends with 0 whatever it found: the check must be named.
           grep -q '^covered=.*"mac-arm64-secure-read"' "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -2550,7 +2552,8 @@ jobs:
         # On `dev` a leg the pull-request run proved is left out as well (ADR-0178 D9).
         exclude: ${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}
     # Where a proof of our Mac covers the macOS leg, it runs on Linux, passes with that proof for this
-    # exact tree and is red without it (docs/qa/local-ci.md).
+    # exact tree and is red without it (docs/qa/local-ci.md). It is the same job under the same name,
+    # so the check exists exactly once and the Windows legs start beside it.
     runs-on: ${{ matrix.os == 'macos-latest' && needs.mac-smoke-proof.outputs.ours == 'true' && 'ubuntu-latest' || matrix.os }}
     # Healthy Windows legs took 27-43 min (2026-12-03/04) and a slow hosted runner runs every step
     # about 1.7x longer, so 45 min ended healthy work. Only Windows adds time for a cold toolchain install.
@@ -2565,15 +2568,17 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: ${{ env.OURS == 'true' && '0' || '1' }}
-      # Asked here, not only in mac-smoke-proof: a re-run of this job sees the state of its own moment.
+      # The Mac proves a head after its push, so a pull request waits here for the proof. A re-run of
+      # this job asks again.
       - name: Require the signed proof of our Mac
         if: env.OURS == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          WAIT_MINUTES: ${{ github.event_name == 'pull_request' && '30' || '0' }}
         run: |
           git fetch --quiet --no-tags origin refs/heads/dev
           git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"
-          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require mac-arm64-smoke
+          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require mac-arm64-smoke --await mac-arm64-smoke --wait-minutes "$WAIT_MINUTES"
           # A verifier without --require ends with 0 whatever it found: the check must be named.
           grep -q '^covered=.*"mac-arm64-smoke"' "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
