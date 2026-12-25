@@ -6217,7 +6217,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     if (!isInFlight(sendStatusRef.current)) return;
     sourceWaitRef.current.newest += 1;
     // A send that only waits has no request yet: nothing to abort or to tell the server.
-    if (sourceWaitRef.current.shownAsQueued && sendControllerRef.current === null) {
+    const waitsOnly = sourceWaitRef.current.shownAsQueued && sendControllerRef.current === null;
+    if (waitsOnly && sendStatusRef.current === "queued") {
       sourceWaitRef.current.shownAsQueued = false;
       updateSendStatus("cancelled");
       return;
