@@ -93,7 +93,7 @@ describe("the wait of the boundary proofs", () => {
       ],
     });
     await expect(wait(read)).resolves.toEqual({
-      line: "The required macOS jobs of this head have ended.",
+      line: "The required macOS jobs of this head ask for no more Macs.",
       waits: 8,
     });
   });
@@ -110,7 +110,7 @@ describe("the wait of the boundary proofs", () => {
       runs: [{ status: "completed" }],
     });
     await expect(wait(read)).resolves.toEqual({
-      line: "The required macOS jobs of this head have ended.",
+      line: "The required macOS jobs of this head ask for no more Macs.",
       waits: 0,
     });
   });
@@ -158,7 +158,8 @@ describe("the command", () => {
   };
 
   it("asks GitHub with the job's token and prints why it ends", async () => {
-    const read = api({ runs: [{ status: "completed" }] });
+    // The head alone would look like a release: the command has to hand over the merge candidate.
+    const read = api({ headVersion: "1.1.0", runs: [{ status: "completed" }] });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url) => {
@@ -168,7 +169,7 @@ describe("the command", () => {
     );
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     await expect(main(env, clock())).resolves.toBe(0);
-    expect(log).toHaveBeenCalledWith("The required macOS jobs of this head have ended.");
+    expect(log).toHaveBeenCalledWith("The required macOS jobs of this head ask for no more Macs.");
     expect(globalThis.fetch.mock.calls[0][1].headers.authorization).toBe("Bearer t");
   });
 

@@ -552,7 +552,8 @@ async function answerOne(cwd, values, tools, out) {
 
 // What the first check writes into the checkout would deny the next one its signature.
 function requireOutsideCheckout(cwd, out) {
-  const path = relative(realpathSync(cwd), realpathSync(out));
+  const checkout = git(cwd, "rev-parse", "--show-toplevel");
+  const path = relative(realpathSync(checkout), realpathSync(out));
   if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) return;
   throw new NotCheckedError("--out lies outside the checkout when several checks are signed");
 }

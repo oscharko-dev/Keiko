@@ -32,6 +32,8 @@ const readByBash = (run) =>
   spawnSync("bash", ["-n"], {
     input: run.replace(/\$\{\{[^}]*(?:\}(?!\})[^}]*)*\}\}/gu, "x"),
     encoding: "utf8",
+    // Without a locale of its own: a bash that lacks the caller's would warn about it.
+    env: { ...process.env, LC_ALL: "C" },
   });
 
 // An unterminated here-document ends with status 0 and a warning, so silence is asked for too.

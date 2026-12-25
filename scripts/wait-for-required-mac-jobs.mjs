@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The boundary proofs of a pull request are not required for its merge, yet they ask GitHub for the
 // same hosted Mac as two jobs behind the required `ci` check. GitHub has no priority, so this waits on
-// Linux until those jobs of the pull request's run have ended, and only then the boundary asks for its
-// Mac. A release is not held back: its publish reads this proof. This is a matter of order and never a
+// Linux until those jobs of the pull request's run no longer ask for a Mac, and only then the boundary
+// asks for its own. A release is not held back: its publish reads this proof. This is a matter of order and never a
 // gate: whatever cannot be read, and any wait beyond the limit, lets the boundary start.
 
 import { Buffer } from "node:buffer";
@@ -77,7 +77,7 @@ export async function waitForRequiredMacJobs(change, { read, now = Date.now, wai
   while (now() < deadline) {
     try {
       if (await requiredJobsAreOver(change, read)) {
-        return "The required macOS jobs of this head have ended.";
+        return "The required macOS jobs of this head ask for no more Macs.";
       }
       unreadable = 0;
     } catch (error) {

@@ -987,14 +987,21 @@ function machine({ ssh, vmtool = "exec sleep 600", release = {}, boot = "" } = {
   return { tools, vm, vmtool: program("vmtool", `${boot}\n${lease}\n${vmtool}`) };
 }
 
-async function prove(pr, mac = machine(), extra = ["--key", key.path], checkout = "dev") {
+async function prove(
+  pr,
+  mac = machine(),
+  extra = ["--key", key.path],
+  checkout = "dev",
+  folder = "",
+) {
   if (checkout) git(work, "checkout", "-q", checkout);
   const lines = [];
   vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
   vi.spyOn(console, "error").mockImplementation((line) => lines.push(line));
   const out = join(root, "out");
   const args = ["--head", pr.head, "--vm", mac.vm, "--vmtool", mac.vmtool, "--out", out];
-  const code = await runProof([...args, "--ssh-key", key.path, ...extra], work, mac.tools);
+  const argv = [...args, "--ssh-key", key.path, ...extra];
+  const code = await runProof(argv, join(work, folder), mac.tools);
   const file = join(out, "result.json");
   const report = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
   return { code, report, out, text: lines.join("\n") };
@@ -1029,16 +1036,24 @@ posix("one call for several checks", () => {
     expect(reportOf(out, OTHER)).toMatchObject({ published: true });
   });
 
-  it("signs nothing for several checks whose results would lie in the checkout", async () => {
-    const mac = cloned();
-    const running = vi.spyOn(mac.tools, "running");
-    const extra = [...withKey(), "--out", join(work, "proof-out")];
-    const { code, text } = await prove(pullRequest(), mac, extra);
-    expect(code).toBe(2);
-    expect(text).toContain("--out lies outside the checkout when several checks are signed");
-    expect(running).not.toHaveBeenCalled();
-    expect(proofRefs()).toBe("");
-  });
+  it.each([
+    ["the checkout", ""],
+    ["a folder of it", "src"],
+  ])(
+    "signs nothing for several checks that would write into it, run from %s",
+    async (_, folder) => {
+      const mac = cloned();
+      const running = vi.spyOn(mac.tools, "running");
+      const extra = [...withKey(), "--out", join(work, "proof-out")];
+      const pr = pullRequest();
+      mkdirSync(join(work, folder), { recursive: true });
+      const { code, text } = await prove(pr, mac, extra, "dev", folder);
+      expect(code).toBe(2);
+      expect(text).toContain("--out lies outside the checkout when several checks are signed");
+      expect(running).not.toHaveBeenCalled();
+      expect(proofRefs()).toBe("");
+    },
+  );
 
   it("takes all from the register of the checkout without a signature", async () => {
     const pr = pullRequest();

@@ -84,7 +84,7 @@ describe.skipIf(process.platform === "win32")("the qualification of the runtime 
 
   it.each([
     ["exit", "monitor fixture did not close cleanly"],
-    ["noise", "0"],
+    ["noise", "5 !== 0"],
   ])("fails for a listener whose fault is %s", async (fault, reason) => {
     vi.stubEnv("FIXTURE_FAULT", fault);
     await expect(qualify()).rejects.toThrow(reason);
