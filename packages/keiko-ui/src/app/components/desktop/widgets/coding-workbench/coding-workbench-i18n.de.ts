@@ -54,7 +54,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "{label} · fällig, wartet auf den Workspace dieser Aufgabe",
   "codingWorkbench.schedules.wait.retrying": "{label} · fällig, versucht es gleich erneut",
   "codingWorkbench.schedules.wait.unprotected-choice":
-    "{label} · fällig, wartet auf die Sandbox oder dein Ja zu einem Start ohne sie",
+    "{label} · fällig, wartet auf die Sandbox. Starte einen Lauf, dann fragt Keiko, ob es ohne sie weitergehen soll.",
   "codingWorkbench.schedules.pause": "Pausieren",
   "codingWorkbench.schedules.resume": "Fortsetzen",
   "codingWorkbench.schedules.delete": "Löschen",
@@ -1847,9 +1847,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Startprüfung des Programms, das Projektprüfungen abschirmt, bekam innerhalb einer Minute keine Antwort. Die Projektprüfungen hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Ein Ja gilt für alle Projektprüfungen in jedem Fenster, bis Keiko neu gestartet wird. Der Lauf wartet auf deine Antwort.",
   "codingWorkbench.unprotectedChoice.lost":
     "Deine Antwort kam nicht bei Keiko an. Bitte antworte noch einmal.",
-  "codingWorkbench.unprotectedChoice.late.title": "Eine Projektprüfung lief schon",
+  "codingWorkbench.unprotectedChoice.late.title": "Eine Projektprüfung war schon gestartet",
   "codingWorkbench.unprotectedChoice.late.body":
-    "Ein anderes Fenster hat sie vor deiner Antwort erlaubt. Sie wird nicht abgebrochen und hat die Datei- und Netzwerkrechte deines Kontos. Weitere Projektprüfungen dieses Laufs starten nicht ohne Windows-Sandbox.",
+    "Ein anderes Fenster hat sie vor deiner Antwort erlaubt, dein Nein hat sie nicht gestoppt. Sie startete mit den Datei- und Netzwerkrechten deines Kontos. Weitere Projektprüfungen dieses Laufs starten nicht ohne Windows-Sandbox.",
+  "codingWorkbench.unprotectedChoice.lostNo.title": "Dein Nein kam nicht bei Keiko an",
+  "codingWorkbench.unprotectedChoice.lostNo.body":
+    "Hat ein anderes Fenster es erlaubt, laufen Projektprüfungen dieses Laufs ohne Windows-Sandbox und mit den Datei- und Netzwerkrechten deines Kontos. Sende dein Nein noch einmal, damit keine weitere startet.",
+  "codingWorkbench.unprotectedChoice.lostNo.again": "Nein noch einmal senden",
   "codingWorkbench.unprotectedChoice.allow": "Ohne Sandbox ausführen",
   "codingWorkbench.unprotectedChoice.run.decline": "Nicht starten",
   "codingWorkbench.unprotectedChoice.check.decline": "Nicht ausführen",

@@ -6,7 +6,7 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
 import { answerUnprotectedQuestion, type UnprotectedQuestion } from "@/lib/unprotected-choice";
-import type { UnprotectedDecision } from "@/lib/unprotected-choice-api";
+import type { UnprotectedAnswerOutcome, UnprotectedDecision } from "@/lib/unprotected-choice-api";
 import { Icons } from "../../Icons";
 import { Button } from "../shared/Button";
 import { InlineMessage } from "../shared/InlineMessage";
@@ -20,13 +20,19 @@ import { useFocusHandover } from "./CodingWorkbenchProtectionNotice";
 const WarningIcon = Icons.warning;
 const InfoIcon = Icons.info;
 
+/** What became of one answer; `lost` when it did not reach Keiko. */
+export type OnUnprotectedAnswered = (
+  decision: UnprotectedDecision,
+  outcome: UnprotectedAnswerOutcome | "lost",
+) => void;
+
 /**
  * Sends one answer at a time. A taken answer is final: the buttons stay off until the question leaves
  * with it. An answer that got lost leaves the question open and says so.
  */
 function useAnswer(
   question: UnprotectedQuestion,
-  onLateNo: () => void,
+  onAnswered: OnUnprotectedAnswered,
 ): {
   readonly sending: boolean;
   readonly lost: boolean;
@@ -39,7 +45,7 @@ function useAnswer(
     answerUnprotectedQuestion(question, decision).then(
       (outcome) => {
         setPhase(outcome === "not-asked" ? "open" : "sending");
-        if (outcome === "late") onLateNo();
+        onAnswered(decision, outcome);
       },
       (error: unknown) => {
         const correlationId = correlationIdOf(error);
@@ -50,6 +56,7 @@ function useAnswer(
           ...(correlationId === undefined ? {} : { correlationId }),
         });
         setPhase("lost");
+        onAnswered(decision, "lost");
       },
     );
   };
@@ -59,17 +66,17 @@ function useAnswer(
 export function CodingWorkbenchUnprotectedChoice({
   question,
   focusAfter,
-  onLateNo,
+  onAnswered,
 }: {
   readonly question: UnprotectedQuestion;
-  /** The person's no found a check that had already started. This question is gone by then. */
-  readonly onLateNo: () => void;
+  /** Told of every reply, also one that comes after this question is gone. */
+  readonly onAnswered: OnUnprotectedAnswered;
   /** Takes the focus over when the question leaves with it. */
   readonly focusAfter: RefObject<HTMLElement | null>;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const id = useId();
-  const { sending, lost, answer } = useAnswer(question, onLateNo);
+  const { sending, lost, answer } = useAnswer(question, onAnswered);
   useFocusHandover(id, focusAfter);
   const { subject, reason } = question;
   return (
@@ -102,6 +109,45 @@ export function CodingWorkbenchUnprotectedChoice({
           </Button>
         </>
       }
+    />
+  );
+}
+
+/**
+ * A no to checks got lost, and another window's yes took the question away meanwhile. Keiko still takes
+ * the no for the checks to come, so it can be sent again (design-system/messages.html#in-product).
+ */
+export function CodingWorkbenchLostNoNotice({
+  question,
+  focusAfter,
+  onAnswered,
+  onClose,
+}: {
+  readonly question: UnprotectedQuestion;
+  readonly focusAfter: RefObject<HTMLElement | null>;
+  readonly onAnswered: OnUnprotectedAnswered;
+  readonly onClose: () => void;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const id = useId();
+  const { sending, answer } = useAnswer(question, onAnswered);
+  useFocusHandover(id, focusAfter);
+  return (
+    <InlineMessage
+      id={id}
+      tone="warn"
+      compact
+      announce
+      data-testid="coding-runtime-unprotected-lost-no"
+      icon={<WarningIcon size={18} />}
+      title={t("codingWorkbench.unprotectedChoice.lostNo.title")}
+      body={t("codingWorkbench.unprotectedChoice.lostNo.body")}
+      actions={
+        <Button size="sm" aria-disabled={sending} onClick={() => answer("decline")}>
+          {t("codingWorkbench.unprotectedChoice.lostNo.again")}
+        </Button>
+      }
+      close={{ label: t("codingWorkbench.protection.close"), onClose }}
     />
   );
 }

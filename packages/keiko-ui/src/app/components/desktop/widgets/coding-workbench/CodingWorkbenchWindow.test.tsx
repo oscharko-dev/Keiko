@@ -10330,6 +10330,32 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(await axe(document.body)).toHaveNoViolations();
     });
 
+    // A restored window can hold a draft whose task went with its repository.
+    it("offers no repository picker while the window holds another task's draft", async () => {
+      publishCatalog([FRESH]);
+      runtimeHookMock.mockReturnValue({
+        state: liveState({
+          canStart: false,
+          source: {
+            status: "ready",
+            value: { available: false, unavailableReason: "no-tool-calling" } as never,
+            error: null,
+          },
+        }),
+        actions: actions(),
+      });
+      const window = <CodingWorkbenchWindow onOpenSettings={vi.fn()} />;
+      const view = render(window);
+      const offered = (): readonly (string | null)[] =>
+        within(screen.getByTestId("coding-workbench-setup-hint"))
+          .getAllByRole("button")
+          .map((button) => button.textContent);
+      expect(offered()).toContain("Choose a repository");
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), draftHeld: true });
+      view.rerender(cloneElement(window));
+      expect(offered()).toEqual(["Activate a model"]);
+    });
+
     it("offers the repository picker beside the model step when no repository is bound", async () => {
       publishCatalog([FRESH]);
       renderFirstStart("no-tool-calling", { onOpenSettings: vi.fn() });

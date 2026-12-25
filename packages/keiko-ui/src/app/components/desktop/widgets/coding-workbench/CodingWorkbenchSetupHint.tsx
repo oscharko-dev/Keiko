@@ -22,8 +22,8 @@ interface HintInput {
   readonly readiness: WorkbenchModelReadiness | null;
   readonly activation: ModelActivation;
   readonly onOpenSettings: (() => void) | undefined;
-  readonly onChooseRepository: () => void;
-  /** Absent while the picker is locked: the hint then names the step without the action. */
+  /** Both absent while their picker is locked: the hint then names the step without the action. */
+  readonly onChooseRepository: (() => void) | undefined;
   readonly onChooseModel: (() => void) | undefined;
   readonly modelContextTooSmall: boolean;
 }
@@ -42,6 +42,7 @@ function stepAction(
   primary: boolean,
 ): SetupHintAction | null {
   if (step === "choose-repository") {
+    if (input.onChooseRepository === undefined) return null;
     const label = t("codingWorkbench.setupHint.action.choose-repository");
     return { label, onSelect: input.onChooseRepository, primary };
   }

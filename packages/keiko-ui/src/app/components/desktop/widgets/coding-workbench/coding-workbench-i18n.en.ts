@@ -52,7 +52,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "{label} · due, waits for this task's workspace",
   "codingWorkbench.schedules.wait.retrying": "{label} · due, tries again shortly",
   "codingWorkbench.schedules.wait.unprotected-choice":
-    "{label} · due, waits for the sandbox or your OK to start without it",
+    "{label} · due, waits for the sandbox. Start a run, and Keiko asks whether to go on without it.",
   "codingWorkbench.schedules.pause": "Pause",
   "codingWorkbench.schedules.resume": "Resume",
   "codingWorkbench.schedules.delete": "Delete",
@@ -1774,7 +1774,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.unprotectedChoice.lost": "Your answer didn’t reach Keiko. Please answer again.",
   "codingWorkbench.unprotectedChoice.late.title": "A project check had already started",
   "codingWorkbench.unprotectedChoice.late.body":
-    "Another window allowed it before your answer, so it isn’t stopped and has your account’s file and network access. No further project check of this run starts without the Windows sandbox.",
+    "Another window allowed it before your answer, so your no didn’t stop it. It started with your account’s file and network access. No further project check of this run starts without the Windows sandbox.",
+  "codingWorkbench.unprotectedChoice.lostNo.title": "Your no didn’t reach Keiko",
+  "codingWorkbench.unprotectedChoice.lostNo.body":
+    "If another window allowed it, project checks of this run work without the Windows sandbox and have your account’s file and network access. Send your no again to stop further ones.",
+  "codingWorkbench.unprotectedChoice.lostNo.again": "Send no again",
   "codingWorkbench.unprotectedChoice.allow": "Run without sandbox",
   "codingWorkbench.unprotectedChoice.run.decline": "Don’t start",
   "codingWorkbench.unprotectedChoice.check.decline": "Don’t run",

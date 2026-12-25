@@ -615,7 +615,8 @@ describe("the question before project checks work without the Windows sandbox", 
     const notice = await screen.findByTestId("coding-runtime-unprotected-late-no");
     expect(notice).toHaveAttribute("data-tone", "info");
     expect(notice).toHaveAccessibleName("A project check had already started");
-    expect(notice).toHaveTextContent("so it isn’t stopped");
+    // True for a check that has ended by now as well.
+    expect(notice).toHaveTextContent("so your no didn’t stop it");
     expect(notice).toHaveTextContent("No further project check of this run starts");
     expect(await axe(container)).toHaveNoViolations();
     rerender(runStatus({ runId: "run-2" }));
@@ -623,6 +624,52 @@ describe("the question before project checks work without the Windows sandbox", 
     rerender(runStatus({}));
     fireEvent.click(button("Close notice"));
     expect(screen.queryByTestId("coding-runtime-unprotected-late-no")).toBeNull();
+  });
+
+  it("tells the person whose no got lost after the question left, and sends it again", async () => {
+    keiko.asked = true;
+    keiko.refuses = 500;
+    let release = (): void => undefined;
+    keiko.declineGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const LOST = "coding-runtime-unprotected-lost-no";
+    const { container, rerender } = render(runStatus({ unprotectedCheck: "blocked" }));
+    fireEvent.click(button("Don’t run"));
+    rerender(runStatus({}));
+    release();
+    const notice = await screen.findByTestId(LOST);
+    expect(notice).toHaveAttribute("data-tone", "warn");
+    expect(notice).toHaveAccessibleName("Your no didn’t reach Keiko");
+    expect(await axe(container)).toHaveNoViolations();
+    rerender(runStatus({ runId: "run-2" }));
+    expect(screen.queryByTestId(LOST)).toBeNull();
+    rerender(runStatus({}));
+    // Lost once more: the notice stays and can be used again.
+    fireEvent.click(button("Send no again"));
+    await waitFor(() => expect(reportClientDiagnostic).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId(LOST)).toBeVisible();
+    keiko.refuses = undefined;
+    fireEvent.click(button("Send no again"));
+    await waitFor(() => expect(screen.queryByTestId(LOST)).toBeNull());
+    expect(keiko.answers).toEqual([{ subject: "check", decision: "decline", runId: "run-1" }]);
+  });
+
+  it("forgets a lost no once the next answer to the open question is taken", async () => {
+    keiko.asked = true;
+    keiko.refuses = 500;
+    const { rerender } = render(runStatus({ unprotectedCheck: "blocked" }));
+    fireEvent.click(button("Don’t run"));
+    await waitFor(() =>
+      expect(screen.getByTestId(CHOICE)).toHaveTextContent("Please answer again."),
+    );
+    expect(screen.queryByTestId("coding-runtime-unprotected-lost-no")).toBeNull();
+    keiko.refuses = undefined;
+    fireEvent.click(button("Run without sandbox"));
+    await waitFor(() => expect(keiko.answers).toHaveLength(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    rerender(runStatus({}));
+    expect(screen.queryByTestId("coding-runtime-unprotected-lost-no")).toBeNull();
   });
 
   it("says nothing more after a no that came in time", async () => {

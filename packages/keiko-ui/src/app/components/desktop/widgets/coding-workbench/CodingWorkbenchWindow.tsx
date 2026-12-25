@@ -3210,6 +3210,10 @@ function WorkbenchNotices({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const { state } = columns;
+  // A window that holds another task's draft has its pickers locked, also after a restart without
+  // the repository of that task.
+  const pick = (label: Parameters<typeof t>[0]): (() => void) | undefined =>
+    columns.history.draftHeld === true ? undefined : (): void => openPicker(t(label));
   return (
     <>
       <CodingWorkbenchSetupHint
@@ -3217,13 +3221,8 @@ function WorkbenchNotices({
         readiness={columns.modelReadiness}
         activation={columns.modelActivation}
         onOpenSettings={columns.onOpenSettings}
-        onChooseRepository={() => openPicker(t("codingWorkbench.repository.choose"))}
-        // The composer that holds another task's draft has its picker locked.
-        onChooseModel={
-          columns.history.draftHeld === true
-            ? undefined
-            : (): void => openPicker(t("codingWorkbench.composer.model.label"))
-        }
+        onChooseRepository={pick("codingWorkbench.repository.choose")}
+        onChooseModel={pick("codingWorkbench.composer.model.label")}
         modelContextTooSmall={
           state.source.value?.unavailableReason === "model-context-window-insufficient"
         }

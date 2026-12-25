@@ -9,7 +9,7 @@ import type {
   CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
-import { openUnprotectedQuestion } from "@/lib/unprotected-choice";
+import { openUnprotectedQuestion, type UnprotectedQuestion } from "@/lib/unprotected-choice";
 import { reportCodingWorkbenchSummaryActivated } from "@/lib/coding-workbench-interaction";
 import {
   useCodingWorkbenchTranslate,
@@ -41,6 +41,8 @@ import {
 } from "./CodingWorkbenchProtectionNotice";
 import {
   CodingWorkbenchLateNoNotice,
+  CodingWorkbenchLostNoNotice,
+  type OnUnprotectedAnswered,
   CodingWorkbenchUnprotectedChoice,
 } from "./CodingWorkbenchUnprotectedChoice";
 import { useProtectionNotice } from "./protectionNoticeState";
@@ -391,7 +393,14 @@ export function runProtection(
   return run.processGuardUnanswered === true ? "windows-unanswered" : "windows";
 }
 
-// The question to the person, and what a no that came late left to say once the question is gone.
+/** A no to the checks of a run that did not stop them all: it came late, or it got lost. */
+interface UnheededNo {
+  readonly asked: Extract<UnprotectedQuestion, { readonly subject: "check" }>;
+  readonly reply: "late" | "lost";
+}
+
+// The question to the person, and what a no that came late or got lost left to say once
+// the question is gone.
 function UnprotectedAnswer({
   question,
   runId,
@@ -402,7 +411,15 @@ function UnprotectedAnswer({
   readonly statusRef: RefObject<HTMLElement | null>;
 }): ReactNode {
   // The question leaves before Keiko's reply is here, so what the reply says is kept beside it.
-  const [lateNoRun, setLateNoRun] = useState<string>();
+  const [unheeded, setUnheeded] = useState<UnheededNo>();
+  const close = (): void => setUnheeded(undefined);
+  const answered =
+    (asked: UnprotectedQuestion): OnUnprotectedAnswered =>
+    (decision, reply) => {
+      const missed = decision === "decline" && (reply === "late" || reply === "lost");
+      setUnheeded(missed && asked.subject === "check" ? { asked, reply } : undefined);
+    };
+  const notice = unheeded?.asked.runId === runId ? unheeded : undefined;
   return (
     <>
       {question === undefined ? null : (
@@ -410,13 +427,19 @@ function UnprotectedAnswer({
           key={question.subject === "run" ? question.requestId : question.runId}
           question={question}
           focusAfter={statusRef}
-          onLateNo={() => setLateNoRun(runId)}
+          onAnswered={answered(question)}
         />
       )}
-      {lateNoRun !== undefined && lateNoRun === runId ? (
-        <CodingWorkbenchLateNoNotice
+      {notice?.reply === "late" ? (
+        <CodingWorkbenchLateNoNotice focusAfter={statusRef} onClose={close} />
+      ) : null}
+      {/* While the question is open it says itself that the answer got lost. */}
+      {notice?.reply === "lost" && question === undefined ? (
+        <CodingWorkbenchLostNoNotice
+          question={notice.asked}
           focusAfter={statusRef}
-          onClose={() => setLateNoRun(undefined)}
+          onAnswered={answered(notice.asked)}
+          onClose={close}
         />
       ) : null}
     </>
