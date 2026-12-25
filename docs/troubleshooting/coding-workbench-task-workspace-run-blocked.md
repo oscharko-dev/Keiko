@@ -139,7 +139,7 @@ before you go on. Keiko never sends it again by itself.
 
 **Symptom**
 
-The run starts, the agent reads the workspace and asks for the edit approval, and after "Approve
+The run starts, the agent reads the workspace and asks for the edit approval, and after "Allow
 once" the timeline shows `keiko_changeset_edit · Failed`; the agent submits the same change again.
 Or the edit lands but `keiko_verification · Failed` follows every approval and the agent reports
 that the test runner returned `WORKSPACE_TRUST_REQUIRED` or `PROJECT_NOT_FOUND`. Before either, the
