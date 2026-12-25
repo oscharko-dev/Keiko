@@ -918,14 +918,14 @@
           <p>
             Everything Keiko can show about a thing is reachable, and nothing is shown before it is
             asked for. Results from GitHub and Jira, the Overview and every new form are drawn the
-            same way at every depth (proposals, not built) (the Workbench's turn summary and run
-            rows are older and not rebuilt yet): <span class="cls">.c-fold</span> in
+            same way at every depth: <span class="cls">.c-fold</span> in
             <span class="cls">components.css</span>, opened by <span class="cls">fold.js</span>.
           </p>
           <p>
             Owner decision 2026-12-25: every result card in Chat and the Workbench takes this form,
-            a step that asks the person included. The form is decided; "not built" above refers to
-            the product code, which follows separately.
+            a step that asks the person included. The form is decided and not built yet: the product
+            code follows separately, and the Workbench's turn summary and run rows are older and not
+            redrawn yet.
           </p>
           <ul>
             <li>
@@ -939,7 +939,8 @@
             <li>One more click shows one item, with one plain sentence on what went wrong.</li>
             <li>
               The innermost level holds the original: log, diff, text written elsewhere, the link
-              out. Nowhere else.
+              out. Nowhere else, with one exception: a step that asks the person keeps what goes out
+              on its own level.
             </li>
             <li>
               The most serious problem rises to the closed line by itself (<span class="cls"
