@@ -42,6 +42,22 @@ const RELATIONSHIP = {
   etag: 1,
 };
 
+// What the walk of the shown relationship answers: it always holds that relationship with both of its
+// endpoints, and here one more relationship to a third endpoint, which is the impact.
+const IMPACTED = {
+  ...RELATIONSHIP,
+  id: `rel-next-${ENDPOINT_ID}`,
+  source: RELATIONSHIP.target,
+  target: { kind: "workspace-path", id: "src/components/relationship_impact_card_of_the_panel.ts" },
+};
+const DEPENDENCIES = {
+  rootRelationshipId: RELATIONSHIP.id,
+  depthReached: 2,
+  truncated: false,
+  relationships: [RELATIONSHIP, IMPACTED],
+  endpoints: [RELATIONSHIP.source, RELATIONSHIP.target, IMPACTED.target],
+};
+
 const HEALTH = {
   checkedAt: 1_760_000_000_000,
   truncated: false,
@@ -70,8 +86,7 @@ async function stubRelationships(page: Page): Promise<void> {
     } else if (path === `/api/relationships/${RELATIONSHIP.id}`) {
       await route.fulfill({ json: { relationship: RELATIONSHIP } });
     } else if (path.endsWith("/dependencies")) {
-      const report = { rootRelationshipId: RELATIONSHIP.id, depthReached: 1, truncated: false };
-      await route.fulfill({ json: { report: { ...report, relationships: [], endpoints: [] } } });
+      await route.fulfill({ json: { report: DEPENDENCIES } });
     } else if (path.endsWith("/explain")) {
       await route.fulfill({ json: { decision: { allowed: true, reasons: [] }, lifecycle: [] } });
     } else {
@@ -118,6 +133,15 @@ for (const width of [360, 700]) {
     await expect(frame.getByText("Kardinalität")).toBeVisible();
     // The clicked row stays where it was: selecting never resizes the list.
     expect(await listPane.boundingBox()).toEqual(before);
+    expect(await unreadable(frame)).toEqual([]);
+
+    await frame.getByTestId("view-impact-btn").click();
+    for (const direction of ["impact-downstream", "impact-upstream"]) {
+      const impact = frame.getByTestId(direction);
+      await expect(impact.getByText(`workspace-path: ${IMPACTED.target.id}`)).toBeVisible();
+      await impact.locator("summary").click();
+      await expect(impact.getByRole("button")).toBeVisible();
+    }
     expect(await unreadable(frame)).toEqual([]);
 
     await frame.getByRole("button", { name: /health|integrität|graph/iu }).click();

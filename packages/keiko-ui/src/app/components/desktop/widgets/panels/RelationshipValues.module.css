@@ -1,4 +1,4 @@
-/* One detail row of the Relationships inspector and the graph health panel. */
+/* One detail row of the Relationships inspector, its impact card and the graph health panel. */
 .cmpRow {
   gap: var(--space-3);
 }
