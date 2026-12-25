@@ -201,6 +201,9 @@ function rowFor(
 }
 
 /** A start check that goes on until its caller gives it up, as the real one does. */
+// The answer to that question is one state of the whole process: no test leaves its own to the next.
+beforeEach(resetUnguardedChoice);
+
 function untilAborted(
   signal: AbortSignal | undefined,
   entered: (value: undefined) => void,
@@ -4138,8 +4141,6 @@ describe("CodingRuntimeOrchestrator", () => {
   });
 
   describe("a start that would work without the Windows sandbox", () => {
-    beforeEach(resetUnguardedChoice);
-
     it("asks before the start becomes a run and takes the same request after the yes", async () => {
       const confirmRunProtection = vi.fn((): Promise<void> =>
         Promise.resolve().then(() => {
@@ -4176,16 +4177,17 @@ describe("CodingRuntimeOrchestrator", () => {
 
     it("starts nothing when the person leaves while the check goes on", async () => {
       const left = new AbortController();
-      const f = fixtureFrom({
-        confirmRunProtection: () => {
-          left.abort();
-          return Promise.resolve();
-        },
+      const confirm = vi.fn<ConfirmRunProtection>(() => {
+        left.abort();
+        return Promise.resolve();
       });
-      await expect(f.orchestrator.start(start, undefined, left.signal)).resolves.toMatchObject({
-        ok: false,
-        startAbandoned: true,
-      });
+      const f = fixtureFrom({ confirmRunProtection: confirm });
+      const result = await f.orchestrator.start(start, "corr-left", left.signal);
+      expect(result).toMatchObject({ ok: false, startAbandoned: true });
+      // Refused before the start took a run id, a task claim and a workspace reservation.
+      expect(result).not.toHaveProperty("runId");
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "corr-left");
+      expect(confirm.mock.calls[0]?.[0]?.aborted).toBe(true);
       expect(f.manager.start).not.toHaveBeenCalled();
       expect(f.rows.size).toBe(0);
     });
@@ -4284,19 +4286,41 @@ describe("CodingRuntimeOrchestrator", () => {
       const [left, session] = [new AbortController(), new AbortController()];
       const entered = deferred<undefined>();
       asks.mockImplementation((signal) => untilAborted(signal, entered.resolve));
+      const preparePrevious = vi.fn(() => Promise.resolve(true));
       const pending = f.orchestrator.retry(
         "run-1",
         { ...start, requestId: "request-2" },
         "corr-retry",
         left.signal,
         { signal: session.signal, isCurrent: () => !session.signal.aborted },
+        preparePrevious,
       );
       await entered.promise;
+      expect(asks).toHaveBeenLastCalledWith(expect.any(AbortSignal), "corr-retry");
       if (cause === "Keiko shuts down") await f.orchestrator.shutdown();
       else (cause === "the person leaves" ? left : session).abort();
       await expect(pending).resolves.toMatchObject({ ok: false, failureCode });
+      expect(preparePrevious).not.toHaveBeenCalled();
       expect(f.manager.start).toHaveBeenCalledOnce();
       expect(f.rows.size).toBe(1);
+    });
+
+    it("begins no check for a Retry that was still queued when Keiko shut down", async () => {
+      const asks = vi.fn<ConfirmRunProtection>(() => Promise.resolve());
+      const f = fixtureFrom({ confirmRunProtection: asks });
+      await f.orchestrator.start(start);
+      await f.orchestrator.startupReconcile();
+      const entered = deferred<undefined>();
+      asks.mockClear();
+      asks.mockImplementation((signal) => untilAborted(signal, entered.resolve));
+      const retry = (requestId: string): ReturnType<typeof f.orchestrator.retry> =>
+        f.orchestrator.retry("run-1", { ...start, requestId });
+      const [checked, queued] = [retry("request-2"), retry("request-3")];
+      await entered.promise;
+      await f.orchestrator.shutdown();
+      const refused = { ok: false, failureCode: "runtime-unavailable" };
+      await expect(Promise.all([checked, queued])).resolves.toMatchObject([refused, refused]);
+      expect(asks).toHaveBeenCalledOnce();
     });
 
     it("hands on an error that is not the question", async () => {

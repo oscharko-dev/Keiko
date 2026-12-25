@@ -2813,6 +2813,8 @@ export class CodingRuntimeOrchestrator {
     correlationId: string | undefined,
     left?: AbortSignal,
   ): Promise<StartRefusal | undefined> {
+    // Shutdown ends only the check it finds: a start still queued then must not begin another one.
+    if (this.shutdownBegan()) return { ok: false, failureCode: "runtime-unavailable" };
     const admission = this.beginStartAdmission(left);
     try {
       return await this.unprotectedStartRefusal(correlationId);
