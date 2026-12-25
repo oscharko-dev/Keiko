@@ -35,6 +35,7 @@ import { notifyGitRepositoryStateInvalidated } from "./git-repository-state-even
 import { resetSharedEventSourcesForTests } from "./sharedEventSource";
 import { notifyWorkspaceFileMutated } from "./workspace-file-events";
 import selectableTextStyles from "./shared/selectableText.module.css";
+import { markAppSessionChanged } from "@/lib/app-session-state";
 import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 
 function selectableTextClass(name: keyof typeof selectableTextStyles): string {
@@ -4327,6 +4328,19 @@ describe("Files reads refused while the session was gone", () => {
     await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
     expect(screen.queryByText(/not connected/u)).not.toBeInTheDocument();
+  });
+
+  it("goes on saying it while the folder is still refused although the session was confirmed", async () => {
+    vi.mocked(fetchFilesTree).mockReset().mockRejectedValue(refused);
+    const { rerender } = render(<FilesWidget root="/repo" />);
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    // Another read's repair confirms the session and tells nobody; the window draws itself again.
+    act(() => {
+      markAppSessionChanged();
+    });
+    rerender(<FilesWidget root="/repo" />);
+
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
   });
 
   it("says the wait once, however many open folders were refused", async () => {

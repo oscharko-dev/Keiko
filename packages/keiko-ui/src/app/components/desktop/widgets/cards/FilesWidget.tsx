@@ -602,7 +602,8 @@ function FilesSessionWait({
   if (!Object.values(directories).some((state) => state.sessionWait === true)) return null;
   return (
     <div className={presentationStyles.cmpSessionWait}>
-      <BrowserSessionWait />
+      {/* A folder that is still refused keeps the notice; its next answer takes it away. */}
+      <BrowserSessionWait holds />
     </div>
   );
 }
