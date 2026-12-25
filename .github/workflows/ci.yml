@@ -1874,9 +1874,6 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  # Checks our own Mac proves for exactly this tree (docs/qa/local-ci.md). Verifier and register are
-  # dev's
-
   # Who answers the macOS leg of cross-platform-smoke: our Mac, by a signed proof, or a hosted Mac.
   # The Mac proves a head after its push, so a pull request waits here for the proof, at most the
   # minutes below; without one a hosted Mac does the leg. `dev` does not wait. The way back is the
@@ -1907,7 +1904,10 @@ jobs:
           git fetch --quiet --no-tags origin refs/heads/dev
           if git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"; then
             node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --await mac-arm64-smoke --wait-minutes "$WAIT_MINUTES"
-          fi.
+          fi
+
+  # Checks our own Mac proves for exactly this tree (docs/qa/local-ci.md). Verifier and register are
+  # dev's.
   mac-proof:
     name: Mac proof
     needs: verified-tree
