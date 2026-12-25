@@ -6744,9 +6744,30 @@ describe("coding sidecar gateway turn failure projection", () => {
         body: { error: { code: "context_length_exceeded" } },
       });
       expect(JSON.stringify(result)).not.toContain(error.message);
+      expect(turnFailedLine(sink.events)).toMatchObject({ errorKind: "validation-failed" });
       expect(turnFailedLine(sink.events)?.extra).toMatchObject({
         failureCode: "context-overflow",
         runtimeRetry: "refused",
+      });
+    });
+
+    it("names a conversation over the profile's message count as too long", async () => {
+      const sink = captureServerLog("warn");
+      const result = await handleCodingSidecarGatewayChatCompletions(
+        routeContext({
+          messages: Array.from({ length: profileMaxInputMessages() + 1 }, () => ({
+            role: "user",
+            content: "synthetic",
+          })),
+        }),
+        {
+          ...depsValue(configValue(provider(), capability())),
+          codingRuntimeOrchestrator: runningOrchestrator,
+        },
+      );
+      expect(result).toMatchObject({ body: { error: { code: "context_length_exceeded" } } });
+      expect(turnFailedLine(sink.events)?.extra).toMatchObject({
+        failureCode: "context-overflow",
       });
     });
 

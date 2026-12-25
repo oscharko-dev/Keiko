@@ -1984,7 +1984,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.turnFailure.invalid-tool-call":
     "The model made no valid tool call on any attempt: it either sent arguments that do not match the tool or wrote the call as plain text. The provider answered, so this is not a connection problem. Retry the turn; if it repeats, rephrase the task or choose another model.",
   "codingWorkbench.event.turnFailure.context-overflow":
-    "The conversation is too long for this model. Keiko shortens the history and goes on. If the run ends here, start a new coding task, shorten the task or its attachments, or choose a model with a larger context window.",
+    "The conversation is too long for this model, and shortening its history was not enough. Start a new coding task, shorten the task or its attachments, or choose a model with a larger context window.",
   "codingWorkbench.event.turnCause.context-overflow":
     "The conversation is too long for this model.",
   "codingWorkbench.event.turnCause.provider-failed":

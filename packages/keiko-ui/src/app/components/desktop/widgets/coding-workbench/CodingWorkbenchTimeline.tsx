@@ -3466,6 +3466,8 @@ function eventTone(event: CodingWorkbenchRuntimeSseEvent): "attention" | "routin
 function eventAttentionSeverity(event: CodingWorkbenchRuntimeSseEvent): "warning" | "error" {
   // #4878: a governed check that did not start remains an actionable verification gap.
   if (event.kind === "status" && runEndedUnchecked(event)) return "warning";
+  // keiko-lab #54: the person can act on a too long conversation, and the runtime may recover.
+  if (event.kind === "runtime-event" && event.failureCode === "context-overflow") return "warning";
   const summary = event.kind === "runtime-event" ? event.verificationSummary : undefined;
   return summary !== undefined && verificationCounts(summary).failed === 0 ? "warning" : "error";
 }

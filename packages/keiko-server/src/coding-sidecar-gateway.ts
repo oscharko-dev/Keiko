@@ -3262,7 +3262,7 @@ function logGatewayTurnFailure(
       CODING_SIDECAR_GATEWAY_TURN_FAILED_OPERATION,
       {
         ...gatewayDiagnosticCorrelation(ctx, runId),
-        errorKind: failureCode === "turn-rejected" ? "validation-failed" : "unavailable",
+        errorKind: isRequestRefusal(failureCode) ? "validation-failed" : "unavailable",
       },
       {
         runId,
@@ -3286,6 +3286,11 @@ function logGatewayTurnFailure(
       },
     ),
   );
+}
+
+// The request itself was refused: nothing was unavailable.
+function isRequestRefusal(failureCode: CodingWorkbenchTurnFailureCode): boolean {
+  return failureCode === "turn-rejected" || failureCode === "context-overflow";
 }
 
 // The causes the buffered and the streamed path name the same way. Both output-budget exhaustion

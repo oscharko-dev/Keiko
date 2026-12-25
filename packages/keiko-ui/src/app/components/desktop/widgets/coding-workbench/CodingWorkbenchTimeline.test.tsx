@@ -1481,6 +1481,25 @@ describe("CodingWorkbenchTimeline", () => {
     expect(rows[2]).not.toHaveTextContent("runtime-failed");
   });
 
+  // keiko-lab #54: a too long conversation is amber, not red; the runtime may recover from it.
+  it("marks a too long conversation as a warning", () => {
+    const overflow: CodingWorkbenchRuntimeSseEvent = {
+      ...event(5),
+      kind: "runtime-event",
+      eventKind: "failure-redacted",
+      failureCode: "context-overflow",
+    };
+    const { container } = render(
+      <Timeline
+        events={[overflow]}
+        activity={activityLike(feedWithRepeatedTools())}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    const row = container.querySelector("[data-timeline-kind][data-severity]");
+    expect(row).toHaveAttribute("data-severity", "warning");
+  });
+
   // F9 (#3873, live Gemma qualification): a run its time limit ended read "The model or a
   // Workbench guard rejected this turn" and then "The coding run ended with an internal error". The
   // settled failure now names the exhausted time limit with its next step, and nothing on the
