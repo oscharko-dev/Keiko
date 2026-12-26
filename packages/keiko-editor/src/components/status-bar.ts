@@ -68,6 +68,10 @@ export type EditorStatusTone = "default" | "accent" | "warn" | "error";
 export interface EditorStatusRun {
   readonly label: string;
   readonly busy: boolean;
+  /** Set for an outcome that is a failure or waits on the person. */
+  readonly tone?: "warn" | "error" | undefined;
+  /** An outcome that stays and was announced already: shown, and left out of the live summary. */
+  readonly announced?: boolean | undefined;
 }
 
 /** Content-free debug lifecycle projection; values, frames, output, and targets never enter the bar. */
@@ -302,8 +306,8 @@ function runField(run: EditorStatusRun | undefined): EditorStatusField | null {
     id: "run",
     label: run.label,
     ariaLabel: run.label,
-    tone: run.busy ? "accent" : "default",
-    live: true,
+    tone: run.tone ?? (run.busy ? "accent" : "default"),
+    live: run.announced !== true,
     assertive: false,
   };
 }

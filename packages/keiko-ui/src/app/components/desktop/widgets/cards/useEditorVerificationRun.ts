@@ -31,11 +31,11 @@ import {
   type DirectStreamAdmission,
 } from "../../../../../lib/browser-stream-capacity";
 import { reportClientDiagnostic } from "../../../../../lib/client-diagnostics";
-import { readStoredLocale } from "../../../../../lib/i18n";
 import {
-  translateOptionalWidget,
+  useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
 } from "../../../../../lib/optional-widget-i18n";
+import type { OptionalWidgetMessageKey } from "../../../../../lib/i18n-messages.optional.en";
 import { createSameOriginApiEventSource } from "../../../../../lib/safe-event-source";
 import { verificationVerdictLabel } from "../../../../../lib/verification-verdict";
 import {
@@ -59,9 +59,15 @@ const MUTATION_HEADERS = {
   "X-Keiko-CSRF": "1",
 } as const;
 
+// The level of an outcome that stays (design-system/messages.html): a failed check is an error, a
+// check that could not start, was not complete or waits on the person is a warning. A confirmation has no level and goes by itself.
+type OutcomeTone = "warn" | "error";
+
 interface EditorVerificationStatusRun {
   readonly label: string;
   readonly busy: boolean;
+  readonly tone?: OutcomeTone | undefined;
+  readonly announced?: boolean | undefined;
 }
 
 export interface EditorVerificationRunControls {
@@ -76,6 +82,8 @@ export interface EditorVerificationRunControls {
   readonly runFileTests: (forFile?: string) => void;
   readonly runWorkspaceVerification: (kind: VerificationKind) => void;
   readonly cancelVerification: () => void;
+  /** Closes an outcome that stays in the status bar. */
+  readonly dismissStatus: () => void;
   readonly trustWorkspaceScripts: () => Promise<boolean>;
   readonly revokeWorkspaceScriptTrust: () => Promise<boolean>;
 }
@@ -87,20 +95,72 @@ export interface UseEditorVerificationRunOptions {
 
 interface SharedRunState {
   readonly running: boolean;
-  readonly label: string;
+  /** Read at render time, so that a status that stays follows a change of language. */
+  readonly text: StatusText;
+  readonly tone?: OutcomeTone | undefined;
+  /** An outcome that stays left the live summary after it was announced. */
+  readonly announced?: boolean | undefined;
+  /** What ends or re-words a blocked status: the catalog's reason, or a trust change going through. */
+  readonly unblockedBy?:
+    { readonly kind: VerificationKind; readonly reason: BlockedReason } | "trust" | undefined;
+  /** The check outcome a blocked status covers; it is back once that status is gone. */
+  readonly over?: SharedRunState | undefined;
+  /** A start that failed: it says that no check ran, and no later status brings it back. */
+  readonly notRun?: true;
 }
 
-// Issue #2212 fix-up (Epic #2092): how long a terminal result's {label, busy} owns a project's status
-// slot before it is dismissed back to IDLE, letting the status bar fall back to test-generation status
-// (or any other consumer) again. Without this, the label from a single finished run would otherwise
-// mask every later status update for the rest of the session.
+// Issue #2212 fix-up (Epic #2092): how long a confirmation (passed, cancelled) owns a project's
+// status slot before it goes back to IDLE, so that it does not stand there for the rest of the session.
+// An outcome with a level stays; `showOutcome` says what ends it.
 const VERIFICATION_STATUS_DISMISS_DELAY_MS = 4_000;
 const EVENT_SOURCE_READY_TIMEOUT_MS = 10_000;
 const EVENT_SOURCE_RECONNECT_INITIAL_DELAY_MS = 1_000;
 const EVENT_SOURCE_RECONNECT_MAX_DELAY_MS = 4_000;
 const EVENT_SOURCE_MAX_RECONNECT_ATTEMPTS = 3;
 const TERMINAL_EVENT_RECONCILIATION_TIMEOUT_MS = 10_000;
-const IDLE: SharedRunState = { running: false, label: "" };
+const IDLE: SharedRunState = { running: false, text: () => "" };
+
+// The words of a status, translated when it is rendered and not when it happens.
+type StatusText = (t: OptionalWidgetTranslate) => string;
+
+function verdictText(t: OptionalWidgetTranslate, verdict: string): string {
+  return t("verificationVerdict.status", { verdict });
+}
+
+const STEP_KEYS: ReadonlyMap<string, OptionalWidgetMessageKey> = new Map([
+  ["test", "editorVerification.kind.test"],
+  ["targeted-test", "editorVerification.kind.targetedTest"],
+  ["typecheck", "editorVerification.kind.typecheck"],
+  ["lint", "editorVerification.kind.lint"],
+  ["build", "editorVerification.kind.build"],
+]);
+
+// A step a newer server names is shown as it is rather than hidden.
+function stepName(t: OptionalWidgetTranslate, kind: string): string {
+  const key = STEP_KEYS.get(kind);
+  return key === undefined ? kind : t(key);
+}
+
+function cancelledStatus(): SharedRunState {
+  return {
+    running: false,
+    text: (t) => verdictText(t, t("verificationVerdict.cancelled")),
+  };
+}
+
+function reportTone(report: VerificationReport): OutcomeTone | undefined {
+  switch (report.overallStatus) {
+    case "passed":
+    case "cancelled":
+      return undefined;
+    // A check that was refused or did not run is no failure (verificationOverallStatus).
+    case "denied":
+    case "skipped":
+      return "warn";
+    default:
+      return "error";
+  }
+}
 
 interface ProjectRunState {
   state: SharedRunState;
@@ -112,6 +172,8 @@ interface ProjectRunState {
   terminalReconciliationTimer: ReturnType<typeof setTimeout> | null;
   startToken: number | null;
   startSequence: number;
+  // The check outcome a start replaced with "starting…": it returns when no check comes to run.
+  covered: SharedRunState | undefined;
   cancelRequested: boolean;
   cancelInFlightRunId: string | null;
   // True from the moment the start POST is sent until it settles: a cancel after that point must go
@@ -151,6 +213,7 @@ function projectState(root: string): ProjectRunState {
       terminalReconciliationTimer: null,
       startToken: null,
       startSequence: 0,
+      covered: undefined,
       cancelRequested: false,
       cancelInFlightRunId: null,
       startPostInFlight: false,
@@ -170,7 +233,8 @@ function pruneIfIdle(root: string): void {
     entry.activeRunId === null &&
     entry.startToken === null &&
     entry.dismissTimer === null &&
-    entry.terminalReconciliationTimer === null
+    entry.terminalReconciliationTimer === null &&
+    (entry.pendingState ?? entry.state).tone === undefined
   ) {
     projectStates.delete(root);
   }
@@ -196,6 +260,36 @@ function scheduleDismiss(root: string, entry: ProjectRunState): void {
     emit(root, entry, IDLE);
     pruneIfIdle(root);
   }, VERIFICATION_STATUS_DISMISS_DELAY_MS);
+}
+
+// The one way an outcome enters the status bar. A confirmation goes by itself; an outcome with a
+// level stays until it is closed, the next check runs or its reason is gone. It only leaves the live
+// summary, so that later saves do not announce it again.
+function showOutcome(root: string, entry: ProjectRunState, next: SharedRunState): void {
+  emit(root, entry, next);
+  if (next.tone === undefined) scheduleDismiss(root, entry);
+  else scheduleQuiet(root, entry, next);
+}
+
+function scheduleQuiet(root: string, entry: ProjectRunState, shown: SharedRunState): void {
+  clearDismissTimer(entry);
+  entry.dismissTimer = setTimeout(() => {
+    entry.dismissTimer = null;
+    if ((entry.pendingState ?? entry.state) === shown) {
+      emit(root, entry, { ...shown, announced: true });
+    }
+    pruneIfIdle(root);
+  }, VERIFICATION_STATUS_DISMISS_DELAY_MS);
+}
+
+/** Takes an outcome that stays out of the status bar, when `ends` says it is over. */
+function endOutcome(root: string, ends: (state: SharedRunState) => boolean): void {
+  const entry = projectStates.get(root);
+  if (entry === undefined) return;
+  const current = entry.pendingState ?? entry.state;
+  if (current.tone === undefined || !ends(current)) return;
+  clearDismissTimer(entry);
+  emit(root, entry, current.over === undefined ? IDLE : { ...current.over, announced: true });
 }
 
 function subscribe(root: string, listener: () => void): () => void {
@@ -230,36 +324,50 @@ function emit(root: string, entry: ProjectRunState, next: SharedRunState): void 
   });
 }
 
-// The store lives outside every component, so the language is read when the run ends.
-function verdictLabel(report: VerificationReport): string {
-  const locale = readStoredLocale();
-  const t: OptionalWidgetTranslate = (key, values) => translateOptionalWidget(locale, key, values);
-  const verdict = verificationVerdictLabel(t, report.overallStatus, report.counts.skipped);
-  return t("verificationVerdict.status", { verdict });
+function verdictLabel(t: OptionalWidgetTranslate, report: VerificationReport): string {
+  return verdictText(t, verificationVerdictLabel(t, report.overallStatus, report.counts.skipped));
 }
 
 function labelFor(event: EditorVerificationEvent): SharedRunState & { readonly terminal: boolean } {
   switch (event.kind) {
     case "run-started":
-      return { running: true, label: "Verification: starting…", terminal: false };
+      return {
+        running: true,
+        text: (t) => t("editorVerification.starting"),
+        terminal: false,
+      };
     case "step-started":
-      return { running: true, label: `Verification: ${event.stepKind}…`, terminal: false };
+      return {
+        running: true,
+        text: (t) => t("editorVerification.step", { step: stepName(t, event.stepKind) }),
+        terminal: false,
+      };
     case "step-completed":
       return {
         running: true,
-        label: `Verification: ${event.stepKind} ${event.status}`,
+        text: (t) =>
+          t("editorVerification.stepDone", {
+            step: stepName(t, event.stepKind),
+            status: verificationVerdictLabel(t, event.status, 0),
+          }),
         terminal: false,
       };
     case "run-completed":
       return {
         running: false,
-        label: verdictLabel(event.report),
+        text: (t) => verdictLabel(t, event.report),
+        tone: reportTone(event.report),
         terminal: true,
       };
     case "run-cancelled":
-      return { running: false, label: "Verification: cancelled", terminal: true };
+      return { ...cancelledStatus(), terminal: true };
     case "run-failed":
-      return { running: false, label: "Verification: failed", terminal: true };
+      return {
+        running: false,
+        text: (t) => verdictText(t, t("verificationVerdict.failed")),
+        tone: "error",
+        terminal: true,
+      };
   }
 }
 
@@ -302,9 +410,6 @@ function settleTerminalRun(root: string, entry: ProjectRunState, runId: string):
   if (entry.cancelInFlightRunId !== runId) entry.cancelInFlightRunId = null;
   projectIdByRunId.delete(runId);
   if (!hasActiveRun()) closeSharedSource();
-  // Issue #2212 fix-up: dismiss the terminal label after a short delay so it does not permanently
-  // mask a later status update (e.g. test-generation) in the project's shared status-bar `run` slot.
-  scheduleDismiss(root, entry);
 }
 
 function onEvent(event: EditorVerificationEvent): void {
@@ -315,14 +420,16 @@ function onEvent(event: EditorVerificationEvent): void {
   // authoritative source of the report, so the problems store never opens a second stream.
   if (event.kind === "run-completed") setVerificationReport(root, event.report);
   const view = labelFor(event);
+  const next = { running: view.running, text: view.text, tone: view.tone };
   if (view.terminal) {
     rootsAwaitingFreshTerminal.delete(root);
     setVerificationSourceHealth(root, "healthy");
     settleTerminalRun(root, entry, event.runId);
+    showOutcome(root, entry, next);
   } else {
     scheduleTerminalReconciliation(root, entry);
+    emit(root, entry, next);
   }
-  emit(root, entry, { running: view.running, label: view.label });
 }
 
 function onMessage(message: MessageEvent<string>): void {
@@ -364,9 +471,8 @@ function reconcileActiveRunAfterSourceFailure(root: string, entry: ProjectRunSta
   entry.startToken = null;
   entry.cancelRequested = false;
   entry.cancelInFlightRunId = null;
-  clearDismissTimer(entry);
-  emit(root, entry, { running: false, label: "Verification: status unknown" });
-  scheduleDismiss(root, entry);
+  const text: StatusText = (t) => t("editorVerification.statusUnknown");
+  showOutcome(root, entry, { running: false, text, tone: "warn" });
   if (!hasActiveRun()) closeSharedSource();
 }
 
@@ -437,10 +543,9 @@ function armSharedSourceReadyTimer(): void {
   }, EVENT_SOURCE_READY_TIMEOUT_MS);
 }
 
-const WAITING_FOR_CONNECTION_LABEL = "Verification: waiting for a free connection";
 // The status each waiting root had before the wait, so a wait that ends, with or without an
-// admission, puts back exactly what it replaced.
-const waitingRoots = new Map<string, SharedRunState>();
+// admission, puts back exactly what it replaced, and the waiting status that replaced it.
+const waitingRoots = new Map<string, { previous: SharedRunState; shown: SharedRunState }>();
 // A wait episode is on: a root that starts a run during it joins it.
 let waitEpisodeActive = false;
 
@@ -449,8 +554,13 @@ let waitEpisodeActive = false;
 function joinWait(root: string): void {
   const entry = projectStates.get(root);
   if (entry === undefined || waitingRoots.has(root)) return;
-  waitingRoots.set(root, entry.pendingState ?? entry.state);
-  emit(root, entry, { running: true, label: WAITING_FOR_CONNECTION_LABEL });
+  const waiting: StatusText = (t) => t("editorVerification.waiting");
+  const shown = {
+    running: true,
+    text: waiting,
+  };
+  waitingRoots.set(root, { previous: entry.pendingState ?? entry.state, shown });
+  emit(root, entry, shown);
 }
 
 function showWaiting(): void {
@@ -458,12 +568,12 @@ function showWaiting(): void {
   for (const root of sourceDependentRoots()) joinWait(root);
 }
 
-// A status another event already replaced is left alone: only the wait's own label is undone.
+// A status another event already replaced is left alone: only the wait's own status is undone.
 function endWaiting(): void {
-  for (const [root, previous] of waitingRoots) {
+  for (const [root, { previous, shown }] of waitingRoots) {
     const entry = projectStates.get(root);
     const current = entry?.pendingState ?? entry?.state;
-    if (entry !== undefined && current?.label === WAITING_FOR_CONNECTION_LABEL) {
+    if (entry !== undefined && current === shown) {
       emit(root, entry, previous);
     }
   }
@@ -588,10 +698,21 @@ function hasActiveRun(): boolean {
   );
 }
 
-function showTransientStatus(root: string, label: string): void {
+// The outcome a new blocked status must not lose: one that stays and follows no reason of its own.
+function coveredOutcome(state: SharedRunState): SharedRunState | undefined {
+  if (state.unblockedBy !== undefined || state.notRun === true) return state.over;
+  return state.tone === undefined ? undefined : state;
+}
+
+// A check that did not get to run waits on the person: a warning, never a failure.
+function showBlockedStatus(
+  root: string,
+  text: StatusText,
+  unblockedBy?: SharedRunState["unblockedBy"],
+): void {
   const entry = projectState(root);
-  emit(root, entry, { running: false, label });
-  scheduleDismiss(root, entry);
+  const over = coveredOutcome(entry.pendingState ?? entry.state);
+  showOutcome(root, entry, { running: false, text, tone: "warn", unblockedBy, over });
 }
 
 function failStart(root: string, entry: ProjectRunState, token: number): void {
@@ -602,7 +723,9 @@ function failStart(root: string, entry: ProjectRunState, token: number): void {
   entry.activeRunId = null;
   entry.cancelRequested = false;
   if (!hasActiveRun()) closeSharedSource();
-  showTransientStatus(root, "Verification: failed to start");
+  const text: StatusText = (t) => t("editorVerification.startFailed");
+  const failed: SharedRunState = { running: false, text, tone: "warn", notRun: true };
+  showOutcome(root, entry, { ...failed, over: entry.covered });
 }
 
 async function postRun(
@@ -668,11 +791,12 @@ function startRun(root: string, kinds: readonly VerificationKind[], targetPath?:
   const entry = projectState(root);
   if (entry.startToken !== null || entry.activeRunId !== null || entry.state.running) return;
   clearDismissTimer(entry);
+  entry.covered = coveredOutcome(entry.pendingState ?? entry.state);
   entry.startSequence += 1;
   entry.startToken = entry.startSequence;
   entry.cancelRequested = false;
   if (sharedSourceReconnectAttempts > 0) setVerificationSourceHealth(root, "reconnecting");
-  emit(root, entry, { running: true, label: "Verification: starting…" });
+  emit(root, entry, { running: true, text: (t) => t("editorVerification.starting") });
   if (waitEpisodeActive) joinWait(root);
   void startAfterStreamReady(root, kinds, entry, entry.startToken, targetPath);
 }
@@ -695,9 +819,7 @@ function acknowledgeCancel(root: string, entry: ProjectRunState, runId: string):
   rootsAwaitingFreshTerminal.delete(root);
   setVerificationSourceHealth(root, "healthy");
   if (entry.cancelInFlightRunId === runId) entry.cancelInFlightRunId = null;
-  clearDismissTimer(entry);
-  emit(root, entry, { running: false, label: "Verification: cancelled" });
-  scheduleDismiss(root, entry);
+  showOutcome(root, entry, cancelledStatus());
 }
 
 async function requestCancel(root: string, runId: string): Promise<void> {
@@ -715,7 +837,8 @@ async function requestCancel(root: string, runId: string): Promise<void> {
     acknowledgeCancel(root, entry, runId);
   } catch {
     if (entry.activeRunId === runId) {
-      emit(root, entry, { running: true, label: "Verification: cancel failed" });
+      const text: StatusText = (t) => t("editorVerification.cancelFailed");
+      emit(root, entry, { running: true, text });
     }
   } finally {
     if (entry.cancelInFlightRunId === runId) entry.cancelInFlightRunId = null;
@@ -723,14 +846,14 @@ async function requestCancel(root: string, runId: string): Promise<void> {
 }
 
 // A start still waiting for its stream slot has sent nothing: drop it locally, give the shared
-// admission back when no other root depends on it, and settle as cancelled.
+// admission back when no other root depends on it, and settle as cancelled. No check ran, so the
+// outcome of an earlier check that was still open comes back instead.
 function cancelPendingStart(root: string, entry: ProjectRunState): void {
   entry.startToken = null;
   entry.cancelRequested = false;
   if (!hasActiveRun()) closeSharedSource();
-  clearDismissTimer(entry);
-  emit(root, entry, { running: false, label: "Verification: cancelled" });
-  scheduleDismiss(root, entry);
+  if (entry.covered === undefined) showOutcome(root, entry, cancelledStatus());
+  else emit(root, entry, { ...entry.covered, announced: true });
 }
 
 function cancelRun(root: string): void {
@@ -743,7 +866,7 @@ function cancelRun(root: string): void {
   entry.cancelRequested = true;
   if (entry.activeRunId !== null) {
     clearDismissTimer(entry);
-    emit(root, entry, { running: true, label: "Verification: cancelling…" });
+    emit(root, entry, { running: true, text: (t) => t("editorVerification.cancelling") });
     void requestCancel(root, entry.activeRunId);
   }
 }
@@ -768,15 +891,46 @@ function catalogAllows(catalog: EditorVerificationCatalog | null, kind: Verifica
   return entry?.available === true && entry.trustState === "trusted";
 }
 
-function explainUnavailable(
+type BlockedReason = "trust" | "unavailable";
+
+// Why the catalog does not allow a check, or nothing when it does.
+function blockedReason(
   catalog: EditorVerificationCatalog | null,
   kind: VerificationKind,
-): string {
+): BlockedReason | undefined {
+  if (catalogAllows(catalog, kind)) return undefined;
   const entry = catalog?.kinds.find((candidate) => candidate.kind === kind);
-  if (entry?.trustState === "approval-required") {
-    return "Verification: workspace script trust required";
-  }
-  return `Verification: ${kind} unavailable`;
+  return entry?.trustState === "approval-required" ? "trust" : "unavailable";
+}
+
+function showUnavailable(root: string, kind: VerificationKind, reason: BlockedReason): void {
+  const text: StatusText = (t) =>
+    reason === "trust"
+      ? t("editorVerification.trustRequired")
+      : t("editorVerification.unavailable", { kind: stepName(t, kind) });
+  showBlockedStatus(root, text, { kind, reason });
+}
+
+// A blocked status says what the catalog says now, and goes once the check is allowed.
+function followCatalog(root: string, catalog: EditorVerificationCatalog): void {
+  const entry = projectStates.get(root);
+  const blocked = (entry?.pendingState ?? entry?.state)?.unblockedBy;
+  if (blocked === undefined || blocked === "trust") return;
+  const reason = blockedReason(catalog, blocked.kind);
+  if (reason === blocked.reason) return;
+  if (reason === undefined) endOutcome(root, () => true);
+  else showUnavailable(root, blocked.kind, reason);
+}
+
+// A trust change that went through, from any surface and also while no editor is open, ends the one
+// that had failed.
+function endFailedTrust(event: Event): void {
+  const root = workspaceTrustEventProjectId(event);
+  if (root !== null) endOutcome(root, ({ unblockedBy }) => unblockedBy === "trust");
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener(WORKSPACE_TRUST_CHANGED_EVENT, endFailedTrust);
 }
 
 async function updateWorkspaceTrust(
@@ -791,9 +945,18 @@ async function updateWorkspaceTrust(
     resetCatalog();
     return true;
   } catch {
-    showTransientStatus(root, "Verification: workspace trust update failed");
+    showBlockedStatus(root, (t) => t("editorVerification.trustFailed"), "trust");
     return false;
   }
+}
+
+// The words are translated on every render, so that a status that stays follows a change of language
+// and the arrival of that language's messages.
+function useStatusBarRun(state: SharedRunState): EditorVerificationStatusRun | null {
+  const t = useOptionalWidgetTranslate();
+  const label = state.text(t);
+  if (label.length === 0) return null;
+  return { label, busy: state.running, tone: state.tone, announced: state.announced };
 }
 
 export function useEditorVerificationRun(
@@ -867,8 +1030,9 @@ export function useEditorVerificationRun(
 
   const runKind = useCallback(
     (kind: VerificationKind, targetPath?: string): void => {
-      if (catalogAllows(catalog, kind)) startRun(root, [kind], targetPath);
-      else showTransientStatus(root, explainUnavailable(catalog, kind));
+      const reason = blockedReason(catalog, kind);
+      if (reason === undefined) startRun(root, [kind], targetPath);
+      else showUnavailable(root, kind, reason);
     },
     [catalog, root],
   );
@@ -896,6 +1060,10 @@ export function useEditorVerificationRun(
     cancelRun(root);
   }, [root]);
 
+  const dismissStatus = useCallback((): void => {
+    endOutcome(root, () => true);
+  }, [root]);
+
   const trustWorkspaceScripts = useCallback(async (): Promise<boolean> => {
     return root.length > 0 ? updateWorkspaceTrust(root, "grant", () => setCatalog(null)) : false;
   }, [root]);
@@ -904,10 +1072,12 @@ export function useEditorVerificationRun(
     return root.length > 0 ? updateWorkspaceTrust(root, "revoke", () => setCatalog(null)) : false;
   }, [root]);
 
-  const statusBarRun = useMemo<EditorVerificationStatusRun | null>(
-    () => (state.label.length === 0 ? null : { label: state.label, busy: state.running }),
-    [state],
-  );
+  // A blocked status follows each catalog answer.
+  useEffect(() => {
+    if (catalog !== null) followCatalog(root, catalog);
+  }, [root, catalog]);
+
+  const statusBarRun = useStatusBarRun(state);
 
   return {
     verificationRunning: state.running,
@@ -918,6 +1088,7 @@ export function useEditorVerificationRun(
     runFileTests,
     runWorkspaceVerification,
     cancelVerification,
+    dismissStatus,
     trustWorkspaceScripts,
     revokeWorkspaceScriptTrust,
   };
