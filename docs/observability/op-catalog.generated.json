@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "170764f9a0042ba2babe29328750406e72fb39f9a6a8337f6351d70c818e8987",
+    "catalogDigest": "0a0e0ad36c0078ca42138ff7df972934f92d0c5eb03219ec217b63b31aa6855f",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -6622,8 +6622,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.completed.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:877",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1254"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:878",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1255"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -6686,10 +6686,10 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.failed.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:784",
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:785",
         "emitterSites": [
-          "packages/keiko-cli/src/uninstall.ts:938",
-          "packages/keiko-cli/src/uninstall.ts:1082"
+          "packages/keiko-cli/src/uninstall.ts:939",
+          "packages/keiko-cli/src/uninstall.ts:1083"
         ]
       },
       {
@@ -6781,8 +6781,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.handoff.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:837",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1154"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:838",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1155"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -6846,8 +6846,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.started.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:745",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:977"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:746",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:978"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54715,7 +54715,7 @@
         "proofIds": ["process.heartbeat.resources", "process.heartbeat.event-loop"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-cli/src/ui.ts:100",
-        "emitterSites": ["packages/keiko-cli/src/ui.ts:1277"]
+        "emitterSites": ["packages/keiko-cli/src/ui.ts:1284"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54862,7 +54862,7 @@
         "proofIds": ["process.started.runtime", "process.started.configuration"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-cli/src/ui.ts:128",
-        "emitterSites": ["packages/keiko-cli/src/ui.ts:1413"]
+        "emitterSites": ["packages/keiko-cli/src/ui.ts:1420"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -59888,6 +59888,94 @@
         "proofIds": ["security.state-file.path-refused.emitted-line"],
         "registrationSite": "packages/keiko-cli/src/security-log.ts:154",
         "emitterSites": ["packages/keiko-cli/src/security-log.ts:186"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "category": "security",
+        "owner": "keiko-cli",
+        "emitter": "state-folder-trust.emitStateFolderRemembered",
+        "causal": "none",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["state-folder-untrusted"],
+        "releaseImpact": "patch",
+        "op": "security.state-folder.remember",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["created", "named", "answered", "flagged"]
+          }
+        },
+        "proofIds": ["security.state-folder.remember.emitted-line"],
+        "registrationSite": "packages/keiko-cli/src/state-folder-trust.ts:141",
+        "emitterSites": ["packages/keiko-cli/src/state-folder-trust.ts:221"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "category": "security",
+        "owner": "keiko-cli",
+        "emitter": "state-folder-trust.emitStateFolderDecision",
+        "causal": "none",
+        "lifecycle": "failure",
+        "analyzerProjection": "failure-cluster",
+        "failureClasses": ["state-folder-untrusted"],
+        "releaseImpact": "patch",
+        "op": "security.state-folder.trust",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "decision": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "declined",
+              "no-terminal",
+              "linked-refused",
+              "record-failed",
+              "foreign-content"
+            ]
+          },
+          "causeChain": {
+            "type": "string-array",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxItems": 5,
+            "maxLength": 64
+          },
+          "frames": {
+            "type": "string-array",
+            "dataClass": "opaque-id",
+            "required": false,
+            "maxItems": 8,
+            "maxLength": 512
+          }
+        },
+        "proofIds": ["security.state-folder.trust.emitted-line"],
+        "registrationSite": "packages/keiko-cli/src/state-folder-trust.ts:104",
+        "emitterSites": ["packages/keiko-cli/src/state-folder-trust.ts:213"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -66556,7 +66644,7 @@
         "proofIds": ["update.runtime.legacy-import-deferred.reason"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-cli/src/ui.ts:252",
-        "emitterSites": ["packages/keiko-cli/src/ui.ts:1710"]
+        "emitterSites": ["packages/keiko-cli/src/ui.ts:1717"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -80842,6 +80930,36 @@
       {
         "contractKind": "activity-log-failure-class",
         "schemaVersion": 1,
+        "failureClass": "state-folder-untrusted",
+        "requiredProductSurfaces": ["keiko-cli"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": ["security.state-folder.remember"],
+          "end": [],
+          "failure": ["security.state-folder.trust"],
+          "loss": []
+        },
+        "requiredCausalOperations": [],
+        "requiredLossOperations": [],
+        "requiredProofOperations": [
+          "security.state-folder.remember",
+          "security.state-folder.trust"
+        ],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["security.state-folder.remember"],
+        "requiredEvidenceClasses": [
+          "closed-enum",
+          "completeness-state",
+          "error-kind",
+          "loss-state",
+          "opaque-id"
+        ],
+        "requiredFrameOperations": ["security.state-folder.trust"],
+        "requiredCauseOperations": ["security.state-folder.trust"]
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
         "failureClass": "windows-system-root-refused",
         "requiredProductSurfaces": ["keiko-cli"],
         "requiredLifecycleOperations": {
@@ -81210,8 +81328,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 459,
-      "completeClassCount": 459,
+      "supportedClassCount": 460,
+      "completeClassCount": 460,
       "completeness": "complete",
       "classes": [
         {
@@ -141131,6 +141249,102 @@
           "completeness": "complete"
         },
         {
+          "failureClass": "state-folder-untrusted",
+          "requirementContract": "state-folder-untrusted",
+          "productSurfaces": ["keiko-cli"],
+          "lifecycleTransitions": ["failure", "state"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": ["security.state-folder.remember"],
+            "end": [],
+            "failure": ["security.state-folder.trust"],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "security.state-folder.remember",
+              "mode": "none"
+            },
+            {
+              "op": "security.state-folder.trust",
+              "mode": "none"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["security.state-folder.remember"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "security.state-folder.remember",
+              "owner": "keiko-cli",
+              "category": "security",
+              "lifecycle": "state",
+              "causal": "none",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["security.state-folder.remember.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "security.state-folder.trust",
+              "owner": "keiko-cli",
+              "category": "security",
+              "lifecycle": "failure",
+              "causal": "none",
+              "analyzerProjection": "failure-cluster",
+              "safeContextFields": [
+                {
+                  "name": "causeChain",
+                  "type": "string-array",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
+                  "name": "decision",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "frames",
+                  "type": "string-array",
+                  "dataClass": "opaque-id",
+                  "required": false
+                }
+              ],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "error-kind",
+                "loss-state",
+                "opaque-id"
+              ],
+              "frameCauseEvidence": {
+                "frames": true,
+                "causeChain": true
+              },
+              "proofIds": ["security.state-folder.trust.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
           "failureClass": "store-encryption-checkpoint",
           "requirementContract": "store-encryption-checkpoint",
           "productSurfaces": ["keiko-local-knowledge"],
@@ -148941,25 +149155,25 @@
     {
       "op": "cli.uninstall.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:880",
+      "site": "packages/keiko-cli/src/uninstall.ts:881",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:787",
+      "site": "packages/keiko-cli/src/uninstall.ts:788",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.handoff",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:840",
+      "site": "packages/keiko-cli/src/uninstall.ts:841",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.started",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:748",
+      "site": "packages/keiko-cli/src/uninstall.ts:749",
       "package": "keiko-cli"
     },
     {
@@ -149002,6 +149216,18 @@
       "op": "security.state-file.path-refused",
       "category": "unknown",
       "site": "packages/keiko-cli/src/security-log.ts:165",
+      "package": "keiko-cli"
+    },
+    {
+      "op": "security.state-folder.remember",
+      "category": "security",
+      "site": "packages/keiko-cli/src/state-folder-trust.ts:152",
+      "package": "keiko-cli"
+    },
+    {
+      "op": "security.state-folder.trust",
+      "category": "security",
+      "site": "packages/keiko-cli/src/state-folder-trust.ts:115",
       "package": "keiko-cli"
     },
     {
@@ -158277,6 +158503,8 @@
     "security.portable-tree-attestation.failed",
     "security.portable-tree-attestation.repeated",
     "security.state-file.path-refused",
+    "security.state-folder.remember",
+    "security.state-folder.trust",
     "security.vault.custody",
     "security.vault.entries-delete-failed",
     "security.vault.entries-deleted",
