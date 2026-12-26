@@ -34,7 +34,8 @@ produced a copied file or establish provenance for an independently supplied art
 
 LAB-0007, LAB-0180, LAB-0181, LAB-0183 and LAB-0184 use disposable copies of the Git
 fixtures. They require the enforced native command backend on macOS or Linux. Windows
-capture replay requires a configured native step supervisor. LAB-0007 adds an untracked
+capture replay is not supported: the replay passes no native step supervisor to the command
+runner, so it refuses to run. LAB-0007 adds an untracked
 file to its disposable repository and requires the same Git status check to reject it.
 
 ## Driver inputs
@@ -67,7 +68,9 @@ not a browser rendering assertion. For S5–S7 a stopped run counts only with a 
 and cancelled gateway outcome. Other cancellations fail.
 
 The nested Maven check recognizes the fixture's explicit project invocation and test method.
-The schedule check uses the npm process log as an independent counter. The customer twin records
+The schedule check uses the npm process log as an independent counter and counts the npm
+aliases of the test script. The wake must be logged with a lag above zero, because the product
+logs an early wake as zero. npm's own log proves the result; the answer must name `npm test` and a success, and none of the known phrases for a failure, a doubt or a test that did not run. The customer twin records
 request order without gateway IDs, so run the tool phase alone. Each settlement must fall in its
 own validated gateway request interval and pair with that request's accepted outcome.
 Unsupported capture shapes fail. These controls do not certify every possible natural-language

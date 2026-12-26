@@ -150,7 +150,7 @@
       .wb-cmd .exit {
         padding: 0 5px;
         border-radius: 4px;
-        color: var(--danger);
+        color: var(--fg);
         background: var(--surface-inset);
         font-family: var(--font-mono);
       }
@@ -294,6 +294,23 @@
           ended while a test request was blocked. A check interrupted before a verdict reads
           <b>Incomplete</b>. Without current results from the server, the status reads
           <b>Run finished</b>. Starting the next run clears the previous results.
+        </p>
+        <p>
+          On Windows, a run that would have to work without the sandbox does not start by itself.
+          Until the person has said yes since Keiko started, a
+          <a href="messages.html#in-product">warning with two buttons</a> asks:
+          <b>Run without sandbox</b> or <b>Don’t start</b>. It says whether Keiko’s helper doesn’t
+          start or its check got no answer. Without an answer nothing runs, and
+          <b>Don’t start</b> keeps the prompt in the composer. Leaving the task gives the waiting
+          start up. If only the project checks of a protected run would lose their sandbox, the same
+          warning asks for them while the run waits: <b>Run without sandbox</b> or <b>Don’t run</b>.
+          A yes holds for every window until Keiko is started again, and a yes to the check question
+          also covers the checks of later runs, not the start of a run. While the warning is open,
+          the status line reads <b>Your answer is needed</b> and the left rail marks the Workbench
+          icon, also while the window is minimized. The warning says how far a yes reaches.
+          <b>Don’t run</b> holds for the rest of that run, also after a yes in another window. If an
+          answer does not reach Keiko, the warning stays, says so and can be answered again. The
+          question sits where the notice below sits.
         </p>
         <p>
           A run without its process guard shows a <a href="messages.html#notices">notice</a> that a
@@ -440,7 +457,7 @@
           </div>
         </div>
         <p class="sub-head" style="margin-top: 26px">States</p>
-        <div class="card" style="padding: 6px 10px">
+        <div class="card" id="outcomes" style="padding: 6px 10px">
           <div class="wb-states">
             <div class="h">State</div>
             <div class="h">Row shows</div>

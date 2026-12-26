@@ -118,23 +118,30 @@ describe("provider-required reasoning history", () => {
   );
 
   it("refuses to borrow the same reply from another session", async () => {
-    const adapter: ProviderAdapter = { call: () => Promise.resolve(answer(true)) };
+    const seen: GatewayCallRequest[] = [];
+    const adapter: ProviderAdapter = {
+      call: (input) => {
+        seen.push(input);
+        return Promise.resolve(answer(true));
+      },
+    };
     const gateway = new Gateway(configuration(), { adapter, clock: createScriptedGatewayClock() });
     const messages: GatewayCallRequest["messages"] = [{ role: "user", content: "Inspect." }];
     const first = await gateway.chat(request(messages));
 
-    await expect(
-      gateway.chat(
-        request(
-          [
-            ...messages,
-            { role: "assistant", content: first.content, toolCalls: first.toolCalls },
-            { role: "tool", content: "result", toolCallId: CALL.id },
-          ],
-          "session-b",
-        ),
+    await gateway.chat(
+      request(
+        [
+          ...messages,
+          { role: "assistant", content: first.content, toolCalls: first.toolCalls },
+          { role: "tool", content: "result", toolCallId: CALL.id },
+        ],
+        "session-b",
       ),
-    ).rejects.toThrow("reasoning history");
+    );
+    // The other session goes on with the step as text, without the first session's reasoning.
+    expect(seen.at(-1)?.messages.some((m) => m.reasoningContent !== undefined)).toBe(false);
+    expect(seen.at(-1)?.messages.some((m) => m.role === "assistant")).toBe(false);
   });
 });
 

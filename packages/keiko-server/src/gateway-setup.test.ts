@@ -618,6 +618,10 @@ describe("handleGatewaySetup", () => {
       {
         restore: (providers, correlationId) => real.restore(providers, correlationId),
         recorded: () => real.recorded(),
+        unread: () => real.unread(),
+        forget: (modelId, reason): void => {
+          real.forget(modelId, reason);
+        },
         settle: (reason, correlationId) => real.settle(reason, correlationId),
         sync: (activated, reason, correlationId, removalReasons): void => {
           synced.push(activated.map((entry) => entry.provider.modelId));

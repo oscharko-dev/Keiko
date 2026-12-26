@@ -842,9 +842,9 @@
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed: Fast, about 23 tokens per second."
+                      aria-label="Model speed: Fast, about 23 tokens per second. First output after 1.2 s."
                       data-copy-label="sp.aria.fast"
-                      aria-describedby="sp-t1"
+                      aria-describedby="sp-t1-foot"
                     >
                       <svg
                         width="20"
@@ -871,9 +871,9 @@
                         >23<small data-copy="sp.unit">tokens/s</small></span
                       ><span class="row" style="display: block" data-copy="sp.fast.first"
                         >First output after 1.2 s</span
-                      ><span class="ft" style="display: block" data-copy="sp.ft"
-                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
-                        text the model streams.</span
+                      ><span id="sp-t1-foot" class="ft" style="display: block" data-copy="sp.ft"
+                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
+                        the model streams.</span
                       ></span
                     >
                   </span>
@@ -928,9 +928,9 @@
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed: Moderate, about 11 tokens per second."
+                      aria-label="Model speed: Moderate, about 11 tokens per second. First output after 2.4 s."
                       data-copy-label="sp.aria.moderate"
-                      aria-describedby="sp-t2"
+                      aria-describedby="sp-t2-foot"
                     >
                       <svg
                         width="20"
@@ -957,9 +957,9 @@
                         >11<small data-copy="sp.unit">tokens/s</small></span
                       ><span class="row" style="display: block" data-copy="sp.moderate.first"
                         >First output after 2.4 s</span
-                      ><span class="ft" style="display: block" data-copy="sp.ft"
-                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
-                        text the model streams.</span
+                      ><span id="sp-t2-foot" class="ft" style="display: block" data-copy="sp.ft"
+                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
+                        the model streams.</span
                       ></span
                     >
                   </span>
@@ -994,9 +994,9 @@
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed: Slow, about 3 tokens per second."
+                      aria-label="Model speed: Slow, about 3 tokens per second. First output after 9.8 s."
                       data-copy-label="sp.aria.slow"
-                      aria-describedby="sp-t3"
+                      aria-describedby="sp-t3-foot"
                     >
                       <svg
                         width="20"
@@ -1023,9 +1023,9 @@
                         >3<small data-copy="sp.unit">tokens/s</small></span
                       ><span class="row" style="display: block" data-copy="sp.slow.first"
                         >First output after 9.8 s</span
-                      ><span class="ft" style="display: block" data-copy="sp.ft"
-                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
-                        text the model streams.</span
+                      ><span id="sp-t3-foot" class="ft" style="display: block" data-copy="sp.ft"
+                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
+                        the model streams.</span
                       ></span
                     >
                   </span>
@@ -1080,9 +1080,9 @@
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed. Last answer: about 31 tokens per second."
+                      aria-label="Model speed. Last measured speed: about 31 tokens per second."
                       data-copy-label="sp.aria.rest"
-                      aria-describedby="sp-t4"
+                      aria-describedby="sp-t4-foot"
                     >
                       <svg
                         width="20"
@@ -1107,9 +1107,14 @@
                         class="row"
                         style="display: block; margin-top: 6px"
                         data-copy="sp.rest.last"
-                        >Last answer: 31 tokens/s</span
-                      ><span class="ft" style="display: block" data-copy="sp.rest.ft"
-                        >Shown live while the model answers.</span
+                        >Last measured speed: 31 tokens/s</span
+                      ><span
+                        id="sp-t4-foot"
+                        class="ft"
+                        style="display: block"
+                        data-copy="sp.rest.ft"
+                        >Shown live while the model answers. Green from 20 tokens/s, amber from 5,
+                        red below 5. Estimated from the text the model streams.</span
                       ></span
                     >
                   </span>
@@ -1191,19 +1196,25 @@
                 <td>
                   The rate is estimated from the text the model streams (about four characters per
                   token), per model step, eased with hysteresis so it never flickers at a bound. A
-                  tool call or a thinking pause holds the needle still; the dial never reads a pause
-                  as a slow model. Until the first text arrives, the dial stays at rest.
+                  tool call or a thinking pause holds the needle still. A gap counts as a pause only
+                  when it is longer than 2 s and more than three times as long as the usual interval
+                  between updates; a model that delivers its text in large blocks keeps that rhythm
+                  and is measured, and with it a shorter stall lowers the rate. Until the first text
+                  arrives, the dial stays at rest.
                 </td>
               </tr>
               <tr>
                 <th scope="row" class="fgw">Details</th>
                 <td>
                   Level as a word, the rate with its unit, the time to the first output, and the
-                  bounds. Opens on hover and on keyboard focus, closes on leave, blur or Escape with
-                  focus kept; the pointer can move onto the details. Opens above the composer,
-                  aligned to the gauge's start. Place it below when space above runs out. Keep the
-                  entire reading in the viewport. On touch, a tap opens and a second tap or a tap
-                  elsewhere closes. Never opens by itself.
+                  bounds. While measuring, the accessible name says the level, the rate and the
+                  first output, and the description adds only the bounds, so nothing is read twice.
+                  At rest the name says the last measured rate, or why there is none, and the
+                  description is the live hint and the bounds. Opens on hover and on keyboard focus,
+                  closes on leave, blur or Escape with focus kept; the pointer can move onto the
+                  details. Opens above the composer, aligned to the gauge's start. Place it below
+                  when space above runs out. Keep the entire reading in the viewport. On touch, a
+                  tap opens and a second tap or a tap elsewhere closes. Never opens by itself.
                 </td>
               </tr>
               <tr>
@@ -1219,8 +1230,10 @@
               <tr>
                 <th scope="row" class="fgw">Accessible name</th>
                 <td>
-                  A button that only reveals the details: its name gives level and rate (“Model
-                  speed: Fast, about 23 tokens per second”), the details are tied by
+                  A button that only reveals the details. While measuring, its name gives level,
+                  rate and first output (“Model speed: Fast, about 23 tokens per second. First
+                  output after 1.2 s.”); at rest it gives no level (see Details). The details are
+                  tied by
                   <span class="cls">aria-describedby</span>. It runs no action. Under forced colours
                   the needle position still carries the level.
                 </td>
@@ -1327,17 +1340,21 @@
           "sp.moderate.first": "Erste Ausgabe nach 2,4 s",
           "sp.slow.first": "Erste Ausgabe nach 9,8 s",
           "sp.ft":
-            "Schnell ab 20 Token/s, mäßig ab 5, langsam unter 5. Geschätzt aus dem Text, den das Modell streamt.",
-          "sp.rest.last": "Letzte Antwort: 31 Token/s",
-          "sp.rest.ft": "Live, während das Modell antwortet.",
+            "Grün ab 20 Token/s, Gelb ab 5, Rot unter 5. Geschätzt aus dem Text, den das Modell streamt.",
+          "sp.rest.last": "Zuletzt gemessen: 31 Token/s",
+          "sp.rest.ft":
+            "Live, während das Modell antwortet. Grün ab 20 Token/s, Gelb ab 5, Rot unter 5. Geschätzt aus dem Text, den das Modell streamt.",
           "sp.cap.rest": "In Ruhe",
           "sp.cap.fast": "Zügig",
           "sp.cap.moderate": "Mäßig",
           "sp.cap.slow": "Langsam",
-          "sp.aria.rest": "Modellgeschwindigkeit. Letzte Antwort: etwa 31 Token pro Sekunde.",
-          "sp.aria.fast": "Modellgeschwindigkeit: Zügig, etwa 23 Token pro Sekunde.",
-          "sp.aria.moderate": "Modellgeschwindigkeit: Mäßig, etwa 11 Token pro Sekunde.",
-          "sp.aria.slow": "Modellgeschwindigkeit: Langsam, etwa 3 Token pro Sekunde.",
+          "sp.aria.rest": "Modellgeschwindigkeit. Zuletzt gemessen: etwa 31 Token pro Sekunde.",
+          "sp.aria.fast":
+            "Modellgeschwindigkeit: Zügig, etwa 23 Token pro Sekunde. Erste Ausgabe nach 1,2 s.",
+          "sp.aria.moderate":
+            "Modellgeschwindigkeit: Mäßig, etwa 11 Token pro Sekunde. Erste Ausgabe nach 2,4 s.",
+          "sp.aria.slow":
+            "Modellgeschwindigkeit: Langsam, etwa 3 Token pro Sekunde. Erste Ausgabe nach 9,8 s.",
         };
         var scope = document.getElementById("speed");
         if (!scope) return;

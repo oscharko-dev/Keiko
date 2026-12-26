@@ -215,6 +215,7 @@ const LAUNCH_FAILURE_CODES: ReadonlyMap<
   ["workspace-unqualified", "workspace-unqualified"],
   ["workspace-location-unsupported", "workspace-location-unsupported"],
   ["workspace-volume-unsupported", "workspace-volume-unsupported"],
+  ["unprotected-choice-required", "unprotected-choice-required"],
 ]);
 
 /**

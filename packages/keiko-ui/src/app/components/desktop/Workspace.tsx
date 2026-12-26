@@ -26,8 +26,8 @@ import {
   workspaceInteractionLocked,
 } from "./interactionGuards";
 import { createWindowChunkFallback } from "./widgets/WindowChunkFallback";
-import { KNOWLEDGE_CONNECTOR_NODE_SIZE, localizedWindowTitle } from "./windows/WindowsRegistry";
-import { canConnect, relLabel } from "./windows/connectionUtils";
+import { KNOWLEDGE_CONNECTOR_NODE_SIZE } from "./windows/WindowsRegistry";
+import { canConnect } from "./windows/connectionUtils";
 import type { AppWindow, ConnState, ConnectingState, Connection, SnapPrev } from "./windows/types";
 import { useLinkRevision } from "./hooks/useLinkRevision";
 import { useDisplayFittedWindows } from "./hooks/workspaceWindowSizing";
@@ -69,7 +69,12 @@ import { isWorkspaceWindowSelectable } from "./hooks/workspaceActions";
 import { syncDeferredPdfPreviewWorkspace } from "./widgets/cards/pdf-citation-preview-workspace";
 import selectionStyles from "./WorkspaceSelection.module.css";
 import controlStyles from "./WorkspaceControls.module.css";
-import clipboardStatusStyles from "./WorkspaceClipboardStatus.module.css";
+import {
+  WorkspaceAnnouncements,
+  type WorkspaceClipboardStatusState,
+} from "./WorkspaceAnnouncements";
+import type { WorkspaceClipboardOutcome } from "./WorkspaceWords";
+import { leaveOutPart } from "./optionalPart";
 import sceneStyles from "./KeikoAvatarScene.module.css";
 
 const WORKSPACE_DRAG_TYPES: ReadonlySet<string> = new Set([
@@ -87,12 +92,13 @@ const WindowFrame = dynamic(
 
 // Load connection geometry independently of the initial desktop shell.
 const ConnectionsLayer = dynamic(
-  () => import("./windows/ConnectionsLayer").then((mod) => mod.ConnectionsLayer),
+  () =>
+    import("./windows/ConnectionsLayer").then((mod) => mod.ConnectionsLayer).catch(leaveOutPart),
   { ssr: false, loading: () => null },
 );
 
 const WorkspaceShader = dynamic(
-  () => import("./WorkspaceShader").then((mod) => mod.WorkspaceShader),
+  () => import("./WorkspaceShader").then((mod) => mod.WorkspaceShader).catch(leaveOutPart),
   {
     ssr: false,
     loading: () => null,
@@ -102,14 +108,17 @@ const WorkspaceShader = dynamic(
 // "Use in chat" from the Knowledge Pods window is only reachable once that lazy window is open, so
 // its bridge loads beside the shell instead of growing the first-load bundle.
 const KnowledgeUseInChatBridge = dynamic(
-  () => import("./useKnowledgeUseInChat").then((mod) => mod.KnowledgeUseInChatBridge),
+  () =>
+    import("./useKnowledgeUseInChat")
+      .then((mod) => mod.KnowledgeUseInChatBridge)
+      .catch(leaveOutPart),
   { ssr: false, loading: () => null },
 );
 
 // The empty-state scene is only needed while the workspace has no windows, so its code stays out of
 // the initial desktop bundle; the stable `.ws-empty` container remains mounted while it loads.
 const WorkspaceEmptyScene = dynamic(
-  () => import("./KeikoAvatarScene").then((mod) => mod.WorkspaceEmptyScene),
+  () => import("./KeikoAvatarScene").then((mod) => mod.WorkspaceEmptyScene).catch(leaveOutPart),
   { ssr: false, loading: () => null },
 );
 
@@ -246,100 +255,6 @@ function windowIdFromEventTarget(target: EventTarget | null): string | undefined
   if (!(target instanceof Element)) return undefined;
   const windowElement = target.closest<HTMLElement>(".window[data-window-id]");
   return windowElement?.dataset.windowId;
-}
-
-interface ConnectAnnouncerProps {
-  readonly outcome: UseWorkspaceResult["connectionOutcome"];
-  readonly wins: readonly AppWindow[] | null;
-  readonly connecting: ConnectingState | null;
-  readonly conns: readonly Connection[];
-}
-
-// GEN-UI-KEYBOARD-011 — spell out the keyboard completion path so it is
-// discoverable to screen-reader/keyboard users: Tab to a highlighted target
-// window, then Enter (on the window or one of its connection ports) to
-// complete, or Escape to cancel. Sighted users get the ws-connect-hint below.
-function describeConnectStart(
-  wins: readonly AppWindow[] | null,
-  connecting: ConnectingState,
-  t: I18nTranslate,
-): string {
-  const from = wins?.find((w) => w.id === connecting.from);
-  const title =
-    from === undefined ? t("workspace.connect.fallbackTitle") : localizedWindowTitle(t, from.type);
-  return t("workspace.connect.start", { title });
-}
-
-function describeConnectEnd(
-  wins: readonly AppWindow[] | null,
-  conns: readonly Connection[],
-  wasConnCount: number,
-  t: I18nTranslate,
-): string {
-  if (conns.length <= wasConnCount) return t("workspace.connect.cancelled");
-  const added = conns.at(-1);
-  const a = added !== undefined ? wins?.find((w) => w.id === added.a) : undefined;
-  const b = added !== undefined ? wins?.find((w) => w.id === added.b) : undefined;
-  return a !== undefined && b !== undefined
-    ? t("workspace.connect.connectedWith", { label: relLabel(a, b) })
-    : t("workspace.connect.connected");
-}
-
-function describeConnectionOutcome(
-  wins: readonly AppWindow[] | null,
-  outcome: NonNullable<UseWorkspaceResult["connectionOutcome"]>,
-  t: I18nTranslate,
-): string {
-  if (outcome.kind === "pending") return t("scope.connect.connecting");
-  if (outcome.kind === "cancelled") return t("workspace.connect.cancelled");
-  if (outcome.kind === "not-connected") return t("workspace.connect.notConnected");
-  if (outcome.kind === "rejected") return t("scope.connect.error");
-  const a = wins?.find((win) => win.id === outcome.fromId);
-  const b = wins?.find((win) => win.id === outcome.toId);
-  return a !== undefined && b !== undefined
-    ? t("workspace.connect.connectedWith", { label: relLabel(a, b) })
-    : t("workspace.connect.connected");
-}
-
-// The click-to-connect state machine is otherwise purely visual (crosshair
-// cursor, rubber-band path, valid/invalid window rings). This visually-hidden
-// live region announces start, completion and cancellation of a connect flow
-// for screen-reader users (audit C298/C004).
-function ConnectAnnouncer({ wins, connecting, conns, outcome }: ConnectAnnouncerProps): ReactNode {
-  const t = useTranslate();
-  const [message, setMessage] = useState("");
-  const prevConnecting = useRef<ConnectingState | null>(null);
-  const prevConnsLen = useRef(conns.length);
-  const prevOutcome = useRef<UseWorkspaceResult["connectionOutcome"]>(undefined);
-
-  useEffect(() => {
-    const was = prevConnecting.current;
-    prevConnecting.current = connecting;
-    const wasLen = prevConnsLen.current;
-    prevConnsLen.current = conns.length;
-    if (
-      outcome !== undefined &&
-      prevOutcome.current !== outcome &&
-      (outcome.kind !== "pending" || connecting === null)
-    ) {
-      prevOutcome.current = outcome;
-      setMessage(describeConnectionOutcome(wins, outcome, t));
-      return;
-    }
-    if (was === null && connecting !== null) {
-      setMessage(describeConnectStart(wins, connecting, t));
-      return;
-    }
-    if (was !== null && connecting === null) {
-      setMessage(describeConnectEnd(wins, conns, wasLen, t));
-    }
-  }, [connecting, conns, wins, outcome, t]);
-
-  return (
-    <div className="sr-only" aria-live="polite">
-      {message}
-    </div>
-  );
 }
 
 // Issue #1580/#2004 — the zoom value the scene's CSS `zoom` property is pinned to.
@@ -508,81 +423,15 @@ function tryHandleWorkspaceEscapeShortcut(
   return false;
 }
 
-function describeClipboardCaptureBase(
-  t: I18nTranslate,
-  action: "copy" | "cut",
-  captured: number,
-): string {
-  if (action === "copy") {
-    return captured === 1
-      ? t("workspace.clipboard.copied.one")
-      : t("workspace.clipboard.copied.many", { count: captured });
-  }
-  return captured === 1
-    ? t("workspace.clipboard.cut.one")
-    : t("workspace.clipboard.cut.many", { count: captured });
-}
-
-// Issue #2150 follow-up — every copy/cut outcome gets a user-visible reason.
-// ADR-0123 D5 skips windows that cannot be duplicated (singleton, keyed, and
-// minimized/maximized descriptors); before this, that skip was a silent no-op
-// indistinguishable from a broken feature.
-// The reason clause for the windows a capture did not take. `skipped` and
-// `overflow` are separate counts on purpose: a window that CANNOT be duplicated
-// and one that merely exceeded the per-copy cap need different wording, because
-// calling an over-cap window "not duplicable" states something untrue.
-function describeClipboardRemainder(
-  t: I18nTranslate,
-  result: WorkspaceClipboardCaptureResult,
-): string | null {
-  // A selection can hit BOTH at once — more eligible windows than the per-copy
-  // cap, plus windows that are not duplicable at all. Announcing only one would
-  // hide a reason the user needs (ADR-0123 D8).
-  const clauses: string[] = [];
-  if (result.overflow > 0) {
-    clauses.push(
-      result.overflow === 1
-        ? t("workspace.clipboard.overflow.one")
-        : t("workspace.clipboard.overflow.many", { count: result.overflow }),
-    );
-  }
-  if (result.skipped > 0) {
-    clauses.push(
-      result.skipped === 1
-        ? t("workspace.clipboard.skipped.one")
-        : t("workspace.clipboard.skipped.many", { count: result.skipped }),
-    );
-  }
-  return clauses.length === 0 ? null : clauses.join(" · ");
-}
-
-function describeClipboardCapture(
-  t: I18nTranslate,
-  action: "copy" | "cut",
-  result: WorkspaceClipboardCaptureResult,
-): string {
-  // ADR-0123 D6 — every command reports its outcome, including the empty ones.
-  // Returning nothing here would restore the silent shortcut this whole change
-  // exists to remove, just for the cases where the user is most confused.
-  if (result.captured === 0) {
-    return result.skipped > 0
-      ? t("workspace.clipboard.noneEligible")
-      : t("workspace.clipboard.noSelection");
-  }
-  const base = describeClipboardCaptureBase(t, action, result.captured);
-  const remainder = describeClipboardRemainder(t, result);
-  return remainder === null ? base : `${base} · ${remainder}`;
-}
-
 interface WorkspaceClipboardDispatch {
   readonly acted: boolean;
-  /** The message to announce now, or null when there is nothing to say. */
-  readonly announcement: string | null;
+  /** What to announce now, or null when there is nothing to say yet. */
+  readonly outcome: WorkspaceClipboardOutcome | null;
   /**
    * Set only by cut, whose real outcome is not known until every captured
    * window's teardown settles. Copy and paste stay synchronous.
    */
-  readonly settled?: Promise<string | null> | undefined;
+  readonly settled?: Promise<WorkspaceClipboardOutcome> | undefined;
 }
 
 // AGENTS.md §8 — the workspace clipboard is product runtime behaviour, and cut
@@ -599,43 +448,24 @@ function reportClipboardCapture(
   );
 }
 
-function dispatchWorkspacePaste(
-  api: UseWorkspaceResult["api"],
-  t: I18nTranslate,
-): WorkspaceClipboardDispatch {
+function dispatchWorkspacePaste(api: UseWorkspaceResult["api"]): WorkspaceClipboardDispatch {
   const result = api.pasteCopiedWindows();
   reportClientDiagnostic(
     `workspace-clipboard: paste pasted=${String(result.pasted)} ` +
       `limitReached=${String(result.limitReached)}`,
   );
-  if (result.pasted === 0) {
-    return {
-      acted: false,
-      announcement: result.limitReached
-        ? t("workspace.clipboard.workspaceFull")
-        : t("workspace.clipboard.nothingToPaste"),
-    };
-  }
-  const announcement =
-    result.pasted === 1
-      ? t("workspace.clipboard.pasted.one")
-      : t("workspace.clipboard.pasted.many", { count: result.pasted });
-  return { acted: true, announcement };
+  return { acted: result.pasted > 0, outcome: { action: "paste", result } };
 }
 
 function dispatchWorkspaceClipboardCommand(
   key: "c" | "v" | "x",
   api: UseWorkspaceResult["api"],
-  t: I18nTranslate,
 ): WorkspaceClipboardDispatch {
-  if (key === "v") return dispatchWorkspacePaste(api, t);
+  if (key === "v") return dispatchWorkspacePaste(api);
   if (key === "c") {
     const result = api.copySelectedWindows();
     reportClipboardCapture("copy", result);
-    return {
-      acted: result.captured > 0,
-      announcement: describeClipboardCapture(t, "copy", result),
-    };
+    return { acted: result.captured > 0, outcome: { action: "copy", result } };
   }
   // Cut removes windows, and a connected window only leaves once its unbinds are
   // accepted. `acted` comes from the synchronous capture (the clipboard has the
@@ -644,13 +474,13 @@ function dispatchWorkspaceClipboardCommand(
   const result = api.cutSelectedWindows();
   return {
     acted: result.captured > 0,
-    announcement: null,
+    outcome: null,
     settled: result.settled.then((settled) => {
       // Logged from the settled outcome for the same reason the announcement is:
       // a refused unbind leaves a window open, and the log must record what
       // actually happened, not what was attempted.
       reportClipboardCapture("cut", settled);
-      return describeClipboardCapture(t, "cut", settled);
+      return { action: "cut", result: settled };
     }),
   };
 }
@@ -673,18 +503,13 @@ function workspaceClipboardCommandKey(
 function tryHandleWorkspaceClipboardShortcut(
   event: ReactKeyboardEvent<HTMLElement>,
   api: UseWorkspaceResult["api"],
-  t: I18nTranslate,
-  announce: (message: string) => void,
+  announce: (outcome: WorkspaceClipboardOutcome) => void,
 ): boolean {
   const key = workspaceClipboardCommandKey(event);
   if (key === null) return false;
-  const { acted, announcement, settled } = dispatchWorkspaceClipboardCommand(key, api, t);
-  if (announcement !== null) announce(announcement);
-  if (settled !== undefined) {
-    void settled.then((message) => {
-      if (message !== null) announce(message);
-    });
-  }
+  const { acted, outcome, settled } = dispatchWorkspaceClipboardCommand(key, api);
+  if (outcome !== null) announce(outcome);
+  if (settled !== undefined) void settled.then(announce);
   if (acted) {
     event.preventDefault();
     event.stopPropagation();
@@ -713,50 +538,12 @@ function handleWorkspaceSelectionShortcut(
   event: ReactKeyboardEvent<HTMLElement>,
   selection: UseWorkspaceResult["selection"],
   api: UseWorkspaceResult["api"],
-  t: I18nTranslate,
-  announce: (message: string) => void,
+  announce: (outcome: WorkspaceClipboardOutcome) => void,
 ): boolean {
   if (workspaceInteractionLocked() || isTextInputTarget(event.target)) return false;
   if (tryHandleWorkspaceEscapeShortcut(event, selection, api)) return true;
   if (isEmbeddedClipboardSurfaceTarget(event.target)) return false;
-  return tryHandleWorkspaceClipboardShortcut(event, api, t, announce);
-}
-
-const CLIPBOARD_STATUS_VISIBLE_MS = 6000;
-
-interface WorkspaceClipboardStatusState {
-  readonly message: string;
-  readonly nonce: number;
-}
-
-// Issue #2150 follow-up — visible, assistive-technology-announced outcome for
-// the selection clipboard commands. role="status" carries the aria-live
-// announcement; the visible pill answers the reported "pressed Ctrl+C and
-// nothing happened" experience.
-function WorkspaceClipboardStatusView({
-  status,
-}: {
-  readonly status: WorkspaceClipboardStatusState | null;
-}): ReactNode {
-  return (
-    <p
-      // The nonce is keyed here, not just carried in state: two consecutive
-      // identical announcements (e.g. "1 window copied" twice in a row) would
-      // otherwise leave the live region's text content unchanged, and a
-      // screen reader only re-announces on an actual DOM mutation — an
-      // unread `nonce` field does nothing on its own. Keying on it forces a
-      // fresh node every time, so the announcement always fires.
-      key={status?.nonce ?? 0}
-      className={clipboardStatusStyles["cmp-clipboard-status"]}
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      data-testid="workspace-clipboard-status"
-      data-visible={status === null ? "false" : "true"}
-    >
-      {status?.message ?? ""}
-    </p>
-  );
+  return tryHandleWorkspaceClipboardShortcut(event, api, announce);
 }
 
 function describeSelectionStatus(t: I18nTranslate, selectedWindowCount: number): string {
@@ -962,19 +749,13 @@ export function Workspace({
   const [clipboardStatus, setClipboardStatus] = useState<WorkspaceClipboardStatusState | null>(
     null,
   );
-  const announceClipboardStatus = useCallback((message: string): void => {
+  const announceClipboardStatus = useCallback((outcome: WorkspaceClipboardOutcome): void => {
     // The nonce keeps aria-atomic re-announcing a repeated identical outcome.
-    setClipboardStatus((current) => ({ message, nonce: (current?.nonce ?? 0) + 1 }));
+    setClipboardStatus((current) => ({ outcome, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
-  useEffect(() => {
-    if (clipboardStatus === null) return undefined;
-    const timer = window.setTimeout(() => {
-      setClipboardStatus(null);
-    }, CLIPBOARD_STATUS_VISIBLE_MS);
-    return (): void => {
-      window.clearTimeout(timer);
-    };
-  }, [clipboardStatus]);
+  const clearClipboardStatus = useCallback((): void => {
+    setClipboardStatus(null);
+  }, []);
   const handToolRef = useRef(false);
   const settledZoom = useSettledZoom(view.zoom);
   const displayWindows = useDisplayFittedWindows(wsRef, wins, view);
@@ -1115,7 +896,7 @@ export function Workspace({
   }, [layoutLocked]);
 
   const onSurfaceKeyDown = (event: ReactKeyboardEvent<HTMLElement>): void => {
-    if (handleWorkspaceSelectionShortcut(event, selection, api, t, announceClipboardStatus)) return;
+    if (handleWorkspaceSelectionShortcut(event, selection, api, announceClipboardStatus)) return;
     // WCAG 2.1.1 (WC-01): keyboard pan when the workspace surface itself is
     // focused. Guard event.target === event.currentTarget so arrow keys inside a
     // focused window child are not captured here (those are handled by WindowFrame).
@@ -1556,7 +1337,9 @@ export function Workspace({
           openChat={onOpenChatForKnowledge}
           placeNode={placeKnowledgeNode}
         />
-        <ConnectAnnouncer
+        <WorkspaceAnnouncements
+          clipboardStatus={clipboardStatus}
+          onClipboardStatusShown={clearClipboardStatus}
           wins={visibleWins}
           connecting={connecting}
           conns={conns}
@@ -1571,7 +1354,6 @@ export function Workspace({
         >
           {selectionStatusText}
         </p>
-        <WorkspaceClipboardStatusView status={clipboardStatus} />
         <WorkspaceConnectHint connecting={connecting} t={t} />
         <WorkspaceEmptyState empty={empty} onNewChat={onNewChat} gridRef={gridRef} />
 

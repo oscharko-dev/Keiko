@@ -432,6 +432,20 @@ describe("production coding runtime resolver", () => {
     expect(host?.secureWorkspaceTextRead).toBe(secureWorkspaceTextRead);
   });
 
+  it("hands the backend's question before a start to the control plane unchanged", () => {
+    const confirmRunProtection = (): Promise<void> => Promise.resolve();
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(workspaceFixture(), createRun, confirmationFixture().consumer, undefined, {
+        backend: { createRun, confirmRunProtection },
+      }),
+    );
+
+    expect(host?.confirmRunProtection).toBe(confirmRunProtection);
+  });
+
   it("starts an approved research grant lifetime at operator approval time", async () => {
     const fixture = workspaceFixture();
     const confirmations = confirmationFixture();
@@ -3291,6 +3305,27 @@ describe("operatorDecisionRequester", () => {
     });
     expect(emitted[0]?.auxiliaryOutcome).toBeUndefined();
     expect(emitted[1]).toMatchObject({ auxiliaryOutcome: "limit-reached" });
+  });
+
+  // The question about checks without the Windows sandbox reaches the windows only as this event.
+  it("emits the question about unprotected checks and its answer through the real validator", () => {
+    const emitted: CodingWorkbenchRuntimeEvent[] = [];
+    const record = vi.fn();
+    const request = operatorDecisionRequester(now, { record }, runId, (event) => {
+      emitted.push(event);
+    });
+    request("run-without-sandbox");
+    request("run-without-sandbox", "denied");
+
+    expect(record).not.toHaveBeenCalled();
+    expect(emitted).toEqual([
+      expect.objectContaining({ runId, operatorDecision: "run-without-sandbox" }),
+      expect.objectContaining({
+        operatorDecision: "run-without-sandbox",
+        auxiliaryOutcome: "denied",
+      }),
+    ]);
+    expect(emitted[0]?.auxiliaryOutcome).toBeUndefined();
   });
 
   // The run id is the one caller-supplied field the contract can refuse; every shape it refuses

@@ -96,6 +96,10 @@ Accessibility expectations for any surface using these primitives:
 | Coding Workbench source citations           | —                                                                                       | Not applicable — the Workbench has no grounding/RAG output; its "source" wording names the model/runtime provider, never a retrieved citation                                                 |
 | Coding Workbench confidence                 | —                                                                                       | Not applicable — its trust model is fact-bound (commit SHAs, evidence ids, check counts), never probabilistic                                                                                 |
 
+In the design reference, messages and banners do not use these two formulas. They take
+`--message-danger-*` from `design-system/components.css`, mixed in sRGB, while `.ai-stop` and
+`.ai-danger` are mixed in oklch. The product does not use the `--message-danger-*` tokens yet.
+
 The streaming caret and the confidence signal are presentation-only additions over data the product
 already produces (`sendStatus === "streaming"`, `hypothesis.confidence`); a non-level confidence string
 keeps its plain key/value row (behaviour-preserving).

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -177,6 +177,41 @@ describe("every non-zero exit of a start records its closed reason", () => {
     expect(result.reasons).toEqual(["state-dir"]);
     expect(result.err).toContain("KEIKO_UI_DATA_DIR must be an absolute path without NUL bytes");
   });
+
+  it.each(["start", "restart"] as const)(
+    "state-dir: %s names a logs folder that is a link and the way out, and launches nothing",
+    async (command) => {
+      const root = makeRoot();
+      const outside = makeRoot();
+      mkdirSync(join(root, ".keiko"));
+      symlinkSync(outside, join(root, ".keiko", "logs"), "junction");
+      const reasons: LaunchFailureReason[] = [];
+      const c = makeIo();
+      const code = await runLifecycleCli(
+        command,
+        [],
+        c.io,
+        {},
+        {
+          cwd: root,
+          homedir: () => root,
+          platform: () => "linux",
+          isPortAvailable: () => Promise.resolve(true),
+          recordFailure: (reason): void => void reasons.push(reason),
+          spawnFn: () => {
+            throw new Error("must not spawn");
+          },
+        },
+      );
+
+      expect(code).toBe(1);
+      expect(reasons).toEqual(["state-dir"]);
+      expect(c.err()).toContain(`its logs folder ${join(root, ".keiko", "logs")} is a link`);
+      expect(c.err()).toContain("Remove or rename the link and start Keiko again");
+      expect(c.err()).not.toContain("support report");
+      expect(readdirSync(outside)).toEqual([]);
+    },
+  );
 
   it("state-dir-in-start-folder: a restart records the refusal before stopping anything", async () => {
     const root = makeRoot();

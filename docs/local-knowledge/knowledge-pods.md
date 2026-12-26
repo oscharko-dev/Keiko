@@ -371,6 +371,11 @@ selection and routing remain in the central gateway configuration. These provide
 local or external; the location of the pod store does not determine provider locality.
 
 API and connector create requests that omit the policy receive the same `standard` default.
+When you connect a source, a typed path that names one file (in Add documents or through the API)
+becomes a source with that file only. A typed path with include or exclude globs stays a folder
+source, and a repository source is not converted: a path that names one file is refused there. A
+path that does not exist, or that Keiko cannot look up, is refused with "Source path does
+not exist or is not accessible."
 Existing explicit policies and their enforcement remain supported. Legacy persisted rows
 without an explicit policy resolve as `sealed-local`; removing the creation choices does
 not change those rows or relax their guards. Containment, authentication and body-free audit
@@ -458,7 +463,9 @@ Three clarifications on the current behavior:
 Every Knowledge Pod question is embedded with ONE central embedding model (#4821). There is no
 per-pod embedding model or reranker, and the Create dialog still asks only for a name.
 
-**Configured and active model.** The Model Gateway configuration names the central model with
+#### Configured and active model
+
+The Model Gateway configuration names the central model with
 `retrieval.embeddingModelId`; without it, the first embedding model in the preferred order
 (cheapest cost class first, the configured order breaking ties) is central. The knowledge store
 records the model its pods actually use, the **active** model. The first time a store with pods is
@@ -467,7 +474,9 @@ existing pods. A store with no pods simply follows the configured model. After t
 completed change moves the active model: editing the configuration never re-points the query model
 on its own.
 
-**Index guard.** Questions are embedded with the active model while it is still configured,
+#### Index guard
+
+Questions are embedded with the active model while it is still configured,
 otherwise with the configured one. Retrieval refuses, as a whole, any pod whose index was built with
 another model or through another endpoint: neither its dense lane nor its keyword lane contributes,
 no question vector is requested for it, its embedding lane reports `identity-incompatible`, and a
@@ -482,13 +491,20 @@ combined in one answer. Pod health names the cause:
 `gateway-provider-mismatch` when the model id still matches but its endpoint changed,
 `pinned-model-not-configured` when the pod's model is no longer configured at all, and
 `configured-model-not-embedding` when it is configured but is not an embedding model. A full
-re-embed moves it onto the active model. New pods, including connector
+re-embed moves it onto the active model.
+Pod health also reports `gateway-config-missing` and `no-current-embedding-model` when there is no
+model to compare with. Apart from the model, it also reports, among other things, the pod's lifecycle state, whether it still
+answers while it is processed, the failed, skipped, unsupported and partly covered documents, the
+reasons a format is unsupported, stale reasons, documents that can resume and an interrupted run that
+can be recovered. New pods, including connector
 pods, bind only the active model after its own preflight, never another configured model in its
 place; while the active model has left the configuration and the change is unfinished, a new pod is
 refused with a message that points to the Knowledge Pods hub. Pods indexed before the endpoint
-fingerprint existed are compared by model id alone.
+fingerprint existed are compared by model id alone, so a changed endpoint is not detected for them.
 
-**Choosing and changing the model.** Choose the search model in **Settings → Models**.
+#### Choosing and changing the model
+
+Choose the search model in **Settings → Models**.
 The confirmation shows how many Knowledge Pods and documents are affected. Cancel keeps the
 configured model and the existing indexes. Confirm saves the target. For a store with Pods, the
 Knowledge Pods hub then names the active model and the target and asks what to do with every Pod.
@@ -503,21 +519,25 @@ Pods until they are processed again with the active model. The action in Chat op
 Pods hub, where the person confirms the repair. A pod that changes
 during its re-embed is re-embedded again (up to three rounds, then it fails with
 `changed-during-migration`); a pod deleted meanwhile leaves the change without ending it; a pod
-created meanwhile joins it. Stopping the change drops the shadow work; a failed or interrupted
-run keeps it until the next start. Retry starts again from the same choices and re-indexes the chosen
-pods from the beginning. Either way the old model and every old index stay in service. A second start
-while one runs is refused. Every run has its own id, and Stop names it, so a stop that arrives late
-never ends the run that followed.
+created meanwhile joins it. Stopping the change drops the shadow work, and so does **Discard this
+change** for a run that ended. A failed or interrupted run keeps it: a new start with the same model
+and connection keeps the finished passages and sends only the rest, while another model or
+connection starts over, and so does leaving a pod as it is for that pod. The hub promises to
+continue only in the first case. Either way the old model and every old index stay in service. A
+second start while one runs is refused. Every run has its own id, and Stop names it, so a stop that
+arrives late never ends the run that followed.
 
 The start is bound to the model the dialog showed: the status names the target with a revision over
 the model and its connection, and a start whose revision no longer matches is refused, so the dialog
 asks again. Stored text goes only to the endpoint
 the start verified; if the configuration moves the model to another endpoint, the run stops and the
 pods wait for a new start. A pod whose settings do not allow sending its content to an embedding
-model is never re-indexed by the change; it fails with that reason, exactly as ordinary indexing
-refuses it.
+model is never re-indexed by the change: the dialog does not offer to process it, and a run that
+meets one fails it with that reason, exactly as ordinary indexing refuses it.
 
-**Processing one pod.** Process now, a refresh of changed files, a full re-embed and a full rebuild
+#### Processing one pod
+
+Process now, a refresh of changed files, a full re-embed and a full rebuild
 move a pod that is still on another model onto the active one. The replacement index is built beside
 the old one, and the pod changes its model only together with the new index, in one transaction
 (`indexing.pod.model-replaced`). A run that is stopped or fails before that transaction leaves the pod
@@ -532,10 +552,14 @@ extracts the documents again. A change of the central model never cuts over a po
 is writing: it waits for that run, and the status names the waiting pod. A sync of a connected source
 and the refresh of a manual keep the model the pod is on; the change in the hub moves those pods.
 
-**One run per pod.** Every run holds its pod from start to end. A second run on the same pod waits
+#### One run per pod
+
+Every run holds its pod from start to end. A second run on the same pod waits
 until the first has ended; `indexing.job.received` is written before the wait.
 
-**Answers while a pod is processed.** A pod that is processed again keeps answering, in Chat, in the
+#### Answers while a pod is processed
+
+A pod that is processed again keeps answering, in Chat, in the
 project search and in the tools. A document that is read again keeps its previous version in service
 until every passage of the new version has its vector; then one transaction puts the new version in
 its place. The run itself reports whether every document has a complete index, and the pod's summary
@@ -548,7 +572,9 @@ and its page carry `answersWhileIndexing` while that holds. The pod waits, as on
 
 A pod on another model stays refused by the index guard until its replacement index is in service.
 
-**A document that cannot be read** fails alone. The run records it, continues with the next document
+#### A document that cannot be read
+
+Such a document fails alone. The run records it, continues with the next document
 and settles; only a failure of the whole source ends the run. The same internal error in five documents
 in a row is not about the documents, and ends the run as well. A changed file that can no longer be
 read as a document (half-saved, damaged, too large) is marked failed and keeps its previous version,

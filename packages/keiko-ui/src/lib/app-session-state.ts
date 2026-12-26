@@ -3,6 +3,7 @@
 // client's own request path.
 
 let changedAt = Number.NEGATIVE_INFINITY;
+let announcedAt = Number.NEGATIVE_INFINITY;
 let boot: Promise<unknown> = Promise.resolve();
 
 /** This window received a session, or the server confirmed the one it has. */
@@ -13,6 +14,17 @@ export function markAppSessionChanged(): void {
 /** When (`performance.now()`) this window last received or confirmed a session. */
 export function appSessionChangedAt(): number {
   return changedAt;
+}
+
+/** Every reader of this window is being told of a session it has. */
+export function markAppSessionAnnounced(): void {
+  markAppSessionChanged();
+  announcedAt = changedAt;
+}
+
+/** When (`performance.now()`) the readers were last told of a session. */
+export function appSessionAnnouncedAt(): number {
+  return announcedAt;
 }
 
 export function trackAppSessionBoot(attempt: Promise<unknown>): void {

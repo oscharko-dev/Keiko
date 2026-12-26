@@ -1,8 +1,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { runVerifyCli } from "./verify.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createActivityLogSink } from "@oscharko-dev/keiko-server";
+import {
+  expectActivityLogProof,
+  persistedActivityLogLines,
+  readPersistedActivityLog,
+} from "../../../tests/support/activity-log-proof.js";
+import { runVerifyCli, type VerifyHost } from "./verify.js";
 import type { CliIo } from "./runner.js";
 
 interface Captured {
@@ -64,6 +70,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -311,4 +318,359 @@ describe("runVerifyCli", () => {
       rmSync(orphan, { recursive: true, force: true });
     }
   }, 15_000);
+});
+
+// FU-1218-04.4: on Windows without a container runtime `keiko verify` never got the step scope every
+// other governed check has, so it refused each step even where the helper is allowed.
+describe("runVerifyCli — Windows step scope (#4842)", () => {
+  const NO_BACKEND = {
+    bubblewrap: false,
+    unshare: false,
+    seatbelt: false,
+    docker: false,
+    podman: false,
+    windowsAppContainer: false,
+  };
+
+  function windowsHost(entered: string[]): VerifyHost {
+    return {
+      platform: "win32",
+      activityLog: () => Promise.resolve(createActivityLogSink(join(dir, "control"))),
+      stepScope: (correlationId) =>
+        Promise.resolve(async (workspace, run) => {
+          entered.push(`${correlationId.length > 0 ? "correlated" : "bare"}:${workspace.root}`);
+          return run({ sandboxAvailability: NO_BACKEND, enforcedNetworkAvailable: false });
+        }),
+    };
+  }
+
+  it("runs the plan inside the shared step scope", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const entered: string[] = [];
+    await runVerifyCli(["--dir", dir], makeIo().io, windowsHost(entered));
+    expect(entered).toHaveLength(1);
+    expect(entered[0]).toMatch(/^correlated:/u);
+  });
+
+  it("reads as not checked, with its own exit code and the ways that work", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const code = await runVerifyCli(["--dir", dir], c.io, windowsHost([]));
+    expect(code).toBe(3);
+    expect(c.out()).toContain("Verification: not verified (denied)");
+    expect(c.err()).toContain("keiko-runtime-supervisor.exe");
+    expect(c.err()).toContain("Coding Workbench");
+  });
+
+  it("logs one body-free line for a refused run through the real sink", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const stateDir = join(dir, "control");
+    const sink = createActivityLogSink(stateDir);
+    const host = windowsHost([]);
+    const stepScope = vi.fn(host.stepScope);
+    await runVerifyCli(["--dir", dir], makeIo().io, {
+      ...host,
+      stepScope,
+      activityLog: () => Promise.resolve(sink),
+    });
+    const raw = readPersistedActivityLog(stateDir);
+    expect(raw).not.toContain(dir);
+    const [line] = persistedActivityLogLines(raw, "cli.verify.not-verified");
+    expect(
+      expectActivityLogProof("cli.verify.not-verified.emitted-line", line ?? ""),
+    ).toMatchObject({
+      errorKind: "unavailable",
+      notVerifiedStage: "step-refused",
+      deniedCount: 1,
+      correlationId: stepScope.mock.calls[0]?.[0],
+    });
+  });
+
+  it("reads a step scope that cannot be set up as not checked", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const code = await runVerifyCli(["--dir", dir], c.io, {
+      ...windowsHost([]),
+      stepScope: () =>
+        Promise.resolve(() => Promise.reject(new Error("the step Node.js did not start"))),
+    });
+    expect(code).toBe(3);
+    expect(c.err()).toContain("Not checked: the step Node.js did not start");
+  });
+
+  it("says that an installed container engine does not answer", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    await runVerifyCli(["--dir", dir], c.io, {
+      ...windowsHost([]),
+      stepScope: () =>
+        Promise.resolve(async (_workspace, run) =>
+          run({
+            enforcedNetworkAvailable: false,
+            sandboxAvailability: NO_BACKEND,
+            containerEngineStopped: true,
+          }),
+        ),
+    });
+    expect(c.err()).toContain("does not answer on this computer");
+  });
+
+  it("keeps the exit code of the refusal for --json", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const code = await runVerifyCli(["--dir", dir, "--json"], c.io, windowsHost([]));
+    expect(code).toBe(3);
+    expect(JSON.parse(c.out())).toMatchObject({ overallStatus: "denied" });
+    expect(c.err()).toContain("Coding Workbench");
+  });
+
+  function scopeThat(scope: Awaited<ReturnType<VerifyHost["stepScope"]>>): VerifyHost {
+    return { ...windowsHost([]), stepScope: () => Promise.resolve(scope) };
+  }
+
+  it("advises neither the helper nor the Workbench for another refusal", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const code = await runVerifyCli(
+      ["--dir", dir],
+      c.io,
+      scopeThat(
+        (_workspace, run) =>
+          run({
+            enforcedNetworkAvailable: true,
+            sandboxAvailability: NO_BACKEND,
+            containerEngineStopped: true,
+          }).then((report) => ({
+            ...(report as object),
+            results: [
+              {
+                status: "denied",
+                detail: "command is not allowed",
+                command: "npm",
+                args: [],
+                outputSummary: "",
+              },
+            ],
+          })) as never,
+      ),
+    );
+    expect(code).toBe(3);
+    expect(c.err()).toContain("the check's detail says why");
+    expect(c.err()).not.toContain("keiko-runtime-supervisor.exe");
+  });
+
+  async function reportOf(status: string, detail?: string): Promise<void> {
+    const verification = await import("@oscharko-dev/keiko-verification");
+    const result = { kind: "test", status, detail, command: "npm", args: [], outputSummary: "" };
+    const report = {
+      overallStatus: status,
+      results: [{ ...result, exitCode: 1, durationMs: 1 }],
+      counts: { passed: status === "passed" ? 1 : 0, denied: status === "denied" ? 1 : 0 },
+      startedAtMs: 0,
+      finishedAtMs: 1,
+    };
+    vi.spyOn(verification, "runVerification").mockResolvedValue(report as never);
+  }
+
+  it.each([
+    ["failed", true],
+    ["passed", true],
+    ["denied", false],
+    ["skipped", false],
+    ["cancelled", false],
+  ])("names the private copy when a check in it is %s: %s", async (status, named) => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    await reportOf(status);
+    const c = makeIo();
+    const scope = scopeThat((workspace, run) => run({ stepWorkspace: () => workspace }));
+    await runVerifyCli(["--dir", dir], c.io, scope);
+    expect(c.err().includes("private copy")).toBe(named);
+  });
+
+  it("names no private copy where the steps ran without one", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    await reportOf("passed");
+    const c = makeIo();
+    await runVerifyCli(
+      ["--dir", dir],
+      c.io,
+      scopeThat((_workspace, run) => run({})),
+    );
+    expect(c.err()).toBe("");
+  });
+
+  // The words of the producers, never restated here.
+  it.each(["missing", "policy-refused", "spawn-refused"] as const)(
+    "names the helper and the Workbench when the step supervisor is unusable: %s",
+    async (reason) => {
+      writePackage({ test: 'node -e "process.exit(0)"' });
+      const { WindowsStepUnavailableError } =
+        await import("@oscharko-dev/keiko-tools/internal/exec");
+      await reportOf("denied", new WindowsStepUnavailableError("npm", reason).message);
+      const c = makeIo();
+      await runVerifyCli(["--dir", dir], c.io, windowsHost([]));
+      expect(c.err()).toContain("keiko-runtime-supervisor.exe");
+    },
+  );
+
+  it.each(["enforce-or-degrade", "enforce-or-fail-closed"] as const)(
+    "names the helper and the Workbench when the planner finds no backend: %s",
+    async (networkEnforcement) => {
+      writePackage({ test: 'node -e "process.exit(0)"' });
+      const verification = await import("@oscharko-dev/keiko-verification");
+      const run = verification.runVerification;
+      vi.spyOn(verification, "runVerification").mockImplementation((plan, deps) =>
+        run(plan, { ...deps, networkEnforcement }),
+      );
+      const c = makeIo();
+      await runVerifyCli(["--dir", dir], c.io, windowsHost([]));
+      expect(c.err()).toContain("keiko-runtime-supervisor.exe");
+    },
+  );
+
+  it("enters no step scope and gives no Windows advice on another system", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    await reportOf("denied", "no compatible sandbox backend");
+    const c = makeIo();
+    const entered: string[] = [];
+    const host = { ...windowsHost(entered), platform: "linux" as const };
+    const code = await runVerifyCli(["--dir", dir], c.io, host);
+    expect(code).toBe(3);
+    expect(entered).toEqual([]);
+    expect(c.err()).toBe("");
+    expect(
+      persistedActivityLogLines(
+        readPersistedActivityLog(join(dir, "control")),
+        "cli.verify.not-verified",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("logs where a step scope failed, without its message", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const stateDir = join(dir, "control");
+    const sink = createActivityLogSink(stateDir);
+    await runVerifyCli(["--dir", dir], makeIo().io, {
+      ...scopeThat(() => Promise.reject(new RangeError("secret folder name"))),
+      activityLog: () => Promise.resolve(sink),
+    });
+    const raw = readPersistedActivityLog(stateDir);
+    expect(raw).not.toContain("secret folder name");
+    const [line] = persistedActivityLogLines(raw, "cli.verify.not-verified");
+    const logged = JSON.parse(line ?? "{}") as { frames?: unknown; causeChain?: unknown };
+    expect(logged).toMatchObject({
+      notVerifiedStage: "scope-failed",
+      errorKind: "unavailable",
+      causeChain: ["RangeError"],
+    });
+    expect(logged.frames).toEqual(expect.arrayContaining([expect.stringContaining("verify")]));
+  });
+
+  it.each([TypeError, ReferenceError])("leaves a programming error as it is: %o", async (Kind) => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const broken = scopeThat(() => Promise.reject(new Kind("broken")));
+    await expect(runVerifyCli(["--dir", dir], makeIo().io, broken)).rejects.toThrow("broken");
+  });
+
+  it.each(["WORKSPACE_", "VERIFICATION_"])(
+    "reports a typed %s error from the step scope as that error",
+    async (code) => {
+      writePackage({ test: 'node -e "process.exit(0)"' });
+      const { WorkspaceNotFoundError } = await import("@oscharko-dev/keiko-workspace");
+      const { EmptyPlanError } = await import("@oscharko-dev/keiko-verification");
+      const error =
+        code === "WORKSPACE_"
+          ? new WorkspaceNotFoundError("gone", dir)
+          : new EmptyPlanError("gone");
+      const c = makeIo();
+      const exit = await runVerifyCli(
+        ["--dir", dir],
+        c.io,
+        scopeThat(() => Promise.reject(error)),
+      );
+      expect(exit).toBe(1);
+      expect(c.err()).toContain(`Error [${code}`);
+    },
+  );
+
+  it("removes its Ctrl+C handler when the run ends", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const before = process.listenerCount("SIGINT");
+    await runVerifyCli(["--dir", dir], makeIo().io, windowsHost([]));
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
+  it.each([
+    ["while another engine serves", {}],
+    ["while nothing serves", { containerEngineStopped: true as const }],
+  ])("names the engine that does not answer %s", async (_, stopped) => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    await runVerifyCli(
+      ["--dir", dir],
+      c.io,
+      scopeThat((_workspace, run) =>
+        run({
+          ...stopped,
+          passedOverEngines: ["docker"],
+          enforcedNetworkAvailable: false,
+          sandboxAvailability: NO_BACKEND,
+        }),
+      ),
+    );
+    expect(c.err()).toContain("Docker is installed but does not answer");
+    expect(c.err()).not.toContain("a container engine");
+  });
+
+  it("records Ctrl+C during the wait as an interrupt, not as a failed scope", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const sink = createActivityLogSink(join(dir, "control"));
+    const code = await runVerifyCli(["--dir", dir], c.io, {
+      ...scopeThat(() => {
+        process.emit("SIGINT");
+        return Promise.reject(new Error("This operation was aborted"));
+      }),
+      activityLog: () => Promise.resolve(sink),
+    });
+    expect(code).toBe(3);
+    expect(c.err()).toContain("Not checked: interrupted.");
+    const [line] = persistedActivityLogLines(
+      readPersistedActivityLog(join(dir, "control")),
+      "cli.verify.not-verified",
+    );
+    expect(JSON.parse(line ?? "{}")).toMatchObject({
+      notVerifiedStage: "interrupted",
+      errorKind: "cancelled",
+    });
+  });
+
+  it("keeps a programming error that follows Ctrl+C", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const broken = scopeThat(() => {
+      process.emit("SIGINT");
+      return Promise.reject(new TypeError("broken"));
+    });
+    await expect(runVerifyCli(["--dir", dir], makeIo().io, broken)).rejects.toThrow("broken");
+  });
+
+  it("reads an interrupted run as not checked", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const code = await runVerifyCli(
+      ["--dir", dir],
+      c.io,
+      scopeThat((_workspace, run) => {
+        process.emit("SIGINT");
+        return run({ enforcedNetworkAvailable: false, sandboxAvailability: NO_BACKEND });
+      }),
+    );
+    expect(code).toBe(3);
+    expect(c.out()).toContain("cancelled");
+    const lines = persistedActivityLogLines(
+      readPersistedActivityLog(join(dir, "control")),
+      "cli.verify.not-verified",
+    );
+    expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({ notVerifiedStage: "interrupted" });
+  });
 });

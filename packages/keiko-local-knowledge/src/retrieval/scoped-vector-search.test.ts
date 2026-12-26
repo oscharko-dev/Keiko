@@ -8,7 +8,8 @@
 //   * citation fields (pageNumber / sectionPath / characterStart / characterEnd) carry through
 
 import { createHash } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { StatementSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   CapsuleSetId,
@@ -35,7 +36,8 @@ import {
 import { updateCapsuleDetails } from "../capsule-lifecycle.js";
 import type { ComposedRetrievalScope } from "../composition.js";
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
-import { DEFAULT_EMBEDDING, freshStore } from "../_support.js";
+import { DEFAULT_EMBEDDING, freshStore, sampleSourceInput } from "../_support.js";
+import { addSourceToCapsule } from "../source-lifecycle.js";
 import { toScopeInput, type RetrievalScopeInput } from "./scoped-vector-search.js";
 import type { VectorIndexAdapter } from "./vector-index.js";
 import { embeddingIdentityMatchesCentralModel } from "./central-embedding-model.js";
@@ -4060,6 +4062,147 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
 
     expect(outcome.references).toEqual([]);
     expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
+  });
+
+  it("checks reachability for the refused scope in one query", async () => {
+    const { store } = getFixture();
+    const included = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-included",
+      sourceId: "src-included",
+      documentId: "doc-included",
+      identity: foreignIdentity,
+    });
+    const excluded = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-excluded",
+      sourceId: "src-excluded",
+      documentId: "doc-excluded",
+      identity: foreignIdentity,
+    });
+    const get = vi.spyOn(StatementSync.prototype, "get");
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    try {
+      const outcome = await searchVectorsForScope(
+        store,
+        scriptedAdapter(),
+        {
+          capsuleIds: [included.capsuleId, excluded.capsuleId],
+        },
+        "questions about this document",
+        {
+          topK: 5,
+          centralEmbeddingModel: CENTRAL,
+          chunkFilter: included.chunkIds.map(String),
+        },
+      );
+      expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
+      expect(outcome.diagnostics.embeddingLanes?.flatMap((lane) => lane.capsuleIds)).toEqual([
+        included.capsuleId,
+      ]);
+      const probes = [...get.mock.contexts, ...all.mock.contexts].filter(
+        (statement) =>
+          statement instanceof StatementSync &&
+          statement.sourceSQL.includes("FROM chunks") &&
+          statement.sourceSQL.includes("json_each(:chunk_filter_json)"),
+      );
+      expect(probes).toHaveLength(1);
+    } finally {
+      get.mockRestore();
+      all.mockRestore();
+    }
+  });
+
+  it("excludes a refused chunk whose source fails the filter even in a reachable pod", async () => {
+    const { store } = getFixture();
+    const foreign = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-foreign",
+      sourceId: "src-refused",
+      documentId: "doc-refused",
+      identity: foreignIdentity,
+    });
+    const inScope = addSourceToCapsule(store, foreign.capsuleId, sampleSourceInput("src-allowed"));
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: [foreign.capsuleId],
+        sourceFilter: [inScope.id],
+      },
+      "questions about this document",
+      {
+        topK: 5,
+        centralEmbeddingModel: CENTRAL,
+        chunkFilter: foreign.chunkIds.map(String),
+      },
+    );
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).toBe("no-vectors");
+    expect(outcome.diagnostics.embeddingLanes).toEqual([]);
+  });
+
+  it("names a refused pod that both the source and the chunk filter reach", async () => {
+    const { store } = getFixture();
+    const foreign = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-foreign",
+      sourceId: "src-refused",
+      documentId: "doc-refused",
+      identity: foreignIdentity,
+    });
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: [foreign.capsuleId], sourceFilter: [foreign.sourceId] },
+      "questions about this document",
+      {
+        topK: 5,
+        centralEmbeddingModel: CENTRAL,
+        chunkFilter: foreign.chunkIds.map(String),
+      },
+    );
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
+    expect(outcome.diagnostics.embeddingLanes).toHaveLength(1);
+  });
+
+  it("answers only from central chunks in a mixed-model chunk filter", async () => {
+    const { store } = getFixture();
+    const central = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-central",
+      sourceId: "src-central",
+      documentId: "doc-central",
+      identity: centralIdentity,
+      text: "rail travel",
+    });
+    const foreign = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-foreign",
+      sourceId: "src-foreign",
+      documentId: "doc-foreign",
+      identity: foreignIdentity,
+      text: "rail travel",
+    });
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: [central.capsuleId, foreign.capsuleId],
+      },
+      "rail travel",
+      {
+        topK: 5,
+        centralEmbeddingModel: CENTRAL,
+        chunkFilter: [...central.chunkIds, ...foreign.chunkIds].map(String),
+      },
+    );
+    expect(outcome.references.length).toBeGreaterThan(0);
+    expect(outcome.references.every((ref) => ref.capsuleId === central.capsuleId)).toBe(true);
+    expect(outcome.embeddingDegraded).toBe(true);
+    expect(outcome.diagnostics.embeddingLanes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          capsuleIds: [foreign.capsuleId],
+          status: "identity-incompatible",
+        }),
+      ]),
+    );
   });
 
   it("keeps the refused pod out of the keyword lane even when its text matches best", async () => {

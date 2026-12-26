@@ -85,6 +85,7 @@ import {
 } from "./verificationExecutionLog.js";
 import {
   PackageSelectionRequiredError,
+  UnguardedCheckChoiceError,
   VerificationPlanChangedError,
   VerificationRunnerError,
   WorkspaceTrustRequiredError,
@@ -448,6 +449,10 @@ export interface VerificationRunInput {
   readonly beforeEffect?: (() => boolean) | undefined;
   readonly windowsWorkbenchHost?: boolean | undefined;
   readonly onWindowsWorkbenchHost?: (() => void) | undefined;
+  readonly onPlanStart?: ExecuteVerificationArgs["onPlanStart"];
+  // Server-owned: handed the outcome of a run that ended in a report and still throws, because a
+  // step waits for the person or the evidence could not be written. What ran red is real either way.
+  readonly onWithheldReport?: ((outcome: VerificationRunOutcome) => void) | undefined;
   // Server-owned: the native coding runtime's platform when it shares the workspace's dependencies.
   readonly sharedHostPlatform?: ExecuteVerificationArgs["sharedHostPlatform"];
   // Workspace-relative folder of the nested package to verify (a monorepo member whose package.json
@@ -480,6 +485,8 @@ export interface VerificationRunStart {
 export interface VerificationRunOutcome {
   readonly report: VerificationReport;
   readonly failureOutput: readonly VerificationStepOutput[];
+  /** The package the run resolved to and ran in, "." for the project root. */
+  readonly packageDir?: string;
 }
 
 // At most this many step outputs are retained per run — one per planned step plus the bootstrap.
@@ -758,6 +765,21 @@ function targetedProjectSelectionFields(plan: VerificationPlan): {
 
 // ─── Manager ─────────────────────────────────────────────────────────────────────
 
+function anyStepRan(report: VerificationReport): boolean {
+  return report.results.some((step) => step.status !== "denied" && step.status !== "skipped");
+}
+
+/** What only the person can decide before this check is worth another attempt. */
+function heldForPerson(
+  { pendingTrust }: InFlightRun,
+  { heldUnguarded, report }: ExecuteVerificationResult,
+): VerificationRunnerError | undefined {
+  if (pendingTrust !== undefined) return pendingTrust;
+  return heldUnguarded === undefined
+    ? undefined
+    : new UnguardedCheckChoiceError(heldUnguarded, anyStepRan(report));
+}
+
 interface InFlightRun extends CancellableRunnerExecution {
   readonly correlationId: string;
   terminalEmitted: boolean;
@@ -850,6 +872,19 @@ function assertCodingRunCanVerify(input: VerificationRunInput, signal: AbortSign
   if (signal.aborted || (input.beforeEffect !== undefined && !input.beforeEffect())) {
     throw verificationAdmissionCancelled();
   }
+}
+
+function agentRunEntry(
+  input: VerificationRunInput,
+  runId: string,
+  controller: AbortController,
+): InFlightRun {
+  return {
+    controller,
+    correlationId: input.correlationId ?? input.codingRunId ?? runId,
+    cancelledByUser: false,
+    terminalEmitted: false,
+  };
 }
 
 class VerificationRunnerManagerImpl implements VerificationRunnerManager {
@@ -998,25 +1033,20 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     };
     if (signal.aborted) controller.abort();
     else signal.addEventListener("abort", forwardAbort, { once: true });
-    const entry: InFlightRun = {
-      controller,
-      correlationId: input.correlationId ?? input.codingRunId ?? runId,
-      cancelledByUser: false,
-      terminalEmitted: false,
-    };
+    const entry = agentRunEntry(input, runId, controller);
     this.runs.set(runId, entry);
     const startedAtMs = this.now();
     this.emitRunStarted(runId, input, startedAtMs);
     this.emitStepsStarted(runId, plan);
+    let outcome: VerificationRunOutcome | undefined;
     try {
       const { execution, failureOutput } = await this.executeAgentPlan(plan, resolved, entry, {
-        sharedHostPlatform: input.sharedHostPlatform,
+        input,
         windowsWorkbenchHost: this.hostGuard(input, resolved, plan, entry),
-        windowsWorkbenchNarrow: workbenchAdmission(input),
-        onWindowsWorkbenchHost: input.onWindowsWorkbenchHost,
         isolation,
       });
       const { report } = execution;
+      outcome = { report, failureOutput, packageDir: plan.packageDir ?? "." };
       this.recordDependencyBootstrap(entry.correlationId, report, entry.registry);
       this.emitStepCompletions(runId, report);
       // Awaited path (the agent's HTTP request awaits this promise): an evidence-write failure is
@@ -1027,10 +1057,10 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       this.persistAndEmitTerminalOrThrow(runId, root, report, startedAtMs, entry);
       // A host denial is a real unexecuted step, including during target discovery.
       // Settle its report before the Workbench offers to wait for the operator.
-      if (entry.pendingTrust && !controller.signal.aborted) throw entry.pendingTrust;
-      this.recordRunnerCompletion(workspace, entry.correlationId, execution);
-      return { report, failureOutput };
+      this.completeOrHold(workspace, entry, execution);
+      return outcome;
     } catch (error) {
+      if (outcome !== undefined) input.onWithheldReport?.(outcome);
       this.recordRunnerFailure(workspace, entry.correlationId, error);
       if (!entry.terminalEmitted) {
         this.settleThrownExecution(runId, startedAtMs, entry, error);
@@ -1040,6 +1070,19 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       signal.removeEventListener("abort", forwardAbort);
       this.runs.delete(runId);
     }
+  }
+
+  /** Records what ran, and throws what waits for the person instead of answering. */
+  private completeOrHold(
+    workspace: VerificationRunner,
+    entry: InFlightRun,
+    execution: ExecuteVerificationResult,
+  ): void {
+    const held = entry.controller.signal.aborted ? undefined : heldForPerson(entry, execution);
+    // Steps may have run before the sandbox was lost: the log keeps what they did.
+    if (held === undefined || execution.heldUnguarded !== undefined)
+      this.recordRunnerCompletion(workspace, entry.correlationId, execution);
+    if (held !== undefined) throw held;
   }
 
   private requireImmediateAdmission(
@@ -1137,20 +1180,21 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     resolved: ResolvedVerificationWorkspace,
     entry: InFlightRun,
     host: {
-      readonly sharedHostPlatform: VerificationRunInput["sharedHostPlatform"];
+      readonly input: VerificationRunInput;
       readonly windowsWorkbenchHost: ExecuteVerificationArgs["windowsWorkbenchHost"];
-      readonly windowsWorkbenchNarrow: ExecuteVerificationArgs["windowsWorkbenchNarrow"];
-      readonly onWindowsWorkbenchHost: ExecuteVerificationArgs["onWindowsWorkbenchHost"];
       readonly isolation: TimedNetworkIsolationProbe | undefined;
     },
   ): Promise<AgentExecution> {
     const failureOutput: VerificationStepOutput[] = [];
-    const { sharedHostPlatform, isolation } = host;
+    const { input, isolation } = host;
+    const { sharedHostPlatform } = input;
     const execution = await this.executePort({
       ...this.buildExecuteArgs(plan, resolved, entry),
       windowsWorkbenchHost: host.windowsWorkbenchHost,
-      windowsWorkbenchNarrow: host.windowsWorkbenchNarrow,
-      onWindowsWorkbenchHost: host.onWindowsWorkbenchHost,
+      windowsWorkbenchNarrow: workbenchAdmission(input),
+      onWindowsWorkbenchHost: input.onWindowsWorkbenchHost,
+      codingRunId: input.codingRunId,
+      onPlanStart: input.onPlanStart,
       ...(sharedHostPlatform === undefined ? {} : { sharedHostPlatform }),
       ...(isolation === undefined ? {} : { isolation }),
       onStepOutput: (output): void => {

@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import {
-  notifyCodingAppSessionActive,
+  notifyCodingAppSessionActiveSince,
   notifyCodingAppSessionChanged,
 } from "@/lib/coding-app-session-client";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
@@ -19,7 +19,10 @@ import { noteConnectedServerInstance, sessionEndedByRestart } from "@/lib/server
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { bffRequestErrorKind } from "@/lib/http";
-import { useBrowserApprovalInventory } from "./useBrowserApprovalInventory";
+import {
+  useBrowserApprovalInventory,
+  type BrowserApprovalInventory,
+} from "./useBrowserApprovalInventory";
 import {
   onBrowserConnectRequest,
   publishBrowserConnectState,
@@ -149,15 +152,16 @@ function useWaitingWindows(
   }, [header]);
 }
 
-function useSessionAvailabilityChange(state: string | undefined): void {
+function useSessionAvailabilityChange({ result, missingAt }: BrowserApprovalInventory): void {
+  const state = result?.state;
   const previous = useRef(state);
   useEffect(() => {
     if (previous.current !== undefined && state !== undefined && previous.current !== state) {
-      if (state === "active") notifyCodingAppSessionActive();
+      if (state === "active") notifyCodingAppSessionActiveSince(missingAt.current);
       else notifyCodingAppSessionChanged();
     }
     previous.current = state;
-  }, [state]);
+  }, [state, missingAt]);
 }
 
 // While connected the page keeps the server instance it last saw current, so a restart that the
@@ -213,7 +217,7 @@ export function BrowserApprovalNotice({
   const browser = useBrowserConnection();
   const { inventory, working, launchFailed, launchOpened, connect } = browser;
   useWaitingWindows(compact, browser);
-  useSessionAvailabilityChange(inventory.result?.state);
+  useSessionAvailabilityChange(inventory);
   const restarted = useServerRestarted(inventory.result);
   const unavailable = inventory.result?.state === "unavailable";
   useEffect(() => {

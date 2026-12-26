@@ -203,6 +203,42 @@ describe("readinessFacts source reason", () => {
   });
 });
 
+// The Check tool calling button stands only beside a selected model (release reading B, 1.9.1).
+describe("the unconfirmed tool-calling sentence", () => {
+  const source = {
+    status: "ready" as const,
+    error: null,
+    value: {
+      runtimePreference: "managed-gateway" as const,
+      modelSource: "keiko-model-gateway" as const,
+      runtimeSource: "keiko-sidecar" as const,
+      available: false,
+      unavailableReason: "tool-calling-unverified" as const,
+      verification: "unverified" as const,
+    },
+  };
+  const key = "codingWorkbench.source.unavailableReason.tool-calling-unverified";
+
+  it.each([
+    [null, `${key}-unselected`],
+    ["model-1", key],
+  ])("names only what a person can do with %s selected", (selectedModelId, expected) => {
+    const state: CodingWorkbenchRuntimeState = {
+      ...createInitialCodingWorkbenchRuntimeState("governed-assist", "managed-gateway"),
+      pairing: "paired",
+      selectedModelId,
+      source,
+    };
+    const sentences = [readinessFacts(state, t), startBlockedReason(state, t, false)];
+    // With a model selected the button stands beside its own sentence, and no alert repeats it.
+    if (selectedModelId === null) sentences.push(visibleAlert(state, t, false, null));
+    for (const sentence of sentences) {
+      // Not followed by "-", so one key is never taken for the longer one.
+      expect(sentence).toMatch(new RegExp(`${expected.replaceAll(".", "\\.")}(?!-)`, "u"));
+    }
+  });
+});
+
 describe("readinessFacts authentication truth", () => {
   it("announces authentication as not selected outside the codex preference", () => {
     const state = createInitialCodingWorkbenchRuntimeState("governed-assist", "managed-gateway");
@@ -1307,6 +1343,8 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       "CODING_RUNTIME_WORKSPACE_VOLUME_UNSUPPORTED",
       "codingWorkbench.alert.startRefusedWorkspaceVolume",
     ],
+    // A server that names no reason this page knows still says what to do.
+    ["CODING_RUNTIME_UNPROTECTED_CHOICE_REQUIRED", "codingWorkbench.alert.startHeldUnprotected"],
     // #4491: the run failed before Keiko recorded its task, so the window has nothing to open.
     ["CODING_RUNTIME_TASK_HISTORY_FAILED", "codingWorkbench.alert.startFailedTaskHistory"],
     ["CODING_RUNTIME_RUNTIME_UNAVAILABLE", "codingWorkbench.alert.actionFailedCode"],
@@ -2009,6 +2047,17 @@ describe("readinessFacts runtime assurance", () => {
 });
 
 describe("runtimeUnavailableMessageKey", () => {
+  // FU-1224-06.5: a Linux npm installation reports this reason, and no runtime package exists for
+  // it. The sentence names where the Workbench runs before it advises any installation.
+  it.each([
+    ["en", "The Coding Workbench runs on Windows (x64) and macOS"],
+    ["de", "Die Coding Workbench läuft unter Windows (x64) und macOS"],
+  ] as const)("says where the Workbench runs when no runtime fits (%s)", (locale, sentence) => {
+    const message = translateCodingWorkbench(locale, "codingWorkbench.runtime.platformUnqualified");
+
+    expect(message).toContain(sentence);
+  });
+
   it("keeps broker and installation causes distinct from an unknown prerequisite", () => {
     expect(runtimeUnavailableMessageKey("gateway-service-unqualified")).toBe(
       "codingWorkbench.gatewayService.unqualified",

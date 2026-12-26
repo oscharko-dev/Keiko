@@ -12,6 +12,7 @@ import {
   completedReply,
   openChat,
   openSettingsWhenReady,
+  usesLegacyModelList,
 } from "../chat/session.mjs";
 import { logRows } from "../chat/draft-evidence.mjs";
 import { waitForChatTurn } from "../chat/turn-answer.mjs";
@@ -33,7 +34,7 @@ async function settingsRow(session, expected, version) {
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   const settings = await openSettingsWhenReady(page, modelId);
-  if (version === "1.5.18") {
+  if (usesLegacyModelList(version)) {
     const row = settings
       .locator(".ml-row")
       .filter({ has: page.getByText(modelId, { exact: true }) });
@@ -50,6 +51,7 @@ async function settingsRow(session, expected, version) {
 }
 
 export async function restoreActivation(session, artifact) {
+  check(session.profiles.length > 0, "model-missing");
   await session.restart({ artifact });
   for (const profile of session.profiles)
     await settingsRow({ ...session, ...profile }, true, artifact.productVersion);
@@ -68,7 +70,7 @@ export async function deactivateAndRestart(session, artifact) {
         item.url().endsWith("/api/gateway/readiness/deactivation") &&
         item.request().method() === "POST",
     ),
-    page.getByRole("menuitem", { name: "Deactivate", exact: true }).click(),
+    page.getByRole("menuitem", { name: /^Deactivate/u }).click(),
   ]);
   check(reply.ok(), "deactivate-refused");
   await expect(row.getByRole("button", { name: "Activate", exact: true })).toBeVisible();

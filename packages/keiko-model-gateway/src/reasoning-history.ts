@@ -1,5 +1,4 @@
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { ConfigInvalidError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { redactContent } from "@oscharko-dev/keiko-security";
 import {
   ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
@@ -9,11 +8,20 @@ import {
 import { toolCallingConfigurationFingerprint } from "./provider-identity.js";
 import type { GatewayCallRequest } from "./gateway.js";
 import type { ModelGatewayLogSink } from "./observability.js";
+import {
+  atStartOfLaterTurn,
+  endOfStep,
+  foldHistory,
+  namesReasoning,
+  requestIndex,
+} from "./reasoning-fold.js";
 import type { ChatMessage, ModelProviderConfig, NormalizedResponse } from "./types.js";
 
 export const REASONING_HISTORY_MAX_BYTES = 128 * 1024 * 1024;
 export const REASONING_HISTORY_MAX_ENTRIES = 16_384;
 export const REASONING_HISTORY_TTL_MS = 30 * 60_000;
+// A turn nobody ends (abandoned outside the gateway) keeps its reasoning no longer than this.
+export const REASONING_HISTORY_OPEN_TURN_MS = 24 * 60 * 60_000;
 
 const HISTORY_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -27,7 +35,17 @@ const HISTORY_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["restored", "retained", "unavailable", "capacity-exceeded", "learned", "unlearned"],
+      values: [
+        "restored",
+        "retained",
+        "unavailable",
+        "capacity-exceeded",
+        "learned",
+        "learned-kept",
+        "learned-until-restart",
+        "unlearned",
+        "folded",
+      ],
     },
     messageCount: { type: "integer", dataClass: "count", required: true },
     reasoningBytes: { type: "integer", dataClass: "count", required: true },
@@ -42,10 +60,20 @@ const HISTORY_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-export class ReasoningHistoryUnavailableError extends ConfigInvalidError {
-  constructor() {
-    super("Required reasoning history is unavailable; start a fresh session.");
-  }
+/**
+ * Deployments whose provider demands the reasoning of EARLIER turns, remembered beyond a restart.
+ * A key is the deployment's configuration fingerprint; no reasoning is ever stored. The correlation
+ * id is that of the request which asks, for the diagnostic of a store that cannot answer it.
+ */
+export interface ReasoningDemandStore {
+  readonly has: (deployment: string, correlationId?: string) => boolean;
+  readonly add: (deployment: string, correlationId?: string) => void;
+  readonly delete: (deployment: string, correlationId?: string) => void;
+}
+
+interface TurnIdentity {
+  readonly scope: string;
+  readonly turn: string;
 }
 
 interface RetainedReasoning {
@@ -55,8 +83,10 @@ interface RetainedReasoning {
   readonly bytes: number;
   ambiguous?: true;
   expiresAt: number;
+  /** The turn that produced it: while that turn is open, the entry does not expire. */
+  readonly owner?: TurnIdentity;
   /** Held for the current turn only: no setting asked for it and the deployment is not learned. */
-  readonly turnOnly?: { readonly scope: string; readonly turn: string };
+  readonly turnOnly?: TurnIdentity;
 }
 
 function withoutReasoning(message: ChatMessage): ChatMessage {
@@ -88,19 +118,56 @@ function conflicts(
 type HistoryMode = "required-with-tools" | "current-turn";
 
 type HistoryState =
-  "restored" | "retained" | "unavailable" | "capacity-exceeded" | "learned" | "unlearned";
+  | "restored"
+  | "retained"
+  | "unavailable"
+  | "capacity-exceeded"
+  /** The current turn's reasoning, for this instance. */
+  | "learned"
+  /** The reasoning of earlier turns: handed to `demands`, or held by this instance only. */
+  | "learned-kept"
+  | "learned-until-restart"
+  | "unlearned"
+  | "folded";
 
 // The behaviour a deployment gets: what its provider entry says, which always wins, else what Keiko
-// learned from the deployment's own rejection (#4351), else none.
+// learned from the deployment's own rejections (#4351), else none.
 function historyModeOf(
   provider: ModelProviderConfig,
   learned: ReadonlySet<string>,
+  demands: ReasoningDemandStore,
+  correlationId: string | undefined,
 ): HistoryMode | undefined {
   if (provider.reasoningHistory !== undefined) return provider.reasoningHistory;
-  return provider.reasoningContinuation === undefined &&
-    learned.has(toolCallingConfigurationFingerprint(provider))
-    ? "current-turn"
-    : undefined;
+  if (provider.reasoningContinuation !== undefined) return undefined;
+  const deployment = toolCallingConfigurationFingerprint(provider);
+  if (demands.has(deployment, correlationId)) return "required-with-tools";
+  return learned.has(deployment) ? "current-turn" : undefined;
+}
+
+function demandsInMemory(): ReasoningDemandStore {
+  const deployments = new Set<string>();
+  return {
+    has: (deployment) => deployments.has(deployment),
+    add: (deployment): void => {
+      deployments.add(deployment);
+    },
+    delete: (deployment): void => {
+      deployments.delete(deployment);
+    },
+  };
+}
+
+function sent(
+  retained: RetainedReasoning,
+  request: GatewayCallRequest,
+  provider: ModelProviderConfig,
+): string {
+  return redactContent(
+    retained.reasoning,
+    request.contentRedaction === "preserve" ? "preserve" : "redact",
+    [provider.apiKey],
+  );
 }
 
 function needsHistory(request: GatewayCallRequest, mode: HistoryMode | undefined): boolean {
@@ -135,6 +202,20 @@ function historyKey(
       toolCallingConfigurationFingerprint(provider),
       user?.role === "user" ? withoutReasoning(user) : null,
       assistant === undefined ? null : withoutReasoning(assistant),
+    ]),
+  );
+}
+
+function turnKey(
+  request: GatewayCallRequest,
+  provider: ModelProviderConfig,
+  user: ChatMessage | undefined,
+): string {
+  return sha256Hex(
+    canonicalise([
+      request.reasoningScope,
+      toolCallingConfigurationFingerprint(provider),
+      user === undefined ? null : withoutReasoning(user),
     ]),
   );
 }
@@ -223,9 +304,11 @@ function completedForRetention(request: GatewayCallRequest, response: Normalized
 // this turn only, so that a provider which rejects the next round for want of it can be answered
 // once. Nothing else is kept for such a deployment. The gateway ends the turn on a final answer, a
 // failed or a cancelled call (`endTurn`). A turn that ends outside the gateway (a Chat round cap, a
-// tool error with no further model call) makes no further request, so its entries go when the
-// session's next turn begins (`dropEndedTurns`) or, at the latest, after REASONING_HISTORY_TTL_MS
-// (30 minutes) or by the entry and byte caps; they are never persisted.
+// tool error with no further model call) makes no further request, so its entries go when a request
+// with tools to the same deployment carries that turn as history (`endCarriedTurns`). Otherwise they are
+// no longer used once REASONING_HISTORY_OPEN_TURN_MS and the idle time are over and go with the next
+// cleanup (`prune`, which has no timer), by the entry and byte caps, or with the gateway; they are
+// never persisted.
 function keptForCurrentTurn(request: GatewayCallRequest, response: NormalizedResponse): boolean {
   return (
     request.toolCatalog !== undefined &&
@@ -247,37 +330,55 @@ function retainable(
 }
 
 /** Bounded protocol state only: completed responses, scoped to a caller-owned session and model.
- * Runtime-echoed reasoning is never trusted. No disk, logs, exports or model-name heuristics. */
+ * Runtime-echoed reasoning is never trusted. No reasoning reaches disk, logs or exports; `demands` may
+ * keep on disk which deployment wants its reasoning back. No model-name heuristics. */
 export class GatewayReasoningHistory {
   private parent: GatewayReasoningHistory | undefined;
   private readonly entries = new Map<string, RetainedReasoning>();
   private readonly calls = new Map<string, Set<string>>();
   // Deployments that rejected a continuation for want of their reasoning and accepted it restored
-  // (#4351): a content-free fact bound to this instance, so to the configuration generation. Never
-  // persisted, never logged beyond the closed state.
+  // (#4351): a content-free fact bound to this instance, so to the configuration generation. A
+  // demand for EARLIER turns' reasoning is kept by `demands` instead.
   private readonly learned = new Set<string>();
+  // A demand the rejection did not name: honoured by this instance, never written to `demands`.
+  private readonly assumed = new Set<string>();
   // Deployments that completed an actual model call through this gateway generation (#4351): the
   // content-free fact the passive context-window probe is gated on. Same lifecycle as `learned`.
   private readonly served = new Set<string>();
   private bytes = 0;
+  // Deployments that have sent reasoning through this generation: only for them, or where the
+  // rejection names reasoning, is a rejected request worth repeating as text.
+  private readonly reasoned = new Set<string>();
+  // The turns still running, with the time of their last tool request; their reasoning does not expire
+  // while they wait. A scope can hold several: a title, a compaction or a subagent calls beside it.
+  private readonly openTurns = new Map<string, number>();
+  // A folded request's original messages: keys are always taken from the original conversation.
+  private readonly origins = new WeakMap<readonly ChatMessage[], readonly ChatMessage[]>();
 
   constructor(
     private readonly log: ModelGatewayLogSink,
     private readonly now: () => number,
+    private readonly demands: ReasoningDemandStore = demandsInMemory(),
   ) {}
+
+  private modeOf(
+    request: GatewayCallRequest,
+    provider: ModelProviderConfig,
+  ): ReturnType<typeof historyModeOf> {
+    if (this.assumed.has(toolCallingConfigurationFingerprint(provider)))
+      return "required-with-tools";
+    return historyModeOf(provider, this.learned, this.demands, request.logContext?.correlationId);
+  }
 
   prepare(request: GatewayCallRequest, provider: ModelProviderConfig): GatewayCallRequest {
     const root = this.root();
     if (root !== this) return root.prepare(request, provider);
-    const mode = historyModeOf(provider, this.learned);
-    if (mode === undefined) this.endEndedTurn(request, provider);
+    const mode = this.modeOf(request, provider);
+    if (mode === undefined) this.endCarriedTurns(request, provider);
     if (mode === undefined || !needsHistory(request, mode))
       return { ...request, messages: request.messages.map(withoutReasoning) };
     this.prune();
-    const restored = this.restore(request, provider, mode);
-    if (restored === undefined) this.unavailable(request);
-    this.record(request, "restored", restored.count, restored.bytes);
-    return restored.request;
+    return this.restored(request, provider, mode);
   }
 
   /**
@@ -288,11 +389,11 @@ export class GatewayReasoningHistory {
   canRestoreCurrentTurn(request: GatewayCallRequest, provider: ModelProviderConfig): boolean {
     const root = this.root();
     if (root !== this) return root.canRestoreCurrentTurn(request, provider);
-    if (historyModeOf(provider, this.learned) !== undefined) return false;
+    if (this.modeOf(request, provider) !== undefined) return false;
     if (request.toolCatalog === undefined || request.reasoningScope === undefined) return false;
     this.prune();
     const restored = this.restore(request, provider, "current-turn");
-    return restored !== undefined && restored.count > 0;
+    return restored.cut === 0 && restored.count > 0;
   }
 
   /** The request with the current turn's reasoning restored; the caller checked `canRestoreCurrentTurn`. */
@@ -302,10 +403,7 @@ export class GatewayReasoningHistory {
   ): GatewayCallRequest {
     const root = this.root();
     if (root !== this) return root.restoreCurrentTurn(request, provider);
-    const restored = this.restore(request, provider, "current-turn");
-    if (restored === undefined) this.unavailable(request);
-    this.record(request, "restored", restored.count, restored.bytes);
-    return restored.request;
+    return this.restored(request, provider, "current-turn");
   }
 
   /** The retry with the restored reasoning succeeded: this deployment wants it back (#4351). */
@@ -329,8 +427,7 @@ export class GatewayReasoningHistory {
     if (root !== this) return root.canWithholdCurrentTurn(request, provider);
     return (
       provider.reasoningHistory === undefined &&
-      provider.reasoningContinuation === undefined &&
-      root.learned.has(toolCallingConfigurationFingerprint(provider)) &&
+      root.modeOf(request, provider) !== undefined &&
       request.toolCatalog !== undefined &&
       request.messages.some(
         (message) => message.role === "assistant" && message.reasoningContent !== undefined,
@@ -350,14 +447,63 @@ export class GatewayReasoningHistory {
       root.unlearn(request, provider);
       return;
     }
-    if (this.learned.delete(toolCallingConfigurationFingerprint(provider)))
-      this.record(request, "unlearned", 0, 0);
+    const deployment = toolCallingConfigurationFingerprint(provider);
+    const assumed = this.assumed.delete(deployment);
+    const correlationId = request.logContext?.correlationId;
+    const demanded = this.demands.has(deployment, correlationId) || assumed;
+    this.demands.delete(deployment, correlationId);
+    if (this.learned.delete(deployment) || demanded) this.record(request, "unlearned", 0, 0);
+  }
+
+  /**
+   * Whether a rejected request can go on with its earlier steps told as text: nothing in it carries
+   * reasoning, and it holds assistant messages the provider may have judged for lacking it.
+   */
+  canFold(request: GatewayCallRequest, provider: ModelProviderConfig, rejection: Error): boolean {
+    return (
+      (this.root().reasoned.has(toolCallingConfigurationFingerprint(provider)) ||
+        namesReasoning(rejection)) &&
+      provider.reasoningHistory === undefined &&
+      provider.reasoningContinuation === undefined &&
+      request.toolCatalog !== undefined &&
+      request.messages.some((message) => message.role === "assistant") &&
+      !request.messages.some((message) => message.reasoningContent !== undefined)
+    );
+  }
+
+  fold(request: GatewayCallRequest): GatewayCallRequest {
+    const root = this.root();
+    if (root !== this) return root.fold(request);
+    const messages = foldHistory(request.messages, request.messages.length);
+    this.origins.set(messages, request.messages);
+    this.record(request, "folded", request.messages.length, 0);
+    return { ...request, messages };
+  }
+
+  /**
+   * The folded retry succeeded. Where only earlier turns could have been the cause, the deployment
+   * demands their reasoning too. It is remembered beyond a restart where the rejection names
+   * reasoning, and otherwise for this instance only.
+   */
+  learnDemand(request: GatewayCallRequest, provider: ModelProviderConfig, rejection: Error): void {
+    const root = this.root();
+    if (root !== this) {
+      root.learnDemand(request, provider, rejection);
+      return;
+    }
+    // Folding also cures unrelated rejections; only one that names reasoning is persisted.
+    if (!atStartOfLaterTurn(request.messages)) return;
+    const deployment = toolCallingConfigurationFingerprint(provider);
+    const kept = namesReasoning(rejection);
+    if (kept) this.demands.add(deployment, request.logContext?.correlationId);
+    else this.assumed.add(deployment);
+    this.record(request, kept ? "learned-kept" : "learned-until-restart", 0, 0);
   }
 
   /**
    * The turn of this request has ENDED (a final answer, a failure or a cancellation): whatever was
    * kept for that turn alone is dropped (#4351). Deployments with a setting or learned keep their
-   * own, longer-lived state and are untouched.
+   * own, longer-lived state; its idle time starts now.
    */
   endTurn(request: GatewayCallRequest, provider: ModelProviderConfig): void {
     const root = this.root();
@@ -367,9 +513,12 @@ export class GatewayReasoningHistory {
     }
     const current = this.currentTurnOnly(request, provider);
     if (current === undefined) return;
+    this.openTurns.delete(current.turn);
     for (const [key, entry] of this.entries) {
-      if (entry.turnOnly?.scope === current.scope && entry.turnOnly.turn === current.turn)
-        this.remove(key);
+      if (entry.owner?.scope !== current.scope || entry.owner.turn !== current.turn) continue;
+      // The idle time starts when the turn ends, not when this entry was written.
+      if (entry.turnOnly === undefined) entry.expiresAt = this.now() + REASONING_HISTORY_TTL_MS;
+      else this.remove(key);
     }
   }
 
@@ -384,40 +533,76 @@ export class GatewayReasoningHistory {
   }
 
   /** Whether Keiko learned that this deployment returns its reasoning on tool turns. */
-  isLearned(provider: ModelProviderConfig): boolean {
-    return this.root().learned.has(toolCallingConfigurationFingerprint(provider));
+  isLearned(provider: ModelProviderConfig, correlationId?: string): boolean {
+    const deployment = toolCallingConfigurationFingerprint(provider);
+    const root = this.root();
+    return (
+      root.learned.has(deployment) ||
+      root.demands.has(deployment, correlationId) ||
+      root.assumed.has(deployment)
+    );
+  }
+
+  // The request with all required reasoning restored; where some is gone, with the steps up to the
+  // last gap told as text.
+  private restored(
+    request: GatewayCallRequest,
+    provider: ModelProviderConfig,
+    mode: HistoryMode,
+  ): GatewayCallRequest {
+    const { messages, cut, count, bytes } = this.restore(request, provider, mode);
+    if (cut === 0) {
+      this.record(request, "restored", count, bytes);
+      return { ...request, messages };
+    }
+    const folded = foldHistory(messages, cut);
+    this.origins.set(folded, request.messages);
+    this.record(request, "folded", cut, bytes);
+    return { ...request, messages: folded };
   }
 
   private restore(
     request: GatewayCallRequest,
     provider: ModelProviderConfig,
     mode: HistoryMode,
-  ): { request: GatewayCallRequest; count: number; bytes: number } | undefined {
+  ): { messages: ChatMessage[]; cut: number; count: number; bytes: number } {
     const messages = this.restoreGroups(request, provider);
+    let cut = 0;
     let count = 0;
     let bytes = 0;
     for (let index = 0; index < messages.length; index++) {
       const message = messages[index];
       if (message === undefined || !needsMessage({ ...request, messages }, mode, message, index))
         continue;
-      const key = historyKey(request, provider, messages, index);
-      const retained = request.reasoningScope === undefined ? undefined : this.entries.get(key);
-      if (retained === undefined || retained.ambiguous === true) return undefined;
-      retained.expiresAt = this.now() + REASONING_HISTORY_TTL_MS;
-      this.entries.delete(key);
-      this.entries.set(key, retained);
-      messages[index] = {
-        ...message,
-        reasoningContent: redactContent(
-          retained.reasoning,
-          request.contentRedaction === "preserve" ? "preserve" : "redact",
-          [provider.apiKey],
-        ),
-      };
+      const retained = this.retainedFor(request, provider, messages, index);
+      if (retained === undefined) {
+        // What stands before the gap goes as text, so its reasoning is not sent.
+        cut = endOfStep(messages, index);
+        count = 0;
+        bytes = 0;
+        continue;
+      }
+      messages[index] = { ...message, reasoningContent: sent(retained, request, provider) };
       count++;
       bytes += Buffer.byteLength(retained.reasoning, "utf8");
     }
-    return { request: { ...request, messages }, count, bytes };
+    return { messages, cut, count, bytes };
+  }
+
+  private retainedFor(
+    request: GatewayCallRequest,
+    provider: ModelProviderConfig,
+    messages: readonly ChatMessage[],
+    index: number,
+  ): RetainedReasoning | undefined {
+    if (request.reasoningScope === undefined) return undefined;
+    const key = historyKey(request, provider, messages, index);
+    const retained = this.entries.get(key);
+    if (retained === undefined || retained.ambiguous === true) return undefined;
+    retained.expiresAt = this.now() + REASONING_HISTORY_TTL_MS;
+    this.entries.delete(key);
+    this.entries.set(key, retained);
+    return retained;
   }
 
   remember(
@@ -430,10 +615,11 @@ export class GatewayReasoningHistory {
       root.remember(request, provider, response);
       return;
     }
-    const mode = historyModeOf(provider, this.learned);
+    const mode = this.modeOf(request, provider);
+    this.noteResponse(request, provider, response);
     if (!retainable(request, mode, response)) return;
     const message = completedAssistant(response);
-    const messages = [...request.messages, message];
+    const messages = [...this.original(request), message];
     const key = historyKey(request, provider, messages, messages.length - 1);
     const reasoning = redactContent(
       response.reasoning ?? "",
@@ -445,6 +631,7 @@ export class GatewayReasoningHistory {
       Buffer.byteLength(reasoning, "utf8") + Buffer.byteLength(canonicalise(assistant), "utf8");
     this.prune();
     const turnOnly = this.turnOnlyFor(request, provider, mode);
+    const owner = this.currentTurnOnly(request, provider);
     const previous = this.entries.get(key);
     if (conflicts(previous, reasoning)) {
       previous.ambiguous = true;
@@ -458,57 +645,110 @@ export class GatewayReasoningHistory {
       callKeys,
       bytes,
       expiresAt: this.now() + REASONING_HISTORY_TTL_MS,
+      ...(owner === undefined ? {} : { owner }),
       ...(turnOnly === undefined ? {} : { turnOnly }),
     };
     const state = this.retain(key, entry);
     this.record(request, state, 1, Buffer.byteLength(reasoning, "utf8"));
   }
 
-  /** The turn an unconfigured deployment's reasoning is kept for; a request of a new turn ends the old one. */
+  private original(request: GatewayCallRequest): readonly ChatMessage[] {
+    return this.origins.get(request.messages) ?? request.messages;
+  }
+
+  private noteResponse(
+    request: GatewayCallRequest,
+    provider: ModelProviderConfig,
+    response: NormalizedResponse,
+  ): void {
+    this.noteOpenTurn(request, provider, response);
+    if ((response.reasoning ?? "") !== "")
+      this.reasoned.add(toolCallingConfigurationFingerprint(provider));
+  }
+
+  /** A response that asks for tools leaves its turn open. */
+  private noteOpenTurn(
+    request: GatewayCallRequest,
+    provider: ModelProviderConfig,
+    response: NormalizedResponse,
+  ): void {
+    const current = this.currentTurnOnly(request, provider);
+    if (current === undefined) return;
+    if (response.finishReason !== "tool_calls") this.openTurns.delete(current.turn);
+    else this.openTurn(current);
+  }
+
+  private openTurn(current: TurnIdentity): void {
+    this.openTurns.delete(current.turn);
+    this.openTurns.set(current.turn, this.now());
+    const [oldest] = this.openTurns.keys();
+    if (this.openTurns.size > REASONING_HISTORY_MAX_ENTRIES && oldest !== undefined)
+      this.openTurns.delete(oldest);
+  }
+
+  /** The turn an unconfigured deployment's reasoning is kept for. */
   private turnOnlyFor(
     request: GatewayCallRequest,
     provider: ModelProviderConfig,
     mode: HistoryMode | undefined,
   ): { readonly scope: string; readonly turn: string } | undefined {
-    if (mode !== undefined) return undefined;
-    const turnOnly = this.currentTurnOnly(request, provider);
-    if (turnOnly !== undefined) this.dropEndedTurns(turnOnly);
-    return turnOnly;
+    return mode === undefined ? this.currentTurnOnly(request, provider) : undefined;
   }
 
-  /** The scope and turn an unconfigured deployment's reasoning is kept for: the turn's own user message. */
+  /** The scope and the running turn of a request: the turn's own user message, not an image of a step. */
   private currentTurnOnly(
     request: GatewayCallRequest,
     provider: ModelProviderConfig,
   ): { readonly scope: string; readonly turn: string } | undefined {
     if (request.reasoningScope === undefined) return undefined;
-    let start = request.messages.length - 1;
-    while (start >= 0 && request.messages[start]?.role !== "user") start--;
-    const user = start < 0 ? undefined : request.messages[start];
+    const messages = this.original(request);
     return {
       scope: request.reasoningScope,
-      turn: sha256Hex(
-        canonicalise([
-          request.reasoningScope,
-          toolCallingConfigurationFingerprint(provider),
-          user?.role === "user" ? withoutReasoning(user) : null,
-        ]),
-      ),
+      turn: turnKey(request, provider, messages[requestIndex(messages)]),
     };
   }
 
-  /** A request of a new turn ends the turn before it: nothing kept for that turn alone survives. */
-  private endEndedTurn(request: GatewayCallRequest, provider: ModelProviderConfig): void {
+  /**
+   * A request that carries a turn as history ends that turn: what was kept for it alone is dropped. A
+   * title, a compaction or a subagent call beside a waiting turn is no later turn of its conversation:
+   * it offers no tools or carries nothing of that turn, whose reasoning stays.
+   */
+  private endCarriedTurns(request: GatewayCallRequest, provider: ModelProviderConfig): void {
     const current = this.currentTurnOnly(request, provider);
-    if (current !== undefined) this.dropEndedTurns(current);
+    if (current === undefined) return;
+    const others = Array.from(this.entries.values()).filter(
+      ({ turnOnly }) => turnOnly?.scope === current.scope && turnOnly.turn !== current.turn,
+    );
+    if (others.length === 0) return;
+    const carried = this.carriedTurns(request, provider);
+    const ended = new Set(
+      others
+        .filter(({ turnOnly, callKeys }) => {
+          if (turnOnly === undefined || !this.turnStillOpen(turnOnly)) return true;
+          return carried.has(turnOnly.turn) || callKeys.some((key) => carried.has(key));
+        })
+        .map(({ turnOnly }) => turnOnly?.turn),
+    );
+    for (const [key, entry] of this.entries)
+      if (entry.turnOnly !== undefined && ended.has(entry.turnOnly.turn)) this.remove(key);
+    for (const turn of ended) if (turn !== undefined) this.openTurns.delete(turn);
   }
 
-  /** A new user message ends the turn: its reasoning, kept only for that turn, is dropped. */
-  private dropEndedTurns(current: { readonly scope: string; readonly turn: string }): void {
-    for (const [key, entry] of this.entries) {
-      if (entry.turnOnly?.scope === current.scope && entry.turnOnly.turn !== current.turn)
-        this.remove(key);
-    }
+  /** The turns before the running one that a request with tools carries, by user message and call. */
+  private carriedTurns(
+    request: GatewayCallRequest,
+    provider: ModelProviderConfig,
+  ): ReadonlySet<string> {
+    if (request.toolCatalog === undefined) return new Set();
+    const messages = this.original(request);
+    const earlier = messages.slice(0, Math.max(requestIndex(messages), 0));
+    return new Set(
+      earlier.flatMap((message) =>
+        message.role === "user"
+          ? [turnKey(request, provider, message)]
+          : (message.toolCalls ?? []).map((call) => callKey(request, provider, call.id)),
+      ),
+    );
   }
 
   private retain(key: string, entry: RetainedReasoning): "retained" | "capacity-exceeded" {
@@ -545,6 +785,10 @@ export class GatewayReasoningHistory {
     for (const [key, entry] of other.entries) target.mergeEntry(key, entry);
     for (const deployment of other.learned) target.learned.add(deployment);
     for (const deployment of other.served) target.served.add(deployment);
+    for (const deployment of other.reasoned) target.reasoned.add(deployment);
+    for (const deployment of other.assumed) target.assumed.add(deployment);
+    for (const [turn, since] of other.openTurns)
+      target.openTurns.set(turn, Math.max(since, target.openTurns.get(turn) ?? since));
     other.entries.clear();
     other.calls.clear();
     other.bytes = 0;
@@ -622,15 +866,17 @@ export class GatewayReasoningHistory {
     return restoreToolGroup(request.messages, index, retained.assistant);
   }
 
-  private unavailable(request: GatewayCallRequest): never {
-    this.record(request, "unavailable", 1, 0);
-    throw new ReasoningHistoryUnavailableError();
-  }
-
   private prune(): void {
     for (const [key, retained] of this.entries) {
-      if (retained.expiresAt <= this.now()) this.remove(key);
+      if (retained.expiresAt > this.now()) continue;
+      if (!this.turnStillOpen(retained.owner)) this.remove(key);
     }
+  }
+
+  private turnStillOpen(owner: TurnIdentity | undefined): boolean {
+    if (owner === undefined) return false;
+    const since = this.openTurns.get(owner.turn);
+    return since !== undefined && since + REASONING_HISTORY_OPEN_TURN_MS > this.now();
   }
 
   private remove(key: string): void {

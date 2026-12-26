@@ -3903,7 +3903,7 @@ describe("AppShell grounding connections", () => {
       keyboardProps?.dispatch?.("workspace.commands");
     });
 
-    expect(screen.getByTestId("command-palette")).toBeInTheDocument();
+    expect(await screen.findByTestId("command-palette")).toBeInTheDocument();
   });
 
   it("keeps shell shortcuts inert while a governed modal owns interaction", async () => {

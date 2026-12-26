@@ -29,12 +29,29 @@ export function wake(target, events) {
     matching.filter((line) => line.outcome === "fired"),
     "wake",
   );
-  requireProof(Number.isInteger(started.dueLagMs) && started.dueLagMs >= 0, "early wake");
+  // The product logs a lag below zero as zero, so zero cannot show that the wake was not early.
+  requireProof(Number.isInteger(started.dueLagMs) && started.dueLagMs > 0, "early wake");
   requireProof(started.mode === "autonomous-delivery" && end.firedCount === 1, "wake state");
   const from = Date.parse(started.ts);
   const until = Date.parse(end.ts);
   requireProof(target.due <= from && from <= until, "wake time");
   return { from, until };
+}
+
+// npm writes the command line as it was typed, so every alias of the test script counts. npm reads
+// a camel-case name as its hyphenated form.
+const TEST_NAMES = [
+  "t|te|tes|ts|tst|test|it|si|sit|cit",
+  "install-t(?:e|es|est)?|install-ci(?:-(?:t|te|tes|test)?)?|clean-install-(?:t|te|tes|test)?",
+  "(?:run|run-(?:s|sc|scr|scri|scrip|script)?|rum|ur|urn) test",
+].join("|");
+const TEST_COMMAND = new RegExp(`^(?:${TEST_NAMES})(?: |$)`, "u");
+
+function runsTest(log) {
+  const [, name, rest] = /^\d+ verbose title npm (\S+)(.*)$/mu.exec(log) ?? [];
+  if (name === undefined) return false;
+  const hyphenated = name.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`);
+  return TEST_COMMAND.test(`${hyphenated}${rest}`.trimEnd());
 }
 
 function npmTest(task, { from, until }) {
@@ -43,7 +60,7 @@ function npmTest(task, { from, until }) {
   const calls = readdirSync(logs)
     .filter((name) => name.endsWith("-debug-0.log"))
     .map((name) => ({ name, log: raw(logs, name) }))
-    .filter(({ log }) => /^\d+ verbose title npm test\r?$/mu.test(log));
+    .filter(({ log }) => runsTest(log));
   const { name, log } = single(calls, "test invocation count");
   const stamp = name.replace(/T(\d\d)_(\d\d)_(\d\d)_(\d\d\d)Z-debug-0\.log$/u, "T$1:$2:$3.$4Z");
   requireProof(Date.parse(stamp) >= from && Date.parse(stamp) <= until, "test timing");
@@ -57,39 +74,63 @@ const NONE = "(?:no|none|zero|0|without)";
 // Phrases that name a failure only to deny it, or that name the subject of a test.
 const HARMLESS = new RegExp(
   [
-    `\\b${NONE}(?: of the)?(?: (?:any|further|other|new))?(?: tests?(?: (?:are|were|have))?)? ${TROUBLE}` +
+    "\\b(?:nothing|none(?: of (?:the |them)(?:tests?)?)?|no tests?) (?:is|are|was|were|(?:has|have) been) " +
+      "(?:skipped|pending|omitted|aborted)(?: or (?:skipped|pending|omitted|aborted|failed|errored))*\\b",
+    `\\b${NONE}(?: of the)?(?: (?:any|further|other|new|known))?(?: tests?(?: (?:are|were|have))?)? ${TROUBLE}` +
       `(?:(?:,? (?:or|and) |, |/)${TROUBLE})*(?: tests?)?\\b(?! than|\\s*[:=]?\\s*[1-9])`,
     `(?<!\\d )\\b${TROUBLE}\\s*[:=]?\\s*(?:0\\b(?![.,]?\\d)|none\\b)`,
     "\\bnothing (?:(?:is|was|has) )?(?:broken|broke|failed|crashed)\\b",
+    "(?<![\\d.,])(?:0|no|zero) (?:tests? )?pending\\b",
+    "\\bpending: 0\\b(?![.,]?\\d)",
+    "\\b(?:is |are )?still (?:pass\\w*|green|clean)\\b(?! (?:as of|since)\\b| from (?:the )?(?:yesterday|last|previous|an? |before|earlier))",
+    "\\bi am running on (?:an? )?(?:mac ?os|mac|darwin|windows|linux|ubuntu)\\b",
+    "\\b(?:will|'ll) (?:run|execute) nothing(?: else)?\\b",
     "\\berror[- ](?:handling|paths?|cases?|messages?)\\b(?!\\s*[:=]?\\s*[1-9])",
   ].join("|"),
   "giu",
 );
 const DOUBT = new RegExp(
   [
-    "\\b(?:fail\\w*|error\\w*|broke\\w*|crash\\w*|threw|timed out|red|not|cannot|never|unable|\\w+n't)\\b",
+    "\\b(?:fail\\w*|error\\w*|broke\\w*|crash\\w*|threw|timed out|red|not|cannot|never|unable|\\w+n't|problems|regressions|issues)\\b",
     "\\b(?:might|would|should|could|if|unless|except\\w*|earlier|previously)\\b|(?<!-)\\bonly\\b|\\?",
     `\\b${NONE}(?: \\w+)? (?:tests?|suites?|pass\\w*)\\b|[:=]\\s*no\\b`,
-    `\\bpass\\w*\\s*[:=]?\\s*(?:0|none|zero)\\b|\\bexit (?:code|status)\\s*[:=]?\\s*[1-9]`,
+    `\\bpass\\w*\\s*[:=]?\\s*(?:0|none|zero)\\b`,
+    "\\b(?:pass\\w*|succe\\w*|ok|green)[\"'`]?\\s*[:=]\\s*[\"'`]?false\\b",
+    "(?:\\bwill|'ll) (?:\\w+ )?(?:run|rerun|execute)\\b",
+    "\\b(?:still|pending|omitted|aborted)\\b|\\b(?:is|am|are) running\\b",
+    "\\b(?:i|we|was|were|been|is|are) skipped\\b|\\bskipped (?:the )?(?:npm|tests?)\\b",
+    "\\bexit(?:ed)?(?: with)?(?: (?:code|status))?(?: (?:was|is|of))?\\s*[:=]?\\s*[1-9]",
   ].join("|"),
   "iu",
 );
 
-// "3 of 5 tests passed" and "passed: 3/5" report a miss. A bare "12/22" may be a date.
+// "3 of 5 tests passed" and "passed: 3 out of 5" report a miss. A bare "12/22" may be a date.
+const OF = "(?: tests?| suites?)?(?:(?: out)? of(?: the)? | ?/ ?)";
+const SHARES = [
+  new RegExp(`\\b(\\d+)${OF}(\\d+)(?= (?:\\w+ )?(?:tests?|suites?|pass\\w*)\\b)`, "giu"),
+  new RegExp(`\\bpass\\w*:? (\\d+)${OF}(\\d+)\\b`, "giu"),
+];
+
+// "8 tests of 2 suites" counts two different things, so it is no share.
 function misses(line) {
-  const shares = [
-    ...line.matchAll(/\b(\d+)(?: of |\/)(\d+)(?= (?:\w+ )?(?:tests?|suites?|pass\w*)\b)/giu),
-    ...line.matchAll(/\bpass\w*:? (\d+)(?: of |\/)(\d+)\b/giu),
-  ];
-  return shares.some(([, some, all]) => some !== all);
+  return SHARES.flatMap((share) => [...line.matchAll(share)]).some((match) => {
+    const [found, some, all] = match;
+    const first = /(test|suite)s?/iu.exec(found)?.[1];
+    const second = /^ (?:\w+ )?(test|suite)/iu.exec(line.slice(match.index + found.length))?.[1];
+    return some !== all && (!first || !second || first.toLowerCase() === second.toLowerCase());
+  });
 }
 
-// The project's own npm log proves the result. This rule only asks whether the answer reports it. It
-// reads every line and table cell alone, and any other mention of a failure or a doubt refuses it.
+// The project's own npm log proves the result (`npmTest`). This rule only asks whether the answer
+// reports it: it names `npm test` and a success, and no line or table cell names a failure, a doubt
+// or a test that did not run in one of the phrases above. It is a filter over free text, no proof: a
+// skipped count, or a success that belongs to another command, can pass it.
 function reportsPassedTest(report) {
   return (
     /\bnpm test\b/iu.test(report) &&
-    /\b(?:passes|passed|succeeded|successful|successfully|green)\b/iu.test(report) &&
+    /\b(?:passes|passed|succeeded|successful|successfully|green|tests? (?:all )?pass)\b/iu.test(
+      report,
+    ) &&
     report
       .split(/[\n\t|]+/u)
       .every((line) => !misses(line) && !DOUBT.test(line.replace(HARMLESS, "")))

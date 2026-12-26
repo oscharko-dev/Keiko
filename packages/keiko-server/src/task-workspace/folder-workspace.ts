@@ -137,11 +137,12 @@ export function folderView(
   store: UiStore,
   instances: WorkspaceInstanceStore,
   workspaceId: string,
+  correlationId: string | undefined,
 ): InPlaceViewResult {
   const persisted = instances.getById(workspaceId);
   if (persisted?.workspaceKind !== "folder") return { cause: "instance-record-missing" };
   const root = persisted.repositoryRoot;
-  if (!isRegisteredLocalRoot(store, root)) return { cause: "root-unregistered" };
+  if (!isRegisteredLocalRoot(store, root, correlationId)) return { cause: "root-unregistered" };
   if (!isCanonicalLocalRoot(root)) return { cause: "root-not-canonical" };
   if (folderWorkspaceId(folderIdentity(root)) !== workspaceId)
     return { cause: "folder-identity-changed" };
@@ -166,7 +167,7 @@ function requireFolderRoot(store: UiStore, root: string, correlationId?: string)
       "UNSAFE_PATH",
       "Keiko keeps its own program or data in this folder. Choose another folder.",
     );
-  if (!isRegisteredLocalRoot(store, root)) {
+  if (!isRegisteredLocalRoot(store, root, correlationId)) {
     throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered folder.");
   }
   if (!isCanonicalFolder(root)) {

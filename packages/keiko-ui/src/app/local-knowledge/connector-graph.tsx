@@ -15,6 +15,7 @@ import {
   useState,
   type SubmitEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import type {
   KnowledgeCapsuleId,
@@ -1071,6 +1072,7 @@ interface GraphPageHeaderProps {
   readonly loadError: string | null;
   readonly actionError: string | null;
   readonly createError: string | null;
+  readonly headingRef: RefObject<HTMLHeadingElement | null>;
   readonly reload: () => void;
   readonly createHandlers: CreatePodHandlers;
   readonly onDismissCreateError: () => void;
@@ -1078,13 +1080,13 @@ interface GraphPageHeaderProps {
 }
 
 function GraphPageHeader(props: GraphPageHeaderProps): ReactNode {
-  const { loadStatus, loadError, actionError, createError } = props;
+  const { loadStatus, loadError, actionError, createError, headingRef } = props;
   const t = useTranslate();
   return (
     <>
       <header className={`lk-header ${podStyles.cmpEmbeddedToolbar}`}>
         <div className={`${podRowStyles.cmpHeadText} ${podRowStyles.cmpOverviewHeadText}`}>
-          <h1 className={`lk-title ${podStyles.cmpPodTitle}`}>
+          <h1 ref={headingRef} tabIndex={-1} className={`lk-title ${podStyles.cmpPodTitle}`}>
             {t("localKnowledge.overview.sectionLabel")}
           </h1>
           <p className={podRowStyles.cmpSubtitle}>{t("localKnowledge.hub.subtitle")}</p>
@@ -1363,6 +1365,7 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
   );
   const graph = useConnectorGraph({ ...props, onOpenCapsule: handleOpenCapsule });
   const dialogs = useOverviewDialogs();
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const [overviewRevision, setOverviewRevision] = useState(0);
 
   function returnToOverview(): void {
@@ -1423,6 +1426,7 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
         loadError={graph.loadError}
         actionError={graph.actionError}
         createError={graph.createError}
+        headingRef={headingRef}
         reload={graph.reload}
         createHandlers={{
           onDocuments: () => dialogs.setCreateDialogOpen(true),
@@ -1446,7 +1450,11 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
           onDismiss={graph.clearCapsuleSetActionError}
         />
       ) : null}
-      <EmbeddingMigrationPanel onPodsChanged={graph.reload} overviewRevision={overviewRevision} />
+      <EmbeddingMigrationPanel
+        onPodsChanged={graph.reload}
+        overviewRevision={overviewRevision}
+        fallbackFocusRef={headingRef}
+      />
       <OverviewList graph={graph} dialogs={dialogs} />
       <OverviewDialogsHost dialogs={dialogs} graph={graph} onCreateCapsule={submitCreateCapsule} />
     </div>

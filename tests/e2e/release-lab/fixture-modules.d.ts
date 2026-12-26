@@ -36,7 +36,8 @@ declare module "*/scripts/testing/release-lab/publication/integration.mjs" {
 }
 
 declare module "*/scripts/testing/release-lab/publication/registry.mjs" {
-  export {};
+  export function publisherResult(cwd: string, input: object): Promise<unknown>;
+  export function plumbing(): Promise<void>;
 }
 
 declare module "*/scripts/testing/release-lab/qualify.mjs" {

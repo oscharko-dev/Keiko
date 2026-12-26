@@ -3054,7 +3054,7 @@ async function deactivateBeforeWorkbenchAdmission(settings, modelId) {
         new URL(item.url()).pathname === "/api/gateway/readiness/deactivation" &&
         item.request().method() === "POST",
     ),
-    page.getByRole("menuitem", { name: "Deactivate", exact: true }).click(),
+    page.getByRole("menuitem", { name: /^Deactivate/u }).click(),
   ]);
   const result = await response.json();
   check(

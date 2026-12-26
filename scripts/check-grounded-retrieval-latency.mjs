@@ -37,6 +37,28 @@ export function percentile(samples, p) {
   return sorted[Math.min(sorted.length - 1, Math.max(0, rank - 1))];
 }
 
+/** Report percentiles per phase, without combining percentiles across different samples. */
+export function formatLatencyPhases(samples) {
+  return Object.keys(samples[0] ?? {})
+    .map((phase) => {
+      const values = samples.map((sample) => sample[phase]);
+      return `${phase} p50=${percentile(values, 50).toFixed(1)}ms p95=${percentile(values, 95).toFixed(1)}ms`;
+    })
+    .join("; ");
+}
+
+export function semanticLatencyPhases(samples) {
+  return formatLatencyPhases(
+    samples.map(({ retrievalPhases, entailmentMs }) => ({
+      "store opening (outside budget)": retrievalPhases.storeOpenMs,
+      "fixture setup": retrievalPhases.fixtureSetupMs,
+      "request retrieval": retrievalPhases.requestRetrievalMs,
+      "retrieval finalization": retrievalPhases.finalizationMs,
+      entailment: entailmentMs,
+    })),
+  );
+}
+
 export function evaluateLatencyBudget({ observedMs, budgetMs }) {
   return { ok: observedMs <= budgetMs, observedMs, budgetMs };
 }
@@ -142,20 +164,25 @@ export function assertMeasurableBudget(budget) {
   return budget;
 }
 
+async function* latencySamples(iterations, options) {
+  // The iterator settles each sample before requesting the next one.
+  for (let index = 0; index < iterations; index += 1) {
+    yield runGroundedRetrievalLatencyEval(options);
+  }
+}
+
 async function collectSamples(budget, options = {}) {
-  for (let i = 0; i < budget.warmupIterations; i += 1) {
-    await runGroundedRetrievalLatencyEval(options);
-  }
-  const samples = [];
-  for (let i = 0; i < budget.iterations; i += 1) {
-    samples.push((await runGroundedRetrievalLatencyEval(options)).totalMs);
-  }
-  return samples;
+  const { warmupIterations, iterations } = budget;
+  const samples = await Array.fromAsync(latencySamples(warmupIterations + iterations, options));
+  return samples.slice(warmupIterations);
 }
 
 async function runFollowUpLatencyScenario(budget, onLog) {
   const samples = await collectSamples(budget, { scenario: "bounded-follow-up" });
-  const result = evaluateGroundedLatency({ samples, budget });
+  const result = evaluateGroundedLatency({
+    samples: samples.map(({ totalMs }) => totalMs),
+    budget,
+  });
   onLog(
     `grounded-retrieval-latency bounded-follow-up: p50=${result.p50.toFixed(1)}ms ` +
       `p95=${result.p95.toFixed(1)}ms over ${String(budget.iterations)} iterations ` +
@@ -206,11 +233,15 @@ export async function runGroundedRetrievalLatencyGate({
   }
 
   const samples = await collectSamples(budget);
-  const result = evaluateGroundedLatency({ samples, budget });
+  const result = evaluateGroundedLatency({
+    samples: samples.map(({ totalMs }) => totalMs),
+    budget,
+  });
   onLog(
     `grounded-retrieval-latency: p50=${result.p50.toFixed(1)}ms p95=${result.p95.toFixed(1)}ms ` +
       `over ${String(budget.iterations)} iterations (budgets ${String(budget.p50BudgetMs)}ms / ` +
-      `${String(budget.p95BudgetMs)}ms).`,
+      `${String(budget.p95BudgetMs)}ms). ` +
+      `Phases: ${semanticLatencyPhases(samples)}.`,
   );
 
   const regressed = await runGroundedRetrievalLatencyEval({

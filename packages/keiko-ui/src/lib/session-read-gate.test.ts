@@ -75,7 +75,15 @@ async function transports(): Promise<{
   };
 }
 
+// Each test loads fresh modules; an earlier one's window listeners must not act in a later one.
+let listeners: Parameters<typeof window.addEventListener>[] = [];
+
 beforeEach(() => {
+  const add = window.addEventListener.bind(window);
+  vi.spyOn(window, "addEventListener").mockImplementation((...listener) => {
+    listeners.push(listener);
+    add(...listener);
+  });
   vi.resetModules();
   vi.useFakeTimers({ toFake: ["performance", "Date"] });
   paired = false;
@@ -101,6 +109,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const [type, listener, options] of listeners) {
+    window.removeEventListener(type, listener, options);
+  }
+  listeners = [];
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -542,6 +555,435 @@ describe("session-bound reads of a window whose session is gone", () => {
 
     await expect(read(2)).resolves.toEqual({ path: "/api/read/2" });
     expect(repairReports()).toEqual([expect.objectContaining({ outcome: "replay-failed" })]);
+  });
+
+  it("tells the window when the person returns after signing in elsewhere", async () => {
+    const { read, client } = await transports();
+    // Loaded with the client's own React, after the module reset.
+    const { renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    const { appSessionChangedAt } = await import("./app-session-state");
+    await Promise.allSettled([read(0)]);
+    const before = appSessionChangedAt();
+    const told = result.current;
+
+    paired = true;
+    vi.advanceTimersByTime(10);
+    window.dispatchEvent(new Event("focus"));
+
+    await vi.waitFor(() => {
+      expect(repairReports().at(-1)?.outcome).toBe("reads-resumed");
+    });
+    expect(appSessionChangedAt()).toBeGreaterThan(before);
+    await vi.waitFor(() => {
+      expect(result.current).toBeGreaterThan(told);
+    });
+  });
+
+  it("does not tell the window twice of a session it received by sign-in", async () => {
+    const { read, client } = await transports();
+    const { act, renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    await Promise.allSettled([read(0)]);
+
+    paired = true;
+    vi.advanceTimersByTime(10);
+    act(() => {
+      client.notifyCodingAppSessionEstablished();
+    });
+    const told = result.current;
+    await act(async () => {
+      await read(2);
+    });
+
+    expect(repairReports().at(-1)?.outcome).toBe("reads-resumed");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(result.current).toBe(told);
+  });
+
+  it("does not tell the window again when a sign-in arrives during a retry", async () => {
+    const { read, client } = await transports();
+    const { act, renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    await Promise.allSettled([read(0)]);
+    const told = result.current;
+
+    // The retry the person asks for is confirmed, and the launcher link lands while it runs.
+    paired = true;
+    const network = fetch;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const response = await network(path, init);
+      if (path === LOCAL_SESSION) {
+        vi.advanceTimersByTime(1);
+        act(() => {
+          client.notifyCodingAppSessionEstablished();
+        });
+      }
+      return response;
+    });
+    window.dispatchEvent(new Event("click"));
+    await act(async () => {
+      await read(2);
+    });
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(result.current).toBe(told + 1);
+  });
+
+  it("does not tell the window of a session only one read has shown", async () => {
+    confirming = false;
+    const { read } = await transports();
+    const { appSessionChangedAt } = await import("./app-session-state");
+    await Promise.allSettled([read(0)]);
+    const before = appSessionChangedAt();
+
+    paired = true;
+    window.dispatchEvent(new Event("click"));
+    await read(2);
+
+    expect(repairReports().at(-1)?.outcome).toBe("reads-resumed");
+    expect(appSessionChangedAt()).toBe(before);
+  });
+
+  it("tells the readers once when two returns share one repair", async () => {
+    const { read, client } = await transports();
+    const { act, renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    await Promise.allSettled([read(0)]);
+    const told = result.current;
+
+    paired = true;
+    let release = (): void => undefined;
+    repairAnswered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.advanceTimersByTime(10);
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    await act(async () => {
+      release();
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    await vi.waitFor(() => {
+      expect(result.current).toBeGreaterThan(told);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(result.current).toBe(told + 1);
+  });
+
+  it.each(["fails", "confirms no session"])(
+    "keeps the refusal when the repair on return %s",
+    async (cause) => {
+      const { read, client } = await transports();
+      const { renderHook } = await import("@testing-library/react");
+      const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+      await Promise.allSettled([read(0)]);
+      const told = result.current;
+      if (cause === "fails") {
+        const network = fetch;
+        vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+          const response = await network(path, init);
+          return path === LOCAL_SESSION ? json({}, 503) : response;
+        });
+      }
+
+      vi.advanceTimersByTime(10);
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => {
+        expect(requestsTo(LOCAL_SESSION)).toHaveLength(2);
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(repairReports().map((report) => report?.outcome)).toEqual(["repair-failed"]);
+      expect(result.current).toBe(told);
+    },
+  );
+
+  it.each(["is confirmed", "fails after a session was confirmed elsewhere"])(
+    "tells the window when a later retry %s",
+    async (cause) => {
+      const { read, client } = await transports();
+      const { act, renderHook } = await import("@testing-library/react");
+      const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+      const state = await import("./app-session-state");
+      await Promise.allSettled([read(0)]);
+      const told = result.current;
+
+      paired = true;
+      vi.advanceTimersByTime(10);
+      if (cause !== "is confirmed") {
+        const network = fetch;
+        vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+          const response = await network(path, init);
+          if (path !== LOCAL_SESSION) return response;
+          vi.advanceTimersByTime(1);
+          state.markAppSessionChanged();
+          return json({}, 503);
+        });
+      }
+      window.dispatchEvent(new Event("click"));
+      await act(async () => {
+        await read(2);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+
+      expect(result.current).toBe(told + 1);
+    },
+  );
+
+  it("tells the window when a read finds a session confirmed without an announcement", async () => {
+    const { read, client } = await transports();
+    const { act, renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    const state = await import("./app-session-state");
+    await Promise.allSettled([read(0)]);
+    const told = result.current;
+
+    paired = true;
+    vi.advanceTimersByTime(10);
+    state.markAppSessionChanged();
+    await act(async () => {
+      await read(2);
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    expect(result.current).toBe(told + 1);
+  });
+
+  it("asks for no second session on a return while an attempt is under way", async () => {
+    const { read } = await transports();
+    const state = await import("./app-session-state");
+    await Promise.allSettled([read(0)]);
+    let booted: () => void = () => undefined;
+    state.trackAppSessionBoot(
+      new Promise<void>((resolve) => {
+        booted = resolve;
+      }),
+    );
+    window.dispatchEvent(new Event("click"));
+    const retried = read(2);
+    window.dispatchEvent(new Event("focus"));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(requestsTo(LOCAL_SESSION)).toHaveLength(1);
+    booted();
+    await Promise.allSettled([retried]);
+  });
+
+  it.each(["succeeds", "is refused"])(
+    "tells the window once when the person returns during an attempt that %s",
+    async (outcome) => {
+      sessionRenewable = true;
+      const { read, client } = await transports();
+      const { act, renderHook } = await import("@testing-library/react");
+      const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+      const network = fetch;
+      let signedInElsewhere = false;
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+        // Signed in from another tab: the repair of the return is the first to find it.
+        if (path === LOCAL_SESSION && signedInElsewhere) paired = true;
+        return path === "/api/read/0" ? Promise.resolve(json(REFUSAL, 401)) : network(path, init);
+      });
+      // One panel shows the refusal, and the next read's attempt is still under way.
+      await expect(read(0)).rejects.toMatchObject({ status: 401 });
+      const told = result.current;
+      const attempts = requestsTo(LOCAL_SESSION).length;
+      paired = false;
+      sessionRenewable = outcome === "succeeds";
+      let answerRepair: () => void = () => undefined;
+      repairAnswered = new Promise((resolve) => {
+        answerRepair = resolve;
+      });
+      const next = read(2);
+      await vi.waitFor(() => {
+        expect(requestsTo(LOCAL_SESSION)).toHaveLength(attempts + 1);
+      });
+
+      vi.advanceTimersByTime(10);
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("focus"));
+      await act(async () => {
+        signedInElsewhere = true;
+        answerRepair();
+        await Promise.allSettled([next]);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+
+      await vi.waitFor(() => {
+        expect(result.current).toBe(told + 1);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+      });
+      expect(result.current).toBe(told + 1);
+      expect(repairReports().at(-1)?.outcome).toBe("reads-resumed");
+    },
+  );
+
+  it.each(["was under way when a session arrived", "waited for another read's repair"])(
+    "tells the window on return when a read that %s is refused again",
+    async (cause) => {
+      sessionRenewable = true;
+      const { read, client } = await transports();
+      const { renderHook } = await import("@testing-library/react");
+      const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+      const network = fetch;
+      let arrived = cause === "waited for another read's repair";
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+        if (path !== "/api/read/0") return network(path, init);
+        if (!arrived) {
+          arrived = true;
+          vi.advanceTimersByTime(1);
+          client.notifyCodingAppSessionEstablished();
+        }
+        return Promise.resolve(json(REFUSAL, 401));
+      });
+      // The other read is answered, so nothing else notes a refusal.
+      const [, refused] = await Promise.allSettled(
+        cause === "waited for another read's repair" ? [read(2), read(0)] : [undefined, read(0)],
+      );
+      expect(refused).toMatchObject({ status: "rejected", reason: { status: 401 } });
+      const told = result.current;
+
+      vi.advanceTimersByTime(10);
+      window.dispatchEvent(new Event("focus"));
+
+      await vi.waitFor(() => {
+        expect(result.current).toBeGreaterThan(told);
+      });
+      // The return stands in the log, on the timeline of the refusal it ends.
+      expect(repairReports().at(-1)).toMatchObject({ outcome: "reads-resumed", withheldReads: 0 });
+    },
+  );
+
+  it("holds a return until the attempt that a waiting read took over has ended", async () => {
+    sessionRenewable = true;
+    confirming = false;
+    const { read, client } = await transports();
+    const { act, renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    let answerRepair: () => void = () => undefined;
+    repairAnswered = new Promise((resolve) => {
+      answerRepair = resolve;
+    });
+    const network = fetch;
+    vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+      if (path === "/api/read/0" && paired) {
+        // The first read fails on its own, so the second starts the next attempt, which is refused.
+        paired = false;
+        sessionRenewable = false;
+        repairAnswered = new Promise((resolve) => {
+          answerRepair = resolve;
+        });
+        return Promise.reject(new TypeError("network"));
+      }
+      // Signed in from another tab: the repair of the return is the first to find it.
+      if (path === LOCAL_SESSION && requestsTo(LOCAL_SESSION).length === 2) {
+        confirming = true;
+        paired = true;
+      }
+      return network(path, init);
+    });
+    const told = result.current;
+    const waiting = Promise.allSettled(reads(read, 3));
+    await vi.waitFor(() => {
+      expect(requestsTo(LOCAL_SESSION)).toHaveLength(1);
+      expect(refusedReads()).toHaveLength(3);
+    });
+    window.dispatchEvent(new Event("focus"));
+    answerRepair();
+    await vi.waitFor(() => {
+      expect(requestsTo(LOCAL_SESSION)).toHaveLength(2);
+    });
+    // The second attempt is still under way: the return asks for nothing of its own yet.
+    await new Promise((resolve) => setTimeout(resolve));
+    await act(async () => {
+      answerRepair();
+      await waiting;
+    });
+
+    await vi.waitFor(() => {
+      expect(result.current).toBe(told + 1);
+    });
+    expect(requestsTo(LOCAL_SESSION)).toHaveLength(3);
+  });
+
+  it("tells the window when a return falls into the very first attempt, and into a later one", async () => {
+    const { read, client } = await transports();
+    const { act, renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    const network = fetch;
+    let signedInElsewhere = false;
+    vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+      if (path === LOCAL_SESSION && signedInElsewhere) paired = true;
+      return network(path, init);
+    });
+    const returnDuringAttempt = async (): Promise<void> => {
+      paired = false;
+      signedInElsewhere = false;
+      let answerRepair: () => void = () => undefined;
+      repairAnswered = new Promise((resolve) => {
+        answerRepair = resolve;
+      });
+      const told = result.current;
+      const attempts = requestsTo(LOCAL_SESSION).length;
+      const refused = read(0);
+      await vi.waitFor(() => {
+        expect(requestsTo(LOCAL_SESSION)).toHaveLength(attempts + 1);
+      });
+      vi.advanceTimersByTime(10);
+      window.dispatchEvent(new Event("focus"));
+      await act(async () => {
+        signedInElsewhere = true;
+        answerRepair();
+        await Promise.allSettled([refused]);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      await vi.waitFor(() => {
+        expect(result.current).toBe(told + 1);
+      });
+    };
+    await returnDuringAttempt();
+    await returnDuringAttempt();
+  });
+
+  it("tells the window on return although only one route was refused", async () => {
+    sessionRenewable = true;
+    const { read, client } = await transports();
+    const { renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    const network = fetch;
+    vi.stubGlobal("fetch", (path: string, init?: RequestInit) =>
+      path === "/api/read/0" ? Promise.resolve(json(REFUSAL, 401)) : network(path, init),
+    );
+    await expect(read(0)).rejects.toMatchObject({ status: 401 });
+    await vi.waitFor(() => {
+      expect(repairReports()).toHaveLength(1);
+    });
+    const told = result.current;
+
+    vi.advanceTimersByTime(10);
+    window.dispatchEvent(new Event("focus"));
+
+    await vi.waitFor(() => {
+      expect(result.current).toBeGreaterThan(told);
+    });
+  });
+
+  it("asks nothing on a return to a window that was never refused", async () => {
+    paired = true;
+    const { read } = await transports();
+    await read(0);
+    // The recovery loads with the first refusal; here it stands ready without one.
+    await import("./session-read-recovery");
+
+    window.dispatchEvent(new Event("focus"));
+    await Promise.resolve();
+
+    expect(requestsTo(LOCAL_SESSION)).toHaveLength(0);
   });
 
   it("leaves any other 401 to its caller", async () => {

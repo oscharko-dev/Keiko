@@ -113,7 +113,7 @@ export function beginTurnAtWork(root: string): TurnAtWork {
 /** Puts a turn to work, again for a step that continues it. */
 export function joinTurnAtWork(turn: TurnAtWork): void {
   turns.delete(turn);
-  turn.shared ||= turn.interrupted;
+  turn.shared ||= turn.interrupted || writtenByEarlierCheck(turn);
   for (const other of turnsIn(turn)) {
     writtenBesides(other);
     turn.shared ||= other.working;
@@ -131,10 +131,44 @@ export function dropTurnAtWork(turn: TurnAtWork): void {
   turns.delete(turn);
 }
 
-/** A Keiko tool that writes files it does not name ran for a turn working in `root`. */
-export function noteUnnamedWrite(root: string): void {
-  if (turns.size === 0) return;
-  for (const turn of turnsIn({ key: gateKey(root) })) turn.unnamed ||= turn.working;
+/** The turns working in `root` now: a Keiko check asked for at this moment is theirs. */
+export function turnsAtWorkIn(root: string): readonly TurnAtWork[] {
+  return turnsIn({ key: gateKey(root) }).filter((turn) => turn.working);
+}
+
+/** A Keiko check that is running, with the turns it was asked in. */
+interface UnnamedWriter extends GateEntry {
+  readonly owners: readonly TurnAtWork[];
+}
+
+const unnamedWriters = new Set<UnnamedWriter>();
+
+/**
+ * Runs a Keiko tool that writes files it does not name, from the moment it calls `writes`. Its
+ * writes belong to the turns it was asked in, also when it ends after them; for every other turn in
+ * the folder somebody else wrote. A tool that waits or is refused before that wrote nothing.
+ */
+export async function runUnnamedWrite<Result>(
+  root: string,
+  owners: readonly TurnAtWork[],
+  run: (writes: () => void) => Promise<Result>,
+): Promise<Result> {
+  const writer: UnnamedWriter = { key: gateKey(root), owners };
+  try {
+    return await run(() => {
+      for (const turn of turnsIn(writer)) if (!owners.includes(turn)) writtenBesides(turn);
+      unnamedWriters.add(writer);
+    });
+  } finally {
+    // Also when it threw: its install and its earlier steps may have written by then.
+    if (unnamedWriters.delete(writer)) for (const turn of owners) turn.unnamed = true;
+  }
+}
+
+function writtenByEarlierCheck(turn: TurnAtWork): boolean {
+  return [...unnamedWriters].some(
+    (writer) => related(writer, turn) && !writer.owners.includes(turn),
+  );
 }
 
 /** The real path of the nearest existing ancestor with the missing rest appended, so both sides compare alike. */

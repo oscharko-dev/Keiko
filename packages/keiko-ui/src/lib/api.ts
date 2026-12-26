@@ -194,6 +194,7 @@ import {
   responseCorrelationIdOf,
 } from "./bff-correlation";
 import {
+  type CodingModelChoiceWire,
   isGitCloneKept,
   isInconclusiveReadinessProbe,
   type GitCloneKept,
@@ -976,9 +977,13 @@ export async function deactivateChatModel(modelId: string): Promise<ChatModelDea
 }
 
 /** The coding model the person chose last, kept by the server for every browser (#4849). */
-export async function fetchCodingModelChoice(): Promise<string | null> {
-  const body = await fetchJson<{ readonly modelId: unknown }>("/api/coding-workbench/model-choice");
-  return typeof body.modelId === "string" ? body.modelId : null;
+export async function fetchCodingModelChoice(): Promise<CodingModelChoiceWire> {
+  const { modelId, removed, choiceId } = await fetchJson<
+    Readonly<Partial<Record<keyof CodingModelChoiceWire, unknown>>>
+  >("/api/coding-workbench/model-choice");
+  const identity = { choiceId: typeof choiceId === "string" ? choiceId : undefined };
+  if (removed === true) return { modelId: null, removed, ...identity };
+  return { modelId: typeof modelId === "string" ? modelId : null, ...identity };
 }
 
 /** Saves a person's explicit pick of a coding model on the server (#4849). */
@@ -986,6 +991,8 @@ export async function saveCodingModelChoice(modelId: string): Promise<void> {
   await fetchJson<{ readonly modelId: string }>("/api/coding-workbench/model-choice", {
     method: "PUT",
     body: JSON.stringify({ modelId }),
+    // The next pick waits for this one's answer (`codingModelPreference.ts`), so it has an end.
+    signal: AbortSignal.timeout(15_000),
   });
 }
 

@@ -34,8 +34,9 @@ reasoning back on every tool round (`reasoning_content`) and answer the next rou
 it is missing. Keiko detects that by itself: it answers such a rejection once with the current turn's
 reasoning restored (the retry reason `reasoning-restore-repair`), remembers for that deployment that
 the model wants its reasoning back, and shows "Returns its reasoning on tool turns: detected" for the
-model in Settings > Models. The fact is held in memory only, bound to the configuration generation,
-and never persisted; the reasoning text never enters logs, evidence, exports or the repository. An
+model in Settings > Models. That fact about the current turn is held in memory only, bound to the
+configuration generation, and never persisted (a demand for the reasoning of earlier turns can be,
+see below); the reasoning text never enters logs, evidence, exports or the repository. An
 explicit `reasoningHistory` or `reasoningContinuation` in the provider entry always wins and disables
 the detection.
 
@@ -99,6 +100,11 @@ next, per outcome:
   one retry of that call is sent without it (`reason: reasoning-withhold-repair`); when that succeeds,
   Keiko unlearns the deployment (state `unlearned` on `gateway.reasoning-history`) and the next rounds
   go without reasoning. A second rejection surfaces the original error and changes nothing.
+- A provider that also demands the reasoning of earlier turns rejects the first request of a later
+  turn. Keiko sends the earlier steps once as text (`reason: reasoning-fold-repair`) and from then on
+  returns the reasoning of all turns. When the rejection names reasoning, the demand is remembered
+  across restarts (`reasoning-demands.json` beside the UI database, in the `ui` folder of the
+  state directory, for `keiko start` by default `.keiko/ui` in the start folder; fingerprints only).
 - An explicit `reasoningHistory` or `reasoningContinuation` setting is only needed for a deployment that
   must not be detected (for the native Coding path, see
   [DeepSeek thinking with tool continuations](./litellm-production-gateway.md)). Preserve the

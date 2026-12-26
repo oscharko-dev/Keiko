@@ -6,7 +6,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_SLOT_HOLDS,
+  type CodingWorkbenchRuntimeGitOutcome,
   type CodingWorkbenchSlotHold,
+  type CodingWorkbenchUnprotectedReason,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   isSessionReadFailureCode,
@@ -93,6 +95,7 @@ import {
   runtimeServesMappedKnowledge,
   runtimeServesPods,
 } from "./opencodeAgents.js";
+import { unguardedStartReason } from "./unguardedRunChoice.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -154,6 +157,7 @@ const RUNTIME_REFUSAL_REASONS = [
   "expected-workspace-missing",
   "workspace-location-unsupported",
   "workspace-volume-unsupported",
+  "unprotected-choice-required",
   "knowledge-pod-unavailable",
   "pod-runtime-unsupported",
   "jira-pod-unavailable",
@@ -255,6 +259,7 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   "expected-workspace-missing": "conflict",
   "workspace-location-unsupported": "conflict",
   "workspace-volume-unsupported": "conflict",
+  "unprotected-choice-required": "conflict",
   "knowledge-pod-unavailable": "unavailable",
   "pod-runtime-unsupported": "conflict",
   "jira-pod-unavailable": "unavailable",
@@ -376,15 +381,38 @@ async function runChannelRead(
   return { operations: required.operations, runId };
 }
 
+// Git is asked once the run has settled: a running turn has no end state to report yet.
+const SETTLED_STATES: ReadonlySet<string> = new Set([
+  "succeeded",
+  "failed",
+  "cancelled",
+  "taken-over",
+  "recovery-required",
+]);
+
+async function settledTurnGit(
+  operations: CodingRunOperations,
+  deps: UiHandlerDeps,
+  runId: string,
+): Promise<CodingWorkbenchRuntimeGitOutcome | undefined> {
+  const state = (await operations.getSnapshot(runId))?.state;
+  if (state === undefined || !SETTLED_STATES.has(state)) return undefined;
+  return deps.codingTurnGit?.outcome(runId);
+}
+
 function runChannelProjection<Payload extends { readonly session: string }>(
   unpaired: () => Payload,
-  project: (read: RunChannelRead, ctx: RouteContext) => Promise<Omit<NoInfer<Payload>, "session">>,
+  project: (
+    read: RunChannelRead,
+    ctx: RouteContext,
+    deps: UiHandlerDeps,
+  ) => Promise<Omit<NoInfer<Payload>, "session">>,
   options: RunChannelReadOptions = {},
 ): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
   return async (ctx, deps): Promise<RouteResult> => {
     const read = await runChannelRead(ctx, deps, unpaired, options);
     if (isRouteResult(read)) return read;
-    const fields: Record<string, unknown> = { ...(await project(read, ctx)) };
+    const fields: Record<string, unknown> = { ...(await project(read, ctx, deps)) };
     const defined = Object.fromEntries(
       Object.entries(fields).filter(([, value]) => value !== undefined),
     );
@@ -403,6 +431,7 @@ const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCod
   "expected-workspace-missing",
   "workspace-location-unsupported",
   "workspace-volume-unsupported",
+  "unprotected-choice-required",
   "knowledge-pod-unavailable",
   "pod-runtime-unsupported",
   "jira-pod-unavailable",
@@ -427,6 +456,7 @@ function failureResult(
   modelRefusalReason?: CodingWorkbenchModelRefusalReason,
   widenedSelectionField?: CodingWorkbenchRetryWidenedField,
   slotHold?: CodingWorkbenchSlotHold,
+  unprotectedReason?: CodingWorkbenchUnprotectedReason,
 ): RouteResult {
   const status = failureStatus(failureCode);
   return {
@@ -443,6 +473,7 @@ function failureResult(
       ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
       ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
       ...(slotHold === undefined ? {} : { slotHold }),
+      ...(unprotectedReason === undefined ? {} : { unprotectedReason }),
       ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
     },
   };
@@ -685,6 +716,9 @@ function runtimeMutationResult(
     result.modelRefusalReason,
     result.widenedSelectionField,
     hold,
+    result.failureCode === "unprotected-choice-required"
+      ? unguardedStartReason(result.runId ?? ctx.correlationId)
+      : undefined,
   );
 }
 
@@ -1130,12 +1164,16 @@ export const handleCodingRuntimeInbox = runChannelProjection(
 
 /**
  * What the newest turn changed, by file and changed lines, or the counts of what a staged undo
- * restored. Never a patch or message. An unpaired caller receives the one constant payload before
+ * restored. For a settled run it also states what Git holds: Keiko's commit id, the branch name, and
+ * how many files are not committed. Never a patch or message. An unpaired caller receives the one constant payload before
  * any run resolution (ADR-0141 D6), so this read is never an existence oracle.
  */
 export const handleCodingRuntimeRevertState = runChannelProjection(
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
-  async ({ operations, runId }) => ({ revert: await operations.revertState(runId) }),
+  async ({ operations, runId }, _ctx, deps) => ({
+    revert: await operations.revertState(runId),
+    git: await settledTurnGit(operations, deps, runId),
+  }),
 );
 
 /**

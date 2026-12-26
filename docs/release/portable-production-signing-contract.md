@@ -2,6 +2,10 @@
 
 Status: optional defense-in-depth capability, not used by the stable release or updater gate.
 
+**No workflow signs a file with a Windows or Apple certificate today.** `portable-assets.yml` has no
+signing job. The rules below describe what such jobs must meet before their output may be called signed. Where
+the text says that a job does something, it is a requirement.
+
 This document preserves the strict operator contract for optionally adding native platform
 signatures to Keiko's portable assets. Since the Epic #3403 amendment to ADR-0121 D7, stable
 publication and one-click updates instead use Keiko's platform-neutral Ed25519 manifest signature

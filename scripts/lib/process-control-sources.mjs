@@ -30,6 +30,10 @@ const RED = new Set(["failure", "timed_out", "startup_failure"]);
 const DECIDED = new Set(["success", ...RED]);
 /** The red step of a job that joins the results of others and says that one of them is missing. */
 export const NO_VERDICT_STEP = "Stop without a verdict";
+/** The step of CI's coverage job that is red because a suite's job, which counts on its own, did not succeed. */
+const COVERAGE_JOIN_STEP = "Require every coverage suite to have executed";
+/** The suite jobs that step joins, also under the name of the workflow job that calls CI. */
+const COVERAGE_SUITE_JOB = /(?:^|\/ )Coverage (?:shard|suite) \(/u;
 /** A red run in which no job judged the commit, because GitHub had no runner: neither red nor green. */
 const NOT_JUDGED = "not_judged";
 
@@ -332,7 +336,8 @@ async function wasRedBefore(reader, run) {
   const attempts = await Promise.all(
     Array.from({ length: run.run_attempt - 1 }, async (_, index) => {
       const seen = await attemptOf(reader, run, index + 1);
-      return isRed(seen) && !(await lackedRunner(reader, run, index + 1));
+      if (!isRed(seen) || (await lackedRunner(reader, run, index + 1))) return false;
+      return !measuredNothing(run, await jobsOf(reader, run, index + 1));
     }),
   );
   return attempts.includes(true);
@@ -394,36 +399,57 @@ async function didItsWork(reader, run, job) {
 const lostItsMachine = ({ steps }) =>
   Array.isArray(steps) && steps.every(({ conclusion }) => !RED.has(conclusion));
 
-const hasNoVerdict = ({ steps }) =>
-  Array.isArray(steps) && steps.some((step) => step.name === NO_VERDICT_STEP && isRed(step));
+const hasRedStep = ({ steps }, name) =>
+  Array.isArray(steps) && steps.some((step) => step.name === name && isRed(step));
+
+const hasNoVerdict = (job) => hasRedStep(job, NO_VERDICT_STEP);
 
 /**
  * Whether a red run measured nothing although GitHub calls it a failure, as the mutation run did for
  * weeks: every job that failed on its own lost its machine, or none did and the verdict still found no
- * result. A job that joins the results of others is red because of them and does not count here. Only
- * the aggregate of a full control does when a job was stopped: nothing else says that it judged.
+ * result. A job that joins the results of others is red because of them and does not count here; the
+ * coverage job's guard only when a suite job is red or stopped, else it is red for its own reason. The
+ * aggregate of a full control counts when a job was stopped: nothing else says that it judged.
  */
 function measuredNothing(run, jobs) {
   const red = jobs.filter(isRed);
   const wasStopped = jobs.some(({ conclusion }) => conclusion === "cancelled");
   const isAggregate = (job) => !wasStopped && isAggregateJob(run.path, job.name);
-  const joins = (job) => hasNoVerdict(job) || (isAggregate(job) && !lostItsMachine(job));
+  const lacksSuite = jobs.some(
+    (job) => COVERAGE_SUITE_JOB.test(job.name) && (isRed(job) || job.conclusion === "cancelled"),
+  );
+  const joins = (job) =>
+    hasNoVerdict(job) ||
+    (lacksSuite && hasRedStep(job, COVERAGE_JOIN_STEP)) ||
+    (isAggregate(job) && !lostItsMachine(job));
   const own = red.filter((job) => !joins(job));
   return own.length === 0 ? red.some(hasNoVerdict) : own.every(lostItsMachine);
 }
 
-/** A red run with the names of its red jobs, or null when it measured nothing. */
+/**
+ * A red run with the names of its jobs that were red or stopped (GitHub calls a job at its time limit
+ * "cancelled"), or null when it measured nothing.
+ */
 async function measuredRed(reader, run) {
   const jobs = await jobsOf(reader, run, run.judgedBy ?? run.run_attempt);
   if (measuredNothing(run, jobs)) return null;
-  return { ...run, redJobs: jobs.filter(isRed).map(({ name }) => name) };
+  const notGreen = jobs.filter((job) => isRed(job) || job.conclusion === "cancelled");
+  return { ...run, redJobs: notGreen.map(({ name }) => name) };
 }
 
 /** The run with its verdict when it finished, judged and did the watched work, else null. */
 async function finishedRun(reader, run, job) {
-  const judged = await withVerdict(reader, run, () => true);
+  return countedRun(reader, run, await withVerdict(reader, run, () => true), job);
+}
+
+/** `judged` as it counts; a red attempt that measured nothing leaves the verdict before it. */
+async function countedRun(reader, run, judged, job) {
   if (!isDecided(judged) || !(await didItsWork(reader, judged, job))) return null;
-  return isRed(judged) ? measuredRed(reader, judged) : judged;
+  if (!isRed(judged)) return judged;
+  const red = await measuredRed(reader, judged);
+  if (red !== null) return red;
+  const earlier = await lastVerdict(reader, run, (judged.judgedBy ?? run.run_attempt) - 1);
+  return earlier && countedRun(reader, run, { ...run, status: "completed", ...earlier }, job);
 }
 
 /** The first `count` runs of a list that count; older ones are not asked about. */

@@ -1,9 +1,17 @@
+import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
+import { windowsStartChecks } from "../test-support/qualified-windows-runtime.js";
+import {
+  answerUnguardedChoice,
+  resetUnguardedChoice,
+  unguardedRunQuestion,
+} from "./unguardedRunChoice.js";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   probeWindowsProgram,
   releaseAfterWindowsProbe,
   releaseWindowsProgramProbes,
   reopenWindowsProgramProbes,
+  forgetWindowsProgramStart,
   rememberWindowsProgramRefusal,
   WINDOWS_PROGRAM_VERDICT_MS,
   windowsStartCheckUnanswered,
@@ -83,6 +91,11 @@ import {
   windowsUnguardedProcessHost,
   WindowsUnguardedRuntimeTree,
 } from "./windowsUnguardedRuntime.js";
+
+// What these runs do without the sandbox is their subject; the question before it has its own block.
+beforeEach(() => {
+  allowUnguardedForTest("run");
+});
 
 const createProcess = vi.hoisted(() => vi.fn());
 const execute = vi.hoisted(() => vi.fn());
@@ -303,6 +316,78 @@ function windowsSetup(
 }
 
 const admission = { signal: new AbortController().signal, beforeSpawn: (): void => undefined };
+
+describe("the question before a Windows run without the sandbox", () => {
+  beforeEach(resetUnguardedChoice);
+
+  const refusedHelper = (): never => {
+    throw new HelperNotCreated(
+      Promise.resolve(Object.assign(new Error("spawn EACCES"), { code: "EACCES" })),
+    );
+  };
+
+  it.each([
+    ["discovery says it is missing", "started", "missing", "blocked"],
+    ["discovery says policy refused it", "started", "policy-refused", "blocked"],
+    ["the start check was refused", "spawn-refused", undefined, "blocked"],
+    ["another program answered", "probe-mismatch", undefined, "blocked"],
+    ["a program ended without a word", "probe-silent-exit", undefined, "blocked"],
+    ["the start check failed", "probe-failed", undefined, "blocked"],
+    ["the start check got no answer", "probe-waiting", undefined, "unanswered"],
+    ["Windows refused the helper after a good check", "started", undefined, "blocked"],
+  ] as const)("starts nothing and asks when %s", async (_case, outcome, unavailable, reason) => {
+    const os = fakeHost([]);
+    const setup = windowsSetup(outcome, os.host, false, unavailable);
+    if (outcome === "started") setup.spawnHelper.mockImplementation(refusedHelper);
+    const beforeSpawn = vi.fn();
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+      ...admission,
+      beforeSpawn,
+    });
+    expect(result).toEqual({ ok: false, failureCode: "unprotected-choice-required" });
+    expect(os.spawned).toEqual([]);
+    expect(unguardedRunQuestion()).toBe(reason);
+    const ops = setup.activityLog.events.map((event) => event.op);
+    expect(
+      setup.activityLog.events.filter((event) => event.op === "runtime.process-guard.choice-asked"),
+    ).toMatchObject([{ correlationId: setup.request.runId, extra: { subject: "run", reason } }]);
+    // A question is neither a failure of the sandbox nor a run that went on without it.
+    expect(ops).not.toContain("runtime.confinement.failed");
+    expect(ops).not.toContain("runtime.process-guard.unavailable");
+  });
+
+  it("stays closed after a no and starts the next run after a yes", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const start = (): Promise<unknown> =>
+      Promise.resolve(setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission));
+    await start();
+    answerUnguardedChoice({ subject: "run", decision: "decline" }, setup.activityLog);
+    await expect(start()).resolves.toMatchObject({ failureCode: "unprotected-choice-required" });
+    expect(os.spawned).toEqual([]);
+    answerUnguardedChoice({ subject: "run", decision: "allow" }, setup.activityLog);
+    await expect(start()).resolves.toMatchObject({ ok: true, processGuardUnavailable: true });
+    expect(os.spawned).toHaveLength(1);
+  });
+
+  it("does not take a yes to project checks for a yes to runs", async () => {
+    allowUnguardedForTest("check");
+    const os = fakeHost([]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    await expect(
+      setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission),
+    ).resolves.toMatchObject({ failureCode: "unprotected-choice-required" });
+    expect(os.spawned).toEqual([]);
+  });
+
+  it("asks nothing when Windows starts the helper", async () => {
+    const setup = windowsSetup("started", fakeHost([]).host);
+    await expect(
+      setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission),
+    ).resolves.toMatchObject({ ok: true });
+    expect(unguardedRunQuestion()).toBeUndefined();
+  });
+});
 
 describe("a Windows run whose supervisor is blocked", () => {
   it.each(["missing", "policy-refused"] as const)(
@@ -1215,7 +1300,7 @@ function jobReply(kind: 1 | 2, count = 0): Buffer {
   return packet;
 }
 
-function actualWindowsStart(): {
+function actualWindowsStart(probe: Parameters<typeof windowsSetup>[0] = "started"): {
   readonly setup: WindowsSetup;
   readonly os: ReturnType<typeof fakeHost>;
   readonly child: EventEmitter;
@@ -1225,7 +1310,7 @@ function actualWindowsStart(): {
   readonly kill: ReturnType<typeof vi.fn>;
 } {
   const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
-  const setup = windowsSetup("started", os.host, true);
+  const setup = windowsSetup(probe, os.host, true);
   const controlInput = new PassThrough();
   const controlOutput = new PassThrough();
   const kill = vi.fn();
@@ -2477,6 +2562,165 @@ describe("the helper launch probe", () => {
       "probe-silent-exit",
     );
     expect(createProcess).toHaveBeenCalledOnce();
+  });
+
+  it("asks a program anew once a launch met its refusal, and keeps a refusal it already knows", async () => {
+    const good = '{"schemaVersion":1,"ownedStdio":"windows-job"}\n';
+    const first = quietHelperProbe();
+    createProcess.mockReturnValueOnce(first).mockImplementationOnce(() => {
+      throw Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
+    });
+    const { helper } = fixture();
+    const source = { path: helper, identity: "refused-at-launch" };
+    const started = probeWindowsHelperLaunch("first-copy", admission.signal, source);
+    first.stdout.end(good);
+    await expect(started).resolves.toBe("started");
+    forgetWindowsProgramStart(source);
+    await expect(probeWindowsHelperLaunch("next-copy", admission.signal, source)).resolves.toBe(
+      "spawn-refused",
+    );
+    rememberWindowsProgramRefusal(source, "probe-silent-exit");
+    forgetWindowsProgramStart(source);
+    await expect(probeWindowsHelperLaunch("last-copy", admission.signal, source)).resolves.toBe(
+      "probe-silent-exit",
+    );
+    expect(createProcess).toHaveBeenCalledTimes(2);
+  });
+
+  // The start relies on the answer from the opening, so the launch is what meets a block since then:
+  // everything here is the production path, only the operating system's process creation is not.
+  it("starts nothing and asks when Windows blocks the helper between the opening and the launch", async () => {
+    resetUnguardedChoice();
+    const opening = quietHelperProbe();
+    const refused = (): never => {
+      throw Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
+    };
+    createProcess
+      .mockReturnValueOnce(opening)
+      .mockImplementationOnce(refused)
+      .mockImplementationOnce(refused);
+    opening.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+    const os = fakeHost([]);
+    const setup = windowsSetup(probeWindowsHelperLaunch, os.host, true);
+    const start = windowsStartChecks(
+      setup.paths.helper,
+      createHash("sha256").update("helper").digest("hex"),
+    );
+    start.warm("opening");
+    await vi.waitFor(() => {
+      expect(createProcess).toHaveBeenCalledOnce();
+    });
+    await expect(start.confirm(undefined, "follow-up")).resolves.toBeUndefined();
+    await expect(setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission)).resolves.toEqual(
+      { ok: false, failureCode: "unprotected-choice-required" },
+    );
+    expect(os.spawned).toEqual([]);
+    expect(unguardedRunQuestion()).toBe("blocked");
+    // The launch tried the real start of a copy of its own, not the one from the opening.
+    const [probed, launched] = createProcess.mock.calls;
+    expect(probed?.[1]).toEqual(["--probe-stdio-owner"]);
+    expect(launched?.[1]).not.toEqual(["--probe-stdio-owner"]);
+    expect(launched?.[0]).not.toBe(probed?.[0]);
+    // The good answer from the opening is void now: the next start checks and asks by itself.
+    await expect(start.confirm(undefined, "next")).rejects.toMatchObject({ reason: "blocked" });
+    expect(createProcess).toHaveBeenCalledTimes(3);
+  });
+
+  // Some application control lets the process be created and keeps its program silent. The answer from
+  // the opening must not send every later start into the same wait (ADR-0043 D21).
+  it.each(["stays silent until the limit", "is stopped before it answered"])(
+    "asks at the next start after a launch whose helper %s",
+    async (ending) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        resetUnguardedChoice();
+        const opening = quietHelperProbe();
+        createProcess.mockReturnValueOnce(opening);
+        opening.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+        const { packet, setup, os } = actualWindowsStart(probeWindowsHelperLaunch);
+        const start = windowsStartChecks(
+          setup.paths.helper,
+          createHash("sha256").update("helper").digest("hex"),
+        );
+        await start.confirm(undefined, "first");
+        const stop = new AbortController();
+        const launching = setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+          ...admission,
+          signal: stop.signal,
+        });
+        await packet;
+        if (ending.startsWith("is stopped")) stop.abort();
+        await vi.advanceTimersByTimeAsync(WINDOWS_SUPERVISOR_LAUNCH_MS + 2_000);
+        expect((await launching)?.ok).toBe(true);
+        expect(unguardedRunQuestion()).toBeUndefined();
+
+        const silent = quietHelperProbe();
+        createProcess.mockReturnValueOnce(silent);
+        const next = start.confirm(undefined, "next");
+        const asked = expect(next).rejects.toMatchObject({ reason: "unanswered" });
+        await vi.waitFor(() => {
+          expect(createProcess).toHaveBeenCalledTimes(3);
+        });
+        await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
+        await asked;
+        expect(unguardedRunQuestion()).toBe("unanswered");
+        expect(os.spawned).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  // Given up before it could ask: no question is open, so only the void answer makes the next one ask.
+  it("checks again after a refused launch that was given up before it asked", async () => {
+    resetUnguardedChoice();
+    const opening = quietHelperProbe();
+    const refusal = Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
+    const stop = new AbortController();
+    createProcess
+      .mockReturnValueOnce(opening)
+      .mockImplementationOnce(() => {
+        stop.abort();
+        throw refusal;
+      })
+      .mockImplementationOnce(() => {
+        throw refusal;
+      });
+    opening.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+    const setup = windowsSetup(probeWindowsHelperLaunch, fakeHost([]).host, true);
+    const start = windowsStartChecks(
+      setup.paths.helper,
+      createHash("sha256").update("helper").digest("hex"),
+    );
+    await start.confirm(undefined, "first");
+    const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+      ...admission,
+      signal: stop.signal,
+    });
+    expect(launched?.ok).toBe(false);
+    expect(createProcess).toHaveBeenCalledTimes(2);
+    expect(unguardedRunQuestion()).toBeUndefined();
+    await expect(start.confirm(undefined, "next")).rejects.toMatchObject({ reason: "blocked" });
+  });
+
+  it("checks the helper anew before the next start once its launch was refused", async () => {
+    const answers = [quietHelperProbe(), quietHelperProbe()];
+    for (const child of answers) {
+      createProcess.mockReturnValueOnce(child);
+      child.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+    }
+    resetUnguardedChoice();
+    const setup = windowsSetup(probeWindowsHelperLaunch, fakeHost([]).host);
+    setup.spawnHelper.mockImplementation(() => {
+      throw new HelperNotCreated(
+        Promise.resolve(Object.assign(new Error("spawn EACCES"), { code: "EACCES" })),
+      );
+    });
+    for (const _attempt of answers)
+      await expect(
+        setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission),
+      ).resolves.toMatchObject({ failureCode: "unprotected-choice-required" });
+    expect(createProcess).toHaveBeenCalledTimes(2);
   });
 
   it("tries a definite refusal again only when a Workbench opens", async () => {

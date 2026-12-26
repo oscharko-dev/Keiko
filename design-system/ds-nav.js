@@ -62,6 +62,11 @@
         ["run-viewer.html", "Run Viewer", "diff review files sources why ask chat"],
         ["settings-models.html", "Settings &middot; Models", "providers gateway"],
         ["knowledge-pods.html", "Knowledge Pods", "pods documents collection jira github"],
+        [
+          "connector-results.html",
+          "GitHub &amp; Jira results",
+          "connector pull request checks review comment merge ticket report approval",
+        ],
       ],
     },
     {

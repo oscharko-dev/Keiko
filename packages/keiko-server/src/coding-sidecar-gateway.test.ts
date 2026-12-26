@@ -32,7 +32,6 @@ import {
   ProviderError,
   ProviderResponseInvalidError,
   ResponseRedactionError,
-  ReasoningHistoryUnavailableError,
   resolveCodingSafeSidecarGatewayProfile,
   toolCallingConfigurationFingerprint,
   type GatewayCallRequest,
@@ -13974,13 +13973,13 @@ describe("coding sidecar completed reasoning continuation", () => {
   );
 });
 
-it("explains unavailable continuation after a live stream has opened", async () => {
+it("reports a rejection after a live stream has opened", async () => {
   const sink = captureServerLog("warn");
   const response = mockResponse({ captureBody: true });
   const stream = async function* (): AsyncGenerator<GatewayStreamChunk> {
     await Promise.resolve();
     yield { type: "delta", token: "Visible partial answer.\nMore." };
-    throw new ReasoningHistoryUnavailableError();
+    throw new ProviderError("synthetic rejection", 400);
   };
   try {
     const deps = {
@@ -14009,10 +14008,7 @@ it("explains unavailable continuation after a live stream has opened", async () 
     );
     expect(result).toBe(STREAMING);
     expect(response.body()).toContain("Visible partial answer.");
-    expect(response.body()).toContain(
-      "Model continuation is unavailable. Start a new coding task.",
-    );
-    expect(response.body()).not.toContain("The model provider rejected this turn.");
+    expect(response.body()).toContain("The model provider rejected this turn.");
     expect(response.body()).not.toContain('"finish_reason":"error"');
     expect(
       sink.events.find((event) => event.op === "coding-sidecar.gateway.turn-failed")?.extra,
@@ -14022,13 +14018,13 @@ it("explains unavailable continuation after a live stream has opened", async () 
     resetServerLogger();
   }
 });
-it("explains unavailable continuation after a live stream has opened when the answer is a single line", async () => {
+it("reports a rejection after a live stream has opened when the answer is a single line", async () => {
   const sink = captureServerLog("warn");
   const response = mockResponse({ captureBody: true });
   const stream = async function* (): AsyncGenerator<GatewayStreamChunk> {
     await Promise.resolve();
     yield { type: "delta", token: "Visible partial answer." };
-    throw new ReasoningHistoryUnavailableError();
+    throw new ProviderError("synthetic rejection", 400);
   };
   try {
     const deps = {
@@ -14057,10 +14053,7 @@ it("explains unavailable continuation after a live stream has opened when the an
     );
     expect(result).toBe(STREAMING);
     expect(response.body()).toContain("Visible partial answer.");
-    expect(response.body()).toContain(
-      "Model continuation is unavailable. Start a new coding task.",
-    );
-    expect(response.body()).not.toContain("The model provider rejected this turn.");
+    expect(response.body()).toContain("The model provider rejected this turn.");
     expect(response.body()).not.toContain('"finish_reason":"error"');
     expect(
       sink.events.find((event) => event.op === "coding-sidecar.gateway.turn-failed")?.extra,
@@ -14071,9 +14064,20 @@ it("explains unavailable continuation after a live stream has opened when the an
   }
 });
 
-it("explains unavailable local continuation without calling or blaming the provider", async () => {
-  const upstream = vi.fn();
-  vi.stubGlobal("fetch", upstream);
+it("goes on with earlier steps as text where their reasoning is gone", async () => {
+  const bodies: string[] = [];
+  vi.stubGlobal("fetch", (_url: unknown, init?: RequestInit) => {
+    bodies.push(typeof init?.body === "string" ? init.body : "");
+    return Promise.resolve(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "Next." }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+  });
   try {
     resetGatewayInstanceCacheForTests();
     const result = await handleCodingSidecarGatewayChatCompletions(
@@ -14090,11 +14094,11 @@ it("explains unavailable local continuation without calling or blaming the provi
         providers: [provider({ reasoningHistory: "required-with-tools" })],
       }),
     );
-    expect(result).toMatchObject({
-      status: 400,
-      body: { error: { message: "Model continuation is unavailable. Start a new coding task." } },
-    });
-    expect(upstream).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: 200 });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain("Earlier answer.");
+    expect(bodies[0]).not.toContain("Untrusted echo.");
+    expect(bodies[0]).not.toContain('"role":"assistant"');
   } finally {
     vi.unstubAllGlobals();
     resetGatewayInstanceCacheForTests();

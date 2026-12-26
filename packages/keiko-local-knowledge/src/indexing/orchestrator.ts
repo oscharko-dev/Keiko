@@ -25,7 +25,7 @@
 // Recovery mode (partial vector coverage, non-force): re-embeds using existing chunks
 // only — the chunker runs with force=false so it reuses the already-correct chunk rows.
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import type {
@@ -98,6 +98,7 @@ import type {
 } from "../discovery/types.js";
 import { listCapsuleSources } from "../source-lifecycle.js";
 import { LEXICAL_ANALYZER_KEY } from "../retrieval/lexical-normalization.js";
+import { settleEmbeddingSpacePin } from "./embedding-space-pin.js";
 import {
   BoundedIndexingCancelledError,
   BoundedIndexingPolicyError,
@@ -137,6 +138,7 @@ import {
 import {
   knowledgeErrorKind,
   knowledgeLogCorrelationId,
+  logDigest,
   startKnowledgeLogTimer,
 } from "../knowledge-log.js";
 import { rootErrorKind } from "../root-error-kind.js";
@@ -333,6 +335,9 @@ interface RunState {
   // restore snapshot" section below), keyed by DocumentId. Restored only if that same
   // document's re-processing ends this run in failure.
   readonly restoreSnapshots: Map<string, DocumentVersion>;
+  releaseHold?: () => void;
+  // This run wrote the terminal state of its job row; the row is not read again to learn that.
+  jobRowClosed?: true;
   readonly parkedVersions: Map<string, ParkedVersion>;
   // Documents that had a complete index when the run reached them and are not settled yet.
   readonly replacing: Set<DocumentId>;
@@ -399,14 +404,6 @@ function emitProgress(options: IndexingOptions, event: IndexingEvent): void {
 // Every line carries the run's `IndexingLogContext`: the once-normalized job correlation in
 // `correlationId`, and the capsule (always) and document (where known) as DIGESTS — see the type's
 // own note for why the raw ids are not writable.
-const LOG_DIGEST_LENGTH = 16;
-
-// A truncated sha-256. 16 hex characters is 64 bits: collision-free across every capsule and
-// document a single log file can hold, short enough to read at the start of a line, and — being
-// a one-way digest of the whole value — carries nothing back about the name it stands for.
-function logDigest(value: string): string {
-  return createHash("sha256").update(value).digest("hex").slice(0, LOG_DIGEST_LENGTH);
-}
 
 function endpointDigestExtra(state: RunState): { readonly endpointDigest?: string } {
   const host = embeddingEndpointHost(state.options.embeddingAdapter.endpoint);
@@ -2106,6 +2103,34 @@ function countFailedDocument(state: RunState, documentId: DocumentId): void {
   state.failedDocuments += 1;
 }
 
+const SEARCH_MODEL_ERROR_CODES: ReadonlySet<string> = new Set([
+  "EMBEDDING_ADAPTER_FAILED",
+  "EMBEDDING_GATEWAY_UNAVAILABLE",
+]);
+
+// How much an error says about why documents are missing: a walk that stopped at a limit names no
+// failure, a search model that could not be reached blames no file, one that answered refused a text,
+// and every other error names a file.
+function errorRank({ code, transient }: IndexingJobError): number {
+  if (code === "DISCOVERY_FAILED:LIMIT_REACHED") return 0;
+  if (!SEARCH_MODEL_ERROR_CODES.has(code)) return 3;
+  return transient === true ? 1 : 2;
+}
+
+// Rank 1 is kept only while no text was refused and no file was at fault.
+function searchModelOutage(error: IndexingJobError | undefined): boolean {
+  return error !== undefined && errorRank(error) === 1;
+}
+
+// A run keeps one error for all its documents, and a pod page reads from it whether a file is at
+// fault. So a later error never replaces one that says more, in whatever order they arrive.
+function documentRunError(
+  previous: IndexingJobError | undefined,
+  next: IndexingJobError,
+): IndexingJobError {
+  return previous !== undefined && errorRank(previous) > errorRank(next) ? previous : next;
+}
+
 function appendDocumentFailure(
   state: RunState,
   events: IndexingEvent[],
@@ -2123,7 +2148,7 @@ function appendDocumentFailure(
   const causeKind = takeInternalCauseKind(state, documentId);
   trackInternalFailure(state, causeKind);
   markDocumentFailed(state, documentId);
-  state.lastError = error;
+  state.lastError = documentRunError(state.lastError, error);
   // Every POST-EXTRACTION lane funnels through here — standard, bounded, identity gate and
   // chunker alike — so this is the single site that records their failures. It is NOT every
   // failing lane: a document that never got past discovery/extraction fails inside
@@ -3079,7 +3104,7 @@ function scopeErrorEvent(
     code: `DISCOVERY_FAILED:${error.code}`,
     message: error.message,
   };
-  state.lastError = err;
+  state.lastError = documentRunError(state.lastError, err);
   return {
     kind: "document-failed",
     jobId: state.jobId,
@@ -3962,14 +3987,24 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
     () => running !== undefined && podIndexIsComplete(running),
     options.searchModel,
   );
+  let thrown = false;
   try {
     const prepared = await prepareRun(options, jobId, logContext);
     running = prepared.state;
+    running.releaseHold = release;
     persistStartedJob(prepared.state, prepared.sources);
     yield emitJobStarted(prepared.state, prepared.sources);
     yield* runToTerminal(prepared);
+  } catch (error) {
+    thrown = true;
+    if (running !== undefined) closeRunJob(running, { error });
+    throw error;
   } finally {
-    release();
+    try {
+      if (!thrown && running !== undefined) closeRunJob(running, undefined);
+    } finally {
+      release();
+    }
   }
 }
 
@@ -4014,12 +4049,13 @@ async function* runToTerminal(run: PreparedRun): AsyncGenerator<IndexingEvent> {
     // finalizes it as INDEXING_INTERRUPTED and the real cause is gone. Every unexpected failure
     // after the row exists therefore closes the job HERE, with a body-free classification. A row
     // that is already terminal (the throw came after finalize wrote it) is never rewritten.
-    if (selectJobById(state.options.store._internal.db, state.jobId)?.status !== "running") {
-      throw error;
-    }
+    if (!jobRowIsOpen(state)) throw error;
     const failure = cancellationRequested(state) ? undefined : unexpectedJobFailure(error);
     if (failure !== undefined) state.lastError = failure;
-    yield* finalize(state, failure);
+    // The throw may come from closing a run whose consumer left. That consumer never takes the
+    // terminal event, so the pod is released before it is offered.
+    state.releaseHold?.();
+    yield* finishRun(state, failure);
   }
 }
 
@@ -4157,28 +4193,28 @@ async function* runStartedJob(
   policyFailure: IndexingJobError | undefined,
 ): AsyncGenerator<IndexingEvent> {
   if (cancellationRequested(state)) {
-    yield* finalize(state, undefined);
+    yield* finishRun(state, undefined);
     return;
   }
   if (policyFailure !== undefined) {
     state.lastError = policyFailure;
-    yield* finalize(state, policyFailure);
+    yield* finishRun(state, policyFailure);
     return;
   }
   const preflightFailure =
     (await moveOntoReplacementModel(state)) ?? (await verifyEmbeddingPreflight(state));
   if (cancellationRequested(state)) {
-    yield* finalize(state, undefined);
+    yield* finishRun(state, undefined);
     return;
   }
   if (preflightFailure !== undefined) {
     state.lastError = preflightFailure;
-    yield* finalize(state, preflightFailure);
+    yield* finishRun(state, preflightFailure);
     return;
   }
 
   const identityFailure = yield* runSourcesWithProgress(state, sourcesToRead(state, sources));
-  yield* finalize(state, identityFailure);
+  yield* finishRun(state, identityFailure);
 }
 
 // Gateway-outage circuit breaker (2026-08 field review): with a dead or saturated embedding
@@ -4303,6 +4339,8 @@ function resolveJobStatus(
   // documents and stay out of the numerator.
   const embedFailedDocuments = state.failedDocuments - state.discoveryFailedDocuments;
   if (embedFailedDocuments > state.processedDocuments + state.skippedDocuments) {
+    // An unreachable search model and no file at fault: the outage stays the run's error.
+    if (searchModelOutage(state.lastError)) return "failed";
     // Job-level classification deliberately REPLACES the last per-document error: the
     // document-failed events keep every individual cause, while the terminal error names why
     // the RUN as a whole is not a success.
@@ -4338,13 +4376,18 @@ function logJobFinished(state: RunState, result: IndexingResult): void {
   });
 }
 
-function* finalize(
-  state: RunState,
-  fatalFailure: IndexingJobError | undefined,
-): Generator<IndexingEvent> {
-  const finishedAt = state.now();
-  const status = resolveJobStatus(state, fatalFailure);
+function settlePin(state: RunState): void {
+  const settled = settleEmbeddingSpacePin(state.options.store, state.capsule.id, {
+    jobId: state.logContext.jobId,
+    logSink: state.options.logSink,
+  });
+  if (settled !== undefined) state.capsule = settled;
+}
 
+// The durable end of a run: the job row, the pod's state and the closing line of the log.
+function finalize(state: RunState, status: IndexingResult["status"]): IndexingResult {
+  settlePin(state);
+  const finishedAt = state.now();
   finalizeJobRow(state.options.store._internal.db, {
     id: state.jobId,
     status,
@@ -4352,6 +4395,7 @@ function* finalize(
     counters: buildCounters(state),
     ...(state.lastError !== undefined ? { lastError: state.lastError } : {}),
   });
+  state.jobRowClosed = true;
 
   try {
     updateCapsuleState(state.options.store, state.capsule.id, terminalCapsuleState(state, status));
@@ -4361,6 +4405,44 @@ function* finalize(
 
   const result = buildResult(state, status, finishedAt);
   logJobFinished(state, result);
+  return result;
+}
+
+function jobRowIsOpen(state: RunState): boolean {
+  if (state.jobRowClosed === true) return false;
+  return selectJobById(state.options.store._internal.db, state.jobId)?.status === "running";
+}
+
+// Closes the row of a run that ends without finishing: a throw, or a consumer that left. When the
+// store refuses that, the finished line names why the row stayed open and the row is settled when the
+// store is opened again. A caller with an error of its own still gets that first one.
+function closeRunJob(state: RunState, thrown: { readonly error: unknown } | undefined): void {
+  try {
+    closeOpenJob(state, thrown);
+  } catch (closeError) {
+    const cause = thrown === undefined ? closeError : thrown.error;
+    state.lastError = { ...unexpectedJobFailure(cause), code: knowledgeErrorKind(closeError) };
+    logJobFinished(state, buildResult(state, "failed", state.now()));
+    if (thrown === undefined) throw closeError;
+  }
+}
+
+// A run can leave its row `running`: a consumer that stops reading before the terminal event skips
+// every remaining yield, `finishRun` included, and a throw before the run's first step has no other
+// closing path. Such a row refuses the next start of the pod until the store is opened again, so it
+// ends here, as cancelled or failed, without offering another event.
+function closeOpenJob(state: RunState, thrown: { readonly error: unknown } | undefined): void {
+  if (!jobRowIsOpen(state)) return;
+  if (thrown !== undefined) state.lastError = unexpectedJobFailure(thrown.error);
+  finalize(state, thrown === undefined ? "cancelled" : "failed");
+}
+
+function* finishRun(
+  state: RunState,
+  fatalFailure: IndexingJobError | undefined,
+): Generator<IndexingEvent> {
+  const result = finalize(state, resolveJobStatus(state, fatalFailure));
+  const { status, finishedAt } = result;
   if (status === "cancelled") {
     yield emit(state, { kind: "job-cancelled", jobId: state.jobId, result });
     return;

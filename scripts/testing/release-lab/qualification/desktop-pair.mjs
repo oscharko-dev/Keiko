@@ -11,7 +11,6 @@ export function product(subject) {
   check(/^sha512-[A-Za-z0-9+/]{86}==$/u.test(subject.integrity), "missing-package");
   check(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/u.test(subject.version), "missing-version");
   check(/^[0-9a-f]{64}$/u.test(subject.payloadSha256), "missing-package-bytes");
-  check(/^[0-9a-f]{64}$/u.test(subject.sha256), "missing-installation");
   return [subject.from, subject.version, subject.integrity, subject.payloadSha256];
 }
 

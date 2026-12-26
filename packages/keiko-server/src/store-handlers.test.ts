@@ -1020,6 +1020,26 @@ describe("POST /api/projects", () => {
     expect(body.error.code).toBe("PATH_NOT_FOUND");
   });
 
+  it("refuses to register one of Keiko's own data folders", async () => {
+    const state = join(tmp, "runtime-state");
+    mkdirSync(state, { recursive: true });
+    vi.stubEnv("KEIKO_STATE_DIR", state);
+    try {
+      const res = await browser.fetch(url("/api/projects"), {
+        method: "POST",
+        headers: POST_HEADERS,
+        body: JSON.stringify({ path: state }),
+      });
+
+      expect(res.status).toBe(403);
+      const body = (await res.json()) as { error: { code: string } };
+      expect(body.error.code).toBe("DENIED");
+      expect(store.listProjects()).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("rejects a project when the configured UI DB is inside that project", async () => {
     await restartWithDeps({ uiDbPath: join(projDir, "state", "keiko-ui.db") });
 

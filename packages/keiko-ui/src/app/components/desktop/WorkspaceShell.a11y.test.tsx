@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
@@ -209,7 +209,7 @@ describe("Workspace shell accessibility", () => {
   });
 
   // Issue #2150 follow-up — the copy/cut/paste outcome pill (Workspace.tsx
-  // WorkspaceClipboardStatusView) is a role="status" aria-live region that only
+  // WorkspaceAnnouncements) is a role="status" aria-live region that only
   // carries text once a clipboard command runs; the whole-shell axe pass above
   // only ever exercises its empty, data-visible="false" resting state. Trigger
   // the announcement so axe evaluates the region in the state assistive tech
@@ -231,8 +231,8 @@ describe("Workspace shell accessibility", () => {
     fireEvent.keyDown(surface, { key: "c", ctrlKey: true });
 
     const status = screen.getByTestId("workspace-clipboard-status");
+    await waitFor(() => expect(status).toHaveTextContent("1 window copied"));
     expect(status).toHaveAttribute("data-visible", "true");
-    expect(status).toHaveTextContent("1 window copied");
 
     const results = await axe(container);
     expect(results).toHaveNoViolations();

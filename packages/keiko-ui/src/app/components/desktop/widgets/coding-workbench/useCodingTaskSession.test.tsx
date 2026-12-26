@@ -776,6 +776,7 @@ describe("coding task selection", () => {
     }
     function renderCompletion(
       onLeftRun: (runId: string | undefined) => void,
+      onTaskPicked?: (taskId: string | undefined) => void,
     ): RenderHookResult<ReturnType<typeof useCodingTaskSession>, Props> {
       return renderHook(
         ({ root, selection }: Props) =>
@@ -786,10 +787,23 @@ describe("coding task selection", () => {
             workspace,
             selection,
             onLeftRun,
+            onTaskPicked,
           }),
         { initialProps: { root: "/repo", selection: "chat-one" } as Props },
       );
     }
+
+    it("names the task the person opened from History, once per pick", async () => {
+      const picked = vi.fn();
+      const { result, rerender } = renderCompletion(vi.fn(), picked);
+      await waitFor(() => expect(picked).toHaveBeenCalledExactlyOnceWith("chat-one"));
+      rerender({ root: "/repo", selection: "chat-one" });
+      expect(picked).toHaveBeenCalledOnce();
+      await act(async () => {
+        await result.current.newTask();
+      });
+      expect(picked).toHaveBeenLastCalledWith(undefined);
+    });
 
     it("replays the completion on retry in the same repository", async () => {
       const onLeftRun = vi.fn();
@@ -1226,11 +1240,13 @@ describe("a restored task that the workspace read then leaves", () => {
     ["keeps what was typed while the workspace was still being read", true, "", 0],
     ["discards an empty composer's draft as before", true, "empty", 1],
     ["discards the draft of a task that was at home here", false, "", 1],
+    ["keeps what was typed while the workspace could not be read", true, "unreadable", 0],
   ] as const)("%s", async (_name, unreadFirst, composer, resets) => {
     const onDraftReset = vi.fn();
     const onDraftHeld = vi.fn();
     const read = activeWorkspace();
-    const unread = { ...read, loading: true, activeInstance: null };
+    const failed = composer === "unreadable";
+    const unread = { ...read, loading: !failed, readFailed: failed, activeInstance: null };
     const elsewhere = {
       ...read,
       activeInstance: { ...read.activeInstance!, workspaceId: "ws-two" },

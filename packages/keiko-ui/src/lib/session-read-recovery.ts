@@ -24,7 +24,10 @@ import {
   reportClientDiagnostic,
   type ClientDiagnosticSessionRepairReport,
 } from "./client-diagnostics";
-import { repairLocalCodingAppSessionWithEvidence } from "./coding-app-session-client";
+import {
+  notifyCodingAppSessionActiveSince,
+  repairLocalCodingAppSessionWithEvidence,
+} from "./coding-app-session-client";
 import { bffRequestErrorKind } from "./http";
 import type { SendRead } from "./session-read-gate";
 import type { ApiError } from "./api-shared-primitives";
@@ -72,12 +75,60 @@ let settling: Attempt | undefined;
 /** Reads held back or answered from the refusal since the session was lost. */
 let withheldReads = 0;
 
+/** The last refusal a caller was answered with, until the readers are told of a session. */
+let unanswered: Refusal | undefined;
+
+/** When the person came back during the attempt under way; its end takes the return up. */
+let returnedAt: number | undefined;
+
 function dueNow(): void {
   if (ended !== undefined) ended.retryAt = 0;
 }
 
+/**
+ * The person came back to the window, perhaps from signing in in another tab. Nothing may be about
+ * to read, so a window that still shows a refusal asks for its session itself and tells its readers.
+ */
+async function resumeOnReturn(startedAt: number): Promise<void> {
+  if (unanswered === undefined) return;
+  const repair = await repairLocalCodingAppSessionWithEvidence();
+  // An overlapping return that shared this repair may have told the readers already.
+  if (unanswered === undefined || !repair.repaired || repair.confirmed !== true) return;
+  const session = ended;
+  ended = undefined;
+  const refusal = session?.refusal ?? unanswered;
+  report(refusal.correlationId, "reads-resumed", repair.correlationId);
+  // A restore that renewed an approval announced the session itself.
+  tellReadersUnlessTold(session?.refusedAt ?? startedAt);
+}
+
+/**
+ * An attempt under way may end refused, and need not tell the reads refused before it, so a return
+ * during it waits for its end instead of being dropped.
+ */
+function returned(startedAt: number): void {
+  if (settling === undefined) void resumeOnReturn(startedAt);
+  else returnedAt ??= startedAt;
+}
+
+/** Another attempt may have begun since; the return then waits for that one. */
+function takeUpReturn(): void {
+  const startedAt = returnedAt;
+  returnedAt = undefined;
+  if (startedAt !== undefined) returned(startedAt);
+}
+
+// A sign-in in this window announces itself; telling the readers again would read everything twice.
+function tellReadersUnlessTold(refusedAt: number): void {
+  unanswered = undefined;
+  notifyCodingAppSessionActiveSince(refusedAt);
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("focus", dueNow);
+  window.addEventListener("focus", () => {
+    returned(performance.now());
+  });
   // Captured, so the attempt is due before the pressed control ("Try again") reads.
   window.addEventListener("click", dueNow, { capture: true });
 }
@@ -114,6 +165,13 @@ async function sessionRefusal(response: Response): Promise<Refusal | undefined> 
   };
 }
 
+/** Every answer of this module passes here, so no refusal reaches a caller without being noted. */
+async function answered(answer: Promise<Response>): Promise<Response> {
+  const response = await answer;
+  unanswered = (await sessionRefusal(response)) ?? unanswered;
+  return response;
+}
+
 function refusedAgain(refusal: Refusal): Response {
   return new Response(refusal.body, {
     status: 401,
@@ -131,6 +189,7 @@ function endSession(
     ended === undefined
       ? SESSION_RETRY_INITIAL_MS
       : Math.min(SESSION_RETRY_MAX_MS, ended.retryDelayMs * 2);
+  unanswered = refusal;
   ended = {
     refusal,
     repairCorrelationId,
@@ -147,11 +206,16 @@ function recovered(
   refusal: Refusal,
   repairCorrelationId: string,
   answer: Promise<Response>,
+  // Readers are told only of a session the server named. One route answering proves no more than
+  // that route, and telling them would restart the reads that are still refused.
+  named: boolean,
 ): Settlement {
-  const resumed = ended !== undefined;
+  const lost = ended;
   ended = undefined;
-  if (resumed) report(refusal.correlationId, "reads-resumed", repairCorrelationId);
-  else reportReplay(refusal, repairCorrelationId, answer);
+  if (lost !== undefined) {
+    report(refusal.correlationId, "reads-resumed", repairCorrelationId);
+    if (named) tellReadersUnlessTold(lost.refusedAt);
+  } else reportReplay(refusal, repairCorrelationId, answer);
   return { live: true, answer };
 }
 
@@ -200,13 +264,13 @@ async function settleSession(refusal: Refusal, sendFirst: SendFirst): Promise<Se
   // given before it.
   const unlessReceived = (errorKind: ActivityLogErrorKind | undefined): Settlement =>
     appSessionChangedAt() > startedAt
-      ? recovered(refusal, repair.correlationId, sendFirst())
+      ? recovered(refusal, repair.correlationId, sendFirst(), true)
       : endSession(refusal, repair.correlationId, errorKind, startedAt);
   if (!repair.repaired) return unlessReceived(repair.errorKind);
   const answer = sendFirst();
   // A confirmed session that one route still refuses is that route's own answer, so a confirmed
   // repair releases every waiting read at once.
-  if (repair.confirmed === true) return recovered(refusal, repair.correlationId, answer);
+  if (repair.confirmed === true) return recovered(refusal, repair.correlationId, answer, true);
   let refused: boolean;
   try {
     refused = await refusedStill(answer);
@@ -223,7 +287,7 @@ async function settleSession(refusal: Refusal, sendFirst: SendFirst): Promise<Se
   }
   return refused
     ? unlessReceived("authority-denied")
-    : recovered(refusal, repair.correlationId, answer);
+    : recovered(refusal, repair.correlationId, answer, false);
 }
 
 type SendFirst = () => Promise<Response>;
@@ -238,6 +302,8 @@ async function startAttempt(refusal: Refusal, read: WaitingRead): Promise<Respon
   };
   const settled = settleSession(refusal, probe).finally((): void => {
     settling = undefined;
+    // After the waiting reads had their turn: one of them may start the next attempt at once.
+    setTimeout(takeUpReturn);
   });
   settling = { refusal, settled };
   // A caller that left ends only its own wait.
@@ -286,7 +352,11 @@ export function readsHeld(): boolean {
 }
 
 /** A read issued while the session is being repaired, or after the repair failed. */
-export async function heldRead(send: SendRead, signal: AbortSignal | undefined): Promise<Response> {
+export function heldRead(send: SendRead, signal: AbortSignal | undefined): Promise<Response> {
+  return answered(answerHeldRead(send, signal));
+}
+
+async function answerHeldRead(send: SendRead, signal: AbortSignal | undefined): Promise<Response> {
   const standing = standingRefusal();
   withheldReads += 1;
   if (standing !== undefined) return refusedAgain(standing);
@@ -303,6 +373,7 @@ export async function heldRead(send: SendRead, signal: AbortSignal | undefined):
   if (appSessionChangedAt() > session.refusedAt) {
     ended = undefined;
     report(session.refusal.correlationId, "reads-resumed", session.repairCorrelationId);
+    tellReadersUnlessTold(session.refusedAt);
     return read.send();
   }
   return startAttempt(session.refusal, read);
@@ -315,7 +386,11 @@ async function sendFirstTime(send: SendRead, signal: AbortSignal | undefined): P
 }
 
 /** A read the server refused with a 401: repaired once for all, then sent once more. */
-export async function refusedRead(read: RefusedRead): Promise<Response> {
+export function refusedRead(read: RefusedRead): Promise<Response> {
+  return answered(answerRefusedRead(read));
+}
+
+async function answerRefusedRead(read: RefusedRead): Promise<Response> {
   const refusal = await sessionRefusal(read.response);
   if (refusal === undefined) return read.response;
   const sendAgain = (): Promise<Response> =>

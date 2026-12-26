@@ -181,7 +181,53 @@ file Windows does not run is named as such, no longer as a failing check.
 1.24 — #4885 amends D17 and D20 (2026-12-22): the install trusts the person's certificate
 authorities, reads scopes from their own registries, reaches Keiko's forward proxy by the
 registry's scheme, and ends npm early with a named reason when the registry cannot be reached. An
-installed container engine that does not answer counts as not installed for every caller.
+installed container engine that does not answer, or does not run Linux containers, counts as not
+installed for every caller.
+
+1.25 — D21 is amended (2026-12-24, owner decision): the unguarded fallback of 1.23 no longer
+selects itself. Before a run is created Keiko settles the supervisor's start check, and where the run
+would have to work without it, the start is refused as `unprotected-choice-required` with the closed
+reason `blocked` or `unanswered`, and the Workbench asks the person. The refusal creates no run, and
+the previous run's undo window stays open. Each check prepares a private copy, which takes seconds on
+Windows, so a start, the first one and every follow-up, uses the answer of the last check, normally
+the one from the Workbench open. That answer counts only while the supervisor started, no launch
+since was refused or stayed without its proof, and no question is open. Without it the start waits
+for the check from the Workbench open while that one runs and no launch has outdated it, and
+otherwise makes its own; both share the start's one limit of 120 seconds. A check that another start
+makes is not waited for: two starts at the same time each make their own. Once the person has
+allowed runs, a start neither checks nor waits. The kept answer never replaces the launch's own
+proof: the launch starts a copy of its own. A check that reaches no verdict lets the start go on. If
+Windows then refuses the launch's copy or its start, the run it created ends as cancelled, not
+failed, and the person is asked. If the supervisor starts but does not prove itself, because it
+exits, answers wrongly or stays silent for 120 seconds, the run fails as `start-timeout` and nobody
+is asked in that start. Either way, and also when the launch is stopped while it waits for that
+proof, the kept answer is void: the next start checks first and asks unless the supervisor starts.
+A supervisor that exited or answered wrongly is remembered as refused, so the next start asks
+without that check until the Workbench is opened anew.
+The previous run's undo window has ended by then, so a block that Windows sets between the last
+check and a follow-up costs the
+person the Undo of that earlier run, also when they answer no; the files stay as they are. A
+scheduled wake asks nobody: it stays due, counts as no miss and starts once
+the supervisor starts or the person has allowed runs; one that had already created its run counts as
+a missed start. The answer is taken only from a paired app session, only for a question this process
+has asked and still asks, and is held in memory until Keiko exits. The launch path keeps its own
+gate, so a supervisor refused after the check also starts nothing unguarded. A verification step of
+a confined run that would fall back to the host asks for the checks alone and waits, within the
+run's decision wait. If steps of that check already ran, their report is kept as a failed attempt,
+what ran red is held against the commit before the person is asked,
+and a yes runs the whole check again. A yes to runs covers their checks; a yes to checks covers no
+run; a no to checks holds for that run, also when another run allows them. It is taken as long as
+Keiko knows that run was asked, so a no that follows another window's yes still ends every check of
+the run that has not started, and the page says so when one had already started; a no to a start
+ends that start alone. The question names how far a yes reaches. It
+counts as waiting on the person, so the left rail shows it for a Workbench that is out of sight. The
+first answer is recorded once in the timeline of every start that waits, also a no another window
+gave, or `withdrawn` when Windows started the supervisor first. Keiko keeps the 32 newest starts; an
+older one that still waits ends as `superseded`. A later answer that no start waits for
+is recorded under its own request. A run whose own launch met the question never worked: its cancellation records
+that, never the answer, so its task stands where the run before it left it, also after a restart.
+macOS is unchanged: its Seatbelt confinement stays in place without the process
+guard.
 
 ## Context
 
@@ -418,7 +464,8 @@ so a verification run also asks it for `/_ping` once (two seconds) before it cou
 only an engine that answers `200` is available. A refused connection, no answer or another status
 is unavailable, the server never runs the Docker client for it, and the verification's completion
 line records the closed answer as `isolationEngine` (`answered`, `refused`, `unanswered`,
-`rejected`; #4519, 2026-11-22). The CLI receives the local endpoint
+`rejected`, `foreign-platform`; #4519, 2026-11-22). A Windows named pipe is asked too, only for its
+container platform: an engine that answers `Ostype: windows` is `foreign-platform` (#4947). The CLI receives the local endpoint
 explicitly while HOME stays empty; Docker configuration and credentials are never forwarded.
 Container commands use the allowlisted executable name from the image's PATH, not a host symlink
 target such as `npm-cli.js`. Native wrappers continue to use the validated absolute host executable.
@@ -1190,11 +1237,11 @@ scope transfer of 2026-10-24, pending repository-owner approval). A fresh per-tr
 host now sends the tree's grants to the supervisor as one closed `KGG1` frame, after the launch
 packet and before the broker open (`native/runtime-supervisor/windows/gateway_grants.c`):
 
-- **What.** The per-tree SID gets read on the runtime root and modify on the run's private state
-  directory. It also gets read on the verified ripgrep directory when that directory lies outside
-  the runtime root, as a checkout's `.ripgrep` does: that directory is the only entry on the
-  runtime's `PATH`. A managed task worktree gets read through the capability
-  `keiko.workspace.<32 hex>`, derived from the worktree's canonical path. The mapped tool profile
+- **What.** The per-tree SID gets modify on the run's private state directory. The runtime root is
+  read through a capability, and so is the verified ripgrep directory when that directory lies
+  outside the runtime root, as a checkout's `.ripgrep` does: that directory is the only entry on the
+  runtime's `PATH`. A managed task worktree is read the same way. Each capability is
+  `keiko.workspace.<32 hex>`, derived from the directory's canonical path. The mapped tool profile
   changes files through Keiko's facade, so the confined runtime never writes the worktree itself.
   No other path is granted. The state directory is owner-private with inheritable entries, and a
   resumed run's database copy is handed back to that inherited DACL (ADR-0182), so the tree's grant
@@ -1221,8 +1268,23 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   can drop another run's fresh entry. A grant that cannot take the lock refuses the launch as a
   grants ACL failure. A revoke that cannot take it leaves the tree's own entry for a later sweep
   rather than racing another run's write.
-- **Worktree capability.** The worktree
-  capability is set once, inheritable, and kept, so no per-run change touches the worktree's ACL. It
+- **Kept capabilities.** A capability entry is set once, inheritable, and kept, so no per-run
+  change touches the ACL of a worktree or of the runtime. Until 2026-12-24 the runtime root and the
+  ripgrep directory were granted to each tree and revoked again; every such edit moves the change
+  time of each file below, and a start that attested the runtime at that moment refused it as
+  changed. The first launch of a Keiko process also
+  grants the runtime and the ripgrep directory to its tree, so that a first capability edit that was cut short is carried to
+  every file again. One launch at a time does this: starts beside it go without, because several such
+  edits could outlast the two repeated reads described next. A launch that ended before its grants were
+  applied hands it to the next launch, and no run after the proven one does it. On Windows a start's
+  attestation whose finished look then sees nothing but moved change times reads the tree again, at
+  most twice, each time only after the access lists show that no other account may write, delete or
+  change permissions of any entry. It accepts the tree only if it matches in everything else and
+  hashes the same. A refusal by the access lists names every reason in `writerRefusals`. The
+  synchronous discovery and other platforms never read again. Only the first grant after an
+  installation or update still writes the capability; starts that happen together at that point can
+  each write it. The stale sweep covers tree grants only, so it touches these two only in a run
+  that also grants them to its tree; entries older versions left there grant nothing. It
   admits only AppContainer tokens that carry the capability, and the ordinary access check still
   applies, so it grants nothing the user does not already hold.
 - **Refusals.** The frame is limited to eight grants, all on absolute paths. Write access through a
@@ -1463,7 +1525,7 @@ execution-root boundary (D9) in this order:
    daemon permits reselection. A policy denial or inconclusive probe does not.
 2. without one, the pinned runtime supervisor's step backend (`windows-appcontainer`, D21);
 3. without a usable supervisor, only a live Windows Coding Workbench may use an approved
-   host step. The editor, workflow checks and other callers retain the strict refusal.
+   host step, and only after the person allowed checks without the sandbox (D21, 1.25). The editor, workflow checks and other callers retain the strict refusal.
 
 The Workbench probes a verified private copy before executing the plan. A missing or
 policy-refused optional image requires a verified runtime discovery. A bad pin never permits
@@ -1547,9 +1609,13 @@ container takes precedence as above. The next execution resolves available backe
   requires the copy's manifest to be the bytes the real root's script trust stands on; the workflow
   verify stages receive the scope as the `verificationStepScope` port of keiko-workflows. A host
   whose probe selects a served container runtime, or no backend at all, is unchanged. `keiko verify`
-  (the CLI on the person's own folder) and the editor's assured pre-filter still have no supervisor
-  there: their steps are denied with the D9/D20 reason and the run reads "not verified", never passed,
-  skipped or failed (#4885). The `windows-governed-checks` lane proves the verifier and the command on a hosted
+  (the CLI on the person's own folder) runs its plan in the workflow stage's scope on Windows
+  (#4842), so where a backend serves, its checks now run without network access. With neither a container runtime nor a usable supervisor its steps are denied with the D9/D20 reason: it reads
+  "not verified", names the supervisor and the Coding Workbench as the ways that work, records
+  `cli.verify.not-verified` and exits 3, so a refusal is never read as a pass or a failed check. It
+  never gets the Workbench's host step. Where no container runtime serves, the editor's assured
+  pre-filter still has no supervisor:
+  its steps are denied and the run reads "not verified", never passed, skipped or failed (#4885). The `windows-governed-checks` lane proves the verifier and the command on a hosted
   Windows runner whose Docker is stopped and taken off PATH, and fails on any skipped test.
   A check task's file changes stay in the private copy and are not kept, as for every governed
   check; the task's result says so (`ranInPrivateCopy`). The Commands window that showed it beside
@@ -1575,7 +1641,8 @@ every helper change and its loopback exemption each need an administrator.
 The Workbench verifies the sidecar, approval and declared native pins before deciding whether
 Windows can use its optional supervisor. On Windows x64, a missing or policy-refused supervisor
 leaves no executable binding for that image. If the private copy cannot be created or started
-for the same reasons, the Workbench uses the same governed plain-child path. This includes
+for the same reasons, the Workbench asks the person, and only their yes selects the same governed
+plain-child path (1.25). This includes
 a prerequisite volume or owner inspection whose PowerShell host never identified itself with
 Keiko's start marker (ADR-0182 D7). The runtime and Workbench checks share this rule. Neither may
 execute the unverified copy. A refusal, a malformed answer or a timeout after that marker still
@@ -1847,16 +1914,20 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     supervisor has 30 seconds for cleanup before termination and its existing grace period.
     `command.terminated` records an observable cleanup failure as `supervisor-cleanup`.
   Keiko starts the Windows start checks of the supervisor and the workspace reader when it starts
-  to listen, and again on a Workbench open; a check also runs on first use. It sends no project
+  to listen, and again on a Workbench open. A check also runs on first use; the supervisor's also
+  before a start that has no good answer from the last one, unless the person has already allowed
+  runs (1.25). It sends no project
   input. A slow start is no refusal: no caller receives a verdict, and no run goes
   on without its guard, until the program has answered or has stayed silent for 60 seconds. A
   program silent that long is treated like the message program application control puts in its
-  place: the run keeps the governed plain-child path, its notice says that the check gave no
-  answer, and later callers are told at once. Asked again after a refusal, it gets 5 seconds
+  place: Keiko asks the person first (1.25), after a yes the run takes the governed plain-child
+  path, and later callers are told at once. Asked again after a refusal, it gets 5 seconds
   before that refusal answers. Keiko keeps watching that one program and accepts a
   late reply for later runs after rechecking the installed file. The time each verdict took is
-  recorded (`runtime.windows-start-check.completed`). A project check leaves both execution paths
-  idle while its supervisor probe has no answer. Creation and transport errors apply to the
+  recorded (`runtime.windows-start-check.completed`). A project check waits for the same verdict:
+  no execution path starts before it, and a supervisor silent for 60 seconds takes the check to the
+  governed host route only after the person's yes (1.25). A late reply brings the next check back
+  into its boundary. Creation and transport errors apply to the
   current attempt. The shared probe takes its verdict from stdout and process exit. It drains
   stderr within the inspection budget and discards the rest without retaining its contents.
   A definite refusal can be checked again when a Workbench opens. The probe holds its private
@@ -1905,7 +1976,8 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     create the private Node.js probe, or the probe exits without identifying itself or gives no
     answer within the startup bound, a Workbench project check with a confirmed supervisor can
     select the existing host route for that check. The host route still requires the person's script
-    trust in every mode. A creation refusal is evaluated again for the next check. A probe without
+    trust in every mode and, since 1.25, the person's yes to checks without the sandbox. A creation
+    refusal is evaluated again for the next check. A probe without
     an answer is not ended: later checks share it, so no second program starts, and a slow but
     genuine Node.js that identifies itself late brings the next check back into its boundary.
     A probe that fails for another reason, such as a lack of resources, never selects the host
@@ -2086,6 +2158,9 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   verify` and a workflow, which looked only at `PATH` before. The assured pre-filter plans with the
   same answer and proves each backend on its own. A governed command outside the verifier is refused
   when no other backend encloses it, instead of failing inside the engine's client.
+- **Docker running Windows containers.** The steps run a Linux image, so an engine that answers its
+  ping with the Windows platform is no backend either (`foreign-platform`). Docker on Windows
+  answered, was picked, and every check ended as failed within a fraction of a second.
 - **The person's tree.** Seatbelt steps run on this host, against the person's own `node_modules`,
   which the run's shell uses too. Their D17 install is that tree's install, under the host-shell
   rules of #4522 (consumer `host-shell`): for this host as it is, without a target probe, leaving a
@@ -2098,6 +2173,10 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   tree under `node_modules` changes. A step that runs package scripts still needs the person's
   script trust (ADR-0147) outside Full access; the run waits for that grant as for any governed
   check.
+  `--no-save` does not keep the installed tree: npm still removes every package under
+  `node_modules` that the manifest and lockfile do not require, directly or indirectly, such as
+  one installed by hand without saving it or one added with `npm link` (the link goes, the linked
+  folder stays).
 - **Scope.** D9's file, network, signal and process-info restrictions are unchanged. On Windows
   the same class is closed by D20's governed-command amendment (#4878).
 

@@ -32,14 +32,22 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import {
   atomicPublishRename,
   WINDOWS_ATOMIC_RENAME_BACKOFF_MS,
 } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 import { LauncherError, launcherFor, type Platform } from "./launcher-platforms.js";
-import { isRealpathContained } from "./launcher-paths.js";
+import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
+import {
+  isRealpathContained,
+  isSpelledWithin,
+  isSpellingOf,
+  resolveWithExistingAncestor,
+} from "./launcher-paths.js";
+import { emitStatePathRefusal } from "./security-log.js";
 import { STAGING_OWNERSHIP_MARKER } from "./state-paths.js";
+import { safeForTerminal } from "./terminal-text.js";
 
 export const LAUNCHER_STATE_VERSION = 1 as const;
 const STATE_FILE_NAME = "launcher-state.json";
@@ -91,6 +99,7 @@ function isPlatform(v: unknown): v is Platform {
 export interface ParseOptions {
   readonly homedir?: string | undefined;
   readonly onWarn?: ((message: string) => void) | undefined;
+  readonly securityLogSink?: SecurityLogSink | undefined;
 }
 
 function parseEntryShape(raw: unknown): LauncherStateEntry | null {
@@ -103,20 +112,42 @@ function parseEntryShape(raw: unknown): LauncherStateEntry | null {
   return { path, platform, contentSha256, createdAt };
 }
 
+// A shortcut recorded while the home folder was reached through another link is still Keiko's own.
+// Only a path that ends like a shortcut of this home folder gets that second look.
+function isBelowRespelledHome(homedir: string, approvedDir: string, path: string): boolean {
+  const ending = sep + join(relative(homedir, approvedDir), basename(path));
+  return path.endsWith(ending) && isSpellingOf(homedir, path.slice(0, -ending.length));
+}
+
+// What the file system says about a path that no file can have: one with a NUL or an over-long name.
+const NO_FILE_NAME: ReadonlySet<string | undefined> = new Set([
+  "ERR_INVALID_ARG_VALUE",
+  "ENAMETOOLONG",
+]);
+
+function isShortcutOfHome(homedir: string, approvedDir: string, path: string): boolean {
+  try {
+    // The spelling is judged first: the containment check itself reads the file system.
+    const spelledInside =
+      isSpelledWithin(approvedDir, path) ||
+      isSpelledWithin(resolveWithExistingAncestor(approvedDir), path) ||
+      isBelowRespelledHome(homedir, approvedDir, path);
+    return spelledInside && isRealpathContained(approvedDir, path);
+  } catch (error) {
+    // Keiko never recorded such a path. Every other failure ends the load: records are kept then.
+    if (NO_FILE_NAME.has((error as NodeJS.ErrnoException).code)) return false;
+    throw error;
+  }
+}
+
 function isEntryContained(entry: LauncherStateEntry, options: ParseOptions): boolean {
   if (options.homedir === undefined) return true;
   const approvedDir = launcherFor(entry.platform).installDirFor(options.homedir);
-  if (isRealpathContained(approvedDir, entry.path)) return true;
+  if (isShortcutOfHome(options.homedir, approvedDir, entry.path)) return true;
   options.onWarn?.(
-    `keiko launcher: refusing tampered state entry — path is outside the approved directory.\n  approved: ${approvedDir}\n  path:     ${entry.path}\n`,
+    `keiko launcher: refusing tampered state entry — path is outside the approved directory.\n  approved: ${approvedDir}\n  path:     ${safeForTerminal(entry.path)}\n`,
   );
   return false;
-}
-
-function parseEntry(raw: unknown, options: ParseOptions = {}): LauncherStateEntry | null {
-  const entry = parseEntryShape(raw);
-  if (entry === null) return null;
-  return isEntryContained(entry, options) ? entry : null;
 }
 
 export function parseState(raw: unknown, options: ParseOptions = {}): LauncherState {
@@ -124,10 +155,14 @@ export function parseState(raw: unknown, options: ParseOptions = {}): LauncherSt
   if (raw.version !== LAUNCHER_STATE_VERSION) return emptyState();
   if (!Array.isArray(raw.entries)) return emptyState();
   const entries: LauncherStateEntry[] = [];
+  let refused = 0;
   for (const item of raw.entries) {
-    const parsed = parseEntry(item, options);
-    if (parsed !== null) entries.push(parsed);
+    const shaped = parseEntryShape(item);
+    if (shaped === null) continue;
+    if (isEntryContained(shaped, options)) entries.push(shaped);
+    else refused += 1;
   }
+  if (refused > 0) emitStatePathRefusal(options.securityLogSink, "launcher-records", refused);
   return { version: LAUNCHER_STATE_VERSION, entries };
 }
 

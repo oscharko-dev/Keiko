@@ -223,6 +223,8 @@ interface TaskStartSectionProps {
    */
   readonly stopPending: boolean;
   readonly startBusy: boolean;
+  /** The pending start waits for the person's answer, so nothing is starting yet. */
+  readonly startAwaitsAnswer?: boolean | undefined;
   /** A start is on its way and has no run yet, so it can still be given up. */
   readonly startCancellable: boolean;
   readonly startBlockedReason: string | null;
@@ -241,6 +243,8 @@ interface TaskStartSectionProps {
   readonly onRequestedModeChange: (mode: CodingWorkbenchMode) => void;
   readonly onRuntimePreferenceChange: (preference: CodingWorkbenchRuntimePreference) => void;
   readonly models: readonly ModelCapability[];
+  /** The selected model while it cannot be used, so it is not among `models`. */
+  readonly heldModel?: ModelCapability | undefined;
   readonly selectedModelId: string | null;
   readonly reasoningEffort: ModelReasoningEffort | null;
   readonly onSelectedModelChange: (modelId: string | null) => void;
@@ -793,12 +797,17 @@ function useComposerHandle(
   });
 }
 
+// A chosen model that cannot be used now still says which files and efforts it takes.
+function selectedComposerModel(input: TaskStartSectionProps): ModelCapability | undefined {
+  return input.models.find((model) => model.id === input.selectedModelId) ?? input.heldModel;
+}
+
 // Images and PDFs from outside the workspace ride a prompt where the run's runtime takes files.
 function useComposerAttachments(input: TaskStartSectionProps): {
   readonly model: ModelCapability | undefined;
   readonly attachments: WorkbenchAttachments;
 } {
-  const model = input.models.find((one) => one.id === input.selectedModelId);
+  const model = selectedComposerModel(input);
   const attachments = useCodingWorkbenchAttachments({
     enabled:
       input.temporaryDraft !== true &&
@@ -1131,8 +1140,7 @@ function ComposerConfigurationControls({
   leading,
 }: ControlProps & { readonly leading: ReactNode }): ReactNode {
   const customAgents = useCustomPrimaryAgents(input);
-  const selected = input.models.find((model) => model.id === input.selectedModelId);
-  const efforts = selected?.reasoningEfforts ?? [];
+  const efforts = selectedComposerModel(input)?.reasoningEfforts ?? [];
   // #3563 owner directive: only Keiko Gateway ships today; a Codex-subscription source is not
   // decided yet. Hiding the source dropdown avoids offering a choice that does not exist. The
   // `SourceControl` component below stays defined so re-enabling it is a one-line change once
@@ -1164,11 +1172,11 @@ function modelChipNaming(
   input: TaskStartSectionProps,
   t: CodingWorkbenchTranslate,
 ): { readonly name: string; readonly title: string | undefined } {
-  const selected = input.models.find((model) => model.id === input.selectedModelId);
-  if (selected === undefined) {
+  // A chosen model that cannot be used now is not among the options, and is named all the same.
+  if (input.selectedModelId === null) {
     return { name: t("codingWorkbench.composer.model.label"), title: undefined };
   }
-  const name = t("codingWorkbench.composer.model.selected", { model: selected.id });
+  const name = t("codingWorkbench.composer.model.selected", { model: input.selectedModelId });
   return { name, title: name };
 }
 
@@ -1183,11 +1191,12 @@ function CodingModelControl({ input, t }: ControlProps): ReactNode {
         triggerClassName={MODEL_CHIP_SELECT_CLASS}
         triggerTitle={naming.title}
         value={input.selectedModelId ?? ""}
-        placeholder={t(
-          setupStep === null
-            ? "codingWorkbench.composer.model.none"
-            : `codingWorkbench.composer.model.setup.${setupStep}`,
-        )}
+        placeholder={
+          input.selectedModelId ??
+          (setupStep === null
+            ? t("codingWorkbench.composer.model.none")
+            : t(`codingWorkbench.composer.model.setup.${setupStep}`))
+        }
         ariaLabel={naming.name}
         menuTitle={t("codingWorkbench.composer.model.menu")}
         menuMinWidth={280}
@@ -1480,9 +1489,10 @@ function StartControl({ input, controller, t }: ComposerViewProps): ReactNode {
       </button>
     );
   }
-  const label = input.startBusy
-    ? t("codingWorkbench.task.starting")
-    : t("codingWorkbench.task.start");
+  const label =
+    input.startBusy && input.startAwaitsAnswer !== true
+      ? t("codingWorkbench.task.starting")
+      : t("codingWorkbench.task.start");
   return (
     <button
       className={`cmp-send cmp-tip-end ${COMPOSER_SEND_CLASS}`}

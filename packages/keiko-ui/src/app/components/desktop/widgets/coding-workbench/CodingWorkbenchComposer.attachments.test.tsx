@@ -890,6 +890,30 @@ describe("attaching images to a Workbench prompt", () => {
     expect(textbox()).toHaveValue("Summarise the report");
   });
 
+  it("keeps PDFs as they are for a held model that reads PDFs", async () => {
+    const pdfModel = { ...IMAGE_MODEL, id: "pdf-and-image", supportsDocumentInput: true };
+    const harness = (held: boolean): React.JSX.Element => (
+      <Harness
+        runState="idle"
+        taskActions={actions()}
+        initialDraft="Summarise the report"
+        overrides={{
+          models: held ? [IMAGE_MODEL] : [pdfModel, IMAGE_MODEL],
+          heldModel: held ? pdfModel : undefined,
+          selectedModelId: pdfModel.id,
+        }}
+        clearButton
+      />
+    );
+    const view = render(harness(false));
+    await paste([new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" })]);
+    await screen.findByText("report.pdf");
+    view.rerender(harness(true));
+    await paste([new File(["%PDF-1.4"], "second.pdf", { type: "application/pdf" })]);
+    await screen.findByText("second.pdf");
+    expect(readTextMock).not.toHaveBeenCalled();
+  });
+
   // Review of #4581: a PDF added for a model that reads PDFs goes as its text once the chosen model
   // does not, as it would when added now; removing and re-adding it is no longer needed.
   it("sends a staged PDF as its text after a switch to a model without PDF input", async () => {

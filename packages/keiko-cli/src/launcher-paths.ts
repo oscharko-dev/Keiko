@@ -15,9 +15,139 @@
 // / `assertTargetNotSymlink` in `launcher.ts` are leaf-only defense-in-depth (see header
 // comments there).
 
-import { lstatSync, realpathSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { lstatSync, readlinkSync, realpathSync, type Stats } from "node:fs";
+import { basename, dirname, join, parse, relative, resolve, sep, win32 } from "node:path";
 import { LauncherError } from "./launcher-platforms.js";
+
+// Two leading separators spell a network share or a device. On Windows, any file-system call on such
+// a path contacts its host with the signed-in user's credentials, so a path read from a state file,
+// which can arrive with a cloned repository or an archive, is judged by spelling before anything
+// touches it.
+export function isNetworkPath(path: string): boolean {
+  return /^[\\/]{2}/u.test(path);
+}
+
+// True when `path` is absolute and spelled at or below `approvedDir`, compared with the Windows rules
+// and without any file access. A path read from a state file is looked at only then: resolving any
+// other one already touches it, and a link or share it names would be contacted. The folder can
+// itself be on a share (a redirected home folder).
+export function isSpelledWithin(approvedDir: string, path: string): boolean {
+  if (!win32.isAbsolute(path)) return false;
+  if (isNetworkPath(path) && !isNetworkPath(approvedDir)) return false;
+  const spelled = (value: string): string => win32.resolve(value).toLowerCase();
+  const target = spelled(path);
+  const base = spelled(approvedDir);
+  return target === base || target.startsWith(`${base}\\`);
+}
+
+const NOT_LOOKED_AT: ReadonlySet<string | undefined> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+  "EPERM",
+]);
+
+// The entry at `path` itself, never the target of a link. A missing entry and one the system does
+// not let us look at both answer undefined: the upper folders of a home folder on a Windows share
+// are often hidden from the user who owns the folder below them.
+export function entryAt(path: string): Stats | undefined {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (NOT_LOOKED_AT.has((error as NodeJS.ErrnoException).code)) return undefined;
+    throw error;
+  }
+}
+
+// The first link on the way to `path`, walked from the top, so that nothing beneath a link is ever
+// looked at: its target can be a network share, and on Windows looking at it contacts that host.
+export function firstLinkOn(
+  path: string,
+  look: (part: string) => Stats | undefined = entryAt,
+): string | undefined {
+  const full = resolve(path);
+  let cursor = parse(full).root;
+  for (const part of relative(cursor, full).split(sep)) {
+    cursor = join(cursor, part);
+    if (look(cursor)?.isSymbolicLink() === true) return cursor;
+  }
+  return undefined;
+}
+
+// A step up behind a name (`a/..`) and a path relative to a drive's current folder (`C:a`) lead
+// somewhere that only following the link tells.
+function isReadableLinkText(text: string): boolean {
+  if (/^[A-Za-z]:(?![\\/])/u.test(text)) return false;
+  const parts = text.split(/[\\/]/u).filter((part) => part !== "" && part !== ".");
+  const firstName = parts.findIndex((part) => part !== "..");
+  return firstName === -1 || !parts.includes("..", firstName);
+}
+
+const MAX_LINKS = 64;
+
+// `path` with its first link replaced by what the link says; undefined when no link is left. Reads
+// only the link's text and never its target. A text that cannot be judged answers "", which lies
+// within no folder.
+function withFirstLinkReplaced(path: string): string | undefined {
+  const link = firstLinkOn(path);
+  if (link === undefined) return undefined;
+  const text = readlinkSync(link);
+  if (!isReadableLinkText(text)) return "";
+  const target = isNetworkPath(text) ? text : resolve(dirname(link), text);
+  const rest = relative(link, resolve(path));
+  return rest === "" ? target : `${target}${sep}${rest}`;
+}
+
+// `path`, as a link's text spells it, below the real folder of `base`; undefined when it leads
+// elsewhere. A place outside can still be another spelling of the folder (macOS spells `/private/tmp`
+// as `/tmp`), so the links above it are replaced by what they say. The place itself is never looked
+// at, nor anything on a share or on a volume other than the folder's own.
+function respelledWithin(base: string, realBase: string, path: string): string | undefined {
+  const volumeOf = (place: string): string => parse(resolve(place)).root.toLowerCase();
+  const volumes = new Set([volumeOf(base), volumeOf(realBase)]);
+  let spelling = path;
+  for (let hop = 0; hop < MAX_LINKS; hop += 1) {
+    if (isSpelledWithin(realBase, spelling)) return spelling;
+    if (isSpelledWithin(base, spelling)) return join(realBase, relative(resolve(base), spelling));
+    if (spelling === "" || isNetworkPath(spelling)) return undefined;
+    if (!volumes.has(volumeOf(spelling))) return undefined;
+    const above = withFirstLinkReplaced(dirname(spelling));
+    if (above === undefined || above === "") return undefined;
+    spelling = `${above}${sep}${basename(spelling)}`;
+  }
+  return undefined;
+}
+
+// True when every link on the way from `base` to `path` stays within `base`, so that `path` can be
+// resolved without reaching anything else. `base` is trusted and resolved itself.
+export function linksStayWithin(base: string, path: string): boolean {
+  const realBase = resolveWithExistingAncestor(base);
+  let pending = join(realBase, relative(resolve(base), resolve(path)));
+  for (let hop = 0; hop < MAX_LINKS; hop += 1) {
+    const next = withFirstLinkReplaced(pending);
+    if (next === undefined) return true;
+    const inside = respelledWithin(base, realBase, next);
+    if (inside === undefined) return false;
+    pending = inside;
+  }
+  return false;
+}
+
+// True when `path` is another spelling of `folder` through links, judged by the links' texts alone:
+// a link that names a share is never looked through.
+export function isSpellingOf(folder: string, path: string): boolean {
+  const names = [folder, resolveWithExistingAncestor(folder)];
+  let pending: string | undefined = path;
+  for (let hop = 0; hop < MAX_LINKS && pending !== undefined; hop += 1) {
+    const spelling = pending;
+    if (names.some((name) => isSpelledWithin(name, spelling) && isSpelledWithin(spelling, name))) {
+      return true;
+    }
+    if (isNetworkPath(spelling) || !win32.isAbsolute(spelling)) return false;
+    pending = withFirstLinkReplaced(spelling);
+  }
+  return false;
+}
 
 function realpathOrResolve(p: string): string {
   // PR-review follow-up (Codex thread 3771387240 + 3771468992): every errno from realpath

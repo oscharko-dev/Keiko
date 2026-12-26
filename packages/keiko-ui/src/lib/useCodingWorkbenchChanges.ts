@@ -374,6 +374,7 @@ function diffState(response: GitRepositoryDiffResponse): DiffReadState {
     diffStatus: parsed.files.length === 0 ? "empty" : "ready",
     diffTruncated: response.truncated || parsed.truncated,
     diffRefreshing: false,
+    diffTimedOut: false,
     diffRetrying: false,
   };
 }
@@ -556,6 +557,7 @@ export function useCodingWorkbenchChanges(
         selectedPath: path,
         diffStatus: "loading",
         diff: null,
+        diffTimedOut: false,
         diffRetrying: false,
       };
     });

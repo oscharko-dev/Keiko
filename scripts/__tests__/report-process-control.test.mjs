@@ -467,6 +467,24 @@ describe("red and unstable runs", () => {
   describe("when GitHub had no runner (ADR-0161)", () => {
     const events = (result, id) => result.chart(id).points.flatMap((point) => point.events);
 
+    it("keeps a real red whose new attempt measured nothing", async () => {
+      const world = calm(2);
+      const again = run({ conclusion: "failure", run_attempt: 2 });
+      world.pullRuns = [again];
+      const failed = [{ status: "completed", conclusion: "failure" }];
+      attempt(world, again, 1, "failure");
+      attempt(world, again, 2, "failure", [
+        {
+          id: 9,
+          name: "verdict",
+          conclusion: "failure",
+          steps: [{ ...failed[0], name: "Stop without a verdict" }],
+        },
+      ]);
+      const result = await measure(world, []);
+      expect(events(result, "red-pull-request-runs")).toEqual([`red run ${String(again.id)}`]);
+    });
+
     it("does not call a run unstable that was started again for want of a runner", async () => {
       const world = calm(2);
       const restarted = run({ head_branch: "branch-1", run_attempt: 2 });
@@ -569,6 +587,18 @@ describe("red and unstable runs", () => {
       attempt(world, night, 1, "failure");
       expect((await measure(world, [])).keys).toEqual(["full-control"]);
     });
+  });
+
+  it("does not call a run unstable whose earlier attempt lost its machine", async () => {
+    const world = calm();
+    const recovered = run({ head_branch: "branch-1", run_attempt: 2 });
+    world.pullRuns = [recovered];
+    const cutOff = [{ status: "in_progress", conclusion: null }];
+    attempt(world, recovered, 1, "failure", [
+      { id: 1, name: "ui", conclusion: "failure", steps: cutOff },
+    ]);
+    const result = await measure(world, []);
+    expect(result.chart("unstable-tests").points.flatMap((point) => point.events)).toEqual([]);
   });
 
   describe("a red run that is started again by hand", () => {
@@ -1452,6 +1482,95 @@ describe("scheduled quality runs", () => {
     expect(alarmComments(world)).toHaveLength(2);
     world.monitors.set("e2e-extended.yml", [older, night(12, "success"), newest]);
     expect((await measure(world)).open).toEqual([]);
+  });
+
+  it("counts a full control as missing when only a coverage shard lost its machine", async () => {
+    // The guard of the coverage job is red because of a shard, like the aggregate after it.
+    const guard = "Require every coverage suite to have executed";
+    const { jobs } = parse(readText(CI_PATH));
+    expect(jobs["coverage-sonar"].steps.map(({ name }) => name)).toContain(guard);
+    const suites = [
+      ["coverage-packages", "Coverage shard (packages 1/6)"],
+      ["coverage-scripts", "Coverage shard (scripts 1/3)"],
+      ["coverage-ui", "Coverage suite (keiko-ui)"],
+    ];
+    for (const [id, name] of suites) {
+      expect(name.startsWith(jobs[id].name.split("${{")[0]), id).toBe(true);
+    }
+    const world = calm();
+    const night = run({
+      event: "schedule",
+      conclusion: "failure",
+      created_at: world.now,
+      path: NIGHTLY_PATH,
+    });
+    world.monitors.set("nightly-test-control.yml", [night]);
+    const job = (id, name, step, conclusion) => ({
+      id,
+      name: `Nightly full control / ${name}`,
+      conclusion: "failure",
+      steps: [{ name: step, status: "completed", conclusion }],
+    });
+    const joins = [
+      job(1, "Coverage and SonarCloud", guard, "failure"),
+      job(2, "ci", "Require every job", "failure"),
+    ];
+    for (const [, name] of suites) {
+      const shard = (conclusion) => job(3, name, "Run the shard", conclusion);
+      attempt(world, night, 1, "failure", [shard(null), ...joins]);
+      expect((await measure(world, [])).keys, name).toEqual(["missing-nightly-test-control"]);
+      // A shard that failed by itself is a verdict.
+      attempt(world, night, 1, "failure", [shard("failure"), ...joins]);
+      expect((await measure(world, [])).keys, name).toEqual(["full-control"]);
+    }
+    // A shard stopped at its time limit leaves the guard and the aggregate red as well. The aggregate
+    // then judged. Where it lost its machine too, beside a lost job, there is no verdict.
+    const stopped = {
+      ...job(3, suites[0][1], "Run the shard", "cancelled"),
+      conclusion: "cancelled",
+    };
+    const lost = job(4, "Secret scan", "Scan", null);
+    attempt(world, night, 1, "failure", [stopped, lost, ...joins]);
+    expect((await measure(world, [])).keys).toEqual(["full-control"]);
+    const lostAggregate = job(2, "ci", "Require every job", null);
+    attempt(world, night, 1, "failure", [stopped, lost, joins[0], lostAggregate]);
+    expect((await measure(world, [])).keys).toEqual(["missing-nightly-test-control"]);
+    // A guard with no red or stopped suite behind it is red for its own reason, also beside a lost
+    // job that it does not join.
+    attempt(world, night, 1, "failure", joins);
+    expect((await measure(world, [])).keys).toEqual(["full-control"]);
+    attempt(world, night, 1, "failure", [lost, ...joins]);
+    expect((await measure(world, [])).keys).toEqual(["full-control"]);
+  });
+
+  it("goes back over every attempt in a row that measured nothing", async () => {
+    const nothing = { name: "Stop without a verdict", conclusion: "failure" };
+    const jobs = [{ id: 9, name: "verdict", conclusion: "failure", steps: [nothing] }];
+    const world = calm();
+    const night = run({ event: "schedule", conclusion: "failure", created_at: world.now });
+    world.monitors.set("nightly-test-control.yml", [{ ...night, run_attempt: 3 }]);
+    attempt(world, night, 2, "failure", jobs);
+    attempt(world, night, 3, "failure", jobs);
+    for (const [verdict, keys] of [
+      ["success", []],
+      ["failure", ["full-control"]],
+    ]) {
+      attempt(world, night, 1, verdict);
+      expect((await measure(world, [])).keys, verdict).toEqual(keys);
+    }
+  });
+
+  it("names a job stopped at its time limit among the jobs of a red run", async () => {
+    const world = calm();
+    const stopped = { id: 3, name: "soak", conclusion: "cancelled", steps: [] };
+    const nights = [30, 6].map((hours) => {
+      const entry = run({ event: "schedule", conclusion: "failure", created_at: hour(40 - hours) });
+      attempt(world, entry, 1, "failure", [stopped]);
+      return entry;
+    });
+    world.monitors.set("test-stability.yml", nights);
+    const { alarms } = await measure(world, []);
+    expect(alarms[0].evidence).toContain("Red again: soak");
   });
 
   it("names a job of its workflow wherever a run by hand can do something else", () => {

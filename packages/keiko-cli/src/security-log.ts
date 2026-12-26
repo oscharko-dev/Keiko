@@ -151,6 +151,46 @@ const WINDOWS_LIFECYCLE_OPENER_BINARY_MISSING_OPERATION = defineActivityLogOpera
   proofIds: ["security.windows-lifecycle-opener.system-binary-missing.emitted-line"],
 });
 
+const STATE_PATH_REFUSED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  category: "security",
+  owner: "keiko-cli",
+  emitter: "security-log.emitStatePathRefusal",
+  causal: "none",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["state-file-path-refused"],
+  releaseImpact: "patch",
+  op: "security.state-file.path-refused",
+  fields: {
+    stateFile: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["launcher-records", "portable-registration"],
+    },
+    refusedCount: { type: "integer", dataClass: "count", required: true },
+  },
+  proofIds: ["security.state-file.path-refused.emitted-line"],
+});
+
+/** A state file named a path Keiko does not look at. Body-free: which file and how many paths. */
+export function emitStatePathRefusal(
+  sink: SecurityLogSink | undefined,
+  stateFile: "launcher-records" | "portable-registration",
+  refusedCount: number,
+): void {
+  emitSecurityLogEvent(
+    sink,
+    activityLogEvent(
+      STATE_PATH_REFUSED_OPERATION,
+      { level: "warn", errorKind: "unsafe-target" },
+      { stateFile, refusedCount },
+    ),
+  );
+}
+
 function emitWindowsSystemRootRefusal(
   error: WindowsSystemDirectoryError,
   sink: SecurityLogSink | undefined,

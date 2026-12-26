@@ -4440,7 +4440,7 @@ function deactivateConversationModel(
       cause: "deactivated",
       correlationId,
     });
-  if (holder.settleActivationRecord?.("deactivated", correlationId) === false)
+  if (holder.settleActivationRecord?.("deactivated", correlationId, modelId) === false)
     return "record-failed";
   return activated ? "deactivated" : "not-activated";
 }

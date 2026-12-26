@@ -1511,10 +1511,13 @@
                 not committed yet, whoever made them and in whichever run: that is what "Review
                 changes" and "Prepare commit" show. The result card counts its own run and names
                 what is left from before, "1 more file from the run before, not committed yet"
-                (<span lang="de">1 weitere Datei aus dem Lauf davor, noch ohne Commit</span>). A new
-                message of the person is a new request and is pinned itself. When the model starts
-                without what it knew, after a crash or with another model, the line of the run
-                before says so: "The model got an excerpt of the conversation" (<span lang="de"
+                (<span lang="de">1 weitere Datei aus dem Lauf davor, noch ohne Commit</span>). That
+                note speaks of Undo and names the file; the line of
+                <a href="coding-workbench-frame.html#turn">the result card</a> states what Git
+                holds. A new message of the person is a new request and is pinned itself. When the
+                model starts without what it knew, after a crash or with another model, the line of
+                the run before says so: "The model got an excerpt of the conversation" (<span
+                  lang="de"
                   >Das Modell hat einen Auszug des Gesprächs bekommen</span
                 >). While Undo is offered the note in the composer and the words beside the buttons
                 of the headline say that going on ends it. Opened, the line of the run before shows
@@ -1776,6 +1779,46 @@
         </div>
       </section>
 
+      <section class="sec" id="kept">
+        <div class="sec-head">
+          <div class="num">03b — NOTHING DISAPPEARS · PROPOSAL, NOT BUILT</div>
+          <h2>What was seen stays</h2>
+          <p>
+            The owner's decision of 2026-12-23. Today only the messages are kept: steps, outputs and
+            reasoning are gone after a reload or a restart, and in a long run the oldest ones drop
+            while it still works.
+          </p>
+        </div>
+        <div class="card" style="padding: 8px 24px">
+          <ul>
+            <li>
+              At the end of a run nothing is removed. Finished parts fold to one line and open again
+              with a click; the result is added below them.
+            </li>
+            <li>A part the person opened stays open when the run ends.</li>
+            <li>The view is the same after a reload, after a restart of Keiko and days later.</li>
+            <li>
+              A long run keeps its first steps: they fold into "Show 37 earlier steps" (<span
+                lang="de"
+                >37 frühere Schritte zeigen</span
+              >) instead of dropping.
+            </li>
+            <li>
+              The history is stored on this computer with the conversation, secrets removed before
+              writing, and it is deleted with the conversation.
+            </li>
+            <li>
+              Where something was not kept, the row says so and how much: "Output not stored (2 MB)"
+              (<span lang="de">Ausgabe nicht gespeichert (2 MB)</span>). Never an empty place.
+            </li>
+            <li>
+              A picture whose bytes are gone keeps its name, size and file icon with a calm line,
+              never a broken image.
+            </li>
+          </ul>
+        </div>
+      </section>
+
       <section class="sec" id="agents">
         <div class="sec-head">
           <div class="num">04 — AGENTS</div>
@@ -1900,8 +1943,11 @@
                 >).
               </li>
               <li>
-                A program that a command left running can go on after the end, at most until the
-                time for Undo is over; the effect of the command holds for it too.
+                A program that a command left running can go on after the end; the effect of the
+                command holds for it too. Keiko ends the programs it can find when the time for Undo
+                is over at the latest. One it cannot find can keep running: without the Windows
+                sandbox, on macOS when Keiko cannot track every process of the run, or after Keiko
+                itself ended abruptly.
               </li>
               <li>
                 "For this run" is offered for a command. A commit, a push and a pull request that
@@ -2350,12 +2396,14 @@
               <tr>
                 <td>
                   an agent only reads, starts no other agent, runs no command, works two minutes at
-                  most and passes on nothing but its result
+                  most and passes on no report, only how much it read
                 </td>
                 <td>
                   shows one line per agent: working (dot), done (grey check), refused, not available
-                  or stopped (Info), failed, also because its two minutes or its calls were used up
-                  (Error), always with the word. Nothing lies inside, so the line has no chevron.
+                  or stopped, also because its two minutes were used up (Info), or failed (Error),
+                  always with the word. Today a failed agent reads "not available" and one that used
+                  up its calls looks done; the server has to tell these apart before the window can.
+                  Nothing lies inside, so the line has no chevron.
                 </td>
               </tr>
               <tr>

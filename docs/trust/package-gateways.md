@@ -22,6 +22,10 @@ A configured source that Keiko cannot use, for example an unreadable configurati
 in the Activity Log. The update check and governed checks then stop instead of using a public
 registry.
 
+The dependency install of a governed check leaves `package.json` and the lockfile as they are. It does
+change `node_modules`: npm installs what they require, directly or indirectly, and removes every
+other package there, also one installed by hand without saving it or added with `npm link`.
+
 ## 1. Set up the gateway
 
 1. **npm:** a proxy repository for `https://registry.npmjs.org` and a group that contains it. The

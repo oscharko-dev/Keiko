@@ -12,6 +12,7 @@ vi.mock("@/lib/launcher-browser-client", () => ({ openLauncherBrowser: vi.fn() }
 import {
   codingAppSessionPairingSettled,
   ensureLocalCodingAppSession,
+  notifyCodingAppSessionEstablished,
   useCodingAppSessionRedemptions,
   type CodingAppSessionPairingSeams,
 } from "@/lib/coding-app-session-client";
@@ -539,6 +540,81 @@ describe("browser notice authentication lifecycle", () => {
     );
     expect(screen.getByLabelText("Session refresh revision").textContent).toBe(after);
   });
+
+  it("tells dependent readers of one session once, and of the next one again", async () => {
+    let clock = inspectionClock;
+    vi.spyOn(performance, "now").mockImplementation(() => (clock += 1));
+    active = false;
+    render(
+      <>
+        <BrowserApprovalNotice />
+        <BrowserApprovalNotice compact />
+        <RefreshCounter />
+      </>,
+    );
+    const revision = (): number =>
+      Number(screen.getByLabelText("Session refresh revision").textContent);
+    const connected = (): Promise<void> =>
+      waitFor(() => expect(screen.queryByRole("button", { name: "Connect browser" })).toBeNull());
+    expect(await screen.findAllByRole("button", { name: "Connect browser" })).toHaveLength(2);
+    const before = revision();
+
+    // The pairing announces its session; the notices then find it active on their own read.
+    active = true;
+    act(() => notifyCodingAppSessionEstablished());
+    await connected();
+    expect(revision()).toBe(before + 1);
+
+    // The next session comes from another tab: only the notices' read finds it.
+    active = false;
+    fireEvent.focus(window);
+    await screen.findAllByRole("button", { name: "Connect browser" });
+    // Both notices say that the session changed, after they are drawn.
+    await waitFor(() => expect(revision()).toBe(before + 3));
+    const lost = revision();
+    active = true;
+    fireEvent.focus(window);
+    await connected();
+    await waitFor(() => expect(revision()).toBe(lost + 1));
+  });
+
+  // The windows' own reads can be lost in the same gap, so what was announced before it is void.
+  it.each(["failed", "found no session"])(
+    "tells dependent readers again when a read after the announcement %s",
+    async (outcome) => {
+      let clock = inspectionClock;
+      vi.spyOn(performance, "now").mockImplementation(() => (clock += 1));
+      active = false;
+      render(
+        <>
+          <BrowserApprovalNotice />
+          <RefreshCounter />
+        </>,
+      );
+      const revision = (): number =>
+        Number(screen.getByLabelText("Session refresh revision").textContent);
+      const inspect = vi.mocked(api.inspectBrowserApprovals);
+      const readAgain = async (act_: () => void): Promise<void> => {
+        const reads = inspect.mock.calls.length;
+        act(act_);
+        await waitFor(() => expect(inspect.mock.calls.length).toBeGreaterThan(reads));
+        await act(async () => Promise.resolve());
+      };
+      await screen.findByRole("button", { name: "Connect browser" });
+      if (outcome === "failed") {
+        inspect.mockRejectedValue(new TypeError("offline"));
+        // Already failing before the announcement: the next failure changes no state.
+        await readAgain(() => fireEvent.focus(window));
+      }
+      await readAgain(() => notifyCodingAppSessionEstablished());
+      const announced = revision();
+
+      active = true;
+      inspect.mockImplementation(async () => inspection());
+      fireEvent.focus(window);
+      await waitFor(() => expect(revision()).toBe(announced + 1));
+    },
+  );
 
   it("ignores an obsolete active response delivered after a newer unavailable inspection", async () => {
     let deliver: ((value: BrowserApprovalManagementResult) => void) | undefined;

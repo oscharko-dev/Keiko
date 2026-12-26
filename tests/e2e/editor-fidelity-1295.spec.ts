@@ -1064,6 +1064,11 @@ async function makeSplitPane(editorWindow: Locator): Promise<void> {
   await expect(editorWindow.getByRole("tab", { name: /README\.md/u })).toBeVisible();
   await expect(editorWindow.locator(".ed-pane")).toHaveCount(2);
   await expect(editorWindow.locator(".ed-pane-resizer")).toBeVisible();
+  // The capture shows both files, so each pane has to be loaded and syntax coloured.
+  for (const pane of await editorWindow.locator(".ed-pane").all()) {
+    await expect(pane.locator(".ed-host-loading")).toHaveCount(0);
+    await expect(pane.locator('.view-line [class*="mtk"]:not(.mtk1)').first()).toBeVisible();
+  }
 }
 
 async function exerciseCompactOverflow(editorWindow: Locator): Promise<void> {

@@ -589,11 +589,12 @@ function managementSnapshot(
 }
 
 function sessionApprovalDescriptors(state: ApprovalState): readonly BrowserApprovalDescriptor[] {
+  const now = state.now();
   const windows = state.windows.list().map((grant) => ({
     approvalId: grant.approvalId,
     remembered: false,
     approvedAtMs: grant.grantedAtMs,
-    expiresAtMs: grant.lastUseAtMs + WINDOW_GRANT_QUIET_LIMIT_MS,
+    expiresAtMs: now + WINDOW_GRANT_QUIET_LIMIT_MS - grant.quietMs,
     lastUsedAtMs: grant.lastUseAtMs,
     publicKeyFingerprint: fingerprint(grant.publicKey),
   }));

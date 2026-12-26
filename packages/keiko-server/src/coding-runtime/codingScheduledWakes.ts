@@ -25,6 +25,7 @@ import {
 } from "./opencodeRetainedSchedules.js";
 import { errorFields } from "./opencodeScheduledWakeTurn.js";
 import { retainedSessionKey, type RetainedSessionStore } from "./opencodeSessionRetention.js";
+import { unguardedAllowed, unguardedRunQuestion } from "./unguardedRunChoice.js";
 
 /**
  * Scheduled continuations of Coding History tasks (#4271, ADR-0137 D10, owner decision
@@ -69,10 +70,14 @@ export type ScheduledWakeStart =
 /** `session-blocked`: the task's retained session cannot be continued for a wake (#4698 review). */
 export type ScheduledWakeRefusal =
   | "active-run-conflict"
+  | "unprotected-choice-required"
   | "authority-resolution-failed"
   | "invalid-intent"
   | "start-failed"
   | "session-blocked";
+
+/** How long a wake refused for the person's choice waits before it looks at the sandbox again. */
+const CHOICE_RECHECK_MS = 60 * 60_000;
 
 /** The orchestrator side the service needs; `codingRuntimeOrchestrator.ts` implements it. */
 export interface ScheduledWakeHost {
@@ -210,7 +215,7 @@ const SCHEDULE_WAKE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["run-active", "workspace-inactive", "retrying"],
+      values: ["run-active", "workspace-inactive", "retrying", "unprotected-choice"],
     },
     refusal: {
       type: "string",
@@ -218,6 +223,7 @@ const SCHEDULE_WAKE_OPERATION = defineActivityLogOperation({
       required: false,
       values: [
         "active-run-conflict",
+        "unprotected-choice-required",
         "authority-resolution-failed",
         "invalid-intent",
         "start-failed",
@@ -598,6 +604,8 @@ export class CodingScheduledWakes {
   /** Retention proof remains with the wake's task after execution frees its Workbench. */
   private readonly pending = new Map<string, PendingWake>();
   private readonly misses = new Map<string, MissState>();
+  /** The answer holds for the whole Keiko, so one refused wake speaks for every schedule. */
+  private choiceRecheckAtMs: number | undefined;
   private readonly lastWakeAt = new Map<string, number>();
   /** The wait last recorded per schedule, so a wait is one line, not one per look. */
   private readonly waits = new Map<string, CodingWorkbenchScheduleWait>();
@@ -891,8 +899,18 @@ export class CodingScheduledWakes {
     if (control === undefined) return "workspace-inactive";
     if (control.liveTaskId() === taskId || control.recoveryPending?.(taskId) === true)
       return "run-active";
+    if (this.awaitsChoice()) return "unprotected-choice";
     if (this.wakeCoolingDown(taskId, candidate.schedule.id)) return "retrying";
     return host?.taskAdmitted(taskId) === true ? undefined : "workspace-inactive";
+  }
+
+  private awaitsChoice(): boolean {
+    return (
+      this.choiceRecheckAtMs !== undefined &&
+      this.now() < this.choiceRecheckAtMs &&
+      unguardedRunQuestion() !== undefined &&
+      !unguardedAllowed("run")
+    );
   }
 
   private wakeCoolingDown(taskId: string, scheduleId: string): boolean {
@@ -990,20 +1008,7 @@ export class CodingScheduledWakes {
       consentMode: due.consentMode,
     });
     if (!started.ok) {
-      recordScheduleWake(this.options.activityLog, {
-        correlationId: started.runId ?? scheduleCorrelationId(schedule.id),
-        outcome: "refused",
-        taskId,
-        scheduleId: schedule.id,
-        refusal: started.refusal,
-        ...(started.runId === undefined ? {} : { runId: started.runId }),
-      });
-      // A run that took the slot first is no miss: the wake waits for it. A session the wake cannot
-      // continue will not mend by retrying: the schedule is paused for the person at once.
-      if (started.refusal === "session-blocked")
-        this.pauseBlocked(taskId, schedule.id, started.runId);
-      else if (started.refusal !== "active-run-conflict")
-        this.recordMiss(taskId, schedule.id, started.runId);
+      this.refuseWake(due, started);
       return;
     }
     this.pending.set(taskId, {
@@ -1023,6 +1028,32 @@ export class CodingScheduledWakes {
       mode: started.mode,
       dueLagMs: startedAtMs - schedule.dueAtMs,
     });
+  }
+
+  private refuseWake(
+    { taskId, schedule }: DueSchedule,
+    { refusal, runId }: Extract<ScheduledWakeStart, { readonly ok: false }>,
+  ): void {
+    recordScheduleWake(this.options.activityLog, {
+      correlationId: runId ?? scheduleCorrelationId(schedule.id),
+      outcome: "refused",
+      taskId,
+      scheduleId: schedule.id,
+      refusal,
+      ...(runId === undefined ? {} : { runId }),
+    });
+    // A run that took the slot first is no miss: the wake waits for it.
+    if (refusal === "active-run-conflict") return;
+    // Neither is a question only the person can answer (ADR-0043 D21): a wake asks nobody and starts
+    // once they allowed it. One that already became a run counts, so it cannot repeat without end.
+    if (refusal === "unprotected-choice-required" && runId === undefined) {
+      this.choiceRecheckAtMs = this.now() + CHOICE_RECHECK_MS;
+      return;
+    }
+    // A session the wake cannot continue will not mend by retrying: the schedule is paused for the
+    // person at once.
+    if (refusal === "session-blocked") this.pauseBlocked(taskId, schedule.id, runId);
+    else this.recordMiss(taskId, schedule.id, runId);
   }
 
   /** An unresolved retention can delay only a later wake of the same task. */

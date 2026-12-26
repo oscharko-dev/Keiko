@@ -183,6 +183,58 @@ describe("model speed trace", () => {
     for (const rate of readings) expect(rate).toBeCloseTo(10, 6);
   });
 
+  // Field report 2026-12-21 (1.7.2): the Coding Workbench shows its text in slices, one per read
+  // of the runtime's history, which takes seconds in a large session. Every slice read as a pause,
+  // so the gauge said "no answer measured yet" while the model visibly streamed.
+  it("measures a producer that shows text in slices longer than the freeze", () => {
+    for (const sliceMs of [2_100, 2_500, 3_000, 4_000, 6_000, 11_000, 25_000]) {
+      let trace = startModelSpeedTrace(0);
+      for (let at = 1_000; at <= 1_000 + 6 * sliceMs; at += sliceMs) {
+        trace = observeModelText(trace, ((at - 1_000) / 1000) * 20 * 4 + 40, at);
+      }
+      const latest = trace.samples.at(-1)?.at ?? 0;
+      expect(rawTokensPerSecond(trace, latest)).toBeCloseTo(20, 6);
+      expect(tickModelSpeed(trace, latest).smoothedTokensPerSecond).toBeCloseTo(20, 6);
+    }
+  });
+
+  it("keeps measuring slices after one close pair of updates", () => {
+    // The close pair comes late, so it is still in the trace when the rate is read.
+    let trace = startModelSpeedTrace(0);
+    for (const at of [1_000, 4_000, 7_000, 7_030, 10_030, 13_030]) {
+      trace = observeModelText(trace, at / 25, at);
+    }
+    expect(rawTokensPerSecond(trace, 13_030)).toBeCloseTo(10, 6);
+  });
+
+  it("still measures afresh after a pause between slices", () => {
+    let trace = startModelSpeedTrace(0);
+    for (let at = 1_000; at <= 5_000; at += 1_000) {
+      trace = observeModelText(trace, ((at - 1_000) / 1000) * 30 * 4 + 40, at);
+    }
+    // Seven seconds of silence, still inside the retention window, then 5 tok/s in the same slices.
+    // The first count after the pause is no base, so the span starts with the second one.
+    const resumedAt = 12_000;
+    const before = trace.samples.at(-1)?.chars ?? 0;
+    for (let at = resumedAt; at <= resumedAt + 3_000; at += 1_000) {
+      trace = observeModelText(trace, before + 4 + ((at - resumedAt) / 1000) * 5 * 4, at);
+    }
+    expect(rawTokensPerSecond(trace, resumedAt + 3_000)).toBeCloseTo(5, 6);
+  });
+
+  it("takes a gap for a pause only beyond three times the usual interval", () => {
+    let steady = startModelSpeedTrace(0);
+    for (let at = 1_000; at <= 10_000; at += 3_000) {
+      steady = observeModelText(steady, ((at - 1_000) / 1000) * 20 * 4 + 40, at);
+    }
+    const chars = steady.samples.at(-1)?.chars ?? 0;
+    // Nine seconds between three-second slices is still a late slice, anything longer is a pause.
+    const late = observeModelText(steady, chars + 9 * 20 * 4, 19_000);
+    expect(rawTokensPerSecond(late, 19_000)).toBeCloseTo(20, 6);
+    const paused = observeModelText(steady, chars + 9 * 20 * 4, 19_001);
+    expect(rawTokensPerSecond(paused, 19_001)).toBeUndefined();
+  });
+
   it("holds the shown rate still while the text pauses", () => {
     let trace = stream(startModelSpeedTrace(0), 30, 0, 6_000);
     trace = tickModelSpeed(trace, 6_000);

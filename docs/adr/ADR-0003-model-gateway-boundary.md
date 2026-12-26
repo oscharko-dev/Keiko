@@ -947,8 +947,16 @@ Provider continuation is distinct from live display. An explicit provider `reaso
 `reasoning_content` unless `reasoningHistoryField: "reasoning"` was qualified for that provider.
 The gateway uses only successful, complete responses from bounded transient state, never runtime
 echoes or failed attempts, and applies the current content policy and credential floor. Display
-opt-out does not disable this transport requirement. Missing or ambiguous required continuation
-fails closed; no reasoning enters evidence or exports. ADR-0137 D8 defines bounds, scope, refinement
+opt-out does not disable this transport requirement. Missing or ambiguous required continuation no
+longer ends the task: the steps up to the gap are sent as one user message marked as data, without
+reasoning. The running turn's reasoning does not expire while the turn waits, for at most
+24 hours. Where a provider
+without a setting, which has sent reasoning through this gateway or whose rejection names it,
+rejects a request and its earlier steps sent as text are accepted at the start of a later turn,
+Keiko treats the deployment as `required-with-tools` from then on. Where the rejection names
+reasoning, it also keeps a configuration fingerprint of that demand beside the UI database (never
+reasoning); otherwise the demand lasts only until the configuration changes or Keiko restarts. No
+reasoning enters evidence or exports. ADR-0137 D8 defines bounds, scope, refinement
 and the fresh native-session fallback for full-history providers. The selected wire projection is
 also used by prompt admission and provider token counting.
 

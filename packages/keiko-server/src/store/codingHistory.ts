@@ -11,6 +11,7 @@ import type {
 import type { CodingWorkbenchRuntimeFailureCode } from "@oscharko-dev/keiko-contracts";
 import type { NewChatMessage, UiStore } from "./types.js";
 import { invalidRequest, notFound } from "./errors.js";
+import { NEVER_WORKED_CODE, NEVER_WORKED_STATE } from "../coding-runtime/codingRunNeverWorked.js";
 import { listRecentMessageRows } from "./messages.js";
 import {
   chatToolTranscriptOccupancy,
@@ -151,6 +152,8 @@ export interface CodingHistoryStore {
   /** `detail` for a synchronous walk over every page of one task. */
   readonly detailReader: (id: string, operatorDigest: string) => CodingHistoryPageReader;
   readonly forRun: (runId: string) => CodingHistoryTask | undefined;
+  /** The run bound to the same task right before this one. */
+  readonly runBefore: (runId: string) => string | undefined;
   /**
    * The chats of the Coding tasks registered under the repository path: a repository's removal
    * guard, and the task chats it removes besides its ordinary chats (#4667).
@@ -338,7 +341,8 @@ function closeRunNote(db: DatabaseSync, id: string, runId: string, at: string): 
 
 /**
  * The task's newest run. An imported task's only run is the synthetic one its import bound, which
- * is no run to continue, so it is named only as the task's origin (#3904 AC4).
+ * is no run to continue, so it is named only as the task's origin (#3904 AC4). Whether files were
+ * left half restored is what the newest run that worked says.
  */
 function latestRun(
   db: DatabaseSync,
@@ -346,9 +350,7 @@ function latestRun(
 ): Pick<CodingHistoryTask, "latestRunId" | "origin" | "rollbackIncomplete"> {
   const latest = db
     .prepare(
-      `SELECT r.run_id, s.rollback_incomplete FROM coding_history_runs r
-       LEFT JOIN coding_runtime_snapshots s ON s.run_id = r.run_id
-       WHERE r.chat_id = ? ORDER BY r.sequence DESC LIMIT 1`,
+      `SELECT run_id FROM coding_history_runs WHERE chat_id = ? ORDER BY sequence DESC LIMIT 1`,
     )
     .get(id);
   if (typeof latest?.run_id !== "string") return {};
@@ -356,8 +358,31 @@ function latestRun(
     ? { origin: "imported" }
     : {
         latestRunId: latest.run_id,
-        ...(latest.rollback_incomplete === 1 ? { rollbackIncomplete: true } : {}),
+        ...(lastWorkLeftHalfRestored(db, id) ? { rollbackIncomplete: true } : {}),
       };
+}
+
+function lastWorkLeftHalfRestored(db: DatabaseSync, id: string): boolean {
+  const worked = db
+    .prepare(
+      `SELECT s.rollback_incomplete FROM coding_history_runs r
+       LEFT JOIN coding_runtime_snapshots s ON s.run_id = r.run_id
+       WHERE r.chat_id = ? AND NOT (s.state IS ? AND s.failure_code IS ?)
+       ORDER BY r.sequence DESC LIMIT 1`,
+    )
+    .get(id, NEVER_WORKED_STATE, NEVER_WORKED_CODE);
+  return worked?.rollback_incomplete === 1;
+}
+
+function runBefore(db: DatabaseSync, runId: string): string | undefined {
+  const before = db
+    .prepare(
+      `SELECT r.run_id FROM coding_history_runs r
+       JOIN coding_history_runs own ON own.chat_id = r.chat_id AND r.sequence < own.sequence
+       WHERE own.run_id = ? ORDER BY r.sequence DESC LIMIT 1`,
+    )
+    .get(runId);
+  return typeof before?.run_id === "string" ? before.run_id : undefined;
 }
 
 function requireTask(db: DatabaseSync, store: UiStore, id: string): CodingHistoryTask {
@@ -1302,6 +1327,7 @@ export function createCodingHistoryStore(
       const row = db.prepare("SELECT chat_id FROM coding_history_runs WHERE run_id = ?").get(runId);
       return typeof row?.chat_id === "string" ? readTask(db, store, row.chat_id) : undefined;
     },
+    runBefore: (runId) => runBefore(db, runId),
     taskChatIdsForProject: (projectPath) => taskChatIdsForProject(db, projectPath),
     intentMessageId: (runId) => readIntentMessageId(db, runId),
     bindNativeTurn: (runId, nativeMessageId, text) =>

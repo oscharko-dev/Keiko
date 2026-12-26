@@ -416,6 +416,11 @@
         margin: 0 var(--space-5) var(--space-5) auto;
         max-inline-size: calc(100% - 2 * var(--space-5));
       }
+      .sm-menu .c-menu-item small {
+        display: block;
+        color: var(--fg-muted);
+        font-size: 11.5px;
+      }
       @container (max-width: 44rem) {
         .sm-row {
           grid-template-columns: 28px minmax(0, 1fr);
@@ -1187,7 +1192,7 @@
                       New chats start with the model you used last. Every chat can switch.
                     </div>
                   </div>
-                  <span class="sm-val" data-copy="role.chat.v">Last used chat model</span>
+                  <span class="sm-val">qwen3-32b</span>
                 </div>
                 <div class="sm-row sm-row--role">
                   <span class="sm-ico"
@@ -1312,7 +1317,7 @@
                     </button>
                   </div>
                 </div>
-                <div class="sm-group" data-copy="grp.emb">Search model</div>
+                <div class="sm-group" data-copy="grp.emb">Embedding</div>
                 <div class="sm-row">
                   <span class="sm-ico"
                     ><span class="ico" data-licon="embedding" data-size="16"></span
@@ -1437,7 +1442,9 @@
           <p>
             Selecting a row opens its details below it: every check with its result, when it ran,
             and the context Keiko tested. The row menu holds the rarer actions, in this order: Run a
-            deep check, Copy check report, Deactivate.
+            deep check, Copy check report, Deactivate. Deactivate says on a second line what stops
+            working. The names Chat, Embedding and Other are headings over their own lists, never
+            rows of one list. The Reranker button is named by its role and the model it shows.
           </p>
           <p>
             A failed Deactivate keeps the model Active and says so in a calm note on its row: it is
@@ -1491,7 +1498,12 @@
                 <div class="c-menu-sep"></div>
                 <button class="c-menu-item" role="menuitem">
                   <span class="ico" data-licon="stop" data-size="15"></span
-                  ><span data-copy="menu.deact">Deactivate</span>
+                  ><span
+                    ><span data-copy="menu.deact">Deactivate</span
+                    ><small data-copy="menu.deact.d"
+                      >Chat and coding runs stop using it until you activate it again.</small
+                    ></span
+                  >
                 </button>
               </div>
               <div class="sm-detail">
@@ -1616,7 +1628,12 @@
             <tbody>
               <tr>
                 <td>Default for new chats</td>
-                <td>The last used chat model is shown here. Each chat can switch models.</td>
+                <td>
+                  The model a new chat starts with is shown by name. Until a chat model is
+                  activated, or while the stored choice cannot be read, it reads Last used chat
+                  model, and Not loaded while the models or roles cannot be read. Each chat can
+                  switch models.
+                </td>
                 <td>New chats already follow this rule.</td>
               </tr>
               <tr>
@@ -1958,7 +1975,6 @@
             "role.chat": "Standard für neue Chats",
             "role.chat.d":
               "Neue Chats starten mit dem Modell, das du zuletzt benutzt hast. Jeder Chat kann wechseln.",
-            "role.chat.v": "Zuletzt verwendetes Chat-Modell",
             "role.emb": "Suchmodell",
             "role.emb.d": "Liest Dokumente für die Suche in allen Knowledge Pods ein.",
             "role.rr": "Reranker",
@@ -1967,7 +1983,7 @@
             "sec.models.d":
               "Aktiviere ein Chat-Modell einmal. Keiko prüft es, merkt es sich und fragt erst nach einem Update oder einer geänderten Verbindung wieder.",
             "grp.chat": "Chat",
-            "grp.emb": "Suchmodell",
+            "grp.emb": "Embedding",
             "grp.other": "Weitere",
             "m1.meta": "Nutzt Tools · Strukturierte Ausgabe · 131k Kontext",
             "m2.meta": "Nutzt Tools · Strukturierte Ausgabe · 131k Kontext",
@@ -1992,6 +2008,7 @@
             "menu.deep": "Gründlich prüfen (dauert länger)",
             "menu.copy": "Prüfbericht kopieren",
             "menu.deact": "Deaktivieren",
+            "menu.deact.d": "Chat und Coding-Läufe nutzen es nicht, bis du es wieder aktivierst.",
             "chk.chat": "Antwortet im Chat",
             "chk.tools": "Ruft Tools auf",
             "chk.json": "Strukturierte Ausgabe",

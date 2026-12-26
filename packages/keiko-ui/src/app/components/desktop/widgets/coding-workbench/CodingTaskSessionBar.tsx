@@ -10,7 +10,7 @@ import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
 import { CodingEarlierRunNotes } from "./CodingWorkbenchRunNote";
 import { CodingRunContextNotice, IncompleteRestorationNotice } from "./CodingRunContextNotice";
 import { Icons } from "../../Icons";
-import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
+import { ActionsMenu, type ActionsMenuCount, type ActionsMenuItem } from "../shared/ActionsMenu";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import {
@@ -36,6 +36,8 @@ interface SessionBarProps {
   readonly onHistory: () => void;
   readonly onChanges?: (() => void) | undefined;
   readonly menuActions?: readonly ActionsMenuItem[] | undefined;
+  /** What waits behind the task menu, counted on its trigger. */
+  readonly menuCount?: ActionsMenuCount | undefined;
 }
 
 // A fork the person asked for holds the other fork actions; an imported task's implicit one does not.
@@ -197,6 +199,7 @@ function TaskSessionActions({
   onHistory,
   onChanges,
   menuActions = [],
+  menuCount,
 }: SessionBarProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const actions = sessionActions(session, active, onHistory, onChanges, t);
@@ -223,7 +226,12 @@ function TaskSessionActions({
         </button>
       ))}
       {items.length > 0 ? (
-        <ActionsMenu label={t("codingWorkbench.history.taskMenu")} items={items} disabled={false} />
+        <ActionsMenu
+          label={t("codingWorkbench.history.taskMenu")}
+          items={items}
+          disabled={false}
+          count={menuCount}
+        />
       ) : null}
     </div>
   );

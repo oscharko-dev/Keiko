@@ -193,6 +193,13 @@ describe("changesRefreshSignal", () => {
 });
 
 describe("changesSignalWithUndo", () => {
+  it("moves with each re-read the person caused after the run", () => {
+    expect(changesSignalWithUndo("7", undefined, 1)).not.toBe(
+      changesSignalWithUndo("7", undefined),
+    );
+    expect(changesSignalWithUndo("7", false, 1)).not.toBe(changesSignalWithUndo("7", false, 2));
+  });
+
   it("keeps the signal while the run offers no undo", () => {
     expect(changesSignalWithUndo(null, undefined)).toBeNull();
     expect(changesSignalWithUndo("c-1|2", undefined)).toBe("c-1|2");

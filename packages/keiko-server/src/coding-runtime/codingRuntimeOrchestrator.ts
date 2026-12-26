@@ -8,6 +8,7 @@ import {
   type InterruptedWindowsRoot,
   type WindowsRootReconciliation,
 } from "./windowsRuntimeReconciliation.js";
+import { openUnguardedCheckReason, UnguardedChoiceRequiredError } from "./unguardedRunChoice.js";
 import { REQUIRED_COUNT_FIELD, REQUIRED_OPAQUE_ID_FIELD } from "../activity-log-field-shapes.js";
 import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
 import { recordFreshHistoryReceipt, type CodingRuntimeHistory } from "./codingRuntimeHistory.js";
@@ -25,6 +26,7 @@ import type {
   CodingWorkbenchRuntimeOrigin,
   CodingWorkbenchRuntimeVersion,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchEventDecision,
   CodingWorkbenchOperatorDecision,
   CodingWorkbenchRuntimeApprovalDecisionRequest,
   CodingWorkbenchRuntimeEvent,
@@ -118,6 +120,9 @@ import {
   codingRunExecutes,
   codingRunWorks,
   CodingRuntimeRetryConflict,
+  interruptedRunBehind,
+  isInterruptedRun,
+  latestSettledRun,
   retryHasNothingToInherit,
   type ClosedInterruptedRun,
   type CodingRuntimeSnapshot,
@@ -131,6 +136,7 @@ import {
   sameDraftRecoveryTask,
 } from "./codingRuntimeDraftDeliverySource.js";
 import { reviewableResearchAsk } from "./researchApprovalIssuance.js";
+import { lastWorkedRun } from "./codingRunNeverWorked.js";
 import type { BoundWorkspaceView } from "../task-workspace/types.js";
 import { readCodingRuntimeWorkspaceSelection } from "./codingRuntimeWorkspaceAdmission.js";
 import {
@@ -623,7 +629,7 @@ const CODING_RUNTIME_RUN_OPERATOR_DECISION_OPERATION = defineActivityLogOperatio
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["workspace-script-trust"],
+      values: ["workspace-script-trust", "run-without-sandbox"],
     },
     state: {
       type: "string",
@@ -1962,13 +1968,6 @@ function windowsCleanupOutcome(reason: WindowsRootReconciliation): "done" | "unc
     : "unconfirmed";
 }
 
-/** An interrupted run is closed: its end stays open on its own record and holds nothing. */
-function isInterruptedRun(
-  snapshot: CodingRuntimeSnapshot | undefined,
-): snapshot is CodingRuntimeSnapshot & { readonly state: "recovery-required" } {
-  return snapshot?.state === "recovery-required" && snapshot.terminalAt !== undefined;
-}
-
 type PredecessorSelectionReason =
   "interrupted-run" | "failed-successor-lineage" | "historical-local-draft" | "no-bounded-lineage";
 
@@ -2064,7 +2063,7 @@ function recordRuntimeOperatorDecision(
     readonly revision: number;
     readonly state: CodingWorkbenchRuntimeStateName;
   },
-  decision: CodingWorkbenchOperatorDecision,
+  decision: CodingWorkbenchEventDecision,
   state: "waiting" | "settled" | "not-admissible",
   outcome?: CodingWorkbenchAuxiliaryStatus,
 ): void {
@@ -2748,6 +2747,7 @@ export class CodingRuntimeOrchestrator {
       settleTask: this.queueTaskSettlement.bind(this),
       repauseAfterRefusedReplacement: this.repauseAfterRefusedReplacement.bind(this),
       held: (): CodingRuntimeSnapshot | undefined => this.heldSnapshot(),
+      startingRunId: (): string | undefined => this.starting?.runId,
       questionPort: deps.questionPort,
       manager: deps.manager,
       // [P1] review 3941746512: this seam was never wired, so every question/follow-up transport
@@ -2760,7 +2760,7 @@ export class CodingRuntimeOrchestrator {
     // that content-free slot; no adapter turn or productive action is ever replayed.
     this.activeRunId = deps.snapshots.listRecentActive(1)[0]?.runId;
     this.settledRunId =
-      this.activeRunId === undefined ? latestSettledRunId(deps.snapshots) : undefined;
+      this.activeRunId === undefined ? latestSettledRun(deps.snapshots)?.runId : undefined;
   }
 
   /**
@@ -2775,6 +2775,8 @@ export class CodingRuntimeOrchestrator {
     authority?: CodingRuntimeAdmissionAuthority,
   ): Promise<CodingRuntimeStartResult> {
     return this.serialStart(abandoned, authority, async () => {
+      const refused = await this.orGone(this.unprotectedBeforeUndoEnds(correlationId));
+      if (refused !== undefined) return refused;
       // The next run ends the previous run's undo window: its runtime holds the slot until then.
       await this.closeUndoWindow("next-run");
       return this.startFreshAgainstPredecessor(
@@ -2802,6 +2804,37 @@ export class CodingRuntimeOrchestrator {
         this.startAuthority = undefined;
       }
     });
+  }
+
+  /**
+   * The question before a start gives up anything of the run before it. A block since the last check
+   * of the helper is found by the launch only, after the Undo window ended (ADR-0043 D21). Shutdown, the
+   * person leaving and a revoked session all end the check behind it instead of holding the lane until
+   * its verdict.
+   */
+  private async askBeforeStart(
+    correlationId: string | undefined,
+    left?: AbortSignal,
+  ): Promise<StartRefusal | undefined> {
+    // Shutdown ends only the check it finds: a start still queued then must not begin another one.
+    if (this.shutdownBegan()) return { ok: false, failureCode: "runtime-unavailable" };
+    const admission = this.beginStartAdmission(left);
+    try {
+      return await this.unprotectedStartRefusal(correlationId);
+    } finally {
+      admission.finish();
+    }
+  }
+
+  /** A start given up while the question was checked must not end the open Undo window. */
+  private async orGone(
+    question: Promise<StartRefusal | undefined>,
+  ): Promise<CodingRuntimeStartResult | undefined> {
+    const refused = await question;
+    if (refused !== undefined) return refused;
+    if (this.shutdownBegan()) return this.fail("runtime-unavailable");
+    if (this.startAbandoned?.aborted === true) return ABANDONED_START;
+    return this.startAuthority?.isCurrent() === false ? INACTIVE_START_AUTHORITY : undefined;
   }
 
   private createUndoWindow(deps: CodingRuntimeOrchestratorDeps): CodingRuntimeUndoWindow {
@@ -2935,6 +2968,8 @@ export class CodingRuntimeOrchestrator {
       return release;
     };
     try {
+      const refused = await this.orGone(this.askBeforeStart(correlationId));
+      if (refused !== undefined) return refused;
       if (preparePrevious !== undefined && !(await preparePrevious())) {
         return slotRefusal("runtime-slot-held");
       }
@@ -4093,6 +4128,7 @@ export class CodingRuntimeOrchestrator {
   ): CodingRuntimeOrchestratorResult {
     const decision = event.operatorDecision;
     if (decision === undefined) return this.fail("invalid-intent");
+    if (decision === "run-without-sandbox") return this.ingestUnprotectedCheck(current, event);
     const open = event.auxiliaryOutcome === undefined;
     // Both lines record the snapshot that BEGAN or ENDED the wait — the post-transition one — so the
     // log's revision and run state are the ones the store now holds (CodeRabbit review, 2026-09-10).
@@ -4130,6 +4166,27 @@ export class CodingRuntimeOrchestrator {
       event.auxiliaryOutcome,
     );
     return { ok: true, snapshot: this.publicSnapshotWithDescription(current) };
+  }
+
+  // The question about checks without the sandbox pauses nothing: the snapshot carries it while it is
+  // open, so publishing the run is enough for every window to show it and to take it away again.
+  private ingestUnprotectedCheck(
+    current: CodingRuntimeSnapshot,
+    event: CodingWorkbenchRuntimeEvent,
+  ): CodingRuntimeOrchestratorResult {
+    const outcome = event.auxiliaryOutcome;
+    const published = this.publishOrRecover(current, event.kind, auxiliaryEventFacts(event));
+    if (!published.ok) return published;
+    recordRuntimeOperatorDecision(
+      this.deps.activityLog,
+      { ...published.snapshot, runId: current.runId },
+      "run-without-sandbox",
+      outcome === undefined ? "waiting" : "settled",
+      outcome,
+    );
+    this.effort.waiting(current.runId, waitsOnPerson(current), this.now().toISOString());
+    this.countHumanDecision(current.runId, outcome);
+    return published;
   }
 
   // #3873: a wait that settled `accepted` or `denied` was a person's decision; one that settled
@@ -5369,7 +5426,7 @@ export class CodingRuntimeOrchestrator {
     }
     this.pruneSettled();
     this.activeRunId = undefined;
-    this.settledRunId = latestSettledRunId(this.deps.snapshots);
+    this.settledRunId = latestSettledRun(this.deps.snapshots)?.runId;
     this.restoreRecoveryProjection();
   }
 
@@ -5711,8 +5768,14 @@ export class CodingRuntimeOrchestrator {
   }
 
   private latestTaskRun(taskId: string): CodingRuntimeSnapshot | undefined {
-    const priorId = this.deps.history?.previousRunId(taskId);
-    return priorId === undefined ? undefined : this.deps.snapshots.get(priorId);
+    const { history, snapshots } = this.deps;
+    const latestId = history?.previousRunId(taskId);
+    const latest = latestId === undefined ? undefined : snapshots.get(latestId);
+    const worked = lastWorkedRun(latest, ({ runId }) => {
+      const beforeId = history?.runBefore(runId);
+      return beforeId === undefined ? undefined : snapshots.get(beforeId);
+    });
+    return worked ?? latest;
   }
 
   private scheduledTaskRecoveryPending(taskId: string): boolean {
@@ -5848,11 +5911,41 @@ export class CodingRuntimeOrchestrator {
     if (this.current() !== undefined || this.pendingStartCleanup !== undefined)
       return slotRefusal(this.startHold());
     if (this.forkRefused(parsed.value)) return this.fail("invalid-intent");
+    const unprotected = await this.unprotectedStartRefusal(correlationId);
+    if (unprotected !== undefined) return unprotected;
     // A proof that could not run (IDENTITY_PROOF_FAILED, logged at its source) is an authority the
     // start cannot resolve right now — fail closed, never launch against an unproven workspace.
     const scope = this.historyStartScope(parsed.value, correlationId, workspace);
     if ("gap" in scope) return this.refuseStartScope(scope, correlationId);
     return this.startWithTaskClaim(scope, recovery, correlationId);
+  }
+
+  /** Asked before the start becomes a run, so a question to the person never reads as a failed run. */
+  private async unprotectedStartRefusal(
+    correlationId: string | undefined,
+  ): Promise<StartRefusal | undefined> {
+    const signal = this.pendingStartAdmission?.signal;
+    try {
+      await this.deps.confirmRunProtection?.(signal, correlationId);
+    } catch (error) {
+      if (!(error instanceof UnguardedChoiceRequiredError)) throw error;
+      return { ok: false, failureCode: "unprotected-choice-required" };
+    }
+    return this.startAdmissionCancellation(signal);
+  }
+
+  /**
+   * A start ends the undo window of the run before it. The question comes first, so a person who
+   * says no keeps Undo. Without an open window `startFresh` asks, after its own cheaper refusals.
+   */
+  async unprotectedBeforeUndoEnds(
+    correlationId: string | undefined,
+    previous: CodingRuntimeOrchestrator = this,
+    left?: AbortSignal,
+  ): Promise<StartRefusal | undefined> {
+    return previous.undoWindow.heldRunId() === undefined
+      ? undefined
+      : this.askBeforeStart(correlationId, left);
   }
 
   private async startWithTaskClaim(
@@ -5988,9 +6081,10 @@ export class CodingRuntimeOrchestrator {
       : this.admitPreparedStart(prepared, signal, recovery.continuation === "retry");
   }
 
-  private beginStartAdmission(): PendingStartAdmission {
+  private beginStartAdmission(left?: AbortSignal): PendingStartAdmission {
     const controller = new AbortController();
     const signals = [controller.signal];
+    if (left !== undefined) signals.push(left);
     if (this.startAbandoned !== undefined) signals.push(this.startAbandoned);
     if (this.startAuthority !== undefined) signals.push(this.startAuthority.signal);
     let settle: (() => void) | undefined;
@@ -6547,12 +6641,13 @@ export class CodingRuntimeOrchestrator {
     snapshot: CodingRuntimeSnapshot,
     conversationId: string | undefined,
   ): string | undefined {
-    const candidate =
-      this.settledRunId === undefined ? undefined : this.deps.snapshots.get(this.settledRunId);
-    if (!eligibleFailedLineageCandidate(snapshot, candidate)) return undefined;
-    const lineage = draftDeliveryLineageRecord(candidate, (runId) =>
-      this.deps.snapshots.get(runId),
+    const { snapshots } = this.deps;
+    const settled = this.settledRunId === undefined ? undefined : snapshots.get(this.settledRunId);
+    const candidate = lastWorkedRun(settled, ({ predecessorRunId }) =>
+      predecessorRunId === undefined ? undefined : snapshots.get(predecessorRunId),
     );
+    if (!eligibleFailedLineageCandidate(snapshot, candidate)) return undefined;
+    const lineage = draftDeliveryLineageRecord(candidate, (runId) => snapshots.get(runId));
     if (lineage === undefined || !isInterruptedRun(lineage.snapshot)) return undefined;
     if (
       conversationId !== undefined &&
@@ -6561,7 +6656,7 @@ export class CodingRuntimeOrchestrator {
       )
     )
       return undefined;
-    const source = this.deps.snapshots.getLastSuccessfulVerifiedCommit?.(lineage.snapshot.runId);
+    const source = snapshots.getLastSuccessfulVerifiedCommit?.(lineage.snapshot.runId);
     return localDraftDeliverySource(lineage.snapshot, lineage.record, source) === undefined
       ? undefined
       : candidate.runId;
@@ -7277,12 +7372,42 @@ export class CodingRuntimeOrchestrator {
     return undefined;
   }
 
+  // The launch itself found the helper blocked: nothing started, and the person is asked. Their
+  // answer decides about a run that never worked, so it is not a failed one.
+  private askAfterLaunch(runId: string): CodingRuntimeStartResult {
+    const current = this.current();
+    if (current === undefined) return this.fail("runtime-failed");
+    const cancelled = this.transitionWith(current, "cancelled", {
+      failureCode: undefined,
+      pauseReason: undefined,
+      verificationGap: undefined,
+      verificationGapDetail: undefined,
+      recoveryCause: undefined,
+      allowedMode: undefined,
+      neverWorked: true,
+    });
+    if (!cancelled.ok) return cancelled;
+    this.showInterruptedRunAgain(runId);
+    return { ok: false, failureCode: "unprotected-choice-required", runId };
+  }
+
+  /** The interrupted run this start followed keeps its Retry, whatever the person answers. */
+  private showInterruptedRunAgain(runId: string): void {
+    const { snapshots } = this.deps;
+    const followed = interruptedRunBehind(snapshots, snapshots.get(runId));
+    if (followed === undefined) return;
+    this.settledRunId = followed.runId;
+    if (this.deps.retireRunControl !== undefined)
+      this.afterRuntimeCleanup(runId, this.deps.retireRunControl);
+  }
+
   private settleManagerStartRefusal(
     runId: string,
     result: Extract<Awaited<ReturnType<CodingRuntimeManager["start"]>>, { ok: false }>,
   ): CodingRuntimeStartResult {
     if (result.failureCode === "start-aborted" && result.callerCancelledBeforeNativeStart === true)
       return this.transitionActive("cancelled");
+    if (result.failureCode === "unprotected-choice-required") return this.askAfterLaunch(runId);
     recordRuntimeStartFailure(this.deps.diagnostics, runId, result.failureCode);
     // An unproven process end never hides what ended the start.
     const observed =
@@ -7850,6 +7975,7 @@ export class CodingRuntimeOrchestrator {
   private forgetTerminalRunState(runId: string): void {
     this.effort.forget(runId);
     this.deps.projectMemory?.runSettled?.(runId);
+    this.deps.runSettled?.(runId);
   }
 
   private retireSettledController(runId: string): void {
@@ -8355,8 +8481,10 @@ interface TaskOutcomeTarget {
 
 // #3873: a run awaiting an approval, or paused on a decision a governed tool waits for, is waiting
 // on a person. A pause the operator asked for names no decision, so the run is not waiting on one.
+// The question about checks without the sandbox pauses nothing, yet the check behind it waits.
 function waitsOnPerson(snapshot: CodingRuntimeSnapshot): boolean {
   return (
+    openUnguardedCheckReason(snapshot.runId) !== undefined ||
     snapshot.state === "awaiting-approval" ||
     (snapshot.state === "paused" && snapshot.pauseReason !== undefined)
   );
@@ -8411,17 +8539,11 @@ export function createCodingRuntimeOrchestrator(
   return new CodingRuntimeOrchestrator(deps, description);
 }
 
-/** The most recently updated terminal row, if any — the run a restarted BFF still shows as settled. */
-function latestSettledRunId(
-  snapshots: Pick<CodingRuntimeSnapshotStore, "listAll">,
-): string | undefined {
-  return snapshots.listAll(1).find((row) => row.terminalAt !== undefined)?.runId;
-}
-
 /** A refused wake start's closed cause, as the scheduled-wake line records it. */
 function scheduledWakeRefusal(code: CodingWorkbenchRuntimeStartFailureCode): ScheduledWakeRefusal {
   if (code === "active-run-conflict") return "active-run-conflict";
   if (code === "authority-resolution-failed") return "authority-resolution-failed";
+  if (code === "unprotected-choice-required") return "unprotected-choice-required";
   return code === "invalid-intent" ? "invalid-intent" : "start-failed";
 }
 
@@ -8476,12 +8598,15 @@ interface TransitionFacts {
   readonly recoveryCause: CodingWorkbenchRuntimeFailureCode | undefined;
   /** Stated by a Resume: the mode the run is allowed from now on (`lastAllowedCodingRunMode`). */
   readonly allowedMode: CodingWorkbenchMode | undefined;
+  /** The launch met the question about the sandbox, so the run ends without having worked. */
+  readonly neverWorked?: true;
 }
 
 function definedTransitionFacts(facts: TransitionFacts): Partial<TransitionFacts> {
   const { failureCode, pauseReason, verificationGap, verificationGapDetail, allowedMode } = facts;
-  const { recoveryCause } = facts;
+  const { recoveryCause, neverWorked } = facts;
   return {
+    ...(neverWorked === undefined ? {} : { neverWorked }),
     ...(recoveryCause === undefined ? {} : { recoveryCause }),
     ...(failureCode ? { failureCode } : {}),
     ...(pauseReason === undefined ? {} : { pauseReason }),

@@ -755,6 +755,29 @@
   color: var(--fg-muted);
   font-family: var(--font-mono);
 }
+/* What waits behind the task menu, counted on its ⋯ trigger (shared/ActionsMenu.tsx). */
+.wf-spec-count-host {
+  position: relative;
+  align-self: flex-start;
+}
+
+.wf-spec-count {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 13px;
+  text-align: center;
+}
+
 .wf-spec-btn {
   font: inherit;
   color: inherit;
@@ -1008,36 +1031,6 @@
   color: var(--fg-faint);
   font-size: 12px;
 }
-.wf-fail {
-  display: grid;
-  gap: 6px;
-}
-.wf-fail pre {
-  margin: 0;
-  padding: 8px 10px;
-  overflow-x: auto;
-  border-radius: var(--radius-sm);
-  background: var(--inset);
-  font: 12px/1.5 var(--font-mono);
-}
-.wf-fail .src {
-  margin: 0;
-  color: var(--fg-muted);
-  font-size: 12px;
-}
-.wf-side .acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 4px 0;
-}
-.wf-side .acts .wf-btn {
-  padding: 0 9px;
-}
-.wf-from {
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line-soft);
-}
 @container (max-width: 880px) {
   .wf-proj {
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
@@ -1280,11 +1273,18 @@
     grid-column: 2;
     padding: 6px 0;
   }
-  .wf-you > span {
+  /* only the pinned request folds; a later message is read whole */
+  .wf-you:not(.wr-later) > span {
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
+  }
+  .wf-you.wr-later {
+    flex-wrap: wrap;
+  }
+  .wf-you.wr-later > span {
+    flex-basis: 100%;
   }
   .wf-chip.mono {
     display: block;
@@ -1320,7 +1320,8 @@
   .wf-you small {
     flex: none;
   }
-  .wf-you > span {
+  /* only the pinned request folds to one line; a later message is read whole */
+  .wf-you:not(.wr-later) > span {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1351,4 +1352,29 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+.wf-typed {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.wf-approval blockquote {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.wf-approval .wf-spec-card {
+  overflow-wrap: break-word;
+}
+
+.wf-wide-table {
+  overflow-x: auto;
+}
+.wf-wide-table .tbl {
+  min-width: 640px;
+}
+
+/* A folded line in the conversation or the column starts on the same edge as the rows around it. */
+.wf-col .c-fold:not(.c-fold .c-fold) {
+  margin-inline: -6px;
 }

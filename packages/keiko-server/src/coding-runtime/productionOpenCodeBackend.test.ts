@@ -1,4 +1,16 @@
+import * as diagnosticsLog from "../diagnostics-log.js";
+import * as unguardedRuntime from "./windowsUnguardedRuntime.js";
+import {
+  requireUnguardedRunChoice,
+  resetUnguardedChoice,
+  unguardedRunQuestion,
+} from "./unguardedRunChoice.js";
+import { deferred } from "../_support.js";
+import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
+import * as ripgrepLaunch from "./opencodeRipgrepLaunch.js";
+import { rememberWindowsProgramRefusal } from "./windowsProgramProbe.js";
 import { qualifiedWindowsRuntime } from "../test-support/qualified-windows-runtime.js";
+import { keikoDataFolderNames } from "../launch-directory.js";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { Script } from "node:vm";
 import { createHash, webcrypto } from "node:crypto";
@@ -12,6 +24,8 @@ import type {
   SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 import {
+  symlinkSync,
+  unlinkSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -34,7 +48,17 @@ import { GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS } from "@oscharko-dev/keiko-co
 
 import type { CodingToolAuthorityPort } from "./codingToolFacadePorts.js";
 import type { CodingToolResult } from "./codingToolIpc.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+  type MockInstance,
+} from "vitest";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import * as gatewayBackend from "./devLaneRuntimeProcessBackend.js";
 import * as nativeBackend from "./nativeRuntimeProcessBackend.js";
 import {
@@ -633,6 +657,388 @@ describe("production OpenCode backend composition", () => {
     }
   });
 
+  describe("the question before a run without the Windows sandbox", () => {
+    beforeEach(resetUnguardedChoice);
+
+    // What the start checks wrote to the diagnostics, by request.
+    function programCodes(): () => (readonly [string, string | undefined])[] {
+      const emit = vi
+        .spyOn(diagnosticsLog, "emitServerDiagnostic")
+        .mockImplementation(() => undefined);
+      onTestFinished(() => {
+        emit.mockRestore();
+      });
+      return () => emit.mock.calls.map(([, event]) => [event.correlationId, event.code]);
+    }
+
+    // The opening tells nobody when its check has ended; its copy is gone by then.
+    async function opened(
+      warm: (correlationId: string) => void,
+      copy: MockInstance<typeof nativeBackend.prepareVerifiedHelperExecutionCopy>,
+    ): Promise<void> {
+      const before = copy.mock.calls.length;
+      warm("opening");
+      expect(copy).toHaveBeenCalledTimes(before + 1);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    async function confirming(
+      check: (context: {
+        readonly confirm: NonNullable<
+          ReturnType<typeof createProductionOpenCodeBackend>["confirmRunProtection"]
+        >;
+        readonly warm: (correlationId: string) => void;
+        readonly probe: MockInstance<typeof unguardedRuntime.probeWindowsHelperLaunch>;
+        readonly copy: MockInstance<typeof nativeBackend.prepareVerifiedHelperExecutionCopy>;
+        readonly diagnostics: ReturnType<typeof vi.fn>;
+        readonly log: ReturnType<typeof createBufferedServerLogSink>;
+      }) => Promise<void>,
+      portable: Partial<ResolvedPortableOpenCodeRuntime> = {},
+    ): Promise<void> {
+      const root = mkdtempSync(join(tmpdir(), "keiko-windows-confirm-"));
+      const platform = Object.getOwnPropertyDescriptor(process, "platform");
+      const probe = vi.spyOn(unguardedRuntime, "probeWindowsHelperLaunch");
+      const copy = vi.spyOn(nativeBackend, "prepareVerifiedHelperExecutionCopy").mockResolvedValue({
+        path: "copy",
+        source: { path: "helper", identity: "confirm" },
+      } as Awaited<ReturnType<typeof nativeBackend.prepareVerifiedHelperExecutionCopy>>);
+      const discard = vi
+        .spyOn(nativeBackend, "discardVerifiedHelperCopy")
+        .mockResolvedValue(undefined);
+      try {
+        const runtime = { ...windowsDevLaneRuntime(root), ...portable };
+        const diagnostics = vi.fn();
+        const log = createBufferedServerLogSink();
+        const input = {
+          ...backendInput(root, runtime as ResolvedPortableOpenCodeRuntime),
+          diagnostics: { record: diagnostics },
+          activityLog: log,
+        };
+        // Named, so the suite says the same on a Windows host.
+        Object.defineProperty(process, "platform", { value: "linux" });
+        expect(createProductionOpenCodeBackend(input).confirmRunProtection).toBeUndefined();
+        Object.defineProperty(process, "platform", { value: "win32" });
+        const backend = createProductionOpenCodeBackend(input);
+        const { confirmRunProtection: confirm, warmWindowsSupervisor: warm } = backend;
+        if (confirm === undefined || warm === undefined)
+          throw new Error("a Windows backend must check its helper");
+        await check({ confirm, warm, probe, copy, diagnostics, log });
+      } finally {
+        if (platform) Object.defineProperty(process, "platform", platform);
+        for (const spy of [probe, copy, discard]) spy.mockRestore();
+        rmSync(root, { force: true, recursive: true });
+      }
+    }
+
+    it.each([
+      ["spawn-refused", "blocked"],
+      ["probe-silent-exit", "blocked"],
+      ["probe-waiting", "unanswered"],
+    ] as const)("refuses the start when the check says %s", async (outcome, reason) => {
+      await confirming(async ({ confirm, probe, log }) => {
+        probe.mockResolvedValue(outcome);
+        await expect(confirm(undefined, "corr-confirm")).rejects.toMatchObject({ reason });
+        expect(
+          log.events.filter((event) => event.op === "runtime.process-guard.choice-asked"),
+        ).toMatchObject([
+          { correlationId: "corr-confirm", extra: { subject: "run", reason, outcome } },
+        ]);
+        // The next start is asked again: the person may have allowed the file meanwhile.
+        await expect(confirm(undefined, "corr-confirm")).rejects.toMatchObject({ reason });
+        expect(probe).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it("checks a helper that starts only once and a permitted run not at all", async () => {
+      await confirming(async ({ confirm, probe }) => {
+        probe.mockResolvedValue("started");
+        await confirm(undefined, "corr");
+        await confirm(undefined, "corr");
+        expect(probe).toHaveBeenCalledOnce();
+      });
+      allowUnguardedForTest("run");
+      await confirming(async ({ confirm, probe }) => {
+        await confirm(undefined, "corr");
+        expect(probe).not.toHaveBeenCalled();
+      });
+    });
+
+    // Each copy costs seconds of rights checks on Windows, and the opening has made one already.
+    it("uses the answer from the opening and prepares no copy before a start", async () => {
+      await confirming(async ({ confirm, warm, probe, copy }) => {
+        const codes = programCodes();
+        probe.mockResolvedValue("started");
+        await opened(warm, copy);
+        await confirm(undefined, "first-start");
+        await confirm(undefined, "follow-up");
+        expect(codes()).toEqual([
+          ["first-start", "START_KNOWN"],
+          ["follow-up", "START_KNOWN"],
+        ]);
+        expect(copy).toHaveBeenCalledOnce();
+        expect(probe).toHaveBeenCalledOnce();
+      });
+    });
+
+    it("waits for a check the opening still has going on and makes no second one", async () => {
+      await confirming(async ({ confirm, warm, probe, copy }) => {
+        const codes = programCodes();
+        const verdict = deferred<"started">();
+        probe.mockReturnValue(verdict.promise);
+        warm("opening");
+        const settled = vi.fn();
+        const waiting = confirm(undefined, "corr-waiting").then(settled);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(settled).not.toHaveBeenCalled();
+        verdict.resolve("started");
+        await waiting;
+        expect(codes()).toEqual([["corr-waiting", "OPENING_AWAITED"]]);
+        await confirm(undefined, "next");
+        expect(copy).toHaveBeenCalledOnce();
+      });
+    });
+
+    it("asks with the refusal the opening's check ends in while a start waits for it", async () => {
+      await confirming(async ({ confirm, warm, probe, copy }) => {
+        const verdict = deferred<"spawn-refused">();
+        probe.mockReturnValue(verdict.promise);
+        warm("opening");
+        const waiting = confirm(undefined, "corr");
+        verdict.resolve("spawn-refused");
+        await expect(waiting).rejects.toMatchObject({ reason: "blocked" });
+        expect(copy).toHaveBeenCalledOnce();
+      });
+    });
+
+    it.each(["during the wait", "before it"])(
+      "ends only the wait when the start is given up %s",
+      async (moment) => {
+        await confirming(async ({ confirm, warm, probe, copy }) => {
+          const verdict = deferred<"started">();
+          probe.mockReturnValue(verdict.promise);
+          warm("opening");
+          const left = new AbortController();
+          if (moment === "before it") left.abort();
+          const waiting = confirm(left.signal, "left");
+          left.abort();
+          await expect(waiting).resolves.toBeUndefined();
+          expect(copy.mock.calls[0]?.[2]).toHaveProperty("signal.aborted", false);
+          const other = confirm(undefined, "other");
+          verdict.resolve("started");
+          await other;
+          expect(copy).toHaveBeenCalledOnce();
+        });
+      },
+    );
+
+    it.each(["spawn-refused", "probe-waiting", "unavailable", "failed"] as const)(
+      "checks before the start when the opening's check ended as %s",
+      async (ending) => {
+        await confirming(async ({ confirm, warm, probe, copy }) => {
+          probe.mockResolvedValue("started");
+          await confirm(undefined, "earlier");
+          copy.mockClear();
+          if (ending === "unavailable")
+            copy.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
+          else if (ending === "failed") probe.mockRejectedValueOnce(new Error("broken"));
+          else probe.mockResolvedValueOnce(ending);
+          await opened(warm, copy);
+          probe.mockResolvedValue("spawn-refused");
+          await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+          expect(copy).toHaveBeenCalledTimes(2);
+        });
+      },
+    );
+
+    it("does not wait for a check that began before a launch was refused", async () => {
+      await confirming(async ({ confirm, warm, probe, copy }) => {
+        const verdict = deferred<"started">();
+        probe.mockReturnValueOnce(verdict.promise).mockResolvedValue("probe-mismatch");
+        warm("opening");
+        rememberWindowsProgramRefusal({ path: "helper", identity: "confirm" }, "probe-mismatch");
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+        verdict.resolve("started");
+        expect(copy).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it("does not wait for a check that began before a launch asked", async () => {
+      await confirming(async ({ confirm, warm, probe, copy }) => {
+        const verdict = deferred<"started">();
+        probe.mockReturnValueOnce(verdict.promise).mockResolvedValue("spawn-refused");
+        warm("opening");
+        expect(() => {
+          requireUnguardedRunChoice("spawn-refused", "launch");
+        }).toThrow();
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+        verdict.resolve("started");
+        expect(copy).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it.each(["asked", "remembered a refusal"])(
+      "checks itself when a launch %s while the start waited for the opening's check",
+      async (event) => {
+        await confirming(async ({ confirm, warm, probe, copy }) => {
+          const codes = programCodes();
+          const verdict = deferred<"started">();
+          probe.mockReturnValueOnce(verdict.promise).mockResolvedValue("spawn-refused");
+          warm("opening");
+          const waiting = confirm(undefined, "corr-waiting");
+          if (event === "asked")
+            expect(() => {
+              requireUnguardedRunChoice("spawn-refused", "launch");
+            }).toThrow();
+          else
+            rememberWindowsProgramRefusal(
+              { path: "helper", identity: "confirm" },
+              "probe-mismatch",
+            );
+          verdict.resolve("started");
+          await expect(waiting).rejects.toMatchObject({ reason: "blocked" });
+          expect(codes()).toEqual([["corr-waiting", "OPENING_AWAITED"]]);
+          expect(copy).toHaveBeenCalledTimes(2);
+        });
+      },
+    );
+
+    // Both checks share one limit: the start never waits for the second as long as for the first.
+    it("checks itself in the time left when the opening's check ends without a verdict", async () => {
+      vi.useFakeTimers({ toFake: ["performance"] });
+      const limits = vi.spyOn(AbortSignal, "timeout");
+      try {
+        await confirming(async ({ confirm, warm, probe, copy }) => {
+          let fail = (_error: Error): void => undefined;
+          const verdict = new Promise<"started">((_resolve, reject) => {
+            fail = reject;
+          });
+          probe.mockReturnValueOnce(verdict).mockResolvedValue("spawn-refused");
+          warm("opening");
+          const waiting = confirm(undefined, "corr");
+          vi.advanceTimersByTime(100_000);
+          fail(new Error("the check could not run"));
+          await expect(waiting).rejects.toMatchObject({ reason: "blocked" });
+          expect(copy).toHaveBeenCalledTimes(2);
+          expect(limits.mock.calls).toEqual([[120_000], [20_000]]);
+        });
+      } finally {
+        limits.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it("checks a started helper again once a launch found it blocked", async () => {
+      await confirming(async ({ confirm, probe }) => {
+        probe.mockResolvedValue("started");
+        await confirm(undefined, "corr");
+        expect(() => {
+          requireUnguardedRunChoice("spawn-refused", "launch");
+        }).toThrow();
+        probe.mockResolvedValue("spawn-refused");
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({
+          reason: "blocked",
+        });
+        expect(probe).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    // The launch passed the check, but the real supervisor never proved itself: no question was open.
+    it("asks before the next run once a launch remembered a refused helper", async () => {
+      await confirming(async ({ confirm, probe }) => {
+        probe.mockResolvedValue("started");
+        await confirm(undefined, "corr");
+        rememberWindowsProgramRefusal({ path: "helper", identity: "confirm" }, "probe-mismatch");
+        expect(unguardedRunQuestion()).toBeUndefined();
+        probe.mockResolvedValue("probe-mismatch");
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({
+          reason: "blocked",
+        });
+        // A good check counts again until the next refused launch.
+        probe.mockResolvedValue("started");
+        await confirm(undefined, "corr");
+        await confirm(undefined, "corr");
+        expect(probe).toHaveBeenCalledTimes(3);
+      });
+    });
+
+    it("keeps the question a launch asked while an earlier check was still going on", async () => {
+      await confirming(async ({ confirm, probe }) => {
+        probe.mockImplementationOnce(() => {
+          expect(() => {
+            requireUnguardedRunChoice("spawn-refused", "launch");
+          }).toThrow();
+          return Promise.resolve("started");
+        });
+        await confirm(undefined, "corr");
+        expect(unguardedRunQuestion()).toBe("blocked");
+      });
+    });
+
+    it("ends the question once Windows starts the helper", async () => {
+      await confirming(async ({ confirm, probe }) => {
+        probe.mockResolvedValueOnce("spawn-refused").mockResolvedValue("started");
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({
+          reason: "blocked",
+        });
+        expect(unguardedRunQuestion()).toBe("blocked");
+        await confirm(undefined, "corr");
+        expect(unguardedRunQuestion()).toBeUndefined();
+      });
+    });
+
+    it("asks without a check when the package came without its helper", async () => {
+      await confirming(
+        async ({ confirm, probe }) => {
+          await expect(confirm(undefined, "corr")).rejects.toMatchObject({
+            reason: "blocked",
+          });
+          expect(probe).not.toHaveBeenCalled();
+        },
+        {
+          nativeHelperPath: undefined,
+          nativeHelperSha256: undefined,
+          windowsSupervisorUnavailable: "missing",
+        },
+      );
+    });
+
+    it("ends the check itself when the start is given up", async () => {
+      await confirming(async ({ confirm, probe, copy }) => {
+        const left = new AbortController();
+        const ended: unknown[] = [];
+        probe.mockImplementation((_path, signal) => {
+          left.abort();
+          ended.push(signal.aborted);
+          return Promise.reject(new Error("stopped"));
+        });
+        await expect(confirm(left.signal, "corr")).resolves.toBeUndefined();
+        expect(ended).toEqual([true]);
+        expect(copy.mock.calls[0]?.[2]).toHaveProperty("signal.aborted", true);
+      });
+    });
+
+    it("asks when the copy was refused and leaves any other failure to the launch", async () => {
+      await confirming(async ({ confirm, copy, diagnostics }) => {
+        copy.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({
+          reason: "blocked",
+        });
+        copy.mockRejectedValueOnce(new Error("native-helper-verification-failed"));
+        await expect(confirm(undefined, "corr-confirm")).resolves.toBeUndefined();
+        expect(diagnostics).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            operation: "coding-runtime.windows-program-probe",
+            source: "use",
+            correlationId: "corr-confirm",
+          }),
+        );
+        const left = AbortSignal.abort();
+        copy.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
+        await expect(confirm(left, "corr")).resolves.toBeUndefined();
+      });
+    });
+  });
+
   // Process-tree qualification does not prove gateway-only network enforcement. Composition
   // can prepare the run, but the native backend must receive the policy and refuse an unsafe start.
   it("composes a release-qualified Windows native run", () => {
@@ -762,10 +1168,14 @@ describe("production OpenCode backend composition", () => {
             expectedHelperSha256: portable.nativeHelperSha256,
             // A user's own checkout: the tree gets its runtime and private state, and no worktree.
             windowsFilesystemGrants: [
+              // Kept through a capability: no run edits the ACL of files other starts attest.
               {
                 path: join(portable.installRoot, portable.sidecar.payloadRootPath),
                 access: "read",
-                principal: "tree",
+                principal: "capability",
+                capability: windowsWorkspaceCapability(
+                  join(portable.installRoot, portable.sidecar.payloadRootPath),
+                ),
               },
               expect.objectContaining({ access: "modify", principal: "tree" }),
             ],
@@ -779,6 +1189,74 @@ describe("production OpenCode backend composition", () => {
   );
 
   // #4068 (proposal B1): a Keiko-managed worktree is readable through its own capability only.
+  it("lets one launch at a time rewrite the runtime's entry until one applied it", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-windows-rewrite-grants-"));
+    try {
+      const portable = windowsDevLaneRuntime(root);
+      const path = join(portable.installRoot, portable.sidecar.payloadRootPath);
+      const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+      const backend = createProductionOpenCodeBackend(backendInput(root, portable));
+      const launch = (): nativeBackend.WindowsGrantClaim => {
+        backend.createRun(runInput(root));
+        const claim = factory.mock.lastCall?.[0].claimWindowsGrants?.();
+        if (claim === undefined) throw new Error("expected a composed supervisor");
+        return claim;
+      };
+      const rewrite = [{ path, access: "read", principal: "tree" }];
+
+      // Five starts at once: a second edit of the shared folder would reach the attestations of all.
+      const together = [launch(), launch(), launch(), launch(), launch()];
+      expect(together.map(({ grants }) => grants)).toEqual([rewrite, [], [], [], []]);
+      // One that carried no rewrite hands nothing on.
+      together[1]?.ended(false);
+      expect(launch().grants).toEqual([]);
+
+      // The first ended before its grants were applied: failed, cancelled or blocked.
+      together[0]?.ended(false);
+      const second = launch();
+      expect(second.grants).toEqual(rewrite);
+      second.ended(true);
+      // Its later exit takes nothing back.
+      second.ended(false);
+      expect(launch().grants).toEqual([]);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  // ripgrep can arrive after the runtime was proven, so each directory has its own proof.
+  it("rewrites the ripgrep directory's entry by the same rule as the runtime's", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-windows-rewrite-ripgrep-"));
+    try {
+      const portable = windowsDevLaneRuntime(root);
+      const runtimeRoot = join(portable.installRoot, portable.sidecar.payloadRootPath);
+      const outside = join(root, ".ripgrep", "15.1.0", "win32-x64");
+      const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+      const resolve = vi.spyOn(ripgrepLaunch, "resolveOpenCodeRipgrep");
+      onTestFinished(() => {
+        resolve.mockRestore();
+      });
+      const launch = (ripgrep: OpenCodeRipgrepResolution): nativeBackend.WindowsGrantClaim => {
+        resolve.mockReturnValue(ripgrep);
+        createProductionOpenCodeBackend(backendInput(root, portable)).createRun(runInput(root));
+        const claim = factory.mock.lastCall?.[0].claimWindowsGrants?.();
+        if (claim === undefined) throw new Error("expected a composed supervisor");
+        return claim;
+      };
+      const rewritten = ({ grants }: nativeBackend.WindowsGrantClaim): readonly string[] =>
+        grants.map((grant) => grant.path);
+
+      launch(UNVERIFIED_RIPGREP).ended(true);
+      const first = launch(verifiedRipgrep(outside));
+      expect(rewritten(first)).toEqual([outside]);
+      expect(rewritten(launch(verifiedRipgrep(join(runtimeRoot, "rg"))))).toEqual([]);
+      first.ended(true);
+      expect(rewritten(launch(verifiedRipgrep(outside)))).toEqual([]);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   it("grants a managed worktree read access through that worktree's capability", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-windows-managed-grants-"));
     try {
@@ -838,6 +1316,11 @@ describe("production OpenCode backend composition", () => {
       expect(
         windowsFilesystemGrants(portable, profile, ordinary).some(
           (grant) => grant.principal === "capability",
+        ),
+      ).toBe(true);
+      expect(
+        windowsFilesystemGrants(portable, profile, ordinary).some(
+          (grant) => grant.path === run.context.workspaceRoot,
         ),
       ).toBe(false);
     } finally {
@@ -978,7 +1461,7 @@ describe("production OpenCode backend composition", () => {
   // #4068: the verified ripgrep directory is the only entry on the runtime's PATH. A checkout keeps
   // it in its own `.ripgrep`, outside the runtime root, so the tree must be able to run it there;
   // one inside the runtime root is already covered by that root's grant.
-  it("grants the tree read access to a verified ripgrep outside its runtime root", () => {
+  it("grants read access to a verified ripgrep outside its runtime root, set once and kept", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-windows-ripgrep-grants-"));
     try {
       const portable = windowsDevLaneRuntime(root);
@@ -991,7 +1474,14 @@ describe("production OpenCode backend composition", () => {
         run,
       );
 
-      expect(grants).toContainEqual({ path: outside, access: "read", principal: "tree" });
+      expect(grants).toContainEqual({
+        path: outside,
+        access: "read",
+        principal: "capability",
+        capability: windowsWorkspaceCapability(outside),
+      });
+      // Only the run's own private state is still granted to the tree, and revoked with it.
+      expect(grants.filter((grant) => grant.principal === "tree")).toHaveLength(1);
       expect(
         windowsFilesystemGrants(
           portable,
@@ -1166,12 +1656,18 @@ describe("production OpenCode backend composition", () => {
     mkdirSync(join(root, "toolchain", "bin"), { recursive: true });
     const uiData = join(root, "ui-data");
     const memory = join(root, "memory");
-    mkdirSync(uiData);
-    mkdirSync(memory);
+    const firstMemory = join(root, "memory-first");
+    const secondMemory = join(root, "memory-second");
+    for (const folder of [uiData, firstMemory, secondMemory]) mkdirSync(folder);
+    symlinkSync(firstMemory, memory, "junction");
     vi.stubEnv("PATH", join(root, "toolchain", "bin"));
     vi.stubEnv("KEIKO_UI_DATA_DIR", uiData);
     vi.stubEnv("KEIKO_MEMORY_DIR", memory);
     try {
+      // The composition saw the first target; the link moved before this run.
+      keikoDataFolderNames();
+      unlinkSync(memory);
+      symlinkSync(secondMemory, memory, "junction");
       const portable = releaseQualifiedLinuxRuntime(root);
       const request = runInput(root);
       const gatewayFactory = vi.spyOn(gatewayBackend, "createDevLaneRuntimeProcessBackend");
@@ -1181,7 +1677,9 @@ describe("production OpenCode backend composition", () => {
       }).createRun(request);
       const denied =
         gatewayFactory.mock.calls[0]?.[0].gatewayConfinement?.filesystem?.deniedReadRoots;
-      expect(denied).toEqual(expect.arrayContaining([realpathSync(root), uiData, memory]));
+      expect(denied).toEqual(
+        expect.arrayContaining([realpathSync(root), uiData, firstMemory, secondMemory]),
+      );
       expect(new Set(denied).size).toBe(denied?.length);
     } finally {
       vi.unstubAllEnvs();
@@ -2209,7 +2707,10 @@ function trustedContext(workspaceRoot: string): CodingRuntimeTrustedContext {
   };
 }
 
-function retryActivityFixture(root: string): {
+function retryActivityFixture(
+  root: string,
+  activityLog?: ProductionOpenCodeBackendInput["activityLog"],
+): {
   readonly activity: NonNullable<composition.OpenCodeRuntimeCompositionInput["safeActivity"]>;
   readonly projection: NonNullable<
     ReturnType<typeof createProductionOpenCodeBackend>["safeActivityProjection"]
@@ -2218,7 +2719,10 @@ function retryActivityFixture(root: string): {
   readonly dispose: () => void | Promise<void>;
 } {
   const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
-  const backend = createProductionOpenCodeBackend(backendInput(root, windowsDevLaneRuntime(root)));
+  const backend = createProductionOpenCodeBackend({
+    ...backendInput(root, windowsDevLaneRuntime(root)),
+    ...(activityLog === undefined ? {} : { activityLog }),
+  });
   const events: import("@oscharko-dev/keiko-contracts").CodingWorkbenchRuntimeEvent[] = [];
   const input = runInput(root);
   const run = backend.createRun({
@@ -2312,6 +2816,120 @@ it.each([
     expectLateEditRow(projection, expectedTime);
   } finally {
     await f.dispose();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A refusal answered at once can reach the history first as a completed call.
+it.each(["failed", "denied", "cancelled"] as const)(
+  "keeps Keiko's %s verdict over a history that first reads the call as done",
+  async (state) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-native-verdict-first-"));
+    try {
+      const log = createBufferedServerLogSink();
+      const f = retryActivityFixture(root, log);
+      f.activity.arm();
+      const occurredAt = "2026-10-07T12:00:01.000Z";
+      f.activity.ingest({ kind: "message", messageId: "msg_you", role: "user", occurredAt });
+      f.activity.ingest({
+        kind: "message",
+        messageId: "msg_bot",
+        parentMessageId: "msg_you",
+        role: "assistant",
+        occurredAt,
+      });
+      // Keiko's own reason travels too: the row and its log line must not fall back to a default.
+      const presentation = { failureOrigin: "invalid-arguments" as const };
+      f.activity.settleTool({ actionId: "session:call_edit", state, occurredAt, presentation });
+      await Promise.resolve();
+      f.activity.ingest({
+        kind: "tool",
+        tool: "keiko_changeset_edit",
+        callId: "call_edit",
+        messageId: "msg_bot",
+        state: "succeeded",
+        occurredAt,
+        presentation: { input: { text: "its own input", truncated: false } },
+      });
+      await Promise.resolve();
+
+      const feed = f.projection.currentContent()?.feed;
+      if (feed?.availability !== "available") throw new Error("Missing tool history");
+      expect(feed.turns.flatMap((turn) => turn.tools)).toMatchObject([
+        {
+          state,
+          presentation: { ...presentation, input: { text: "its own input", truncated: false } },
+        },
+      ]);
+      // Keiko's own refusal is not the runtime's `permission.rejected` (ADR-0137).
+      expect(log.events.map(({ op }) => op)).not.toContain("coding-runtime.native-tool.denied");
+      const failed = log.events.filter(({ op }) => op === "coding-runtime.tool.failed");
+      expect(failed.map(({ extra }) => extra?.failureOrigin)).toEqual([presentation.failureOrigin]);
+      await f.dispose();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+// The run was stopped before the history reported the refused call.
+it.each(["failed", "denied"] as const)(
+  "keeps a %s call in an interrupted run's history",
+  async (state) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-native-verdict-stopped-"));
+    try {
+      const ops: string[] = [];
+      const f = retryActivityFixture(root, { write: (event) => void ops.push(event.op) });
+      f.activity.arm();
+      const occurredAt = "2026-10-07T12:00:01.000Z";
+      f.activity.ingest({ kind: "message", messageId: "msg_you", role: "user", occurredAt });
+      f.activity.ingest({
+        kind: "message",
+        messageId: "msg_bot",
+        parentMessageId: "msg_you",
+        role: "assistant",
+        occurredAt,
+      });
+      f.activity.settleTool({ actionId: "session:call_edit", state, occurredAt });
+      f.projection.interrupt("run-1", "stop");
+      f.activity.ingest({
+        kind: "tool",
+        tool: "keiko_changeset_edit",
+        callId: "call_edit",
+        messageId: "msg_bot",
+        state: "succeeded",
+        occurredAt,
+      });
+      await Promise.resolve();
+
+      const feed = f.projection.currentContent()?.feed;
+      if (feed?.availability !== "available") throw new Error("Missing tool history");
+      expect(feed.turns.flatMap((turn) => turn.tools).map((tool) => tool.state)).toEqual([state]);
+      expect(ops).not.toContain("coding-runtime.native-tool.denied");
+      await f.dispose();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it("writes no native denial for a child call Keiko refused", async () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-native-child-denied-"));
+  try {
+    const ops: string[] = [];
+    const f = retryActivityFixture(root, { write: (event) => void ops.push(event.op) });
+    f.activity.arm("ses_child_projection", "code-mode");
+    childParent(f);
+    const [one] = await capturedChildActions(1);
+    if (one === undefined) throw new Error("Missing actual producer identity");
+    await answeredChild(f, one, "denied");
+
+    const feed = f.projection.currentContent()?.feed;
+    const tools = feed?.availability === "available" ? feed.turns[0]?.tools : undefined;
+    expect(tools?.at(-1)).toMatchObject({ state: "denied" });
+    expect(ops).not.toContain("coding-runtime.native-tool.denied");
+    await f.dispose();
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -2593,7 +3211,7 @@ function childParent(f: ReturnType<typeof retryActivityFixture>): void {
 async function answeredChild(
   f: ReturnType<typeof retryActivityFixture>,
   actionId: string,
-  outcome: "completed" | "failed" = "completed",
+  outcome: "completed" | "failed" | "denied" = "completed",
 ): Promise<void> {
   const subject = createCodingToolFacade({
     authority: {
@@ -2635,10 +3253,15 @@ async function answeredChild(
   f.activity.settleTool({
     actionId,
     delegateStarted: true,
-    state: result.status === "completed" ? "succeeded" : "failed",
+    state: childState(outcome, result.status),
     occurredAt: new Date().toISOString(),
   });
   await Promise.resolve();
+}
+
+function childState(outcome: string, status: string): "succeeded" | "failed" | "denied" {
+  if (outcome === "denied") return "denied";
+  return status === "completed" ? "succeeded" : "failed";
 }
 
 it.each([true, false])(
@@ -2684,9 +3307,10 @@ it.each([true, false])(
 
 async function withChildActivity(
   test: (fixture: ReturnType<typeof retryActivityFixture>, actionId: string) => Promise<void>,
+  activityLog?: ProductionOpenCodeBackendInput["activityLog"],
 ): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "keiko-native-child-controls-"));
-  const fixture = retryActivityFixture(root);
+  const fixture = retryActivityFixture(root, activityLog);
   try {
     fixture.activity.arm("ses_child_projection", "code-mode");
     const actionId = (await capturedChildActions(1))[0];
@@ -2761,6 +3385,25 @@ it("projects genuine admitted cancellation without treating native completed pro
     await Promise.resolve();
     expect(projectedChildren(f)).toEqual([expect.objectContaining({ state: "cancelled" })]);
   });
+});
+
+it("names Keiko as the sender of a child call that a stopped run refuses", async () => {
+  const log = createBufferedServerLogSink();
+  await withChildActivity(async (f, actionId) => {
+    childParent(f);
+    f.projection.interrupt("run-1", "stop");
+    beginChild(f, actionId);
+    await Promise.resolve();
+    expect(projectedChildren(f)).toEqual([]);
+    const dropped = log.events.filter(({ extra }) => extra?.event === "dropped");
+    expect(dropped.map(({ extra }) => extra)).toEqual([
+      expect.objectContaining({
+        rejection: "tool-transition-refused",
+        refusedToState: "running",
+        refusedSignalSource: "keiko",
+      }),
+    ]);
+  }, log);
 });
 
 it("refuses foreign-session, ordinal, parent and uncovered-alias associations", async () => {

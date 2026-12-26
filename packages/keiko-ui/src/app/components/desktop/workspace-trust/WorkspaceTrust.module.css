@@ -158,6 +158,11 @@
   overflow-wrap: anywhere;
 }
 
+/* The browser's own heading size broke "Arbeitsbereichsvertrauen" inside the word at 320px. */
+.cmpPanel .cmpPanelTitle {
+  font-size: var(--text-heading);
+}
+
 .cmpList {
   display: grid;
   gap: 10px;

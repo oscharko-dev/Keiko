@@ -3,12 +3,13 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   sweepStaleRegistryEgressUserconfigs,
@@ -38,6 +39,28 @@ describe("stale registry user configurations (#4877)", () => {
     parents.push(made);
     return made;
   }
+
+  // FU-1220-08.2: after a cancelled install the folder can be gone already; its removal then threw
+  // ENOENT and could replace the install's own outcome.
+  it("treats a folder that is already gone as removed", () => {
+    const root = parent();
+    const userconfig = writeRegistryEgressUserconfig(root, PROXY, { processRuns: onlyEnded });
+    rmSync(dirname(userconfig.path), { recursive: true });
+    expect(() => {
+      userconfig.remove();
+    }).not.toThrow();
+  });
+
+  it("still refuses to remove a folder that was replaced", () => {
+    const root = parent();
+    const userconfig = writeRegistryEgressUserconfig(root, PROXY, { processRuns: onlyEnded });
+    const folder = dirname(userconfig.path);
+    renameSync(folder, `${folder}-moved`);
+    mkdirSync(folder);
+    expect(() => {
+      userconfig.remove();
+    }).toThrow("registry-egress-userconfig-folder-replaced");
+  });
 
   it("removes a folder a crashed install left behind before it writes a new one", () => {
     const root = parent();

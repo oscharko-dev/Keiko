@@ -1519,8 +1519,9 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   cancelled and output-truncated attempts do not supply continuation. Its state is memory-only,
   bounded to 16,384 entries and 128 MiB (reasoning plus assistant payloads; 2,048 and 32 MiB until
   the 2026-11-24 owner decision). A successful restore
-  refreshes both expiry and eviction priority; idle entries expire
-  after 30 minutes on the next lookup. Keys bind the trusted session/run, provider configuration,
+  refreshes both expiry and eviction priority; idle entries of an ended turn expire
+  after 30 minutes on the next lookup. The turn that is still running does not expire while it waits
+  (at most 24 hours, for a turn abandoned outside the gateway). Keys bind the trusted session/run, provider configuration,
   most recent human message and exact assistant payload. Conflicting successful reasoning for
   an identical payload is ambiguous and refused. Chat's split persisted tool pairs may be restored
   only against the exact saved group, including its original prose and parallel calls; fitting old
@@ -1544,10 +1545,14 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   reasoning of a tool-calling response is now kept for the CURRENT turn even without a setting (same
   caps, TTL, redaction and binding to the trusted session, provider configuration and generation,
   memory only); it is dropped as soon as the turn ENDS (a final answer, a failure or a cancellation
-  of a gateway call) and by a request of a new turn, and it is kept beyond the turn only for a
+  of a gateway call), and it is kept beyond the turn only for a
   configured or learned deployment. A turn that ends outside the gateway (a Chat round cap, a tool
-  error with no further model call) makes no more requests, so its entries wait for the session's
-  next turn or, at the latest, the 30-minute idle TTL and the entry and byte caps. The learned fact is one content-free flag per deployment fingerprint, lives with the
+  error with no further model call) makes no more requests, so its entries go when a
+  request with tools to the same deployment carries that turn as history; otherwise they are no longer
+  used after the 24-hour open-turn ceiling and leave memory with the next cleanup after that, by the
+  entry and byte caps, or with the gateway. A title, a compaction or a subagent call beside the turn
+  drops nothing. The learned
+  current-turn fact is one content-free flag per deployment fingerprint, lives with the
   gateway instance (so it is gone with a configuration generation change), is never persisted and is
   never logged beyond the closed `gateway.reasoning-history` states `learned` and `unlearned`. An explicit provider
   setting always wins. Settings > Models shows the fact as "Returns its reasoning on tool turns:
@@ -1555,11 +1560,18 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   says otherwise; no alias name decides anything.
   Provider prompt admission and the token counter include the same reasoning projection as transport.
   Same-generation context-window refinements join state, including in-flight writers; actual
-  generation changes start independent state (old admitted references stay pinned). Missing required
-  state after restart, expiry or capacity eviction requires a fresh session rather
-  than an invented reasoning placeholder. Full-history providers therefore use the existing fresh
-  Coding session/history replay path for native resume and fork requests; current-turn providers
-  can resume after a new human message. This is a deliberate continuity limit of transient state.
+  generation changes start independent state (old admitted references stay pinned). Required state
+  that is missing after a restart, expiry or capacity eviction is not replaced by an invented
+  placeholder: the steps up to the gap go on as one marked record in a user message, one JSON line
+  per entry, without reasoning (state `folded`). A deployment without a setting that
+  has sent reasoning through this gateway, or whose rejection names reasoning, is answered once that
+  way (`reasoning-fold-repair`); when that happens at the start of a later turn and succeeds, the
+  deployment behaves as `"required-with-tools"`. The demand for earlier turns' reasoning is
+  remembered beyond a restart, as a configuration fingerprint, where the rejection names reasoning
+  (state `learned-kept`); otherwise it lasts until the configuration changes or Keiko restarts
+  (state `learned-until-restart`).
+  Full-history providers still use the existing fresh Coding session/history replay path for native
+  resume and fork requests.
   A full-history provider's startup handshake also uses a scratch session on a fresh run, so a
   synthetic readiness reply never becomes an uncached historical assistant message.
   The Activity Log records `gateway.reasoning-history` states and byte/message counts only.
@@ -3401,7 +3413,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   pass them. The targets of each admitted native `edit`, `write` or `patch` call are fingerprinted
   when the call settles, which is the file as the turn itself wrote it. An undo needs every file the
   turn changed to match its edit's image; a file no edit of the turn wrote (one a shell command
-  changed) is proven only by the image recorded when the turn settled, so a turn still in flight
+  changed) is proven only by the image recorded when the turn settled, and only when a command, a child
+  session or a finished Keiko check of that turn could have written it and nobody else was at work in the
+  folder: another turn, a check another turn asked for, or a save through Keiko. So a turn still in flight
   cannot prove such a file and its undo is refused (`workspace-changed`) without stopping it. After
   the interrupt of a turn in flight the files are proven once more. A restore
   (`session.revert.clear`) needs every restored file to match the image the undo left. A human

@@ -66,7 +66,7 @@ export type MemoryValidation<T> = MemoryValidationOk<T> | MemoryValidationFail;
 // constructing records directly. Shape-based: we test the SHAPE of the string, not a
 // list of providers, so the heuristic stays useful across vendor changes.
 //
-// Pattern coverage — intentionally narrow (high precision over high recall):
+// Pattern coverage — self-identifying shapes only (high precision over high recall):
 //   COVERED:  sk- (OpenAI-style), AKIA (AWS), gh[pousr]_ (GitHub tokens),
 //             issuer-prefixed access tokens (issuer-token-shapes.ts),
 //             xox[abporsu]- (Slack), three-part JWTs, PEM private keys,

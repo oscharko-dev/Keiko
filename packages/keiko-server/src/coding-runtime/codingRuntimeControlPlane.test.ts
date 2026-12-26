@@ -8,6 +8,7 @@ import {
   wakeHostBesideOtherWorkbenches,
   type CodingRuntimeHost,
 } from "./codingRuntimeControlPlane.js";
+import { UnguardedChoiceRequiredError } from "./unguardedRunChoice.js";
 import type { ScheduledWakeHost } from "./codingScheduledWakes.js";
 import { CodingRuntimeOrchestrator } from "./codingRuntimeOrchestrator.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
@@ -201,6 +202,36 @@ describe("coding runtime control plane", () => {
       extra: { eventKind: "runtime-stopped", reason: "ingest-rejected" },
     });
     expect(JSON.stringify(line)).not.toContain("snapshot store unavailable");
+  });
+
+  it("asks the runtime host's question before a start becomes a run", async () => {
+    const { snapshots, evidence } = minimalControlPlaneSnapshots();
+    const confirmRunProtection = vi.fn(() =>
+      Promise.reject(new UnguardedChoiceRequiredError("blocked")),
+    );
+    const control = createCodingRuntimeControlPlane({
+      snapshots,
+      evidence,
+      workspaceLifecycle: { getActive: () => undefined } as never,
+      serverPrincipal: () => "local-operator",
+      runtimeHost: { ...minimalRuntimeHost(), confirmRunProtection },
+    });
+    await expect(
+      control.orchestrator.start(
+        {
+          requestId: "request-1",
+          taskIntent: "bounded intent",
+          requestedMode: "supervised-coding",
+          expectedWorkspace: { root: "/repository" },
+        },
+        "corr-asked",
+      ),
+    ).resolves.toEqual({ ok: false, failureCode: "unprotected-choice-required" });
+    expect(confirmRunProtection).toHaveBeenCalledExactlyOnceWith(
+      expect.any(AbortSignal),
+      "corr-asked",
+    );
+    expect(snapshots.create).not.toHaveBeenCalled();
   });
 
   it("allocates a run actor without repeating bootstrap reconciliation or changing a peer feed", () => {

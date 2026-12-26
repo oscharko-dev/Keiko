@@ -211,8 +211,14 @@ function sameTarget(left: EmbeddingModelIdentity, right: EmbeddingModelIdentity)
   );
 }
 
+function dropShadowRows(db: Db, capsuleId: KnowledgeCapsuleId): void {
+  db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
+}
+
+// Takes the write lock at once: a check read before a later write cannot be overtaken by another
+// connection, which would end the transaction with a raw database error.
 function inTransaction<T>(db: Db, work: () => T): T {
-  db.exec("BEGIN");
+  db.exec("BEGIN IMMEDIATE");
   try {
     const result = work();
     db.exec("COMMIT");
@@ -244,9 +250,11 @@ export function startEmbeddingMigration(
     }
     writeMeta(db, TARGET_KEY, { identity: target, startedAt: now, runId });
     for (const { capsuleId, choice } of choices) {
-      db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
+      // A retry to the same target keeps what is finished; a pod that is left has no use for it.
+      if (choice === "leave") dropShadowRows(db, capsuleId);
       const chunkCount = countRows(db, COUNT_CHUNKS_SQL, capsuleId);
-      upsertPod(db, { capsuleId, choice, state: "pending", chunkCount, embeddedCount: 0 }, now);
+      const embeddedCount = countRows(db, COUNT_SHADOW_SQL, capsuleId);
+      upsertPod(db, { capsuleId, choice, state: "pending", chunkCount, embeddedCount }, now);
     }
   });
 }
@@ -284,8 +292,12 @@ const SELECT_POD_CHUNKS_SQL = [
   "JOIN parsed_units AS pu ON pu.capsule_id = c.capsule_id AND pu.id = c.parsed_unit_id",
   "WHERE c.capsule_id = :c",
 ].join(" ");
-const SELECT_CHUNK_IDS_SQL =
-  "SELECT id FROM chunks WHERE capsule_id = :c ORDER BY document_id ASC, order_index ASC";
+// The chunks without a shadow vector yet: a retry continues where the earlier run stopped.
+const SELECT_CHUNK_IDS_SQL = [
+  "SELECT id FROM chunks WHERE capsule_id = :c",
+  "  AND id NOT IN (SELECT chunk_id FROM vectors_shadow WHERE capsule_id = :c)",
+  "ORDER BY document_id ASC, order_index ASC",
+].join(" ");
 const SELECT_CHUNK_SQL = `${SELECT_POD_CHUNKS_SQL} AND c.id = :id`;
 
 // The text a chunk was indexed with: its stored indexed text when there is one, otherwise its span
@@ -306,6 +318,13 @@ function storedChunkText(
     row.char_start,
     row.char_end,
   );
+}
+
+// Whether the change this vector was requested for is still the recorded one. A second process can
+// record another target while a request is open, and the shadow table then belongs to that change.
+function recordsTarget(store: KnowledgeStore, target: EmbeddingModelIdentity): boolean {
+  const record = readEmbeddingMigrationTarget(store);
+  return record !== undefined && sameTarget(record.identity, target);
 }
 
 // Whether a chunk still holds the text its embedding was requested for. Indexing can rewrite it while
@@ -356,8 +375,10 @@ export interface ReembedPodIntoShadowOptions {
   readonly logSink?: KnowledgeLogSink;
   readonly logContext?: IndexingLogContext;
   // Whether this caller still owns the pod's shadow rows; a vector that arrives afterwards is
-  // dropped. Absent for the migration itself, which owns the shadow table while it runs.
+  // dropped. Absent for the migration itself, which checks the recorded change instead.
   readonly ownsShadow?: () => boolean;
+  // The run of the change this caller embeds for.
+  readonly runId?: string;
   // The caller no longer reads one of the pod's sources: its stored text is not sent either.
   readonly sourceRefused?: boolean;
 }
@@ -415,7 +436,8 @@ async function embedRound(
     now: options.now,
     idSource: options.idSource,
     vectorTable: "vectors_shadow",
-    isCurrent: (chunk) => options.ownsShadow?.() !== false && holdsText(store, chunk),
+    isCurrent: (chunk) =>
+      (options.ownsShadow?.() ?? recordsTarget(store, target)) && holdsText(store, chunk),
     ...(options.maxItemsPerRequest === undefined
       ? {}
       : { maxItemsPerRequest: options.maxItemsPerRequest }),
@@ -498,6 +520,26 @@ function embedRoundLeavingRefused(refused: RefusedTexts): typeof embedRound {
   };
 }
 
+// The recorded change this run embeds for. Undefined once another process recorded a change of its
+// own: its pods are not this run's to embed.
+function targetOfRun(
+  store: KnowledgeStore,
+  runId: string | undefined,
+): ReturnType<typeof readEmbeddingMigrationTarget> {
+  const target = readEmbeddingMigrationTarget(store);
+  if (target === undefined) throw new KnowledgeStoreError("No embedding migration is running.");
+  return runId === undefined || runId === target.runId ? target : undefined;
+}
+
+// Whether the pod's record is still this run's to write after a round.
+function stillOwns(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  runId: string | undefined,
+): boolean {
+  return findPod(store, capsuleId) !== undefined && targetOfRun(store, runId) !== undefined;
+}
+
 // Embeds one pod's stored chunks with the target model into `vectors_shadow`. A pod is ready only
 // when every chunk it holds now has a shadow vector. Cancellation leaves it pending for a new start. A pod
 // deleted before or during its re-embed has left the migration with its rows: undefined, no error.
@@ -506,8 +548,8 @@ export async function reembedPodIntoShadow(
   capsuleId: KnowledgeCapsuleId,
   options: ReembedPodIntoShadowOptions,
 ): Promise<EmbeddingMigrationPod | undefined> {
-  const target = readEmbeddingMigrationTarget(store);
-  if (target === undefined) throw new KnowledgeStoreError("No embedding migration is running.");
+  const target = targetOfRun(store, options.runId);
+  if (target === undefined) return undefined;
   const pod = findPod(store, capsuleId);
   if (pod === undefined) return undefined;
   if (pod.choice !== "reindex") return pod;
@@ -520,20 +562,27 @@ export async function reembedPodIntoShadow(
     return settlePod(store, pod, "failed", "policy-denied");
   }
   if (options.sourceRefused === true) return settlePod(store, pod, "failed", "source-refused");
-  const db = store._internal.db;
-  db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
   settlePod(store, pod, "reindexing");
   let round: EmbedRound;
   try {
     round = await embedAllStoredChunks(store, target.identity, capsuleId, options);
   } catch (error) {
     if (findPod(store, capsuleId) === undefined) return undefined;
-    // A pod is never left "reindexing" by a run that died: it is failed, and a new start re-embeds it.
-    settlePod(store, pod, "failed", "unexpected");
+    failOwnPod(store, pod, options.runId);
     throw error;
   }
-  if (findPod(store, capsuleId) === undefined) return undefined;
+  if (!stillOwns(store, capsuleId, options.runId)) return undefined;
   return settleRound(store, pod, round, options.signal);
+}
+
+// A pod is never left "reindexing" by a run that died: it is failed, and a new start embeds what is
+// still missing. An overtaken run writes no record, but its error is still reported.
+function failOwnPod(
+  store: KnowledgeStore,
+  pod: EmbeddingMigrationPod,
+  runId: string | undefined,
+): void {
+  if (targetOfRun(store, runId) !== undefined) settlePod(store, pod, "failed", "unexpected");
 }
 
 function settleRound(
@@ -578,34 +627,48 @@ function podIsReady(db: Db, pod: EmbeddingMigrationPod): boolean {
   return countRows(db, COUNT_SHADOW_SQL, pod.capsuleId) === chunks;
 }
 
+// A pod another process's status read called interrupted is still the owning run's to finish. It
+// counts as ready again, so the check below treats it like any other pod with passages missing.
+function resumeInterruptedPods(store: KnowledgeStore): void {
+  for (const pod of listEmbeddingMigrationPods(store)) {
+    if (pod.choice === "reindex" && pod.errorCode === "interrupted") {
+      settlePod(store, pod, "ready");
+    }
+  }
+}
+
 // A pod that changed after its shadow re-embed (new or removed chunks) is no longer ready. It is
 // reopened as pending so the run embeds it again; on the run's last round it is failed instead, with
-// a reason the person can read. Returns how many pods it touched.
+// a reason the person can read. Returns the pods it reopened or failed.
 export function reopenChangedPods(
   store: KnowledgeStore,
   options: { readonly finalRound: boolean },
-): number {
+): readonly EmbeddingMigrationPod[] {
   const db = store._internal.db;
+  resumeInterruptedPods(store);
   const changed = listEmbeddingMigrationPods(store).filter(
     (pod) => pod.choice === "reindex" && pod.state === "ready" && !podIsReady(db, pod),
   );
-  for (const pod of changed) {
-    if (options.finalRound) settlePod(store, pod, "failed", "changed-during-migration");
-    else settlePod(store, pod, "pending");
-  }
-  return changed.length;
+  return changed.map((pod) =>
+    options.finalRound
+      ? settlePod(store, pod, "failed", "changed-during-migration")
+      : settlePod(store, pod, "pending"),
+  );
 }
 
-// A record whose run is gone (Keiko restarted, or the run failed) still has pods waiting or
-// re-indexing that nothing will finish. They are settled as interrupted, so the person sees the
-// change failed and can try again or cancel it; their shadow rows stay for the retry to replace.
-// Returns how many pods it settled.
-export function settleInterruptedEmbeddingMigration(store: KnowledgeStore): number {
-  const open = listEmbeddingMigrationPods(store).filter(
-    (pod) => pod.choice === "reindex" && (pod.state === "pending" || pod.state === "reindexing"),
-  );
-  for (const pod of open) settlePod(store, pod, "failed", "interrupted");
-  return open.length;
+// A run that ended leaves no pod waiting or re-indexing that nothing will finish: each is settled with
+// the reason the run ended, "interrupted" when the run is simply gone (Keiko restarted). When the run
+// ended between the last pod and its cutover, every pod is ready and none would say why the change is
+// still open: then the ready pods carry the reason, and keep their finished shadow rows. The person
+// sees why and can try again or discard the change. Returns the pods it settled.
+export function settleInterruptedEmbeddingMigration(
+  store: KnowledgeStore,
+  reason: EmbeddingMigrationPodErrorCode = "interrupted",
+): readonly EmbeddingMigrationPod[] {
+  const chosen = listEmbeddingMigrationPods(store).filter((pod) => pod.choice === "reindex");
+  const open = chosen.filter((pod) => pod.state === "pending" || pod.state === "reindexing");
+  const unexplained = chosen.every((pod) => pod.state === "ready");
+  return (unexplained ? chosen : open).map((pod) => settlePod(store, pod, "failed", reason));
 }
 
 // A record with no pod left (every pod was deleted before its run could cut over) has nothing to

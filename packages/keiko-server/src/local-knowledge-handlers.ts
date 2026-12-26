@@ -1941,6 +1941,9 @@ interface RunCapsuleIndexingJobOptions {
   readonly force: boolean;
   readonly replacement?: PodModelReplacement | undefined;
   readonly resumeJob?: IndexingJobRecord | undefined;
+  // The reindex request's id, or the detached launch's: a repository pod that waits for an earlier
+  // refresh logs its wait under it.
+  readonly correlationId?: string | undefined;
   // Pre-generated job id so the detached start route can answer 202 with the id its job WILL
   // persist (the orchestrator's first idSource() call becomes the job id). Standard path only —
   // repository pods mint their id inside refreshRepositoryPod.
@@ -2481,6 +2484,7 @@ async function runRepositoryPodIndexingJob(
   // contextualRetrieval field a folder pod honours — Issue #2633 parity gap.
   const contextualRetrieval = localKnowledgeContextualRetrievalOptions(deps, capsule);
   await refreshRepositoryPod({
+    ...(options.correlationId === undefined ? {} : { correlationId: options.correlationId }),
     store,
     capsuleId: capsule.id,
     sourceId,
@@ -3536,6 +3540,7 @@ function launchDetachedCapsuleIndexing(
         force: false,
         replacement: resolved.replacement,
         ...(jobId !== undefined ? { jobId } : {}),
+        correlationId,
       });
     } catch (error) {
       reportDetachedIndexingFailure(deps, log, correlationId, error);
@@ -4198,6 +4203,7 @@ export async function handleReindexLocalKnowledgeCapsule(
         force,
         replacement: resolved.replacement,
         ...(preflight.resumeJob !== undefined ? { resumeJob: preflight.resumeJob } : {}),
+        ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
       });
       return indexingCompletionResponse(
         resolved.capsule.id,

@@ -7,8 +7,10 @@ export function isMonacoCancellation(error: unknown): boolean {
 
 export function isBenignWindowNotification(event: ErrorEvent): boolean {
   if (isMonacoCancellation(event.error)) return true;
+  // A notification carries no thrown error: Chromium and WebKit send `null`, Firefox `undefined`.
+  const thrown: unknown = event.error;
   return (
-    event.error === null &&
+    (thrown === null || thrown === undefined) &&
     (event.message === "ResizeObserver loop completed with undelivered notifications." ||
       event.message === "ResizeObserver loop limit exceeded")
   );

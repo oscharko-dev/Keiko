@@ -7,6 +7,7 @@ import type { WorkspaceManifest } from "@oscharko-dev/keiko-contracts";
 import type { ClientBindingReferenceShape } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 import { updateChat } from "@/lib/api";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId } from "@/lib/http";
 import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
@@ -1560,8 +1561,13 @@ function useBoundChatControls(
 ): {
   readonly configuredProjectMissing: boolean;
   readonly creating: ChatCreationControl;
+  readonly firstLoadRefused: boolean;
   readonly retryCreation: () => void;
 } {
+  // Nothing was read yet for want of a browser session, and the first load repeats itself once it
+  // is back (useChatSession). Creating a chat now could only be refused.
+  const firstLoadRefused =
+    session.modelCatalogRead === undefined && isBrowserSessionWait(session.error);
   const coordinator = useChatCreationCoordinator(session.openNewChat, session.replaceChat);
   const [retryRevision, setRetryRevision] = useState(0);
   const configuredProject =
@@ -1574,7 +1580,7 @@ function useBoundChatControls(
     activeProject: configuredProject,
     chatId: configuration.chatId,
     coordinator,
-    loading: session.loading || configuredProjectMissing,
+    loading: session.loading || configuredProjectMissing || firstLoadRefused,
     newChatRequestId: configuration.newChatRequestId,
     creationRequestId: configuration.newChatRequestId ?? `window:${ctx.windowId}`,
     modelChoice: configuration.modelChoice,
@@ -1588,7 +1594,7 @@ function useBoundChatControls(
     // Retry delivery of the same accepted creation; a new intent could duplicate a lost response.
     setRetryRevision((revision) => revision + 1);
   };
-  return { configuredProjectMissing, creating, retryCreation };
+  return { configuredProjectMissing, creating, firstLoadRefused, retryCreation };
 }
 
 function boundChatWaiting(args: {
@@ -1791,7 +1797,11 @@ function boundChatLookupFailed(
   routing: BoundChatRouting,
   controls: ReturnType<typeof useBoundChatControls>,
 ): boolean {
-  return routing.lookupFailed || (controls.configuredProjectMissing && !routing.targetMissing);
+  return (
+    routing.lookupFailed ||
+    controls.firstLoadRefused ||
+    (controls.configuredProjectMissing && !routing.targetMissing)
+  );
 }
 
 function BoundChatWindowSessionHost(props: BoundChatWindowSessionHostProps): ReactNode {

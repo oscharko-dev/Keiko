@@ -104,7 +104,6 @@ import {
   type ChatCreationModelChoice,
 } from "./hooks/chatCreationModelChoice";
 import { I18nProvider, useTranslate } from "@/lib/i18n";
-import type { I18nTranslate } from "@/lib/i18n";
 import { DEFAULT_GROUNDING_LIMITS } from "@/lib/types";
 import type {
   Chat,
@@ -134,14 +133,14 @@ import { EditorShellActionsProvider } from "./EditorShellActionsContext";
 import { WorkspaceReplaceBufferProvider } from "./WorkspaceReplaceBufferContext";
 import type { EditorPaletteHost } from "./widgets/cards/editorCommands";
 import {
-  OPEN_EDITOR_SETTINGS_EVENT,
   OPEN_MODEL_SETTINGS_EVENT,
+  openEditorSettingsPanel,
 } from "./widgets/panels/settingsPanelEvents";
+import { leaveOutPart } from "./optionalPart";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./widgets/panels/model-retrieval-navigation";
 import { useWorkspaceConnectorWindows } from "./connector-windows-context";
-import { WINDOW_LAUNCHER_TYPES, COMMAND_TOOL_TYPES, type Command } from "./workspaceCommands";
 import "./widgets";
-import { localizedWindowTitle, WIN_TYPES, type WindowType } from "./windows/WindowsRegistry";
+import { WIN_TYPES, type WindowType } from "./windows/WindowsRegistry";
 import type { AppWindow, Connection } from "./windows/types";
 import { CHAT_TITLE_IS_DEFAULT_CFG_KEY } from "./windows/connectionUtils";
 import {
@@ -318,7 +317,7 @@ const GatewaySetupDialog = dynamic(
 );
 
 const CommandPalette = dynamic(
-  () => import("./modals/CommandPalette").then((mod) => mod.DesktopCommandPalette),
+  () => import("./AppShellCommandPalette").then((mod) => mod.AppShellCommandPalette),
   { ssr: false, loading: () => null },
 );
 
@@ -371,26 +370,12 @@ const ShellFailureNotices = dynamic(
   { ssr: false },
 );
 
-function unavailableStartupNotice(
-  error: unknown,
-  moduleLoadFailure: "browser-approval" | "update-startup",
-): () => null {
-  reportClientDiagnostic("Startup notice module could not load.", {
-    kind: "other",
-    errorKind: "unavailable",
-    correlationId: newClientCorrelationId(),
-    moduleLoadFailure,
-    errorEvidence: clientErrorEvidence(error),
-  });
-  return (): null => null;
-}
-
 // Optional startup notices retain their diagnostic without removing an already mounted desktop.
 export const BrowserApprovalNotice = dynamic(
   () =>
     import("./browser/BrowserApprovalNotice")
       .then((module) => module.BrowserApprovalNotice)
-      .catch((error: unknown) => unavailableStartupNotice(error, "browser-approval")),
+      .catch((error: unknown) => leaveOutPart(error, "browser-approval")),
   { ssr: false, loading: () => null },
 );
 const BROWSER_APPROVAL_NOTICE = <BrowserApprovalNotice compact />;
@@ -402,7 +387,7 @@ export const UpdateStartupNotice = dynamic(
   () =>
     import("./update/UpdateStartupNotice")
       .then((mod) => mod.UpdateStartupNotice)
-      .catch((error: unknown) => unavailableStartupNotice(error, "update-startup")),
+      .catch((error: unknown) => leaveOutPart(error, "update-startup")),
   { ssr: false, loading: () => null },
 );
 
@@ -1732,9 +1717,6 @@ export function normalizeEditorWindowCfg(cfg: Cfg): Cfg {
   return next;
 }
 
-const CARD_TYPES: readonly WindowType[] = WINDOW_LAUNCHER_TYPES;
-const TOOL_TYPES: readonly WindowType[] = COMMAND_TOOL_TYPES;
-
 export function opensDirectlyFromPalette(type: WindowType): boolean {
   // The documentation browser opens straight into its working surface (empty location input); it has
   // no required pre-creation config, so it skips the New Window dialog like the connector.
@@ -1810,135 +1792,9 @@ function focusKnowledgeChatComposer(id: string): () => void {
   return cancel;
 }
 
-function layoutAndViewCommands(
-  api: WorkspaceApi,
-  theme: "light" | "dark",
-  toggleTheme: () => void,
-  t: I18nTranslate,
-): readonly Command[] {
-  return [
-    {
-      id: "tile",
-      label: t("header.tileAll"),
-      group: t("command.group.layout"),
-      icon: "tile",
-      run: api.tileAll,
-    },
-    {
-      id: "split",
-      label: t("header.splitFront"),
-      group: t("command.group.layout"),
-      icon: "split",
-      run: api.splitFront,
-    },
-    {
-      id: "cascade",
-      label: t("header.cascade"),
-      group: t("command.group.layout"),
-      icon: "cascade",
-      run: api.cascade,
-    },
-    {
-      id: "theme",
-      label: t("command.toggleTheme"),
-      group: t("command.group.view"),
-      icon: theme === "light" ? "moon" : "sun",
-      run: toggleTheme,
-    },
-  ];
-}
-
-// Audit — the empty-stack labels used to advertise "window and panel changes", but the shell
-// instruments exactly ONE action kind: the `ui.panel.toggle` pushed by `onTool`. No window
-// move/resize/maximize/close reaches the stack (the geometry chords and WindowFrame gestures
-// never push), so the label promised a scope the stack could not deliver. Recording window
-// geometry would mean instrumenting every drag/resize/snap frame — a behaviour change well
-// beyond a truth fix — so the label is narrowed to what is actually recorded instead. The wider
-// `command.undo`/`command.undoLabelled` wording is deliberately not used here.
-function undoRedoCommands(undoStack: WorkspaceUndoStackApi, t: I18nTranslate): readonly Command[] {
-  return [
-    {
-      id: "undo",
-      label:
-        undoStack.undoLabel !== null
-          ? t("shell.command.undo.target", { target: undoStack.undoLabel })
-          : t("shell.command.undo.panelOnly"),
-      group: t("command.group.edit"),
-      icon: "back",
-      shortcut: "⌘Z",
-      run: undoStack.undo,
-    },
-    {
-      id: "redo",
-      label:
-        undoStack.redoLabel !== null
-          ? t("shell.command.redo.target", { target: undoStack.redoLabel })
-          : t("shell.command.redo.panelOnly"),
-      group: t("command.group.edit"),
-      icon: "fwd",
-      shortcut: "⇧⌘Z",
-      run: undoStack.redo,
-    },
-  ];
-}
-
-// `t` is a required argument, not an optional convenience: every label and group name below reaches
-// the command list, which used to render English template literals (`New ${title}`,
-// "Layout", "Edit") no matter which locale the user selected.
-export function buildAppShellCommands(
-  api: WorkspaceApi,
-  toggleTool: (type: WindowType) => void,
-  openPalettePick: (type: WindowType) => void,
-  theme: "light" | "dark",
-  toggleTheme: () => void,
-  undoStack: WorkspaceUndoStackApi,
-  t: I18nTranslate,
-): readonly Command[] {
-  const createCommands = CARD_TYPES.map((tp): Command => ({
-    id: `new-${tp}`,
-    label: t("command.new", { label: localizedWindowTitle(t, tp) }),
-    group: t("command.group.create"),
-    icon: WIN_TYPES[tp].icon,
-    run: () => openPalettePick(tp),
-  }));
-  const toolCommands = TOOL_TYPES.map((tp): Command => ({
-    id: `open-${tp}`,
-    label: t("command.open", { label: localizedWindowTitle(t, tp) }),
-    group: t("command.group.tools"),
-    icon: WIN_TYPES[tp].icon,
-    run: () => toggleTool(tp),
-  }));
-  const openEditorSettingsCommand: Command = {
-    id: "open-editor-settings",
-    label: t("command.openEditorSettings"),
-    group: t("command.group.tools"),
-    icon: "settings",
-    run: () => openEditorSettingsPanel(toggleTool),
-  };
-  return [
-    ...createCommands,
-    ...toolCommands,
-    openEditorSettingsCommand,
-    ...layoutAndViewCommands(api, theme, toggleTheme, t),
-    ...undoRedoCommands(undoStack, t),
-  ];
-}
-
-/** MemoriaViva is listed only while memory is in force and the interface offers it (#4846). */
-export function withoutMemoria(commands: readonly Command[]): readonly Command[] {
-  return commands.filter((command) => command.id !== "open-memoria");
-}
-
 export function openModelSettingsPanel(api: WorkspaceApi): void {
   // add is the existing singleton-aware open/focus operation and records window lifecycle evidence.
   api.add("settings", { initialTab: "models" });
-}
-
-function openEditorSettingsPanel(toggleTool: (type: WindowType) => void): void {
-  toggleTool("settings");
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(OPEN_EDITOR_SETTINGS_EVENT));
-  }
 }
 
 // S3358 — the two deep-linked tool routes each map to a fixed singleton window type.
@@ -3373,7 +3229,7 @@ function AppShellInner(): ReactNode {
     };
   }, [managePods, ws.api]);
 
-  const openEditorSettings = useCallback((): void => openEditorSettingsPanel(onTool), [onTool]);
+  const openEditorSettings = useCallback((): void => openEditorSettingsPanel(ws.api), [ws.api]);
   // Lets the editor's own capturing keydown listener (EditorWidget.tsx) invoke the shell action
   // directly, so command and settings shortcuts work while the cursor is inside Monaco. The shell keeps
   // ownership of opening the window and selecting its tab; the editor only owns chord recognition.
@@ -3465,10 +3321,6 @@ function AppShellInner(): ReactNode {
     };
   }, []);
 
-  const commands = useMemo(() => {
-    const all = buildAppShellCommands(ws.api, onTool, pick, theme, toggleTheme, undoStack, t);
-    return memoryAllowed ? all : withoutMemoria(all);
-  }, [ws.api, onTool, pick, t, theme, toggleTheme, undoStack, memoryAllowed]);
   const activeEditorHost =
     active?.type === "editor" && active.id.length > 0 ? (editorHosts.get(active.id) ?? null) : null;
   const configuredModelsAvailable = session.configuredModelsAvailable ?? session.models.length > 0;
@@ -3605,7 +3457,13 @@ function AppShellInner(): ReactNode {
                     )}
                     {commandPaletteOpen ? (
                       <CommandPalette
-                        appCommands={commands}
+                        api={ws.api}
+                        toggleTool={onTool}
+                        openPalettePick={pick}
+                        theme={theme}
+                        toggleTheme={toggleTheme}
+                        undoStack={undoStack}
+                        memoryAllowed={memoryAllowed}
                         editorHost={activeEditorHost}
                         shortcutLabels={shellShortcutState.labels}
                         opener={commandPaletteOpener}

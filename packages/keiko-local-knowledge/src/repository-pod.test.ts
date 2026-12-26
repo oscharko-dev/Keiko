@@ -84,6 +84,22 @@ function countingAdapter(): CountingAdapter {
   return { adapter, calls: () => calls };
 }
 
+// A log sink that resolves once a refresh reports that it waits for another one.
+function waitingRefresh(): { readonly logSink: KnowledgeLogSink; readonly waiting: Promise<void> } {
+  let report = (): void => undefined;
+  const waiting = new Promise<void>((resolve) => {
+    report = resolve;
+  });
+  return {
+    waiting,
+    logSink: {
+      write: (event): void => {
+        if (event.op === "indexing.source.refresh-turn") report();
+      },
+    },
+  };
+}
+
 function writeFixture(): void {
   // realpathSync collapses a symlinked tmpdir prefix (macOS: /var -> /private/var) so every
   // absolute path this suite builds by joining onto `repositoryRoot` matches, byte-for-byte, the
@@ -237,6 +253,68 @@ describe("repository_pod_runs ledger table", () => {
 });
 
 describe("repository pod prune", () => {
+  it.each([
+    [
+      "the run's own id",
+      { correlationId: "caller-refresh" },
+      { runId: "waiting-run" },
+      "waiting-run",
+    ],
+    ["the caller's id", { correlationId: "caller-refresh" }, {}, "caller-refresh"],
+  ] as const)("logs a refresh's wait under %s", async (_name, ids, input, expected) => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    const logged: (string | undefined)[] = [];
+    const logSink: KnowledgeLogSink = {
+      write: (event): void => {
+        if (event.op === "indexing.source.refresh-turn") logged.push(event.correlationId);
+      },
+    };
+
+    await Promise.all([
+      refreshRepositoryPod(deps, { runId: "first-run" }),
+      refreshRepositoryPod({ ...deps, ...ids, logSink }, input),
+    ]);
+
+    expect(logged).toStrictEqual([expected, expected]);
+  });
+
+  it("keeps a file that a newer refresh restored while the older one was still scanning", async () => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    await refreshRepositoryPod(deps, { runId: "initial-scan" });
+    const path = join(repositoryRoot, "src", "app.ts");
+    unlinkSync(path);
+    const read = nodeWorkspaceFs.openFileReader;
+    if (read === undefined) throw new Error("Missing file reader");
+    const queued = waitingRefresh();
+    let newer: ReturnType<typeof refreshRepositoryPod> | undefined;
+    const workspaceFs: typeof nodeWorkspaceFs = {
+      ...nodeWorkspaceFs,
+      openFileReader: async (...args): ReturnType<typeof read> => {
+        if (newer === undefined && args[0] === join(repositoryRoot, "src", "service.py")) {
+          writeFileSync(path, "export const current = true;", "utf8");
+          newer = refreshRepositoryPod(
+            { ...deps, logSink: queued.logSink },
+            { runId: "newer-scan" },
+          );
+          // Either the newer refresh runs now, or it says that it waits for this one.
+          await Promise.race([newer, queued.waiting]);
+        }
+        return read(...args);
+      },
+    };
+
+    await refreshRepositoryPod({ ...deps, workspaceFs }, { runId: "older-scan" });
+    const latest = await newer;
+
+    expect(latest?.run.counts.addedFiles).toBe(1);
+    expect(vectorIds("src/app.ts").length).toBeGreaterThan(0);
+    expect(readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).has("src/app.ts")).toBe(
+      true,
+    );
+  });
+
   it("asks which model questions are asked with while it re-indexes", async () => {
     createShell();
     const adapter = countingAdapter();

@@ -3526,7 +3526,8 @@ describe("portable runtime package scripts", () => {
     );
     // The resource compiler is resolved to an absolute path from the imported vcvars PATH and
     // spawned directly — never looked up implicitly by a bare `run("rc", ...)` (#3075).
-    expect(source).toContain('windowsToolFromPath(env.PATH, "rc.exe")');
+    expect(source).toContain('windowsMsvcToolFromPath(env.PATH, "rc.exe")');
+    expect(source).toContain("assertWindowsRuntimeResourceCompiler(env, resourceCompiler)");
     expect(source).toContain("windowsLauncherResourceSource()");
   });
 

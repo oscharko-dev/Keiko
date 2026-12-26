@@ -60,6 +60,18 @@ function ProtectionLink({
   );
 }
 
+/** Hands the focus on when the message with this id leaves the page with the focus inside it. */
+export function useFocusHandover(id: string, focusAfter: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(
+    () => (): void => {
+      // Runs just before the message is taken off the page, while the focus is still inside it.
+      if (document.getElementById(id)?.contains(document.activeElement) === true)
+        focusAfter.current?.focus();
+    },
+    [id, focusAfter],
+  );
+}
+
 /** The notice itself. The caller decides when it shows. */
 export function CodingWorkbenchProtectionNotice({
   protection,
@@ -73,14 +85,7 @@ export function CodingWorkbenchProtectionNotice({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const id = useId();
-  useLayoutEffect(
-    () => (): void => {
-      // Runs just before the notice is taken off the page, while the focus is still inside it.
-      if (document.getElementById(id)?.contains(document.activeElement) === true)
-        focusAfter.current?.focus();
-    },
-    [id, focusAfter],
-  );
+  useFocusHandover(id, focusAfter);
   return (
     <InlineMessage
       id={id}

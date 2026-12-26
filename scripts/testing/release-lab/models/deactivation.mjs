@@ -69,7 +69,7 @@ export async function acceptAfterCheck(desktop, barrier) {
   await row.getByRole("button", { name: "More actions for " + barrier.modelId }).click();
   const [response] = await Promise.all([
     page.waitForResponse((item) => item.url().endsWith("/api/gateway/readiness/deactivation")),
-    page.getByRole("menuitem", { name: "Deactivate", exact: true }).click(),
+    page.getByRole("menuitem", { name: /^Deactivate/u }).click(),
   ]);
   assertReleased(response.status());
   await expect(row.getByRole("button", { name: "Activate", exact: true })).toBeVisible();

@@ -216,7 +216,13 @@ function useRunStatusRefresh(
   }, [refreshRun, established]);
   useRunRereadOnReturn(refreshRun);
   const run = state.run.value;
-  usePendingRunRefresh(pendingCodingWorkbenchAdmission(state.mutation), refreshRun);
+  // A start that waits for the person's answer has no run to find yet.
+  usePendingRunRefresh(
+    state.mutation.unprotectedReason === undefined
+      ? pendingCodingWorkbenchAdmission(state.mutation)
+      : undefined,
+    refreshRun,
+  );
   useProcessEndRefresh(run?.processEnd === undefined ? undefined : run.runId, refreshRun);
   usePostRunDescriptionRefresh(run, refreshRun);
 }

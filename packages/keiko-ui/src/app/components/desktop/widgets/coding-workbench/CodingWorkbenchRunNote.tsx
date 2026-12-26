@@ -267,6 +267,15 @@ function retryWithComposer(run: EndedRun): void {
   });
 }
 
+// A Retry held for the person's answer (ADR-0043 D21) starts nothing yet, so it does not say so.
+function retryIsStarting({ mutation }: CodingWorkbenchRuntimeState): boolean {
+  return (
+    mutation.status === "pending" &&
+    mutation.kind === "retry" &&
+    mutation.unprotectedReason === undefined
+  );
+}
+
 function retryIsPending(state: CodingWorkbenchRuntimeState): boolean {
   return state.mutation.status === "pending" && state.mutation.kind === "retry";
 }
@@ -354,7 +363,7 @@ function RetryWords({ run }: { readonly run: EndedRun }): ReactNode {
         aria-atomic="true"
         aria-label={t("codingWorkbench.recovery.title")}
       >
-        {retryIsPending(state)
+        {retryIsStarting(state)
           ? (startupMemoryWaitLabel(snapshot.startupMemoryWait, t) ??
             t("codingWorkbench.recovery.retryPending"))
           : null}

@@ -3,6 +3,7 @@ import { GITHUB_ISSUE_REFERENCE_MAX_CHARS } from "./github-issue-reference.js";
 import { CODING_WORKBENCH_RUNTIME_EVENT_KINDS } from "./coding-workbench.js";
 import { CODING_WORKBENCH_RUNTIME_FAILURE_CODES } from "./coding-workbench-runtime-constants.js";
 import {
+  CODING_WORKBENCH_UNPROTECTED_REASONS,
   CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_AGENTS,
   CODING_WORKBENCH_BUILT_IN_COMMAND_NAMES,
@@ -764,6 +765,32 @@ describe("Coding Workbench runtime API contracts", () => {
     ]) {
       expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, ...invalid }).ok).toBe(false);
     }
+  });
+
+  it("admits the open question about unprotected checks only with a known reason on a run", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      state: "running",
+      revision: 2,
+      updatedAt: AT,
+      runId: "run-1",
+    };
+    for (const unprotectedCheck of CODING_WORKBENCH_UNPROTECTED_REASONS)
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, unprotectedCheck }).ok).toBe(
+        true,
+      );
+    for (const unprotectedCheck of [true, "", "missing", null])
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, unprotectedCheck }).ok).toBe(
+        false,
+      );
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({
+        ...snapshot,
+        state: "idle",
+        runId: undefined,
+        unprotectedCheck: "blocked",
+      }).ok,
+    ).toBe(false);
   });
 
   it("admits only a true incomplete-restoration marker on an identified run", () => {

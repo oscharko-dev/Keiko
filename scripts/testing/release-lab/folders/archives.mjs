@@ -581,6 +581,7 @@ function publishedStandaloneMetadata(directory, name) {
 }
 
 export async function verifyPublishedPairs(directory, root, pairs, version) {
+  check(pairs.length > 0, "standalone-release-matrix");
   const manifests = [];
   for (const pair of pairs)
     manifests.push(await verifyPublishedPair(directory, root, pair, version));

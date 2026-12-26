@@ -618,6 +618,87 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(hint).toHaveTextContent(/The pod answers with the current model/u);
   });
 
+  it("shows no red in Technical details when the search model, not a file, failed", async () => {
+    const user = userEvent.setup();
+    const data: CapsuleDetailData = {
+      ...PARTLY_READ,
+      // The passages the model did not take have no vectors.
+      health: { ...PARTLY_READ.health, chunkCount: 6, vectorCount: 4 } as CapsuleHealth,
+      indexingJobs: [
+        { ...PARTLY_READ_SEARCH_MODEL.indexingJobs[0], status: "succeeded", finishedAt: 2 },
+        {
+          ...MODEL_CHANGED_UNDER_RUN.indexingJobs[0],
+          id: "job-stopped",
+          failedDocuments: 0,
+        },
+      ] as unknown as CapsuleDetailData["indexingJobs"],
+    };
+    const { container } = render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    await user.click(await screen.findByText("Technical details"));
+    expect(screen.getAllByText("Completed, some documents not processed")[0]).toBeVisible();
+    expect(screen.getByText("0 failed")).not.toHaveClass("lkd-count-fail");
+    expect(container.querySelector('[data-tone="danger"]')).toBeNull();
+  });
+
+  it("shows no red for passages still without vectors after a run nobody's file stopped", async () => {
+    const user = userEvent.setup();
+    const data: CapsuleDetailData = {
+      ...PARTLY_READ,
+      health: {
+        ...PARTLY_READ.health,
+        failedDocuments: 0,
+        chunkCount: 6,
+        vectorCount: 4,
+      } as CapsuleHealth,
+      indexingJobs: [
+        { id: "job-paused", status: "cancelled", startedAt: 1, finishedAt: 2 },
+      ] as unknown as CapsuleDetailData["indexingJobs"],
+    };
+    const { container } = render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    await user.click(await screen.findByText("Technical details"));
+    expect(container.querySelector('[data-tone="danger"]')).toBeNull();
+  });
+
+  it("keeps a file that could not be read red in Technical details", async () => {
+    const user = userEvent.setup();
+    const data: CapsuleDetailData = {
+      ...PARTLY_READ,
+      health: { ...PARTLY_READ.health, chunkCount: 6, vectorCount: 4 } as CapsuleHealth,
+      indexingJobs: [
+        {
+          ...PARTLY_READ_SEARCH_MODEL.indexingJobs[0],
+          status: "succeeded",
+          finishedAt: 2,
+          lastError: { code: "PARSE_FAILED", message: "unreadable" },
+        },
+      ] as unknown as CapsuleDetailData["indexingJobs"],
+    };
+    const { container } = render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    await user.click(await screen.findByText("Technical details"));
+    expect(screen.getByText("2 failed")).toHaveClass("lkd-count-fail");
+    const red = [...container.querySelectorAll('[data-tone="danger"]')].map(
+      (element) => element.className,
+    );
+    // The card of indexed documents, the card of missing vectors, the vector coverage and the
+    // index notice.
+    expect(red).toHaveLength(4);
+  });
+
+  it("counts restored documents as not processed in Technical details too", async () => {
+    const user = userEvent.setup();
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(MODEL_CHANGED_UNDER_RUN)} />);
+    await user.click(await screen.findByText("Technical details"));
+    const details = within(await technicalDetails());
+    for (const id of ["index", "jobs"]) {
+      const summary = details.getByTestId(`pod-tech-${id}`).querySelector("summary");
+      if (summary === null) throw new Error(`row ${id} has no summary`);
+      await user.click(summary);
+    }
+    expect(details.getByText("2 not processed, 0 skipped")).toBeVisible();
+    expect(details.getByText("2 not processed")).toBeVisible();
+    expect(details.queryByText(/\d+ failed/u)).toBeNull();
+  });
+
   // The run was refused before it read a document: the two files were unreadable in an earlier run.
   describe("when the run stopped before its first document", () => {
     const stoppedEarly = (

@@ -1,4 +1,8 @@
-import { defineActivityLogOperation } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 export const CODING_RUNTIME_TOOL_RESULT_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -353,8 +357,9 @@ export const RUNTIME_CONFINEMENT_SPAWNED_OPERATION = defineActivityLogOperation(
       required: false,
       values: ["read-write"],
     },
-    // #4068: the directories granted to a confined Windows tree's own SID (runtime, private
-    // state), and whether a managed worktree was readable through its capability. Counts only.
+    // #4068: the directories granted to a confined Windows tree's own SID (private state, the
+    // supervisor copy and, for the one launch that rewrites their entries, the runtime and
+    // ripgrep), and whether the workspace was readable through its capability. Counts only.
     windowsTreeGrantCount: { type: "integer", dataClass: "count", required: false },
     windowsWorktreeAccess: {
       type: "string",
@@ -370,6 +375,46 @@ export const RUNTIME_CONFINEMENT_SPAWNED_OPERATION = defineActivityLogOperation(
   proofIds: ["runtime.confinement.spawned.emitted-line"],
   releaseImpact: "patch",
 });
+
+// The time between a run's policy and its confined process was not accounted for.
+export const RUNTIME_LAUNCH_PHASE_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.launch.phase-settled",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.codingRuntimeActivityOperations.recordLaunchPhase",
+  fields: {
+    phase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["payload-attestation", "supervisor-preparation", "tree-spawn"],
+    },
+    durationMs: { type: "integer", dataClass: "duration", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["runtime-confinement"],
+  proofIds: ["coding-runtime.launch.phase-settled.emitted-line"],
+  releaseImpact: "patch",
+});
+
+export function recordLaunchPhase(
+  sink: ServerLogSink,
+  runId: string,
+  phase: "payload-attestation" | "supervisor-preparation" | "tree-spawn",
+  startedAtMs: number,
+): void {
+  sink.write(
+    activityLogEvent(
+      RUNTIME_LAUNCH_PHASE_OPERATION,
+      { correlationId: runId },
+      { phase, durationMs: Math.max(0, Date.now() - startedAtMs) },
+    ),
+  );
+}
 
 // #4068 B1 crash rule: a confined Windows launch that found no other live run removed the tree
 // entries crashed supervisors left on its granted directories; since #4495 it also removes the

@@ -58,6 +58,7 @@ import {
   type CodingWorkbenchRuntimeState,
   type CodingWorkbenchRuntimeStateAction,
 } from "./coding-workbench-live-state";
+import { waitForUnprotectedAnswer } from "./unprotected-choice";
 import { useWorkbenchSlot } from "./workbench-slot";
 
 type RuntimeDispatch = Dispatch<CodingWorkbenchRuntimeStateAction>;
@@ -94,6 +95,8 @@ export interface RuntimeMutationActions {
   readonly start: (taskIntent: string, options: CodingWorkbenchStartOptions) => Promise<void>;
   /** Gives up a start that has no run yet; the server then creates none (#4271). */
   readonly cancelStart: () => void;
+  /** The person left the task: a start that needs their answer leaves with it. */
+  readonly leaveStart: () => void;
   readonly decideApproval: (decision: CodingWorkbenchRuntimeApprovalDecision) => Promise<void>;
   readonly stop: () => Promise<void>;
   readonly takeover: () => Promise<void>;
@@ -604,6 +607,10 @@ interface PendingMutation {
   readonly controller: AbortController;
   requestId?: string;
   predecessorId?: string;
+  /** The person left the task this start belongs to. */
+  left?: true;
+  /** The start waits for the person's answer about the Windows sandbox. */
+  asking?: true;
 }
 
 function wasPreempted(signal: AbortSignal): boolean {
@@ -715,6 +722,78 @@ function refuseStartWithoutTask(
   throw refusal;
 }
 
+/**
+ * Sends the request. A start the server holds back for the person's word on working without the
+ * Windows sandbox stays pending while the Workbench asks, and is sent again after a yes. A no
+ * resolves without a run, and so does a start whose task the person has left: a yes given in
+ * another task must not send its prompt. Every further round needs another answer, so this never
+ * spins.
+ */
+async function runOncePersonAllows(
+  { dispatch }: RuntimeMutationQueueInput,
+  entry: PendingMutation,
+  { requestId, run }: CodingWorkbenchMutationCommand,
+): Promise<CodingWorkbenchRuntimeSnapshot | undefined> {
+  const { signal } = entry.controller;
+  for (;;) {
+    try {
+      return await run(signal);
+    } catch (error) {
+      const { unprotectedReason } = codingWorkbenchRuntimeApiError(error);
+      if (unprotectedReason === undefined || wasPreempted(signal)) throw error;
+      if (entry.left === true) return undefined;
+      entry.asking = true;
+      dispatch({ kind: "mutation-unprotected", requestId, reason: unprotectedReason });
+      const decision = await waitForUnprotectedAnswer(requestId, signal);
+      delete entry.asking;
+      if (decision === "decline") return undefined;
+      dispatch({ kind: "mutation-unprotected", requestId });
+    }
+  }
+}
+
+// The person chose not to start. That is a start given up, not a failure: the draft stays. The
+// server asks before it creates a run; only where the launch itself met the blocked helper does an
+// ended run exist, so the window reads what is there.
+function endDeclinedStart(
+  { dispatch, refreshRun }: RuntimeMutationQueueInput,
+  entry: PendingMutation,
+): void {
+  reportCodingWorkbenchInteraction(
+    { interaction: "start-cancelled" },
+    entry.requestId,
+    entry.predecessorId,
+  );
+  dispatch({ kind: "mutation-cancelled" });
+  void refreshRun(true);
+}
+
+async function acknowledgeMutation(
+  context: RuntimeMutationQueueInput,
+  { kind, controller: { signal } }: PendingMutation,
+  command: CodingWorkbenchMutationCommand,
+  snapshot: CodingWorkbenchRuntimeSnapshot,
+): Promise<void> {
+  const installed = await applyMutationResult(context, command, snapshot, signal);
+  if (wasPreempted(signal)) return;
+  refuseStartWithoutTask(kind, snapshot);
+  // The run the response acknowledged, whichever run the re-read above went on to show.
+  context.dispatch({
+    kind: "mutation-complete",
+    ...(snapshot.runId === undefined ? {} : { acknowledgedRunId: snapshot.runId }),
+  });
+  // A read during a Retry carries only its wait, never the successor, so the run the Retry
+  // started is read once the Retry is over (#4630). Until then the old run offers no Start.
+  if (kind === "retry" && !installed)
+    await untilPreempted(context.refreshRun(false, command.requestId), signal);
+}
+
+function bindAttempt(entry: PendingMutation, command: CodingWorkbenchMutationCommand): void {
+  entry.requestId = command.requestId;
+  if (entry.kind === "retry" && command.expected !== undefined)
+    entry.predecessorId = command.expected.runId;
+}
+
 async function runMutation(
   context: RuntimeMutationQueueInput,
   entry: PendingMutation,
@@ -729,24 +808,14 @@ async function runMutation(
   // The attempt a late failure is bound to, so it never lands on whatever the window shows later.
   try {
     const command = prepare(context.stateRef.current);
-    entry.requestId = command.requestId;
-    if (kind === "retry" && command.expected !== undefined)
-      entry.predecessorId = command.expected.runId;
+    bindAttempt(entry, command);
     context.dispatch({ kind: "mutation-start", mutation: kind, requestId: command.requestId });
-    const snapshot = await command.run(signal);
-    if (wasPreempted(signal)) return;
-    const installed = await applyMutationResult(context, command, snapshot, signal);
-    if (wasPreempted(signal)) return;
-    refuseStartWithoutTask(kind, snapshot);
-    // The run the response acknowledged, whichever run the re-read above went on to show.
-    context.dispatch({
-      kind: "mutation-complete",
-      ...(snapshot.runId === undefined ? {} : { acknowledgedRunId: snapshot.runId }),
-    });
-    // A read during a Retry carries only its wait, never the successor, so the run the Retry
-    // started is read once the Retry is over (#4630). Until then the old run offers no Start.
-    if (kind === "retry" && !installed)
-      await untilPreempted(context.refreshRun(false, command.requestId), signal);
+    const snapshot = await runOncePersonAllows(context, entry, command);
+    if (snapshot === undefined) {
+      endDeclinedStart(context, entry);
+      return;
+    }
+    if (!wasPreempted(signal)) await acknowledgeMutation(context, entry, command, snapshot);
   } catch (error) {
     reportMutationFailure(error, signal);
     await failMutation(context, error, signal, entry.requestId);
@@ -762,6 +831,7 @@ type EnqueueMutation = (
 interface RuntimeMutationQueue {
   readonly enqueueMutation: EnqueueMutation;
   readonly cancelStart: () => void;
+  readonly leaveStart: () => void;
 }
 
 /**
@@ -841,6 +911,13 @@ function useRuntimeMutationQueue(input: RuntimeMutationQueueInput): RuntimeMutat
   const cancelStart = useCallback((): void => {
     cancelPendingStart({ stateRef, refreshRun, dispatch }, pending, schedule);
   }, [dispatch, pending, refreshRun, schedule, stateRef]);
+  // The person leaves the task: a start the server holds for their answer was never admitted and is
+  // given up; one still on its way is given up when the server asks, and goes on when it does not.
+  const leaveStart = useCallback((): void => {
+    const entries = [...pending];
+    for (const entry of entries) entry.left = true;
+    if (entries.some((entry) => entry.asking === true)) cancelStart();
+  }, [cancelStart, pending]);
   const enqueueMutation = useCallback<EnqueueMutation>(
     (kind, prepare, preempting = false): Promise<void> => {
       const entry: PendingMutation = { kind, controller: new AbortController() };
@@ -859,13 +936,13 @@ function useRuntimeMutationQueue(input: RuntimeMutationQueueInput): RuntimeMutat
     },
     [dispatch, pending, refreshRun, stateRef],
   );
-  return { enqueueMutation, cancelStart };
+  return { enqueueMutation, cancelStart, leaveStart };
 }
 
 export function useCodingWorkbenchRuntimeMutations(
   input: RuntimeMutationQueueInput,
 ): RuntimeMutationActions {
-  const { enqueueMutation, cancelStart } = useRuntimeMutationQueue(input);
+  const { enqueueMutation, cancelStart, leaveStart } = useRuntimeMutationQueue(input);
   const workbenchSlot = useWorkbenchSlot();
   const start = useCallback(
     (taskIntent: string, options: CodingWorkbenchStartOptions): Promise<void> =>
@@ -940,6 +1017,7 @@ export function useCodingWorkbenchRuntimeMutations(
   return {
     start,
     cancelStart,
+    leaveStart,
     decideApproval,
     stop,
     takeover,

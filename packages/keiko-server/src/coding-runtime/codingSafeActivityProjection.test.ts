@@ -1457,6 +1457,11 @@ describe("bounded coding safe-activity projection", () => {
       { state: "running", settle: true },
       { refusedFromState: "succeeded", refusedToState: "running", refusedSignalSource: "keiko" },
     ],
+    [
+      "Keiko's own signal put on a message",
+      { messageId: "msg_answer", state: "pending", keikoVerdict: true },
+      { refusedFromState: "running", refusedToState: "pending", refusedSignalSource: "keiko" },
+    ],
   ] as const)("names the refused transition of %s", (_case, refused, expected) => {
     const activityLog = createBufferedServerLogSink();
     const projection = createCodingSafeActivityProjection({
@@ -1484,6 +1489,7 @@ describe("bounded coding safe-activity projection", () => {
       projection.ingest(RUN_ID, {
         kind: "tool",
         ...("messageId" in refused ? { messageId: refused.messageId } : {}),
+        ...("keikoVerdict" in refused ? { keikoVerdict: refused.keikoVerdict } : {}),
         callId: "call_private_id",
         state: refused.state,
         occurredAt: "2026-07-18T17:00:00.004Z",

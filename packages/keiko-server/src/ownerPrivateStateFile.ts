@@ -17,6 +17,10 @@ import {
   type WindowsOwnerPrivateFacts,
   type WindowsOwnerPrivateInspection,
 } from "@oscharko-dev/keiko-security/windows-owner-private";
+import {
+  WINDOWS_ATOMIC_RENAME_BACKOFF_MS,
+  WINDOWS_ATOMIC_RENAME_STATE_FILE_BACKOFF_MS,
+} from "@oscharko-dev/keiko-security/fs-atomic-rename";
 import { isWindowsLocalDriveFilePath } from "./windowsHostPath.js";
 
 /**
@@ -58,12 +62,28 @@ export type OwnerCheckGap = (typeof OWNER_CHECK_GAPS)[number];
 
 /**
  * Refused because the check has no answer for the file, not because it found the file open to others.
- * Every reader refuses it like any other file; only `readActivationRecordFile` reads on.
+ * Every reader refuses it like any other file; only `readModelMemoryFile` reads on.
  */
 export class OwnerPrivateFileUnproven extends OwnerPrivateFileRefused {
   public constructor(public readonly gap: OwnerCheckGap) {
     super("not-owner-private");
     this.name = "OwnerPrivateFileUnproven";
+  }
+}
+
+/** Refused because the name pointed to another file while it was checked: a new try may succeed. */
+export class OwnerPrivateFileReplaced extends OwnerPrivateFileRefused {
+  public constructor() {
+    super("not-owner-private");
+    this.name = "OwnerPrivateFileReplaced";
+  }
+}
+
+/** A file that could not be read just now, after every try. Nothing is known about its content. */
+export class ModelMemoryFileUnread extends Error {
+  public constructor(cause: unknown) {
+    super("model-memory-file-unread", { cause });
+    this.name = "ModelMemoryFileUnread";
   }
 }
 
@@ -90,42 +110,84 @@ export function readOwnerPrivateFile(path: string, maxBytes: number): Buffer | u
   return ownerPrivateReaderFor([path]).read(path, maxBytes);
 }
 
-export interface ActivationRecordBytes {
+export interface ModelMemoryBytes {
   readonly bytes: Buffer;
   /** Set when the owner check had no answer and the content is used without it. */
   readonly ownerCheck?: OwnerCheckGap | undefined;
 }
 
 /**
- * The record of activated models, and no other file (ADR-0171 D2): when the owner check has no answer,
- * its content is used without one, so a PC that refuses or delays PowerShell does not forget every
- * activation. The record holds digests only, and each entry must still match the installation, the
- * connection and the credential. A file the check found not private stays refused.
+ * The files that remember a person's models, and no other file (ADR-0171 D2): the record of
+ * activated models and the model chosen last on each surface. When the owner check has no answer, their content is
+ * used without one, so a PC that refuses or delays PowerShell does not forget the models. They hold
+ * digests only, and their readers accept nothing that does not match the configured models. A file
+ * the check found not private stays refused.
+ *
+ * A file another program holds for a moment is read again; `start` may wait longer for it than a
+ * request. One that stays unreadable throws `ModelMemoryFileUnread`.
  */
-export function readActivationRecordFile(
+export function readModelMemoryFile(
   path: string,
   maxBytes: number,
-): ActivationRecordBytes | undefined {
-  try {
-    const bytes = readOwnerPrivateFile(path, maxBytes);
-    return bytes === undefined ? undefined : { bytes };
-  } catch (error) {
-    if (!(error instanceof OwnerPrivateFileUnproven)) throw error;
-    const bytes = readChecked(path, maxBytes, namedFileCheck);
-    return bytes === undefined ? undefined : { bytes, ownerCheck: error.gap };
+  when: "start" | "request",
+): ModelMemoryBytes | undefined {
+  assertOwnerPrivateHostPath(path, process.platform);
+  const waits =
+    when === "start"
+      ? WINDOWS_ATOMIC_RENAME_BACKOFF_MS
+      : WINDOWS_ATOMIC_RENAME_STATE_FILE_BACKOFF_MS;
+  let last: unknown;
+  let replaced = false;
+  for (const wait of waits) {
+    pauseFor(wait);
+    try {
+      return readModelMemoryOnce(path, maxBytes);
+    } catch (error) {
+      if (isFinalRefusal(error)) throw error;
+      last = error;
+      // Every such try starts a new inspection, so a name that keeps changing gets one more, not all.
+      if (error instanceof OwnerPrivateFileReplaced) {
+        if (replaced) break;
+        replaced = true;
+      }
+    }
   }
+  throw new ModelMemoryFileUnread(last);
+}
+
+/** A refusal that reading again cannot change; a file replaced meanwhile is worth another read. */
+function isFinalRefusal(error: unknown): boolean {
+  return error instanceof OwnerPrivateFileRefused && !(error instanceof OwnerPrivateFileReplaced);
+}
+
+function pauseFor(waitMs: number): void {
+  if (waitMs > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+}
+
+function readModelMemoryOnce(path: string, maxBytes: number): ModelMemoryBytes | undefined {
+  let ownerCheck: OwnerCheckGap | undefined;
+  const bytes = readChecked(path, maxBytes, (named) => {
+    const check = ownerPrivateCheckFor([named]);
+    return (descriptor, stat): void => {
+      try {
+        check(named)(descriptor, stat);
+      } catch (error) {
+        if (!(error instanceof OwnerPrivateFileUnproven)) throw error;
+        assertNamedFile(named, descriptor);
+        ownerCheck = error.gap;
+      }
+    };
+  });
+  return bytes === undefined ? undefined : { bytes, ownerCheck };
 }
 
 // Without the inspection nothing binds the descriptor to the name, and Windows opens through a link:
 // the opened file must still be the regular file at this path.
-function namedFileCheck(path: string): OwnerPrivateCheck {
-  return (descriptor) => {
-    const named = lstatSync(path, { bigint: true });
-    if (!named.isFile()) throw new OwnerPrivateFileRefused("not-regular-file");
-    const opened = fstatSync(descriptor, { bigint: true });
-    if (named.dev !== opened.dev || named.ino !== opened.ino)
-      throw new OwnerPrivateFileRefused("not-owner-private");
-  };
+function assertNamedFile(path: string, descriptor: number): void {
+  const named = lstatSync(path, { bigint: true });
+  if (!named.isFile()) throw new OwnerPrivateFileRefused("not-regular-file");
+  const opened = fstatSync(descriptor, { bigint: true });
+  if (named.dev !== opened.dev || named.ino !== opened.ino) throw new OwnerPrivateFileReplaced();
 }
 
 /**
@@ -137,16 +199,22 @@ export function ownerPrivateReaderFor(
   options: OwnerPrivateReaderOptions = {},
 ): OwnerPrivateReader {
   const platform = options.platform ?? process.platform;
-  const check =
-    platform === "win32"
-      ? windowsCheck(paths, options.inspect ?? inspectWindowsOwnerPrivateFiles)
-      : posixCheck;
+  const check = ownerPrivateCheckFor(paths, options);
   return {
     read: (path, maxBytes): Buffer | undefined => {
       assertOwnerPrivateHostPath(path, platform);
       return readChecked(path, maxBytes, check);
     },
   };
+}
+
+function ownerPrivateCheckFor(
+  paths: readonly string[],
+  options: OwnerPrivateReaderOptions = {},
+): (path: string) => OwnerPrivateCheck {
+  return (options.platform ?? process.platform) === "win32"
+    ? windowsCheck(paths, options.inspect ?? inspectWindowsOwnerPrivateFiles)
+    : posixCheck;
 }
 
 function readChecked(
@@ -237,6 +305,7 @@ function assertInspectedPrivate(
   if (facts.kind === "unavailable") throw new OwnerPrivateFileUnproven("inconclusive");
   const verdict = windowsOwnerPrivateVerdict(facts, principal, opened);
   if (verdict.kind === "owner-private") return;
+  if (verdict.reason === "replaced") throw new OwnerPrivateFileReplaced();
   throw new OwnerPrivateFileRefused(
     verdict.reason === "not-regular-file" ? "not-regular-file" : "not-owner-private",
   );
@@ -278,7 +347,7 @@ function windowsCheck(
 }
 
 // An inspection that cannot run at all proves nothing: every file is refused (owner decision), and
-// only the record of activated models is then read without it (`readActivationRecordFile`).
+// only the files that remember models are then read without it (`readModelMemoryFile`).
 function inspectOrRefuse(
   paths: readonly string[],
   inspect: typeof inspectWindowsOwnerPrivateFiles,

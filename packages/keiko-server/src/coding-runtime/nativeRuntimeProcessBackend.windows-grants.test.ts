@@ -29,6 +29,8 @@ import {
   createNativeRuntimeProcessBackend,
   type NativeRuntimeHelperProcess,
 } from "./nativeRuntimeProcessBackend.js";
+import { recordLaunchPhase } from "./codingRuntimeActivityOperations.js";
+import { recordWindowsGatewayConfinementSpawned } from "./runtimeGatewayProcessSandbox.js";
 import {
   encodeLaunchPacket,
   encodeWindowsGatewayGrants,
@@ -328,6 +330,7 @@ describe("a confined Windows launch", () => {
       windowsTreeGrantCount: 3,
       windowsWorktreeAccess: "capability-read",
     });
+
     const serialized = JSON.stringify(activityLog.events);
     expect(serialized).not.toContain("keiko-windows-grants-");
     expect(serialized).not.toContain(CAPABILITY);
@@ -335,7 +338,11 @@ describe("a confined Windows launch", () => {
 
   // #4068 B1 crash rule: the supervisor's launch response states what its stale-grant sweep
   // removed; the host records it as counts, and records nothing for a sweep that found nothing.
-  function spawnConfined(persisted?: ServerLogSink): {
+  function spawnConfined(
+    persisted?: ServerLogSink,
+    grantsEnded: (applied: boolean) => void = () => undefined,
+    spawnRefused?: Error,
+  ): {
     readonly helper: FakeHelper;
     readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
   } {
@@ -368,18 +375,32 @@ describe("a confined Windows launch", () => {
           runtimeArtifactDigest: "c".repeat(64),
           modelProfileDigest: "d".repeat(64),
         }),
-        windowsFilesystemGrants: [
-          { path: join(paths.runtime, ".."), access: "read", principal: "tree" },
-          { path: paths.state, access: "modify", principal: "tree" },
-        ],
+        windowsFilesystemGrants: [{ path: paths.state, access: "modify", principal: "tree" }],
+        claimWindowsGrants: () => ({
+          grants: [{ path: join(paths.runtime, ".."), access: "read", principal: "tree" }],
+          ended: grantsEnded,
+        }),
         activityLog,
-        spawnHelper: () => helper,
+        spawnHelper: () => {
+          if (spawnRefused !== undefined) throw spawnRefused;
+          return helper;
+        },
       }),
       qualifications: [request.qualification],
       planSandbox: planWindowsGatewayRuntimeSandbox,
     });
     expect(supervisor.spawnOwnedTree(request)).toMatchObject({ ok: true });
     return { helper, activityLog };
+  }
+
+  function refusalAnswer(): Buffer {
+    const response = Buffer.alloc(14);
+    response.write("KRS1", 0, "ascii");
+    response.writeUInt16LE(1, 4);
+    response.writeUInt16LE(3, 6);
+    response.writeUInt32LE(2, 8);
+    response.writeUInt16LE(1, 12);
+    return response;
   }
 
   function answer(kind: number, words: readonly number[]): Buffer {
@@ -391,6 +412,32 @@ describe("a confined Windows launch", () => {
     words.forEach((word, index) => response.writeUInt32LE(word, 12 + 4 * index));
     return response;
   }
+
+  // The supervisor applies every grant before it answers a launch, and a refusal answers none.
+  it.each([
+    ["a launch", 1, [0, 0, 0, 0], true],
+    ["a refusal", 3, undefined, false],
+    ["no answer at all", 0, undefined, false],
+  ] as const)("tells after %s whether the grants were applied", async (_, kind, words, applied) => {
+    const ended = vi.fn();
+    const { helper, activityLog } = spawnConfined(undefined, ended);
+    expect(ended).not.toHaveBeenCalled();
+    // The claimed grant is part of the launch: private state, supervisor copy and the claim.
+    expect(
+      activityLog.events.find((event) => event.op === "runtime.confinement.spawned")?.extra,
+    ).toMatchObject({ windowsTreeGrantCount: 3 });
+    if (words !== undefined) helper.controlOutput.write(answer(kind, words));
+    else if (kind === 3) helper.controlOutput.write(refusalAnswer());
+    await new Promise((settle) => setImmediate(settle));
+    helper.emit("exit", 1);
+    expect(ended.mock.calls[0]).toEqual([applied]);
+  });
+
+  it("hands the claimed grants on when the supervisor could not be started", () => {
+    const ended = vi.fn();
+    expect(() => spawnConfined(undefined, ended, new Error("spawn refused"))).toThrow();
+    expect(ended).toHaveBeenCalledWith(false);
+  });
 
   // The launch response carries the sweeps' counts: stale tree entries (#4068) and the profiles of
   // runs whose supervisor is gone (#4495). Nothing is recorded for sweeps that found nothing.
@@ -565,4 +612,48 @@ describe("a confined Windows launch", () => {
       expect(JSON.stringify(activityLog.events)).not.toContain(paths.root);
     },
   );
+});
+
+describe("recordWindowsGatewayConfinementSpawned", () => {
+  it("reports worktree access only for the workspace, not for a kept runtime capability", () => {
+    const log = createBufferedServerLogSink();
+    const record = (workspaceRoot: string): unknown => {
+      recordWindowsGatewayConfinementSpawned(
+        log,
+        "run-4931",
+        createRuntimeGatewayConfinement({
+          gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
+          runId: "run-4931",
+          treeBindingId: "a".repeat(64),
+          envelopeDigest: "b".repeat(64),
+          runtimeArtifactDigest: "c".repeat(64),
+          modelProfileDigest: "d".repeat(64),
+          profile: "keiko-native",
+        }),
+        [{ principal: "capability", path: "C:\\keiko\\payload" }],
+        workspaceRoot,
+      );
+      return log.events.at(-1)?.extra;
+    };
+    expect(record("C:\\work")).toMatchObject({ windowsWorktreeAccess: "none" });
+    expect(record("C:\\keiko\\payload")).toMatchObject({
+      windowsWorktreeAccess: "capability-read",
+    });
+  });
+});
+
+describe("recordLaunchPhase", () => {
+  // Each step between the run's policy and its confined process has a duration.
+  it("records the step and how long it took, correlated to the run", () => {
+    const log = createBufferedServerLogSink();
+
+    recordLaunchPhase(log, "run-4931", "payload-attestation", Date.now() - 25);
+
+    const line = expectActivityLogProof(
+      "coding-runtime.launch.phase-settled.emitted-line",
+      formatActivityLogProofLine(log.events[0] ?? {}),
+    );
+    expect(line).toMatchObject({ correlationId: "run-4931", phase: "payload-attestation" });
+    expect(line.durationMs).toBeGreaterThanOrEqual(25);
+  });
 });

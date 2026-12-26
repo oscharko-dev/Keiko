@@ -1,0 +1,51 @@
+.cmpView {
+  container-type: inline-size;
+}
+
+.cmpPanes {
+  display: flex;
+  flex: 1;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+/* Each pane is the containing block of its own hidden labels (`visually-hidden` is positioned).
+   Without it a label far down in a pane scrolled the whole window, whose second scrollbar then took
+   its width from the list (#4894). */
+.cmpListPane,
+.cmpDetailPane {
+  position: relative;
+}
+
+.cmpListPane {
+  flex: 0 0 280px;
+  border-inline-end: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.cmpDetailPane {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-y: auto;
+}
+
+/* Beside the 280px list a narrower window leaves the detail pane too little for its words, so the
+   panes stack and each scrolls on its own (#4894). */
+@container (max-width: 559px) {
+  .cmpPanes {
+    flex-direction: column;
+  }
+
+  /* A fixed share each: a split that follows the content moves the clicked row out of sight. */
+  .cmpListPane {
+    flex: 3 1 0;
+    min-block-size: 0;
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--line);
+  }
+
+  .cmpDetailPane {
+    flex: 2 1 0;
+    min-block-size: 0;
+  }
+}

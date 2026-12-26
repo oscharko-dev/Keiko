@@ -62,7 +62,7 @@ function fixture(paths: readonly string[] = []): {
   const deps = buildUiHandlerDeps({
     configPath: undefined,
     evidenceDir: join(state, "evidence"),
-    uiDbPath: join(state, "ui.db"),
+    uiDbPath: join(state, "data", "ui.db"),
     env: { KEIKO_MEMORY_DIR: join(state, "memory"), KEIKO_OS_KEYCHAIN: "off" },
   });
   deps.store.createProject(root, "Fixture");

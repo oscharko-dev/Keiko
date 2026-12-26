@@ -4203,7 +4203,9 @@ describe("private OpenCode run control", () => {
       const text = (path: string): string =>
         readFileSync(new URL(`../../../../${path}`, import.meta.url), "utf8").replace(/\s+/gu, " ");
       const trust = text("docs/trust/what-leaves-your-machine.md");
-      expect(trust).toContain("Approved project checks can also run under your account");
+      expect(trust).toContain(
+        "Keiko asks you before a run or its project checks work under your account",
+      );
       expect(trust).not.toMatch(/Windows Workbench offers no general shell/iu);
       expect(text("docs/security-and-audit-boundaries.md")).toContain(
         "Switch to Build to edit files or request project checks",
@@ -10210,6 +10212,113 @@ describe("production OpenCode pending-spawn guard wiring", () => {
     expect(spawned).not.toHaveBeenCalled();
     await bridge.stop();
   });
+});
+
+it("settles an unreadable call the bridge gave up on under the id it named", async () => {
+  const settleTool = vi.fn();
+  const execute: CodingToolFacade["execute"] = () => new Promise(() => undefined);
+  const fixture = await startBridgeFixture(
+    { execute },
+    { requestDeadlineMs: 20, maxInFlight: 2 },
+    {
+      safeActivity: {
+        arm: vi.fn(),
+        clear: vi.fn(),
+        ingest: () => true,
+        recordDrops: vi.fn(),
+        beginTool: vi.fn(),
+        settleTool,
+      },
+    },
+  );
+  try {
+    await fixture.runtime.toolBridge.handle({
+      method: "POST",
+      headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+      body: JSON.stringify({ action: "edit", actionId: "ses_tool:call_slow" }),
+    });
+
+    expect(settleTool.mock.calls.map((call: readonly unknown[]) => call[0])).toMatchObject([
+      { actionId: "ses_tool:call_slow", state: "cancelled" },
+    ]);
+  } finally {
+    await fixture.stop();
+  }
+});
+
+it("settles an unreadable call whose facade failed under the id it named", async () => {
+  const settleTool = vi.fn();
+  const execute: CodingToolFacade["execute"] = () => Promise.reject(new Error("facade-down"));
+  const fixture = await startBridgeFixture(
+    { execute },
+    { requestDeadlineMs: 1_000, maxInFlight: 2 },
+    {
+      safeActivity: {
+        arm: vi.fn(),
+        clear: vi.fn(),
+        ingest: () => true,
+        recordDrops: vi.fn(),
+        beginTool: vi.fn(),
+        settleTool,
+      },
+    },
+  );
+  try {
+    await fixture.runtime.toolBridge.handle({
+      method: "POST",
+      headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+      body: JSON.stringify({ action: "edit", actionId: "ses_tool:call_thrown" }),
+    });
+
+    expect(settleTool.mock.calls.map((call: readonly unknown[]) => call[0])).toMatchObject([
+      { actionId: "ses_tool:call_thrown", state: "failed" },
+    ]);
+  } finally {
+    await fixture.stop();
+  }
+});
+
+it("settles a call whose arguments Keiko cannot take as failed, never as done", async () => {
+  const settleTool = vi.fn();
+  const execute: CodingToolFacade["execute"] = () =>
+    Promise.resolve({ status: "invalid", evidence: [] });
+  const fixture = await startBridgeFixture(
+    { execute },
+    { requestDeadlineMs: 1_000, maxInFlight: 2 },
+    {
+      safeActivity: {
+        arm: vi.fn(),
+        clear: vi.fn(),
+        ingest: () => true,
+        recordDrops: vi.fn(),
+        beginTool: vi.fn(),
+        settleTool,
+      },
+    },
+  );
+  try {
+    // The file is named without the digest the edit tool requires: nothing may be written.
+    await fixture.runtime.toolBridge.handle({
+      method: "POST",
+      headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+      body: JSON.stringify({
+        action: "edit",
+        actionId: "ses_tool:call_unparsed",
+        idempotencyKey: "unparsed-edit",
+        changeset: { patch: "", files: [{ file: "a.ts" }] },
+      }),
+    });
+
+    expect(settleTool.mock.calls.map((call: readonly unknown[]) => call[0])).toEqual([
+      expect.objectContaining({
+        actionId: "ses_tool:call_unparsed",
+        state: "failed",
+        presentation: expect.objectContaining({ failureOrigin: "invalid-arguments" }) as unknown,
+      }),
+    ]);
+  } finally {
+    await fixture.stop();
+  }
 });
 
 it("keeps real delegate admission private for duplicate and replay bridge responses", async () => {

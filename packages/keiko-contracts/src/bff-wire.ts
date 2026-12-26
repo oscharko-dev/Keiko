@@ -915,6 +915,8 @@ export interface DesktopChatCreateRequestWire {
   readonly projectPath?: string | undefined;
   readonly title?: string | undefined;
   readonly modelId?: string | undefined;
+  /** `modelId` is the model of the Chat that was open, not a model the person picked for this one. */
+  readonly modelCarriedOver?: true | undefined;
   readonly creationRequestId?: string | undefined;
 }
 
@@ -2138,8 +2140,20 @@ export interface GatewayModelsResponseWire {
   readonly models: ModelCapability[];
   /** The embedding model every Knowledge Pod, repository search and memory binds (#4821). */
   readonly embeddingModelId?: string;
+  /** The model a new Chat starts with when none is named (#4842). */
+  readonly newChatModelId?: string;
   readonly startupReadinessPending?: true;
 }
+
+/**
+ * The coding model the person chose last (`GET /api/coding-workbench/model-choice`, #4849).
+ * `choiceId` tells one stored choice from another without naming its model.
+ */
+export type CodingModelChoiceWire = { readonly choiceId?: string | undefined } & (
+  | { readonly modelId: string | null; readonly removed?: never }
+  /** A choice is stored, but its model is not configured now, so the server cannot name it. */
+  | { readonly modelId: null; readonly removed: true }
+);
 
 export interface SafeGatewayConfig {
   readonly providers: readonly SafeProviderConfig[];

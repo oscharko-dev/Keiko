@@ -827,6 +827,7 @@ describe("useChatSession bootstrap", () => {
         expect(result.current.creationModelChoice).toEqual({
           kind: "explicit",
           modelId: "chat-second",
+          carried: true,
         });
       },
     );
@@ -1922,6 +1923,177 @@ describe("useChatSession bootstrap", () => {
     expect(createDesktopChat).toHaveBeenCalledWith({
       title: "New chat",
       projectPath: "/repo",
+    });
+  });
+
+  it("says that a new chat carries the open chat's model over, also after a pick its own save reported", async () => {
+    const resumed = chat({ id: "chat-open", selectedModel: "chat-live", updatedAt: 40 });
+    const created = chat({ id: "chat-next", title: "New chat", updatedAt: 50 });
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [resumed] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(updateChat).mockResolvedValue({ chat: resumed });
+    vi.mocked(createDesktopChat).mockResolvedValue({
+      chat: created,
+      project: project("/repo"),
+      projects: [project("/repo")],
+      chats: [created, resumed],
+      messages: [],
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const request = { title: "New chat", projectPath: "/repo", modelId: "chat-live" };
+    await act(async () => {
+      await result.current.openNewChat();
+    });
+    expect(createDesktopChat).toHaveBeenLastCalledWith({ ...request, modelCarriedOver: true });
+    // The pick is saved with the open chat; a later new chat must not report it a second time.
+    act(() => result.current.setSelectedModel("chat-live"));
+    await waitFor(() => expect(updateChat).toHaveBeenCalledOnce());
+    await act(async () => {
+      await result.current.openNewChat();
+    });
+    expect(createDesktopChat).toHaveBeenLastCalledWith({ ...request, modelCarriedOver: true });
+  });
+
+  it("reports a pick made while no chat is open with the next new chat, and only once", async () => {
+    const created = chat({ id: "chat-next", title: "New chat", selectedModel: "chat-live" });
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+    vi.mocked(createDesktopChat).mockResolvedValue({
+      chat: created,
+      project: project("/repo"),
+      projects: [project("/repo")],
+      chats: [created],
+      messages: [],
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.setSelectedModel("chat-live"));
+    const request = { title: "New chat", projectPath: "/repo", modelId: "chat-live" };
+    await act(async () => {
+      await result.current.openNewChat();
+    });
+    expect(createDesktopChat).toHaveBeenLastCalledWith(request);
+    await act(async () => {
+      await result.current.openNewChat();
+    });
+    expect(createDesktopChat).toHaveBeenLastCalledWith({ ...request, modelCarriedOver: true });
+  });
+
+  describe("a pick made while the request for the new chat is on its way", () => {
+    const live = chat({ id: "chat-next", title: "New chat", selectedModel: "chat-live" });
+    const answer = {
+      chat: live,
+      project: project("/repo"),
+      projects: [project("/repo")],
+      chats: [live],
+      messages: [],
+    };
+    const mountWithoutChat = async (): Promise<{
+      readonly result: { readonly current: ReturnType<typeof useChatSession> };
+    }> => {
+      vi.mocked(fetchModels).mockResolvedValue({
+        models: [model({ id: "chat-live" }), model({ id: "chat-later" })],
+      });
+      vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+      vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+      const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      act(() => result.current.setSelectedModel("chat-live"));
+      return { result };
+    };
+
+    it("is saved with that chat and stays selected", async () => {
+      const held = deferred<typeof answer>();
+      vi.mocked(createDesktopChat).mockReturnValue(held.promise);
+      const picked = { ...live, selectedModel: "chat-later" };
+      vi.mocked(updateChat).mockResolvedValue({ chat: picked });
+      const { result } = await mountWithoutChat();
+      let creating: Promise<unknown> | undefined;
+      act(() => void (creating = result.current.openNewChat()));
+      act(() => result.current.setSelectedModel("chat-later"));
+      expect(updateChat).not.toHaveBeenCalled();
+      await act(async () => {
+        held.resolve(answer);
+        await creating;
+      });
+
+      expect(result.current.selectedModel).toBe("chat-later");
+      expect(result.current.activeChat).toMatchObject(picked);
+      expect(updateChat).toHaveBeenCalledExactlyOnceWith("chat-next", {
+        selectedModel: "chat-later",
+      });
+      // Reported with that save, so the next new chat only carries it over.
+      await act(async () => {
+        await result.current.openNewChat();
+      });
+      expect(createDesktopChat).toHaveBeenLastCalledWith(
+        expect.objectContaining({ modelId: "chat-later", modelCarriedOver: true }),
+      );
+    });
+
+    it("falls back to the model of the new chat when it cannot be saved", async () => {
+      const held = deferred<typeof answer>();
+      vi.mocked(createDesktopChat).mockReturnValue(held.promise);
+      vi.mocked(updateChat).mockRejectedValue(new TypeError("offline"));
+      const { result } = await mountWithoutChat();
+      let creating: Promise<unknown> | undefined;
+      act(() => void (creating = result.current.openNewChat()));
+      act(() => result.current.setSelectedModel("chat-later"));
+      await act(async () => {
+        held.resolve(answer);
+        await creating;
+      });
+
+      await waitFor(() => expect(result.current.error).toBeDefined());
+      expect(result.current.selectedModel).toBe("chat-live");
+    });
+
+    it("is not mistaken for a pick from before that an opened chat replaced", async () => {
+      vi.mocked(createDesktopChat).mockResolvedValue(answer);
+      const { result } = await mountWithoutChat();
+      act(() => result.current.setSelectedModel("chat-later"));
+      await act(() =>
+        result.current.openChat(chat({ id: "chat-old", selectedModel: "chat-live" })),
+      );
+      await act(async () => {
+        await result.current.openNewChat();
+      });
+
+      expect(result.current.activeChat?.id).toBe("chat-next");
+      expect(result.current.selectedModel).toBe("chat-live");
+      expect(updateChat).not.toHaveBeenCalled();
+    });
+
+    it("outlives an older request and is saved with the chat that opens", async () => {
+      const first = deferred<typeof answer>();
+      const second = deferred<typeof answer>();
+      vi.mocked(createDesktopChat)
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      const later = { ...live, id: "chat-second" };
+      vi.mocked(updateChat).mockResolvedValue({ chat: { ...later, selectedModel: "chat-later" } });
+      const { result } = await mountWithoutChat();
+      let creating: readonly Promise<unknown>[] = [];
+      act(() => void (creating = [result.current.openNewChat(), result.current.openNewChat()]));
+      act(() => result.current.setSelectedModel("chat-later"));
+      await act(async () => {
+        first.resolve(answer);
+        await creating[0];
+      });
+      expect(updateChat).not.toHaveBeenCalled();
+      await act(async () => {
+        second.resolve({ ...answer, chat: later, chats: [later, live] });
+        await creating[1];
+      });
+
+      expect(result.current.selectedModel).toBe("chat-later");
+      expect(updateChat).toHaveBeenCalledExactlyOnceWith("chat-second", {
+        selectedModel: "chat-later",
+      });
     });
   });
 
@@ -11577,7 +11749,11 @@ describe("review model selection admission", () => {
     const { result } = await mountSelectionReview([model(), model({ id: "chat-b" })], [chat()]);
     await adoptReviewCatalog([model({ conversationReady: false }), model({ id: "chat-b" })]);
     expect(result.current.selectedModel).toBeUndefined();
-    expect(result.current.creationModelChoice).toEqual({ kind: "explicit", modelId: "chat-a" });
+    expect(result.current.creationModelChoice).toEqual({
+      kind: "explicit",
+      modelId: "chat-a",
+      carried: true,
+    });
     await act(() => result.current.openNewChat());
     expect(createDesktopChat).not.toHaveBeenCalled();
   });
@@ -12148,5 +12324,90 @@ describe("Chat turn recovery", () => {
     expect(session.clearDraftState).toHaveBeenCalledOnce();
     expect(session.upsert).toHaveBeenCalledWith(updated);
     expect(session.restore).not.toHaveBeenCalled();
+  });
+});
+
+describe("a first load refused while the session was gone", () => {
+  const refused = new ApiError("BROWSER_SESSION_REQUIRED", "x", 401);
+  const returnSession = async (): Promise<void> => {
+    await act(async () => {
+      notifyCodingAppSessionActive();
+    });
+  };
+  const serve = (): void => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat()] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+  };
+
+  it("is repeated once the window has its session", async () => {
+    serve();
+    vi.mocked(fetchProjects).mockRejectedValueOnce(refused);
+    const rendered = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+
+    await returnSession();
+
+    await waitFor(() => expect(rendered.result.current.activeChat?.id).toBe(chat().id));
+  });
+
+  it("leaves a chat the person has opened since", async () => {
+    serve();
+    vi.mocked(fetchProjects).mockRejectedValueOnce(refused);
+    const rendered = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await act(async () => rendered.result.current.openChat(chat({ id: "chosen" })));
+
+    await returnSession();
+
+    expect(fetchProjects).toHaveBeenCalledTimes(1);
+    expect(rendered.result.current.activeChat?.id).toBe("chosen");
+  });
+
+  it("leaves a project the person has opened since, also one without a chat", async () => {
+    serve();
+    vi.mocked(fetchProjects).mockRejectedValueOnce(refused);
+    const rendered = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+    await act(async () => rendered.result.current.openProject(project("/empty")));
+    expect(rendered.result.current.activeChat).toBeUndefined();
+
+    await returnSession();
+
+    expect(fetchProjects).toHaveBeenCalledTimes(1);
+    expect(rendered.result.current.activeProject?.path).toBe("/empty");
+  });
+
+  it("is repeated although a new chat was tried and refused meanwhile", async () => {
+    serve();
+    vi.mocked(fetchModels).mockRejectedValueOnce(refused);
+    vi.mocked(createDesktopChat).mockRejectedValueOnce(refused);
+    const rendered = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await act(async () => {
+      // As a new Chat window asks: with its own model choice, whatever models are known here.
+      await rendered.result.current.openNewChat(undefined, undefined, undefined, {
+        kind: "automatic",
+      });
+    });
+    expect(createDesktopChat).toHaveBeenCalledOnce();
+
+    await returnSession();
+
+    await waitFor(() => expect(rendered.result.current.models).toHaveLength(1));
+  });
+
+  it("never sends a refused chat creation again by itself", async () => {
+    serve();
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+    vi.mocked(createDesktopChat).mockRejectedValue(refused);
+    const rendered = renderHook(() => useChatSession({ autoCreate: true }));
+    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+
+    await returnSession();
+
+    expect(createDesktopChat).toHaveBeenCalledTimes(1);
   });
 });
