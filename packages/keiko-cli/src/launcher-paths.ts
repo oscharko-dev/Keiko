@@ -16,8 +16,19 @@
 // comments there).
 
 import { lstatSync, readlinkSync, realpathSync, type Stats } from "node:fs";
-import { basename, dirname, join, parse, relative, resolve, sep, win32 } from "node:path";
+import {
+  basename,
+  dirname,
+  join,
+  normalize,
+  parse,
+  relative,
+  resolve,
+  sep,
+  win32,
+} from "node:path";
 import { LauncherError } from "./launcher-platforms.js";
+import { safeForTerminal } from "./terminal-text.js";
 
 // Two leading separators spell a network share or a device. On Windows, any file-system call on such
 // a path contacts its host with the signed-in user's credentials, so a path read from a state file,
@@ -212,12 +223,10 @@ function segmentExists(path: string): boolean {
 // so `/tmp` ⇄ `/private/tmp` (macOS) and other symlinked-ancestor cases compare equal,
 // while symlinks at the still-textual tail are NOT silently followed.
 export function assertRealpathContained(approvedDir: string, target: string): void {
-  const realApproved = resolveWithExistingAncestor(approvedDir);
-  const realTarget = resolveWithExistingAncestor(target);
-  if (realTarget !== realApproved && !realTarget.startsWith(realApproved + sep)) {
+  if (!isRealpathContained(approvedDir, target)) {
     throw new LauncherError(
       "PATH_ESCAPE",
-      `keiko launcher: refusing to write outside the approved directory.\n  approved: ${realApproved}\n  target:   ${realTarget}`,
+      `keiko launcher: refusing to write outside the approved directory.\n  approved: ${resolveWithExistingAncestor(approvedDir)}\n  target:   ${safeForTerminal(resolveWithExistingAncestor(target))}`,
     );
   }
 }
@@ -226,6 +235,9 @@ export function assertRealpathContained(approvedDir: string, target: string): vo
 // filtering where we want to silently drop tampered entries (and emit a stderr warning)
 // rather than abort the entire `loadState` call.
 export function isRealpathContained(approvedDir: string, target: string): boolean {
+  // A judgement of the text collapses `..`; the file system first follows the link in front of
+  // it. Only a path that reads the same both ways can be judged, and Keiko records no other.
+  if (normalize(target) !== target) return false;
   const realApproved = resolveWithExistingAncestor(approvedDir);
   const realTarget = resolveWithExistingAncestor(target);
   return realTarget === realApproved || realTarget.startsWith(realApproved + sep);

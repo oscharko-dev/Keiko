@@ -12849,6 +12849,33 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "state-folder-untrusted",
+    requiredProductSurfaces: ["keiko-cli"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["security.state-folder.remember"],
+      end: [],
+      failure: ["security.state-folder.trust"],
+      loss: [],
+    },
+    requiredCausalOperations: [],
+    requiredLossOperations: [],
+    requiredProofOperations: ["security.state-folder.remember", "security.state-folder.trust"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["security.state-folder.remember"],
+    requiredEvidenceClasses: [
+      "closed-enum",
+      "completeness-state",
+      "error-kind",
+      "loss-state",
+      "opaque-id",
+    ],
+    requiredFrameOperations: ["security.state-folder.trust"],
+    requiredCauseOperations: ["security.state-folder.trust"],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "windows-system-root-refused",
     requiredProductSurfaces: ["keiko-cli"],
     requiredLifecycleOperations: {

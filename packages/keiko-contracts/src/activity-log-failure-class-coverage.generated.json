@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 459,
-  "completeClassCount": 459,
+  "supportedClassCount": 460,
+  "completeClassCount": 460,
   "completeness": "complete",
   "classes": [
     {
@@ -59446,6 +59446,102 @@
             "causeChain": false
           },
           "proofIds": ["security.state-file.path-refused.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "state-folder-untrusted",
+      "requirementContract": "state-folder-untrusted",
+      "productSurfaces": ["keiko-cli"],
+      "lifecycleTransitions": ["failure", "state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["security.state-folder.remember"],
+        "end": [],
+        "failure": ["security.state-folder.trust"],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "security.state-folder.remember",
+          "mode": "none"
+        },
+        {
+          "op": "security.state-folder.trust",
+          "mode": "none"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["security.state-folder.remember"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "security.state-folder.remember",
+          "owner": "keiko-cli",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["security.state-folder.remember.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "security.state-folder.trust",
+          "owner": "keiko-cli",
+          "category": "security",
+          "lifecycle": "failure",
+          "causal": "none",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "decision",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["security.state-folder.trust.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }

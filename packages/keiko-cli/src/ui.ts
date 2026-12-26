@@ -317,6 +317,8 @@ interface RawUiOptions {
 // Test seam: inject a server factory and the resolved asset paths so unit tests never bind a real
 // socket or require a built dist/. Defaults resolve the packaged assets relative to this module.
 export interface UiCliDeps {
+  /** Runs once, before this server accepts its first request; a start that never does skips it. */
+  readonly onServing?: (() => void) | undefined;
   // Process-local harness seam. Production callers leave this undefined and retain the default
   // buildUiHandlerDeps composition; E2E callers may replace dependency construction without
   // replacing the real listener, readiness gate, CSP/static serving, or shutdown lifecycle.
@@ -640,7 +642,11 @@ function withDefaultLocalRuntimeStateEnv(
   return next;
 }
 
-async function listen(server: Server, port: number): Promise<void> {
+/**
+ * `onListening` runs inside the listener's own callback, so it is over before the first request is
+ * handled.
+ */
+async function listen(server: Server, port: number, onListening?: () => void): Promise<void> {
   await new Promise<void>((res, rej) => {
     // KEIKO-0858: the one-shot rejection listener must be removed once listen succeeds,
     // otherwise it stays wired as the server's ONLY 'error' listener — a settled
@@ -654,6 +660,7 @@ async function listen(server: Server, port: number): Promise<void> {
       if (typeof server.removeListener === "function") {
         server.removeListener("error", onError);
       }
+      onListening?.();
       res();
     });
   });
@@ -1876,12 +1883,16 @@ async function startUiServer(options: StartUiServerOptions): Promise<void> {
   // The ingress budgets (10 s headers, 30 s receive deadline) are the server's own, applied by
   // `createUiServer` in one place (`applyRequestReceiveDeadline`, #4698 review).
   advanceStartupProgress();
-  await listen(server, parsed.port);
+  // With a recovery to finish, every request is refused until it is ready.
+  await listen(server, parsed.port, readiness.open ? deps.onServing : undefined);
   advanceStartupProgress();
   launch.loadedServer?.prewarmJavaParserWorker();
   const exit = armExitEvidence(server, io, launch, stateDir);
   await reconcileAfterListen({ ...recoveryContext, current: recoveryCurrent, server });
-  if (recoveryCurrent !== undefined) readiness.open = true;
+  if (recoveryCurrent !== undefined) {
+    deps.onServing?.();
+    readiness.open = true;
+  }
   recoveryContext.handlerDeps.updateSession?.settleAfterRestart?.(parsed.port);
   await importLegacyAuditAfterRecovery(options, isRealLaunch, activityLog);
   // Printed before the (possibly filesystem-probing, on the real launch path) `process.started`

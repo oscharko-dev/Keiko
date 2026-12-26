@@ -828,5 +828,35 @@
     "path": "packages/keiko-workspace/src/workspaceIndexStreaming.ts",
     "owner": "StreamingWorkspaceIndex.loadSnapshot",
     "reason": "The observed index adapter owns durable load-failure evidence. The request marks acceleration unavailable, returns no cached result and retains fresh live traversal; an expired request remains fenced by structural execution control."
+  },
+  {
+    "path": "packages/keiko-cli/src/state-folder-trust.ts",
+    "owner": "record",
+    "reason": "The log that would take the line is what failed; the person is told on stderr and the command goes on."
+  },
+  {
+    "path": "packages/keiko-cli/src/state-folder-trust.ts",
+    "owner": "registryLines",
+    "reason": "A profile list that cannot be read lists nothing: the folder is asked about, which records the decision."
+  },
+  {
+    "path": "packages/keiko-cli/src/state-folder-trust.ts",
+    "owner": "isListed",
+    "reason": "A folder mark that cannot be read lists nothing: the folder is asked about, which records the decision."
+  },
+  {
+    "path": "packages/keiko-cli/src/state-folder-trust.ts",
+    "owner": "answerOf",
+    "reason": "A question the person ended without an answer is a no: the refusal is told on stderr and recorded as declined."
+  },
+  {
+    "path": "packages/keiko-cli/src/state-folder-trust.ts",
+    "owner": "madeFolder",
+    "reason": "A start folder that cannot take a data folder is left to the command, which names and records what is wrong."
+  },
+  {
+    "path": "packages/keiko-cli/src/state-paths.ts",
+    "owner": "isForeignMark",
+    "reason": "A mark that cannot be read is not taken for Keiko's: uninstall and repair keep the file and name it as kept."
   }
 ]

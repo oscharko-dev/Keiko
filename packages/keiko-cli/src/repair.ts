@@ -47,6 +47,7 @@ import {
   writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
 import { resolveConfigPathFromArgs } from "./gateway-config.js";
+import { safeForTerminal } from "./terminal-text.js";
 import {
   hashContent,
   loadState,
@@ -77,6 +78,7 @@ import {
   type RuntimeStateCategory,
   type RuntimeStateNode,
   type StateRootInspection,
+  isInsidePath,
 } from "./state-paths.js";
 import {
   SecretVaultStoreError,
@@ -394,7 +396,7 @@ function summarizeLooseCategory(
 ): CheckResult {
   const matches = findings.filter((f) => f.category === category);
   const example = matches[0];
-  const detail = `${String(matches.length)} ${RUNTIME_STATE_LABEL[category]} artifact(s) group/world-readable (e.g. ${example?.relPath ?? "?"} ${example?.observed ?? "?"})`;
+  const detail = `${String(matches.length)} ${RUNTIME_STATE_LABEL[category]} artifact(s) group/world-readable (e.g. ${safeForTerminal(example?.relPath ?? "?")} ${example?.observed ?? "?"})`;
   const name = "Runtime state artifacts";
   return dryRun ? fixable(name, detail) : fixed(name, detail);
 }
@@ -411,7 +413,7 @@ function collectRuntimeStateFindings(
     results.push(
       action(
         "Runtime state artifacts",
-        `${RUNTIME_STATE_LABEL[entry.category]} artifact could not be inspected (unreadable): ${entry.relPath}`,
+        `${RUNTIME_STATE_LABEL[entry.category]} artifact could not be inspected (unreadable): ${safeForTerminal(entry.relPath)}`,
       ),
     );
   }
@@ -420,7 +422,7 @@ function collectRuntimeStateFindings(
     results.push(
       action(
         "Runtime state artifacts",
-        `${kind} occupies a Keiko-owned path and was left untouched: ${entry.relPath}`,
+        `${kind} occupies a Keiko-owned path and was left untouched: ${safeForTerminal(entry.relPath)}`,
       ),
     );
   }
@@ -1022,17 +1024,31 @@ function collectRepairResults(
   );
   const stateRoot = inspectStateRoot(stateDir);
   const stateRootAction = stateRootRefusal(stateRoot);
-  const stateResults =
-    stateRootAction === undefined
-      ? checkStateDir(stateDir, io, env, parsed, resolved)
-      : [stateRootAction];
+  const refused = stateRootAction !== undefined;
   return [
-    ...stateResults,
+    ...(refused ? [stateRootAction] : checkStateDir(stateDir, io, env, parsed, resolved)),
     checkInstallLayout(resolved.cwd, env),
     checkLaunchPath(resolved.cwd, resolved.argv),
     checkGatewayConfig(args, env),
-    ...checkCredentialStorage(args, env, defaultConfigCandidates, vault),
+    ...credentialResults(args, env, defaultConfigCandidates, vault, refused ? stateDir : undefined),
   ];
+}
+
+// A refused state folder is not searched for a configuration: its link can lead anywhere. A file the
+// person names with --config or KEIKO_CONFIG_FILE is still read.
+function credentialResults(
+  args: readonly string[],
+  env: EnvSource,
+  defaultConfigCandidates: readonly string[],
+  vault: CredentialVault,
+  refusedStateDir: string | undefined,
+): readonly CheckResult[] {
+  if (refusedStateDir === undefined)
+    return checkCredentialStorage(args, env, defaultConfigCandidates, vault);
+  const outside = defaultConfigCandidates.filter((path) => !isInsidePath(refusedStateDir, path));
+  return credentialConfigPaths(args, env, outside).length === 0
+    ? []
+    : checkCredentialStorage(args, env, outside, vault);
 }
 
 export async function runRepairCli(

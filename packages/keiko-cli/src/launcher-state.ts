@@ -32,7 +32,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
-import { basename, join, relative, sep } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import {
   atomicPublishRename,
   WINDOWS_ATOMIC_RENAME_BACKOFF_MS,
@@ -125,7 +125,11 @@ const NO_FILE_NAME: ReadonlySet<string | undefined> = new Set([
   "ENAMETOOLONG",
 ]);
 
+// The platform comes from the file. A folder that is not a full path on this host (a Windows folder
+// read elsewhere) is one name in the start folder, which can be a link to anywhere, so it is refused
+// before anything is looked at.
 function isShortcutOfHome(homedir: string, approvedDir: string, path: string): boolean {
+  if (!isAbsolute(approvedDir)) return false;
   try {
     // The spelling is judged first: the containment check itself reads the file system.
     const spelledInside =

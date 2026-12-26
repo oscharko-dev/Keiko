@@ -3113,3 +3113,16 @@ code is the same.
 `security.state-file.path-refused` says that a state file named a path Keiko does not look at, with
 the file (`stateFile`) and the number of paths (`refusedCount`), never a path. For launcher records
 this is a path outside the launcher folder; for the portable registration it is a network share.
+
+## A state folder Keiko does not recognise
+
+Both lines lie in the log of the profile folder (`<home>/.keiko/logs`). Neither carries a path.
+
+`security.state-folder.trust` is something that kept a folder from being used or remembered:
+`decision` is `declined`, `no-terminal`, `linked-refused`, `record-failed` (it could not be
+remembered or settled, so Keiko will ask again) or `foreign-content` (the folder made for a command
+that ran project code holds more than records).
+
+`security.state-folder.remember` says why a folder is now used without a question: `reason` is
+`created` (Keiko made it), `named` (it was named with `--state-dir` and served from),
+`answered` or `flagged` (`--trust-folder`).

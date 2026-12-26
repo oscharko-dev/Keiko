@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9e817958d8b551e765d24be1a8fdc248fa8204c89f29d51e8bd79244d7838be5"
+    "catalogDigest": "637ae1376c371e5926777b0ffdead41e7a39242e2ab03025d1c25f5fae65c05a"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 886,
-    "proofCount": 912,
-    "resolvedProofCount": 912,
-    "failureClassCount": 459,
+    "operationCount": 888,
+    "proofCount": 914,
+    "resolvedProofCount": 914,
+    "failureClassCount": 460,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -1023,6 +1023,8 @@
         "security.portable-tree-attestation.failed",
         "security.portable-tree-attestation.repeated",
         "security.state-file.path-refused",
+        "security.state-folder.remember",
+        "security.state-folder.trust",
         "security.vault.custody",
         "security.vault.entries-delete-failed",
         "security.vault.entries-deleted",
@@ -1531,6 +1533,7 @@
     "windows-shortcut-system-root": ["runtime-packages.rejection"],
     "windows-system-binary-unavailable": ["runtime-packages.dependency-failure"],
     "state-file-path-refused": ["runtime-packages.rejection"],
+    "state-folder-untrusted": ["runtime-packages.dependency-failure"],
     "windows-system-root-refused": ["runtime-packages.rejection"],
     "workspace-identity-capability": ["tools-workflows.dependency-failure"],
     "project-launch-seed": ["lifecycle-crash.dependency-failure"],
@@ -3877,6 +3880,12 @@
     ],
     "security.state-file.path-refused.emitted-line": [
       "packages/keiko-cli/src/security-log.activity-log-proof.test.ts"
+    ],
+    "security.state-folder.remember.emitted-line": [
+      "packages/keiko-cli/src/state-folder-trust.test.ts"
+    ],
+    "security.state-folder.trust.emitted-line": [
+      "packages/keiko-cli/src/state-folder-trust.test.ts"
     ],
     "security.vault.custody.decision": [
       "packages/keiko-security/src/windows-vault-custody.test.ts"

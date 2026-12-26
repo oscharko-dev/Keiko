@@ -37,6 +37,7 @@ import {
   lstatSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   readdirSync,
   readSync,
   renameSync,
@@ -112,7 +113,20 @@ const UI_OPEN_PROGRAMS_FILE = "ui.open-programs";
 // D9): a fenced stop leaves Keiko open when a start came after it.
 export const UI_LAUNCH_ORDER_FILE = "ui.launch-order";
 
+// The random id that, listed in the person's profile, marks a state folder as one Keiko made
+// (state-folder-trust.ts), and the file that keeps the folder out of a repository.
+export const STATE_ID_FILE = "state-id";
+export const STATE_IGNORE_FILE = ".gitignore";
+export const STATE_IGNORE_TEXT =
+  "# Written by Keiko: nothing in this folder belongs in a repository.\n*\n";
+export const STATE_ID_PATTERN = /^[0-9a-f]{64}$/u;
+// The profile's list of the folders Keiko remembers.
+export const TRUSTED_FOLDERS_FILE = "trusted-folders";
+
 export const KEIKO_STATE_FILES = [
+  STATE_ID_FILE,
+  STATE_IGNORE_FILE,
+  TRUSTED_FOLDERS_FILE,
   "ui.pid",
   "ui.log",
   UI_SHUTDOWN_REQUEST_FILE,
@@ -134,14 +148,18 @@ const LAUNCHER_STATE_TMP_PREFIX = ".launcher-state-";
 const PORTABLE_REGISTRATION_TMP_PREFIX = ".portable-registration-";
 
 // Resolves the state directory the same way `keiko start` does. An explicit
-// `--state-dir` argument wins, then `KEIKO_STATE_DIR`, then `<cwd>/.keiko`. Relative
-// values resolve against `cwd`.
+// `--state-dir` argument wins, then `KEIKO_STATE_DIR`, then `<cwd>/.keiko`; an empty value of either
+// names no folder. Relative
+// values resolve against `cwd`. The result is one spelling, so that what is judged (a link, a
+// folder below it) and what is then read or written are the same path: a trailing separator would
+// make `lstat` follow the link it is asked about.
 export function resolveStateDir(cwd: string, env: EnvSource, stateDirArg?: string): string {
+  const named = env.KEIKO_STATE_DIR === "" ? undefined : env.KEIKO_STATE_DIR;
   const value =
     stateDirArg !== undefined && stateDirArg.length > 0
       ? stateDirArg
-      : (env.KEIKO_STATE_DIR ?? DEFAULT_STATE_DIR_NAME);
-  return isAbsolute(value) ? value : resolve(cwd, value);
+      : (named ?? DEFAULT_STATE_DIR_NAME);
+  return resolve(cwd, value);
 }
 
 // Keiko keeps no data on the drive whose top folder (`/`, `C:\`) it starts from: every folder there is
@@ -1432,6 +1450,9 @@ const LIFECYCLE_STATE_FILES: ReadonlySet<string> = new Set([
   UI_BROWSER_OPEN_REQUEST_FILE,
   UI_STARTUP_PROGRESS_STATE_FILE,
   UI_OPEN_PROGRAMS_FILE,
+  STATE_ID_FILE,
+  STATE_IGNORE_FILE,
+  TRUSTED_FOLDERS_FILE,
 ]);
 
 function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {
@@ -1620,6 +1641,27 @@ function lstatOrRaceSkip(absPath: string): ReturnType<typeof lstatSync> | undefi
   }
 }
 
+// Keiko's marks carry names a person's own files can have, in a folder they named: only the content
+// says whose they are.
+const MARK_CONTENT: ReadonlyMap<string, (text: string) => boolean> = new Map([
+  [STATE_ID_FILE, (text: string): boolean => STATE_ID_PATTERN.test(text.trim())],
+  [STATE_IGNORE_FILE, (text: string): boolean => text === STATE_IGNORE_TEXT],
+  [TRUSTED_FOLDERS_FILE, (text: string): boolean => /^(?:[0-9a-f]{64}\t".*"\n)*\n?$/u.test(text)],
+]);
+const MAX_MARK_BYTES = 1024 * 1024;
+
+/** Whether the file under one of the mark names is not Keiko's. One that cannot be read is not. */
+export function isForeignMark(name: string, absPath: string): boolean {
+  const writtenByKeiko = MARK_CONTENT.get(name);
+  if (writtenByKeiko === undefined) return false;
+  try {
+    if (lstatSync(absPath).size > MAX_MARK_BYTES) return true;
+    return !writtenByKeiko(readFileSync(absPath, "utf8"));
+  } catch {
+    return true;
+  }
+}
+
 function classifyFileEntry(
   relPath: string,
   absPath: string,
@@ -1628,7 +1670,8 @@ function classifyFileEntry(
   nlink: number,
   acc: ScanAccumulator,
 ): void {
-  const category = ownedFileCategory(scope, name);
+  const foreign = scope === "root" && isForeignMark(name, absPath);
+  const category = foreign ? undefined : ownedFileCategory(scope, name);
   if (category === undefined) {
     acc.retained.push({ relPath, absPath, reason: "unknown", owned: false });
   } else if (nlink > 1) {

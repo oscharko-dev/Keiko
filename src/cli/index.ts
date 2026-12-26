@@ -5,7 +5,8 @@ import {
   applyAuthoritativeInstallLayout,
   endLingeringUiProcess,
   installProcessGuards,
-  runCli,
+  runCliInTrustedStateFolder,
+  TRUST_FLAG,
 } from "@oscharko-dev/keiko-cli";
 
 if (process.platform === "win32") {
@@ -47,7 +48,7 @@ installProcessGuards();
 // Await normalizes synchronous and asynchronous commands. Assigning exitCode preserves the result
 // while letting detached-helper error handlers finish their lazy activity-log drain; process.exit()
 // would truncate those late events.
-process.exitCode = await runCli(
+process.exitCode = await runCliInTrustedStateFolder(
   process.argv.slice(2),
   {
     out: (text: string): void => {
@@ -62,4 +63,4 @@ process.exitCode = await runCli(
 
 // Only the server command is ended like this: its teardown is complete here, while a short command
 // may still drain the late log events named above.
-if (process.argv[2] === "ui") endLingeringUiProcess();
+if (process.argv.slice(2).find((arg) => arg !== TRUST_FLAG) === "ui") endLingeringUiProcess();

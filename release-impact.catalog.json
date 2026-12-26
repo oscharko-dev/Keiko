@@ -6636,6 +6636,93 @@
         "reviewedAt": "2026-12-25",
         "rationale": "On 2026-12-25 the repository owner chose on a decision card to record this 1.10.0 entry as approved by the release owner. The release policy derives a minor: the changes since v1.9.1 hold feat commits."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-25-keiko-1.10.1-data-folder-question",
+      "packageVersion": "1.10.1",
+      "releaseTag": "v1.10.1",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18",
+        "1.5.19",
+        "1.6.0",
+        "1.7.0",
+        "1.7.1",
+        "1.7.2",
+        "1.8.0",
+        "1.8.1",
+        "1.8.2",
+        "1.9.0",
+        "1.9.1",
+        "1.10.0"
+      ],
+      "releaseNoteCategory": "fixes",
+      "releaseNotePriority": "high",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "Keiko asks once before a command uses a project folder's data folder that it does not recognise, and refuses a linked one. Several security gaps of earlier versions are closed.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [],
+      "stateImpact": [],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Before you update: If you used Keiko in a project folder before, it asks once whether to use that folder's `.keiko`. Answer yes if the folder is yours. Updating and restarting inside the app does not ask. #5003",
+        "Before you update: Scripts and other unattended starts that use the `.keiko` of a project folder now stop with a message. If the folder is yours, run the command once there with `--trust-folder`; Keiko then remembers the folder on this computer. #5003",
+        "Before you update: If `.keiko` in a project folder is a link, Keiko's commands now refuse it. Put a real folder in its place, or remove the link. #5003",
+        "Security: several security gaps of earlier versions are closed. Update.",
+        "Fixed: An empty `KEIKO_STATE_DIR` now counts as not set: `keiko repair` and `keiko uninstall` no longer treat the current folder itself as Keiko's data folder. Found by HendrikD2005. #3620",
+        "Known limits: Chat: When an answer reaches the model's maximum answer length, Keiko can show an error instead of keeping the part already written. Ask for a shorter answer, or ask for it in several parts. #4974",
+        "Known limits: Chat: The chat history lists the chats of one folder only, normally the folder you opened last. Chats of your other folders are missing from the list, but they are not deleted. #5002"
+      ],
+      "review": {
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4931#8083070396",
+        "humanApproved": true,
+        "reviewer": "release-owner",
+        "status": "reviewed",
+        "reviewedAt": "2026-12-26",
+        "rationale": "On 2026-12-26 the repository owner chose on a decision card to release the 1.10.1 text, recorded as approved by the release owner. The release policy derives a patch: the changes since 1.10.0 hold no feat commit."
+      }
     }
   ]
 }

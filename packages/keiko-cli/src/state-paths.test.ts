@@ -1,6 +1,6 @@
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, parse, relative, sep } from "node:path";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { writeBrowserHandoffPage } from "@oscharko-dev/keiko-security";
@@ -119,33 +119,46 @@ describe("resolveStateDir", () => {
 
   it("uses an explicit --state-dir argument over env and default", () => {
     const dir = resolveStateDir("/cwd", { KEIKO_STATE_DIR: "/env/state" }, "/explicit/state");
-    expect(dir).toBe("/explicit/state");
+    expect(dir).toBe(resolve("/explicit/state"));
   });
 
   it("resolves a relative --state-dir argument against cwd", () => {
     const dir = resolveStateDir("/cwd", {}, "custom-state");
-    expect(dir).toBe(join("/cwd", "custom-state"));
+    expect(dir).toBe(resolve("/cwd", "custom-state"));
   });
 
   it("falls back to KEIKO_STATE_DIR when no argument is given", () => {
     const dir = resolveStateDir("/cwd", { KEIKO_STATE_DIR: "/env/state" });
-    expect(dir).toBe("/env/state");
+    expect(dir).toBe(resolve("/env/state"));
   });
 
   it("ignores an empty-string argument and uses env", () => {
     const dir = resolveStateDir("/cwd", { KEIKO_STATE_DIR: "/env/state" }, "");
-    expect(dir).toBe("/env/state");
+    expect(dir).toBe(resolve("/env/state"));
+  });
+
+  it("gives one folder one spelling, whichever way it was typed", () => {
+    const spelled = `${resolve("/env/state")}${sep}`;
+    expect(resolveStateDir("/cwd", { KEIKO_STATE_DIR: spelled })).toBe(resolve("/env/state"));
+    expect(resolveStateDir("/cwd", {}, `${spelled}..${sep}state`)).toBe(resolve("/env/state"));
+  });
+
+  it.runIf(process.platform === "win32")("keeps the place of drive and share paths", () => {
+    const named = (value: string): string => resolveStateDir("C:\\cwd", { KEIKO_STATE_DIR: value });
+    expect(named("D:/data/.keiko")).toBe("D:\\data\\.keiko");
+    expect(named("\\\\server\\share\\.keiko")).toBe("\\\\server\\share\\.keiko");
+    expect(named("\\data")).toBe("C:\\data");
   });
 
   it("defaults to <cwd>/.keiko when neither argument nor env is set", () => {
     const dir = resolveStateDir("/cwd", {});
-    expect(dir).toBe(join("/cwd", DEFAULT_STATE_DIR_NAME));
+    expect(dir).toBe(resolve("/cwd", DEFAULT_STATE_DIR_NAME));
     expect(isAbsolute(dir)).toBe(true);
   });
 
   it("resolves a relative KEIKO_STATE_DIR against cwd", () => {
     const dir = resolveStateDir("/cwd", { KEIKO_STATE_DIR: "rel" });
-    expect(dir).toBe(join("/cwd", "rel"));
+    expect(dir).toBe(resolve("/cwd", "rel"));
   });
 
   it("derives the UI data directory from the resolved state directory", () => {
