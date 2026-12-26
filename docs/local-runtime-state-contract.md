@@ -160,8 +160,8 @@ Keiko-owned artifacts above, resolved relative to the configured state directory
 the UI / Memory / Local-Knowledge databases and their `-wal`/`-shm` sidecars, the Memory Vault's
 keyfile, the launch-order record, empty managed task-workspace and secure-reader directories, Evidence and
 Quality-Intelligence records, update recovery manifests/audit logs, the gateway config, and the sealed credential vaults
-(`credentials/*.vault` + keyfile, `evidence/figma/*.vault` + keyfile). The keyfile and launch order
-are recognized by their writer's exact format and corroborating Keiko state. A managed worktree
+(`credentials/*.vault` + keyfile, `evidence/figma/*.vault` + keyfile). The Memory Vault keyfile and the
+launch order are recognized by their writer's exact format and corroborating Keiko state. A managed worktree
 root that contains files or worktrees is left intact. A candidate that vanishes during
 inspection is skipped. Repair reports unreadable candidates individually and leaves their files
 untouched. It records these failures in CLI control state when that destination is disjoint from the

@@ -3184,20 +3184,20 @@ that ran project code holds more than records).
 `created` (Keiko made it), `named` (it was named with `--state-dir` and served from),
 `answered` or `flagged` (`--trust-folder`).
 
-### Release notes in the Update window
+## Release notes in the Update window
 
 `update.release-notes.projected` links the preflight request to the release source, projected note
 and section counts, and whether the in-app list was truncated. A partial list directs the reader
 to that version's release page or to release history when the omitted entries can span versions.
 
-### Status of a tracked Keiko UI
+## Status of a tracked Keiko UI
 
 `cli.lifecycle.status-projected` identifies whether `keiko status` probed a launch-bound process
 address or the address supplied to the command. Its outcome distinguishes reported diagnostic
 readiness, missing health evidence, and an unverified launch identity. The Activity Log keeps
 the correlation id without the process address.
 
-### Browser diagnostic readiness notice
+## Browser diagnostic readiness notice
 
 The `diagnostic-readiness-notice` stage starts when the browser shows the informational banner
 about incomplete support reports. It settles when the message leaves the row. The stage carries
