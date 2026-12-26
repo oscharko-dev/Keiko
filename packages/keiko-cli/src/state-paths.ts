@@ -47,7 +47,7 @@ import {
 } from "node:fs";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { dirname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 import {
   SUPPORT_INCIDENT_DIRECTORY_NAME,
@@ -1884,11 +1884,12 @@ function corroborateRuntimeArtifacts(acc: ScanAccumulator): RuntimeStateScanPart
     );
   const memory = runtime || paths.has(`${MEMORY_SUBDIR}/${MEMORY_DB_FILENAME}`);
   // A database that stays behind (a link, a second name) keeps the key that decrypts it.
+  // Whatever stays under the database's name, a person's copy too, may need the key that was
+  // there. Without proof that the folder is Keiko's, only the database itself claims the key.
   const databaseRetained = acc.retained.some(
     ({ relPath, owned }) =>
-      owned &&
-      relPath.startsWith(`${MEMORY_SUBDIR}/`) &&
-      isSqliteFamily(MEMORY_DB_FILENAME, relPath.slice(MEMORY_SUBDIR.length + 1)),
+      relPath.startsWith(`${MEMORY_SUBDIR}/${MEMORY_DB_FILENAME}`) &&
+      (memory || (owned && isSqliteFamily(MEMORY_DB_FILENAME, basename(relPath)))),
   );
   const keyPath = `${MEMORY_SUBDIR}/${MEMORY_KEY_FILE}`;
   const confirmed = retainUnconfirmedNodes(acc.files, acc.retained, ({ relPath }) =>

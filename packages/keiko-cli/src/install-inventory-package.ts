@@ -175,7 +175,12 @@ export function checkoutCandidate(
 ): InstallCandidate | undefined {
   const manifest = readPackageManifest(folder, context.platform, context.readFailureLog);
   if (manifest.kind !== "readable" || manifest.name !== PACKAGE_NAME) return undefined;
-  if (!hasBuiltKeikoLayout(folder)) return undefined;
+  // A build that cannot be looked at stays in the report; a build that is not there is no install.
+  if (
+    !hasBuiltKeikoLayout(folder) &&
+    missingLayoutFinding(folder, context) !== "version-unreadable"
+  )
+    return undefined;
   const workspaceManifest = pathApiFor(context.platform).join(
     folder,
     "packages",

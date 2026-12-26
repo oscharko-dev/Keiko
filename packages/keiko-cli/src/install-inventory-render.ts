@@ -88,7 +88,7 @@ function staleText(entry: InstallInventoryEntry, found: NewestFound): string {
     : `stale, older than ${reference}, the ${CURRENT_MEANING}`;
 }
 
-// A record (a launcher shortcut list, a portable registration) has no version to be current or not.
+// A record Keiko cannot read (a shortcut list, a portable registration) has no version to judge.
 const UNREADABLE_RECORD_REASONS: ReadonlySet<InstallInventoryEntry["reason"]> = new Set([
   "launcher-state-unreadable",
   "portable-registration-unreadable",
@@ -134,7 +134,7 @@ function entryLines(
   if (entry.version !== undefined) {
     lines.push(`    version: ${printableText(entry.version)}`);
   } else if (!RECORD_KINDS.has(entry.kind)) {
-    // A record has no version of its own; an install whose version is missing says so.
+    // A record kind shows a version only when it names one; another install says it is missing.
     lines.push("    version: (not readable)");
   }
   if (entry.location !== undefined) {

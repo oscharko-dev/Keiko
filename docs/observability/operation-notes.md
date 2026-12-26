@@ -1027,8 +1027,8 @@ shim, portable registration, launcher record) and per status (`current`, `stale`
 `ambiguous`, `repair-required`), the shadowed PATH installs and the running install's
 `runningPathRole` (`winner`, `shadowed` or `not-on-path`). A merged install counts under its first
 source. The line also records the number of places not checked
-(`skippedCount`), the distinct reason and skip-reason codes, and the places that could not be
-read as a count, closed read steps (`readFailureSteps`) and closed error kinds
+(`skippedCount`), the distinct reason and skip-reason codes, and the failed reads as a count,
+closed read steps (`readFailureSteps`) and closed error kinds
 (`readFailureKinds`). Never an install's location or version, a PATH entry, an error message or a
 user name; the terminal shows the locations. The line
 is written only when the runtime state folder already exists, so doctor never creates `.keiko`,

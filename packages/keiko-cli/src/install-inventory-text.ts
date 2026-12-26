@@ -242,7 +242,7 @@ export function installFolderRecommendation(
 ): string | undefined {
   if (layout === "unrecognized") {
     return reason === "version-unreadable"
-      ? "Keiko could not check this folder. Check access to the install and try again."
+      ? "Keiko could not read or check this folder. Check the install and your access to it, then try again."
       : "Choose the folder that holds the Keiko install.";
   }
   // Reinstalling helps a package of unknown install type only when it is unrecognized or damaged.

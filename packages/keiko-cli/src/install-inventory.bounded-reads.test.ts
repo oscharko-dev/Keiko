@@ -5,8 +5,8 @@
 // opened or read, and on any directory listing.
 //
 // Not covered here, on purpose: `attestPortableInstallRegistration` is mocked. It is the check
-// `keiko repair` runs for a registered portable root, it reads only inside that root (and its
-// Start menu registration), and on Windows it hashes the installed payload there. Its reads are
+// `keiko repair` runs for a registered portable root: it reads inside that root, looks at the
+// default portable root and the Start menu entries, and on Windows hashes the installed payload. Its reads are
 // its own module's contract, not the inventory's; this test proves the inventory adds no other.
 
 import { dirname, join, relative, resolve, sep } from "node:path";

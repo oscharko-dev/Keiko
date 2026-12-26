@@ -8,8 +8,9 @@
 // profile registration is also checked when no alternate state folder was named.
 //
 // A managed portable install is confirmed with `attestPortableInstallRegistration`, the check
-// `keiko repair` runs. That check reads inside the registered portable root only, but there it
-// verifies the payload: on Windows it hashes the installed files, which takes longer than the rest.
+// `keiko repair` runs. That check reads inside the registered portable root and also looks at the
+// default portable root and the Start menu entries. In the registered root it verifies the payload:
+// on Windows it hashes the installed files, which takes longer than the rest.
 
 import { isProductVersion } from "@oscharko-dev/keiko-contracts/runtime/version";
 import type {

@@ -3,7 +3,7 @@
 // The inventory never fails because one place cannot be read: a damaged manifest, an unreadable
 // shortcut or a folder it may not look into becomes a finding or a skipped place. The failure itself
 // is still evidence. Every caught read failure is recorded here as a closed step and a closed error
-// kind, the terminal says how many places could not be read, and the doctor's Activity Log line
+// kind, the terminal says how many reads failed, and the doctor's Activity Log line
 // carries the count, the steps and the kinds. Never the path, the message or the stack.
 
 import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts/runtime/observability";
