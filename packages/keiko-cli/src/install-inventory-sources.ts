@@ -39,7 +39,7 @@ import {
 } from "./launcher-state.js";
 import { attestPortableInstallRegistration } from "./portable-install.js";
 import {
-  mayHoldPortableRegistration,
+  holdsPortableRegistration,
   readPortableRegistrationSnapshot,
   type PortableInstallRegistration,
 } from "./portable-registration.js";
@@ -181,6 +181,7 @@ function registrationFinding(
 
 type RegistrationRead =
   | { readonly kind: "readable"; readonly registration: PortableInstallRegistration | undefined }
+  | { readonly kind: "absent" }
   | { readonly kind: "portable-registration-damaged" | "portable-registration-unreadable" };
 
 function readRegistration(
@@ -188,6 +189,7 @@ function readRegistration(
   readFailureLog: InstallReadFailureLog,
 ): RegistrationRead {
   try {
+    if (!holdsPortableRegistration(stateDir)) return { kind: "absent" };
     const snapshot = readPortableRegistrationSnapshot(stateDir);
     if (snapshot.kind === "damaged") return { kind: "portable-registration-damaged" };
     return {
@@ -210,8 +212,8 @@ function readPortableCandidates(
   }
   const registrationFile = pathApiFor(context.platform).join(stateDir, REGISTRATION_FILE);
   // Without a registration there is nothing to refuse, also behind a linked folder.
-  if (!mayHoldPortableRegistration(stateDir)) return EMPTY;
   const read = readRegistration(stateDir, context.readFailureLog);
+  if (read.kind === "absent") return EMPTY;
   if (read.kind !== "readable") {
     return only(
       portableCandidate(undefined, {

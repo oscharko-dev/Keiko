@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "6b61ff02c7119cee243a62edb0519e95202a70cad84b76ae8a8e07653e2133b2",
+    "catalogDigest": "5d3ac8bf400973cc390ae993b9e2c211d28d13174b5a81d88c9871a694d5ee90",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -6847,8 +6847,8 @@
         "failureClasses": ["cli-repair-records"],
         "proofIds": ["cli.repair.records.verdict"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/repair.ts:144",
-        "emitterSites": ["packages/keiko-cli/src/repair.ts:204"]
+        "registrationSite": "packages/keiko-cli/src/repair.ts:149",
+        "emitterSites": ["packages/keiko-cli/src/repair.ts:209"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -150318,7 +150318,7 @@
     {
       "op": "cli.repair.records",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/repair.ts:147",
+      "site": "packages/keiko-cli/src/repair.ts:152",
       "package": "keiko-cli"
     },
     {

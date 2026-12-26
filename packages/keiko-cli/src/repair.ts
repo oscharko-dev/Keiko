@@ -70,7 +70,7 @@ import {
 } from "./launcher-state.js";
 import { attestPortableInstallRegistration } from "./portable-install.js";
 import {
-  mayHoldPortableRegistration,
+  holdsPortableRegistration,
   readPortableRegistrationSnapshot,
 } from "./portable-registration.js";
 import {
@@ -992,9 +992,9 @@ function readPortableRecordForRepair(
   securityLogSink: SecurityLogSink | undefined,
   inspectionSink: SecurityLogSink | undefined,
 ): PortableRecordResult {
-  // Without a registration there is nothing to read, also behind a linked folder.
-  if (!mayHoldPortableRegistration(stateDir)) return { kind: "ok", record: undefined };
   try {
+    // Without a registration there is nothing to read, also behind a linked folder.
+    if (!holdsPortableRegistration(stateDir)) return { kind: "ok", record: undefined };
     const snapshot = readPortableRegistrationSnapshot(stateDir);
     if (snapshot.refusedNetworkRoot)
       emitStatePathRefusal(securityLogSink, "portable-registration", 1);
