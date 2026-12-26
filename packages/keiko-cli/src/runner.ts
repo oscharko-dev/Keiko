@@ -56,7 +56,7 @@ Usage:
   keiko [--help | -h]      Print this help and exit.
   keiko [--version | -v]   Print the version and exit.
   keiko init [OPTIONS]     Add local package.json start/stop scripts.
-  keiko doctor             Diagnose stale global-vs-local launch paths.
+  keiko doctor             Show which Keiko runs and which other installs are stale.
   keiko audit local-state [--state-dir PATH]
                            Audit a local .keiko tree against the at-rest contract (read-only).
   keiko support <export|analyze> [OPTIONS]
@@ -216,14 +216,17 @@ function deferredSecurityLogCollector(
 }
 
 export async function runWithDeferredSecurityLog(
-  run: (factory: CliSecurityLogSinkFactory) => number | Promise<number>,
+  run: (
+    factory: CliSecurityLogSinkFactory,
+    flush: DeferredSecurityLogCollector["flush"],
+  ) => number | Promise<number>,
   invocationCorrelationId?: string,
   failure?: DeferredLogFailure,
 ): Promise<number> {
   const collector = deferredSecurityLogCollector(invocationCorrelationId);
   let result: number;
   try {
-    result = await run(collector.factory);
+    result = await run(collector.factory, collector.flush);
   } catch (cause) {
     // Eventless commands never load the server graph. Detached helpers retain their sink after
     // settlement; any later child error starts another serialized drain instead of being stranded.
@@ -317,15 +320,14 @@ function runLifecycleCommand(
   io: CliIo,
   env: EnvSource,
 ): number | Promise<number> {
-  const layoutEvidence = installLayoutOverrideEvidence(env);
-  // #3532: start, stop and restart emit stop/escalation evidence on every platform, not only
-  // Windows, so they always receive the deferred sink. It loads the server graph only when an
-  // event is actually written; `status` emits nothing and keeps its synchronous fast path.
-  const needsDeferredLog = command !== "status" || layoutEvidence !== undefined;
-  if (!needsDeferredLog) return runLifecycleCli(command, rest, io, env);
+  // The file sink is loaded only when a lifecycle command writes evidence.
   return runWithDeferredSecurityLog(
-    (securityLogSinkFactory) => runLifecycleCli(command, rest, io, env, { securityLogSinkFactory }),
-    layoutEvidence?.correlationId,
+    (securityLogSinkFactory, flush) =>
+      runLifecycleCli(command, rest, io, env, {
+        securityLogSinkFactory,
+        ...(command === "status" ? { settleStatusEvidence: flush } : {}),
+      }),
+    installLayoutOverrideEvidence(env)?.correlationId,
   );
 }
 

@@ -46,6 +46,7 @@ import {
   resolveWithExistingAncestor,
 } from "./launcher-paths.js";
 import { emitStatePathRefusal } from "./security-log.js";
+import { readSmallStateFile } from "./small-state-file.js";
 import { STAGING_OWNERSHIP_MARKER } from "./state-paths.js";
 import { safeForTerminal } from "./terminal-text.js";
 
@@ -69,7 +70,16 @@ export function hashContent(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
-function stateFilePath(stateDir: string): string {
+/** Checks a contained shortcut. An unreadable shortcut raises a read failure. */
+export function classifyLauncherEntry(
+  entry: LauncherStateEntry,
+): "missing" | "modified" | "intact" {
+  const content = readSmallStateFile(entry.path);
+  if (content === undefined) return "missing";
+  return hashContent(content) === entry.contentSha256 ? "intact" : "modified";
+}
+
+export function stateFilePath(stateDir: string): string {
   return join(stateDir, STATE_FILE_NAME);
 }
 
@@ -89,16 +99,24 @@ function isPlatform(v: unknown): v is Platform {
 // contain to the approved installDir for its declared platform. An attacker who plants
 // a state file with `path: "/home/u/.ssh/authorized_keys"` will have the entry SILENTLY
 // DROPPED at parse time so neither `cmdRemove` (which would `unlinkSync`) nor `cmdStatus`
-// (which would `readFileSync`) ever sees the attacker-controlled path. A stderr warning
+// (which would check the file contents) ever sees the attacker-controlled path. A stderr warning
 // is emitted via `onWarn` so a planted entry is OBSERVABLE without crashing the workflow.
 //
 // When no homedir is provided (legacy callers and the low-level parse-shape tests in
 // `launcher-state.test.ts`), the containment check is skipped — that callers don't
 // touch the filesystem on the parsed value, so a shape-only check is acceptable. Every
 // `launcher.ts` consumer threads homedir through.
+interface LauncherStateReadIssue {
+  readonly kind: "damaged" | "unreadable";
+  readonly error?: unknown;
+}
+
 export interface ParseOptions {
+  readonly onReadIssue?: ((issue: LauncherStateReadIssue) => void) | undefined;
   readonly homedir?: string | undefined;
   readonly onWarn?: ((message: string) => void) | undefined;
+  /** Opt-in diagnostic observer. An unresolved shortcut is never returned as a contained entry. */
+  readonly onUnresolvedEntry?: ((error: unknown) => void) | undefined;
   readonly securityLogSink?: SecurityLogSink | undefined;
 }
 
@@ -147,26 +165,48 @@ function isShortcutOfHome(homedir: string, approvedDir: string, path: string): b
 function isEntryContained(entry: LauncherStateEntry, options: ParseOptions): boolean {
   if (options.homedir === undefined) return true;
   const approvedDir = launcherFor(entry.platform).installDirFor(options.homedir);
-  if (isShortcutOfHome(options.homedir, approvedDir, entry.path)) return true;
+  try {
+    if (isShortcutOfHome(options.homedir, approvedDir, entry.path)) return true;
+  } catch (error) {
+    if (options.onUnresolvedEntry === undefined) throw error;
+    options.onUnresolvedEntry(error);
+    return false;
+  }
   options.onWarn?.(
     `keiko launcher: refusing tampered state entry — path is outside the approved directory.\n  approved: ${approvedDir}\n  path:     ${safeForTerminal(entry.path)}\n`,
   );
   return false;
 }
 
+function rawLauncherEntries(raw: unknown): readonly unknown[] | undefined {
+  if (!isObject(raw) || raw.version !== LAUNCHER_STATE_VERSION || !Array.isArray(raw.entries)) {
+    return undefined;
+  }
+  const entries: readonly unknown[] = raw.entries;
+  return entries;
+}
+
 export function parseState(raw: unknown, options: ParseOptions = {}): LauncherState {
-  if (!isObject(raw)) return emptyState();
-  if (raw.version !== LAUNCHER_STATE_VERSION) return emptyState();
-  if (!Array.isArray(raw.entries)) return emptyState();
+  const rawEntries = rawLauncherEntries(raw);
+  if (rawEntries === undefined) {
+    options.onReadIssue?.({ kind: "damaged" });
+    return emptyState();
+  }
   const entries: LauncherStateEntry[] = [];
   let refused = 0;
-  for (const item of raw.entries) {
+  for (const item of rawEntries) {
     const shaped = parseEntryShape(item);
-    if (shaped === null) continue;
+    if (shaped === null) {
+      options.onReadIssue?.({ kind: "damaged" });
+      continue;
+    }
     if (isEntryContained(shaped, options)) entries.push(shaped);
     else refused += 1;
   }
-  if (refused > 0) emitStatePathRefusal(options.securityLogSink, "launcher-records", refused);
+  if (refused > 0) {
+    options.onReadIssue?.({ kind: "damaged" });
+    emitStatePathRefusal(options.securityLogSink, "launcher-records", refused);
+  }
   return { version: LAUNCHER_STATE_VERSION, entries };
 }
 
@@ -178,13 +218,18 @@ function defaultWarn(msg: string): void {
 
 // Returns the lstat result, OR `null` to signal "treat as empty state". Refuses
 // (throws LauncherError) when the state path is a symlink (defense-in-depth).
-function statStateFile(file: string, warn: WarnFn): ReturnType<typeof lstatSync> | null {
+function statStateFile(
+  file: string,
+  warn: WarnFn,
+  onIssue: ParseOptions["onReadIssue"],
+): ReturnType<typeof lstatSync> | null {
   let stat;
   try {
     stat = lstatSync(file);
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code !== "ENOENT") {
+      onIssue?.({ kind: "unreadable", error: e });
       warn(`keiko launcher: cannot stat state file (${code ?? "unknown error"}): ${file}\n`);
     }
     return null;
@@ -195,15 +240,23 @@ function statStateFile(file: string, warn: WarnFn): ReturnType<typeof lstatSync>
       `keiko launcher: state file is a symlink and was refused: ${file}`,
     );
   }
-  if (!stat.isFile()) return null;
+  if (!stat.isFile()) {
+    onIssue?.({ kind: "damaged" });
+    return null;
+  }
   return stat;
 }
 
-function readStateRaw(file: string, warn: WarnFn): string | null {
+function readStateRaw(
+  file: string,
+  warn: WarnFn,
+  onIssue: ParseOptions["onReadIssue"],
+): string | null {
   try {
     return readWithoutFollow(file);
   } catch (e) {
     if (e instanceof LauncherError) throw e;
+    onIssue?.({ kind: "unreadable", error: e });
     const code = (e as NodeJS.ErrnoException).code;
     warn(`keiko launcher: cannot read state file (${code ?? "unknown error"}): ${file}\n`);
     return null;
@@ -212,7 +265,7 @@ function readStateRaw(file: string, warn: WarnFn): string | null {
 
 // Reads the state file, refusing to follow symlinks at the state path. Returns the empty
 // state if the file is missing, unreadable, malformed, or contains an unrecognised version.
-// Throws LauncherError ONLY when the state path exists as a symlink (defense-in-depth).
+// The loader throws LauncherError for a linked or oversized state file and an opened non-file.
 //
 // When `options.homedir` is provided, every parsed entry is also containment-checked
 // against the approved installDir for its declared platform (F1 parse-time barrier).
@@ -225,17 +278,75 @@ function readStateRaw(file: string, warn: WarnFn): string | null {
 export function loadState(stateDir: string, options: ParseOptions = {}): LauncherState {
   const file = stateFilePath(stateDir);
   const warn: WarnFn = options.onWarn ?? defaultWarn;
-  if (statStateFile(file, warn) === null) return emptyState();
-  const raw = readStateRaw(file, warn);
+  if (statStateFile(file, warn, options.onReadIssue) === null) return emptyState();
+  const raw = readStateRaw(file, warn, options.onReadIssue);
   if (raw === null) return emptyState();
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch {
+  } catch (error) {
+    options.onReadIssue?.({ kind: "damaged", error });
     warn(`keiko launcher: state file is not valid JSON; ignoring: ${file}\n`);
     return emptyState();
   }
   return parseState(parsed, options);
+}
+
+function distinctShortcutEntries(entries: readonly LauncherStateEntry[]): {
+  readonly shortcuts: readonly LauncherStateEntry[];
+  readonly hasConflicts: boolean;
+} {
+  const distinct = new Map<string, LauncherStateEntry>();
+  const conflicting = new Set<string>();
+  for (const entry of entries) {
+    const previous = distinct.get(entry.path);
+    if (previous === undefined) distinct.set(entry.path, entry);
+    else if (
+      previous.contentSha256 !== entry.contentSha256 ||
+      previous.platform !== entry.platform
+    ) {
+      conflicting.add(entry.path);
+    }
+  }
+  return {
+    shortcuts: [...distinct.values()].filter((entry) => !conflicting.has(entry.path)),
+    hasConflicts: conflicting.size > 0,
+  };
+}
+
+/** Inspect one snapshot, including whether the loader could account for every record. */
+export function inspectLauncherState(
+  stateDir: string,
+  options: Omit<ParseOptions, "onUnresolvedEntry">,
+): {
+  readonly state: LauncherState;
+  readonly shortcuts: readonly LauncherStateEntry[];
+  readonly issue: LauncherStateReadIssue["kind"] | undefined;
+} {
+  let issue: LauncherStateReadIssue["kind"] | undefined;
+  const reportReadIssue = (finding: LauncherStateReadIssue): void => {
+    if (issue !== "unreadable") issue = finding.kind;
+    options.onReadIssue?.(finding);
+  };
+  let state = emptyState();
+  try {
+    state = loadState(stateDir, {
+      ...options,
+      onReadIssue: reportReadIssue,
+      onUnresolvedEntry: (error): void => {
+        reportReadIssue({ kind: "unreadable", error });
+      },
+    });
+  } catch (error) {
+    const damaged =
+      error instanceof SyntaxError ||
+      (error instanceof LauncherError &&
+        ["STATE_TOO_LARGE", "STATE_NOT_REGULAR"].includes(error.code));
+    reportReadIssue({ kind: damaged ? "damaged" : "unreadable", error });
+  }
+  const { shortcuts, hasConflicts } = distinctShortcutEntries(state.entries);
+  if (hasConflicts) reportReadIssue({ kind: "damaged" });
+  return { state, shortcuts, issue };
 }
 
 // F5: cap on the state-file size we will allocate a Buffer for. The launcher records
@@ -249,9 +360,12 @@ export const MAX_STATE_FILE_BYTES = 1 << 20;
 // in `loadState` has already proved the path is not a link.
 function readWithoutFollow(file: string): string {
   const nofollow = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
-  const fd = openSync(file, fsConstants.O_RDONLY | nofollow);
+  const nonblock = (fsConstants as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0;
+  const fd = openSync(file, fsConstants.O_RDONLY | nofollow | nonblock);
   try {
     const stat = fstatSync(fd);
+    if (!stat.isFile())
+      throw new LauncherError("STATE_NOT_REGULAR", "launcher state must be a regular file");
     if (stat.size > MAX_STATE_FILE_BYTES) {
       throw new LauncherError(
         "STATE_TOO_LARGE",

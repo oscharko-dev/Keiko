@@ -16,16 +16,24 @@ import {
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   activityLogSegmentFileName,
   formatActivityLogSegmentId,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import type { SecurityLogEvent, SecurityLogSink } from "@oscharko-dev/keiko-security";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
+import { runDoctorCli } from "./doctor.js";
 import { runRepairCli, type RepairCliDeps } from "./repair.js";
 import { ATLASSIAN_CREDENTIAL_ARTIFACTS, defaultUiDataDir } from "./state-paths.js";
 import { runLauncherCli } from "./launcher.js";
-import { loadState } from "./launcher-state.js";
+import * as launcherState from "./launcher-state.js";
+import { hashContent, loadState, saveState } from "./launcher-state.js";
+import { MAX_SMALL_STATE_BYTES } from "./small-state-file.js";
 import { runPortableCli } from "./portable.js";
 import type { CliIo } from "./runner.js";
 import {
@@ -125,6 +133,24 @@ function healthyDeps(root: string): RepairCliDeps {
   };
 }
 
+async function doctorInventoryOutput(cwd: string, home = cwd): Promise<string> {
+  const c = makeIo();
+  expect(
+    await runDoctorCli(
+      [],
+      c.io,
+      { PATH: "" },
+      {
+        cwd,
+        argv: [process.execPath, "keiko"],
+        inventory: { home, arch: process.platform === "linux" ? "x64" : process.arch },
+        activityLog: { loadSink: () => Promise.resolve({ write: (): void => undefined }) },
+      },
+    ),
+  ).toBe(0);
+  return c.out();
+}
+
 function portableRepairDeps(root: string, home: string): RepairCliDeps {
   return { ...healthyDeps(root), homedir: (): string => home };
 }
@@ -148,7 +174,7 @@ function seedInstalledLayout(root: string): void {
   writeFileSync(join(pkgRoot, "dist", "ui", "static", "index.html"), "<html></html>\n", "utf8");
 }
 
-function installLauncher(root: string): string {
+function installLauncher(root: string, stateDir = join(root, ".keiko")): string {
   const c = makeIo();
   const code = runLauncherCli(
     ["install"],
@@ -159,7 +185,7 @@ function installLauncher(root: string): string {
       homedir: (): string => root,
       platform: (): NodeJS.Platform => "linux",
       resolveExe: (): string => "/usr/local/bin/keiko",
-      stateDir: join(root, ".keiko"),
+      stateDir,
     },
   );
   expect(code).toBe(0);
@@ -424,6 +450,28 @@ describe("runRepairCli — state directory permissions", () => {
 });
 
 describe("runRepairCli — launcher records", () => {
+  it.each([
+    ["invalid JSON", "{ incomplete"],
+    ["unknown version", '{"version":99,"entries":[]}'],
+    ["malformed entry", '{"version":1,"entries":[{"path":17}]}'],
+  ])("honors doctor's repair recommendation for launcher state with %s", async (_label, raw) => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const stateDir = join(root, ".keiko");
+    const file = join(stateDir, "launcher-state.json");
+    mkdirSync(stateDir, { mode: 0o700 });
+    writeFileSync(file, raw, { mode: 0o600 });
+
+    const doctor = await doctorInventoryOutput(root);
+    expect(doctor).toContain("reason code: launcher-state-damaged");
+    expect(doctor).toContain("Run `keiko repair --dry-run` to see what needs repair.");
+    const c = makeIo();
+    expect(await runRepairCli(["--dry-run"], c.io, {}, healthyDeps(root))).toBe(1);
+    expect(c.out()).toContain("[action] Launcher records:");
+    expect(c.out()).toContain("launcher-state.json");
+    expect(readFileSync(file, "utf8")).toBe(raw);
+  });
+
   it("verifies an intact shortcut as ok", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
@@ -454,9 +502,304 @@ describe("runRepairCli — launcher records", () => {
     expect(await runRepairCli([], c.io, {}, healthyDeps(root))).toBe(1);
     expect(c.out()).toContain("[action] Launcher records");
   });
+
+  it("prunes a missing shortcut record despite another shortcut needing manual action", async () => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const shortcut = installLauncher(root);
+    const stateDir = join(root, ".keiko");
+    const state = loadState(stateDir, { homedir: root });
+    const [modified] = state.entries;
+    if (modified === undefined) throw new Error("Missing launcher fixture");
+    const missing = { ...modified, path: join(dirname(shortcut), "earlier.desktop") };
+    saveState(stateDir, { ...state, entries: [missing, missing, modified] });
+    writeFileSync(shortcut, "locally edited\n");
+    const doctor = await doctorInventoryOutput(root);
+    expect(doctor).toContain("reason code: launcher-target-missing");
+    expect(doctor).toContain("Run `keiko repair` to remove its record.");
+    expect(doctor).toContain("reason code: launcher-target-modified");
+
+    const events: SecurityLogEvent[] = [];
+    const deps: RepairCliDeps = {
+      ...healthyDeps(root),
+      securityLogSinkFactory: (): SecurityLogSink => ({
+        write(event): void {
+          events.push(event);
+        },
+      }),
+    };
+    const dryRun = makeIo();
+    expect(await runRepairCli(["--dry-run"], dryRun.io, {}, deps)).toBe(1);
+    expect(dryRun.out()).toContain("2 dangling record(s) for deleted shortcut(s) can be pruned");
+    expect(loadState(stateDir, { homedir: root }).entries).toEqual([missing, missing, modified]);
+
+    const repair = makeIo();
+    expect(await runRepairCli([], repair.io, {}, deps)).toBe(1);
+    expect(loadState(stateDir, { homedir: root }).entries).toEqual([modified]);
+    expect(readFileSync(shortcut, "utf8")).toBe("locally edited\n");
+    expect(repair.out()).toContain("[action] Launcher records:");
+    expect(repair.out()).toContain("pruned 2 dangling record");
+    expect(repair.out()).toContain("move the modified shortcut");
+    expect(await doctorInventoryOutput(root)).not.toContain("reason code: launcher-target-missing");
+    expect(events.filter(({ op }) => op === "cli.repair.records")).toMatchObject([
+      {
+        errorKind: "conflict",
+        extra: { outcome: "modified", missingCount: 2, modifiedCount: 1, prunedCount: 0 },
+      },
+      {
+        errorKind: "conflict",
+        extra: { outcome: "modified", missingCount: 2, modifiedCount: 1, prunedCount: 2 },
+      },
+    ]);
+  });
+
+  it("keeps all launcher records when the inventory also reports a damaged state file", async () => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const shortcut = installLauncher(root);
+    const stateDir = join(root, ".keiko");
+    const file = join(stateDir, "launcher-state.json");
+    const state = loadState(stateDir, { homedir: root });
+    const raw = JSON.stringify({ ...state, entries: [...state.entries, { path: 17 }] });
+    writeFileSync(file, raw);
+    rmSync(shortcut);
+    const doctor = await doctorInventoryOutput(root);
+    expect(doctor).toContain("reason code: launcher-state-damaged");
+    expect(doctor).toContain("reason code: launcher-target-missing");
+    expect(doctor).toContain("Resolve any problem reported for launcher-state.json first.");
+
+    const c = makeIo();
+    expect(await runRepairCli([], c.io, {}, healthyDeps(root))).toBe(1);
+    expect(c.out()).toContain("[action] Launcher records:");
+    expect(readFileSync(file, "utf8")).toBe(raw);
+  });
+
+  it.each([false, true])(
+    "reports an unconfirmed launcher state save (published: %s)",
+    async (published) => {
+      const root = makeRoot();
+      seedInstalledLayout(root);
+      const stateDir = join(root, "selected-state");
+      const shortcut = installLauncher(root, stateDir);
+      const file = join(stateDir, "launcher-state.json");
+      const original = readFileSync(file, "utf8");
+      rmSync(shortcut);
+      const publish = launcherState.saveState;
+      const save = vi.spyOn(launcherState, "saveState").mockImplementationOnce((dir, state) => {
+        if (published) publish(dir, state);
+        throw new Error("test write failure");
+      });
+      const c = makeIo();
+      const events: SecurityLogEvent[] = [];
+      try {
+        expect(
+          await runRepairCli(
+            ["--state-dir", stateDir],
+            c.io,
+            {},
+            {
+              ...healthyDeps(root),
+              securityLogSinkFactory: (): SecurityLogSink => ({
+                write(event): void {
+                  events.push(event);
+                },
+              }),
+            },
+          ),
+        ).toBe(1);
+        expect(save).toHaveBeenCalledOnce();
+      } finally {
+        save.mockRestore();
+      }
+
+      expect(c.out()).toContain(
+        "[action] Launcher records: could not confirm the launcher-state.json update",
+      );
+      expect(c.out()).toContain("repeat the same repair command with --dry-run added");
+      expect(c.out()).not.toContain("pruned");
+      if (published) expect(loadState(stateDir).entries).toEqual([]);
+      else expect(readFileSync(file, "utf8")).toBe(original);
+      expect(events.filter(({ op }) => op === "cli.repair.records")).toMatchObject([
+        {
+          errorKind: "write-failed",
+          extra: { outcome: "prune-failed", missingCount: 1 },
+        },
+      ]);
+      expect(events.find(({ op }) => op === "cli.repair.records")?.extra).not.toHaveProperty(
+        "prunedCount",
+      );
+    },
+  );
+
+  it("reports an oversized matching shortcut as requiring action and keeps its record", async () => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const shortcut = installLauncher(root);
+    const stateDir = join(root, ".keiko");
+    const state = loadState(stateDir, { homedir: root });
+    const content = "x".repeat(MAX_SMALL_STATE_BYTES + 1);
+    writeFileSync(shortcut, content);
+    const entries = state.entries.map((entry) => ({
+      ...entry,
+      contentSha256: hashContent(content),
+    }));
+    saveState(stateDir, { ...state, entries });
+    expect(await doctorInventoryOutput(root)).toContain("reason code: launcher-target-modified");
+
+    const c = makeIo();
+    const events: SecurityLogEvent[] = [];
+    expect(
+      await runRepairCli(
+        [],
+        c.io,
+        {},
+        {
+          ...healthyDeps(root),
+          securityLogSinkFactory: (): SecurityLogSink => ({
+            write(event): void {
+              events.push(event);
+            },
+          }),
+        },
+      ),
+    ).toBe(1);
+    expect(c.out()).toContain("[action] Launcher records:");
+    expect(c.out()).toContain("could not be read safely");
+    expect(statSync(shortcut).size).toBe(content.length);
+    expect(loadState(stateDir, { homedir: root }).entries).toEqual(entries);
+    expect(events.filter(({ op }) => op === "cli.repair.records")).toMatchObject([
+      {
+        errorKind: "read-failed",
+        extra: {
+          outcome: "shortcut-unreadable",
+          unreadableCount: 1,
+          missingCount: 0,
+          prunedCount: 0,
+        },
+      },
+    ]);
+  });
 });
 
 describe("runRepairCli — portable managed install", () => {
+  it("reports a portable install doctor could not attest as requiring action", async () => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const stateDir = join(root, ".keiko");
+    const target =
+      process.platform === "win32"
+        ? "windows-x64"
+        : process.platform === "darwin"
+          ? "macos-arm64"
+          : "linux-x64";
+    mkdirSync(stateDir, { mode: 0o700 });
+    writeFileSync(
+      join(stateDir, "portable-install-state.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        status: "managed",
+        platformTarget: target,
+        updateEligible: true,
+        packageVersion: "1.11.0",
+        stable: true,
+      }),
+      { mode: 0o600 },
+    );
+    const doctor = await doctorInventoryOutput(root);
+    expect(doctor).toContain("reason code: portable-root-unattested");
+    expect(doctor).toContain("Run `keiko repair --dry-run` to see what needs repair.");
+
+    const c = makeIo();
+    expect(await runRepairCli(["--dry-run"], c.io, {}, healthyDeps(root))).toBe(1);
+    expect(c.out()).toContain("[action] Portable managed install:");
+    expect(c.out()).toContain("[action] Portable registration:");
+  });
+
+  it("matches the recommendation to check a damaged profile registration from home", async () => {
+    const project = makeRoot();
+    const profile = makeRoot();
+    seedInstalledLayout(project);
+    const stateDir = join(profile, ".keiko");
+    mkdirSync(stateDir, { mode: 0o700 });
+    writeFileSync(join(stateDir, "portable-install-state.json"), "{ incomplete", { mode: 0o600 });
+
+    const doctor = await doctorInventoryOutput(project, profile);
+    expect(doctor).toContain("reason code: portable-registration-damaged");
+    expect(doctor).toContain("Run `keiko repair --dry-run` from your home folder");
+    const c = makeIo();
+    expect(await runRepairCli(["--dry-run"], c.io, {}, healthyDeps(profile))).toBe(1);
+    expect(c.out()).toContain("[action] Portable registration:");
+  });
+
+  it.each([
+    ["invalid JSON", "{ incomplete"],
+    ["unknown schema", '{"schemaVersion":99,"status":"managed"}'],
+  ])("honors doctor's repair recommendation for registration with %s", async (_label, raw) => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const stateDir = join(root, ".keiko");
+    const file = join(stateDir, "portable-install-state.json");
+    mkdirSync(stateDir, { mode: 0o700 });
+    writeFileSync(file, raw, { mode: 0o600 });
+
+    const doctor = await doctorInventoryOutput(root);
+    expect(doctor).toContain("reason code: portable-registration-damaged");
+    expect(doctor).toContain("Run `keiko repair --dry-run` to see what needs repair.");
+    const c = makeIo();
+    expect(await runRepairCli(["--dry-run"], c.io, {}, healthyDeps(root))).toBe(1);
+    expect(c.out()).toContain("[action] Portable registration:");
+    expect(c.out()).toContain("portable-install-state.json");
+    expect(readFileSync(file, "utf8")).toBe(raw);
+  });
+
+  it("explains unreadable portable state and logs both record verdicts under one correlation", async () => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const stateDir = join(root, ".keiko");
+    const portable = join(stateDir, "portable-install-state.json");
+    mkdirSync(portable, { recursive: true, mode: 0o700 });
+    writeFileSync(join(stateDir, "launcher-state.json"), "{ incomplete", { mode: 0o600 });
+    const doctor = await doctorInventoryOutput(root);
+    expect(doctor).toContain("reason code: portable-registration-unreadable");
+    expect(doctor).toContain("Run `keiko repair --dry-run` to check it.");
+
+    const events: SecurityLogEvent[] = [];
+    const c = makeIo();
+    expect(
+      await runRepairCli(
+        ["--dry-run"],
+        c.io,
+        {},
+        {
+          ...healthyDeps(root),
+          securityLogSinkFactory: (): SecurityLogSink => ({
+            write(event): void {
+              events.push(event);
+            },
+          }),
+        },
+      ),
+    ).toBe(1);
+    expect(c.out()).toContain("[action] Portable registration:");
+    expect(c.out()).toContain(
+      "verify that portable-install-state.json is a small regular local file",
+    );
+    expect(statSync(portable).isDirectory()).toBe(true);
+
+    const lines = events
+      .filter(({ op }) => op === "cli.repair.records")
+      .map((event) => formatActivityLogProofLine(event));
+    const verdicts = lines.map((line) =>
+      expectActivityLogProof("cli.repair.records.verdict", line),
+    );
+    expect(verdicts).toMatchObject([
+      { records: "launcher-records", outcome: "damaged", errorKind: "validation-failed" },
+      { records: "portable-registration", outcome: "unreadable", errorKind: "read-failed" },
+    ]);
+    expect(new Set(verdicts.map((verdict) => verdict.correlationId)).size).toBe(1);
+    expect(lines.join("\n")).not.toContain(root);
+  });
+
   it("recreates a missing Windows Start Menu registration for an attested portable install", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);

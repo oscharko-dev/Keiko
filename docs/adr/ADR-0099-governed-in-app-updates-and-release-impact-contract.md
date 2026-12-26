@@ -105,6 +105,13 @@ versions. The abbreviated packument it read before outgrew its response cap at 1
 check then reported an unreachable registry (#3904). Each check records `update.registry.checked`
 with its closed status, failure class, HTTP status and update decision.
 
+The Update window projects the published release's user-facing changes as closed, counted sections
+and links to that version's release page. The GitHub metadata response stays capped at 256,000 bytes.
+The in-app list shows at most 512 changes. When the list is partial, it links to the version page
+for omissions from the published release or to release history when the omitted entries can span
+versions. Preflight records the source, section and entry counts, and whether the list was truncated in
+`update.release-notes.projected` under the request correlation id.
+
 The release-impact catalog is the structured v1 source of truth for non-packument fields. It is
 source-controlled, append-only for published entries, bundled into the root package, and may be
 mirrored through GitHub Release metadata for server-side lookup of newer target releases. The update

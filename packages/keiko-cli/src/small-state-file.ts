@@ -1,0 +1,54 @@
+// Bounded reads of the small state artifacts kept by the CLI.
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+
+export const MAX_SMALL_STATE_BYTES = 1 << 20;
+
+/** Reads the measured bytes of an already checked descriptor and verifies EOF. */
+export function readExactFileBytes(
+  descriptor: number,
+  size: number,
+  message: string,
+  checkDeadline?: () => void,
+): Buffer {
+  checkDeadline?.();
+  const bytes = Buffer.allocUnsafe(size);
+  let offset = 0;
+  while (offset < bytes.byteLength) {
+    checkDeadline?.();
+    const count = readSync(descriptor, bytes, offset, bytes.byteLength - offset, null);
+    if (count === 0) throw new Error(message);
+    offset += count;
+  }
+  checkDeadline?.();
+  if (readSync(descriptor, Buffer.allocUnsafe(1), 0, 1, null) !== 0) throw new Error(message);
+  return bytes;
+}
+
+/** Reads one measured regular file. Missing files are distinct from refused or unreadable ones. */
+export function readSmallStateFile(path: string): string | undefined {
+  const before = lstatSync(path, { throwIfNoEntry: false });
+  if (before === undefined) return undefined;
+  if (!before.isFile() || before.size > MAX_SMALL_STATE_BYTES) {
+    throw new Error("expected a small regular state file");
+  }
+  const descriptor = openSync(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const opened = fstatSync(descriptor);
+    if (!opened.isFile() || opened.size > MAX_SMALL_STATE_BYTES) {
+      throw new Error("expected a small regular state file");
+    }
+    if (opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error("state file identity changed before the read");
+    }
+    return readExactFileBytes(
+      descriptor,
+      opened.size,
+      "state file size changed during the read",
+    ).toString("utf8");
+  } finally {
+    closeSync(descriptor);
+  }
+}

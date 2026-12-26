@@ -1006,3 +1006,9 @@ proves neither, so the registration is refused with `409 PROJECT_LOCATION_UNREAD
 stays where it is: restore access to the old location or remove its registration, then register the
 folder again. A registration the operating system can no longer name stays listed as unavailable and
 removable.
+
+An ambient launch from a registered project keeps the existing opening time. It resolves a
+different spelling of the launch directory through the project registration's canonical workspace
+identity. An older project without a workspace manifest retains its existing row and its stored
+opening time when the resolved directory matches. A folder explicitly selected for launch counts
+as opened.

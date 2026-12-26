@@ -1135,12 +1135,30 @@ describe("UpdateWindow", () => {
     expect(await screen.findByRole("heading", { name: "Keiko is up to date" })).toBeInTheDocument();
     fireEvent.click(screen.getByText("Patch notes"));
 
-    expect(screen.getByRole("heading", { name: "High · Improvements" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Normal · Improvements" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Normal · Fixes" })).toBeInTheDocument();
+    const first = screen.getByRole("button", { name: "High · Improvements 1 change" });
+    const second = screen.getByRole("button", { name: "Normal · Improvements 1 change" });
+    const third = screen.getByRole("button", { name: "Normal · Fixes 1 change" });
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(second).toHaveAttribute("aria-expanded", "false");
+    expect(third).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Stability fixes.")).not.toBeVisible();
+
+    fireEvent.click(first);
+    fireEvent.click(second);
+    fireEvent.click(third);
+
     expect(screen.getAllByText(summary)).toHaveLength(1);
-    expect(screen.getByText("Security hardening.")).toBeInTheDocument();
-    expect(screen.getByText("Stability fixes.")).toBeInTheDocument();
+    expect(screen.getByText("Security hardening.")).toBeVisible();
+    expect(screen.getByText("Stability fixes.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open full release notes" })).toHaveAttribute(
+      "href",
+      "https://github.com/oscharko-dev/Keiko/releases/tag/v0.2.9",
+    );
+
+    fireEvent.click(third);
+
+    expect(screen.getByText("Stability fixes.")).not.toBeVisible();
+    expect(screen.getByText("Security hardening.")).toBeVisible();
   });
 
   it("renders a targetless degraded check as unavailable instead of target unknown", async () => {

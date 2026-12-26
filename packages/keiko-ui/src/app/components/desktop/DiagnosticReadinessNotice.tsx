@@ -2,9 +2,13 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
+import { Icons } from "./Icons";
+import { useWindowStageEvidence } from "./hooks/useWindowStageEvidence";
 import type { BackendHealth } from "./hooks/useBackendHealth";
 import { SupportReportButton, useSupportReportPresence } from "./SupportReportButton";
+import { Banner } from "./widgets/shared/Banner";
 
+const InfoIcon = Icons.info;
 const READINESS_REPORT_KEY = "diagnostic-readiness";
 
 function memoryReadinessNotice(health: BackendHealth, t: I18nTranslate): ReactNode {
@@ -45,6 +49,11 @@ function readinessUnavailable(health: BackendHealth): boolean {
   );
 }
 
+function IncompleteReportsMessage({ message }: { readonly message: string }): ReactNode {
+  useWindowStageEvidence("diagnostic readiness notice");
+  return <output>{message}</output>;
+}
+
 export function DiagnosticReadinessNotice({
   health,
 }: {
@@ -66,19 +75,31 @@ export function DiagnosticReadinessNotice({
     </>
   );
   if (!unavailable && !hasReport) return memory;
+  const notice = unavailable
+    ? {
+        icon: <InfoIcon size={17} />,
+        message: <IncompleteReportsMessage message={t("supportReport.readinessUnavailable")} />,
+      }
+    : { icon: null, message: null };
   return (
     <>
       {memory}
-      <div className="source-limit-alert">
-        {unavailable ? <output>{t("supportReport.readinessUnavailable")}</output> : null}
-        <SupportReportButton
-          compact
-          errorKey={READINESS_REPORT_KEY}
-          correlationId={activeReport?.correlationId}
-          failure={activeReport?.failure}
-          clientOnly={activeReport === undefined}
-        />
-      </div>
+      <Banner
+        tone="info"
+        inNoticeRow
+        icon={notice.icon}
+        action={
+          <SupportReportButton
+            compact
+            errorKey={READINESS_REPORT_KEY}
+            correlationId={activeReport?.correlationId}
+            failure={activeReport?.failure}
+            clientOnly={activeReport === undefined}
+          />
+        }
+      >
+        {notice.message}
+      </Banner>
     </>
   );
 }

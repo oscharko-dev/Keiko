@@ -1193,6 +1193,7 @@ export const CLIENT_STAGE_IDS = [
   "chat window limit",
   "workbench window limit",
   "workbench pane resize",
+  "diagnostic readiness notice",
 ] as const;
 export type ClientStageId = (typeof CLIENT_STAGE_IDS)[number];
 

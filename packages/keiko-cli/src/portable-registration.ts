@@ -30,6 +30,7 @@ import {
 import { firstLinkOn, isNetworkPath } from "./launcher-paths.js";
 import { emitStatePathRefusal } from "./security-log.js";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
+import { readSmallStateFile } from "./small-state-file.js";
 import { STAGING_OWNERSHIP_MARKER } from "./state-paths.js";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 
@@ -166,7 +167,10 @@ export function portableInstallRootFoldedSha256(path: string): string {
 // so they do not skip managed-update / cleanup behaviour or overwrite retained
 // installation attestation while the actual storage failure stays hidden.
 export function readJson(path: string): unknown {
-  const raw = readFileSync(path, "utf8");
+  return parseRegistrationJson(readFileSync(path, "utf8"));
+}
+
+function parseRegistrationJson(raw: string): unknown {
   try {
     return JSON.parse(raw) as unknown;
   } catch (error) {
@@ -413,22 +417,45 @@ function namesNetworkRoot(raw: unknown): boolean {
   return typeof path === "string" && isNetworkPath(path);
 }
 
+type PortableRegistrationRead = (
+  | { readonly kind: "missing" | "damaged" }
+  | { readonly kind: "readable"; readonly registration: PortableInstallRegistration }
+) & { readonly refusedNetworkRoot: boolean };
+
+/** Distinguishes absent state from damaged records in one bounded snapshot. */
+export function readPortableRegistrationSnapshot(stateDir: string): PortableRegistrationRead {
+  assertStateDirSafe(stateDir);
+  const path = join(stateDir, REGISTRATION_FILE);
+  assertRegistrationFileSafe(path);
+  const text = readSmallStateFile(path);
+  if (text === undefined) return { kind: "missing", refusedNetworkRoot: false };
+  const raw = parseRegistrationJson(text);
+  const refusedNetworkRoot = namesNetworkRoot(raw);
+  if (isManagedRegistrationRecord(raw)) {
+    return {
+      kind: "readable",
+      registration: managedRegistrationFromRecord(raw),
+      refusedNetworkRoot,
+    };
+  }
+  if (isFailedRegistrationRecord(raw)) {
+    return {
+      kind: "readable",
+      registration: failedRegistrationFromRecord(raw),
+      refusedNetworkRoot,
+    };
+  }
+  return { kind: "damaged", refusedNetworkRoot };
+}
+
 export function readPortableInstallRegistration(
   stateDir: string,
   securityLogSink?: SecurityLogSink,
 ): PortableInstallRegistration | undefined {
-  if (!hasPortableInstallRegistration(stateDir)) return undefined;
-  const path = join(stateDir, REGISTRATION_FILE);
-  // #KEIKO-0333: readJson returns undefined for a truncated / non-JSON file so
-  // downstream callers observe "no registration recorded" instead of a thrown
-  // SyntaxError. That matches launcher-state.ts's fail-closed-to-empty semantics
-  // for the sibling state file.
-  const raw = readJson(path);
-  if (raw === undefined) return undefined;
-  if (namesNetworkRoot(raw)) emitStatePathRefusal(securityLogSink, "portable-registration", 1);
-  if (isManagedRegistrationRecord(raw)) return managedRegistrationFromRecord(raw);
-  if (isFailedRegistrationRecord(raw)) return failedRegistrationFromRecord(raw);
-  return undefined;
+  const snapshot = readPortableRegistrationSnapshot(stateDir);
+  if (snapshot.refusedNetworkRoot)
+    emitStatePathRefusal(securityLogSink, "portable-registration", 1);
+  return snapshot.kind === "readable" ? snapshot.registration : undefined;
 }
 
 // PR-review follow-up (Codex threads 3771011311 + 3771684322 + 3771815001): destructive
@@ -455,12 +482,10 @@ export function isPortableInstallRegistrationCorrupt(
   stateDir: string,
   securityLogSink?: SecurityLogSink,
 ): boolean {
-  if (!hasPortableInstallRegistration(stateDir)) return false;
-  const path = join(stateDir, REGISTRATION_FILE);
-  const raw = readJson(path);
-  if (raw === undefined) return true;
-  if (isManagedRegistrationRecord(raw) || isFailedRegistrationRecord(raw)) return false;
-  if (namesNetworkRoot(raw)) emitStatePathRefusal(securityLogSink, "portable-registration", 1);
+  const snapshot = readPortableRegistrationSnapshot(stateDir);
+  if (snapshot.kind !== "damaged") return false;
+  if (snapshot.refusedNetworkRoot)
+    emitStatePathRefusal(securityLogSink, "portable-registration", 1);
   return true;
 }
 

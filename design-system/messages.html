@@ -1947,6 +1947,19 @@
                   Not now
                 </button>
               </div>
+              <div class="c-banner c-banner--info c-banner--notice-row">
+                <span class="c-banner-content">
+                  <span class="c-msg-ico" aria-hidden="true">
+                    <span class="ico" data-licon="info" data-size="17"></span>
+                  </span>
+                  <output class="gw" data-copy="place.diagnostic">
+                    Error reports may currently be incomplete.
+                  </output>
+                </span>
+                <button class="c-btn c-btn--sm" data-copy="place.createReport">
+                  Create error report
+                </button>
+              </div>
               <div class="wb">
                 <div
                   style="height: 8px; border-radius: 5px; background: var(--inset); width: 70%"
@@ -1974,6 +1987,11 @@
               The update notice is a banner in this row, framed like the workspace below it: info
               with the i-in-circle, or warning with the triangle when the update is critical, and
               its two actions.
+            </li>
+            <li>
+              When local diagnostic evidence is limited, the support-report notice takes the
+              informational level. The report action stays in the row and wraps below the message at
+              narrow widths.
             </li>
             <li>
               A passing confirmation with no control, such as “2 windows copied”, may sit at the top
@@ -2290,6 +2308,8 @@
             "place.update":
               "Version 1.8.3 kann geprüft werden. Keiko installiert sie nicht automatisch.",
             "place.review": "Update prüfen",
+            "place.diagnostic": "Fehlerberichte können derzeit unvollständig sein.",
+            "place.createReport": "Fehlerbericht erstellen",
             "place.later": "Nicht jetzt",
             "place.composer": "Keiko fragen…",
             "place.send": "Senden",

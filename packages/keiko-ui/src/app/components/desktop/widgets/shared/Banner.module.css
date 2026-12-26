@@ -38,6 +38,26 @@
   overflow-wrap: anywhere;
 }
 
+.cmpBanner[data-in-notice-row] {
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+}
+
+.cmpBanner[data-in-notice-row] .cmpContent {
+  display: flex;
+  flex: 1 1 max-content;
+  align-items: center;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.cmpBanner[data-in-notice-row] > :not(.cmpContent) {
+  margin-inline-start: auto;
+}
+
 /* In the application header: one line in the header's own height, so that nothing on the canvas
    moves when the banner arrives (messages.html#banners). */
 .cmpBanner[data-in-header] {

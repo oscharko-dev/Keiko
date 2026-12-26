@@ -488,7 +488,7 @@ describe("Windows CLI security-log production wiring", () => {
 });
 
 describe("POSIX lifecycle security-log wiring (#3532)", () => {
-  it("supplies the deferred sink to start, stop and restart, and keeps status on its fast path", async () => {
+  it("supplies the deferred sink to every lifecycle command without eager loading", async () => {
     Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
     const commandIo = io();
 
@@ -497,11 +497,10 @@ describe("POSIX lifecycle security-log wiring (#3532)", () => {
     await expect(Promise.resolve(runCli(["restart"], commandIo, {}))).resolves.toBe(45);
     await expect(Promise.resolve(runCli(["status"], commandIo, {}))).resolves.toBe(45);
 
-    for (const index of [0, 1, 2]) {
+    for (const index of [0, 1, 2, 3]) {
       const factory = lifecycleSecurityFactory(commandMocks.lifecycle.mock.calls[index]);
       expect(typeof factory).toBe("function");
     }
-    expect(commandMocks.lifecycle.mock.calls[3]).toEqual(["status", [], commandIo, {}]);
     // The deferred sink loads the server graph only when an event is actually written.
     expect(commandMocks.loadActivityLog).not.toHaveBeenCalled();
   });

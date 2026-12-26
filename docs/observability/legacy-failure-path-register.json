@@ -153,18 +153,6 @@
     },
     {
       "path": "packages/keiko-cli/src/launcher.ts",
-      "owner": "cmdStatus",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-cli/src/launcher.ts",
-      "owner": "processRemoveEntry",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-cli/src/launcher.ts",
       "owner": "writeAtomicExcl",
       "kind": "unregistered-catch",
       "count": 1
@@ -400,18 +388,6 @@
     {
       "path": "packages/keiko-cli/src/repair.ts",
       "owner": "checkGatewayConfig",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-cli/src/repair.ts",
-      "owner": "classifyLauncherEntry",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-cli/src/repair.ts",
-      "owner": "readPortableRecordForRepair",
       "kind": "unregistered-catch",
       "count": 1
     },

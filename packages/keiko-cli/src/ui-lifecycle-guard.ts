@@ -32,8 +32,12 @@ export async function withUiLifecycleGuard<T>(
   create: boolean,
   operation: () => Promise<T>,
   home?: string,
-): Promise<{ readonly kind: "busy" } | { readonly kind: "complete"; readonly value: T }> {
-  if (!create && !existsSync(stateDir)) return { kind: "complete", value: await operation() };
+): Promise<
+  | { readonly kind: "absent" }
+  | { readonly kind: "busy" }
+  | { readonly kind: "complete"; readonly value: T }
+> {
+  if (!create && !existsSync(stateDir)) return { kind: "absent" };
   // The stable inode must survive full state removal and fence another start until it finishes.
   const path = lifecycleGuardPath(stateDir, home);
   assertSqliteStatePath(path);
@@ -45,6 +49,8 @@ export async function withUiLifecycleGuard<T>(
   });
   if (guard === undefined) return { kind: "busy" };
   try {
+    // An uninstall can finish between the initial check and guard acquisition.
+    if (!create && !existsSync(stateDir)) return { kind: "absent" };
     return { kind: "complete", value: await operation() };
   } finally {
     guard.close();

@@ -1910,6 +1910,27 @@ test("routes default updater JSON and PNG evidence into one untracked output roo
   }
 });
 
+async function expectAvailableReleaseNotes(updateWindow: Locator, version: string): Promise<void> {
+  await updateWindow.getByText("Patch notes", { exact: true }).click();
+  const updates = updateWindow.getByRole("button", { name: "New 15 changes" });
+  const limits = updateWindow.getByRole("button", { name: "Known limits 1 change" });
+  await expect(updates).toHaveAttribute("aria-expanded", "false");
+  await expect(limits).toHaveAttribute("aria-expanded", "false");
+  await expect(updateWindow.getByText("Improvement 14", { exact: true })).toBeHidden();
+  await updates.press("Enter");
+  await expect(updates).toHaveAttribute("aria-expanded", "true");
+  await expect(updateWindow.getByText("Improvement 14", { exact: true })).toBeVisible();
+  await updates.press("Enter");
+  await limits.click();
+  await expect(
+    updateWindow.getByText("The release page lists all supported platforms."),
+  ).toBeVisible();
+  await expect(updateWindow.getByRole("link", { name: "Open full release notes" })).toHaveAttribute(
+    "href",
+    `https://github.com/oscharko-dev/Keiko/releases/tag/v${version}`,
+  );
+}
+
 test("@real-bff-outage preserves accepted update progress and offers the interrupted npm update again", async ({
   browser,
 }) => {
@@ -1944,6 +1965,7 @@ test("@real-bff-outage preserves accepted update progress and offers the interru
     );
     const settings = await openSettingsGeneral(page, harness.origin);
     const updateWindow = await openUpdateFromSettings(page, settings, /Update available/u);
+    await expectAvailableReleaseNotes(updateWindow, String(offered.targetVersion));
     await updateWindow.getByRole("button", { name: "Install update" }).click();
 
     await expect

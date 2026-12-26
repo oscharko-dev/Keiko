@@ -46,7 +46,9 @@ Nearest alternatives:
 - Remediation rows: `.upd-feature-list` and `.upd-action` for affected features and user-approved
   remediation actions.
 - Secondary disclosure: `.upd-details` for patch notes and technical details/log previews, both
-  collapsed by default.
+  collapsed by default. Inside Patch notes, each release section is a closed disclosure row
+  with its change count. The full-release link stays after the rows. See the [interactive
+  example](../../design-system/patterns.html#release-notes).
 
 ## Variants & sizes
 

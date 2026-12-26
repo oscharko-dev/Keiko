@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 461,
-  "completeClassCount": 461,
+  "supportedClassCount": 463,
+  "completeClassCount": 463,
   "completeness": "complete",
   "classes": [
     {
@@ -7122,6 +7122,170 @@
       "completeness": "complete"
     },
     {
+      "failureClass": "cli-doctor-inventory",
+      "requirementContract": "cli-doctor-inventory",
+      "productSurfaces": ["keiko-cli"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["cli.doctor.inventory"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "cli.doctor.inventory",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["cli.doctor.inventory"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "cli.doctor.inventory",
+          "owner": "keiko-cli",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "ambiguousCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "currentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "entryCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "launcherRecordCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "pathShimCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "portableRegistrationCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "projectBuildCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "projectPackageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "readFailureCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "readFailureKinds",
+              "type": "string-array",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "readFailureSteps",
+              "type": "string-array",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reasons",
+              "type": "string-array",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "repairRequiredCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "runningEntryCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "runningPathRole",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "shadowedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "skipReasons",
+              "type": "string-array",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "skippedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "staleCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "unsupportedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["cli.doctor.inventory.counts-only"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
       "failureClass": "cli-gateway-service",
       "requirementContract": "cli-gateway-service",
       "productSurfaces": ["keiko-cli"],
@@ -7330,6 +7494,86 @@
             "causeChain": false
           },
           "proofIds": ["cli.install-layout.normalized.before-support-snapshot"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "cli-repair-records",
+      "requirementContract": "cli-repair-records",
+      "productSurfaces": ["keiko-cli"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["cli.repair.records"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "cli.repair.records",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["cli.repair.records"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "cli.repair.records",
+          "owner": "keiko-cli",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "missingCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "modifiedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "prunedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "records",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "unreadableCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["cli.repair.records.verdict"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -54398,7 +54642,11 @@
       "lifecycleTransitions": ["failure", "start", "state"],
       "lifecycleOperations": {
         "start": ["process.started"],
-        "state": ["cli.lifecycle.health", "cli.lifecycle.native-owner"],
+        "state": [
+          "cli.lifecycle.health",
+          "cli.lifecycle.native-owner",
+          "cli.lifecycle.status-projected"
+        ],
         "end": [],
         "failure": ["cli.launcher-secret.cleanup-failed"],
         "loss": []
@@ -54417,12 +54665,21 @@
           "mode": "correlation"
         },
         {
+          "op": "cli.lifecycle.status-projected",
+          "mode": "correlation"
+        },
+        {
           "op": "process.started",
           "mode": "none"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["cli.lifecycle.health", "cli.lifecycle.native-owner", "process.started"],
+      "resourceSignals": [
+        "cli.lifecycle.health",
+        "cli.lifecycle.native-owner",
+        "cli.lifecycle.status-projected",
+        "process.started"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -54542,6 +54799,36 @@
             "causeChain": false
           },
           "proofIds": ["cli.lifecycle.native-owner.outcome"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "cli.lifecycle.status-projected",
+          "owner": "keiko-cli",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "process-lifecycle",
+          "safeContextFields": [
+            {
+              "name": "endpointSource",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["cli.lifecycle.status-projected.endpoint"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -63677,6 +63964,7 @@
           "update.install-mode.detected",
           "update.portable.native-control",
           "update.registry.checked",
+          "update.release-notes.projected",
           "update.remediation.lease",
           "update.runtime.event",
           "update.runtime.state-write"
@@ -63699,6 +63987,10 @@
           "mode": "correlation"
         },
         {
+          "op": "update.release-notes.projected",
+          "mode": "correlation"
+        },
+        {
           "op": "update.remediation.lease",
           "mode": "correlation"
         },
@@ -63716,6 +64008,7 @@
         "update.install-mode.detected",
         "update.portable.native-control",
         "update.registry.checked",
+        "update.release-notes.projected",
         "update.remediation.lease",
         "update.runtime.event",
         "update.runtime.state-write"
@@ -63875,6 +64168,48 @@
             "causeChain": false
           },
           "proofIds": ["update.registry.checked.failure"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "update.release-notes.projected",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "noteCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "sectionCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "truncated",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["update.release-notes.projected.body-free"],
           "replayReferences": [],
           "missingObligations": []
         },

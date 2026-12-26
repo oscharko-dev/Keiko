@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir, platform as osPlatform } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LAUNCHER_STATE_VERSION,
   MAX_STATE_FILE_BYTES,
@@ -26,6 +26,21 @@ import {
 } from "./launcher-state.js";
 import { LauncherError } from "./launcher-platforms.js";
 
+const measured = vi.hoisted(() => ({ trailingByte: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    fstatSync: (
+      ...args: Parameters<typeof actual.fstatSync>
+    ): ReturnType<typeof actual.fstatSync> => {
+      const stat = actual.fstatSync(...args);
+      if (measured.trailingByte && typeof stat.size === "number") stat.size -= 1;
+      return stat;
+    },
+  };
+});
+
 const tempRoots: string[] = [];
 
 function makeRoot(): string {
@@ -35,6 +50,7 @@ function makeRoot(): string {
 }
 
 afterEach(() => {
+  measured.trailingByte = false;
   for (const root of tempRoots.splice(0)) {
     rmSync(root, { recursive: true, force: true });
   }
@@ -48,6 +64,14 @@ function makeEntry(path: string, content = "x"): LauncherStateEntry {
     createdAt: "2026-06-05T00:00:00.000Z",
   };
 }
+
+it("keeps valid launcher records when whitespace is appended after measurement", () => {
+  const root = makeRoot();
+  const state: LauncherState = { version: 1, entries: [makeEntry(join(root, "Keiko"))] };
+  writeFileSync(join(root, "launcher-state.json"), `${JSON.stringify(state)} `);
+  measured.trailingByte = true;
+  expect(loadState(root, { onWarn: () => undefined })).toEqual(state);
+});
 
 describe("hashContent", () => {
   it("produces 64-char lowercase hex", () => {

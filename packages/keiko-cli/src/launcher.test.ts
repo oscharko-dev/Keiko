@@ -26,6 +26,7 @@ import {
   INSTALL_LAYOUT_OVERRIDES_ENV,
 } from "./install-layout.js";
 import { hashContent, loadState, saveState, upsertEntry } from "./launcher-state.js";
+import { MAX_SMALL_STATE_BYTES } from "./small-state-file.js";
 import { makeCapturedIo } from "./test-support/cli-io.js";
 
 function withEnvVar<T>(key: string, value: string | undefined, run: () => T): T {
@@ -679,6 +680,77 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     expect(runLauncherCli(["status"], c.io, {}, h.deps)).toBe(0);
     expect(c.out()).toContain(`${h.targetPath}\tunreadable`);
     expect(c.err()).toBe("");
+  });
+
+  it.each(["status", "remove"] as const)(
+    "%s refuses an oversized recorded shortcut whose contents match its record",
+    (command) => {
+      const h = makeHarness();
+      expect(runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
+      const content = "x".repeat(MAX_SMALL_STATE_BYTES + 1);
+      writeFileSync(h.targetPath, content);
+      const state = loadState(h.stateDir);
+      saveState(h.stateDir, {
+        ...state,
+        entries: state.entries.map((entry) => ({ ...entry, contentSha256: hashContent(content) })),
+      });
+
+      const c = makeIo();
+      const events: SecurityLogEvent[] = [];
+      const code = runLauncherCli(
+        [command],
+        c.io,
+        {},
+        {
+          ...h.deps,
+          securityLogSinkFactory: (): SecurityLogSink => ({
+            write(event): void {
+              events.push(event);
+            },
+          }),
+        },
+      );
+      expect(code).toBe(command === "remove" ? 1 : 0);
+      expect(c.out() + c.err()).toContain("unreadable");
+      expect(statSync(h.targetPath).size).toBe(content.length);
+      expect(loadState(h.stateDir).entries).toHaveLength(1);
+      expect(events.filter(({ op }) => op === "security.state-file.path-refused")).toMatchObject([
+        {
+          errorKind: "unavailable",
+          extra: { stateFile: "launcher-records", refusedCount: 1 },
+        },
+      ]);
+    },
+  );
+
+  it("reports an oversized existing shortcut as unreadable during install", () => {
+    const h = makeHarness();
+    mkdirSync(h.approvedDir, { recursive: true });
+    const size = MAX_SMALL_STATE_BYTES + 1;
+    writeFileSync(h.targetPath, "x".repeat(size));
+    const c = makeIo();
+    const events: SecurityLogEvent[] = [];
+    expect(
+      runLauncherCli(
+        ["install"],
+        c.io,
+        {},
+        {
+          ...h.deps,
+          securityLogSinkFactory: (): SecurityLogSink => ({
+            write(event): void {
+              events.push(event);
+            },
+          }),
+        },
+      ),
+    ).toBe(1);
+    expect(c.err()).toContain("cannot read the existing file");
+    expect(statSync(h.targetPath).size).toBe(size);
+    expect(loadState(h.stateDir).entries).toEqual([]);
+    expect(events.filter(({ op }) => op === "security.state-file.path-refused")).toMatchObject([
+      { errorKind: "unavailable", extra: { stateFile: "launcher-records", refusedCount: 1 } },
+    ]);
   });
 
   // KEIKO-0795: `install` used to let a raw ErrnoException escape when the shortcut path

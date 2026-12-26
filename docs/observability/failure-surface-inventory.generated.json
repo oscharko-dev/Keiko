@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b33f699b4ea6024d526dee7fbfdfcf8008e5981a364bf15c84d77d137669fa9a"
+    "catalogDigest": "6b61ff02c7119cee243a62edb0519e95202a70cad84b76ae8a8e07653e2133b2"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 891,
-    "proofCount": 917,
-    "resolvedProofCount": 917,
-    "failureClassCount": 461,
+    "operationCount": 895,
+    "proofCount": 921,
+    "resolvedProofCount": 921,
+    "failureClassCount": 463,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -93,6 +93,7 @@
         "cli.lifecycle.health",
         "cli.lifecycle.launch-order",
         "cli.lifecycle.native-owner",
+        "cli.lifecycle.status-projected",
         "cli.lifecycle.stop-escalated",
         "cli.lifecycle.stop-escalation-failed",
         "cli.lifecycle.stop-exited-unverified",
@@ -998,11 +999,13 @@
         "cli.audit.completed",
         "cli.audit.failed",
         "cli.audit.started",
+        "cli.doctor.inventory",
         "cli.gateway-service.completed",
         "cli.gateway-service.failed",
         "cli.gateway-service.started",
         "cli.install-layout.normalized",
         "cli.lifecycle.provisioned-config",
+        "cli.repair.records",
         "cli.support.export.failed",
         "cli.uninstall.completed",
         "cli.uninstall.failed",
@@ -1070,6 +1073,7 @@
         "update.portable-fetch.failed",
         "update.portable.native-control",
         "update.registry.checked",
+        "update.release-notes.projected",
         "update.release-trust.verify",
         "update.remediation.lease",
         "update.runtime.event",
@@ -1138,7 +1142,9 @@
     "cli-verify-not-verified": ["tools-workflows.dependency-failure"],
     "provisioned-config-adoption": ["runtime-packages.dependency-failure"],
     "launch-order-fence": ["ui.dependency-failure"],
+    "cli-doctor-inventory": ["runtime-packages.dependency-failure"],
     "cli-install-layout-normalization": ["runtime-packages.dependency-failure"],
+    "cli-repair-records": ["runtime-packages.dependency-failure"],
     "cli-support-export": ["runtime-packages.dependency-failure"],
     "cli-uninstall": ["runtime-packages.dependency-failure"],
     "client-update-notice": ["client-diagnostics.dependency-failure"],
@@ -1798,6 +1804,9 @@
     "cli.audit.completed.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
     "cli.audit.failed.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
     "cli.audit.started.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
+    "cli.doctor.inventory.counts-only": [
+      "packages/keiko-cli/src/install-inventory.activity-log-proof.test.ts"
+    ],
     "cli.gateway-service.completed.real-sink-line": [
       "packages/keiko-cli/src/gateway-service.test.ts"
     ],
@@ -1829,6 +1838,9 @@
     "cli.lifecycle.provisioned-config.outcome": [
       "packages/keiko-cli/src/provisioned-config.test.ts"
     ],
+    "cli.lifecycle.status-projected.endpoint": [
+      "packages/keiko-cli/src/lifecycle-status-endpoint.test.ts"
+    ],
     "cli.lifecycle.stop-escalated.disposition": [
       "packages/keiko-cli/src/ui-process-stop.activity-log-proof.test.ts"
     ],
@@ -1844,6 +1856,7 @@
     "cli.lifecycle.stop-requested.channel": [
       "packages/keiko-cli/src/ui-process-stop.activity-log-proof.test.ts"
     ],
+    "cli.repair.records.verdict": ["packages/keiko-cli/src/repair.test.ts"],
     "cli.support.export.failed.install-layout-refusal": [
       "packages/keiko-cli/src/support.activity-log-proof.test.ts"
     ],
@@ -3888,7 +3901,8 @@
       "packages/keiko-security/src/portable-tree-attestation.test.ts"
     ],
     "security.state-file.path-refused.emitted-line": [
-      "packages/keiko-cli/src/security-log.activity-log-proof.test.ts"
+      "packages/keiko-cli/src/security-log.activity-log-proof.test.ts",
+      "packages/keiko-cli/src/uninstall-produced-state.test.ts"
     ],
     "security.state-folder.remember.emitted-line": [
       "packages/keiko-cli/src/state-folder-trust.test.ts"
@@ -4184,6 +4198,9 @@
     ],
     "update.registry.checked.failure": [
       "packages/keiko-server/src/update-preflight-activity.test.ts"
+    ],
+    "update.release-notes.projected.body-free": [
+      "packages/keiko-server/src/update-preflight-release-notes.test.ts"
     ],
     "update.release-trust.verify.status": [
       "packages/keiko-server/src/update-preflight-activity.test.ts"

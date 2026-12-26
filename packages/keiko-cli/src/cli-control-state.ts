@@ -28,7 +28,12 @@ export function cliTargetIdentitySha256(targetDir: string): string {
   return createHash("sha256").update(resolve(targetDir), "utf8").digest("hex");
 }
 
-function canonicalizeWithMissingTail(path: string): string {
+interface ResolvedCliPath {
+  readonly canonicalPath: string;
+  readonly existingAncestor: string;
+}
+
+function canonicalizeWithMissingTail(path: string): ResolvedCliPath {
   let cursor = resolve(path);
   const missing: string[] = [];
   while (!existsSync(cursor)) {
@@ -37,7 +42,8 @@ function canonicalizeWithMissingTail(path: string): string {
     missing.unshift(basename(cursor));
     cursor = parent;
   }
-  return resolve(realpathSync.native(cursor), ...missing);
+  const existingAncestor = realpathSync.native(cursor);
+  return { canonicalPath: resolve(existingAncestor, ...missing), existingAncestor };
 }
 
 function pathForComparison(path: string, platform: NodeJS.Platform): string {
@@ -58,28 +64,46 @@ function isAtOrBelow(candidate: string, target: string, platform: NodeJS.Platfor
 /** Canonical containment also covers not-yet-created descendants and filesystem aliases. */
 export function cliTargetIsAtOrBelow(candidate: string, target: string): boolean {
   return isAtOrBelow(
-    canonicalizeWithMissingTail(candidate),
-    canonicalizeWithMissingTail(target),
+    canonicalizeWithMissingTail(candidate).canonicalPath,
+    canonicalizeWithMissingTail(target).canonicalPath,
     process.platform,
   );
 }
 
-/**
- * True when `candidate` or one of its existing ancestors is `target` itself by device and inode.
- * This catches the aliases a path comparison cannot see: a macOS firmlink, a bind mount, or a
- * second spelling on a case-folding volume.
- */
-export function cliDirectoryIsWithin(candidate: string, target: string): boolean {
-  const identity = statSync(target, { throwIfNoEntry: false });
-  if (identity === undefined) return false;
+function matchingDirectoryAncestor(candidate: string, target: string): string | undefined {
+  const identity = statSync(target, { throwIfNoEntry: false, bigint: true });
+  if (identity === undefined) return undefined;
   let cursor = resolve(candidate);
   for (;;) {
-    const stat = statSync(cursor, { throwIfNoEntry: false });
-    if (stat?.dev === identity.dev && stat.ino === identity.ino) return true;
+    const stat = statSync(cursor, { throwIfNoEntry: false, bigint: true });
+    if (stat?.dev === identity.dev && stat.ino === identity.ino) return cursor;
     const parent = dirname(cursor);
-    if (parent === cursor) return false;
+    if (parent === cursor) return undefined;
     cursor = parent;
   }
+}
+
+/** Checks the device and inode of a candidate and its existing ancestors against the target. */
+export function cliDirectoryIsWithin(candidate: string, target: string): boolean {
+  return matchingDirectoryAncestor(candidate, target) !== undefined;
+}
+
+function isPhysicallyAtOrBelow(
+  candidate: string,
+  target: ResolvedCliPath,
+  platform: NodeJS.Platform,
+): boolean {
+  // Firmlinks and bind mounts can give the same directory distinct canonical spellings.
+  // Compare missing descendants relative to their shared existing ancestor.
+  const alias = matchingDirectoryAncestor(candidate, target.existingAncestor);
+  return (
+    alias !== undefined &&
+    isAtOrBelow(
+      resolve(target.existingAncestor, relative(alias, candidate)),
+      target.canonicalPath,
+      platform,
+    )
+  );
 }
 
 /** True when either the control state or selected target contains the other. */
@@ -90,5 +114,10 @@ export function cliControlStateConflictsWithTarget(
 ): boolean {
   const control = canonicalizeWithMissingTail(controlStateDir);
   const target = canonicalizeWithMissingTail(targetDir);
-  return isAtOrBelow(control, target, platform) || isAtOrBelow(target, control, platform);
+  return (
+    isAtOrBelow(control.canonicalPath, target.canonicalPath, platform) ||
+    isAtOrBelow(target.canonicalPath, control.canonicalPath, platform) ||
+    isPhysicallyAtOrBelow(control.canonicalPath, target, platform) ||
+    isPhysicallyAtOrBelow(target.canonicalPath, control, platform)
+  );
 }

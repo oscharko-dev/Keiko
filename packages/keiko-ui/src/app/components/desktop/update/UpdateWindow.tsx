@@ -3,11 +3,13 @@
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
+  type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
 
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -29,6 +31,7 @@ import {
   type UpdateSessionClaimRequest,
 } from "@/lib/api";
 
+import { isProductVersion } from "@oscharko-dev/keiko-contracts/runtime/version";
 import { PackageSourceNotice } from "../widgets/shared/PackageSourceNotice";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
@@ -82,6 +85,7 @@ const CopyIcon = Icons.copy;
 const CheckIcon = Icons.check;
 const InfoIcon = Icons.info;
 const ExternalIcon = Icons.external;
+const ChevronRightIcon = Icons.chevronR;
 
 export interface UpdateWindowApi {
   readonly fetchPreflight: () => Promise<UpdatePreflightReport>;
@@ -1652,26 +1656,109 @@ function PortableManualPath({
   );
 }
 
+const PATCH_NOTE_TITLE_KEYS = new Map<string, WidgetMessageKey>([
+  ["before you update", "updates.patchNotes.beforeUpdate"],
+  ["security", "updates.patchNotes.security"],
+  ["new", "updates.patchNotes.new"],
+  ["improved", "updates.patchNotes.improved"],
+  ["fixed", "updates.patchNotes.fixed"],
+  ["known limits", "updates.patchNotes.knownLimits"],
+]);
+
+function PatchNoteFold({
+  title,
+  bullets,
+}: {
+  readonly title: string;
+  readonly bullets: readonly string[];
+}): ReactNode {
+  const t = useTranslate();
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const count = bullets.length;
+  return (
+    <div>
+      <button
+        type="button"
+        className={styles.cmpNoteToggle}
+        aria-controls={id}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <span className={styles.cmpNoteName}>{title}</span>{" "}
+        <span className={styles.cmpNoteCount}>
+          {count === 1
+            ? t("updates.patchNotes.oneChange")
+            : t("updates.patchNotes.changeCount", { count })}
+        </span>
+        <ChevronRightIcon size={12} aria-hidden="true" />
+      </button>
+      <ul className={styles.cmpNoteItems} id={id} hidden={!open}>
+        {bullets.map((entry) => (
+          <li key={entry}>{entry}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PatchNoteFolds({ report }: { readonly report: UpdatePreflightReport }): ReactNode {
+  const t = useTranslate();
+  const sections = report.patchNotes?.sections ?? report.release?.noteSections ?? [];
+  const sectionEntries = new Set(
+    sections.flatMap(({ bullets }) => bullets.map((entry) => entry.toLowerCase())),
+  );
+  const otherNotes =
+    report.release?.notes.filter((entry) => !sectionEntries.has(entry.toLowerCase())) ?? [];
+  return (
+    <div className={styles.cmpNoteFolds}>
+      {otherNotes.length > 0 ? (
+        <PatchNoteFold title={t("updates.patchNotes.otherChanges")} bullets={otherNotes} />
+      ) : null}
+      {sections.map(({ title, bullets }) => {
+        const key = PATCH_NOTE_TITLE_KEYS.get(title.toLowerCase());
+        return (
+          <PatchNoteFold
+            key={bullets[0]}
+            title={key === undefined ? title : t(key)}
+            bullets={bullets}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function FullReleaseNotes({ report }: { readonly report: UpdatePreflightReport }): ReactNode {
+  const t = useTranslate();
+  const version = report.targetVersion;
+  if (!isProductVersion(version)) return null;
+  const publishedOverflow =
+    report.release?.source === "github-release" && report.release.notesTruncated === true;
+  const truncated = report.patchNotes?.truncated === true || publishedOverflow;
+  const releaseHistory = truncated && !publishedOverflow;
+  const url = releaseHistory
+    ? KEIKO_RELEASES_PAGE_URL
+    : `${KEIKO_RELEASES_PAGE_URL}/tag/v${encodeURIComponent(version)}`;
+  return (
+    <div className={styles.cmpNotesSource}>
+      {truncated ? <p>{t("updates.patchNotes.previewLimited")}</p> : null}
+      <a className="upd-link" href={url} target="_blank" rel="noopener noreferrer">
+        {t(releaseHistory ? "updates.patchNotes.releaseHistory" : "updates.patchNotes.fullRelease")}
+        <ExternalIcon size={13} aria-hidden="true" />
+      </a>
+    </div>
+  );
+}
+
 function PatchNotesContent({ report }: { readonly report: UpdatePreflightReport }): ReactNode {
   const notes = report.patchNotes;
   const sections = notes?.sections ?? report.release?.noteSections ?? [];
   const bullets = notes?.bullets ?? report.release?.notes ?? [];
-  const hasSections = sections.length > 0;
   return (
     <>
-      {hasSections ? (
-        <div className="upd-note-sections">
-          {sections.map((section) => (
-            <section className="upd-note-section" key={section.title}>
-              <h3>{section.title}</h3>
-              <ul>
-                {section.bullets.map((entry) => (
-                  <li key={entry}>{entry}</li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
+      {sections.length > 0 ? (
+        <PatchNoteFolds key={report.release?.tag ?? report.targetVersion} report={report} />
       ) : (
         <>
           {notes?.summary !== undefined ? <p>{notes.summary}</p> : null}
@@ -1685,6 +1772,7 @@ function PatchNotesContent({ report }: { readonly report: UpdatePreflightReport 
       {notes?.details.map((entry) => (
         <p key={entry}>{entry}</p>
       ))}
+      <FullReleaseNotes report={report} />
     </>
   );
 }

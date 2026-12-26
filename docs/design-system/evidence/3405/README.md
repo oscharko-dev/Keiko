@@ -221,7 +221,7 @@ records were kept.
 
 ## Reproduce
 
-Use the supported Node 24 runtime and the checkout's own dependencies:
+Use the repository's supported Node runtime and the checkout's own dependencies:
 
 ```bash
 KEIKO_WRITE_TRACKED_EVIDENCE=1 npm run test:e2e:update-ui-1696
@@ -1455,3 +1455,11 @@ text for a list that could not be read and the number of sources, and lost the l
 passed on Linux x64 with Node 26.15.1, and the three records bind the new sources. The captures were not
 kept; the committed captures stay. The nine cases ran again after `globals.css` lost the rules of the old
 Chat History, with the same result.
+
+## Update release-note sections — 2026-12-26 (#5002)
+
+The Update window makes every projected release-note section available through a keyboard-operated
+disclosure. The real BFF outage journey opens a section and verifies an entry past the former
+preview boundary before accepting the update. The original producer passed all nine Chromium
+cases on macOS arm64 with Node 26.13.1 and Playwright 1.64.1. All 14 captures and three evidence
+records were regenerated against the integrated Update view and current Chat History catalogs.

@@ -4,8 +4,8 @@
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import type { WorkspaceRootIdentityDigest, WorkspaceRootRef } from "@oscharko-dev/keiko-contracts";
-import type { UiStore } from "./store/types.js";
-import { projectIdentityChanged } from "./store/errors.js";
+import type { Project, UiStore } from "./store/types.js";
+import { UiStoreError, projectIdentityChanged } from "./store/errors.js";
 import { validateProjectPath } from "./store/validation.js";
 import { isExpectedWorkspaceRootFailure } from "./workspace-root-denial-log.js";
 
@@ -135,6 +135,62 @@ function currentProjectRootReference(path: string): WorkspaceRootRef | undefined
   }
 }
 
+function manifestProjectPath(
+  membership: NonNullable<ReturnType<ProjectIdentityIndex["findWorkspaceManifestRecordByRoot"]>>,
+  rootRef: WorkspaceRootRef,
+): string | undefined {
+  return membership.rootProjects.find((root) => root.rootRef === rootRef)?.projectPath;
+}
+
+function legacyProjectHasRoot(
+  index: ProjectIdentityIndex,
+  project: Project,
+  rootRef: WorkspaceRootRef,
+): boolean {
+  if (index.findWorkspaceManifestRecordByProject(project.path) !== undefined) return false;
+  try {
+    const path = validateProjectPath(project.path, { mustExist: false });
+    return currentProjectRootReference(path) === rootRef;
+  } catch (error) {
+    if (!(error instanceof UiStoreError)) throw error;
+    return false;
+  }
+}
+
+/** Resolve an ambient launch against existing rows without backfilling membership or trust. */
+export function findAmbientLaunchProject(
+  index: ProjectIdentityIndex,
+  path: string,
+): Project | undefined {
+  const projects = index.listProjects();
+  const exact = projects.find((project) => project.path === path);
+  if (exact !== undefined || projects.length === 0) return exact;
+  const rootRef = currentProjectRootReference(path);
+  if (rootRef === undefined) return undefined;
+  const membership = index.findWorkspaceManifestRecordByRoot(rootRef);
+  if (membership !== undefined) {
+    const stored = manifestProjectPath(membership, rootRef);
+    if (stored === undefined || currentProjectRootReference(stored) !== rootRef) return undefined;
+    return projects.find((project) => project.path === stored);
+  }
+  return latestLegacyProjectForRoot(index, projects, rootRef);
+}
+
+function latestLegacyProjectForRoot(
+  index: ProjectIdentityIndex,
+  projects: readonly Project[],
+  rootRef: WorkspaceRootRef,
+): Project | undefined {
+  // V15 backfilled only the latest project. An older row still keeps its lexical identity and
+  // recency when the same filesystem directory is named again at launch.
+  let latest: Project | undefined;
+  for (const project of projects) {
+    if (latest !== undefined && latest.lastOpenedAt >= project.lastOpenedAt) continue;
+    if (legacyProjectHasRoot(index, project, rootRef)) latest = project;
+  }
+  return latest;
+}
+
 function currentRegisteredProjectPath(
   index: ProjectIdentityIndex,
   requestedPath: string,
@@ -142,9 +198,7 @@ function currentRegisteredProjectPath(
 ): string {
   const membership = index.findWorkspaceManifestRecordByRoot(rootRef);
   const registeredPath =
-    membership === undefined
-      ? requestedPath
-      : membership.rootProjects.find((root) => root.rootRef === rootRef)?.projectPath;
+    membership === undefined ? requestedPath : manifestProjectPath(membership, rootRef);
   if (registeredPath === undefined || currentProjectRootReference(registeredPath) !== rootRef)
     throw projectIdentityChanged();
   return registeredPath;
