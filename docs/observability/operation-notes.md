@@ -641,15 +641,21 @@ Every directory response retains its canonical identity and latest per-path read
 child-discovered replacements and unmounted windows cannot publish older roots or listings.
 Root normalization/replacement and superseded child reads use the existing Files scope-decision
 Activity Log under their directory-read correlation, without paths or contents.
-The BFF ties the Git diff reader to HTTP request cancellation. Disconnecting ends the repository
-probe or any running staged and worktree readers. Their existing `git.process.failed` events
-record `failureKind: git-cancelled` at info level with the request correlation. The route settles
-as a 499 cancellation.
+The BFF ties Git diff (raw and structured), status, blame, branch-list, history and remotes reads to
+HTTP request cancellation. Disconnecting ends the repository probe or any running Git reader. Their `git.process.failed` events record
+`failureKind: git-cancelled` at info level with the request correlation. The route settles as a 499
+cancellation. The summary is the exception: clients share its cached read, so one that leaves does
+not end it.
 
 A Files Git diff read uses the same correlation for its BFF request and any
 `request-superseded` scope decision. Closing the viewer, changing its folder, opening another
 file or diff, or unmounting revokes the read's ownership and aborts its request. Its settlement
 then records the supersession without paths, diff contents, or error text.
+The Editor's Git Retry records an attempt and settlement for each failed read it repeats. The BFF
+request shares the attempt correlation. The staged and unstaged diff requests share one diff retry
+correlation. Blame is retried only for a requested annotation. An unavailable structured diff or
+blame response carries an HTTP marker beside its schema-valid zero-value body, so the retry settles
+as `retry-failed` with `errorKind: unavailable`. A clean empty result settles as `retry-recovered`.
 When the workspace refuses a Files preview's Editor handoff, the preview stays open and reports
 an unavailable client diagnostic under its own correlation. The event carries the digest of
 `Files preview Editor handoff refused.` without a root, a path, or the workspace's refusal text.
@@ -786,6 +792,10 @@ truncation and invalid JSON. Each read carries its caller's correlation ID. Repo
 identities and returned source content stay out of the log.
 
 `git.status.bounded` records a git read the byte cap ended or that stopped early, with counts and a closed `surface` only: `shownRecordCount`, `partialRecordDropped` and `maxBytes`. The `history` surface (the Git window History tab) writes a line only when a page ends early, either because the cap cut its last record (dropped, never counted short) or because a record could not be read; the optional `unreadableRecordCount` then holds the records left unread, and the page is reported `truncated` so the UI continuation stays exact. A whole, readable page writes nothing.
+
+`git.path.containment-unverified` is written when a Git read is refused with 400 because Keiko cannot find out where the asked path leads, so it cannot rule out that a link takes it outside the selected root. `reason` is `access-denied` or `unresolvable`. Windows, for one, refuses to follow a folder link that an ordinary account made during a remote session. A path that is only missing is no such case, and the line never carries the path.
+
+`git.last-sync.omitted` is written when a repository summary drops the last sync because the file time of `FETCH_HEAD` is unusable: it lies before 1970 (`before-epoch`) or more than a day ahead of this machine's clock (`in-future`). Windows reads a time before 1970 back as one in the future. The line carries the reason only, never the time or a path. It is the only omission with a line: a summary can lack the last sync for another reason without one.
 
 ## Governed merge confirmation
 

@@ -1463,3 +1463,10 @@ disclosure. The real BFF outage journey opens a section and verifies an entry pa
 preview boundary before accepting the update. The original producer passed all nine Chromium
 cases on macOS arm64 with Node 26.13.1 and Playwright 1.64.1. All 14 captures and three evidence
 records were regenerated against the integrated Update view and current Chat History catalogs.
+
+## Git client reads and merge form — 2026-12-26 (#5002)
+
+`api.ts` recognises a Git read whose repository cannot be read, and the optional message catalogs gained
+the texts for a difference that is not available and for the merge strategies. No updater text or layout
+changed. All nine Chromium cases passed on Linux x64 with Node 26.13.1, and the three records bind the
+new sources. The captures were not kept; the committed captures stay.

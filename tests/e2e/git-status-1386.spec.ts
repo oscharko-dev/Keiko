@@ -250,3 +250,24 @@ test(`Files window recognizes Git after entering a nested project ${TAG}`, async
     )
     .toBe(true);
 });
+
+test.describe("Files touch toolbar", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test(`Files actions are visible without hovering on a coarse pointer ${TAG}`, async ({
+    page,
+  }) => {
+    await seedFilesWindow(page, createProject());
+    await page.goto("/");
+    expect(
+      await page.evaluate(() => matchMedia("(hover: none) and (pointer: coarse)").matches),
+    ).toBe(true);
+
+    const files = page.getByRole("region", { name: /^Files/u });
+    for (const name of ["New file", "New folder", "Refresh folder"]) {
+      const action = files.getByRole("button", { name, exact: true });
+      await expect(action).toBeVisible();
+      await expect(action).toHaveCSS("opacity", "1");
+    }
+  });
+});

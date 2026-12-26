@@ -1,6 +1,15 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
@@ -35,6 +44,18 @@ interface RouteLedger {
 }
 
 const tempRoots: string[] = [];
+const registeredRoots: string[] = [];
+
+// The server outlives the browser context: a registration is retired before its folder.
+test.afterEach(async ({ request }) => {
+  for (const root of registeredRoots.splice(0)) {
+    const removed = await request.delete("/api/projects", {
+      params: { path: root },
+      headers: { "X-Keiko-CSRF": "1", "Content-Type": "application/json" },
+    });
+    expect(removed.status(), await removed.text()).toBe(204);
+  }
+});
 
 test.afterAll(() => {
   for (const root of tempRoots.splice(0)) {
@@ -291,9 +312,9 @@ async function interceptRoutes(
   await interceptPrMergeRoutes(page, ledger);
 }
 
-async function seedGitClientWindow(page: Page, fixtureRoot: string): Promise<void> {
+async function seedGitClientWindow(page: Page, fixtureRoot: string, zoom = 1): Promise<void> {
   await page.addInitScript(
-    ({ argument: projectPath, storageKeys }) => {
+    ({ argument: { projectPath, zoom }, storageKeys }) => {
       window.localStorage.setItem(
         storageKeys.workspace,
         JSON.stringify([
@@ -305,6 +326,7 @@ async function seedGitClientWindow(page: Page, fixtureRoot: string): Promise<voi
             w: 1200,
             h: 900,
             z: 20,
+            zoom,
             cfg: { projectPath },
             max: true,
           },
@@ -312,7 +334,7 @@ async function seedGitClientWindow(page: Page, fixtureRoot: string): Promise<voi
       );
       window.localStorage.removeItem(storageKeys.connections);
     },
-    await workspaceStorageArgs(page, fixtureRoot),
+    await workspaceStorageArgs(page, { projectPath: fixtureRoot, zoom }),
   );
 }
 
@@ -426,4 +448,78 @@ test("Git window embeds Pull Request and Merge repository operations", async ({ 
     path: artifactPath("git-pr-merge-agent-ops.png"),
   });
   writeManifest(ledger);
+});
+
+test("governed merge fields fit at 200% in forced colours and reach the BFF", async ({
+  page,
+  request,
+}) => {
+  const root = realpathSync(makeFixtureRoot());
+  execFileSync("git", ["init", "-q", "-b", "feature/merge-controls"], { cwd: root });
+  // The BFF answers a Preview only for the repository that the folder's own remote names.
+  execFileSync("git", ["remote", "add", "origin", "https://github.com/octo/merge-controls.git"], {
+    cwd: root,
+  });
+  const connected = await request.post("/api/projects", {
+    headers: { "X-Keiko-CSRF": "1" },
+    data: { path: root, name: "Merge controls fixture" },
+  });
+  await expect(connected).toBeOK();
+  registeredRoots.push(root);
+  await page.setViewportSize({ width: 980, height: 900 });
+  await page.emulateMedia({ forcedColors: "active" });
+  await seedGitClientWindow(page, root, 1.9);
+  await page.goto("/");
+  const git = page.locator('[data-window-id="issue-1577-git-pr-merge"]');
+  await git.getByRole("button", { name: /Zoom Git content in/u }).click();
+  await expect(git.getByRole("button", { name: /^200%.*reset Git content zoom/u })).toBeVisible();
+  await git.getByRole("button", { name: "Merge…", exact: true }).click();
+
+  const merge = git.getByRole("region", { name: "Merge", exact: true });
+  const target = merge.getByRole("region", { name: "Merge target" });
+  await target.getByLabel("Repository (owner/repo)").fill("octo/merge-controls");
+  await target.getByLabel("Pull Request number").fill("42");
+  await target.getByLabel("Base branch").fill("main");
+  const headBranch = target.getByLabel("Head branch");
+  await headBranch.fill("feature/merge-controls");
+  expect(await target.evaluate((element) => element.scrollWidth)).toBe(
+    await target.evaluate((element) => element.clientWidth),
+  );
+  await expect(merge.getByRole("combobox", { name: "Merge strategy" })).toBeDisabled();
+
+  await headBranch.focus();
+  await page.keyboard.press("Tab");
+  const deleteBranch = merge.getByRole("checkbox", { name: "Delete head branch after merge" });
+  await expect(deleteBranch).toBeFocused();
+  const mark = deleteBranch.locator("..").locator(".bx");
+  await expect(mark).toHaveCSS("outline-style", "solid");
+  await expect(mark).not.toHaveCSS("outline-color", "rgba(0, 0, 0, 0)");
+  expect(
+    await mark.evaluate((element) => parseFloat(getComputedStyle(element).outlineOffset)),
+  ).toBeGreaterThan(0);
+  await page.keyboard.press("Space");
+  await expect(deleteBranch).toBeChecked();
+  await expect(mark.locator("svg")).toHaveCSS("opacity", "1");
+
+  const preview = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/git-delivery/merge/preview" &&
+      response.request().method() === "POST",
+  );
+  await merge.getByRole("button", { name: "Preview", exact: true }).click();
+  const answered = await preview;
+  expect(answered.status()).toBe(200);
+  expect(await answered.json()).toMatchObject({
+    actionKind: "merge",
+    prExternalId: "42",
+    policyOutcome: "approval-gated",
+    requiresApproval: true,
+  });
+  expect(answered.request().postDataJSON()).toMatchObject({
+    ownerAndRepo: "octo/merge-controls",
+    prExternalId: "42",
+    baseBranchName: "main",
+    headBranchName: "feature/merge-controls",
+    deleteBranchAfterMerge: true,
+  });
 });
