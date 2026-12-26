@@ -212,6 +212,45 @@ function pr4573Exception(fragment) {
 }
 
 describe(".gitleaks.toml allowlists", () => {
+  it("limits the token stylesheet digest to two proofs, one rule and the exact source-hash line", () => {
+    const table = pr4573Exception("SHA-256 of `design-system/keiko-tokens.css`");
+    expect(table.get("condition")).toBe('"AND"');
+    expect(table.get("targetrules")).toBe('["generic-api-key"]');
+    expect(table.get("regextarget")).toBe('"line"');
+    expect(table.has("commits")).toBe(false);
+    const proofs = [
+      "docs/design-system/evidence/1300/consolidated-fidelity-proof.json",
+      "docs/design-system/evidence/1300/editor/editor-fidelity-proof.json",
+    ];
+    const paths = [...table.get("paths").matchAll(/'''(.*?)'''/gu)].map(
+      ([, pattern]) => new RegExp(pattern, "u"),
+    );
+    expect(paths).toHaveLength(proofs.length);
+    const digest = createHash("sha256")
+      .update(readFileSync(new URL("../../design-system/keiko-tokens.css", import.meta.url)))
+      .digest("hex");
+    for (const proof of proofs) {
+      expect(paths.some((pattern) => pattern.test(proof))).toBe(true);
+      expect(paths.some((pattern) => pattern.test(`${proof}.bak`))).toBe(false);
+      expect(paths.some((pattern) => pattern.test(`other/${proof}`))).toBe(false);
+      // The exemption goes by shape, so the recorded value must be the stylesheet's own digest.
+      const record = JSON.parse(readFileSync(new URL(`../../${proof}`, import.meta.url), "utf8"));
+      expect(record.referenceFileSha256["keiko-tokens.css"]).toBe(digest);
+    }
+    const line = `    "keiko-tokens.css": "${digest}",`;
+    const linePattern = literalArrayPattern(table, "regexes");
+    expect(linePattern.test(line)).toBe(true);
+    for (const other of [
+      line.replace(digest, digest.slice(1)),
+      line.replace(digest, `${digest}0`),
+      line.replace(digest, digest.toUpperCase()),
+      line.replace("keiko-tokens.css", "keiko-tokens.css.secret"),
+      line.replace('",', '", "other": "x",'),
+    ]) {
+      expect(linePattern.test(other)).toBe(false);
+    }
+  });
+
   it("limits the PR #4573 curl fixtures to their two commits, path, rule and exact lines", () => {
     const table = pr4573Exception("synthetic curl basic-auth fixtures");
     expect(table.get("condition")).toBe('"AND"');

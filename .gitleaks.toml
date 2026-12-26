@@ -106,10 +106,7 @@ regexes = [
 [[allowlists]]
 description = "Design-system evidence proofs pin the SHA-256 of `design-system/keiko-tokens.css`; the key name carries `tokens` and the value is a 64-hex digest, which the generic-api-key rule mistakes for a credential. Scoped to the two #1300 proof files, the generic rule and that exact source-hash line, so it survives a change of the stylesheet and a squash merge. A value of any other shape, any other key and any other file remain scanned."
 condition = "AND"
-paths = [
-  '''^docs/design-system/evidence/1300/consolidated-fidelity-proof\.json$''',
-  '''^docs/design-system/evidence/1300/editor/editor-fidelity-proof\.json$''',
-]
+paths = ['''^docs/design-system/evidence/1300/consolidated-fidelity-proof\.json$''', '''^docs/design-system/evidence/1300/editor/editor-fidelity-proof\.json$''']
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = ['''^\n?[ \t]*"keiko-tokens\.css": "[0-9a-f]{64}",?[ \t]*$''']
