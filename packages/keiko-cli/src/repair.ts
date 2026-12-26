@@ -607,6 +607,14 @@ interface LauncherPruneCounts {
   readonly unreadableCount: number;
 }
 
+function recordsOutcome(
+  unreadableCount: number,
+  modifiedCount: number,
+): "shortcut-unreadable" | "modified" | undefined {
+  if (unreadableCount > 0) return "shortcut-unreadable";
+  return modifiedCount > 0 ? "modified" : undefined;
+}
+
 function launcherPruneResult(
   counts: LauncherPruneCounts,
   dryRun: boolean,
@@ -628,8 +636,7 @@ function launcherPruneResult(
         detail: `pruned ${dangling}`,
         result: fixed,
       };
-  const outcome =
-    unreadableCount > 0 ? "shortcut-unreadable" : modifiedCount > 0 ? "modified" : pruning.outcome;
+  const outcome = recordsOutcome(unreadableCount, modifiedCount) ?? pruning.outcome;
   emitRepairRecordsVerdict(
     inspectionSink,
     { records: "launcher-records", outcome, ...counts, prunedCount: pruning.count },

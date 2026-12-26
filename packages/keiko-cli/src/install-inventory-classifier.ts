@@ -263,6 +263,14 @@ export type InstallFolderClassification = InstallInventoryEntry & {
  * newer release, and a prerelease is `stale` when the reference is any newer version. A reference
  * that is not a product version leaves freshness unknown (`version-unreadable`).
  */
+// Windows resolves the whole spelling; elsewhere a relative folder is only joined, so that a `..`
+// behind a link keeps the meaning the system gives it.
+function absoluteSpelling(folder: string, context: InstallInventoryContext): string {
+  const api = pathApiFor(context.platform);
+  if (context.platform === "win32") return api.resolve(context.cwd, folder);
+  return api.isAbsolute(folder) ? folder : `${context.cwd}${api.sep}${folder}`;
+}
+
 export function classifyInstallFolder(
   folder: string,
   context: InstallInventoryContext,
@@ -272,13 +280,7 @@ export function classifyInstallFolder(
     ...context,
     readFailureLog: createInstallReadFailureLog(),
   };
-  const api = pathApiFor(context.platform);
-  const spelling =
-    context.platform === "win32"
-      ? api.resolve(context.cwd, folder)
-      : api.isAbsolute(folder)
-        ? folder
-        : `${context.cwd}${api.sep}${folder}`;
+  const spelling = absoluteSpelling(folder, context);
   const resolved = resolvePathFolder(spelling, scope);
   const { layout, candidate } =
     resolved === undefined
