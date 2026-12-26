@@ -1040,7 +1040,9 @@ describe("Workspace card connections", () => {
         ws={workspace({ wins, connecting: null, connectionOutcome: { kind: "pending" } })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe("Connecting…");
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(
+      "Connecting…",
+    );
     rerender(
       <Workspace
         {...props}
@@ -1052,12 +1054,16 @@ describe("Workspace card connections", () => {
         })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toMatch(/^Connected/);
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).not.toContain("cancelled");
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toMatch(
+      /^Connected/,
+    );
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).not.toContain(
+      "cancelled",
+    );
     rerender(
       <Workspace {...props} ws={workspace({ wins, connectionOutcome: { kind: "rejected" } })} />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(
       "Unable to connect scope.",
     );
     rerender(
@@ -1066,11 +1072,13 @@ describe("Workspace card connections", () => {
         ws={workspace({ wins, connectionOutcome: { kind: "not-connected" } })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe("Could not connect.");
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(
+      "Could not connect.",
+    );
     rerender(
       <Workspace {...props} ws={workspace({ wins, connectionOutcome: { kind: "cancelled" } })} />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(
       "Connection cancelled",
     );
   });
@@ -1101,7 +1109,9 @@ describe("Workspace card connections", () => {
         })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toMatch(/^Connected/);
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toMatch(
+      /^Connected/,
+    );
   });
 
   it("retains an acknowledgement arriving in the same render as a newer gesture starts", async () => {
@@ -1125,7 +1135,9 @@ describe("Workspace card connections", () => {
         })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toMatch(/^Connected/);
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toMatch(
+      /^Connected/,
+    );
   });
 
   it("announces a later gesture cancellation when its previous acknowledgement is unchanged", async () => {
@@ -1154,7 +1166,7 @@ describe("Workspace card connections", () => {
     rerender(
       <Workspace {...props} ws={workspace({ wins, conns, connectionOutcome, connecting: null })} />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(
       "Connection cancelled",
     );
   });
@@ -1172,7 +1184,7 @@ describe("Workspace card connections", () => {
       <Workspace {...props} ws={workspace({ wins, conns, connectionOutcome })} />,
     );
     await wordsLoaded();
-    const acknowledged = container.querySelector('[aria-live="polite"]')?.textContent;
+    const acknowledged = container.querySelector('.sr-only[aria-live="polite"]')?.textContent;
     expect(acknowledged).toMatch(/^Connected/);
     rerender(
       <Workspace
@@ -1184,7 +1196,7 @@ describe("Workspace card connections", () => {
         })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(acknowledged);
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(acknowledged);
   });
 
   it("announces the connect flow in a polite live region", async () => {
@@ -1201,7 +1213,7 @@ describe("Workspace card connections", () => {
     );
     await wordsLoaded();
 
-    const live = container.querySelector('[aria-live="polite"]');
+    const live = container.querySelector('.sr-only[aria-live="polite"]');
     expect(live).not.toBeNull();
     expect(live?.textContent).toMatch(/connecting from/i);
     expect(live?.textContent).toMatch(/escape to cancel/i);
