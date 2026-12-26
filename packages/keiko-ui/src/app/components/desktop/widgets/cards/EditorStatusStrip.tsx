@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react"
 import { useTranslate } from "@/lib/i18n";
 import { Icons } from "../../Icons";
 import type { EditorVerificationRunControls } from "./useEditorVerificationRun";
-import styles from "./EditorStatusStrip.module.css";
 
 /**
  * The control beside a check outcome that stays in the editor's status bar
@@ -41,7 +40,7 @@ function Dismiss({ onDismiss }: { readonly onDismiss: () => void }): ReactNode {
     <button
       ref={button}
       type="button"
-      className={styles.cmpDismiss}
+      className="ed-sb-dismiss"
       aria-label={t("common.dismiss")}
       title={t("common.dismiss")}
       onClick={close}
