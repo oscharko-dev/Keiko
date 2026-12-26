@@ -233,7 +233,7 @@ describe(".gitleaks.toml allowlists", () => {
       .update(readFileSync(new URL("../../design-system/keiko-tokens.css", import.meta.url)))
       .digest("hex");
     for (const proof of proofs) {
-      // The exemption goes by shape, so every line it covers must hold the stylesheet's digest.
+      // The exemption goes by shape, so every checked-out line it covers must hold the digest.
       const text = readFileSync(new URL(`../../${proof}`, import.meta.url), "utf8");
       const recorded = [...text.matchAll(/"keiko-tokens\.css": "([0-9a-f]{64})"/gu)];
       expect(recorded.length).toBeGreaterThan(0);
