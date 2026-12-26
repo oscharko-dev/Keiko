@@ -1441,18 +1441,18 @@ output.helpText {
 }
 
 /* A long path takes a second line, so the kind of change and the counts stay in sight. */
-.cmp-approval-edit-files :global(.rv-file) {
+.cmp-approval-edit-files [data-diff-part="file"] {
   flex-wrap: wrap;
 }
 
-.cmp-approval-edit-files :global(.rv-path) {
+.cmp-approval-edit-files [data-diff-part="path"] {
   min-inline-size: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
 /* The words line up with the file names and code of the shared diff rows (12px). */
-.cmp-approval-edit-files :global(.rv-empty-p) {
+.cmp-approval-edit-files [data-diff-part="empty"] {
   padding-inline: 12px;
 }
 

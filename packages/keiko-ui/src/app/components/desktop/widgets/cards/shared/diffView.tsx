@@ -387,12 +387,17 @@ function DiffFilePath({
   readonly openFile: DiffOpenFile | undefined;
 }): ReactNode {
   if (openFile === undefined || file.status === "deleted") {
-    return <span className="rv-path">{file.path}</span>;
+    return (
+      <span className="rv-path" data-diff-part="path">
+        {file.path}
+      </span>
+    );
   }
   return (
     <button
       type="button"
       className={`rv-path ${openFileStyles["cmp-diff-open-file"] ?? ""}`}
+      data-diff-part="path"
       aria-label={openFile.label(file.path)}
       title={openFile.label(file.path)}
       onClick={() => openFile.open(file.path, firstChangedLine(file))}
@@ -490,7 +495,7 @@ export function DiffFileSection({
         onFocusCapture={reportDirectDiffViewportFocus}
       >
         {file.binary || (file.hunks.length === 0 && labels?.noLines !== undefined) ? (
-          <p className="rv-empty-p">
+          <p className="rv-empty-p" data-diff-part="empty">
             {file.binary
               ? (labels?.binaryFile ?? "Binary file — no text diff to display.")
               : labels?.noLines}
