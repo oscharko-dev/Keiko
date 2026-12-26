@@ -20,7 +20,7 @@ test.afterEach(async ({ request }) => {
         params: { path: root },
         headers: MUTATION_HEADERS,
       });
-      expect(removed.status(), await removed.text()).toBe(204);
+      expect.soft(removed.status(), await removed.text()).toBe(204);
     }
   } finally {
     cleanupEditorWorkspaces();
@@ -65,6 +65,10 @@ async function registerRepository(
 }
 
 async function seedUnconnectedGit(page: Page): Promise<void> {
+  // The chat reads the models, then the projects, and opens the newest one for every window. Without
+  // models it never gets that far, so the Git window keeps asking for a repository however slow the
+  // machine is.
+  await page.route(/\/api\/models(?:\?|$)/u, (route) => route.abort("connectionreset"));
   await page.addInitScript(
     ({ storageKeys }) => {
       window.localStorage.setItem(
@@ -152,8 +156,6 @@ test("a long repository list keeps the actions and every repository in reach @sm
     await registerRepository(request, root, name);
   }
   await seedUnconnectedGit(page);
-  // The window opens the newest repository by itself. Only after a failed first read does it wait
-  // for the person to choose one from the list.
   const retryList = await interruptRead(page, "/api/projects", "GET");
   await page.goto("/");
   const git = page.getByRole("region", { name: /^Git\b/u });
