@@ -262,6 +262,30 @@ describe("ChatHistoryPanel", () => {
       expect(await screen.findByRole("article", { name: "Just created" })).toBeInTheDocument();
     });
 
+    it("keeps the rows while it reads again, and when that read fails", async () => {
+      await renderPanel(makeSession({ chats: [makeChat()] }));
+      const again = deferred<{ readonly chats: readonly Chat[] }>();
+      vi.mocked(fetchChatHistory).mockReturnValueOnce(
+        again.promise.then(() => Promise.reject(new ApiError("INTERNAL", "Private detail", 500))),
+      );
+      act(() => notifyChatUpsert(makeChat({ id: "chat-3", title: "Just created" })));
+      expect(screen.getByRole("article", { name: "Sprint triage" })).toBeInTheDocument();
+      expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+      await act(async () => {
+        again.resolve({ chats: [] });
+      });
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the chats.");
+      expect(screen.getByRole("article", { name: "Sprint triage" })).toBeInTheDocument();
+    });
+
+    it("reads again only once for a chat the server never lists", async () => {
+      await renderPanel(makeSession({ chats: [makeChat()] }));
+      const internal = makeChat({ id: "chat-4", title: "Internal copy" });
+      await act(async () => notifyChatUpsert(internal));
+      await act(async () => notifyChatUpsert({ ...internal, updatedAt: 3 }));
+      expect(fetchChatHistory).toHaveBeenCalledTimes(2);
+    });
+
     it("says that the list failed instead of calling it empty, records it and reads it again", async () => {
       const reports: ClientDiagnosticMeta[] = [];
       setClientDiagnosticWriter((_message, meta): void => {
