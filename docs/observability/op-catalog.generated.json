@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "210d23c6daa2f9db9e9e71348cafc80eee2e16ac5097c1b1244a7dbbb7848879",
+    "catalogDigest": "33dd05d4022bde6b944b03ec8fd718cbb73df6a1201cb23280018470b9e5685e",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -56168,7 +56168,7 @@
         "proofIds": ["runtime.windows-start-check.completed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:640",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsProgramProbe.ts:307"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsProgramProbe.ts:308"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -153637,7 +153637,7 @@
     {
       "op": "coding-runtime.windows-program-probe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/windowsProgramProbe.ts:369",
+      "site": "packages/keiko-server/src/coding-runtime/windowsProgramProbe.ts:370",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
