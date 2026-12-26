@@ -268,7 +268,7 @@ async function runInHostScope(
         });
       } finally {
         // Ctrl+C leaves a silent program's check waiting; it must not hold the process for its
-        // minute. Without a step scope nothing waits, and a server that did not load stays unloaded.
+        // minute. Without a step scope nothing waits.
         await host.releaseStartChecks();
       }
     });
