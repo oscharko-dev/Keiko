@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Accessibility lab clean control</title>
+    <!-- The clean twin of negative-control.html (#4958): the same controls without the planted
+         defects. Any finding here is a false finding of the bench. -->
+    <style>
+      body {
+        font: 16px/1.5 sans-serif;
+        margin: 0;
+        padding: 16px;
+        color: #111;
+        background: #fff;
+      }
+      button,
+      input {
+        font: inherit;
+        min-width: 44px;
+        min-height: 32px;
+        margin: 4px;
+      }
+      .contrast {
+        color: #222;
+        background: #fff;
+        padding: 4px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .small {
+        width: 24px;
+        height: 24px;
+        min-width: 0;
+        min-height: 0;
+        padding: 0;
+        margin: 0 8px 0 0;
+      }
+      .motion {
+        animation: slide 900ms ease-out 1;
+        width: 40px;
+        height: 8px;
+        background: #234;
+      }
+      @keyframes slide {
+        from {
+          transform: translateX(-120px);
+        }
+        to {
+          transform: translateX(0);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .motion {
+          animation: none;
+        }
+      }
+      .panel {
+        position: fixed;
+        left: 16px;
+        bottom: 16px;
+        padding: 12px;
+        background: #fff;
+        border: 2px solid #111;
+        z-index: 15;
+      }
+      /* A transparent layer above a control hides nothing. */
+      .glass-wrap {
+        position: relative;
+        display: inline-block;
+      }
+      .glass {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+      }
+      /* A visually hidden control whose label shows its focus. */
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border-width: 0;
+      }
+      .stand-in {
+        display: inline-block;
+        padding: 6px 10px;
+        border: 1px solid #333;
+      }
+      /* Mouse affordances whose action the keyboard reaches elsewhere: a label of a disabled
+         checkbox, a list box driven from a search field, a caret hidden from assistive technology. */
+      .disabled-label,
+      .commands option,
+      .hidden-caret {
+        cursor: pointer;
+      }
+      .commands {
+        font-size: 22px;
+      }
+      .hidden-caret,
+      .folder {
+        display: inline-block;
+        min-width: 28px;
+        min-height: 28px;
+        margin-right: 16px;
+      }
+      /* Boxes a person can scroll: a list, drawn smaller on a small viewport as the workspace does
+         with its windows, and a table that may scroll horizontally. */
+      .list {
+        width: 240px;
+        height: 220px;
+        overflow-y: auto;
+      }
+      .list button {
+        display: block;
+        min-height: 60px;
+        margin: 8px 0;
+        font-size: 32px;
+      }
+      /* Far below the others: only the right scroll distance reaches it when the list is scaled. */
+      .list button:last-child {
+        margin-top: 700px;
+      }
+      @media (max-width: 700px) {
+        .list {
+          transform: scale(0.5);
+          transform-origin: 0 0;
+        }
+      }
+      .table-box {
+        overflow: auto;
+      }
+      .table-box table {
+        width: 700px;
+      }
+      .table-box td {
+        text-align: right;
+      }
+      /* A control drawn outside a box that does not contain it, so the box does not cut it off. */
+      .frame {
+        height: 48px;
+        overflow: hidden;
+      }
+      .escaped {
+        position: absolute;
+      }
+      @media (max-width: 700px) {
+        .escaped {
+          margin-top: 60px;
+        }
+        .frame {
+          margin-bottom: 60px;
+        }
+      }
+      /* A narrow menu whose hidden tooltip widens what it scrolls, and nothing a person sees. */
+      .menu {
+        position: relative;
+        width: 120px;
+        height: 60px;
+        overflow-y: auto;
+      }
+      .menu button::after {
+        content: "A long tooltip that stays hidden";
+        position: absolute;
+        left: 100px;
+        white-space: nowrap;
+        opacity: 0;
+      }
+      /* A tray that scrolls only for what nobody sees; the badge drawn beside it does not scroll in it. */
+      .tray {
+        width: 120px;
+        height: 60px;
+        overflow-y: auto;
+      }
+      .tray-tip {
+        position: relative;
+        left: 100px;
+        white-space: nowrap;
+        visibility: hidden;
+      }
+      .tray-ghost {
+        width: 400px;
+        opacity: 0;
+      }
+      .tray-gone {
+        width: 400px;
+        clip-path: inset(50%);
+      }
+      .badge {
+        position: absolute;
+        margin-left: 140px;
+      }
+      /* A bar that sticks to the lower edge of a scroll box on a small viewport: a person scrolls the
+         control clear of it. The box scrolls smoothly, which must not cut the way short. */
+      .form {
+        width: 240px;
+        height: 160px;
+        overflow-y: auto;
+      }
+      .form p {
+        height: 200px;
+        margin: 0;
+      }
+      .form-bar {
+        height: 60px;
+        background: #ddd;
+      }
+      /* `overflow: clip` in one direction cuts nothing off in the other. An open popover is drawn above
+         the page: the clipping, transformed box around it cuts nothing. */
+      .ribbon {
+        margin-bottom: 48px;
+      }
+      @media (max-width: 700px) {
+        .form {
+          scroll-behavior: smooth;
+        }
+        .form-bar {
+          height: 110px;
+          position: sticky;
+          bottom: 0;
+        }
+        .ribbon {
+          height: 8px;
+          overflow-x: clip;
+        }
+        .ribbon button {
+          margin-top: 16px;
+        }
+        .cage {
+          height: 0;
+          overflow: hidden;
+          transform: translateX(0);
+        }
+      }
+      .floating-action {
+        position: fixed;
+        top: 8px;
+        right: 8px;
+      }
+      /* A control parked outside its box, as a skip link is: focus scrolls the box to it, and the
+         control beside it must not count as lost afterwards. */
+      .parking {
+        position: relative;
+        height: 48px;
+        overflow: hidden;
+      }
+      .parked {
+        position: absolute;
+        left: 1500px;
+      }
+      /* A thin splitter between a focusable scroll pane and a drop zone that wakes only during a
+         drag: neither neighbour takes pointer input, so the splitter is spaced (2.5.8). */
+      .split {
+        display: flex;
+        width: 100%;
+        max-width: 280px;
+        height: 60px;
+      }
+      .pane {
+        flex: 1 1 120px;
+        min-width: 0;
+        overflow: auto;
+      }
+      .splitter {
+        width: 6px;
+        cursor: col-resize;
+        background: #555;
+      }
+      .drop {
+        width: 60px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        pointer-events: none;
+      }
+      .stand-in:focus-within {
+        outline: 2px solid #005fcc;
+        outline-offset: 2px;
+      }
+      .modal {
+        position: fixed;
+        inset: 120px auto auto 120px;
+        padding: 16px;
+        background: #fff;
+        border: 2px solid #111;
+        z-index: 20;
+      }
+    </style>
+  </head>
+  <body>
+    <button type="button">Not hidden</button>
+    <main>
+      <h1>Clean control</h1>
+      <p class="contrast">Readable text</p>
+      <label>Name <input type="text" /></label>
+      <button type="button">Document order</button>
+      <button type="button" onclick="this.textContent = 'clicked'">Keyboard and pointer</button>
+      <button type="button">Default focus indicator</button>
+      <button type="button" class="opener">Open dialog</button>
+      <p><button type="button" class="panel-opener">Open panel</button></p>
+      <div>
+        <button type="button" class="small" aria-label="Small one"></button
+        ><button type="button" class="small" aria-label="Small two"></button>
+      </div>
+      <div class="motion"></div>
+      <div class="row"><button type="button">Wraps when zoomed</button></div>
+      <p>
+        <span class="glass-wrap"
+          ><button type="button">Under a transparent layer</button><span class="glass"></span
+        ></span>
+      </p>
+      <p>
+        <label class="stand-in">Import a file <input type="file" class="visually-hidden" /></label>
+      </p>
+      <p>
+        <label class="disabled-label"
+          ><input type="checkbox" disabled /> Select all (nothing to select)</label
+        >
+      </p>
+      <p>
+        <input type="search" aria-label="Find a command" aria-controls="clean-commands" />
+        <select id="clean-commands" class="commands" size="2" tabindex="-1" aria-label="Commands">
+          <option>First command</option>
+          <option>Second command</option>
+        </select>
+      </p>
+      <p>
+        <button type="button" class="hidden-caret" tabindex="-1" aria-hidden="true">+</button>
+        <span role="tree" aria-label="Folders"
+          ><span role="treeitem" class="folder" tabindex="0" aria-expanded="false"
+            >Folder</span
+          ></span
+        >
+      </p>
+      <div class="list" role="group" aria-label="List">
+        <button type="button">One</button><button type="button">Two</button
+        ><button type="button">Three</button><button type="button">Four</button
+        ><button type="button">Five</button><button type="button">Six</button>
+      </div>
+      <div class="table-box">
+        <table>
+          <tr>
+            <th scope="row">Row</th>
+            <td><button type="button">Last cell</button></td>
+          </tr>
+        </table>
+      </div>
+      <div class="frame"><button type="button" class="escaped">Outside the frame</button></div>
+      <div class="menu" role="group" aria-label="Menu"><button type="button">Entry</button></div>
+      <div class="tray">
+        <button type="button">Tray</button>
+        <div class="tray-tip">A long tooltip that stays hidden</div>
+        <div class="tray-ghost">A long tooltip that is transparent</div>
+        <div class="tray-gone">A long text for screen readers</div>
+        <span class="badge">Badge</span>
+      </div>
+      <div class="form" role="group" aria-label="Form">
+        <p>Text above the control</p>
+        <button type="button">Above the bar</button>
+        <p>Text below the control</p>
+        <div class="form-bar"></div>
+      </div>
+      <div class="ribbon"><button type="button">Below the ribbon</button></div>
+      <div class="parking">
+        <button type="button">In the box</button>
+        <button type="button" class="parked">Parked</button>
+      </div>
+      <div class="split">
+        <section class="pane" tabindex="0" aria-label="Scrolled pane">
+          <p>Pane text that may scroll.</p>
+        </section>
+        <div
+          class="splitter"
+          role="separator"
+          tabindex="0"
+          aria-label="Resize pane"
+          aria-orientation="vertical"
+          aria-valuenow="50"
+        ></div>
+        <button type="button" class="drop" tabindex="-1" aria-label="Drop here"></button>
+      </div>
+      <div role="group" aria-label="Group">
+        <button type="button">Group one</button>
+        <button type="button">Group two</button>
+      </div>
+    </main>
+    <script>
+      // The panel and the dialog are opened with a mouse click and keep the browser's default focus
+      // ring, which is drawn through :focus-visible: a walk that reached their first control without a
+      // real Tab press would see no ring and report a false finding here.
+      const panelOpener = document.querySelector(".panel-opener");
+      panelOpener.addEventListener("click", () => {
+        const panel = document.createElement("div");
+        panel.className = "panel";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", "Panel");
+        panel.innerHTML =
+          '<p>Panel</p><button type="button">Panel action</button>' +
+          '<div class="cage"><div popover="manual"><button type="button" class="floating-action">Floating action</button></div></div>';
+        panel.addEventListener("keydown", (event) => {
+          if (event.key !== "Escape") return;
+          panel.remove();
+          panelOpener.focus();
+        });
+        document.body.append(panel);
+        panel.querySelector("[popover]").showPopover();
+        panel.querySelector("button").focus();
+      });
+      const opener = document.querySelector(".opener");
+      opener.addEventListener("click", () => {
+        const modal = document.createElement("div");
+        modal.className = "modal";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        modal.setAttribute("aria-label", "Dialog");
+        modal.innerHTML = '<p>Dialog</p><button type="button">Close</button>';
+        const close = () => {
+          modal.remove();
+          opener.focus();
+        };
+        modal.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") close();
+          if (event.key === "Tab") {
+            event.preventDefault();
+            modal.querySelector("button").focus();
+          }
+        });
+        modal.querySelector("button").addEventListener("click", close);
+        document.body.append(modal);
+        modal.querySelector("button").focus();
+      });
+    </script>
+  </body>
+</html>
