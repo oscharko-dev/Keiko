@@ -1353,18 +1353,32 @@ export async function fetchChats(
   correlationId?: string,
   chatId?: string,
 ): Promise<ChatsResponse> {
-  const path = `/api/chats?projectPath=${encodeURIComponent(projectPath)}`;
-  const load = (query: string): Promise<ChatsResponse & { readonly nextCursor?: string }> =>
-    fetchJson(path + query, undefined, undefined, correlationId);
-  if (chatId !== undefined) return load(`&id=${encodeURIComponent(chatId)}`);
+  const project = `projectPath=${encodeURIComponent(projectPath)}`;
+  if (chatId !== undefined) {
+    const path = `/api/chats?${project}&id=${encodeURIComponent(chatId)}`;
+    return fetchJson(path, undefined, undefined, correlationId);
+  }
+  return walkChatHistory(`${project}&`, correlationId);
+}
 
+/** The chats of every folder the person has, newest first. */
+export function fetchChatHistory(correlationId?: string): Promise<ChatsResponse> {
+  return walkChatHistory("", correlationId);
+}
+
+async function walkChatHistory(folder: string, correlationId?: string): Promise<ChatsResponse> {
   // A chat can move in recency order while History loads. Seek by stable server identity,
   // then order for display once, preserving the server's tie order across both tabs.
   const chats: ChatsResponse["chats"][number][] = [];
   let cursor: string | undefined;
   for (;;) {
     const continuation = cursor === undefined ? "" : `&cursor=${cursor}`;
-    const page = await load(`&history=1&limit=100${continuation}`);
+    const page = await fetchJson<ChatsResponse & { readonly nextCursor?: string }>(
+      `/api/chats?${folder}history=1&limit=100${continuation}`,
+      undefined,
+      undefined,
+      correlationId,
+    );
     chats.push(...page.chats);
     if (page.nextCursor === undefined) break;
     cursor = nextHistoryCursor(page.nextCursor, cursor);

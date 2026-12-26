@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "cf49508fa1e0a3151ea78ae7c9c98a15c73595dc008e4274616465838448f67c"
+    "catalogDigest": "b33f699b4ea6024d526dee7fbfdfcf8008e5981a364bf15c84d77d137669fa9a"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 890,
-    "proofCount": 916,
-    "resolvedProofCount": 916,
-    "failureClassCount": 460,
+    "operationCount": 891,
+    "proofCount": 917,
+    "resolvedProofCount": 917,
+    "failureClassCount": 461,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -142,6 +142,7 @@
         "chat.deletion",
         "chat.draft.operation",
         "chat.grounded-tool-round.completed",
+        "chat.history.read",
         "chat.messages.projected",
         "chat.regeneration.rejected",
         "chat.response.message",
@@ -1129,6 +1130,7 @@
     "github-connection-custody": ["bff.rejection", "editor-delivery.rejection"],
     "github-transport": ["bff.dependency-failure"],
     "atlassian-credential-custody": ["bff.rejection"],
+    "chat-history-visibility": ["bff.dependency-failure"],
     "chat-admission": ["bff.rejection"],
     "chat-turn": ["bff.dependency-failure"],
     "cli-audit": ["runtime-packages.dependency-failure"],
@@ -1700,6 +1702,7 @@
     "chat.grounded-tool-round.completed.schedule": [
       "packages/keiko-server/src/chat-activity.test.ts"
     ],
+    "chat.history.read.page": ["packages/keiko-server/src/store-handlers.test.ts"],
     "chat.messages.projected.document-context": [
       "packages/keiko-server/src/chat-earlier-messages.test.ts",
       "packages/keiko-server/src/chat-message-projection.test.ts"

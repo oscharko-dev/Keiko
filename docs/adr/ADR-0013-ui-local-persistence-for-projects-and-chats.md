@@ -659,7 +659,7 @@ parameters for mutable entities), preserving static-export compatibility per ADR
 | 14 | `POST` | `/api/projects` | — | Body: `{ path: string, name?: string }`. Validates path (D6). Returns `201 { project: Project & { available: boolean } }`. |
 | 15 | `PATCH` | `/api/projects` | `?path=...` | Body: `{ name?: string, favorite?: boolean }`. Returns `{ project: Project & { available: boolean } }`. 404 if unknown. |
 | 16 | `DELETE` | `/api/projects` | `?path=...` | Cascades to chats + messages via `ON DELETE CASCADE`. Returns `204`. 404 if unknown. |
-| 17 | `GET` | `/api/chats` | `?projectPath=...` | Returns `{ chats: Chat[] }` for the given project. 400 if `projectPath` is missing. |
+| 17 | `GET` | `/api/chats` | `?projectPath=...` | Returns `{ chats: Chat[] }` for the given project. 400 if `projectPath` is missing, except with `history=1`: that answers pages of the chats of every folder (ADR-0114). |
 | 18 | `POST` | `/api/chats` | — | Body: `{ projectPath: string, title: string, selectedModel: string, branchLabel?: string }`. `selectedModel` must be an existing capability registry id with `kind === "chat"`. Returns `201 { chat: Chat }`. 404 if project unknown. |
 | 19 | `PATCH` | `/api/chats` | `?id=...` | Body: `{ title?: string, selectedModel?: string, branchLabel?: string, status?: string }`. If present, `selectedModel` must be an existing capability registry id with `kind === "chat"`. Returns `{ chat: Chat }`. 404 if unknown. |
 | 20 | `DELETE` | `/api/chats` | `?id=...` | Cascades to messages. Returns `204`. 404 if unknown. |
@@ -685,7 +685,7 @@ count) and states that it cannot be undone. Cancel, Escape and a backdrop click 
 
 Native checkboxes support selecting individual conversations or all conversations in the current
 filtered tab. A shared Delete selected action snapshots only those visible selections. Changing
-project, tab or search clears selection; hidden conversations cannot enter the operation. The purge
+the tab or search clears selection; hidden conversations cannot enter the operation. The purge
 reuses the existing project-scoped DELETE request and its matching irreversible-confirmation
 contract, with at most four requests in flight. Attachment custody cleanup, serialized chat turns,
 and server access validation remain enforced. Each successful purge publishes the existing

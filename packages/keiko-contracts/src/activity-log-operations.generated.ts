@@ -3652,6 +3652,52 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "chat.history.read",
+    category: "gateway",
+    owner: "keiko-server",
+    emitter: "chat-history-log.logChatHistoryRead",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      chatCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      folderCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      withheldChatCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      morePages: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "end",
+    analyzerProjection: "timeline",
+    failureClasses: ["chat-history-visibility"],
+    proofIds: ["chat.history.read.page"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "chat.messages.projected",
     category: "gateway",
     owner: "keiko-server",

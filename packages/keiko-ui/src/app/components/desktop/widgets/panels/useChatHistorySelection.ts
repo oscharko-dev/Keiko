@@ -15,7 +15,7 @@ export interface ChatHistorySelection {
   readonly retain: (ids: readonly string[], requestScope: string) => void;
 }
 
-/** Scope includes project, tab and query; hidden or stale rows never enter a delete request. */
+/** Scope includes tab and query; hidden or stale rows never enter a delete request. */
 export function useChatHistorySelection(
   scope: string,
   chats: readonly Chat[],

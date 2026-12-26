@@ -195,6 +195,29 @@ describe("listChats — limited page window", () => {
     expect(earlier.nextCursor).toBeUndefined();
   });
 
+  it("pages the history of every folder and leaves Coding tasks out", () => {
+    const other = join(tmp, "another");
+    mkdirSync(other);
+    store.createProject(other);
+    const first = store.createChat(proj, "First", "m1");
+    const elsewhere = store.createChat(other, "Elsewhere", "m1");
+    store.codingHistory?.create({
+      projectPath: other,
+      title: "Coding task",
+      modelId: "m1",
+      workspaceId: "ws_all",
+      taskId: "task_all",
+      branch: "keiko/task/all",
+      operatorDigest: "a".repeat(64),
+    });
+    const newest = store.createChat(proj, "Newest", "m1");
+    const page = store.listChatHistory(undefined, 2);
+    expect(page.chats.map((chat) => chat.id)).toEqual([newest.id, elsewhere.id]);
+    const earlier = store.listChatHistory(undefined, 2, Number(page.nextCursor));
+    expect(earlier).toMatchObject({ chats: [{ id: first.id }] });
+    expect(earlier.nextCursor).toBeUndefined();
+  });
+
   it("rejects a page boundary without a limit instead of listing all chats", () => {
     const chat = store.createChat(proj, "Boundary", "m1");
     expect(() => {

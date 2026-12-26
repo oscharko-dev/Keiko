@@ -835,7 +835,7 @@ function isChatDeletePayload(value: unknown): value is { readonly chatId: string
   );
 }
 
-type ChatMutation =
+export type ChatMutation =
   | { readonly type: "upsert"; readonly chat: Chat }
   | { readonly type: "delete"; readonly chatId: string };
 
@@ -881,7 +881,8 @@ function removeChatMutationListenersIfIdle(): void {
   chatMutationListenersAttached = false;
 }
 
-function subscribeChatMutations(subscriber: ChatMutationSubscriber): () => void {
+/** Every chat change acknowledged in this window, whatever folder the chat belongs to. */
+export function subscribeChatMutations(subscriber: ChatMutationSubscriber): () => void {
   chatMutationSubscribers.add(subscriber);
   ensureChatMutationListeners();
   return () => {

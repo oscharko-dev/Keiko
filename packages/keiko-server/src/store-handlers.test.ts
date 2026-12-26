@@ -2896,6 +2896,99 @@ describe("GET /api/chats", () => {
     expect(body.chats.map((chat) => chat.title)).toEqual(["Chat 2", "Chat 1"]);
   });
 
+  // The history of the project opened last hid every chat of another folder from the person.
+  it("reads the history of every folder the person has and records what it returned", () => {
+    const other = join(tmp, "other-folder");
+    const managedRoot = join(tmp, "managed-worktrees");
+    const worktree = join(managedRoot, "task");
+    const empty = join(tmp, "folder-without-chats");
+    mkdirSync(other);
+    mkdirSync(empty);
+    mkdirSync(worktree, { recursive: true });
+    for (const path of [projDir, other, worktree, empty]) store.createProject(path);
+    const earlier = store.createChat(projDir, "Earlier", "m1");
+    const elsewhere = store.createChat(other, "Private title", "m1");
+    store.updateChat(elsewhere.id, { status: "closed" });
+    store.createChat(worktree, "Internal", "m1");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    try {
+      const { ctx } = directRouteContext("/api/chats?history=1", "");
+      const result = handleListChats(
+        { ...ctx, correlationId: "history-read-1" },
+        { ...deps(), managedTaskWorkspaceRoot: managedRoot },
+      );
+      expect(result).toMatchObject({
+        status: 200,
+        body: {
+          chats: [
+            {
+              id: elsewhere.id,
+              projectPath: other,
+              status: "closed",
+              toolModeCeiling: "governed-assist",
+              effectiveToolMode: "governed-assist",
+            },
+            { id: earlier.id, projectPath: projDir },
+          ],
+        },
+      });
+      const lines = sink.events
+        .filter((event) => event.op === "chat.history.read")
+        .map((event) => formatActivityLogProofLine(event));
+      expect(lines).toHaveLength(1);
+      expect(expectActivityLogProof("chat.history.read.page", lines[0] ?? "")).toMatchObject({
+        correlationId: "history-read-1",
+        chatCount: 2,
+        folderCount: 2,
+        withheldChatCount: 1,
+        morePages: false,
+      });
+      expect(lines[0]).not.toContain("Private title");
+      expect(lines[0]).not.toContain(other);
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  interface HistoryPage {
+    readonly chats: readonly { readonly title: string }[];
+    readonly nextCursor?: string;
+  }
+
+  it("pages the history of every folder and says that more follows", async () => {
+    const other = join(tmp, "other-folder");
+    mkdirSync(other);
+    for (const path of [projDir, other]) store.createProject(path);
+    store.createChat(projDir, "First", "m1");
+    store.createChat(other, "Second", "m1");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    try {
+      const read = async (query: string): Promise<HistoryPage> =>
+        (await (
+          await browser.fetch(url(`/api/chats?history=1&limit=1${query}`))
+        ).json()) as HistoryPage;
+      const newest = await read("");
+      expect(newest.chats.map((chat) => chat.title)).toEqual(["Second"]);
+      expect(newest.nextCursor).toBeDefined();
+      const rest = await read(`&cursor=${newest.nextCursor ?? ""}`);
+      expect(rest.chats.map((chat) => chat.title)).toEqual(["First"]);
+      expect(rest.nextCursor).toBeUndefined();
+      const pages = sink.events.filter((event) => event.op === "chat.history.read");
+      expect(pages.map((event) => event.extra?.morePages)).toEqual([true, false]);
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  it.each(["", "?limit=5", "?id=chat", "?history=1&projectPath="])(
+    "still needs a folder for a list that is not the whole history: %s",
+    async (query) => {
+      expect((await browser.fetch(url(`/api/chats${query}`))).status).toBe(400);
+    },
+  );
+
   it("seeks history past a deleted boundary even when an unread chat becomes recent", async () => {
     store.createProject(projDir);
     const first = store.createChat(projDir, "First", "m1");
