@@ -34,7 +34,6 @@ import {
   type HelperLaunchProbe,
   type HelperLaunchProbeOutcome,
 } from "../coding-runtime/windowsUnguardedRuntime.js";
-import { releaseAfterWindowsProbe } from "../coding-runtime/windowsProgramProbe.js";
 import { sha256FileAsync, sha256FileSync } from "../file-sha256.js";
 import {
   discardVerifiedHelperCopy,
@@ -151,6 +150,13 @@ const WINDOWS_STEP_REFUSED_OPERATION = defineActivityLogOperation({
       values: ["before-launch", "after-launch"],
     },
     refusalCode: { type: "integer", dataClass: "count", required: true },
+    // Present when the start check refused the step, before anything was framed to the supervisor.
+    startCheck: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["spawn-refused", "probe-waiting", "probe-mismatch", "probe-silent-exit"],
+    },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -705,19 +711,34 @@ function bindVerifiedCopy(
 async function assertSupervisorStarts(
   probe: HelperLaunchProbe,
   copy: VerifiedHelperExecutionCopy,
-  correlationId: string | undefined,
+  drives: WindowsStepDriveScope,
   signal: AbortSignal,
 ): Promise<void> {
+  const { correlationId } = drives;
   let outcome: HelperLaunchProbeOutcome;
   try {
     outcome = await probe(copy.path, signal, copy.source, "use", correlationId);
-  } catch {
+  } catch (error) {
+    signal.throwIfAborted();
+    // Keiko is closing and ended the wait: no step may start on a verdict that never came.
+    if (error instanceof Error && error.name === "AbortError") throw error;
     // A check that could not run is no verdict and is recorded by the probe itself; the step stays
     // under the supervisor and reports its own failure.
-    signal.throwIfAborted();
     return;
   }
   if (outcome === "started" || outcome === "probe-failed") return;
+  // Written for every refused step: a remembered verdict leaves no probe line under this run's id.
+  drives.activityLog.write(
+    activityLogEvent(
+      WINDOWS_STEP_REFUSED_OPERATION,
+      {
+        level: "warn",
+        errorKind: "unavailable",
+        correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
+      },
+      { phase: "before-launch", refusalCode: 0, startCheck: outcome },
+    ),
+  );
   throw new WindowsStepUnavailableError("keiko-runtime-supervisor.exe", outcome);
 }
 
@@ -738,10 +759,9 @@ async function prepareStepSupervisorCopy(
   }
   let removal: Promise<void> | undefined;
   // A check still watching its program keeps the file until that program ends.
-  const discard = (): Promise<void> =>
-    (removal ??= releaseAfterWindowsProbe(copy.path, () => discardCopy(copy, correlationId)));
+  const discard = (): Promise<void> => (removal ??= discardCopy(copy, correlationId));
   try {
-    await assertSupervisorStarts(probe, copy, correlationId, signal);
+    await assertSupervisorStarts(probe, copy, drives, signal);
   } catch (error) {
     await discard();
     throw error;

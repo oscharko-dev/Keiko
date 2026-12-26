@@ -96,6 +96,8 @@ type StepScope = ReturnType<
 export interface VerifyHost {
   readonly platform: NodeJS.Platform;
   readonly stepScope: (correlationId: string, signal: AbortSignal) => Promise<StepScope>;
+  /** Ends a start check still waiting for its program, so the command can exit. */
+  readonly releaseStartChecks: () => Promise<void>;
   readonly activityLog: () => Promise<
     Pick<Awaited<ReturnType<typeof cliActivityLogSink>>, "write">
   >;
@@ -105,6 +107,9 @@ const NODE_VERIFY_HOST: VerifyHost = {
   platform: process.platform,
   stepScope: async (correlationId, signal) =>
     (await loadServer()).workflowVerificationStepScope(correlationId, signal),
+  releaseStartChecks: async () => {
+    (await loadServer()).releaseWindowsProgramProbes();
+  },
   activityLog: cliActivityLogSink,
 };
 
@@ -270,6 +275,9 @@ async function runInHostScope(
     throw new StepScopeError(error instanceof Error ? error.message : "unknown error", {
       cause: error,
     });
+  } finally {
+    // Ctrl+C leaves a silent program's check waiting; it must not hold the process for its minute.
+    await host.releaseStartChecks();
   }
 }
 

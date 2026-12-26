@@ -25221,6 +25221,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      startCheck: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["spawn-refused", "probe-waiting", "probe-mismatch", "probe-silent-exit"],
+      },
     },
     causal: "correlation",
     lifecycle: "state",

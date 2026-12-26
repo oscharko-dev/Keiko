@@ -605,9 +605,10 @@ verified") or, on Windows, the run was interrupted; 1 means a check ran and did 
 another one was refused, or the project folder or its plan could not be used.
 
 On Windows, `Windows could not start the step supervisor: it gave no answer within a minute` (or
-`it did not identify itself`) means that another program, or none, answered in place of
-`keiko-runtime-supervisor.exe`, as some application control tools arrange it. Ask your IT to allow
-the helper, or run the check in the Coding Workbench, which asks for your approval.
+`it did not identify itself`) means that `keiko-runtime-supervisor.exe` did not answer as itself:
+some application control tools put another program in its place, and the helper may also have ended
+early. Ask your IT to allow the helper, then restart Keiko, which remembers the answer of its last
+check. Or run the check in the Coding Workbench, which asks for your approval.
 
 **Symptom**
 

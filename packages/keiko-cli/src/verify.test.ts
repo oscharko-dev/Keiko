@@ -336,6 +336,7 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     return {
       platform: "win32",
       activityLog: () => Promise.resolve(createActivityLogSink(join(dir, "control"))),
+      releaseStartChecks: () => Promise.resolve(),
       stepScope: (correlationId) =>
         Promise.resolve(async (workspace, run) => {
           entered.push(`${correlationId.length > 0 ? "correlated" : "bare"}:${workspace.root}`);
@@ -350,6 +351,24 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     await runVerifyCli(["--dir", dir], makeIo().io, windowsHost(entered));
     expect(entered).toHaveLength(1);
     expect(entered[0]).toMatch(/^correlated:/u);
+  });
+
+  it.each([
+    ["ran", undefined],
+    ["could not be set up", new Error("no scope")],
+  ])("releases a waiting start check after a step scope that %s", async (_case, failure) => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const releaseStartChecks = vi.fn(() => Promise.resolve());
+    const host = windowsHost([]);
+    await runVerifyCli(["--dir", dir], makeIo().io, {
+      ...host,
+      releaseStartChecks,
+      stepScope:
+        failure === undefined
+          ? host.stepScope
+          : () => Promise.resolve(() => Promise.reject(failure)),
+    });
+    expect(releaseStartChecks).toHaveBeenCalledOnce();
   });
 
   it("reads as not checked, with its own exit code and the ways that work", async () => {

@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import * as tools from "@oscharko-dev/keiko-tools";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import { detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
@@ -38,11 +39,13 @@ vi.mock("../coding-runtime/windowsUnguardedRuntime.js", async (actual) => ({
 }));
 
 const roots: string[] = [];
+const lines: ServerLogEvent[] = [];
 const children: ChildProcessWithoutNullStreams[] = [];
 const probe = vi.mocked(probeWindowsHelperLaunch);
 
 beforeEach(() => {
   probe.mockReset();
+  lines.length = 0;
 });
 
 afterEach(() => {
@@ -65,7 +68,7 @@ async function attested(): Promise<AttestedWindowsStepSupervisor> {
   return attestWindowsStepSupervisor({
     platform: "win32",
     env: {},
-    activityLog: { write: (): void => undefined },
+    activityLog: { write: (event): void => void lines.push(event) },
     correlationId: "start-check",
     runtime: () => qualifiedWindowsRuntime(dirname(source), source, pin),
   });
@@ -125,6 +128,18 @@ describe("Windows step supervisor start check", () => {
       message: `isolation unavailable: ${words}`,
     });
     expect(paths).toHaveLength(1);
+    expect(probe.mock.calls[0]?.[4]).toBe("start-check");
+    expect(lines).toContainEqual(
+      expect.objectContaining({
+        op: "editor.verification.windows-step-refused",
+        correlationId: "start-check",
+        extra: expect.objectContaining({
+          phase: "before-launch",
+          refusalCode: 0,
+          startCheck: outcome,
+        }) as unknown,
+      }),
+    );
     await vi.waitFor(() => {
       expect(existsSync(paths[0] ?? "")).toBe(false);
     });
@@ -144,6 +159,39 @@ describe("Windows step supervisor start check", () => {
     probe.mockRejectedValue(new Error("no system directory"));
     const prepare = await preparation();
     await expect(prepare(new AbortController().signal)).resolves.toHaveProperty("acquire");
+  });
+
+  it("keeps the copy while the program it watches is still there", async () => {
+    silentProgram();
+    const prepare = await preparation();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const refused = expect(prepare(new AbortController().signal)).rejects.toMatchObject({
+      reason: "probe-waiting",
+    });
+    await vi.waitFor(() => {
+      expect(children).toHaveLength(1);
+    });
+    await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
+    await refused;
+    const copy = probe.mock.calls[0]?.[0] ?? "";
+    expect(existsSync(copy)).toBe(true);
+    children[0]?.kill("SIGKILL");
+    await vi.waitFor(() => {
+      expect(existsSync(copy)).toBe(false);
+    });
+  });
+
+  it("starts no step when Keiko closes while the check waits", async () => {
+    silentProgram();
+    const prepare = await preparation();
+    const stopped = expect(prepare(new AbortController().signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await vi.waitFor(() => {
+      expect(children).toHaveLength(1);
+    });
+    releaseWindowsProgramProbes();
+    await stopped;
   });
 
   it("ends the wait of a program that stays silent, and asks nobody twice", async () => {

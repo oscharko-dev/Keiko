@@ -1930,8 +1930,10 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   into its boundary. A check outside the Workbench's host route
   (`keiko verify`, the editor, workflow stages, governed commands) asks the same start check before
   it frames a step: a supervisor that could not be started, did not identify itself or stayed silent
-  for those 60 seconds refuses the step as isolation unavailable, so no step waits its whole wall
-  time for a program that is not the supervisor. Creation and transport errors apply to the
+  for those 60 seconds refuses the step as isolation unavailable instead of letting it wait its
+  whole wall time for a program that is not the supervisor. The check's verdict is remembered as
+  for every start check, so a program replaced after a good check, in a Keiko that keeps running,
+  is not seen until the next launch that fails its proof or a restart. Creation and transport errors apply to the
   current attempt. The shared probe takes its verdict from stdout and process exit. It drains
   stderr within the inspection budget and discards the rest without retaining its contents.
   A definite refusal can be checked again when a Workbench opens. The probe holds its private
