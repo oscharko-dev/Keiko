@@ -528,6 +528,44 @@ export function requestGatewayGitHubWrite(
   );
 }
 
+const REPOSITORY_ROUTE = /^\/repositories\/\d+\/([^?]+)/u;
+/** Route families whose collection is their second segment, such as `actions/runs`. */
+const ROUTE_FAMILIES: ReadonlySet<string | undefined> = new Set(["actions", "git", "rules"]);
+/** The one route below a collection that names no item: it renders a preview. */
+const RELEASE_NOTES_ROUTE = "releases/generate-notes";
+/** A commit list and a directory name their starting ref only in the query. */
+const NAMED_REF_QUERY = /[?&](?:ref|sha)=[^&]/u;
+
+/**
+ * Whether a repository route names one item that could be missing: a segment below its collection,
+ * or a ref in the query. A plain list or a creation names none.
+ */
+function namesRepositoryItem(route: string): boolean {
+  const path = REPOSITORY_ROUTE.exec(route)?.[1];
+  if (path === undefined || path === RELEASE_NOTES_ROUTE) return false;
+  const segments = path.split("/").filter((segment) => segment !== "");
+  const collection = ROUTE_FAMILIES.has(segments[0]) ? 2 : 1;
+  return segments.length > collection || NAMED_REF_QUERY.test(route);
+}
+
+/**
+ * Says whether the request named an item inside a repository. Every GitHub read and write passes
+ * here, the last place that knows the path: only then can a 404 be about something other than the
+ * repository.
+ */
+function withRequestedTarget(
+  result: GitHubHttpReadResult,
+  target: GitHubTargetAdmission,
+  request: GitHubWireRequest,
+): GitHubHttpReadResult {
+  const { restUrl } = target.endpoints;
+  return result.kind === "response" &&
+    request.url.startsWith(restUrl) &&
+    namesRepositoryItem(request.url.slice(restUrl.length))
+    ? { ...result, insideRepository: true }
+    : result;
+}
+
 function requestGitHubOperation(
   options: GitHubGatewayHttpOptions,
   target: GitHubTargetAdmission,
@@ -556,7 +594,7 @@ async function requestGitHubOperation(
     });
     const result = await operationAnswer(options, target, request, { response, token, signal });
     signal.throwIfAborted();
-    return result;
+    return withRequestedTarget(result, target, request);
   } catch (error) {
     const notDispatched = phase === "write" && !dispatchState.mayHaveDispatched;
     if (notDispatched && options.signal?.aborted === true)

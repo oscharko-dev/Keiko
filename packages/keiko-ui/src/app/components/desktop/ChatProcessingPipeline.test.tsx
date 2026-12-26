@@ -367,6 +367,88 @@ describe("observed Chat processing steps", () => {
     );
   });
 
+  /** An MCP write as the server settles it when its approval never led to a call (mcpChatToolTurn.test.ts). */
+  function unsentMcpWrite(
+    state: "rejected" | "expired" | "revoked",
+    result: Partial<NonNullable<ChatToolExchange["result"]>> = {},
+  ): ChatToolExchange {
+    const settled = completed(call("mcp_fixture_create"));
+    return {
+      ...settled,
+      result: {
+        ...settled.result,
+        status: "denied",
+        reason: "approval-rejected",
+        effectStarted: false,
+        page: null,
+        data: null,
+        ...result,
+      } as NonNullable<ChatToolExchange["result"]>,
+      approval: {
+        kind: "mcp-chat-write",
+        approvalId: "mcp-approval",
+        chatId: "chat-1",
+        operation: "mcp_fixture_create",
+        configurationDigest: "a".repeat(64),
+        invocationId: "mcp-invocation",
+        actionDigest: "b".repeat(64),
+        requestedAt: 1,
+        expiresAt: 2,
+        state,
+      },
+    };
+  }
+
+  it("says a declined MCP write was not performed, in step with its card", () => {
+    render(
+      <JiraChatTools transcript={transcript(unsentMcpWrite("rejected"))} turnState="completed" />,
+    );
+    expect(screen.getByText("Action declined")).toBeVisible();
+    // The step and the card under it say the same.
+    expect(screen.getAllByText("Not performed")).toHaveLength(2);
+    expect(screen.queryByText("Outcome unconfirmed")).toBeNull();
+    expect(screen.queryByText("Could not complete")).toBeNull();
+    expect(screen.getByText("Processing status: Completed with issues")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["rejected", "pending", "blocked", {}],
+    ["expired", "completed", "blocked", {}],
+    ["revoked", "cancelled", "cancelled", { status: "cancelled", reason: "parent-cancelled" }],
+  ] as const)(
+    "never calls an MCP write unconfirmed when its %s approval stopped it before it was sent (%s turn: %s)",
+    (state, turnState, step, result) => {
+      const exchange = unsentMcpWrite(state, result);
+      expect(chatProcessingSteps(transcript(exchange), turnState, false)[1]?.state).toBe(step);
+    },
+  );
+
+  it.each(["failed", "timeout", "cancelled"] as const)(
+    "keeps an MCP write unconfirmed when it was started and then %s without a recorded outcome",
+    (status) => {
+      const exchange = unsentMcpWrite("revoked", { status, effectStarted: true });
+      expect(chatProcessingSteps(transcript(exchange), "completed", false)[1]?.state).toBe(
+        "attention",
+      );
+      // The card must not claim "Not performed" for a write that may have been sent.
+      expect(jiraToolState(exchange, "completed")).not.toBe("chat.processing.blocked");
+    },
+  );
+
+  it("claims nothing about a completed or unapproved MCP call that did not start", () => {
+    const completedUnstarted = unsentMcpWrite("revoked", { status: "completed" });
+    expect(jiraToolState(completedUnstarted, "completed")).not.toBe("chat.processing.blocked");
+    const unapproved = { ...unsentMcpWrite("rejected"), approval: undefined };
+    expect(jiraToolState(unapproved, "completed")).not.toBe("chat.processing.blocked");
+  });
+
+  it("keeps a recorded unknown MCP outcome unconfirmed whatever a later refused call says", () => {
+    const exchange = { ...unsentMcpWrite("rejected"), mutationOutcome: "unknown" as const };
+    expect(chatProcessingSteps(transcript(exchange), "completed", false)[1]?.state).toBe(
+      "attention",
+    );
+  });
+
   function serverQuestionExchange(state: "rejected" | "expired" | "revoked"): ChatToolExchange {
     return {
       ...completed(call("mcp_fixture_save")),
@@ -431,6 +513,52 @@ describe("observed Chat processing steps", () => {
     expect(screen.getAllByRole("listitem")[1]).toHaveTextContent("Failed");
     expect(screen.getAllByRole("listitem")[1]).toHaveAttribute("data-state", "failed");
   });
+
+  // The step and the card read the same receipt, so they must not contradict each other.
+  it.each(["jira_create", "jira_update_comment"])(
+    "says done, never failed, when %s found that Jira already holds the result",
+    (tool) => {
+      const original = completed(call(tool));
+      if (original.result === undefined) throw new Error("Missing fixture result");
+      const exchange: ChatToolExchange = {
+        ...original,
+        mutationOutcome: "rejected",
+        result: {
+          ...original.result,
+          status: "failed",
+          reason: "provider-reported-error",
+          page: null,
+          data: {
+            outcome: "rejected",
+            reason: "conflict",
+            unchanged: true,
+            issueKey: "SYN-2",
+            commentId: "91",
+          },
+        },
+      };
+      expect(jiraToolState(exchange, "completed")).toBe("chat.jira.write.unchanged");
+      render(
+        <ChatProcessingPipeline
+          steps={chatProcessingSteps(transcript(exchange), "completed", false)}
+        />,
+      );
+      expect(screen.getByRole("status")).not.toHaveTextContent("Completed with issues");
+      expect(screen.getAllByRole("listitem")[1]).toHaveAttribute("data-state", "done");
+      expect(screen.getAllByRole("listitem")[1]).not.toHaveTextContent("Failed");
+      // Without the explicit no-change fact the same refusal stays a refusal.
+      const refused: ChatToolExchange = {
+        ...exchange,
+        result: {
+          ...exchange.result,
+          data: { outcome: "rejected", reason: "conflict" },
+        } as NonNullable<ChatToolExchange["result"]>,
+      };
+      expect(chatProcessingSteps(transcript(refused), "completed", false)[1]?.state).toBe(
+        "blocked",
+      );
+    },
+  );
 
   // A half-created draft is a known result, not an unconfirmed one.
   it("says that a partly created draft was only partly done", () => {

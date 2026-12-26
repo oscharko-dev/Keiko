@@ -16,6 +16,8 @@ export interface DraftEntry {
   base: ChatDraft | undefined;
   edited: boolean;
   editVersion: number;
+  /** Typing already counts here, but the window has not been told to draw it yet. */
+  unannounced: boolean;
   phase: DraftPhase;
   /** When (`performance.now()`) the last read or save met a browser that is no longer connected. */
   refusedAt?: number | undefined;
@@ -33,6 +35,7 @@ export function newEntry(): DraftEntry {
     base: undefined,
     edited: false,
     editVersion: 0,
+    unannounced: false,
     phase: "loading",
     pending: false,
     refreshQueued: false,

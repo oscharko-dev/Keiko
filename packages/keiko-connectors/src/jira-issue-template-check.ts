@@ -187,6 +187,7 @@ interface RaiseOptions {
   readonly role?: JiraTemplateFieldRole;
   readonly reference?: string;
   readonly link?: true;
+  readonly fieldId?: string | undefined;
 }
 
 interface Context {
@@ -207,6 +208,7 @@ function raise(
       ruleId,
       subject: subject.slice(0, 120),
       template: jiraIssueTemplateLabel(context.template),
+      ...(options.fieldId === undefined ? {} : { fieldId: options.fieldId }),
     },
     role: options.role,
     ...(options.reference === undefined ? {} : { reference: options.reference }),
@@ -288,8 +290,10 @@ function checkParentType(context: Context): void {
   }
   // Ordinary presence errors remain distinct; a supplied parent requires independent type proof.
   if (fieldPresent(context, field, "parent") !== true) return;
-  const observed = observedParentType(context, field);
-  if (observed === undefined) raise(context, "template-unreadable", field);
+  const fieldId = parentFieldId(context, field);
+  const observed = observedParentType(context, fieldId);
+  if (observed === undefined)
+    raise(context, "template-unreadable", field, { role: "parent", fieldId });
   else if (!jiraTemplateParentTypeMatches(context.template, observed))
     raise(
       context,
@@ -299,12 +303,16 @@ function checkParentType(context: Context): void {
     );
 }
 
+/** The one native field the parent clause names; a name several fields share names none of them. */
+function parentFieldId(context: Context, field: string): string | undefined {
+  const ids = resolveJiraTemplateFieldIds(field, context.catalog, context.template, "parent");
+  return ids.length === 1 ? ids[0] : undefined;
+}
+
 function observedParentType(
   context: Context,
-  field: string,
+  id: string | undefined,
 ): { readonly id: string; readonly name: string } | undefined {
-  const ids = resolveJiraTemplateFieldIds(field, context.catalog, context.template, "parent");
-  const id = ids.length === 1 ? ids[0] : undefined;
   const evidence = context.subject.parentIssueTypes;
   return id !== undefined && evidence !== undefined && Object.hasOwn(evidence, id)
     ? evidence[id]
@@ -443,6 +451,15 @@ export function checkJiraIssueTemplates(
   return dedupeJiraTemplateViolations(collectJiraTemplateViolations(templates, subject, catalog))
     .map((entry) => entry.violation)
     .slice(0, JIRA_TEMPLATE_VIOLATIONS_MAX);
+}
+
+/** A violation as a tool result carries it: the result schemas are closed to these three. */
+export function jiraTemplateViolationData({
+  ruleId,
+  subject,
+  template,
+}: JiraTemplateViolation): Pick<JiraTemplateViolation, "ruleId" | "subject" | "template"> {
+  return { ruleId, subject, template };
 }
 
 /** The one wire field a rule is about, when the rule id alone names it. */

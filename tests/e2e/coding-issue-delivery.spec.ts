@@ -5,7 +5,7 @@ import { buildPrReadBranchHeadArgv } from "../support/github-cli-regression/pr/_
 import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readActivityLogText } from "../../scripts/lib/activity-log-files.mjs";
 import type {
   CodingWorkbenchMode,
@@ -36,6 +36,8 @@ import {
   DELIVERY_TEMPLATE,
   DELIVERY_TITLE,
   deliveryDescriptionModelState,
+  deliveryLocalGitFailurePath,
+  deliveryModeFile,
   deliveryRemote,
   deliveryRepository,
   deliveryRevisionPath,
@@ -44,7 +46,6 @@ import {
 } from "./support/coding-issue-delivery.js";
 import {
   readState,
-  writeState,
   type DeliveryProviderState,
 } from "./servers/coding-issue-delivery-transport.mjs";
 import type { DeliveryDescriptionModelState } from "./servers/coding-issue-description-model.mjs";
@@ -479,8 +480,33 @@ function recordFor(
   const record = observation.result?.draftDelivery?.record;
   if (record === undefined)
     throw new Error(`Expected delivery record: ${JSON.stringify(observation.result)}`);
-  expect(record.phase).toBe(phase);
+  if (record.phase !== phase) expect(record.phase, phaseEvidence(observation)).toBe(phase);
   return record;
+}
+// A wrong phase alone does not say why: show the record, this run's last branch reads and the
+// controlled provider's state, whose refusal counts span the whole suite.
+function phaseEvidence(observation: Observation): string {
+  const { mode, headRef, rejectionReasons } = provider();
+  return JSON.stringify({
+    observation,
+    reads: branchReadsOf(observation.runId),
+    provider: { mode, headRef, rejectionReasons },
+    lastLocalGitFailure: lastLocalGitFailure(),
+  });
+}
+function lastLocalGitFailure(): unknown {
+  const path = deliveryLocalGitFailurePath(stateDir);
+  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+}
+// The server may be writing the log's last line; that must not replace the failure being reported.
+function branchReadsOf(runId: string | undefined): unknown {
+  try {
+    return activityLogLines()
+      .filter((line) => line.op === "git.draft-remote.observed" && line.runId === runId)
+      .slice(-3);
+  } catch (error) {
+    return `activity log unreadable: ${String(error)}`;
+  }
 }
 function runFor(observation: Observation): string {
   if (observation.runId === undefined) throw new Error("Expected run observation");
@@ -698,7 +724,7 @@ test("#3387 @coding-issue-delivery Full consumed proposals fail closed on replay
 });
 
 function setProviderMode(mode: DeliveryProviderState["mode"]): void {
-  writeState(stateDir, { ...provider(), mode });
+  deliveryModeFile.write(stateDir, mode);
 }
 async function pushApproved(
   page: Page,

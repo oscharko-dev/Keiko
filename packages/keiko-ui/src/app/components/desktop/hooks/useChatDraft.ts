@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useReducer } from "react";
+import { flushSync } from "react-dom";
 import type { PrivateDraftSurface } from "@/lib/chat-draft-api";
 import { appSessionChangedAt } from "@/lib/app-session-state";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
@@ -24,6 +25,8 @@ export interface ChatDraftPersistence {
 interface ChatDraftState {
   readonly text: string;
   readonly setText: (text: string) => void;
+  /** Records typing at once, without drawing the window; `setText` or any other change draws it. */
+  readonly noteText: (text: string) => void;
   readonly persistence: ChatDraftPersistence;
   readonly controller: ChatDraftController;
 }
@@ -53,12 +56,22 @@ function useDraftController(
   replacement.current = onReplace;
   const [, update] = useReducer((revision: number): number => revision + 1, 0);
   const mounted = useRef(false);
+  const replacing = useRef(false);
   const controllerRef = useRef<ChatDraftController | null>(null);
   controllerRef.current ??= new ChatDraftController(
     () => {
-      if (mounted.current) update();
+      const replaced = replacing.current;
+      replacing.current = false;
+      if (!mounted.current) return;
+      // Saved text that takes the input over is drawn before the next key can be pressed. A key
+      // pressed on an input that still looks empty would otherwise overwrite the saved text.
+      if (replaced) flushSync(update);
+      else update();
     },
-    () => replacement.current?.(),
+    () => {
+      replacing.current = true;
+      replacement.current?.();
+    },
     surface,
   );
   const controller = controllerRef.current;
@@ -117,6 +130,10 @@ export function usePrivateDraft(
     (text: string): void => controller.setText(key, text),
     [controller, key],
   );
+  const noteText = useCallback(
+    (text: string): void => controller.noteText(key, text),
+    [controller, key],
+  );
   const { retry, keepLocal, restoreSaved } = useDraftRecovery(controller, chatId);
   const prepareClose = useCallback((): Promise<boolean> => controller.prepareClose(), [controller]);
   const isCloseReady = useCallback((): boolean => !controller.hasUnsaved(), [controller]);
@@ -148,7 +165,7 @@ export function usePrivateDraft(
       isCloseReady,
     ],
   );
-  return { text: entry.text, setText, persistence, controller };
+  return { text: entry.text, setText, noteText, persistence, controller };
 }
 
 /** Registers the native navigation warning for an unacknowledged private draft. */

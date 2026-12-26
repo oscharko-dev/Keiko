@@ -9,6 +9,7 @@ type LocalRefusal =
   | "connector-scope-missing"
   | "github-diff-unavailable"
   | "github-response-unavailable"
+  | "github-target-not-found"
   | "operation-not-supported"
   | "pull-request-changed"
   | "repository-outside-scope"
@@ -37,6 +38,7 @@ export const GITHUB_READ_REFUSAL_REASONS = [
   "credential-reflected",
   "github-diff-unavailable",
   "github-response-unavailable",
+  "github-target-not-found",
   "github-unavailable",
   "invalid-arguments",
   "invalid-or-expired-token",
@@ -73,6 +75,8 @@ export const GITHUB_READ_REFUSAL_RULES = {
   "github-diff-unavailable":
     "GitHub refused the combined diff. Tell the person so, and read one page of changed files or one file's patch instead of retrying it.",
   "github-response-unavailable": "No usable response was available. Report the missing data.",
+  "github-target-not-found":
+    "GitHub did not find this target: it does not exist, or the token may not see it. Tell the person so and ask them to check the number, name or path. Do not claim that the repository is unreachable: GitHub's answer does not show which it is.",
   "github-unavailable":
     "GitHub reports a problem on its side. Tell the person so and do not retry in this turn.",
   "invalid-arguments": "Use the declared arguments and types for this operation.",

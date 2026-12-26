@@ -30,7 +30,10 @@ import {
 } from "./jira-draft-store.js";
 import type { JiraManagedConnection } from "./jira-managed-connection.js";
 import { jiraReadFailure } from "./jira-managed-metadata.js";
-import { jiraTemplateViolationGuidance } from "./jira-issue-template-check.js";
+import {
+  jiraTemplateViolationData,
+  jiraTemplateViolationGuidance,
+} from "./jira-issue-template-check.js";
 import {
   checkJiraManagedMutationTemplates,
   jiraDraftFieldRefusals,
@@ -189,6 +192,7 @@ function draftParentOf(
  * A parent that is another item of the draft does not exist yet, so its issue type cannot be read
  * now. That one check stays with the create gate, which reads the created parent before the write;
  * every other violation, and every violation of an item whose parent already exists, refuses here.
+ * The field is compared by its native id only: a template may write its name.
  */
 function decidableNow(
   item: StagedJiraDraftItem,
@@ -198,7 +202,7 @@ function decidableNow(
   if (parent === undefined || parent.issueKey !== undefined) return violations;
   return violations.filter(
     (violation) =>
-      !(violation.ruleId === "template-unreadable" && violation.subject === parent.fieldId),
+      !(violation.ruleId === "template-unreadable" && violation.fieldId === parent.fieldId),
   );
 }
 
@@ -232,7 +236,8 @@ export async function firstJiraDraftTemplateRefusal(
     return JIRA_DRAFT_TEMPLATE_UNREADABLE;
   const violations =
     result.ok || result.violations === undefined ? [] : decidableNow(item, result.violations);
-  if (violations.length > 0) return { ref: String(item.ref), violations };
+  if (violations.length > 0)
+    return { ref: String(item.ref), violations: violations.map(jiraTemplateViolationData) };
   return firstJiraDraftTemplateRefusal(items, context, connection, index + 1);
 }
 

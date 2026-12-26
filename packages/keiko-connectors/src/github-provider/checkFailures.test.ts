@@ -289,6 +289,24 @@ describe("check failure analysis", () => {
     expect(result.context.entries.some((entry) => entry.kind === "job")).toBe(false);
   });
 
+  it("keeps the context and says so when GitHub no longer has the job", async () => {
+    const gone: GitHubHttpReadResult = {
+      kind: "response",
+      status: 404,
+      headers: new Headers(),
+      body: {},
+      insideRepository: true,
+    };
+    const { read } = reader({ ...BASE_ROUTES, "/actions/jobs/301": gone });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(result.jobDetailUnavailable).toBe(true);
+    const missing = reader({ ...BASE_ROUTES, "/pulls/7": gone });
+    await expect(readGitHubCheckFailures(missing.read, repository, 7)).resolves.toEqual({
+      reason: "github-target-not-found",
+    });
+  });
+
   it.each([
     [
       "a malformed annotation",

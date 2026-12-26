@@ -336,6 +336,7 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     return {
       platform: "win32",
       activityLog: () => Promise.resolve(createActivityLogSink(join(dir, "control"))),
+      releaseStartChecks: () => Promise.resolve(),
       stepScope: (correlationId) =>
         Promise.resolve(async (workspace, run) => {
           entered.push(`${correlationId.length > 0 ? "correlated" : "bare"}:${workspace.root}`);
@@ -350,6 +351,49 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     await runVerifyCli(["--dir", dir], makeIo().io, windowsHost(entered));
     expect(entered).toHaveLength(1);
     expect(entered[0]).toMatch(/^correlated:/u);
+  });
+
+  it.each([
+    ["ran", undefined],
+    ["could not be set up", new Error("no scope")],
+  ])("releases a waiting start check after a step scope that %s", async (_case, failure) => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const order: string[] = [];
+    const releaseStartChecks = vi.fn(() => {
+      order.push("released");
+      return Promise.resolve();
+    });
+    const host = windowsHost([]);
+    await runVerifyCli(["--dir", dir], makeIo().io, {
+      ...host,
+      releaseStartChecks,
+      stepScope: async (correlationId, signal) => {
+        const scope = await host.stepScope(correlationId, signal);
+        const ordered: Awaited<ReturnType<VerifyHost["stepScope"]>> = async (workspace, run) => {
+          try {
+            return await (failure === undefined ? scope(workspace, run) : Promise.reject(failure));
+          } finally {
+            order.push("scope ended");
+          }
+        };
+        return ordered;
+      },
+    });
+    expect(order).toEqual(["scope ended", "released"]);
+  });
+
+  it("releases nothing when no step scope could be set up", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const releaseStartChecks = vi.fn(() => Promise.resolve());
+    const code = await runVerifyCli(["--dir", dir], c.io, {
+      ...windowsHost([]),
+      stepScope: () => Promise.reject(new Error("no step scope")),
+      releaseStartChecks,
+    });
+    expect(code).toBe(3);
+    expect(c.err()).toContain("Not checked: no step scope");
+    expect(releaseStartChecks).not.toHaveBeenCalled();
   });
 
   it("reads as not checked, with its own exit code and the ways that work", async () => {
@@ -500,7 +544,14 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
   });
 
   // The words of the producers, never restated here.
-  it.each(["missing", "policy-refused", "spawn-refused"] as const)(
+  it.each([
+    "missing",
+    "policy-refused",
+    "spawn-refused",
+    "probe-waiting",
+    "probe-mismatch",
+    "probe-silent-exit",
+  ] as const)(
     "names the helper and the Workbench when the step supervisor is unusable: %s",
     async (reason) => {
       writePackage({ test: 'node -e "process.exit(0)"' });
@@ -643,6 +694,36 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
       notVerifiedStage: "interrupted",
       errorKind: "cancelled",
     });
+  });
+
+  it("releases a waiting start check when Ctrl+C stops the wait", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const releaseStartChecks = vi.fn(() => Promise.resolve());
+    const before = process.listenerCount("SIGINT");
+    const code = await runVerifyCli(["--dir", dir], c.io, {
+      ...windowsHost([]),
+      releaseStartChecks,
+      // A scope that waits for a silent program until the person stops the command.
+      stepScope: (_correlationId, signal) =>
+        Promise.resolve(
+          () =>
+            new Promise<never>((_resolve, reject) => {
+              signal.addEventListener(
+                "abort",
+                () => {
+                  reject(new Error("aborted"));
+                },
+                { once: true },
+              );
+              process.emit("SIGINT");
+            }),
+        ),
+    });
+    expect(code).toBe(3);
+    expect(c.err()).toContain("Not checked: interrupted.");
+    expect(releaseStartChecks).toHaveBeenCalledOnce();
+    expect(process.listenerCount("SIGINT")).toBe(before);
   });
 
   it("keeps a programming error that follows Ctrl+C", async () => {

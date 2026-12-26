@@ -484,7 +484,13 @@ for (const { locale, opener } of DIALOG_OPENERS) {
               if (getComputedStyle(box).overflowY === "auto") box.scrollTop = box.scrollHeight;
               const outer = box.getBoundingClientRect();
               const inner = button.getBoundingClientRect();
+              // Inside the box is not enough: a hidden or covered action cannot be pressed either.
+              const hit = document.elementFromPoint(
+                inner.left + inner.width / 2,
+                inner.top + inner.height / 2,
+              );
               return !(
+                button.contains(hit) &&
                 inner.left >= 0 &&
                 inner.right <= window.innerWidth &&
                 inner.top >= 0 &&

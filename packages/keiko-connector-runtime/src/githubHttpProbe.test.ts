@@ -3,14 +3,20 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+import { checkProperty, type Random } from "../../../tests/support/property-testing.js";
 import {
   GitHubConnectionStorageError,
   githubConnectionEndpoints,
+  githubTargetFailure,
 } from "@oscharko-dev/keiko-connectors";
 import {
   GITHUB_BRANCH_DELETION_QUERY,
   GITHUB_MERGE_READINESS_QUERY,
+  githubDeliveryObservationRequest,
+  githubOperationRequest,
+  githubReadOperations,
   githubReviewThreadAnchorOperation,
+  type GitHubOperationRequest,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   requestGatewayGitHubRead,
@@ -596,6 +602,146 @@ describe("typed GitHub everyday transport", () => {
           body: JSON.stringify({ query: document, variables: query.variables }),
         }),
       );
+    },
+  );
+
+  it.each([
+    ["/repositories/8/pulls/999", 404, "github-target-not-found"],
+    ["/repositories/8/issues/999", 410, "github-target-not-found"],
+    ["/repositories/8/contents/missing.txt", 451, "repository-unavailable"],
+    ["/repositories/8", 404, "repository-unavailable"],
+    ["/repos/team/gone", 404, "repository-unavailable"],
+    ["/repos/team/gone/pulls", 404, "repository-unavailable"],
+    ["/repositories/8/pulls/999", 401, "invalid-or-expired-token"],
+    ["/repositories/8/pulls/999", 503, "github-unavailable"],
+  ])(
+    "tells a missing target from an unreachable repository: %s, %i",
+    async (path, status, reason) => {
+      const fetchImpl = vi.fn<typeof fetch>(() =>
+        Promise.resolve(Response.json({ message: "Synthetic" }, { status })),
+      );
+      const result = await requestGatewayGitHubRead({ ...options, fetchImpl }, target, {
+        kind: "rest",
+        accept: "json",
+        path,
+        query: new URLSearchParams(),
+      });
+      if (result.kind === "stale-connection") throw new Error("Expected a GitHub response");
+      expect(githubTargetFailure(result)?.reason).toBe(reason);
+    },
+  );
+
+  const REPOSITORY = { id: 8, owner: "team", name: "one" };
+  const SHA = "a".repeat(40);
+  const notFound = (): Promise<Response> =>
+    Promise.resolve(Response.json({ message: "Synthetic" }, { status: 404 }));
+  async function missedRead(request: GitHubOperationRequest | undefined): Promise<unknown> {
+    if (request === undefined) throw new Error("Expected a GitHub request");
+    const fetchImpl = vi.fn<typeof fetch>(notFound);
+    const result = await requestGatewayGitHubRead({ ...options, fetchImpl }, target, request);
+    if (result.kind === "stale-connection") throw new Error("Expected a GitHub response");
+    return githubTargetFailure(result)?.reason;
+  }
+
+  // The requests come from the production encoder, so a changed route is judged as it is sent.
+  it.each([
+    ["github.pull-requests", { state: "open", page: 2 }, "repository-unavailable"],
+    ["github.branches", {}, "repository-unavailable"],
+    ["github.releases", {}, "repository-unavailable"],
+    ["github.commits", {}, "repository-unavailable"],
+    ["github.release-notes", { tag: "v1.0.0" }, "repository-unavailable"],
+    ["github.commits", { commit: SHA }, "github-target-not-found"],
+    ["github.content", { commit: SHA }, "github-target-not-found"],
+    ["github.content", { commit: SHA, path: "docs/a.md" }, "github-target-not-found"],
+    ["github.compare", { base: SHA, head: SHA }, "github-target-not-found"],
+    ["github.check-runs", { commit: SHA }, "github-target-not-found"],
+    ["github.commit-status", { commit: SHA }, "github-target-not-found"],
+    ["github.pull-request-files", { number: 9 }, "github-target-not-found"],
+    ["github.issue-comments", { number: 9 }, "github-target-not-found"],
+    ["github.release", { releaseId: 9 }, "github-target-not-found"],
+    ["github.release-by-tag", { tag: "v9" }, "github-target-not-found"],
+  ] as const)("judges a 404 for %s %o by what it named", async (name, args, reason) => {
+    const operation = githubReadOperations().find(({ tool }) => tool === name);
+    if (operation === undefined) throw new Error("Unknown GitHub read");
+    await expect(missedRead(githubOperationRequest(operation, REPOSITORY, args))).resolves.toBe(
+      reason,
+    );
+  });
+
+  it.each([
+    ["workflow-runs", "repository-unavailable"],
+    ["branch-rules", "github-target-not-found"],
+    ["branch", "github-target-not-found"],
+  ] as const)("judges a 404 for the delivery view %s by what it named", async (view, reason) => {
+    const request = githubDeliveryObservationRequest(REPOSITORY, {
+      kind: "ci",
+      repository: "team/one",
+      view,
+      pull: "9",
+      head: SHA,
+      branch: "team/one",
+      page: 1,
+    });
+    await expect(missedRead(request)).resolves.toBe(reason);
+  });
+
+  it.each([
+    ["/actions/jobs/9", "github-target-not-found"],
+    ["/git/ref/heads/team/one", "github-target-not-found"],
+    ["/check-runs/9", "github-target-not-found"],
+    ["/contents/", "repository-unavailable"],
+    ["/git/refs", "repository-unavailable"],
+  ])("judges a 404 for %s by what it named", async (suffix, reason) => {
+    const path = `/repositories/8${suffix}`;
+    const query = new URLSearchParams({ filter: "/ref=x&sha=x" });
+    await expect(missedRead({ kind: "rest", accept: "json", path, query })).resolves.toBe(reason);
+  });
+
+  it("judges any route by whether it names an item below its collection or a ref", async () => {
+    const word = (random: Random): string => random.pick(["a", "v9", "9", "x.txt", "a%2Fb"]);
+    await checkProperty({
+      name: "a 404 is about the repository only where the route names no item",
+      runs: 100,
+      generate: (random) => {
+        const collection = random.pick(["pulls", "issues", "branches", "actions/runs", "git/refs"]);
+        const items = Array.from({ length: random.integer(0, 3) }, () => word(random));
+        const ref = random.pick(["", "ref", "sha"]);
+        return { collection, items, ref, noise: word(random) };
+      },
+      property: async ({ collection, items, ref, noise }) => {
+        const query = new URLSearchParams({ filter: `/${noise}&ref=${noise}` });
+        if (ref !== "") query.set(ref, noise);
+        const path = ["/repositories/8", collection, ...items].join("/");
+        const reason = await missedRead({ kind: "rest", accept: "json", path, query });
+        const named = items.length > 0 || ref !== "";
+        expect(reason).toBe(named ? "github-target-not-found" : "repository-unavailable");
+      },
+    });
+  });
+
+  it.each([
+    ["github.comment-issue", { number: 999, body: "Synthetic" }, "github-target-not-found"],
+    ["github.delete-branch", { branch: "team/one" }, "github-target-not-found"],
+    ["github.create-issue", { title: "Synthetic" }, "repository-unavailable"],
+    ["github.create-branch", { branch: "team/one", commit: SHA }, "repository-unavailable"],
+    [
+      "github.create-pull-request",
+      { title: "Synthetic", head: "team/one", base: "main" },
+      "repository-unavailable",
+    ],
+    ["github.create-release", { tag: "v1.0.0" }, "repository-unavailable"],
+  ] as const)(
+    "judges a 404 for the confirmed change %s by what it named",
+    async (tool, args, reason) => {
+      const fetchImpl = vi.fn<typeof fetch>(notFound);
+      const result = await requestGatewayGitHubWrite({ ...options, fetchImpl }, target, {
+        kind: "everyday",
+        tool,
+        repositoryId: 8,
+        args,
+      });
+      if (result.kind !== "response") throw new Error("Expected a GitHub response");
+      expect(githubTargetFailure(result)?.reason).toBe(reason);
     },
   );
 

@@ -18,6 +18,7 @@ interface PendingChange {
   readonly owner: ComposerEditorController | null;
   readonly value: string;
   readonly cursor: number;
+  readonly revision: number | undefined;
 }
 
 interface ComposerAcknowledgement {
@@ -28,6 +29,10 @@ interface ComposerAcknowledgement {
 interface ComposerValueSnapshot {
   readonly value: string;
   readonly revision: number | undefined;
+}
+
+function valueSnapshot(props: MarkdownComposerProps): ComposerValueSnapshot {
+  return { value: props.value, revision: props.valueRevision };
 }
 
 function publishComposerDraft(
@@ -71,13 +76,20 @@ function useDeferredComposerChange(
   controller: RefObject<ComposerEditorController | null>,
   current: RefObject<MarkdownComposerProps>,
   publishedValues: RefObject<ComposerAcknowledgement[]>,
-): { publishChange: (value: string, cursor: number) => void; cancel: () => void } {
+): {
+  publishChange: (value: string, cursor: number) => void;
+  /** Drops the frame that waits; says whether there was one. */
+  cancel: () => boolean;
+  cancelReplaced: (props: MarkdownComposerProps) => void;
+} {
   const pending = useRef<PendingChange | null>(null);
   const pendingTimer = useRef<number | null>(null);
-  const cancel = useCallback((): void => {
+  const cancel = useCallback((): boolean => {
+    const waited = pending.current !== null;
     if (pendingTimer.current !== null) window.clearTimeout(pendingTimer.current);
     pendingTimer.current = null;
     pending.current = null;
+    return waited;
   }, []);
   const flush = useCallback((): boolean => {
     const change = pending.current;
@@ -90,13 +102,32 @@ function useDeferredComposerChange(
   const publishChange = useCallback(
     (value: string, cursor: number): void => {
       const owner = controller.current;
-      pending.current = { owner, value, cursor };
+      // The owner of the draft learns of the edit now. Only drawing it waits for the next frame, so
+      // a saved draft that arrives in between meets the typed text instead of replacing it.
+      const revision = current.current.onInput?.(value);
+      pending.current = { owner, value, cursor, revision };
       if (pendingTimer.current !== null) return;
       pendingTimer.current = window.setTimeout(flush, DRAFT_PUBLICATION_DELAY_MS);
     },
-    [controller, flush],
+    [controller, current, flush],
   );
-  return { publishChange, cancel };
+  const cancelReplaced = useCallback(
+    (props: MarkdownComposerProps): void => {
+      if (!drawsPendingEdit(props, pending.current)) cancel();
+    },
+    [cancel],
+  );
+  return { publishChange, cancel, cancelReplaced };
+}
+
+// The owner drew this very edit for another reason before its frame ended. Its publication still
+// has to run, because it also moves what depends on the cursor.
+function drawsPendingEdit(props: MarkdownComposerProps, pending: PendingChange | null): boolean {
+  return (
+    pending?.revision !== undefined &&
+    pending.revision === props.valueRevision &&
+    pending.value === props.value
+  );
 }
 
 function olderComposerRevision(
@@ -119,7 +150,7 @@ function shouldApplyDraft(
   );
   const unchanged =
     previous.current.value === props.value && previous.current.revision === props.valueRevision;
-  previous.current = { value: props.value, revision: props.valueRevision };
+  previous.current = valueSnapshot(props);
   if (acknowledged >= 0) publishedValues.current.splice(0, acknowledged + 1);
   else if (!unchanged) publishedValues.current = [];
   return !unchanged && acknowledged < 0;
@@ -129,7 +160,7 @@ function useComposerKeyDown(
   controller: RefObject<ComposerEditorController | null>,
   current: RefObject<MarkdownComposerProps>,
   publishedValues: RefObject<ComposerAcknowledgement[]>,
-  cancel: () => void,
+  cancel: () => boolean,
 ): (event: ComposerKeyEvent, value: string) => void {
   return useCallback(
     (event: ComposerKeyEvent, value: string): void => {
@@ -138,8 +169,7 @@ function useComposerKeyDown(
         !event.shiftKey &&
         !event.isComposing &&
         !event.nativeEvent?.isComposing;
-      if (isEnter && value !== current.current.value) {
-        cancel();
+      if (isEnter && (cancel() || value !== current.current.value)) {
         flushSync(() =>
           publishComposerDraft(
             current,
@@ -163,12 +193,13 @@ export function MarkdownComposer(props: MarkdownComposerProps): ReactNode {
   const controller = useRef<ComposerEditorController | null>(null);
   const current = useRef(props);
   const publishedValues = useRef<ComposerAcknowledgement[]>([]);
-  const previousValue = useRef<ComposerValueSnapshot>({
-    value: props.value,
-    revision: props.valueRevision,
-  });
+  const previousValue = useRef(valueSnapshot(props));
   const [notice, setNotice] = useState("");
-  const { publishChange, cancel } = useDeferredComposerChange(controller, current, publishedValues);
+  const { publishChange, cancel, cancelReplaced } = useDeferredComposerChange(
+    controller,
+    current,
+    publishedValues,
+  );
   const onKeyDown = useComposerKeyDown(controller, current, publishedValues, cancel);
   useLayoutEffect(() => {
     current.current = props;
@@ -181,10 +212,7 @@ export function MarkdownComposer(props: MarkdownComposerProps): ReactNode {
       setNotice,
     );
     controller.current = editor;
-    previousValue.current = {
-      value: current.current.value,
-      revision: current.current.valueRevision,
-    };
+    previousValue.current = valueSnapshot(current.current);
     publishedValues.current = [];
     const inputRef = current.current.inputRef;
     inputRef.current = editor;
@@ -198,7 +226,7 @@ export function MarkdownComposer(props: MarkdownComposerProps): ReactNode {
   }, [props.documentKey, publishChange, onKeyDown, cancel]);
   useLayoutEffect(() => {
     const applyValue = shouldApplyDraft(props, previousValue, publishedValues);
-    if (applyValue) cancel();
+    if (applyValue) cancelReplaced(props);
     controller.current?.update({ ...props, onChange: publishChange, onKeyDown }, applyValue);
   });
   return (

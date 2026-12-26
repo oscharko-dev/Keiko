@@ -900,6 +900,45 @@ describe("serving the bound Pod through the relay", () => {
     });
   });
 
+  // Jira's 204 for a move to the status already held ended the whole run as Interrupted.
+  it.each([
+    ["nothing goes with it", {}, {}, "rejected", 0],
+    [
+      "a field goes with it",
+      { summary: field("summary", "string") },
+      { fields: { summary: "Fix it" } },
+      "succeeded",
+      1,
+    ],
+  ] as const)(
+    "keeps the run going after a move to the status already held when %s",
+    async (_, fields, extra, outcome, writes) => {
+      const h = retainingHarness(harness());
+      const original = h.http.getMockImplementation();
+      if (original === undefined) throw new Error("Expected HTTP fixture");
+      h.state.fields.status = { id: "3" };
+      h.http.mockImplementation((request) =>
+        request.method === "GET" && new URL(request.url).pathname.endsWith("/transitions")
+          ? Promise.resolve(response({ transitions: [{ id: "31", to: { id: "3" }, fields }] }))
+          : original(request),
+      );
+      const client = connect(h, h.pods.connections(undefined, bound(h), runAuthority(h)));
+      const result = await client.call("jira.transition", {
+        issueKey: "SYN-1",
+        transitionId: "31",
+        ...extra,
+      });
+      expect(result.structuredContent).toMatchObject({
+        outcome,
+        ...(outcome === "rejected" ? { reason: "conflict", unchanged: true } : {}),
+      });
+      expect(h.http.mock.calls.filter(([request]) => request.method !== "GET")).toHaveLength(
+        writes,
+      );
+      expect(h.recover).not.toHaveBeenCalled();
+    },
+  );
+
   it("hands the model a failed read as data, not as a broken run", async () => {
     const h = retainingHarness(harness());
     h.http.mockResolvedValue(response({}, 403));

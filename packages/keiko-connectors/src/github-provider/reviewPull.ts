@@ -1,6 +1,6 @@
 import {
-  githubResponseFailure,
-  type GitHubConnectionFailure,
+  githubTargetFailure,
+  type GitHubTargetFailure,
 } from "../github-connection-verification.js";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
@@ -68,7 +68,7 @@ export interface GitHubReviewReadRefusal {
 type GitHubReviewReadReply =
   Extract<GitHubHttpReadResult, { kind: "response" }> | GitHubReviewReadRefusal;
 
-function refusedRead(failure: GitHubConnectionFailure): GitHubReviewReadRefusal {
+function refusedRead(failure: GitHubTargetFailure): GitHubReviewReadRefusal {
   const resetAt = "resetAt" in failure ? failure.resetAt : undefined;
   const retryAfterSeconds = "retryAfterSeconds" in failure ? failure.retryAfterSeconds : undefined;
   return {
@@ -101,7 +101,7 @@ export function isGitHubReviewWriter(associationValue: unknown): boolean {
 
 export function gitHubReviewReadReply(response: GitHubHttpReadResult): GitHubReviewReadReply {
   if (response.kind === "stale-connection") return { reason: "connection-changed" };
-  const failure = githubResponseFailure(response);
+  const failure = githubTargetFailure(response);
   if (failure !== undefined) return refusedRead(failure);
   return response.kind !== "response" || response.truncated === true
     ? { reason: "github-response-unavailable" }

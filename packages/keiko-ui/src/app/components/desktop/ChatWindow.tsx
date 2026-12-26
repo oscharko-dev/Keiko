@@ -3925,7 +3925,9 @@ function ComposerCoreImpl({
       // SonarCloud S8786 — `/\s+$/` unanchored at the start is O(n^2) under backtracking
       // for a long trailing-whitespace run (see stripCitationMarkers above for the same
       // shape); `trimEnd()` is the native, non-regex equivalent for trailing whitespace.
-      setDraft(draft.trim().length === 0 ? text : `${draft.trimEnd()} ${text}`);
+      // The input can be one frame ahead of the drawn draft.
+      const typed = taRef.current?.currentMarkdown ?? draft;
+      setDraft(typed.trim().length === 0 ? text : `${typed.trimEnd()} ${text}`);
       taRef.current?.focus();
     },
     [draft, setDraft, taRef],
@@ -4485,6 +4487,7 @@ function ComposerCoreImpl({
               ariaLabel={t("chat.messageLabel")}
               ariaControls={repositoryResultsId}
               maxLength={MAX_DESKTOP_CHAT_INPUT_CHARS}
+              onInput={session.noteDraft}
               onChange={handleDraftChange}
               onSelect={handleDraftSelect}
               onKeyDown={handleDraftKeyDown}
