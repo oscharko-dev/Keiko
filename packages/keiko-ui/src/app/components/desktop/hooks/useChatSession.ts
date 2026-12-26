@@ -3884,6 +3884,15 @@ function attachmentsForSend(
   return options?.canonicalVoiceTarget?.attachments ?? pending;
 }
 
+// The chat whose own source change a typed send has to wait for; a spoken turn waits for none.
+function chatAwaitingSources(
+  chat: Chat | undefined,
+  options: SendMessageOptions | undefined,
+): Chat | undefined {
+  if (chat === undefined || options?.canonicalVoiceTarget !== undefined) return undefined;
+  return hasPendingSourceWrite(chat.id) ? chat : undefined;
+}
+
 function clearsComposerDraft(options: SendMessageOptions | undefined): boolean {
   return options?.text === undefined || options.clearDraftOnAdmission === true;
 }
@@ -6492,12 +6501,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // A typed send waits for its own source change before it is admitted, so that admission
       // and request see the same sources. A spoken turn keeps the state it was queued with.
       let activeChat = state.activeChat;
-      if (
-        activeChat !== undefined &&
-        options?.canonicalVoiceTarget === undefined &&
-        hasPendingSourceWrite(activeChat.id)
-      ) {
-        activeChat = await confirmedSendChat(activeChat, options);
+      const waiting = chatAwaitingSources(activeChat, options);
+      if (waiting !== undefined) {
+        activeChat = await confirmedSendChat(waiting, options);
         if (activeChat === undefined) return { status: "not-sent" };
         // In the same synchronous stretch as the admission below.
         releaseSourceWait();
