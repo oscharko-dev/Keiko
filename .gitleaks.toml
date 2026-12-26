@@ -104,6 +104,17 @@ regexes = [
 ]
 
 [[allowlists]]
+description = "Design-system evidence proofs pin the SHA-256 of `design-system/keiko-tokens.css`; the key name carries `tokens` and the value is a 64-hex digest, which the generic-api-key rule mistakes for a credential. Scoped to the two #1300 proof files, the generic rule and that exact source-hash line, so it survives a change of the stylesheet and a squash merge. A value of any other shape, any other key and any other file remain scanned."
+condition = "AND"
+paths = [
+  '''^docs/design-system/evidence/1300/consolidated-fidelity-proof\.json$''',
+  '''^docs/design-system/evidence/1300/editor/editor-fidelity-proof\.json$''',
+]
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?[ \t]*"keiko-tokens\.css": "[0-9a-f]{64}",?[ \t]*$''']
+
+[[allowlists]]
 description = "PR #4046: verified browser key-store source digest in the body-free browser evidence record. The pinned scanner mistakes this public source SHA-256 for a generic API key. Only the exact verified digests (the current one and the earlier one still in history), complete source field line, evidence path and rule are excepted; other hashes, fields, paths and rules remain scanned. No credential, commit or whole-file exemption."
 condition = "AND"
 targetRules = ["generic-api-key"]
