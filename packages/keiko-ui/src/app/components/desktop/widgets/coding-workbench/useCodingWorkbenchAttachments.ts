@@ -52,7 +52,8 @@ type WorkbenchAttachmentRejection =
   | "no-text"
   | "protected"
   | "damaged"
-  | "unreadable";
+  | "unreadable"
+  | "off";
 
 interface WorkbenchAttachment extends PendingAttachment {
   readonly medium: Medium;
@@ -426,22 +427,57 @@ async function preparedAndShown(added: {
   list.refuseFiles(next, [file.name]);
 }
 
+interface Untaken {
+  readonly untaken: readonly string[];
+  readonly refuseUntaken: (added: readonly File[]) => void;
+  readonly forgetUntaken: () => void;
+}
+
+// Where no file is taken, a pasted one is refused by name rather than dropped without a word. It is
+// kept apart from the draft's own refusal, which waits for the files to be taken again, and it is
+// over once they are or another draft is shown.
+function useUntaken(enabled: boolean, owner: unknown, shown: unknown): Untaken {
+  const [untaken, setUntaken] = useState<readonly string[]>(NO_NAMES);
+  useEffect(() => {
+    setUntaken(NO_NAMES);
+  }, [enabled, owner, shown]);
+  const refuseUntaken = useCallback((added: readonly File[]): void => {
+    if (added.length === 0) return;
+    reportClientDiagnostic(
+      `[keiko] coding workbench composer takes no files, refused: ${String(added.length)}`,
+    );
+    setUntaken(added.map(({ name }) => name));
+  }, []);
+  const forgetUntaken = useCallback((): void => setUntaken(NO_NAMES), []);
+  return { untaken, refuseUntaken, forgetUntaken };
+}
+
+// The pasted files that were not taken are named while that holds, the draft's own refusal after it.
+function shownRefusal(
+  list: AttachmentList,
+  enabled: boolean,
+  untaken: readonly string[],
+): Pick<WorkbenchAttachments, "rejection" | "refused"> {
+  return !enabled && untaken.length > 0
+    ? { rejection: "off", refused: untaken }
+    : { rejection: list.rejection, refused: list.refused };
+}
+
 // Files a person adds: only as many as the list still has room for are read at all, one at a time, so
 // a large batch never decodes many pictures at once; the rest are refused before any of their bytes
 // is decoded. Each file waits for the ones added before it, so a later one never takes their room.
 function useAdd(
-  input: { readonly enabled: boolean; readonly model: ModelCapability | undefined },
+  model: ModelCapability | undefined,
   reencode: ImageReencoder | undefined,
   list: AttachmentList,
   intake: Intake,
 ): (files: readonly File[]) => void {
-  const { enabled, model } = input;
   const { latest, mounted, show, place, refuseFiles } = list;
   const { generation, queue, abort } = intake;
   const { cards } = intake.reading;
   return useCallback(
     (added: readonly File[]): void => {
-      if (!enabled || added.length === 0) return;
+      if (added.length === 0) return;
       // What one round of adding refused is named together; the next round starts without it.
       if (!cards.busy()) show(latest.current, undefined);
       const room = CODING_WORKBENCH_PROMPT_REFERENCES_MAX - latest.current.length - cards.count();
@@ -459,20 +495,7 @@ function useAdd(
         queue.current = queue.current.then(read, read);
       });
     },
-    [
-      enabled,
-      model,
-      reencode,
-      latest,
-      mounted,
-      show,
-      place,
-      refuseFiles,
-      generation,
-      queue,
-      cards,
-      abort,
-    ],
+    [model, reencode, latest, mounted, show, place, refuseFiles, generation, queue, cards, abort],
   );
 }
 
@@ -748,28 +771,13 @@ function useTextFallback(
   }, [attachments, model, latest, show, change, mounted, generation, abort, queue, setConverting]);
 }
 
-export function useCodingWorkbenchAttachments(input: {
-  readonly enabled: boolean;
-  readonly model: ModelCapability | undefined;
-  /**
-   * Who the draft belongs to; a change (New task, another task) discards the files and every intake
-   * still being prepared. Absent keeps one owner for the composer's life.
-   */
-  readonly owner?: unknown;
-  /** Test seam: how an oversized image is drawn smaller; the browser canvas by default. */
-  readonly reencode?: ImageReencoder | undefined;
-}): WorkbenchAttachments {
-  const { model, reencode } = input;
-  const { enabled } = input;
-  const list = useAttachmentList();
-  const intake = useIntake();
-  const armed = useRef<readonly string[] | null>(null);
-  const add = useAdd({ enabled, model }, reencode, list, intake);
-  useOwnerReset(input.owner, list, intake, armed);
-  useTextFallback(model, list, intake);
+/** A file still being read is taken off its card; one already attached frees its preview. */
+function useRemove(
+  list: Pick<AttachmentList, "latest" | "change">,
+  cards: ReadingCards,
+): (id: string) => void {
   const { latest, change } = list;
-  const { files: reading, cards } = intake.reading;
-  const remove = useCallback(
+  return useCallback(
     (id: string): void => {
       if (cards.wanted(id)) {
         cards.takeAway(id);
@@ -780,12 +788,46 @@ export function useCodingWorkbenchAttachments(input: {
     },
     [latest, change, cards],
   );
+}
+
+export function useCodingWorkbenchAttachments(input: {
+  readonly enabled: boolean;
+  readonly model: ModelCapability | undefined;
+  /**
+   * Who the draft belongs to; a change (New task, another task) discards the files and every intake
+   * still being prepared. Absent keeps one owner for the composer's life.
+   */
+  readonly owner?: unknown;
+  /** Which of the owner's drafts is on show: a refused paste is not carried to another one. */
+  readonly shown?: unknown;
+  /** Test seam: how an oversized image is drawn smaller; the browser canvas by default. */
+  readonly reencode?: ImageReencoder | undefined;
+}): WorkbenchAttachments {
+  const { model, reencode } = input;
+  const { enabled } = input;
+  const list = useAttachmentList();
+  const intake = useIntake();
+  const armed = useRef<readonly string[] | null>(null);
+  const { untaken, refuseUntaken, forgetUntaken } = useUntaken(enabled, input.owner, input.shown);
+  const addTaken = useAdd(model, reencode, list, intake);
+  const add = enabled ? addTaken : refuseUntaken;
+  useOwnerReset(input.owner, list, intake, armed);
+  useTextFallback(model, list, intake);
+  const { files: reading, cards } = intake.reading;
+  const remove = useRemove(list, cards);
   const { sendable, sent, settled, refuse } = useSentFiles(list, armed, model);
+  // A refused send is newer than a refused paste, and it is why the prompt is held.
+  const refuseSend = useCallback(
+    (rejection: WorkbenchAttachmentRejection): void => {
+      forgetUntaken();
+      refuse(rejection);
+    },
+    [forgetUntaken, refuse],
+  );
   return {
     enabled,
     attachments: list.attachments,
-    rejection: list.rejection,
-    refused: list.refused,
+    ...shownRefusal(list, enabled, untaken),
     reading,
     preparing: reading.length > 0 || intake.converting > 0,
     add,
@@ -793,6 +835,6 @@ export function useCodingWorkbenchAttachments(input: {
     sendable,
     sent,
     settled,
-    refuse,
+    refuse: refuseSend,
   };
 }

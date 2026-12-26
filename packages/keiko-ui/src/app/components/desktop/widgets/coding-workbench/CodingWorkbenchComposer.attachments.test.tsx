@@ -1,4 +1,13 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
@@ -20,6 +29,7 @@ import { setClientDiagnosticWriter, resetClientDiagnosticWriter } from "@/lib/cl
 import type { ClientDiagnosticMeta } from "@/lib/client-diagnostics";
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { Harness, ROOT, actions, searchResult, textbox } from "./_composerPromptTestSupport";
+import { useCodingWorkbenchAttachments } from "./useCodingWorkbenchAttachments";
 import type { ComposerHandle } from "./CodingWorkbenchSections";
 
 // 2026-11-29 owner order: images reach the Workbench composer by the button, by a drop and by a
@@ -149,15 +159,130 @@ describe("files of a held draft", () => {
     expect(screen.getByText("kept.png")).toBeVisible();
     expect(screen.queryByRole("button", { name: /remove.*kept\.png/iu })).toBeNull();
     expect(screen.queryByRole("button", { name: /attach/iu })).toBeNull();
+    // Nothing is said before anything is pasted.
+    expect(screen.queryByText(/takes no files at the moment/u)).toBeNull();
     await paste([png("late.png")]);
-    expect(screen.queryByText("late.png")).toBeNull();
+    expect(screen.queryByRole("button", { name: /remove.*late\.png/iu })).toBeNull();
+    // The pasted file is refused by name; it does not vanish without a word.
+    expect(screen.getByText("late.png was not attached.")).toBeVisible();
+    expect(screen.getByText(/takes no files at the moment/u)).toBeVisible();
     expect(handle.current?.retryReferences()).toBeUndefined();
     rerender(composer(false));
+    expect(screen.queryByText(/takes no files at the moment/u)).toBeNull();
     expect(screen.getByRole("button", { name: /remove.*kept\.png/iu })).toBeVisible();
+    // Held again later, the old refusal does not come back.
+    rerender(composer(true));
+    expect(screen.queryByText("late.png was not attached.")).toBeNull();
+  });
+});
+
+describe("a refused paste once files are taken again", () => {
+  it("is not said in any render after that", () => {
+    const seen: (string | undefined)[] = [];
+    const hook = renderHook(
+      ({ enabled }: { readonly enabled: boolean }) => {
+        const files = useCodingWorkbenchAttachments({ enabled, model: IMAGE_MODEL });
+        if (enabled) seen.push(files.rejection);
+        return files;
+      },
+      { initialProps: { enabled: false } },
+    );
+    act(() => hook.result.current.add([png("aside.png")]));
+    expect(hook.result.current.rejection).toBe("off");
+    hook.rerender({ enabled: true });
+    expect(seen).not.toContain("off");
+    expect(seen.length).toBeGreaterThan(0);
+  });
+});
+
+describe("a refused send after a refused paste", () => {
+  it("is the refusal that is shown", () => {
+    const hook = renderHook(() =>
+      useCodingWorkbenchAttachments({ enabled: false, model: IMAGE_MODEL }),
+    );
+    act(() => hook.result.current.add([png("aside.png")]));
+    expect(hook.result.current.rejection).toBe("off");
+    act(() => hook.result.current.refuse("model-changed"));
+    expect(hook.result.current.rejection).toBe("model-changed");
   });
 });
 
 describe("attaching images to a Workbench prompt", () => {
+  it("forgets a refused paste with the draft it was pasted on, and reports only its count", async () => {
+    const written: string[] = [];
+    setClientDiagnosticWriter((message) => written.push(message));
+    try {
+      render(
+        <Harness
+          runState="idle"
+          taskActions={actions()}
+          initialDraft="Run the check again"
+          overrides={{
+            models: [IMAGE_MODEL],
+            selectedModelId: IMAGE_MODEL.id,
+            temporaryDraft: true,
+          }}
+          clearButton
+        />,
+      );
+      await paste([png("secret-name.png")]);
+      expect(screen.getByText("secret-name.png was not attached.")).toBeVisible();
+      expect(written).toEqual(["[keiko] coding workbench composer takes no files, refused: 1"]);
+      fireEvent.click(screen.getByRole("button", { name: /leave/iu }));
+      expect(screen.queryByText("secret-name.png was not attached.")).toBeNull();
+    } finally {
+      resetClientDiagnosticWriter();
+    }
+  });
+
+  it("keeps the draft's own refusal waiting while a paste is refused elsewhere", async () => {
+    const composer = (temporaryDraft: boolean): ReactNode => (
+      <Harness
+        runState="idle"
+        taskActions={actions()}
+        initialDraft="Run the check again"
+        overrides={{ models: [IMAGE_MODEL], selectedModelId: IMAGE_MODEL.id, temporaryDraft }}
+      />
+    );
+    const view = render(composer(false));
+    await paste([png("empty.png", new Uint8Array())]);
+    expect(await screen.findByText("empty.png was not attached.")).toBeVisible();
+    view.rerender(composer(true));
+    expect(screen.queryByText("empty.png was not attached.")).toBeNull();
+    // Neither is the reason the draft's file was refused for.
+    expect(screen.queryByText(/empty/iu)).toBeNull();
+    await paste([png("aside.png")]);
+    expect(screen.getByText("aside.png was not attached.")).toBeVisible();
+    expect(screen.queryByText("empty.png was not attached.")).toBeNull();
+    view.rerender(composer(false));
+    expect(screen.getByText("empty.png was not attached.")).toBeVisible();
+    expect(screen.queryByText("aside.png was not attached.")).toBeNull();
+    // Taking no files again starts clean.
+    view.rerender(composer(true));
+    expect(screen.queryByText("aside.png was not attached.")).toBeNull();
+  });
+
+  it("forgets a refused paste with its draft where no file is taken at all", async () => {
+    const composer = (temporaryDraft: boolean): ReactNode => (
+      <Harness
+        runState="idle"
+        taskActions={actions()}
+        initialDraft="Run the check again"
+        overrides={{
+          models: [IMAGE_MODEL],
+          selectedModelId: IMAGE_MODEL.id,
+          temporaryDraft,
+          runtimePreference: "codex-subscription",
+        }}
+      />
+    );
+    const view = render(composer(true));
+    await paste([png("aside.png")]);
+    expect(screen.getByText("aside.png was not attached.")).toBeVisible();
+    view.rerender(composer(false));
+    expect(screen.queryByText("aside.png was not attached.")).toBeNull();
+  });
+
   // Review of #4923: the saved draft's files were shown beside, and sent with, a summary request.
   it("neither shows nor sends the draft's files with a temporary request, and keeps them", async () => {
     const taskActions = actions();
@@ -181,8 +306,12 @@ describe("attaching images to a Workbench prompt", () => {
 
     view.rerender(composer(true));
     expect(screen.queryByRole("list", { name: /attach/i })).toBeNull();
+    // A file pasted onto the temporary request is refused, not dropped without a word.
+    await paste([png("aside.png")]);
+    expect(screen.getByText("aside.png was not attached.")).toBeVisible();
     // Neither is one still being read, and it does not hold the request.
     view.rerender(composer(false));
+    expect(screen.queryByText("aside.png was not attached.")).toBeNull();
     await paste([deferredPng("late.png").file]);
     view.rerender(composer(true));
     expect(screen.queryByText("Reading …")).toBeNull();

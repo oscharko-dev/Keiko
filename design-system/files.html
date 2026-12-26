@@ -960,6 +960,21 @@
                     </div>
                   </div>
                 </div>
+                <div class="c-msg c-msg--warn">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="16" aria-hidden="true"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tx">
+                      <strong data-de="image.png wurde nicht angehängt."
+                        >image.png was not attached.</strong
+                      >
+                      <span data-de="Diese Eingabe nimmt gerade keine Dateien an."
+                        >This input takes no files at the moment.</span
+                      >
+                    </div>
+                  </div>
+                </div>
                 <div class="ff-drop">
                   <span class="ico" data-licon="upload" data-size="20" aria-hidden="true"></span
                   ><span data-de="Dateien hier ablegen">Drop files here</span>
@@ -1011,7 +1026,9 @@
               <td>no card</td>
               <td>
                 A warning under the input (messages.html#mapping) that names the refused files, from
-                the fifth on by their number
+                the fifth on by their number. In the Coding Workbench, a file pasted where the input
+                takes none (a held draft, a temporary request, a run that takes no files) is refused
+                the same way; it is not dropped without a word
               </td>
             </tr>
           </tbody>
