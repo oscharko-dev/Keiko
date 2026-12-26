@@ -2,7 +2,7 @@
 // only for full-realtime + browser WebRTC posture, and the dictation mic remains separate from Voice
 // Dialogue's switch/controller.
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatWindow } from "./ChatWindow";
@@ -178,6 +178,7 @@ function makeSession(overrides: Partial<ChatSessionApi> = {}): ChatSessionApi {
     regeneratingMessageId: undefined,
     error: undefined,
     setDraft: vi.fn(),
+    noteDraft: vi.fn(() => 0),
     setSelectedModel: vi.fn(),
     openNewChat: vi.fn(),
     openProject: vi.fn(),
@@ -376,5 +377,20 @@ describe("insertTranscript composer join (SonarCloud S8786 regression)", () => {
 
     expect(setDraft).toHaveBeenCalledWith(`${bigDraft} hello`);
     expect(elapsed).toBeLessThan(200);
+  });
+
+  it("joins the words typed last, before their frame was drawn", async () => {
+    vi.mocked(api.fetchVoiceCapability).mockResolvedValue({ voice: STT });
+    stubCaptureBrowser();
+    const setDraft = vi.fn();
+    renderWindow(makeSession({ draft: "", setDraft }));
+    await screen.findByRole("button", { name: "Dictate a message" });
+    const input = screen.getByRole("textbox", { name: "Chat message" });
+    input.focus();
+    fireEvent.paste(input, { clipboardData: { getData: () => "typed", files: [] } });
+
+    (latestDictationOptions() as UseDictationOptions).onInsert("spoken");
+
+    expect(setDraft.mock.calls[0]).toEqual(["typed spoken"]);
   });
 });

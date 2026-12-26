@@ -7722,6 +7722,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "project-removal-received",
           "equivalent-edit-ignored",
           "stale-draft-echo-ignored",
+          "typed-draft-kept",
           "non-text-paste-ignored",
           "text-copied",
           "coding-task-submission",

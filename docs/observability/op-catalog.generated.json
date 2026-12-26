@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "637ae1376c371e5926777b0ffdead41e7a39242e2ab03025d1c25f5fae65c05a",
+    "catalogDigest": "c34b3ad27b82573b664b1ef83ee130a817cac0dbdb9e473866ad3e7cb992c745",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -8018,6 +8018,7 @@
               "project-removal-received",
               "equivalent-edit-ignored",
               "stale-draft-echo-ignored",
+              "typed-draft-kept",
               "non-text-paste-ignored",
               "text-copied",
               "coding-task-submission",

@@ -10421,6 +10421,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "typecheck:passed",
   "typecheck:script-missing",
   "typecheck:skipped",
+  "typed-draft-kept",
   "typed-operation-registration",
   "types",
   "typescript",

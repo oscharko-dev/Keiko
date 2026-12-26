@@ -7675,23 +7675,29 @@ describe("Chat transcript recovery across browser tabs", () => {
     expect(result.current.messages).toEqual([...first, ...next]);
   });
 
-  it("retains a newer edit when a lost reply is confirmed on reconnect", async () => {
-    const { result } = await mountChat(false);
-    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
-    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
-    act(() => result.current.setDraft("Pick a flower"));
-    await act(async () => {
-      await result.current.sendMessage({ clientTurnId: "lost" });
-    });
-    act(() => result.current.setDraft("New draft"));
-    const messages = await pair("lost", "Pick a flower", "An orchid.");
-    vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
-    await act(async () => {
-      window.dispatchEvent(new Event("online"));
-    });
-    expect(result.current.messages).toEqual(messages);
-    expect(result.current.draft).toBe("New draft");
-  });
+  it.each([
+    ["drawn", "setDraft"],
+    ["typed but not drawn yet", "noteDraft"],
+  ] as const)(
+    "retains a newer edit that is %s when a lost reply is confirmed",
+    async (_name, edit) => {
+      const { result } = await mountChat(false);
+      vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
+      vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+      act(() => result.current.setDraft("Pick a flower"));
+      await act(async () => {
+        await result.current.sendMessage({ clientTurnId: "lost" });
+      });
+      act(() => void result.current[edit]("New draft"));
+      const messages = await pair("lost", "Pick a flower", "An orchid.");
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(result.current.messages).toEqual(messages);
+      expect(result.current.draft).toBe("New draft");
+    },
+  );
 
   it.each(["completed", "failed"] as const)(
     "reconciles an admitted pending turn that later becomes %s",

@@ -206,6 +206,15 @@ test("connect, activate, stop and send again, and stay active after a restart @s
     await send.click();
     await expect(chat.getByText("KEIKO_E2E_STREAM_OK")).toBeVisible({ timeout: 30_000 });
 
+    // Clearing a sent draft is saved shortly after its answer. Stopped before that, Keiko rightly restores
+    // the older draft after its start, and the next question would be typed into it.
+    await expect
+      .poll(async () => {
+        const draft = await request.get(`${origin}/api/chats/${record.id}/draft`);
+        return ((await draft.json()) as { readonly text?: string }).text;
+      })
+      .toBe("");
+
     // Restart: same state, no new setup and no new activation.
     await stop(keiko);
     keiko = await start(keikoArgs, keikoEnv, origin);

@@ -681,3 +681,75 @@ it("ignores a revision acknowledgement delivered after a newer acknowledgement",
   rendered.rerender(<MarkdownComposer {...config} value="A" valueRevision={1} />);
   expect(serializeComposerMarkdown(editor.view.state.doc)).toBe("AB");
 });
+
+describe("typing before its frame is published", () => {
+  function mounted(config: MarkdownComposerProps): {
+    editor: ComposerEditorController;
+    rerender: (next: Partial<MarkdownComposerProps>) => void;
+  } {
+    const rendered = render(<MarkdownComposer {...config} />);
+    const editor = config.inputRef.current;
+    if (!(editor instanceof ComposerEditorController)) throw new TypeError("Missing composer");
+    return {
+      editor,
+      rerender: (next): void => rendered.rerender(<MarkdownComposer {...config} {...next} />),
+    };
+  }
+
+  it("tells the owner of every edit at once and publishes one frame", async (): Promise<void> => {
+    const onInput = vi.fn(() => 1);
+    const config = { ...props(), onInput };
+    const { editor } = mounted(config);
+    act(() => {
+      editor.view.dispatch(editor.view.state.tr.insertText("a"));
+      editor.view.dispatch(editor.view.state.tr.insertText("b"));
+    });
+    expect(onInput.mock.calls).toEqual([["a"], ["ab"]]);
+    expect(config.onChange).not.toHaveBeenCalled();
+    await waitFor(() => expect(config.onChange).toHaveBeenCalledExactlyOnceWith("ab", 2));
+  });
+
+  it("still publishes an edit that its owner drew early", async (): Promise<void> => {
+    const config = { ...props(), valueRevision: 0, onInput: vi.fn(() => 1) };
+    const { editor, rerender } = mounted(config);
+    act(() => type(editor, "a"));
+    rerender({ value: "a", valueRevision: 1 });
+    expect(serializeComposerMarkdown(editor.view.state.doc)).toBe("a");
+    await waitFor(() => expect(config.onChange).toHaveBeenCalledExactlyOnceWith("a", 1));
+  });
+
+  it("publishes on Enter an edit that its owner drew early, and stays empty after the clear", async () => {
+    const config = {
+      ...props(),
+      valueRevision: 0,
+      onInput: vi.fn(() => 1),
+      onChange: vi.fn(() => 2),
+    };
+    const { editor, rerender } = mounted(config);
+    act(() => type(editor, "a"));
+    rerender({ value: "a", valueRevision: 1 });
+    fireEvent.keyDown(editor.view.dom, { key: "Enter" });
+    expect(config.onChange).toHaveBeenCalledExactlyOnceWith("a", 1);
+    rerender({ value: "", valueRevision: 3 });
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 25));
+    });
+    expect(serializeComposerMarkdown(editor.view.state.doc)).toBe("");
+    expect(config.onChange).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["the same text with a later revision", "a", 2],
+    ["another text", "", 1],
+  ])("drops the pending frame when the owner sets %s", async (_name, value, valueRevision) => {
+    const config = { ...props(), valueRevision: 0, onInput: vi.fn(() => 1) };
+    const { editor, rerender } = mounted(config);
+    act(() => type(editor, "a"));
+    rerender({ value, valueRevision });
+    expect(serializeComposerMarkdown(editor.view.state.doc)).toBe(value);
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 25));
+    });
+    expect(config.onChange).not.toHaveBeenCalled();
+  });
+});

@@ -90,6 +90,10 @@ export class ChatDraftActions {
       entry.edited = false;
       entry.conflict = false;
     } else if (entry.conflict || remote.text !== (entry.base?.text ?? "")) {
+      if (entry.unannounced)
+        reportClientDiagnostic("Saved draft met newer typing; typing kept.", {
+          composerActivity: "typed-draft-kept",
+        });
       entry.conflict = true;
       entry.phase = "conflict";
     } else {

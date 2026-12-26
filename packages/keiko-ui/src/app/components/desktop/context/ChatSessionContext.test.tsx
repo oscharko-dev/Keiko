@@ -29,6 +29,7 @@ function session(overrides: Partial<ChatSessionApi> = {}): ChatSessionApi {
     regeneratingMessageId: undefined,
     error: undefined,
     setDraft: vi.fn(),
+    noteDraft: vi.fn(() => 0),
     setSelectedModel: vi.fn(),
     openNewChat: vi.fn().mockResolvedValue(undefined),
     openProject: vi.fn().mockResolvedValue(undefined),
@@ -122,6 +123,23 @@ function BubbleHarness(props: {
     </ChatSessionProvider>
   );
 }
+
+it("hands every session function on to the composer", () => {
+  const value = session();
+  let received: object = {};
+  function Probe(): ReactNode {
+    received = useChatSessionComposer();
+    return null;
+  }
+  render(
+    <ChatSessionProvider value={value}>
+      <Probe />
+    </ChatSessionProvider>,
+  );
+  const functions = Object.entries(value).filter(([, member]) => typeof member === "function");
+  expect(functions.length).toBeGreaterThan(0);
+  expect(received).toMatchObject(Object.fromEntries(functions));
+});
 
 describe("GEN-PERF-CHAT-002 — settled bubble render insulation", () => {
   it("does not re-render a catalog-only bubble across draft + streaming updates", () => {
