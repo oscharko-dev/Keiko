@@ -1,0 +1,148 @@
+{
+  "schema": 2,
+  "check": "mac-arm64-smoke",
+  "tree": "5b111b79501aa49af8498282b3429bb4e8c75149",
+  "head": "3b211d5017138b989865fb79424e19674f13add7",
+  "base": "e639054b88d30c5f7916eb0e1788dfa4903db9cd",
+  "definition": "a0aae7aeb163ab7f853aec0d988bb7b6c18e99664c96283266b0bdfd9e42259b",
+  "guest": {
+    "macos": "27.3.1",
+    "clt": "Apple clang version 21.0.0 (clang-2100.5.3.3)"
+  },
+  "result": "success",
+  "steps": [
+    {
+      "name": "actions/checkout",
+      "outcome": "success"
+    },
+    {
+      "name": "Require the signed proof of our Mac",
+      "outcome": "skipped"
+    },
+    {
+      "name": "actions/setup-node",
+      "outcome": "success"
+    },
+    {
+      "name": "Verify pull-request merge candidate consistency",
+      "outcome": "success"
+    },
+    {
+      "name": "Verify governed Node.js and npm toolchain",
+      "outcome": "success"
+    },
+    {
+      "name": "Install dependencies",
+      "outcome": "success"
+    },
+    {
+      "name": "Verify productive native sources on macOS",
+      "outcome": "success"
+    },
+    {
+      "name": "Typecheck the complete package graph",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Provision the approved USearch native runtime",
+      "outcome": "success"
+    },
+    {
+      "name": "Verify local paths, timezone and runtime selection on this OS",
+      "outcome": "success"
+    },
+    {
+      "name": "Build",
+      "outcome": "success"
+    },
+    {
+      "name": "Prepare packaged CLI",
+      "outcome": "success"
+    },
+    {
+      "name": "Build UI (static export)",
+      "outcome": "success"
+    },
+    {
+      "name": "Prepare trusted Corepack from the locked dependency tree",
+      "outcome": "success"
+    },
+    {
+      "name": "Put the Windows install smoke on the fast drive",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Prepare the offline smoke (pinned Yarn + vendor seed) (#3130)",
+      "outcome": "success"
+    },
+    {
+      "name": "Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)",
+      "outcome": "success"
+    },
+    {
+      "name": "Installable-package smoke with native optional dependencies",
+      "outcome": "success"
+    },
+    {
+      "name": "Verify the Windows portable handoff protocol fixture",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Verify Git executable Windows reparse containment",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Verify Windows workbench checkout binding",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Verify the npm proxy userconfig custody on Windows",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Verify the browser opener's stdin handoff on Windows",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Verify the Windows checks under PowerShell script rules",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Verify the same Windows checks as a standard user",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Verify atomic replacement of existing files on NTFS",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Verify Windows path and watch pins",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Verify recursive search suites on Windows",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Smoke the Windows command spawn wrapper",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Install the pinned Windows runtime toolchain",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Smoke the Windows setup bootstrap",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Restore the stock container access of the hosted Windows image",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Qualify the selected Windows OpenCode through the shipping supervisor",
+      "outcome": "skipped"
+    }
+  ],
+  "at": "2026-12-26T15:21:28.976Z"
+}
