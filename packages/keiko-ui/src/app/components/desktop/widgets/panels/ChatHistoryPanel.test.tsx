@@ -260,6 +260,8 @@ describe("ChatHistoryPanel", () => {
       });
       expect(await screen.findByRole("article", { name: "Just created" })).toBeInTheDocument();
       await act(async () => notifyChatUpsert(created));
+      // A listed chat that was never asked for reads nothing either.
+      await act(async () => notifyChatUpsert(makeChat({ updatedAt: 3 })));
       expect(fetchChatHistory).toHaveBeenCalledTimes(2);
     });
 

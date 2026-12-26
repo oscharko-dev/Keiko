@@ -107,7 +107,7 @@ function readHistory({ setState, refresh, noteRefusal, asked }: CatalogSink): ()
       if (left) return;
       reportLoadFailure(error, correlationId);
       noteRefusal(error);
-      // Rows already on screen stay; only the first read has none.
+      // Rows already on screen stay; there are none until a read succeeded.
       setState((previous) => ({ chats: previous.chats, error }));
     },
   );
