@@ -366,7 +366,8 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
       stepScope:
         failure === undefined
           ? host.stepScope
-          : () => Promise.resolve(() => Promise.reject(failure)),
+          : (): ReturnType<VerifyHost["stepScope"]> =>
+              Promise.resolve(() => Promise.reject(failure)),
     });
     expect(releaseStartChecks).toHaveBeenCalledOnce();
   });
