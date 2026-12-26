@@ -986,6 +986,41 @@ describe("ChatHistoryPanel", () => {
     );
   });
 
+  it("moves the focus on to the search field when the last row leaves after a deletion", async () => {
+    vi.mocked(updateChat).mockResolvedValueOnce({ chat: makeChat({ status: "closed" }) });
+    const user = userEvent.setup();
+    await renderPanel(
+      makeSession({ chats: [makeChat(), makeChat({ id: "chat-2", title: "Bug hunt" })] }),
+    );
+    screen.getByRole("button", { name: "Delete Sprint triage" }).focus();
+    await user.keyboard("{Enter}");
+    const selectAll = screen.getByRole("checkbox", { name: "Select all displayed chats" });
+    await waitFor(() => expect(selectAll).toHaveFocus());
+    act(() => {
+      window.dispatchEvent(new CustomEvent("keiko:chat-delete", { detail: { chatId: "chat-2" } }));
+    });
+    expect(selectAll).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Search chat history" })).toHaveFocus();
+  });
+
+  it("offers no selection while the list is loading", async () => {
+    const list = deferred<{ readonly chats: readonly Chat[] }>();
+    vi.mocked(fetchChatHistory).mockReturnValueOnce(list.promise);
+    render(
+      <ChatSessionProvider value={makeSession()}>
+        <ChatHistoryPanel openChatWindow={vi.fn()} />
+      </ChatSessionProvider>,
+    );
+    const selectAll = screen.getByRole("checkbox", { name: "Select all displayed chats" });
+    const remove = screen.getByRole("button", { name: /^Delete/ });
+    expect(selectAll).toBeDisabled();
+    expect(remove).toBeDisabled();
+    await act(async () => list.resolve({ chats: [makeChat()] }));
+    expect(selectAll).toBeEnabled();
+    await userEvent.setup().click(selectAll);
+    expect(screen.getByRole("checkbox", { name: "Select Sprint triage" })).toBeChecked();
+  });
+
   // GEN-UI-FOCUS-016 (test-plan #43): the owner removed inline confirmation. The new
   // pin retains keyboard cancellation before deletion and stable focus after the row disappears.
   it("clears selection on Escape and restores stable focus after keyboard deletion (GEN-UI-FOCUS-016)", async () => {
