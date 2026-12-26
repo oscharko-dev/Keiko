@@ -4819,6 +4819,7 @@
     "StageCancelledError",
     "StageEffectFailure",
     "StandaloneWriteRefusal",
+    "StateFileReplaced",
     "StepNodePinMismatchError",
     "StepNodeStartUnavailableError",
     "StepScopeError",
