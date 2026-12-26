@@ -4366,6 +4366,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dieses lokale Repository ist nicht verfügbar. Wähle ein anderes Repository aus.",
   "gitClientWindow.history.commitUnavailable":
     "Der angeforderte Commit ist im begrenzten Verlauf nicht verfügbar.",
+  "gitClientWindow.diff.unavailable": "Dieser Diff ist nicht verfügbar",
+  "gitClientWindow.diff.unavailableLine": "Dieses Repository kann gerade nicht gelesen werden.",
   "gitClientWindow.history.loadFailed": "Der Commit-Verlauf konnte nicht geladen werden.",
   "gitClientWindow.status.loadFailed": "Der Repository-Status konnte nicht geladen werden.",
   "gitClientWindow.read.retryNamed": "Erneut versuchen: {read}",
@@ -7434,6 +7436,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.repository": "Repository (Eigentümer/Repo)",
   "governedDelivery.ui.mergeStrategy": "Merge-Strategie",
   "governedDelivery.ui.strategy": "Strategie",
+  "governedDelivery.ui.strategySquash": "Squash und Merge",
+  "governedDelivery.ui.strategyRebase": "Rebase und Merge",
+  "governedDelivery.ui.strategyMergeCommit": "Merge-Commit erstellen",
+  "governedDelivery.ui.strategyProviderDefault": "Standard des Anbieters",
+  "governedDelivery.ui.strategyIneligible":
+    "Die angeforderte Strategie „{strategy}“ ist nicht zulässig.",
+  "governedDelivery.ui.strategyDefault": "Keiko wählt „{strategy}“ als Standard.",
   "governedDelivery.ui.runPreview": "Vorschau ausführen, um zulässige Strategien zu laden",
   "governedDelivery.ui.deleteBranch": "Head-Branch nach dem Merge löschen",
   "governedDelivery.ui.highRiskAria": "Bestätigung für Merge mit hohem Risiko",

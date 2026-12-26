@@ -110,7 +110,7 @@ const SECTION_STYLE: CSSProperties = {
 };
 const HEADING_STYLE: CSSProperties = {
   margin: 0,
-  font: "var(--text-label)",
+  fontSize: "var(--text-label)",
   color: "var(--text-heading)",
 };
 const FIELD_STYLE: CSSProperties = {
@@ -120,7 +120,7 @@ const FIELD_STYLE: CSSProperties = {
   borderRadius: "var(--radius-control)",
   background: "var(--background-secondary)",
   color: "var(--text-body)",
-  font: "var(--text-body-sm)",
+  fontSize: "var(--text-body-sm)",
 };
 const ROW_STYLE: CSSProperties = { display: "flex", gap: "var(--space-2)", flexWrap: "wrap" };
 const PRIMARY_BTN: CSSProperties = {
@@ -140,14 +140,14 @@ const GHOST_BTN: CSSProperties = {
   cursor: "pointer",
 };
 const LABEL_STYLE: CSSProperties = {
-  font: "var(--text-caption)",
+  fontSize: "var(--text-caption)",
   color: "var(--fg-muted)",
   display: "flex",
   flexDirection: "column",
   gap: "var(--space-1)",
 };
 const KV_LABEL: CSSProperties = {
-  font: "var(--text-caption)",
+  fontSize: "var(--text-caption)",
   color: "var(--fg-muted)",
   margin: 0,
 };
@@ -405,7 +405,7 @@ function PrUpdatePrNumberField({
         <p
           id={prNumberHintId}
           data-testid="gpr-pr-number-hint"
-          style={{ font: "var(--text-caption)", color: "var(--feedback-danger)", margin: 0 }}
+          style={{ fontSize: "var(--text-caption)", color: "var(--feedback-danger)", margin: 0 }}
         >
           {t("governedDelivery.ui.prNumberHint")}
         </p>
@@ -430,7 +430,7 @@ function PrUpdateDraftStateField({ form, busy, onChange }: FieldsProps): ReactNo
         <option value="to-draft">{t("governedDelivery.ui.toDraft")}</option>
       </select>
       <span
-        style={{ font: "var(--text-caption)", color: "var(--fg-muted)" }}
+        style={{ fontSize: "var(--text-caption)", color: "var(--fg-muted)" }}
         data-testid="gpr-mark-ready-hint"
       >
         {t("governedPullRequestCard.markReadyHint")}
@@ -618,7 +618,7 @@ function PrReadinessPanel({
       </h3>
       <PrReadinessFacts preview={preview} />
       {preview.readiness.blockerCodes.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", font: "var(--text-caption)" }}>
+        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", fontSize: "var(--text-caption)" }}>
           {preview.readiness.blockerCodes.map((code) => (
             <li key={code} style={{ color: "var(--fg-muted)" }} data-blocker={code}>
               {tUi("governedDelivery.ui.blockerCode", { code })}
@@ -1007,7 +1007,7 @@ function PrDescriptionPreviewBody({
           margin: 0,
         }}
       />
-      <span style={{ font: "var(--text-caption)", color: "var(--fg-muted)" }}>
+      <span style={{ fontSize: "var(--text-caption)", color: "var(--fg-muted)" }}>
         {result.preview.concurrencyLimitation}
       </span>
     </div>
@@ -1049,7 +1049,7 @@ function PrDescriptionPrNumberField({
       {prNumberInvalid ? (
         <p
           id={prNumberHintId}
-          style={{ font: "var(--text-caption)", color: "var(--feedback-danger)", margin: 0 }}
+          style={{ fontSize: "var(--text-caption)", color: "var(--feedback-danger)", margin: 0 }}
         >
           {t("governedPullRequestCard.description.field.prNumberHint")}
         </p>
@@ -1204,7 +1204,7 @@ function descriptionRefreshHint(
   return (
     <p
       role="alert"
-      style={{ font: "var(--text-body-sm)", color: "var(--feedback-danger)" }}
+      style={{ fontSize: "var(--text-body-sm)", color: "var(--feedback-danger)" }}
       data-testid="gpr-description-refresh-hint"
     >
       <InfoIcon size={12} /> {message}
@@ -1311,7 +1311,10 @@ function PrDescriptionPanelStatus({
       <PrDescriptionStatusBadge result={flags.visibleResult} t={t} />
       <PrDescriptionPreviewBody result={flags.visibleResult} t={t} />
       {error !== null ? (
-        <p role="alert" style={{ font: "var(--text-body-sm)", color: "var(--feedback-danger)" }}>
+        <p
+          role="alert"
+          style={{ fontSize: "var(--text-body-sm)", color: "var(--feedback-danger)" }}
+        >
           <InfoIcon size={12} /> {error}
         </p>
       ) : null}
@@ -1479,7 +1482,7 @@ function PrBodyHeader({
   const tUi = useTranslate();
   return (
     <>
-      <h2 id={titleId} style={{ ...HEADING_STYLE, font: "var(--text-title)" }}>
+      <h2 id={titleId} style={{ ...HEADING_STYLE, fontSize: "var(--text-title)" }}>
         <GitIcon size={14} /> {tUi("governedDelivery.ui.pullRequest")}
       </h2>
       <p

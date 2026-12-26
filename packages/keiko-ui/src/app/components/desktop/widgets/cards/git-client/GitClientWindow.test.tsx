@@ -44,6 +44,7 @@ import {
 } from "@/lib/client-diagnostics";
 import {
   redeemCodingAppSessionPairingNavigation,
+  requestCodingAppSessionReinspection,
   type CodingAppSessionPairingSeams,
 } from "@/lib/coding-app-session-client";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
@@ -751,22 +752,70 @@ describe("GitClientWindow — repository list", () => {
   // add-repository flow, stranding the normal selection path.
   it("retries a failed repository list from the connect panel", async () => {
     const user = userEvent.setup();
-    let attempt = 0;
-    const listRepositories = vi.fn(async () => {
-      attempt += 1;
-      if (attempt === 1) throw new Error("repository list unavailable");
-      return { projects: [REPO_A, REPO_B] };
+    let finishRetry!: (result: { projects: readonly ProjectWithAvailability[] }) => void;
+    const pending = new Promise<{ projects: readonly ProjectWithAvailability[] }>((resolve) => {
+      finishRetry = resolve;
     });
+    const listRepositories = vi
+      .fn<GitClientSeam["listRepositories"]>()
+      .mockRejectedValueOnce(new Error("repository list unavailable"))
+      .mockReturnValueOnce(pending);
     const client = makeClient({ listRepositories });
     render(<GitClientWindow client={client} />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("repository list unavailable");
     expect(screen.queryByRole("button", { name: /alpha/ })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /^Retry/ }));
+    const retry = screen.getByRole("button", { name: /^Retry/ });
+    await user.click(retry);
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(retry);
+    expect(listRepositories).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      finishRetry({ projects: [REPO_A, REPO_B] });
+    });
 
     expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /beta/ })).toBeInTheDocument();
+  });
+
+  it("keeps the repository list Retry focused across session reinspection", async () => {
+    const user = userEvent.setup();
+    type Projects = Awaited<ReturnType<GitClientSeam["listRepositories"]>>;
+    let finishFirst!: (result: Projects) => void;
+    let finishReplacement!: (result: Projects) => void;
+    const first = new Promise<Projects>((resolve) => {
+      finishFirst = resolve;
+    });
+    const replacement = new Promise<Projects>((resolve) => {
+      finishReplacement = resolve;
+    });
+    const listRepositories = vi
+      .fn<GitClientSeam["listRepositories"]>()
+      .mockRejectedValueOnce(new Error("repository list unavailable"))
+      .mockReturnValueOnce(first)
+      .mockReturnValueOnce(replacement);
+    render(<GitClientWindow client={makeClient({ listRepositories })} />);
+
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    await user.click(retry);
+    act(() => {
+      requestCodingAppSessionReinspection();
+    });
+    expect(listRepositories).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      finishFirst({ projects: [] });
+    });
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+
+    await act(async () => {
+      finishReplacement({ projects: [REPO_A] });
+    });
+    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(retry).not.toBeInTheDocument();
   });
 
   // #4667: a repository removed in the Coding Workbench leaves an open Git window's list at once,
@@ -1583,13 +1632,17 @@ describe("GitClientWindow — repository list", () => {
     ["the connect panel", undefined],
   ])("retries a failed repository switch from %s", async (_case, projectId) => {
     const user = userEvent.setup();
+    let finishRetry!: (result: ReturnType<typeof makeProjectResponse>) => void;
+    const pending = new Promise<ReturnType<typeof makeProjectResponse>>((resolve) => {
+      finishRetry = resolve;
+    });
     let attempts = 0;
     const client = makeClient({
       reconnectRepository: vi.fn(async (path: string) => {
         if (path !== REPO_B.path) return makeProjectResponse(REPO_A);
         attempts += 1;
         if (attempts === 1) throw new Error("folder moved");
-        return makeProjectResponse(REPO_B);
+        return pending;
       }),
     });
     render(<GitClientWindow projectId={projectId} client={client} />);
@@ -1606,13 +1659,77 @@ describe("GitClientWindow — repository list", () => {
       "Repository reconnection failed: folder moved",
     );
 
-    await user.click(screen.getByRole("button", { name: /^Retry/ }));
+    const retry = screen.getByRole("button", { name: /^Retry/ });
+    await user.click(retry);
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    await act(async () => {
+      finishRetry(makeProjectResponse(REPO_B));
+    });
     await waitFor(() =>
       expect(vi.mocked(client.getStatus).mock.calls.at(-1)?.[0]).toBe(REPO_B.path),
     );
     expect(attempts).toBe(2);
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it.each(["repository removal", "session reinspection", "failed session reinspection"] as const)(
+    "keeps a running repository Retry focused and busy after %s",
+    async (refresh) => {
+      const user = userEvent.setup();
+      const gamma = makeRepo("/repos/gamma", "gamma");
+      let projects = [REPO_A, REPO_B, gamma];
+      let finishRetry!: (result: ReturnType<typeof makeProjectResponse>) => void;
+      const pending = new Promise<ReturnType<typeof makeProjectResponse>>((resolve) => {
+        finishRetry = resolve;
+      });
+      const reconnectRepository = vi
+        .fn<GitClientSeam["reconnectRepository"]>()
+        .mockRejectedValueOnce(new Error("folder moved"))
+        .mockReturnValue(pending);
+      const listRepositories = vi.fn(() => Promise.resolve({ projects }));
+      const client = makeClient({ listRepositories, reconnectRepository });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+      await waitFor(() =>
+        expect(vi.mocked(client.getStatus).mock.calls.at(-1)?.[0]).toBe(REPO_A.path),
+      );
+      await user.click(await screen.findByRole("combobox", { name: "Repository" }));
+      await user.click(await screen.findByRole("option", { name: new RegExp(REPO_B.path) }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("folder moved");
+      const retry = screen.getByRole("button", { name: /^Retry/ });
+      await user.click(retry);
+
+      try {
+        const listReads = listRepositories.mock.calls.length;
+        if (refresh === "failed session reinspection") {
+          listRepositories.mockRejectedValueOnce(new Error("list down"));
+        }
+        await act(async () => {
+          if (refresh === "repository removal") {
+            projects = [REPO_A, REPO_B];
+            notifyProjectRemoved(gamma.path);
+          } else {
+            requestCodingAppSessionReinspection();
+          }
+        });
+        expect(listRepositories).toHaveBeenCalledTimes(listReads + 1);
+        expect(screen.getByRole("alert")).toHaveTextContent("folder moved");
+        expect(retry).toHaveFocus();
+        expect(retry).toHaveAttribute("aria-disabled", "true");
+        await user.keyboard("{Enter}");
+        expect(reconnectRepository).toHaveBeenCalledTimes(2);
+      } finally {
+        await act(async () => {
+          finishRetry(makeProjectResponse(REPO_B));
+        });
+      }
+      await waitFor(() =>
+        expect(vi.mocked(client.getStatus).mock.calls.at(-1)?.[0]).toBe(REPO_B.path),
+      );
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
 
   // #4667: a list read after an unrelated removal keeps a failed switch and its Retry; a removal of
   // the repository the switch failed for takes that failure with it.
@@ -2074,9 +2191,116 @@ describe("GitClientWindow — repository list", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it.each([
+    { reason: "unavailable", listed: { available: false } },
+    { reason: "without a workspace", listed: { workspaceAvailable: false } },
+  ])("keeps Retry focused when a repository $reason is refused again", async ({ listed }) => {
+    const user = userEvent.setup();
+    type Projects = Awaited<ReturnType<GitClientSeam["listRepositories"]>>;
+    const refused = { projects: [REPO_A, makeRepo("/repos/legacy", "legacy", listed)] };
+    let finishRetry!: (result: Projects) => void;
+    const listRepositories = vi
+      .fn<GitClientSeam["listRepositories"]>()
+      .mockResolvedValueOnce(refused)
+      .mockReturnValueOnce(
+        new Promise<Projects>((resolve) => {
+          finishRetry = resolve;
+        }),
+      );
+    render(
+      <DesktopKeyedGitWindow
+        client={makeClient({ listRepositories })}
+        selectedRoot={REPO_A.path}
+        initialCfg={{ projectPath: "/repos/legacy" }}
+      />,
+    );
+    const retry = await screen.findByRole("button", { name: /^Retry/ });
+    await user.click(retry);
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    await act(async () => {
+      finishRetry(refused);
+    });
+
+    expect(retry).toHaveFocus();
+    expect(retry).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("keeps Retry focused when the server spells the handed-off folder differently", async () => {
+    const user = userEvent.setup();
+    const canonical = makeRepo("/private/repos/handed-off", "handed-off");
+    const reconnecting = new Promise<never>(() => undefined);
+    const client = makeClient({
+      listRepositories: vi.fn(async () => ({ projects: [REPO_A] })),
+      registerRepository: vi
+        .fn<GitClientSeam["registerRepository"]>()
+        .mockRejectedValueOnce(new Error("register failed"))
+        .mockResolvedValueOnce(makeProjectResponse(canonical)),
+      reconnectRepository: vi.fn(() => reconnecting),
+    });
+    render(
+      <DesktopKeyedGitWindow
+        client={client}
+        selectedRoot={REPO_A.path}
+        initialCfg={{ projectPath: "/repos/handed-off", connectRepository: true }}
+      />,
+    );
+    const retry = await screen.findByRole("button", { name: /^Retry/ });
+    await user.click(retry);
+
+    await waitFor(() => expect(client.reconnectRepository).toHaveBeenCalledWith(canonical.path));
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("keeps the list Retry focused while the hand-off it was holding back connects", async () => {
+    const user = userEvent.setup();
+    const handedOff = makeRepo("/repos/handed-off", "handed-off");
+    let finish!: (result: ReturnType<typeof makeProjectResponse>) => void;
+    const registering = new Promise<ReturnType<typeof makeProjectResponse>>((resolve) => {
+      finish = resolve;
+    });
+    let registered = false;
+    const client = makeClient({
+      listRepositories: vi
+        .fn<GitClientSeam["listRepositories"]>()
+        .mockRejectedValueOnce(new Error("list failed"))
+        .mockImplementation(async () => ({
+          projects: registered ? [REPO_A, handedOff] : [REPO_A],
+        })),
+      registerRepository: vi.fn(() => registering),
+      reconnectRepository: vi.fn(async () => makeProjectResponse(handedOff)),
+    });
+    render(
+      <DesktopKeyedGitWindow
+        client={client}
+        selectedRoot={REPO_A.path}
+        initialCfg={{ projectPath: handedOff.path, connectRepository: true }}
+      />,
+    );
+    const retry = await screen.findByRole("button", { name: /^Retry/ });
+    await user.click(retry);
+    await waitFor(() => expect(client.registerRepository).toHaveBeenCalledOnce());
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+
+    await act(async () => {
+      registered = true;
+      finish(makeProjectResponse(handedOff));
+    });
+
+    await waitFor(() => expect(client.getStatus).toHaveBeenCalled());
+    expect(retry).not.toBeInTheDocument();
+    expect(client.registerRepository).toHaveBeenCalledOnce();
+  });
+
   it("retries a failed hand-off by running the hand-off again", async () => {
     const user = userEvent.setup();
     const handedOff = makeRepo("/repos/handed-off", "handed-off");
+    let finishRetry!: (result: ReturnType<typeof makeProjectResponse>) => void;
+    const pending = new Promise<ReturnType<typeof makeProjectResponse>>((resolve) => {
+      finishRetry = resolve;
+    });
     let registrations = 0;
     const client = makeClient({
       listRepositories: vi.fn(async () => ({
@@ -2085,7 +2309,7 @@ describe("GitClientWindow — repository list", () => {
       registerRepository: vi.fn(async () => {
         registrations += 1;
         if (registrations === 1) throw new Error("folder is busy");
-        return makeProjectResponse(handedOff);
+        return pending;
       }),
       reconnectRepository: vi.fn(async () => makeProjectResponse(handedOff)),
     });
@@ -2102,7 +2326,14 @@ describe("GitClientWindow — repository list", () => {
       ),
     );
 
-    await user.click(screen.getByRole("button", { name: /^Retry/ }));
+    const retry = screen.getByRole("button", { name: /^Retry/ });
+    await user.click(retry);
+    await waitFor(() => expect(client.registerRepository).toHaveBeenCalledTimes(2));
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    await act(async () => {
+      finishRetry(makeProjectResponse(handedOff));
+    });
     await waitFor(() =>
       expect(vi.mocked(client.getStatus).mock.calls.at(-1)?.[0]).toBe(handedOff.path),
     );
@@ -3430,6 +3661,34 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
 
     await waitFor(() => expect(syncButton).toBeEnabled());
     expect(screen.queryByText("Summary fetch failed")).not.toBeInTheDocument();
+  });
+
+  it("gives simultaneous Git read failures distinct Retry names", async () => {
+    const unavailable = { available: false, state: "unavailable", reason: "git-error" } as const;
+    const client = makeClient({
+      getStatus: vi.fn<GitClientSeam["getStatus"]>().mockResolvedValue(makeStatus(unavailable)),
+      listBranches: vi
+        .fn<GitClientSeam["listBranches"]>()
+        .mockResolvedValue(makeBranchList(unavailable)),
+      getSummary: vi.fn<GitClientSeam["getSummary"]>().mockResolvedValue(makeSummary(unavailable)),
+      getRemotes: vi
+        .fn<GitClientSeam["getRemotes"]>()
+        .mockRejectedValue(new Error("Remotes unavailable")),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    const names = [
+      "Retry: Check Git status",
+      "Retry: List branches",
+      "Retry: Read branch overview",
+      "Retry: List remotes",
+    ];
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^Retry/u })).toHaveLength(names.length);
+      for (const name of names) {
+        expect(screen.getByRole("button", { name })).toBeVisible();
+      }
+    });
   });
 
   // PR #3625 review: a read can fail and still resolve — `for-each-ref` or `git status` failing
@@ -6663,6 +6922,119 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
     expect(button).toBeDisabled();
     await user.click(button);
     expect(client.commitPropose).not.toHaveBeenCalled();
+  });
+
+  it("keeps focus on Retry preview until the repeated preview settles", async () => {
+    const user = userEvent.setup();
+    let finishRetry!: (result: GitDeliveryCommitPreviewResponse) => void;
+    const pending = new Promise<GitDeliveryCommitPreviewResponse>((resolve) => {
+      finishRetry = resolve;
+    });
+    const commitPreview = vi
+      .fn<GitClientSeam["commitPreview"]>()
+      .mockRejectedValueOnce(new Error("preview route unavailable"))
+      .mockReturnValueOnce(pending);
+    const client = makeClient({ getStatus: vi.fn(async () => makeStatusRich()), commitPreview });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    const retry = await screen.findByRole("button", { name: "Retry preview" });
+    await user.click(retry);
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-busy", "true");
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(retry);
+    expect(commitPreview).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      finishRetry(makeCommitPreview());
+    });
+    expect(retry).not.toBeInTheDocument();
+  });
+
+  it("keeps Retry preview focused when a newer preview replaces the repeated one", async () => {
+    const user = userEvent.setup();
+    let finishNewest!: (result: GitDeliveryCommitPreviewResponse) => void;
+    const newest = new Promise<GitDeliveryCommitPreviewResponse>((resolve) => {
+      finishNewest = resolve;
+    });
+    const commitPreview = vi
+      .fn<GitClientSeam["commitPreview"]>()
+      .mockRejectedValueOnce(new Error("preview route unavailable"))
+      .mockReturnValueOnce(new Promise(() => undefined))
+      .mockReturnValue(newest);
+    let staged = 1;
+    const getStatus = vi.fn(async () =>
+      makeStatus({
+        clean: false,
+        stagedCount: staged,
+        changes: Array.from({ length: staged }, (_, index) =>
+          change(`src/file-${String(index)}.ts`, { indexStatus: "M", staged: true }),
+        ),
+      }),
+    );
+    const client = makeClient({ getStatus, commitPreview });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    const retry = await screen.findByRole("button", { name: "Retry preview" });
+    await user.click(retry);
+
+    staged = 2;
+    act(() => {
+      notifyGitRepositoryStateInvalidated(REPO_A.path);
+    });
+    await waitFor(() => expect(commitPreview.mock.calls.length).toBeGreaterThan(2));
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+
+    await act(async () => {
+      finishNewest(makeCommitPreview());
+    });
+    expect(retry).not.toBeInTheDocument();
+  });
+
+  it("keeps a waiting Retry preview focused while a status read previews the message again", async () => {
+    const commitPreview = vi
+      .fn<GitClientSeam["commitPreview"]>()
+      .mockRejectedValueOnce(new Error("preview route unavailable"))
+      .mockReturnValue(new Promise(() => undefined));
+    let staged = 1;
+    const getStatus = vi.fn(async () =>
+      makeStatus({
+        clean: false,
+        stagedCount: staged,
+        changes: Array.from({ length: staged }, (_, index) =>
+          change(`src/file-${String(index)}.ts`, { indexStatus: "M", staged: true }),
+        ),
+      }),
+    );
+    render(
+      <GitClientWindow projectId={REPO_A.path} client={makeClient({ getStatus, commitPreview })} />,
+    );
+    const retry = await screen.findByRole("button", { name: "Retry preview" });
+    retry.focus();
+
+    staged = 2;
+    act(() => {
+      notifyGitRepositoryStateInvalidated(REPO_A.path);
+    });
+    await waitFor(() => expect(commitPreview).toHaveBeenCalledTimes(2));
+
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("drops a preview failure once the person changes the message", async () => {
+    const user = userEvent.setup();
+    const commitPreview = vi
+      .fn<GitClientSeam["commitPreview"]>()
+      .mockRejectedValueOnce(new Error("preview route unavailable"))
+      .mockReturnValue(new Promise(() => undefined));
+    const client = makeClient({ getStatus: vi.fn(async () => makeStatusRich()), commitPreview });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    const retry = await screen.findByRole("button", { name: "Retry preview" });
+
+    await user.type(screen.getByLabelText("Summary"), "fix: x");
+    await waitFor(() => expect(commitPreview).toHaveBeenCalledTimes(2));
+    expect(retry).not.toBeInTheDocument();
   });
 
   it("opens the new branch dialog when the commit preview blocks the protected branch", async () => {

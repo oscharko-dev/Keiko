@@ -1455,3 +1455,10 @@ text for a list that could not be read and the number of sources, and lost the l
 passed on Linux x64 with Node 26.15.1, and the three records bind the new sources. The captures were not
 kept; the committed captures stay. The nine cases ran again after `globals.css` lost the rules of the old
 Chat History, with the same result.
+
+## Git client reads and merge form — 2026-12-26 (#5002)
+
+`api.ts` recognises a Git read whose repository cannot be read, and the optional message catalogs gained
+the texts for a difference that is not available and for the merge strategies. No updater text or layout
+changed. All nine Chromium cases passed on Linux x64 with Node 26.13.1, and the three records bind the
+new sources. The captures were not kept; the committed captures stay.

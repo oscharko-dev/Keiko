@@ -278,17 +278,21 @@ import {
 import {
   GIT_DIFF_ROUTE_TEMPLATE,
   GIT_STRUCTURED_DIFF_ROUTE_TEMPLATE,
-  handleGitBlame,
-  handleGitBranches,
+  handleHttpGitBlame as handleGitBlame,
+  handleHttpGitBranches as handleGitBranches,
   handleGitDiff,
-  handleGitStatus,
-  handleGitStructuredDiff,
+  handleHttpGitStatus as handleGitStatus,
+  handleHttpGitStructuredDiff as handleGitStructuredDiff,
 } from "./gitRoutes.js";
 import {
   handleNativeFileDialogCapability,
   handleNativeFileDialogOpen,
 } from "./native-file-dialog/route.js";
-import { handleGitHistory, handleGitRemotes, handleGitSummary } from "./gitRepositoryReads.js";
+import {
+  handleHttpGitHistory as handleGitHistory,
+  handleHttpGitRemotes as handleGitRemotes,
+  handleGitSummary,
+} from "./gitRepositoryReads.js";
 import {
   handleEditorLanguage,
   handleEditorLanguageCapabilitiesForRoute,

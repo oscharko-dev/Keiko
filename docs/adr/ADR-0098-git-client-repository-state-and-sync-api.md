@@ -397,7 +397,9 @@ network sync use different credential environments:
   scope) are read back with a config-only query, checked against the closed values
   `true|false|input` and `lf|crlf|native`, and forwarded as `-c` for `status`/`diff`-family reads,
   so a CRLF checkout the user's own Git calls clean is not shown as modified. Any other key or
-  value is dropped (`line-ending-config.ts`).
+  value is dropped (`line-ending-config.ts`). These reads also set `core.safecrlf=false`: Git's
+  notice about each file it would convert shares the byte limit with the answer, and a change to
+  many files then returned no diff.
 - **`networkGitEnv` (the fetch/pull command only — `defaultGitNetworkProcessRunner`).** A fetch or
   pull against a private or SSH remote _must_ be able to authenticate, so this env preserves an
   allowlist of account and SSH-agent state, including Windows credential-store profile paths.

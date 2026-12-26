@@ -22,6 +22,7 @@ import {
   GIT_EDITOR_DIFF_MAX_BYTES,
   GIT_EDITOR_DIFF_MAX_FILES,
   GIT_EDITOR_SCHEMA_VERSION,
+  GIT_EDITOR_UNAVAILABLE_HEADER,
   parseGitEditorBlameRequest,
 } from "@oscharko-dev/keiko-contracts/runtime/git-editor";
 import {
@@ -29,6 +30,10 @@ import {
   isSafeGitRefName,
   isGitObjectId,
 } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { isRootRelativeFileIdentifier } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
 import {
   classifyGitFailure,
@@ -45,7 +50,7 @@ import { errorBody } from "./route-error.js";
 import { createRequestCancellation } from "./request-cancellation.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
-import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   isCapTerminatedTruncation,
   observedGitRunner,
@@ -540,6 +545,42 @@ export function gitHttpReadHandler(
     read(gitHttpReadRequest(ctx, deps), deps, gitHttpReadOptions(options, deps));
 }
 
+const GIT_READ_CANCELLED = { code: "GIT_READ_CANCELLED", message: "The Git read was cancelled." };
+const GIT_DIFF_CANCELLED = {
+  code: "GIT_DIFF_CANCELLED",
+  message: "The Git diff read was cancelled.",
+};
+
+function gitReadCancellation(
+  signal: AbortSignal | undefined,
+  correlationId: string | undefined,
+  { code, message } = GIT_READ_CANCELLED,
+): RouteResult | undefined {
+  if (signal?.aborted !== true) return undefined;
+  return { status: 499, body: errorBody(code, message, correlationId) };
+}
+
+/** Bind a Git read to the real HTTP connection at its route entry point. */
+export function withGitReadCancellation(
+  handle: ReturnType<typeof gitHttpReadHandler>,
+  cancellation = GIT_READ_CANCELLED,
+): ReturnType<typeof gitHttpReadHandler> {
+  return async (ctx, deps, options = deps.gitRouteOptions): Promise<RouteResult> => {
+    const request = createRequestCancellation(ctx, "Git read client disconnected");
+    const upstream = options?.abortSignal;
+    const signal =
+      upstream === undefined ? request.signal : AbortSignal.any([request.signal, upstream]);
+    try {
+      const alreadyCancelled = gitReadCancellation(signal, ctx.correlationId, cancellation);
+      if (alreadyCancelled !== undefined) return alreadyCancelled;
+      const result = await handle(ctx, deps, { ...options, abortSignal: signal });
+      return gitReadCancellation(signal, ctx.correlationId, cancellation) ?? result;
+    } finally {
+      request.dispose();
+    }
+  };
+}
+
 const WHITESPACE = /\s/u;
 
 // Strips a trailing whitespace-run-then-`[...]` tracking annotation (e.g. " [ahead 1]") by
@@ -865,9 +906,19 @@ function unavailableBranchList(repo: GitRepositoryStatusResponse): GitBranchList
 // GitRepositoryStatusResponse/GitBranchListResponse) carry no "unavailable" state fields at all —
 // they are pure success shapes. Membership failures are projected before these handlers run. If an
 // admitted repository subsequently fails Git's unsafe-ownership check, the correct representation
-// is a schema-valid zero-value response rather than a GitRepositoryStatusResponse. A timeout is
-// always a correlated error, and so is any other operational failure of the diff or blame run
-// itself, so the UI cannot mistake an incomplete read for a clean result.
+// is a schema-valid zero-value response. The response header also identifies it as unavailable
+// for retry evidence. A timeout or any other operational failure returns a correlated error.
+function unavailableEditorGitRead(
+  deps: UiHandlerDeps,
+  body: GitEditorDiffResponse | GitEditorBlameResponse,
+): RouteResult {
+  return {
+    status: 200,
+    body: redacted(deps, body),
+    headers: { [GIT_EDITOR_UNAVAILABLE_HEADER]: "1" },
+  };
+}
+
 function unavailableStructuredDiff(scope: GitEditorDiffScope): GitEditorDiffResponse {
   return {
     schemaVersion: GIT_EDITOR_SCHEMA_VERSION,
@@ -954,6 +1005,7 @@ async function readUnbornBranch(
 }
 
 export const handleGitBranches = gitHttpReadHandler(readGitBranches);
+export const handleHttpGitBranches = withGitReadCancellation(handleGitBranches);
 
 function listGitBranches(
   repo: RepositoryContext,
@@ -1047,10 +1099,62 @@ function parsePositiveInteger(value: string | null, name: string): number {
   return parsed;
 }
 
-async function nearestExistingPath(path: string, boundary: string): Promise<string> {
+const GIT_PATH_UNVERIFIED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "git.path.containment-unverified",
+  category: "security",
+  owner: "keiko-server",
+  emitter: "gitRoutes.unverifiedGitPath",
+  fields: {
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["access-denied", "unresolvable"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["git-path-containment-unverified"],
+  proofIds: ["git.path.containment-unverified.emitted-line"],
+  releaseImpact: "patch",
+});
+
+// These say that the path leads nowhere: it is missing, or a loop of links nobody can follow. Only
+// then does its folder decide whether it lies inside the selected root.
+const NO_TARGET_ERROR_CODES = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
+
+// Any other failure hides where the path leads. Windows, for one, refuses to follow a folder link
+// that an ordinary account made during a remote session. A guard without an answer must not permit.
+function unverifiedGitPath(error: unknown, log: DiffViewLog): FilesError {
+  const code = fileSystemErrorCode(error) ?? "";
+  log.sink.write(
+    activityLogEvent(
+      GIT_PATH_UNVERIFIED_OPERATION,
+      { correlationId: correlationIdOrUnknown(log.correlationId) },
+      { reason: ["EACCES", "EPERM"].includes(code) ? "access-denied" : "unresolvable" },
+    ),
+  );
+  return new FilesError(
+    400,
+    "BAD_PATH",
+    "Keiko could not verify that the path stays inside the selected root.",
+  );
+}
+
+async function nearestExistingPath(
+  path: string,
+  boundary: string,
+  log: DiffViewLog,
+): Promise<string> {
   let current = path;
   while (containsPath(boundary, current)) {
-    const resolved = await realpath(current).catch(() => undefined);
+    const resolved = await realpath(current).catch((error: unknown): undefined => {
+      if (NO_TARGET_ERROR_CODES.has(fileSystemErrorCode(error) ?? "")) return undefined;
+      throw unverifiedGitPath(error, log);
+    });
     if (resolved !== undefined) return resolved;
     if (current === boundary) break;
     current = dirname(current);
@@ -1058,9 +1162,13 @@ async function nearestExistingPath(path: string, boundary: string): Promise<stri
   return path;
 }
 
-async function assertContainedGitPath(repo: RepositoryContext, path: string): Promise<void> {
+async function assertContainedGitPath(
+  repo: RepositoryContext,
+  path: string,
+  log: DiffViewLog,
+): Promise<void> {
   const candidate = resolve(repo.realRoot, path);
-  const resolved = await nearestExistingPath(candidate, repo.realRoot);
+  const resolved = await nearestExistingPath(candidate, repo.realRoot, log);
   if (!containsPath(repo.realRoot, resolved)) {
     throw new FilesError(400, "BAD_PATH", "The path must stay inside the selected root.");
   }
@@ -1069,8 +1177,9 @@ async function assertContainedGitPath(repo: RepositoryContext, path: string): Pr
 async function assertOptionalContainedGitPath(
   repo: RepositoryContext,
   path: string | undefined,
+  log: DiffViewLog,
 ): Promise<void> {
-  if (path !== undefined) await assertContainedGitPath(repo, path);
+  if (path !== undefined) await assertContainedGitPath(repo, path, log);
 }
 
 function gitPath(prefix: string, path: string | undefined): string | undefined {
@@ -1274,7 +1383,7 @@ function normalizeNoIndexDiff(
   abortSignal: AbortSignal | undefined,
 ): GitProcessResult {
   // The snapshot is outside the checkout, but Git still reads the host's line-ending policy.
-  // Exit 1 with a conversion warning is a real diff. A partial failed read is never a preview.
+  // Exit 1 with only a warning is a real diff. A partial failed read is never a preview.
   const expectedDifference =
     (result.exitCode === 1 || isCapTerminatedTruncation(result)) &&
     abortSignal?.aborted !== true &&
@@ -1290,8 +1399,8 @@ function normalizeNoIndexDiff(
  * signal. That cut is the bounded, truncated view the routes report, not a failed diff (#4113).
  * Only a run the cap itself ended counts (`isCapTerminatedTruncation`): a timeout, an abort, a
  * refusal, git error output or an exit status git chose on its own stays a failure. Git's own
- * `warning:` notices are not error output: on Windows nearly every diff of a file with LF line
- * endings carries one, and it must not turn a large diff into a failed one.
+ * `warning:` notices (a skipped rename search, an unreadable `.gitattributes`) are not error output
+ * and must not turn a large diff into a failed one.
  */
 function byteCapCutAsBoundedDiff(result: GitProcessResult): GitProcessResult {
   if (!hasCleanDiffStatus(result)) return failedDiff(result);
@@ -1430,6 +1539,7 @@ async function runDiff(
 }
 
 export const handleGitStatus = gitHttpReadHandler(readGitStatus);
+export const handleHttpGitStatus = withGitReadCancellation(handleGitStatus);
 
 // eslint-disable-next-line max-lines-per-function
 export async function readGitStatus(
@@ -1448,7 +1558,7 @@ export async function readGitStatus(
         const body = { ...repo, maxChanges: options.maxChanges };
         return { status: 200, body: redacted(deps, body) };
       }
-      await assertOptionalContainedGitPath(repo, path);
+      await assertOptionalContainedGitPath(repo, path, diffViewLog(ctx, deps, rawOptions));
       const relativePath = gitPath(repo.selectedRootPrefix, path);
       const statusRun = await options.runner(
         [
@@ -1659,7 +1769,7 @@ function prepareDiffContext<Scope>(
 }
 
 function diffViewLog(
-  ctx: GitReadRequest,
+  ctx: Pick<RouteContext, "correlationId">,
   deps: UiHandlerDeps,
   rawOptions: GitRouteOptions | undefined,
 ): DiffViewLog {
@@ -1667,35 +1777,10 @@ function diffViewLog(
   return { sink, correlationId: ctx.correlationId };
 }
 
-export async function handleGitDiff(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-  options: GitRouteOptions | undefined = deps.gitRouteOptions,
-): Promise<RouteResult> {
-  const request = createRequestCancellation(ctx, "Git diff client disconnected");
-  const upstream = options?.abortSignal;
-  const abortSignal =
-    upstream === undefined ? request.signal : AbortSignal.any([request.signal, upstream]);
-  try {
-    return await readGitDiff(gitHttpReadRequest(ctx, deps), deps, {
-      ...gitHttpReadOptions(options, deps),
-      abortSignal,
-    });
-  } finally {
-    request.dispose();
-  }
-}
-
-function gitDiffCancellation(
-  signal: AbortSignal | undefined,
-  correlationId: string | undefined,
-): RouteResult | undefined {
-  if (signal?.aborted !== true) return undefined;
-  return {
-    status: 499,
-    body: errorBody("GIT_DIFF_CANCELLED", "The Git diff read was cancelled.", correlationId),
-  };
-}
+export const handleGitDiff = withGitReadCancellation(
+  gitHttpReadHandler(readGitDiff),
+  GIT_DIFF_CANCELLED,
+);
 
 // eslint-disable-next-line max-lines-per-function
 export async function readGitDiff(
@@ -1715,7 +1800,11 @@ export async function readGitDiff(
         parseScope,
       );
       const repo = await repository;
-      const cancelledBeforeRead = gitDiffCancellation(options.abortSignal, ctx.correlationId);
+      const cancelledBeforeRead = gitReadCancellation(
+        options.abortSignal,
+        ctx.correlationId,
+        GIT_DIFF_CANCELLED,
+      );
       if (cancelledBeforeRead !== undefined) return cancelledBeforeRead;
       if ("available" in repo) {
         const body: GitRepositoryDiffResponse = {
@@ -1732,7 +1821,7 @@ export async function readGitDiff(
         };
         return { status: 200, body: redacted(deps, body) };
       }
-      await assertOptionalContainedGitPath(repo, path);
+      await assertOptionalContainedGitPath(repo, path, diffViewLog(ctx, deps, rawOptions));
       const bounds = ctx.exactDiffPath === true ? { exactPath: true as const } : undefined;
       const runs =
         scope === "all"
@@ -1741,7 +1830,11 @@ export async function readGitDiff(
               runDiff(repo, options, false, path, bounds),
             ])
           : [await runDiff(repo, options, scope === "staged", path, bounds)];
-      const cancelledAfterRead = gitDiffCancellation(options.abortSignal, ctx.correlationId);
+      const cancelledAfterRead = gitReadCancellation(
+        options.abortSignal,
+        ctx.correlationId,
+        GIT_DIFF_CANCELLED,
+      );
       if (cancelledAfterRead !== undefined) return cancelledAfterRead;
       if (runs.some(gitReadTimedOut)) return gitReadTimeout(ctx);
       const failed = runs.find((result) => result.exitCode !== 0);
@@ -1955,12 +2048,13 @@ function structuredDiffBody(
   };
 }
 
-// The deadline can fire while Git is closing. Keep the actual exit code in the
+// A deadline or cancellation can occur while Git is closing. Keep the actual exit code in the
 // Activity Log, then reject incomplete output before any HTTP read parses it.
 function completeGitReadRunner(observed: GitProcessRunner): GitProcessRunner {
   return async (args, options): Promise<GitProcessResult> => {
     const result = await observed(args, options);
-    if (result.exitCode !== 0 || !gitReadTimedOut(result)) return result;
+    if (result.exitCode !== 0 || (result.aborted !== true && !gitReadTimedOut(result)))
+      return result;
     return { ...result, exitCode: null, stdout: "" };
   };
 }
@@ -2007,22 +2101,17 @@ export async function handleGitStructuredDiff(
       const repo = await repository;
       if ("available" in repo) {
         if (repo.reason === "timeout") return gitReadTimeout(ctx);
-        return {
-          status: 200,
-          body: redacted(deps, unavailableStructuredDiff(scope)),
-        };
+        return unavailableEditorGitRead(deps, unavailableStructuredDiff(scope));
       }
-      if (path !== undefined) await assertContainedGitPath(repo, path);
+      if (path !== undefined)
+        await assertContainedGitPath(repo, path, diffViewLog(ctx, deps, rawOptions));
       const result = await runDiff(repo, options, scope === "staged", path, {
         maxBytes: GIT_EDITOR_DIFF_MAX_BYTES,
       });
       if (gitReadTimedOut(result)) return gitReadTimeout(ctx);
       if (result.exitCode !== 0) {
         if (isUnavailableReadFailure(result)) {
-          return {
-            status: 200,
-            body: redacted(deps, unavailableStructuredDiff(scope)),
-          };
+          return unavailableEditorGitRead(deps, unavailableStructuredDiff(scope));
         }
         return correlatedGitError(
           ctx,
@@ -2038,6 +2127,11 @@ export async function handleGitStructuredDiff(
     GIT_STRUCTURED_DIFF_ROUTE_TEMPLATE,
   );
 }
+
+export const handleHttpGitStructuredDiff = withGitReadCancellation(
+  handleGitStructuredDiff,
+  GIT_DIFF_CANCELLED,
+);
 
 function parseBlameRequest(ctx: GitReadRequest): GitEditorBlameRequest {
   const request = {
@@ -2108,6 +2202,7 @@ function blameBody(
 }
 
 export const handleGitBlame = gitHttpReadHandler(readGitBlame);
+export const handleHttpGitBlame = withGitReadCancellation(handleGitBlame);
 
 export async function readGitBlame(
   ctx: GitReadRequest,
@@ -2120,14 +2215,14 @@ export async function readGitBlame(
     const repo = await ctx.resolve(options);
     if ("available" in repo) {
       if (repo.reason === "timeout") return gitReadTimeout(ctx);
-      return { status: 200, body: redacted(deps, unavailableBlame(request)) };
+      return unavailableEditorGitRead(deps, unavailableBlame(request));
     }
-    await assertContainedGitPath(repo, request.path);
+    await assertContainedGitPath(repo, request.path, diffViewLog(ctx, deps, rawOptions));
     const result = await runBlame(repo, options, request);
     if (gitReadTimedOut(result)) return gitReadTimeout(ctx);
     if (result.exitCode !== 0) {
       if (isUnavailableReadFailure(result)) {
-        return { status: 200, body: redacted(deps, unavailableBlame(request)) };
+        return unavailableEditorGitRead(deps, unavailableBlame(request));
       }
       return correlatedGitError(
         ctx,

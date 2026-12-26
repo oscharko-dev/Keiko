@@ -5,6 +5,9 @@
 
 export const GIT_EDITOR_SCHEMA_VERSION = "1" as const;
 
+// The BFF marks an unavailable read alongside its existing schema-valid empty body.
+export const GIT_EDITOR_UNAVAILABLE_HEADER = "X-Keiko-Git-Read-Unavailable";
+
 // The byte/file limits deliberately match diffParser.ts and DEFAULT_PATCH_PREVIEW_LIMITS. The
 // structural caps additionally prevent one pathological file or hunk from monopolizing the UI.
 export const GIT_EDITOR_DIFF_MAX_BYTES = 512 * 1024;

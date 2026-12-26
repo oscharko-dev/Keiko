@@ -17,6 +17,10 @@ import type {
   GitRepositoryState,
   GitRepositoryStatusResponse,
 } from "@oscharko-dev/keiko-contracts";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { GIT_HISTORY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-history";
 import { GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-repository-summary";
 import {
@@ -26,6 +30,7 @@ import {
   operationStateReporter,
   readOperationInProgress,
   gitHttpReadHandler,
+  withGitReadCancellation,
   gitHttpReadRequest,
   type GitReadRequest,
   selectedRootPathspecArgs,
@@ -42,6 +47,7 @@ import {
   settleCapCutStatus,
   type BoundedStatusLog,
 } from "./gitStatusBounded.js";
+import { correlationIdOrUnknown } from "./correlation.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { FilesError, runFilesHandler } from "./files.js";
 import type { RouteContext, RouteResult } from "./routes.js";
@@ -283,14 +289,65 @@ function runGit(
     maxBytes: options.maxStatusBytes,
     timeoutMs: options.timeoutMs,
     ...(expectedTruncation ? { expectedTruncation: true } : {}),
+    ...(options.abortSignal === undefined ? {} : { abortSignal: options.abortSignal }),
   });
 }
 
 // --- last sync (FETCH_HEAD mtime) -------------------------------------------
 
+// A file server's clock may run a little ahead of ours; a time further ahead is not trusted.
+const LAST_SYNC_CLOCK_SKEW_MS = 24 * 60 * 60 * 1_000;
+
+const GIT_LAST_SYNC_OMITTED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "git.last-sync.omitted",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "gitRepositoryReads.usableFetchTime",
+  fields: {
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["before-epoch", "in-future"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["git-last-sync-omitted"],
+  proofIds: ["git.last-sync.omitted.emitted-line"],
+  releaseImpact: "patch",
+});
+
+// Codex P2 (thread 3788736980): a pre-epoch mtime (a restored archive, or `touch -d 1960-01-01`)
+// makes Node report a NEGATIVE mtimeMs, and the wire contract declares lastFetchAtMs a non-negative
+// integer (git-repository-summary.ts's isGitLastSyncMetadata, pinned by its own test asserting
+// lastFetchAtMs: -1 is rejected). Reconciled on the producer side, not by loosening that validator:
+// such a time is a filesystem artifact, not a meaningful "last synced at" signal, so it is omitted.
+// Windows reads the same file time back 2^32 seconds later (1960 becomes 2096), so a time in the
+// future is omitted too. The line says so; without it the summary reads like "never fetched".
+function usableFetchTime(
+  lastFetchAtMs: number,
+  log: BoundedStatusLog,
+): GitLastSyncMetadata | undefined {
+  const inFuture = lastFetchAtMs > Date.now() + LAST_SYNC_CLOCK_SKEW_MS;
+  if (lastFetchAtMs >= 0 && !inFuture) return { lastFetchAtMs };
+  log.sink.write(
+    activityLogEvent(
+      GIT_LAST_SYNC_OMITTED_OPERATION,
+      { correlationId: correlationIdOrUnknown(log.correlationId) },
+      { reason: inFuture ? "in-future" : "before-epoch" },
+    ),
+  );
+  return undefined;
+}
+
 async function readLastSync(
   repo: RepositoryContext,
   options: NormalizedGitRouteOptions,
+  log: BoundedStatusLog,
 ): Promise<GitLastSyncMetadata | undefined> {
   try {
     const result = await runGit(repo, options, ["rev-parse", "--git-path", "FETCH_HEAD"]);
@@ -303,17 +360,7 @@ async function readLastSync(
     const path = isAbsolute(rawPath) ? rawPath : resolve(repo.repositoryRoot, rawPath);
     if (!containsPath(repo.repositoryRoot, path)) return undefined;
     const info = await stat(path);
-    const lastFetchAtMs = Math.round(info.mtimeMs);
-    // Codex P2 (thread 3788736980): a pre-epoch mtime (a restored archive, or `touch -d
-    // 1960-01-01`) makes Node report a NEGATIVE mtimeMs, which Math.round preserves -- and the
-    // wire contract declares lastFetchAtMs a non-negative integer
-    // (git-repository-summary.ts's isGitLastSyncMetadata, pinned by its own test asserting
-    // lastFetchAtMs: -1 is rejected). Reconciled on the producer side, not by loosening that
-    // validator: a pre-epoch mtime is a filesystem artifact, not a meaningful "last synced at"
-    // signal, so it is omitted here the same way every other "cannot determine" case above is,
-    // rather than forwarding a value the contract then fails a legitimate local repository on.
-    if (lastFetchAtMs < 0) return undefined;
-    return { lastFetchAtMs };
+    return usableFetchTime(Math.round(info.mtimeMs), log);
   } catch {
     return undefined;
   }
@@ -456,7 +503,7 @@ async function computeGitSummary(
       true,
     ),
     runGit(repo, options, ["remote", "-v"]),
-    readLastSync(repo, options),
+    readLastSync(repo, options, log),
     readOperationInProgress(
       repo.repositoryRoot,
       operationStateReporter(ctx, deps, "/api/git/summary"),
@@ -488,6 +535,8 @@ async function computeGitSummary(
 // --- remotes route ----------------------------------------------------------
 
 export const handleGitRemotes = gitHttpReadHandler(readGitRemotes);
+/** Not the summary: clients share its cached read, so one that leaves must not end it. */
+export const handleHttpGitRemotes = withGitReadCancellation(handleGitRemotes);
 
 export async function readGitRemotes(
   ctx: GitReadRequest,
@@ -845,6 +894,7 @@ async function readHistoryPage(
 }
 
 export const handleGitHistory = gitHttpReadHandler(readGitHistory);
+export const handleHttpGitHistory = withGitReadCancellation(handleGitHistory);
 
 export async function readGitHistory(
   ctx: GitReadRequest,

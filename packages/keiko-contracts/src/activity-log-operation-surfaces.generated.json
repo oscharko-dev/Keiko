@@ -507,6 +507,8 @@
   "git.journey-outcome.recorded": "editor-delivery",
   "git.journey-readiness.refreshed": "editor-delivery",
   "git.large-files-streamed": "editor-delivery",
+  "git.last-sync.omitted": "editor-delivery",
+  "git.path.containment-unverified": "editor-delivery",
   "git.pr-description": "editor-delivery",
   "git.pr-description.receipt": "editor-delivery",
   "git.process.failed": "editor-delivery",

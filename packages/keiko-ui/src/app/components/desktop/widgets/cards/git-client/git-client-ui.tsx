@@ -84,16 +84,42 @@ export function GitReadRetry({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
+    <GitRetryButton
+      label={t("gitDelivery.action.retry")}
+      name={t("gitClientWindow.read.retryNamed", { read: t(`chat.processing.${read}`) })}
+      busy={busy}
+      onRetry={onRetry}
+      className={className}
+    />
+  );
+}
+
+export function GitRetryButton({
+  label,
+  name,
+  busy,
+  onRetry,
+  className,
+  style,
+}: {
+  readonly label: string;
+  readonly name?: string | undefined;
+  readonly busy: boolean;
+  readonly onRetry: () => void;
+  readonly className?: string | undefined;
+  readonly style?: CSSProperties | undefined;
+}): ReactNode {
+  return (
     <button
       type="button"
       className={className}
-      style={retryStyle(className, busy)}
-      aria-label={t("gitClientWindow.read.retryNamed", { read: t(`chat.processing.${read}`) })}
+      style={{ ...retryStyle(className, busy), ...style }}
+      aria-label={name}
       aria-disabled={busy || undefined}
       aria-busy={busy || undefined}
       onClick={busy ? undefined : onRetry}
     >
-      {t("gitDelivery.action.retry")}
+      {label}
     </button>
   );
 }
@@ -111,7 +137,7 @@ export function GitReadNotice({
   /** Why it failed. A read that ran out of time says that instead. */
   readonly message?: string | undefined;
   /**
-   * Set when nothing failed and the read is only not allowed: a calm note with this second line. It
+   * Set when nothing failed and the read is unavailable: a calm note with this second line. It
    * stays this component, so the retry keeps the keyboard focus when one kind turns into the other.
    */
   readonly note?: string | undefined;
@@ -121,12 +147,13 @@ export function GitReadNotice({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const look = readNoticeLook(timedOut, note !== undefined);
+  const failed = !timedOut && note === undefined;
   return (
     <InlineMessage
       compact
       // messages.html: what blocks is an alert, a calm hint is announced politely.
-      role={timedOut ? undefined : "alert"}
-      announce={timedOut}
+      role={failed ? "alert" : undefined}
+      announce={!failed}
       tone={look.tone}
       icon={<look.Icon size={16} />}
       title={timedOut ? t("chat.git.reason.timedOut") : (message ?? "")}

@@ -1,4 +1,5 @@
 import postcss from "postcss";
+import ts from "typescript";
 import { readStylesheet } from "../../read-stylesheet.mjs";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
@@ -123,6 +124,181 @@ function composesBeforeDeclaration(source: string): readonly string[] {
   });
   return early;
 }
+
+function styledSourcePaths(directory: string): readonly string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = resolve(directory, entry.name);
+    if (entry.isDirectory()) return styledSourcePaths(path);
+    return /\.(?:css|tsx?)$/u.test(entry.name) && !/\.test\.tsx?$/u.test(entry.name) ? [path] : [];
+  });
+}
+
+// A type-scale token holds only a size. The `font` shorthand also needs a family, so a browser drops
+// `font: var(--text-…)` and the text keeps whatever size it inherits.
+function isSizeTokenAlone(value: string): boolean {
+  const text = value.replace(/!important\s*$/u, "").trim();
+  if (!/^var\(\s*--text-/u.test(text)) return false;
+  let depth = 0;
+  for (const [index, character] of [...text].entries()) {
+    if (character === "(") depth += 1;
+    if (character === ")") depth -= 1;
+    if (character === ")" && depth === 0) return index === text.length - 1;
+  }
+  return false;
+}
+
+function stylesheetFonts(source: string): readonly string[] {
+  const values: string[] = [];
+  postcss.parse(source).walkDecls(/^font$/iu, ({ value }) => {
+    values.push(value.replace(/\/\*[^]*?\*\//gu, ""));
+  });
+  return values;
+}
+
+function joined(parts: readonly (readonly string[])[]): readonly string[] {
+  return parts.reduce<readonly string[]>(
+    (starts, ends) => starts.flatMap((start) => ends.map((end) => start + end)),
+    [""],
+  );
+}
+
+const CHOICES = new Set([
+  ts.SyntaxKind.QuestionQuestionToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.AmpersandAmpersandToken,
+]);
+
+function valuesOfPair(node: ts.BinaryExpression): readonly string[] {
+  const sides = [valuesOf(node.left), valuesOf(node.right)];
+  if (node.operatorToken.kind === ts.SyntaxKind.PlusToken) return joined(sides);
+  return CHOICES.has(node.operatorToken.kind) ? sides.flat() : ["x"];
+}
+
+// What a table in place offers: any of its entries can be the one looked up.
+function valuesOfTable(node: ts.Expression): readonly string[] {
+  if (isWrapped(node)) return valuesOfTable(node.expression);
+  if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap(valuesOf);
+  if (!ts.isObjectLiteralExpression(node)) return ["x"];
+  return node.properties.flatMap((entry) =>
+    ts.isPropertyAssignment(entry) ? valuesOf(entry.initializer) : ["x"],
+  );
+}
+
+function isWrapped(node: ts.Expression): node is ts.Expression & { expression: ts.Expression } {
+  return (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node)
+  );
+}
+
+// Every text an expression can become. What only the running program knows counts as "x".
+function valuesOf(node: ts.Expression): readonly string[] {
+  if (ts.isStringLiteralLike(node)) return [node.text];
+  if (isWrapped(node)) return valuesOf(node.expression);
+  if (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node))
+    return valuesOfTable(node.expression);
+  if (ts.isConditionalExpression(node))
+    return [...valuesOf(node.whenTrue), ...valuesOf(node.whenFalse)];
+  if (ts.isBinaryExpression(node)) return valuesOfPair(node);
+  if (!ts.isTemplateExpression(node)) return ["x"];
+  const spans = node.templateSpans.flatMap((span) => [
+    valuesOf(span.expression),
+    [span.literal.text],
+  ]);
+  return joined([[node.head.text], ...spans]);
+}
+
+function fontValueOf(node: ts.Node): ts.Expression | undefined {
+  if (ts.isPropertyAssignment(node))
+    return /^["']?font["']?$/u.test(node.name.getText()) ? node.initializer : undefined;
+  const assignsFont =
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isPropertyAccessExpression(node.left) &&
+    node.left.name.text === "font";
+  return assignsFont ? node.right : undefined;
+}
+
+function scriptFonts(path: string, source: string): readonly string[] {
+  const values: string[] = [];
+  const visit = (node: ts.Node): void => {
+    const value = fontValueOf(node);
+    if (value !== undefined) values.push(...valuesOf(value));
+    ts.forEachChild(node, visit);
+  };
+  // The parser tells a generic arrow from an element by the extension.
+  visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true));
+  return values;
+}
+
+function sizeOnlyFonts(path: string, source: string): readonly string[] {
+  if (!source.includes("--text-")) return [];
+  const fonts = path.endsWith(".css") ? stylesheetFonts(source) : scriptFonts(path, source);
+  return fonts.filter(isSizeTokenAlone);
+}
+
+describe("Type scale", () => {
+  it("never hands a size token alone to the font shorthand", () => {
+    const offenders = styledSourcePaths(resolve(appDirectory, "..")).flatMap((path) =>
+      sizeOnlyFonts(path, readFileSync(path, "utf8")).map(
+        (match) => `${relative(repositoryRoot, path).split(sep).join("/")}: ${match.trim()}`,
+      ),
+    );
+
+    expect(offenders).toEqual([]);
+  });
+
+  it.each([
+    ["var(--text-body-sm)", 1],
+    ["var( --text-caption )", 1],
+    ["var(--text-caption, 12px)", 1],
+    ["var(--text-caption) !important", 1],
+    ["var(--text-caption) /* small */", 1],
+    ["var(--text-caption, calc(var(--a, min(1px, 2px)) * 2))", 1],
+    ["var(--text-label) var(--font-mono)", 0],
+    ["var(--text-body, 14px) / 1.5 var(--font-ui)", 0],
+    ["inherit", 0],
+  ])("reads the stylesheet value %s", (value, count) => {
+    const source = `.a { font :\n  ${value}; color: var(--text-body) }`;
+    expect(sizeOnlyFonts("a.css", source)).toHaveLength(count);
+    expect(sizeOnlyFonts("a.css", source.replace("font :", "font-size:"))).toEqual([]);
+  });
+
+  it.each([
+    ['{ font: "var(--text-caption)" }', 1],
+    ['{ "font": "var(--text-caption)" as const }', 1],
+    ["{ font: `var(--text-caption)` }", 1],
+    ['{ font: busy\n  ? "var(--text-caption)"\n  : undefined }', 1],
+    ['{ font: "inherit", color: "var(--text-body)" }', 0],
+    ['{ fontSize: "var(--text-caption)" }', 0],
+    ['(element.style.font = "var(--text-caption)")', 1],
+    ['(element.style.font = "var(--text-body) / 1.5 var(--font-ui)")', 0],
+    ['{ font: "var(--text-caption) !important" }', 1],
+    ["{ font: `var(--text-${size})` }", 1],
+    ["{ font: `var(--text-${size}) var(--font-ui)` }", 0],
+    ['{ font: `${busy ? "var(--text-caption)" : "inherit"}` }', 1],
+    ['{ font: `${busy ? "var(--text-caption)" : "inherit"} !important` }', 1],
+    ['{ font: `${busy ? "var(--text-caption)" : "var(--text-body)"} var(--font-ui)` }', 0],
+    ['{ font: `${"var(--text-caption)"} ${"var(--font-ui)"}` }', 0],
+    ['{ font: `${busy ? "var(--text-caption)" : "x"}${loud ? " !important" : ""}` }', 2],
+    ['{ font: "var(--text-" + (busy ? "caption" : "body") + ")" }', 2],
+    ['{ font: "var(--text-caption)" + family }', 0],
+    ['{ font: given ?? ("var(--text-caption)" satisfies string) }', 1],
+    ['{ font: kind === "var(--text-caption)" ? "inherit" : "unset" }', 0],
+    ['{ font: kind === "var(--text-caption)" }', 0],
+    ['{ font: busy && "var(--text-caption)" }', 1],
+    ['{ font: given || "var(--text-caption)" }', 1],
+    ['{ font: ({ sm: "var(--text-caption)", md: "inherit" } as const)[size] }', 1],
+    ['{ font: { sm: "var(--text-caption)", ...rest }.sm }', 1],
+    ['{ font: ["var(--text-caption)", "var(--text-body)"][index]! }', 2],
+  ])("reads the script value %s", (value, count) => {
+    expect(sizeOnlyFonts("a.tsx", `export const a = ${value};`)).toHaveLength(count);
+    const generic = `const id = <T>(value: T): T => value;\nexport const a = ${value};`;
+    expect(sizeOnlyFonts("a.ts", generic)).toHaveLength(count);
+  });
+});
 
 describe("CSS Module composition order", () => {
   it("composes only classes declared earlier in the same module", () => {
