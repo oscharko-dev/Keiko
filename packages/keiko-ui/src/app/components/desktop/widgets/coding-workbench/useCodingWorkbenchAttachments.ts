@@ -435,21 +435,30 @@ interface Untaken {
 
 // Where no file is taken, a pasted one is refused by name rather than dropped without a word. It is
 // kept apart from the draft's own refusal, which waits for the files to be taken again, and it is
-// over once they are or another draft is shown.
+// over once they are or another draft is shown. The names carry the draft they were pasted on, so no
+// render of another one shows them before the effect below has cleared them.
 function useUntaken(enabled: boolean, owner: unknown, shown: unknown): Untaken {
-  const [untaken, setUntaken] = useState<readonly string[]>(NO_NAMES);
+  const [held, setHeld] = useState<{
+    readonly names: readonly string[];
+    readonly owner: unknown;
+    readonly shown: unknown;
+  }>();
   useEffect(() => {
-    setUntaken(NO_NAMES);
+    setHeld(undefined);
   }, [enabled, owner, shown]);
-  const refuseUntaken = useCallback((added: readonly File[]): void => {
-    if (added.length === 0) return;
-    reportClientDiagnostic(
-      `[keiko] coding workbench composer takes no files, refused: ${String(added.length)}`,
-    );
-    setUntaken(added.map(({ name }) => name));
-  }, []);
-  const forgetUntaken = useCallback((): void => setUntaken(NO_NAMES), []);
-  return { untaken, refuseUntaken, forgetUntaken };
+  const refuseUntaken = useCallback(
+    (added: readonly File[]): void => {
+      if (added.length === 0) return;
+      reportClientDiagnostic(
+        `[keiko] coding workbench composer takes no files, refused: ${String(added.length)}`,
+      );
+      setHeld({ names: added.map(({ name }) => name), owner, shown });
+    },
+    [owner, shown],
+  );
+  const forgetUntaken = useCallback((): void => setHeld(undefined), []);
+  const ofThisDraft = held !== undefined && held.owner === owner && held.shown === shown;
+  return { untaken: ofThisDraft ? held.names : NO_NAMES, refuseUntaken, forgetUntaken };
 }
 
 // The pasted files that were not taken are named while that holds, the draft's own refusal after it.

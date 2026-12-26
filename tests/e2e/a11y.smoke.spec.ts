@@ -471,6 +471,8 @@ for (const { locale, opener } of DIALOG_OPENERS) {
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await page.setViewportSize({ width: 320, height: 256 });
+    // Both actions have to be there, or the geometry below would hold for no button at all.
+    await expect(dialog.locator(".dlg-foot button")).toHaveCount(2);
     // An action counts as reachable when the person can scroll to it: a clipped box does not scroll.
     await expect
       .poll(() =>

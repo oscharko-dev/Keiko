@@ -195,6 +195,29 @@ describe("a refused paste once files are taken again", () => {
   });
 });
 
+describe("a refused paste once another draft is shown", () => {
+  it.each(["owner", "shown"] as const)("is not said in any render of the new %s", (key) => {
+    const seen: (readonly string[])[] = [];
+    const hook = renderHook(
+      ({ draft }: { readonly draft: string }) => {
+        const files = useCodingWorkbenchAttachments({
+          enabled: false,
+          model: IMAGE_MODEL,
+          [key]: draft,
+        });
+        if (draft === "next") seen.push(files.refused);
+        return files;
+      },
+      { initialProps: { draft: "first" } },
+    );
+    act(() => hook.result.current.add([png("aside.png")]));
+    expect(hook.result.current.refused).toEqual(["aside.png"]);
+    hook.rerender({ draft: "next" });
+    expect(seen.flat()).toEqual([]);
+    expect(seen.length).toBeGreaterThan(0);
+  });
+});
+
 describe("a refused send after a refused paste", () => {
   it("is the refusal that is shown", () => {
     const hook = renderHook(() =>
