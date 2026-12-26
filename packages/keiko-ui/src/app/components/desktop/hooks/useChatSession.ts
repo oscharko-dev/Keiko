@@ -1970,6 +1970,8 @@ export interface UseChatSessionResult {
   sayBrowserWait?: (() => void) | undefined;
   clearNotice?: (() => void) | undefined;
   setDraft: (value: string) => number | void;
+  /** Counts typing as the newest edit at once, without drawing it; `setDraft` draws it. */
+  noteDraft: (value: string) => number;
   setSelectedModel: (id: string) => void;
   // Optional `title` names the fresh conversation (e.g. from the New-Chat-window dialog);
   // blank/whitespace falls back to DEFAULT_CHAT_TITLE.
@@ -4202,7 +4204,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     draftRevisionRef.current += 1;
   }, []);
   const chatDraft = useChatDraft(state.activeChat?.id, onDraftReplaced);
-  const { text: storedDraft, setText: setDraftState } = chatDraft;
+  const { text: storedDraft, setText: setDraftState, noteText: noteDraftState } = chatDraft;
   // Hide the submitted revision immediately, but leave the private draft intact until the
   // server confirms admission. A new edit or a remote replacement always wins.
   const [submittedDraft, setSubmittedDraft] = useState<SubmittedDraft>();
@@ -4219,6 +4221,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       return draftRevisionRef.current;
     },
     [setDraftState],
+  );
+  const noteDraft = useCallback(
+    (value: string): number => {
+      draftRevisionRef.current += 1;
+      noteDraftState(value);
+      return draftRevisionRef.current;
+    },
+    [noteDraftState],
   );
   const [loading, setLoading] = useState(true);
   // Issue #152 — lifecycle is the source of truth; `sending` is derived.
@@ -7272,6 +7282,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       sayBrowserWait,
       clearNotice,
       setDraft,
+      noteDraft,
       setSelectedModel,
       openNewChat,
       openProject,
@@ -7326,6 +7337,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       draftState,
       draftRevision,
       setDraft,
+      noteDraft,
       loading,
       sending,
       sendStatus,

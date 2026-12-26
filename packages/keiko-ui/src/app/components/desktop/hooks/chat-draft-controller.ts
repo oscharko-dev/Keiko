@@ -24,6 +24,19 @@ export class ChatDraftController {
   }
 
   setText(chatId: string, text: string): void {
+    this.noteText(chatId, text);
+    const entry = this.entry(chatId);
+    if (!entry.unannounced) return;
+    entry.unannounced = false;
+    this.changed();
+  }
+
+  /**
+   * Records typing at once, without drawing the window again. An editor that hands over its text in
+   * frames calls this for every edit, so no saved draft that arrives between two frames can take the
+   * place of what the person just typed.
+   */
+  noteText(chatId: string, text: string): void {
     const entry = this.entry(chatId);
     if (entry.text === text) return;
     entry.text = text;
@@ -32,7 +45,7 @@ export class ChatDraftController {
     const failed =
       entry.phase === "failed" || entry.phase === "unavailable" || entry.phase === "load-failed";
     if (!failed) entry.phase = entry.conflict ? "conflict" : "unsaved";
-    this.changed();
+    entry.unannounced = true;
     if (entry.phase === "unsaved") this.schedule(chatId, entry);
   }
 

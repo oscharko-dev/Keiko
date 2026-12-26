@@ -514,6 +514,9 @@ it("keeps a pending write approval open past the tool's work budget and ends it 
     await vi.advanceTimersByTimeAsync(ATLASSIAN_ACTION_APPROVAL_TTL_MS);
     await pending;
     expect(approval()).toBe("expired");
+    expect(
+      f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.result,
+    ).toMatchObject({ status: "denied", effectStarted: false });
     expect(f.effects).toEqual([]);
   } finally {
     vi.useRealTimers();
@@ -533,6 +536,9 @@ it("revokes a pending write approval when its actual connection closes without a
   expect(
     f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.approval?.state,
   ).toBe("revoked");
+  expect(
+    f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.result,
+  ).toMatchObject({ status: "denied", effectStarted: false });
 });
 
 // Codex review #7: a server whose tool list moves only stops new calls. A call it already received
@@ -665,6 +671,27 @@ async function decide(
     )
   ).status;
 }
+
+// The Chat's progress step reads this proof: the envelope says the declined call never started.
+it("settles a declined write as never started, without a journal entry or an outcome", async () => {
+  const f = fixture(true);
+  const pending = send(f);
+  void pending.catch(() => undefined);
+  const approval = await pendingWrite(f);
+  expect(await decide(f, approval, "reject")).toBe(200);
+  expect((await pending).status).toBe(200);
+  expect(f.effects).toEqual([]);
+  expect(f.deps.store.chatToolMutations?.find(approval.invocationId)).toBeUndefined();
+  const exchange = f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0];
+  expect(exchange?.approval?.state).toBe("rejected");
+  expect(exchange?.mutationOutcome).toBeUndefined();
+  expect(exchange?.result).toMatchObject({
+    status: "denied",
+    reason: "approval-rejected",
+    effectStarted: false,
+    data: null,
+  });
+});
 
 async function askedAfterApprovedCall(
   f: ReturnType<typeof fixture>,

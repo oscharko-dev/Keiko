@@ -1035,7 +1035,8 @@ const READ_CREDENTIAL_FAILURES = {
     upstreamReadFailure(403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "100" }),
   "redirect-refused": (): Response =>
     upstreamReadFailure(302, { location: "https://forge.example.test" }),
-  "repository-unavailable": (): Response => upstreamReadFailure(404),
+  // A 404 for one pull request says nothing about its repository.
+  "github-target-not-found": (): Response => upstreamReadFailure(404),
   "secondary-rate-limit": (): Response => upstreamReadFailure(429, { "retry-after": "5" }),
   "sso-authorization-required": (): Response =>
     upstreamReadFailure(403, { "x-github-sso": "required" }),
@@ -1054,7 +1055,11 @@ const READ_CREDENTIAL_FAILURES = {
       { status: 403, headers: { "x-fixture-private": GITHUB_TOKEN } },
     ),
 } satisfies Record<
-  Exclude<GitHubConnectionFailureReason, "not-github-api" | "unsupported-enterprise-server">,
+  | Exclude<
+      GitHubConnectionFailureReason,
+      "not-github-api" | "repository-unavailable" | "unsupported-enterprise-server"
+    >
+  | "github-target-not-found",
   () => Response
 >;
 
@@ -1094,6 +1099,30 @@ describe("GitHub Pods on the ordinary Chat route", () => {
       }
     },
   );
+
+  // A list names nothing that could be missing, so its 404 is about the repository.
+  it.each([
+    ["github_pull_requests", "pulls", "github.operation.read"],
+    ["github_branches", "branches", "github.branches"],
+    ["github_releases", "releases", "github.releases"],
+    ["github_commits", "commits", "github.commits"],
+  ])("says the repository is unavailable when %s is not found", async (operation, list, op) => {
+    const f = await fixture({
+      actions: [{ name: COMPACT_READ, arguments: { operation } }],
+      githubReply: ({ pathname }) =>
+        pathname === `${PRIMARY_ROUTE}/${list}` ? upstreamReadFailure(404) : undefined,
+    });
+    expect((await send(f, "Read the list")).status).toBe(200);
+    expect(f.github).toHaveBeenCalledTimes(1);
+    const reason = "repository-unavailable";
+    const user = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user");
+    expect(user?.toolTranscript?.exchanges[0]?.result?.data).toMatchObject({
+      outcome: "refused",
+      reason,
+    });
+    const event = f.activity.events.find((entry) => entry.op === op);
+    expect(event).toMatchObject({ correlationId: CORRELATION, extra: { reason } });
+  });
 
   it("refuses a file whose decoded content spells the connection token, in Chat, history and evidence", async () => {
     const encoded = Buffer.from(`Synthetic settings\nvalue=${GITHUB_TOKEN}\n`).toString("base64");

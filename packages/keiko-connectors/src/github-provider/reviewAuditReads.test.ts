@@ -7,7 +7,8 @@ const repository = { id: 8, owner: "team", name: "product" };
 const PULL: GitHubAuditPull = { number: 4, reviews: [], reviewsTruncated: false };
 
 function reply(body: unknown, status = 200, more = false): GitHubHttpReadResult {
-  return { kind: "response", status, headers: new Headers(), body, more };
+  // The dismissal events are read below one pull request, so the transport names that item.
+  return { kind: "response", status, headers: new Headers(), body, more, insideRepository: true };
 }
 
 describe("why a pull request's dismissal events were not read (#4659)", () => {
@@ -20,7 +21,7 @@ describe("why a pull request's dismissal events were not read (#4659)", () => {
     [
       "a missing issue",
       (): GitHubHttpReadResult => reply({}, 404),
-      { reason: "refused", refusal: "repository-unavailable" },
+      { reason: "refused", refusal: "github-target-not-found" },
     ],
     [
       "a page GitHub still holds past the bound",

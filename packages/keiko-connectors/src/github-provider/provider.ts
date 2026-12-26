@@ -14,6 +14,7 @@ import { GitHubConnectionStorageError } from "../github-connection-custody.js";
 import type { GitHubConnectionEndpoints } from "../github-connection-url.js";
 import {
   githubResponseFailure,
+  githubTargetFailure,
   type GitHubProbeResponse,
   type GitHubProbeResult,
 } from "../github-connection-verification.js";
@@ -223,7 +224,7 @@ function observedRemoteFailure(
     (response.status === 406 || response.status === 422)
   )
     return refusal("github-diff-unavailable", { nativeRefused: true });
-  const failure = githubResponseFailure(response);
+  const failure = githubTargetFailure(response);
   if (failure === undefined) return undefined;
   if (failure.reason === "primary-rate-limit" || failure.reason === "secondary-rate-limit") {
     const { status: _status, reason, ...hints } = failure;

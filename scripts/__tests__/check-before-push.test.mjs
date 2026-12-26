@@ -20,6 +20,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   LEFT_OUT,
+  OTHER_STEPS,
+  otherSteps,
+  otherStepReasons,
   gitIn as checkGit,
   main,
   plan,
@@ -338,6 +341,23 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain("1 other commands of the Linux jobs");
     // It is no workflow command, so no list of those would name it.
     expect(printed).toContain("SonarSource's analyzer (npm run gates:sonar, needs Docker)");
+  }, 30_000);
+
+  it("lists each other step once, with its reason or as unlisted, and says so under NOT RUN", async () => {
+    checkout();
+    const step = { name: "Scan", run: "scanner ." };
+    const jobs = { b: { "runs-on": "ubuntu-latest", steps: [step, step] } };
+    const added = JSON.stringify({ on: { pull_request: {} }, jobs });
+    writeFileSync(join(root, ".github", "workflows", "more.yml"), added);
+    git("add", ".");
+    commitSigned();
+    await main(["--list"], root);
+    expect(printed.match(/^step {6}b\/Scan: not listed in scripts/gmu)).toHaveLength(1);
+    printed = "";
+    await main([], root);
+    expect(printed).toContain(
+      "the run steps without an npm or node command except the secret scan",
+    );
   }, 30_000);
 
   it("is red without a review record, and only hints for a contributor", async () => {
@@ -957,6 +977,17 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(ended).toBeGreaterThan(0);
   }, 60_000);
 
+  it("is red for a step that is neither npm nor node and not listed", async () => {
+    checkout();
+    const added =
+      "on: [pull_request]\njobs:\n  scan:\n    runs-on: windows-2025\n    steps: [{ name: New, run: newscanner . }]\n";
+    writeFileSync(join(root, ".github", "workflows", "new-scan.yml"), added);
+    git("add", ".");
+    commitSigned();
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("scan/New: not listed");
+  }, 30_000);
+
   it("is red when the secret scan is red, and says when ci.yml has none", async () => {
     checkout();
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
@@ -1139,5 +1170,24 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(await main(["--list"], root)).toBe(0);
     expect(printed).toContain("run       npm run check:a");
     expect(printed).toContain("left out  npm run lint");
+  });
+});
+
+describe("the workflow steps that are neither npm nor node", () => {
+  it("lists exactly those of this repository", () => {
+    const folder = join(process.cwd(), ".github", "workflows");
+    const files = readdirSync(folder).map((name) => readFileSync(join(folder, name), "utf8"));
+    const steps = otherSteps(files);
+    expect(otherStepReasons(steps).filter(({ reason }) => reason === undefined)).toEqual([]);
+    const listed = Object.values(OTHER_STEPS).flat();
+    expect(listed.filter((step) => !steps.includes(step))).toEqual([]);
+  });
+
+  it("finds each listed key in one workflow only", () => {
+    const folder = join(process.cwd(), ".github", "workflows");
+    const found = readdirSync(folder).flatMap((name) =>
+      otherSteps([readFileSync(join(folder, name), "utf8")]),
+    );
+    expect(found.filter((step, index) => found.indexOf(step) !== index)).toEqual([]);
   });
 });

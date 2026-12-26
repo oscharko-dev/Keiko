@@ -62,6 +62,7 @@ const GITHUB_READ = defineActivityLogOperation({
         "credential-reflected",
         "github-diff-unavailable",
         "github-response-unavailable",
+        "github-target-not-found",
         "invalid-arguments",
         "github-unavailable",
         "invalid-or-expired-token",

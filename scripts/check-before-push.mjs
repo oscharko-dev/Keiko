@@ -14,7 +14,8 @@
 //
 // The commands are read from the `run` steps of the Linux jobs in the pull_request workflows. A check
 // added there runs here as well when its command has one of the forms in CHECKS. LEFT_OUT names the
-// ones that are too long or need something a checkout does not have. This is not
+// ones that are too long or need something a checkout does not have. OTHER_STEPS names every `run`
+// step that holds no npm or node command. This is not
 // the pull request's CI: lint, browsers and the tests under tests/ outside its guard folders run only
 // in `npm run ci:local` and on GitHub, and the result names them as not run.
 
@@ -47,6 +48,88 @@ const PREFIX = /^(?:[!{]|if|then|elif|else|do|while|until|time|[A-Za-z_]\w*=.*)$
 /** Programs that start the command among their own arguments. */
 const WRAPPER = /^(?:command|env|exec|nice|sudo|timeout|xargs)$/u;
 const QUOTED = /"[^"\n]*"|'[^'\n]*'/gu;
+/**
+ * The `run` steps of the pull_request workflows that start neither npm nor node, as `job/step`, by
+ * what happens to them. A step that is not listed turns the check red.
+ */
+export const OTHER_STEPS = Object.freeze({
+  "run here: the pull request's secret scan": [
+    "secret-scan/Install the checksum-pinned Gitleaks OSS binary",
+    "secret-scan/Reject secrets introduced anywhere in the pull-request history",
+    "secret-scan/Reject secrets the squash merge would introduce",
+  ],
+  "prepares the runner or fetches its tools; it judges nothing": [
+    "change-scope/Read the exact Node pin from the checked-out toolchain gate",
+    "change-scope/Fetch the pull-request candidate as data for the base selector",
+    "coverage-first/true",
+    "coverage-packages/Fetch the history after a failed restore",
+    "coverage-ui/Fetch the history after a failed restore",
+    "coverage-scripts/Fetch the history after a failed restore",
+    "coverage-sonar/Discard the shard blobs now that the merged coverage exists",
+    "coverage-sonar/Resolve project version for SonarCloud",
+    "coverage-sonar/Download Sonar Scanner CLI",
+    "portable-secure-read/Install the pinned Windows runtime toolchain",
+    "cross-platform-smoke/Put the Windows install smoke on the fast drive",
+    "cross-platform-smoke/Install the pinned Windows runtime toolchain",
+    "cross-platform-smoke/Restore the stock container access of the hosted Windows image",
+    "firefox-smoke/Report whether a browser engine can see this change",
+    "webkit-smoke/Report whether a browser engine can see this change",
+    "qualify/Verify checked-out commit",
+    "repository-relay/Show the Maven and Java the builds use",
+    "qualify-npm-runtime/Restore the stock container access of the hosted Windows image",
+    "standard-account-forms/Verify checked-out commit",
+    "standard-account-forms/Mark the moment before the standard account acts",
+    "standard-account-forms/Collect the evidence",
+    "attest-release-files/Verify checked-out commit",
+    "stage/Verify checked-out commit",
+    "stage/Install the pinned Windows runtime toolchain",
+    "secure-read-harness/Verify checked-out commit",
+    "secure-read-harness/Install the pinned Windows runtime toolchain",
+    "release-inputs/Verify checked-out commit",
+    "assemble/Discard the partial staged artifacts of the bounded first attempt",
+    "assemble/Create the clean release bundle root",
+    "stage-npm-root/Verify checked-out commit",
+    "stage-npm-root/Record the staged tarball digest",
+    "governed-checks/Restore the stock container access of the hosted Windows image",
+    "governed-checks/Hide the container runtimes",
+    "verify/Verify checked-out commit",
+    "verify/Install approved Windows runtime toolchain",
+    "workflow-hygiene/Download and verify actionlint",
+  ],
+  "GitHub only: it judges results of other jobs or GitHub's own event": [
+    "protected-branch-gate/Confirm dev branch gate",
+    "coverage-sonar/Require every coverage suite to have executed",
+    "coverage-sonar/Verify every package coverage shard delivered its evidence",
+    "coverage-sonar/Add proven scoped package blobs to the complement",
+    "coverage-sonar/Verify every script coverage shard delivered its evidence",
+    "portable-secure-read/Proven for this exact tree",
+    "ci/Aggregate required CI results fail closed",
+    "build-scan-sbom-smoke/Fail on drifted updater UI evidence",
+    "ui/Require verified-tree resolution",
+    "ui-journeys/Require verified-tree resolution",
+    "only-dev-may-merge-to-main/Confirm promotion source",
+    "rehearsal-readiness/Fail a re-run that no longer owns a build",
+  ],
+  "not run here: it needs Docker; npm run gates:sonar runs it": [
+    "sonar-early/Report Sonar findings on new lines",
+  ],
+  "GitHub only: it sends the analysis to SonarCloud": [
+    "coverage-sonar/SonarCloud CI-based analysis (ADR-0131 / ADR-0134)",
+  ],
+  "not run here: a shell search over the workflow files": [
+    "workflow-hygiene/Assert all action references are pinned to 40-hex SHAs",
+  ],
+  "not run here: this check does not run actionlint; npm run ci:local does": [
+    "workflow-hygiene/Run actionlint",
+  ],
+  "GitHub only: it needs the hosted macOS or Windows runner": [
+    "cross-platform-smoke/Verify the same Windows checks as a standard user",
+    "published-install/Execute the pinned published CLI with npx",
+    "standard-account-forms/Check that nothing outside the account's own folders was created or changed",
+    "verify/Run Windows runtime toolchain installer fixtures",
+  ],
+});
+
 const CHECKS = [
   /^npm (?:--workspace \S+ )?run (?:-s )?(?:check:|verify:|typecheck|format:check)/u,
   /^node (?:--\S+ )*scripts\/(?:check-|run-npm-audit)/u,
@@ -130,6 +213,26 @@ function commandsOf(script) {
 export function workflowCommands(files) {
   const steps = pullRequestJobs(files).flatMap((job) => job.steps);
   return [...new Set(steps.flatMap(({ run = "" }) => commandsOf(run)))];
+}
+
+/** The `job/step` names of the `run` steps in which this command finds no npm or node command. */
+export function otherSteps(files) {
+  const jobs = files
+    .map((source) => parse(source))
+    .filter((workflow) => pullRequestTrigger(workflow) !== undefined)
+    .flatMap(({ jobs: all }) => Object.entries(all));
+  const names = jobs.flatMap(([job, { steps = [] }]) =>
+    steps
+      .filter(({ run }) => run !== undefined && commandsOf(run).length === 0)
+      .map(({ name, run }) => `${job}/${name ?? run.trim().split("\n", 1)[0]}`),
+  );
+  return [...new Set(names)];
+}
+
+/** The listed reason of each such step, or none for a step the table does not know. */
+export function otherStepReasons(steps) {
+  const listed = Object.entries(OTHER_STEPS);
+  return steps.map((step) => ({ step, reason: listed.find(([, all]) => all.includes(step))?.[0] }));
 }
 
 /** The commands that no step runs without a GitHub token or a secret: they ask a service. */
@@ -341,7 +444,13 @@ function runReviewRecord(base, { cwd }) {
   return result.code === 0 ? [] : [REVIEW_RECORD];
 }
 
-function printPlan({ run, leftOut }, { reading, others, marked }, { suites, untested }) {
+const UNLISTED = "not listed in scripts/check-before-push.mjs (OTHER_STEPS)";
+
+function printSteps(steps = []) {
+  for (const { step, reason } of steps) console.log(`step      ${step}: ${reason ?? UNLISTED}`);
+}
+
+function printPlan({ run, leftOut, steps }, { reading, others, marked }, { suites, untested }) {
   for (const own of [REVIEW_RECORD, SECRET_SCAN]) console.log(`run       ${own}`);
   for (const command of [...PREPARATION, ...run]) console.log(`run       ${command}`);
   const count = `${String(reading.length + marked.length)} test files that only read the repository`;
@@ -351,6 +460,7 @@ function printPlan({ run, leftOut }, { reading, others, marked }, { suites, unte
   for (const { label } of suites ?? []) console.log(`run       ${label}`);
   if (untested !== undefined) console.log(`left out  ${untested}`);
   for (const { command, reason } of leftOut) console.log(`left out  ${command}: ${reason}`);
+  printSteps(steps);
   for (const file of others) console.log(`left out  ${file}: it uses programs or sockets`);
 }
 
@@ -433,6 +543,9 @@ function notRun({ leftOut, affected, untested }) {
     "SonarSource's analyzer (npm run gates:sonar, needs Docker): check:sonar-rules holds only a " +
       "part of its rules",
     `${String(leftOut.length)} other commands of the Linux jobs (--list)`,
+    "the run steps without an npm or node command except the secret scan, each with its reason " +
+      "(--list); steps that use an action and the npm and node steps of the macOS and Windows jobs " +
+      "are not listed",
   ].filter(Boolean);
 }
 
@@ -521,6 +634,7 @@ export async function main(argv, cwd, { machine = machineProblems } = {}) {
   const workflows = readWorkflows(cwd);
   const online = serviceCommands(workflows);
   const planned = plan(workflowCommands(workflows), process.arch, online);
+  planned.steps = otherStepReasons(otherSteps(workflows));
   const git = gitIn(cwd);
   const elsewhere = argv.includes(WITHOUT_SUITES);
   if (argv.includes("--list")) {
@@ -588,6 +702,8 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   const early = alone.filter((command) => !later.includes(command));
   // First: they take seconds, and need no build.
   const failed = runReviewRecord(base, context);
+  const unlisted = planned.steps.filter(({ reason }) => reason === undefined);
+  failed.push(...unlisted.map(({ step }) => `${step}: ${UNLISTED}`));
   failed.push(
     ...runSecretScan(base, context),
     ...(await runAll([...PREPARATION, ...early], context, 1)),

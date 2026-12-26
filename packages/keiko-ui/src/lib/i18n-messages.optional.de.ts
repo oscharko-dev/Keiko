@@ -3459,6 +3459,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "GitHub hat Anfragen begrenzt. Versuche es nach dem Zurücksetzen des Limits erneut.",
   "githubResults.repositoryUnavailable":
     "Der GitHub-Token hat keinen Zugriff auf dieses Repository.",
+  "githubResults.targetNotFound":
+    "GitHub hat das nicht gefunden. Es existiert nicht, oder dieses Token darf es nicht sehen.",
   "githubResults.ssoRequired":
     "Die Organisation verlangt Single Sign-on. Ein klassisches Token autorisierst du dafür so: Öffne in GitHub Settings, Developer settings, Personal access tokens, wähle dieses Token, wähle Configure SSO und autorisiere die Organisation. Ein feingranulares Token wird beim Erstellen autorisiert: Erstelle ein neues mit der Organisation als Resource owner.",
   "githubResults.githubUnavailable":

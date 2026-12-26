@@ -1348,6 +1348,47 @@ describe("the dry run before approval", () => {
       expect(await f.run()).toBeUndefined();
     });
 
+    it("leaves the type of a parent in the draft to the create when the template names the field", async () => {
+      const underStory = PERMISSIVE_STORY.replace(
+        "summaryMinLength: 1",
+        "parentField: Epic Link\nparentIssueTypes: [Story]",
+      );
+      const fields = [{ ...field("customfield_10014", "string"), name: "Epic Link" }];
+      const under = (ref: string, parent: Record<string, unknown>): Record<string, unknown> => ({
+        ...item(ref, "text"),
+        parent: { fieldId: "customfield_10014", ...parent },
+      });
+      const run = (...items: readonly Record<string, unknown>[]): Promise<unknown> => {
+        const f = preflight(underStory, { items }, "jira.draft", { fields });
+        const jira = f.http.getMockImplementation();
+        f.http.mockImplementation((request) =>
+          new URL(request.url).pathname.endsWith("/issue/SYN-3") || jira === undefined
+            ? Promise.resolve(
+                response({
+                  id: "20003",
+                  key: "SYN-3",
+                  fields: { issuetype: { id: "10001", name: "Story" } },
+                }),
+              )
+            : jira(request),
+        );
+        return f.run();
+      };
+      const root = under("root", { issueKey: "SYN-3" });
+      expect(await run(root, under("child", { ref: "root" }))).toBeUndefined();
+      // An existing parent that cannot be read still refuses, in the template's own words.
+      expect(await run(root, under("child", { issueKey: "SYN-404" }))).toMatchObject({
+        items: [
+          {
+            ref: "child",
+            violations: [
+              { ruleId: "template-unreadable", subject: "Epic Link", template: "SYN/Story" },
+            ],
+          },
+        ],
+      });
+    });
+
     it("reads one issue type's fields once however large the draft, and no item", async () => {
       const f = preflight(
         PERMISSIVE_STORY,

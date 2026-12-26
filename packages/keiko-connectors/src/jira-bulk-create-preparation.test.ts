@@ -126,7 +126,12 @@ describe("bulk reuses the actual individual create admission owner", () => {
     native.controls.duplicateExists = true;
     expect(
       await executeJiraBulkCreate("jira.create-issues", ARGS, native.request, native.ports),
-    ).toMatchObject({ ok: false, reason: "conflict" });
+    ).toMatchObject({
+      ok: false,
+      reason: "conflict",
+      // The card shows this sentence, so it states the fact and never instructs the model.
+      detail: { messages: [expect.stringMatching(/ already exists .* Nothing was created\.$/u)] },
+    });
     expect(native.snapshot()).toEqual({ effects: 0 });
   });
   it("preserves 99 user labels and a searchable identity in each bulk item", async () => {

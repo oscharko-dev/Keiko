@@ -74,6 +74,8 @@ warn); the evidence itself is renewed on its reference environment
 then the slow checks that have not (formatting, the supply chain, the native type check).
 After the first stage it says what is red and what is still unchecked.
 
+A `run` step that runs neither npm nor node is listed by job and step name in `OTHER_STEPS` of `scripts/check-before-push.mjs`, with what happens to it. Such a step that is not listed turns the check red.
+
 Before anything runs, it asks the machine for what will be needed, and checks nothing while something is
 missing. For the evaluation and the package tests that is a sandbox: bubblewrap on Linux, else Docker
 when it answers, else Podman. The runtime must answer, and Docker must be a local one. macOS's

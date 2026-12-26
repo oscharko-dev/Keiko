@@ -88,6 +88,7 @@ const FILE_PAGE_SIZE = "30";
 /** These refusals leave the rest of the context readable; any other ends the read. */
 const DEGRADABLE: ReadonlySet<GitHubReadRefusal> = new Set([
   "access-forbidden",
+  "github-target-not-found",
   "missing-permission",
   "repository-unavailable",
 ]);

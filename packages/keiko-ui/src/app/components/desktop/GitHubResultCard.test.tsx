@@ -376,6 +376,20 @@ it.each([
   expect(screen.getByText(text)).toBeVisible();
 });
 
+it.each([
+  ["github_read", identity.toolRef.canonicalId],
+  ["github_write", "keiko.github.write" as CanonicalToolId],
+])("does not blame the repository when GitHub found no such target (%s)", (name, canonicalId) => {
+  const operation = name === "github_write" ? "github.comment-issue" : "github.pull-request";
+  const refused = refusalExchange(
+    { operation, outcome: "refused", reason: "github-target-not-found" },
+    canonicalId,
+  );
+  renderTranscript({ ...refused, call: { ...call, name } });
+  expect(screen.getByText(/GitHub did not find this\. It does not exist, or/u)).toBeVisible();
+  expect(screen.queryByText(/cannot reach this repository/u)).toBeNull();
+});
+
 it("presents only the verified merge blockers in plain language", () => {
   const refused = refusalExchange(
     {
