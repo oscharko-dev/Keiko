@@ -49,7 +49,7 @@ described in the [release policy](docs/release/release-policy.md).
 ### Known limits
 
 - On Linux, Keiko from npm has no Coding Workbench; it runs on Windows (x64) and macOS. #4974
-- On Windows, the first Workbench task after Keiko starts takes about 5 seconds longer to begin than in 1.9.1: on average about 23 instead of 19 seconds, measured with five Workbenches starting at once, on the same five Windows 11 test computers with both versions (19 runs). The cause is not proven yet. #4931
+- On Windows, the first Workbench task after Keiko starts takes about 5 seconds longer to begin than in 1.9.1: on average about 23 instead of 19 seconds, measured with five Workbenches starting at once, on the same five Windows 11 test computers with 1.9.1 and 1.10.0 (19 runs). The cause is not proven yet. #4931
 - In the Git window, pushing a branch and creating or changing a pull request work only while exactly one Coding Workbench task is running, and only in the folder of that task. After the task has ended, push with your usual Git program. #4931
 - On Windows without a container runtime, `keiko verify` checks a private copy of the project: files a build writes are not kept. #4842
 - When you change the model for new Chats in another browser window, Settings shows it only after you open or reload Settings again. #4842
