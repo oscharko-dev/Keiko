@@ -49,6 +49,13 @@ div:has(> .cmpComposerInputStack) {
     outline: var(--focus-w) solid Highlight;
     outline-offset: var(--space-1);
   }
+  /* The frame shows the focus of the field inside it, so the field gets no second ring. */
+  :root[data-input-modality="keyboard"]
+    .cmpComposerBox:not([data-voice-aura="on"])
+    .cmpComposerInputStack
+    :is([contenteditable], textarea):focus-visible {
+    outline: none !important;
+  }
 }
 
 .cmpComposerFooter.cmpComposerFooter {

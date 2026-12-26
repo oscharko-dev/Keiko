@@ -570,7 +570,8 @@ input.number-control-input {
    the reference site's .kx-win/.card. Inert outside forced-colors mode. */
 @media (forced-colors: active) {
   :focus-visible {
-    outline: 3px solid Highlight;
+    /* A component may replace the ring with a fill or shadow; neither is drawn here. */
+    outline: 3px solid Highlight !important;
     outline-offset: 2px;
     box-shadow: none;
   }
@@ -4854,55 +4855,65 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
    pointer-events: auto is set explicitly so the user can grab a port
    even mid-transition. The hover/focus rules also bump opacity so the
    port stays visible while the user is actually interacting with it. */
+/* The button is the 24 px target (WCAG 2.5.8); the 13 px dot is drawn inside it. */
 .win-port {
   position: absolute;
   z-index: var(--z-canvas-window-active);
-  width: 13px;
-  height: 13px;
-  display: block;
-  inline-size: 13px;
-  block-size: 13px;
-  min-inline-size: 13px;
-  min-block-size: 13px;
-  max-inline-size: 13px;
-  max-block-size: 13px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  max-inline-size: 24px;
+  max-block-size: 24px;
   aspect-ratio: 1 / 1;
   padding: 0;
+  border: 0;
   border-radius: 50%;
   -webkit-appearance: none;
   appearance: none;
-  background: var(--surface-primary);
-  border: 2px solid var(--accent);
-  box-sizing: border-box;
+  background: transparent;
   line-height: 0;
   opacity: 0;
   transform: translate(-50%, -50%);
   cursor: crosshair;
-  transition:
-    opacity var(--dur-fast),
-    box-shadow var(--dur-fast);
+  transition: opacity var(--dur-fast);
   pointer-events: auto;
+}
+.win-port::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--surface-primary);
+  border: 2px solid var(--accent);
+  transition: box-shadow var(--dur-fast);
 }
 .window:hover .win-port,
 .window[data-conn] .win-port {
   opacity: 1;
 }
 .win-port:hover {
-  box-shadow: 0 0 0 4px var(--accent-glow);
   opacity: 1;
+}
+.win-port:hover::before {
+  box-shadow: 0 0 0 4px var(--accent-glow);
 }
 .win-port:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-ring);
-  outline-offset: 3px;
+  outline-offset: -2px;
   opacity: 1;
 }
 /* Source-port pulse while connecting — signals which port started the flow */
 .workspace[data-connecting="true"] .window[data-conn="source"] .win-port {
   opacity: 1;
-  animation: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .workspace[data-connecting="true"] .window[data-conn="source"] .win-port {
+  .workspace[data-connecting="true"] .window[data-conn="source"] .win-port::before {
     animation: port-pulse 1s ease-in-out infinite;
   }
 }
@@ -6888,6 +6899,8 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   inset: 0;
   z-index: 99999;
   display: grid;
+  /* The column follows the window, not the widest dialog: at 320 px the actions stay inside. */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 24px;
   background: oklch(0.1 0.004 160 / 0.55);
@@ -6912,6 +6925,20 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
 }
 .dlg-overlay.in .dlg {
   transform: none;
+}
+/* A low window (400 % zoom) has no room for a fixed head and foot: the dialog scrolls as a whole. */
+@media (max-height: 30rem) {
+  .dlg-overlay {
+    padding: 8px;
+  }
+  .dlg {
+    max-height: 100%;
+    overflow-y: auto;
+  }
+  .dlg .dlg-body {
+    flex: none;
+    overflow: visible;
+  }
 }
 /* WCAG 2.3.3 — dialog entry transitions only run when the user has not requested reduced motion */
 @media (prefers-reduced-motion: no-preference) {
@@ -7041,6 +7068,7 @@ select.dlg-input {
 }
 .dlg-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 9px;
   padding: 14px 18px 18px;
@@ -18100,21 +18128,11 @@ button.figma-view-preview {
   min-height: 0;
 }
 
-/* ==== uiux-fix F031: window chrome — port hit-targets, header truncation (C062/C063/C122) ==== */
+/* ==== uiux-fix F031: window chrome — header truncation (C062/C063) ==== */
 
 /* C063 — maximized windows drop the body radius retained by the base .win-body rule. */
 .window[data-max="true"] .win-body {
   border-radius: 0;
-}
-
-/* C122 — invisible >=24px hit area (25x25) around the 13px port dot (WCAG 2.5.8).
-   Visual size and connect mechanics unchanged; .win-port z-index 20 already wins
-   over the .wz resize strips (z-index 6) where they overlap. */
-.win-port::after {
-  content: "";
-  position: absolute;
-  inset: -6px;
-  border-radius: 50%;
 }
 
 /* C062 — title truncation lives in the base .win-title rule; controls never shrink. */
@@ -18883,7 +18901,7 @@ button.figma-view-preview {
 [data-theme="light"] .conn-particle {
   fill: var(--accent-text);
 }
-[data-theme="light"] .win-port {
+[data-theme="light"] .win-port::before {
   border-color: var(--accent-text);
 }
 

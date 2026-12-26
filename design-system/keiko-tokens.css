@@ -315,7 +315,8 @@
    sure the focus ring and card edges survive the colour override. */
 @media (forced-colors: active) {
   :focus-visible {
-    outline: 3px solid Highlight;
+    /* A component may replace the ring with a fill or shadow; neither is drawn here. */
+    outline: 3px solid Highlight !important;
     outline-offset: 2px;
     box-shadow: none;
   }

@@ -29,6 +29,9 @@ const PANEL_STYLE: CSSProperties = {
   flexDirection: "column",
   gap: "var(--space-4)",
   width: "min(440px, calc(100vw - 48px))",
+  // A low window (400 % zoom) scrolls the panel rather than cutting its actions off.
+  maxHeight: "calc(100vh - 32px)",
+  overflowY: "auto",
   padding: "var(--space-5)",
   border: "1px solid var(--border-subtle)",
   borderRadius: "var(--radius-lg)",
@@ -49,6 +52,8 @@ const DANGER_BTN: CSSProperties = {
 const ACTIONS_STYLE: CSSProperties = {
   display: "flex",
   justifyContent: "flex-end",
+  // Long labels wrap: a row that overflows would be cut off at its start, out of reach.
+  flexWrap: "wrap",
   gap: "var(--space-3)",
 };
 

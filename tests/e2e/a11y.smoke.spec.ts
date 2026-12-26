@@ -450,3 +450,61 @@ for (const theme of A11Y_THEMES) {
     });
   }
 }
+
+// WCAG 1.4.10: 320 CSS pixels is a 1280 px window at 400 % zoom. A dialog that keeps its desktop
+// width there puts its confirming action outside the window, where nobody can reach it. German has
+// the longer labels, so it wraps first.
+const DIALOG_OPENERS = [
+  { locale: "en", opener: "New chat" },
+  { locale: "en", opener: "Files" },
+  { locale: "de", opener: "Neuer Chat" },
+  { locale: "de", opener: "Dateien" },
+] as const;
+for (const { locale, opener } of DIALOG_OPENERS) {
+  test(`the ${opener} dialog (${locale}) stays inside a 320 px window @smoke`, async ({ page }) => {
+    await shellReady(page, "dark");
+    await page.addInitScript((value) => {
+      window.localStorage.setItem("keiko.locale", value);
+    }, locale);
+    await page.reload();
+    await page.locator("nav").getByRole("button", { name: opener, exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 256 });
+    // An action counts as reachable when the person can scroll to it: a clipped box does not scroll.
+    await expect
+      .poll(() =>
+        dialog.locator(".dlg-foot button").evaluateAll(
+          (buttons) =>
+            buttons.filter((button) => {
+              const box = button.closest(".dlg");
+              if (box === null) return true;
+              if (getComputedStyle(box).overflowY === "auto") box.scrollTop = box.scrollHeight;
+              const outer = box.getBoundingClientRect();
+              const inner = button.getBoundingClientRect();
+              return !(
+                inner.left >= 0 &&
+                inner.right <= window.innerWidth &&
+                inner.top >= 0 &&
+                inner.left >= outer.left &&
+                inner.right <= outer.right &&
+                inner.top >= outer.top &&
+                inner.bottom <= Math.min(outer.bottom, window.innerHeight)
+              );
+            }).length,
+        ),
+      )
+      .toBe(0);
+  });
+}
+
+// WCAG 2.5.8: the connect handles draw a 13 px dot, so the button around it carries the target size.
+test("a chat window's connect handles are 24 px targets @smoke", async ({ page, request }) => {
+  await openChatWindow(page, request, "dark");
+  const handles = page.locator(".win-port");
+  await expect(handles.first()).toBeAttached();
+  for (const handle of await handles.all()) {
+    const size = await handle.evaluate((el) => [el.clientWidth, el.clientHeight]);
+    expect(Math.min(...size)).toBeGreaterThanOrEqual(24);
+  }
+});

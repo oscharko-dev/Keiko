@@ -3,7 +3,7 @@
   "epic": 3403,
   "verdict": "PASS",
   "tool": "axe-core 4.14.0",
-  "cssSha256": "796f01839acfb3bf9e0c93c0f31a03592ed40f2c865f40021d20b4e3342a4777",
+  "cssSha256": "262d9598b2eec0708e4fbe5ae47f444a5a164ddc96650742b24066eb76384b2c",
   "sourceProvenanceVersion": 2,
   "sourceFiles": [
     {
@@ -16,7 +16,7 @@
     },
     {
       "path": "design-system/keiko-tokens.css",
-      "sha256": "ebb2520ea5c85953b5dca237026e917330884b0e4639f68e93f8d82608a1681d"
+      "sha256": "2828e1262d313f177c6fcc1560823b44a05b3f2e305a161be72a4c1a1de3660b"
     },
     {
       "path": "design-system/keiko-semantic-tokens.css",
@@ -40,7 +40,7 @@
     },
     {
       "path": "design-system/keiko-inputs.css",
-      "sha256": "1051fad455b2a230e130054e6e36bc6f06a8600799a71139bba3a17b13a81408"
+      "sha256": "740fc433aeb501e4028632d3a3464955c6d0301924341f8a5e9b5492da506629"
     },
     {
       "path": "design-system/keiko-nav.css",
@@ -84,11 +84,11 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "796f01839acfb3bf9e0c93c0f31a03592ed40f2c865f40021d20b4e3342a4777"
+      "sha256": "262d9598b2eec0708e4fbe5ae47f444a5a164ddc96650742b24066eb76384b2c"
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
-      "sha256": "af2f5445de5e53be2d2cdd832bbd32f196b6956046456bf8cc16ccacd2ad56ba"
+      "sha256": "c91cab57f162b9df2ab1bc8b2c6cb8df85692c2ccec26cfb1b33de0461cf501d"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.de.ts",
@@ -100,11 +100,11 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "72a3a82238c60715048b95bec986fdf33e0f4eb26834355ebfbe7627eeb6bb54"
+      "sha256": "4ae07bb6ea3eb58ac317c622937489a6c63440c258de72e6fada96a899c4e670"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "b527e937d70fd7b4483ecdca06fd51d9aa12d021f63e2102659cfb8173e6b33a"
+      "sha256": "3ddaf5e14aff36e1a27f5b0b44249a7ce0c49cb809facdacac6c14930117df6c"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",

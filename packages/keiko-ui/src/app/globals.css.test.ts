@@ -2797,7 +2797,12 @@ describe("Issue #1292 — focus rings consume the focus-width primitive", () => 
 
 describe("Issue #1292 — forced-colors fallback (WCAG 1.4.3 / Windows High Contrast)", () => {
   it("surfaces the focus ring and card/window/dialog edges in the system palette", () => {
-    const block = cssRule("@media (forced-colors: active) {");
+    // The reference sheets bring forced-colours blocks of their own; this is the product's one, with
+    // the container surfaces.
+    const block =
+      matchingStyleNodes(css, "@media (forced-colors: active) {", 0)
+        .map(String)
+        .find((each) => each.includes(".window")) ?? "";
     expect(block).toContain("outline: 3px solid Highlight");
     expect(block).toContain("border: 1px solid CanvasText");
     // targets the product's real container surfaces, not the reference site's classes
