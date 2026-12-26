@@ -246,6 +246,12 @@ private-draft and run-control routes; per-run Coding runtime mutations use
 `CODING_RUNTIME_RUN_NOT_FOUND`. An ordinary missing Chat or Pod does not invalidate the held session
 inspection. A 404 alone never proves missing session authority or a missing resource.
 
+The sign-in announces its new session to the reading windows. The notice and the read recovery, which
+find the same session active afterwards, announce it only when nothing was announced in between: for
+the notice since its last read that found no session or got no answer, for the recovery since its
+last refused attempt or the return it follows. A second announcement would make every window read
+again and hold back its controls while a person already uses them.
+
 Requests join one inspection notification in flight and publish at most once every five seconds,
 including its diagnostic. The banner follows a fresh authoritative inventory read. The original
 refusal is preserved and no mutation is replayed. Follow-up GET/HEAD reads never publish another

@@ -16,7 +16,6 @@ import { CLIENT_WITHHELD_READS_MAX } from "@oscharko-dev/keiko-contracts/runtime
 import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   appSessionBootSettled,
-  appSessionAnnouncedAt,
   appSessionChangedAt,
   waitForSharedSessionWork,
 } from "./app-session-state";
@@ -26,7 +25,7 @@ import {
   type ClientDiagnosticSessionRepairReport,
 } from "./client-diagnostics";
 import {
-  notifyCodingAppSessionActive,
+  notifyCodingAppSessionActiveSince,
   repairLocalCodingAppSessionWithEvidence,
 } from "./coding-app-session-client";
 import { bffRequestErrorKind } from "./http";
@@ -119,15 +118,10 @@ function takeUpReturn(): void {
   if (startedAt !== undefined) returned(startedAt);
 }
 
-function tellReaders(): void {
-  unanswered = undefined;
-  notifyCodingAppSessionActive();
-}
-
 // A sign-in in this window announces itself; telling the readers again would read everything twice.
 function tellReadersUnlessTold(refusedAt: number): void {
-  if (appSessionAnnouncedAt() > refusedAt) unanswered = undefined;
-  else tellReaders();
+  unanswered = undefined;
+  notifyCodingAppSessionActiveSince(refusedAt);
 }
 
 if (typeof window !== "undefined") {

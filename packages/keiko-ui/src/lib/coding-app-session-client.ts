@@ -32,6 +32,7 @@ import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
 import { clientErrorEvidence } from "./client-error-evidence";
 import { bffFetchJson, bffRequestErrorKind } from "./http";
 import {
+  appSessionAnnouncedAt,
   markAppSessionAnnounced,
   markAppSessionChanged,
   trackAppSessionBoot,
@@ -531,6 +532,15 @@ export function notifyCodingAppSessionChanged(): void {
 export function notifyCodingAppSessionActive(): void {
   markAppSessionAnnounced();
   publishSessionRefresh();
+}
+
+/**
+ * The same, from an owner that finds a session active and could not rely on it at `missingAt`
+ * (`performance.now()`): when it was told since then, a second telling would make all windows read
+ * again and hold back their controls.
+ */
+export function notifyCodingAppSessionActiveSince(missingAt: number): void {
+  if (appSessionAnnouncedAt() <= missingAt) notifyCodingAppSessionActive();
 }
 
 /** Notify readers that this window received a NEW app session; a refusal given before it is stale. */
