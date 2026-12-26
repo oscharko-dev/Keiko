@@ -222,20 +222,22 @@ describe(".gitleaks.toml allowlists", () => {
       "docs/design-system/evidence/1300/consolidated-fidelity-proof.json",
       "docs/design-system/evidence/1300/editor/editor-fidelity-proof.json",
     ];
-    const paths = [...table.get("paths").matchAll(/'''(.*?)'''/gu)].map(
-      ([, pattern]) => new RegExp(pattern, "u"),
+    // Exact strings: any widening of a path or of the line shape has to change this test.
+    expect(table.get("paths")).toBe(
+      String.raw`['''^docs/design-system/evidence/1300/consolidated-fidelity-proof\.json$''', '''^docs/design-system/evidence/1300/editor/editor-fidelity-proof\.json$''']`,
     );
-    expect(paths).toHaveLength(proofs.length);
+    expect(table.get("regexes")).toBe(
+      String.raw`['''^\n?[ \t]*"keiko-tokens\.css": "[0-9a-f]{64}",?[ \t]*$''']`,
+    );
     const digest = createHash("sha256")
       .update(readFileSync(new URL("../../design-system/keiko-tokens.css", import.meta.url)))
       .digest("hex");
     for (const proof of proofs) {
-      expect(paths.some((pattern) => pattern.test(proof))).toBe(true);
-      expect(paths.some((pattern) => pattern.test(`${proof}.bak`))).toBe(false);
-      expect(paths.some((pattern) => pattern.test(`other/${proof}`))).toBe(false);
-      // The exemption goes by shape, so the recorded value must be the stylesheet's own digest.
-      const record = JSON.parse(readFileSync(new URL(`../../${proof}`, import.meta.url), "utf8"));
-      expect(record.referenceFileSha256["keiko-tokens.css"]).toBe(digest);
+      // The exemption goes by shape, so every line it covers must hold the stylesheet's digest.
+      const text = readFileSync(new URL(`../../${proof}`, import.meta.url), "utf8");
+      const recorded = [...text.matchAll(/"keiko-tokens\.css": "([0-9a-f]{64})"/gu)];
+      expect(recorded.length).toBeGreaterThan(0);
+      for (const [, value] of recorded) expect(value).toBe(digest);
     }
     const line = `    "keiko-tokens.css": "${digest}",`;
     const linePattern = literalArrayPattern(table, "regexes");
