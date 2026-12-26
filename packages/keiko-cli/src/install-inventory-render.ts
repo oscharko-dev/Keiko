@@ -182,7 +182,7 @@ function skipLine(group: SkipGroup, context: RenderContext): string {
   return `  ${sources.join(" and ")}${where}: ${SKIP_TEXT[skip.reason]}${count}`;
 }
 
-// Places that could not be read, by step and closed kind; never a path or an error message.
+// Reads that failed, by step and closed kind; never a path or an error message.
 function readFailureLines(inventory: InstallInventory): string[] {
   const { readFailures } = inventory;
   if (readFailures.length === 0) return [];

@@ -1596,7 +1596,7 @@ export interface RuntimeStateNode {
 export interface RetainedNode {
   readonly relPath: string;
   readonly absPath: string;
-  // "database-key" is Keiko's key for a memory database that stays; repair still narrows it.
+  // "database-key" is Keiko's key kept for what stays under the database's name; repair narrows it.
   readonly reason: "unknown" | "symlink" | "hardlink" | "database-key";
   readonly owned: boolean;
 }

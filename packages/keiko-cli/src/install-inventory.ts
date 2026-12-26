@@ -143,7 +143,7 @@ export interface InstallInventory {
   readonly newestReleaseVersion: string | undefined;
   readonly entries: readonly InstallInventoryEntry[];
   readonly skipped: readonly InstallInventorySkip[];
-  // Places that could not be read; the entries and skips above already say what that means.
+  // Reads that failed; the entries and skips above already say what that means.
   readonly readFailures: readonly InstallReadFailure[];
 }
 

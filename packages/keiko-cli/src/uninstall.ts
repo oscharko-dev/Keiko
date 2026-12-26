@@ -529,7 +529,7 @@ function removeOwnedFiles(
 function retainedReasonLabel(reason: RetainedNode["reason"]): string {
   if (reason === "symlink") return "symlink — not followed";
   if (reason === "hardlink") return "hardlink — not modified or removed";
-  if (reason === "database-key") return "the key of the memory database that stays";
+  if (reason === "database-key") return "the key for what stays under the memory database's name";
   return "not a recognized Keiko artifact";
 }
 

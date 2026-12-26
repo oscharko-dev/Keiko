@@ -530,6 +530,23 @@ describe("project and running entry", () => {
     expect(collect(context(other)).entries).toEqual([]);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "keeps a checkout whose build cannot be looked at",
+    () => {
+      const cwd = makeRoot();
+      writeCheckout(cwd, "1.7.2");
+      rmSync(join(cwd, "dist"), { recursive: true, force: true });
+      symlinkSync(join(cwd, "dist"), join(cwd, "dist"));
+
+      const inventory = collect(context(cwd));
+
+      expect(inventory.entries).toEqual([
+        expect.objectContaining({ kind: "project-build", reason: "version-unreadable" }),
+      ]);
+      expect(inventory.readFailures).not.toEqual([]);
+    },
+  );
+
   it("reports a running entry it cannot place as skipped", () => {
     const cwd = makeRoot();
     for (const argv of [[process.execPath], [process.execPath, "relative/keiko.js"]]) {

@@ -1478,4 +1478,5 @@ Node 26 and Chromium, and the three records bind the merged sources. The capture
 committed ones.
 
 The records were produced once more after the evidence path helper accepted Windows separators. All
-nine Chromium cases passed on Linux x64 with Node 26.
+nine Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced (04, 11 and
+13) are the committed ones.
