@@ -479,7 +479,8 @@ function recordFor(
   const record = observation.result?.draftDelivery?.record;
   if (record === undefined)
     throw new Error(`Expected delivery record: ${JSON.stringify(observation.result)}`);
-  expect(record.phase).toBe(phase);
+  // A wrong phase alone does not say which step wrote it: show the record's reason and the controls.
+  expect(record.phase, JSON.stringify(observation)).toBe(phase);
   return record;
 }
 function runFor(observation: Observation): string {
