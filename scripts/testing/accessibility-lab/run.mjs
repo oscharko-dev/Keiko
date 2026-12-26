@@ -240,6 +240,10 @@ export function readComparison(path) {
   if (!isResult(parsed)) {
     return { reason: `${path} is not an accessibility-lab result` };
   }
+  // A quick run is partial and still usable; a failed one (exit 2) is no baseline.
+  if (parsed.exitCode !== EXIT.clean && parsed.exitCode !== EXIT.findings) {
+    return { reason: `${path} is from a run that does not count` };
+  }
   return { previous: parsed };
 }
 

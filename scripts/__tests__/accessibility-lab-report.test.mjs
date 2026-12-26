@@ -753,8 +753,14 @@ describe("accessibility lab command line", () => {
       const path = file("entry.json", `{"mode":"standard","findings":[${entry}]}`);
       expect(readComparison(path).reason, entry).toMatch(/not an accessibility-lab result/u);
     }
-    const good = readComparison(file("good.json", '{"mode":"standard","findings":[]}'));
-    expect(good).toEqual({ previous: { mode: "standard", findings: [] } });
+    for (const exit of ["", ',"exitCode":2']) {
+      const path = file("failed.json", `{"mode":"standard","findings":[{"key":"a"}]${exit}}`);
+      expect(readComparison(path).reason, exit).toMatch(/does not count/u);
+    }
+    const good = readComparison(
+      file("good.json", '{"mode":"standard","findings":[],"exitCode":1}'),
+    );
+    expect(good).toEqual({ previous: { mode: "standard", findings: [], exitCode: 1 } });
   });
 
   it("marks a compared run incomplete when the mode or the findings differ", () => {
