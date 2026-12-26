@@ -256,13 +256,6 @@ export type InstallFolderClassification = InstallInventoryEntry & {
   readonly readFailures: readonly InstallReadFailure[];
 };
 
-/**
- * Classifies the Keiko install in `folder`. Freshness is judged against `referenceVersion`
- * (by default the running Keiko's version) and the folder's own version, by the inventory's rule: a
- * release is compared with releases only, so a release is `stale` only when the reference is a
- * newer release, and a prerelease is `stale` when the reference is any newer version. A reference
- * that is not a product version leaves freshness unknown (`version-unreadable`).
- */
 // Windows resolves the whole spelling; elsewhere a relative folder is only joined, so that a `..`
 // behind a link keeps the meaning the system gives it.
 function absoluteSpelling(folder: string, context: InstallInventoryContext): string {
@@ -271,6 +264,13 @@ function absoluteSpelling(folder: string, context: InstallInventoryContext): str
   return api.isAbsolute(folder) ? folder : `${context.cwd}${api.sep}${folder}`;
 }
 
+/**
+ * Classifies the Keiko install in `folder`. Freshness is judged against `referenceVersion`
+ * (by default the running Keiko's version) and the folder's own version, by the inventory's rule: a
+ * release is compared with releases only, so a release is `stale` only when the reference is a
+ * newer release, and a prerelease is `stale` when the reference is any newer version. A reference
+ * that is not a product version leaves freshness unknown (`version-unreadable`).
+ */
 export function classifyInstallFolder(
   folder: string,
   context: InstallInventoryContext,
