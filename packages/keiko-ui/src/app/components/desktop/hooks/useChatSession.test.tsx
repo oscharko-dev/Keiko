@@ -369,6 +369,27 @@ function ImmediateChatBindingHarness({ target }: { readonly target: Chat }): Rea
 describe("useChatSession bootstrap", () => {
   afterEach(resetClientDiagnosticWriter);
 
+  it("hands back the draft revision that noted typing now has", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat()] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const before = result.current.draftRevision ?? 0;
+    let noted = 0;
+    act(() => {
+      noted = result.current.noteDraft("typed");
+    });
+    // The composer compares this number with the drawn revision, so an early draw keeps the
+    // publication that is still waiting.
+    expect(noted).toBeGreaterThan(before);
+    act(() => {
+      result.current.setDraft("typed");
+    });
+    expect(result.current.draftRevision).toBe(noted + 1);
+  });
+
   it("loads run-summary formatting on demand and cancels before a delayed load can fetch", async () => {
     expect(runSummaryModule.loads).toBe(0);
     vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
@@ -3060,10 +3081,10 @@ describe("useChatSession bootstrap", () => {
     expect(result.current.models.map((entry) => entry.id)).toEqual(["chat-latest"]);
   });
 
-  // 0.3.0 release audit — the chat list carries trashed (status "closed") conversations so the
-  // Chat History "Deleted" tab can offer Restore, but the resume path took `sorted[0]` with no
-  // status filter. A user who trashed their most recent conversation was dropped back into it:
-  // it is hidden from the list, and every send is refused by the server with CHAT_CLOSED.
+  // 0.3.0 release audit — the chat list carries trashed (status "closed") conversations, and the
+  // resume path took `sorted[0]` with no status filter. A user who trashed their most recent
+  // conversation was dropped back into it: Chat History's Active tab hides it, and every send is
+  // refused by the server with CHAT_CLOSED.
   it("resumes the newest OPEN conversation and never a trashed one", async () => {
     const trashed = chat({ id: "chat-trashed", selectedModel: "chat-live", updatedAt: 30 });
     vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
@@ -3081,7 +3102,7 @@ describe("useChatSession bootstrap", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.activeChat?.id).toBe("chat-open");
     expect(fetchChatMessages).toHaveBeenCalledWith("chat-open", "/repo");
-    // The trashed chat stays in the list — the Deleted tab still has something to restore.
+    // The trashed chat stays in the list; resuming skips it.
     expect(result.current.chats.map((item) => item.id)).toEqual(["chat-trashed", "chat-open"]);
   });
 
@@ -8026,23 +8047,29 @@ describe("Chat transcript recovery across browser tabs", () => {
     expect(result.current.messages).toEqual([...first, ...next]);
   });
 
-  it("retains a newer edit when a lost reply is confirmed on reconnect", async () => {
-    const { result } = await mountChat(false);
-    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
-    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
-    act(() => result.current.setDraft("Pick a flower"));
-    await act(async () => {
-      await result.current.sendMessage({ clientTurnId: "lost" });
-    });
-    act(() => result.current.setDraft("New draft"));
-    const messages = await pair("lost", "Pick a flower", "An orchid.");
-    vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
-    await act(async () => {
-      window.dispatchEvent(new Event("online"));
-    });
-    expect(result.current.messages).toEqual(messages);
-    expect(result.current.draft).toBe("New draft");
-  });
+  it.each([
+    ["drawn", "setDraft"],
+    ["typed but not drawn yet", "noteDraft"],
+  ] as const)(
+    "retains a newer edit that is %s when a lost reply is confirmed",
+    async (_name, edit) => {
+      const { result } = await mountChat(false);
+      vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
+      vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+      act(() => result.current.setDraft("Pick a flower"));
+      await act(async () => {
+        await result.current.sendMessage({ clientTurnId: "lost" });
+      });
+      act(() => void result.current[edit]("New draft"));
+      const messages = await pair("lost", "Pick a flower", "An orchid.");
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(result.current.messages).toEqual(messages);
+      expect(result.current.draft).toBe("New draft");
+    },
+  );
 
   it.each(["completed", "failed"] as const)(
     "reconciles an admitted pending turn that later becomes %s",

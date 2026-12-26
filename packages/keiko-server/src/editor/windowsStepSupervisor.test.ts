@@ -122,6 +122,7 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
       correlationId: "step-supervisor-proof",
       runtime: () => releasedRuntime(helperPath, sha256),
       driveHost: drives,
+      probeHelperLaunch: () => Promise.resolve("started"),
     });
     if (supervisor?.prepare === undefined) throw new Error("missing live supervisor preparation");
     const prepared = await supervisor.prepare(new AbortController().signal);

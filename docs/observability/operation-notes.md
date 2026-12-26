@@ -1866,8 +1866,12 @@ appear for it under its own correlation id. When it cannot verify it records
 
 `editor.verification.windows-step-refused` records a warning with the closed refusal code
 and launch phase. Code zero with `before-launch` records refusal to start the supervisor
-or loss of the supervisor before START. A reply or a missing acknowledgement from a running
-supervisor never authorizes switching to the host. A launch probe that failed for
+or loss of the supervisor before START. The same code carries `startCheck` when the start check
+refused the step before it was framed to the supervisor (`spawn-refused`, `probe-waiting`,
+`probe-mismatch` or `probe-silent-exit`), also where the verdict was remembered from an earlier
+check. A reply or a missing acknowledgement from a running
+supervisor never authorizes switching to the host. The rest of this paragraph is about the Coding
+Workbench check. A launch probe that failed for
 another reason than Windows, the program or its silence leaves the isolated backend selected, and
 `editor.verification.workspace` records `probe-failed` on that correlation. A supervisor that is
 refused, answers wrongly, exits without its answer or stays silent for 60 seconds leads to the
@@ -2265,7 +2269,7 @@ scopes with 409 `NOT_APPLIABLE`. See ADR-0057 for the identity and admission bou
 `folderCount`, `withheldChatCount` (chats of managed worktrees, which the list leaves out) and
 `morePages`. When a person misses chats, these counts show how many the server returned, from how many
 folders, and how many it withheld. They cannot say whether one particular chat was among them; there
-is never a title, an id or a path. A list of one folder leaves only the HTTP line.
+is never a title, an id or a path. A list of one folder leaves only the HTTP line. `folderCount` counts the folders of that page only; a folder can be on several pages, so the pages' values cannot be added up.
 
 A Chat connected to exactly one folder and to nothing else offers its model the read-only tool
 `folder.files` (list a directory, search, read a line window) for repeated use within one turn; the

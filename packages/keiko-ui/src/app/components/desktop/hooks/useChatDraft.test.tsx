@@ -166,6 +166,71 @@ describe("private chat drafts", () => {
     expect(writeChatDraft).not.toHaveBeenCalled();
   });
 
+  it("keeps typing the window has not drawn yet when a saved draft arrives", async () => {
+    const drawn = vi.fn();
+    const draft = new ChatDraftController(drawn);
+    const pending = deferred<ChatDraft>();
+    vi.mocked(readChatDraft).mockReturnValueOnce(pending.promise);
+    const loading = draft.refresh("a");
+    await waitFor(() => expect(readChatDraft).toHaveBeenCalledOnce());
+    drawn.mockClear();
+    vi.mocked(reportClientDiagnostic).mockClear();
+    draft.noteText("a", "local");
+    expect(drawn).not.toHaveBeenCalled();
+    pending.resolve({ text: "remote", revision: 3 });
+    await loading;
+    expect(draft.entry("a")).toMatchObject({ text: "local", phase: "conflict" });
+    expect(reportClientDiagnostic).toHaveBeenCalledExactlyOnceWith(
+      "Saved draft met newer typing; typing kept.",
+      { composerActivity: "typed-draft-kept" },
+    );
+    // Reading the same conflict again is not newer typing.
+    vi.mocked(readChatDraft).mockResolvedValueOnce({ text: "remote", revision: 3 });
+    await draft.refresh("a");
+    expect(reportClientDiagnostic).toHaveBeenCalledOnce();
+  });
+
+  it("draws saved text that takes the input over before another key can be pressed", async () => {
+    vi.mocked(readChatDraft).mockResolvedValue({ text: "", revision: 0 });
+    const { result } = renderHook(() => useChatDraft("a"));
+    await waitFor(() => expect(result.current.persistence.phase).toBe("saved"));
+    vi.mocked(readChatDraft).mockResolvedValueOnce({ text: "saved elsewhere", revision: 1 });
+    // Not wrapped in act on purpose: act would draw a render that is only scheduled.
+    await result.current.controller.refresh("a");
+    expect(result.current.text).toBe("saved elsewhere");
+    vi.mocked(readChatDraft).mockResolvedValueOnce({ text: "saved again", revision: 2 });
+    await result.current.controller.restoreSaved("a");
+    expect(result.current.text).toBe("saved again");
+    // Only the take-over is drawn at once: typing afterwards is drawn with React's next render.
+    result.current.controller.setText("a", "typed");
+    expect(result.current.text).toBe("saved again");
+    await waitFor(() => expect(result.current.text).toBe("typed"));
+  });
+
+  it("draws noted typing exactly once when it is published", () => {
+    const drawn = vi.fn();
+    const draft = new ChatDraftController(drawn);
+    draft.noteText("a", "local");
+    draft.setText("a", "local");
+    draft.setText("a", "local");
+    expect(drawn).toHaveBeenCalledOnce();
+    expect(draft.entry("a")).toMatchObject({ text: "local", edited: true, editVersion: 1 });
+    draft.forget("a");
+  });
+
+  it("does not erase noted typing during explicit use-saved resolution", async () => {
+    const draft = controller();
+    vi.mocked(readChatDraft).mockResolvedValueOnce({ text: "saved", revision: 1 });
+    await draft.refresh("a");
+    const pending = deferred<ChatDraft>();
+    vi.mocked(readChatDraft).mockReturnValueOnce(pending.promise);
+    const restoring = draft.restoreSaved("a");
+    draft.noteText("a", "newer");
+    pending.resolve({ text: "remote", revision: 2 });
+    await restoring;
+    expect(draft.entry("a")).toMatchObject({ text: "newer", phase: "conflict" });
+  });
+
   it("saves typing during initial load when the saved draft was empty", async () => {
     const draft = controller();
     const pending = deferred<ChatDraft>();
@@ -462,6 +527,21 @@ describe("private Coding Workbench drafts", () => {
     );
     expect(readChatDraft).not.toHaveBeenCalled();
     expect(writeChatDraft).not.toHaveBeenCalled();
+  });
+
+  it("keeps words typed while the window's saved text is still loading", async () => {
+    const pending = deferred<ChatDraft>();
+    vi.mocked(readCodingWorkbenchDraft).mockReturnValueOnce(pending.promise);
+    const { result } = renderHook(() => usePrivateDraft("window-1", "coding-workbench"));
+    await waitFor(() => expect(readCodingWorkbenchDraft).toHaveBeenCalled());
+    // The Workbench input reports every edit at once, so there is no frame to lose.
+    await act(async () => {
+      result.current.setText("typed");
+      pending.resolve({ text: "saved", revision: 4 });
+      await pending.promise;
+    });
+    await waitFor(() => expect(result.current.persistence.phase).toBe("conflict"));
+    expect(result.current.text).toBe("typed");
   });
 
   it("stays local without a window identity", async () => {

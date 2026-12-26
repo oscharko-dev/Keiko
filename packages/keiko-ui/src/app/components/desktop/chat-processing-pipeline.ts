@@ -73,8 +73,20 @@ function approvalState(
   }
 }
 
-const MUTATION_STATES: Partial<Readonly<Record<WidgetMessageKey, ChatProcessingState>>> = {
+/**
+ * The outcome states of the write catalogs. One without a step below fails the typecheck; it would
+ * otherwise fall back to the transport status and contradict its card. An MCP write stopped before
+ * it started, with no recorded outcome, reads "Not performed" on its card and takes its step from
+ * the call's status.
+ */
+type SettledWriteState = Exclude<
+  Extract<WidgetMessageKey, `chat.${"jira" | "mcp"}.write.${string}` | `chat.git.state.${string}`>,
+  `${string}Help` | `${string}.pending`
+>;
+const SETTLED_WRITE_STATES: Readonly<Record<SettledWriteState, ChatProcessingState>> = {
   "chat.jira.write.succeeded": "done",
+  // Jira already holds what was asked for: nothing failed and nothing is left to do.
+  "chat.jira.write.unchanged": "done",
   "chat.mcp.write.succeeded": "done",
   "chat.jira.write.partial": "partial",
   "chat.jira.write.unconfirmed": "attention",
@@ -93,6 +105,16 @@ const MUTATION_STATES: Partial<Readonly<Record<WidgetMessageKey, ChatProcessingS
   "chat.git.state.notApproved": "blocked",
   "chat.git.state.failed": "failed",
 };
+const MUTATION_STATES: Partial<Readonly<Record<WidgetMessageKey, ChatProcessingState>>> =
+  SETTLED_WRITE_STATES;
+
+/**
+ * The catalog marks a call as started before its handler may reach the server, so a refused, failed
+ * or cancelled call that never started sent nothing: its own status says how it ended.
+ */
+function endedBeforeEffect(result: ChatToolExchange["result"]): boolean {
+  return result !== undefined && result.status !== "completed" && !result.effectStarted;
+}
 
 function mutationState(
   exchange: ChatToolExchange,
@@ -105,7 +127,7 @@ function mutationState(
   if (
     state === "chat.jira.write.pending" ||
     state === "chat.mcp.write.pending" ||
-    exchange.approval?.kind === "mcp-chat-write"
+    (exchange.approval?.kind === "mcp-chat-write" && !endedBeforeEffect(exchange.result))
   )
     return turnState === "pending" && exchange.result === undefined ? "active" : "attention";
   return undefined;

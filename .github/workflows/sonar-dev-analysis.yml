@@ -139,6 +139,10 @@ jobs:
           # tampered artifact, not a stale one.
           echo "bb8f709f9cb73352f8d1260a3b3c506c0f41146754bc630762c126d795499d0b  $scanner_zip" | sha256sum --check
           unzip -q "$scanner_zip" -d "$RUNNER_TEMP"
+      # As before every Sonar scan: the scanner types a cross-package import from the built
+      # declarations, so the pull request and dev are measured alike.
+      - name: Build the packages for the SonarCloud scanner
+        run: npm run build:packages
       - name: SonarCloud whole-project analysis (ADR-0131 / ADR-0134)
         id: sonar-scan
         env:

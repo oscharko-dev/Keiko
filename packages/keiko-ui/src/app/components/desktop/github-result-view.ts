@@ -36,6 +36,7 @@ const READ_REFUSALS = hintTable({
   "githubResults.searchWindow": "search-window-limit",
   "githubResults.rateLimit": "primary-rate-limit secondary-rate-limit",
   "githubResults.repositoryUnavailable": "repository-unavailable",
+  "githubResults.targetNotFound": "github-target-not-found",
   "githubReview.pageExpired": "review-page-expired",
   "githubResults.ssoRequired": "sso-authorization-required",
   "githubResults.githubUnavailable": "github-unavailable",

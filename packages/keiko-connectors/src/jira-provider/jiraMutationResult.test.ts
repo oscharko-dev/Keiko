@@ -1012,7 +1012,7 @@ describe("a create refused because a draft already made the issue", () => {
   });
   it("names the existing key and tells the model to report it, not to correct and resend", () => {
     const message =
-      "SYN-4 already exists as this issue: a Keiko draft created it in this project with this type and summary. Nothing was created. Report SYN-4 as the result; do not create it again.";
+      "SYN-4 already exists as this issue: a Keiko draft created it in this project with this type and summary. Nothing was created.";
     const result = jiraAttemptToolResult("rejected", {
       ok: false,
       reason: "conflict",
@@ -1103,6 +1103,26 @@ describe("template notices on a validated attempt", () => {
   it("adds none to an attempt that had none", () => {
     const attempt = validJiraMutationAttempt({ ok: true, receipt }, "jira.edit");
     expect(attempt).not.toHaveProperty("templateNotices");
+  });
+});
+
+describe("the violations of a mutation result", () => {
+  it("carry the closed schema's three members only, never the internal field id", () => {
+    const violation = {
+      ruleId: "template-unreadable",
+      subject: "Epic Link",
+      template: "SYN/Task",
+    } as const;
+    const { data } = jiraMutationToolResult(
+      "rejected",
+      "field-validation",
+      {},
+      false,
+      undefined,
+      undefined,
+      [{ ...violation, fieldId: "customfield_10014" }],
+    );
+    expect(data.violations).toEqual([violation]);
   });
 });
 

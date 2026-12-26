@@ -84,6 +84,17 @@ describe("confirmed GitHub mutations", () => {
   );
 });
 
+it("reports a change to a missing issue as a missing target, not an unreachable repository", async () => {
+  const ports = fixture();
+  ports.write.mockResolvedValue({
+    ...response({ message: "Not Found", documentation_url: "https://docs.github.com/rest" }, 404),
+    insideRepository: true,
+  });
+  await expect(
+    executeGitHubMutation("github.comment-issue", { number: 999, body: "Hi" }, binding, ports),
+  ).resolves.toMatchObject({ outcome: "refused", reason: "github-target-not-found" });
+});
+
 describe("private receipts for a confirmed GitHub creation", () => {
   const request = {
     kind: "everyday",
@@ -599,4 +610,22 @@ describe("GitHub native effect and independent readback", () => {
       expect(ports.write).not.toHaveBeenCalled();
     },
   );
+});
+
+it.each([
+  [
+    "a write GitHub answered",
+    response({ message: "Refused", documentation_url: "https://docs.github.com/rest" }, 403),
+    "access-forbidden",
+  ],
+  [
+    "a write that was never sent",
+    { kind: "transport-failure", reason: "unreachable", notDispatched: true },
+    "unreachable",
+  ],
+] as const)("names why the repository refuses %s", async (_name, answer, reason) => {
+  const ports = fixture();
+  ports.write.mockResolvedValue(answer);
+  const result = await executeGitHubMutation("github.create-issue", { title: "T" }, binding, ports);
+  expect(result).toMatchObject({ outcome: "refused", reason });
 });

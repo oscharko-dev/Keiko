@@ -586,12 +586,11 @@ function sortChats(chats: readonly Chat[]): Chat[] {
   return [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-// 0.3.0 release audit — the chat list deliberately carries trashed conversations (status
-// "closed") so Chat History's Deleted tab can restore them, and the panel filters them out of the
-// visible list. The resume paths did not filter: taking `sorted[0]` could land the session on a
-// conversation the user had just trashed — invisible in Chat History, and refused by the server
-// on every send with 409 CHAT_CLOSED. One helper, used by every path that resumes a conversation,
-// so a future resume path cannot reintroduce the omission.
+// 0.3.0 release audit — the folder's chat list from the server includes trashed conversations
+// (status "closed"). The resume paths did not filter: taking `sorted[0]` could land the session on a
+// conversation the user had just trashed — hidden on Chat History's Active tab, and refused by the
+// server on every send with 409 CHAT_CLOSED. One helper, used by every path that resumes a
+// conversation, so a future resume path cannot reintroduce the omission.
 function pickResumableChat(sortedChats: readonly Chat[]): Chat | undefined {
   return sortedChats.find((chat) => chat.status !== "closed");
 }
@@ -1049,9 +1048,9 @@ function supersedeNavigationIntoRemovedProject(
     refs.activeProjectPath.current === projectPath ? undefined : refs.renderedChatId.current;
 }
 
-// When the removed project was the one shown, the session opens another available one, so Chat
-// History does not read as wiped and a new chat has a project to start in. The session does this
-// itself, in every tab, not only the surface that removed it (#4667).
+// When the removed project was the one shown, the session opens another available one, so a new
+// chat has a project to start in. The session does this itself, in every tab, not only the surface
+// that removed it (#4667).
 function useRemovedProjectSync(
   setState: (update: (previous: SessionState) => SessionState) => void,
   refs: Parameters<typeof supersedeNavigationIntoRemovedProject>[1],
@@ -1971,6 +1970,8 @@ export interface UseChatSessionResult {
   sayBrowserWait?: (() => void) | undefined;
   clearNotice?: (() => void) | undefined;
   setDraft: (value: string) => number | void;
+  /** Counts typing as the newest edit at once, without drawing it; `setDraft` draws it. */
+  noteDraft: (value: string) => number;
   setSelectedModel: (id: string) => void;
   // Optional `title` names the fresh conversation (e.g. from the New-Chat-window dialog);
   // blank/whitespace falls back to DEFAULT_CHAT_TITLE.
@@ -2957,7 +2958,7 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
   // downstream surfaces show a clear error instead of a placeholder id.
   //
   // 0.3.0 release audit — the trashed conversations stay in `chats` even though none of them may
-  // be resumed: Chat History's Deleted tab is the surface that restores them.
+  // be resumed.
   if (defaultModel === undefined || !autoCreate) {
     return {
       ...catalog,
@@ -4203,7 +4204,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     draftRevisionRef.current += 1;
   }, []);
   const chatDraft = useChatDraft(state.activeChat?.id, onDraftReplaced);
-  const { text: storedDraft, setText: setDraftState } = chatDraft;
+  const { text: storedDraft, setText: setDraftState, noteText: noteDraftState } = chatDraft;
   // Hide the submitted revision immediately, but leave the private draft intact until the
   // server confirms admission. A new edit or a remote replacement always wins.
   const [submittedDraft, setSubmittedDraft] = useState<SubmittedDraft>();
@@ -4220,6 +4221,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       return draftRevisionRef.current;
     },
     [setDraftState],
+  );
+  const noteDraft = useCallback(
+    (value: string): number => {
+      draftRevisionRef.current += 1;
+      noteDraftState(value);
+      return draftRevisionRef.current;
+    },
+    [noteDraftState],
   );
   const [loading, setLoading] = useState(true);
   // Issue #152 — lifecycle is the source of truth; `sending` is derived.
@@ -7273,6 +7282,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       sayBrowserWait,
       clearNotice,
       setDraft,
+      noteDraft,
       setSelectedModel,
       openNewChat,
       openProject,
@@ -7327,6 +7337,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       draftState,
       draftRevision,
       setDraft,
+      noteDraft,
       loading,
       sending,
       sendStatus,

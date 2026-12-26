@@ -88,7 +88,13 @@ function bulkSearchRead(controls: BulkCreateControls): AtlassianWriteHttpOutcome
     maxResults: 50,
     total: controls.duplicateExists ? 1 : 0,
     issues: controls.duplicateExists
-      ? [{ id: "10009", key: "SYN-9", fields: { summary: "First reviewed issue" } }]
+      ? [
+          {
+            id: "10009",
+            key: "SYN-9",
+            fields: { summary: "First reviewed issue", description: null },
+          },
+        ]
       : [],
   });
 }
