@@ -179,7 +179,8 @@ function knownKey(
   node: ts.ElementAccessExpression | ts.PropertyAccessExpression,
 ): string | undefined {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  const key = node.argumentExpression;
+  let key = node.argumentExpression;
+  while (isWrapped(key)) key = key.expression;
   return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key.text : undefined;
 }
 
@@ -322,6 +323,8 @@ describe("Type scale", () => {
     ['{ font: ["var(--text-caption)", "inherit"][1] }', 0],
     ['{ font: ["var(--text-caption)", "inherit"][0] }', 1],
     ['{ font: [...rest, "var(--text-caption)"][0] }', 1],
+    ['{ font: { size: "var(--text-caption)", all: "inherit" }[("all" as const)] }', 0],
+    ["{ font: `var(--text-${{ ...rest }.size})` }", 1],
   ])("reads the script value %s", (value, count) => {
     expect(sizeOnlyFonts("a.tsx", `export const a = ${value};`)).toHaveLength(count);
     const generic = `const id = <T>(value: T): T => value;\nexport const a = ${value};`;

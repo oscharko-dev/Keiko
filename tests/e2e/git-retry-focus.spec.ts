@@ -65,9 +65,9 @@ async function registerRepository(
 }
 
 async function seedUnconnectedGit(page: Page): Promise<void> {
-  // The chat reads the models, then the projects, and opens the newest one for every window. Without
-  // models it never gets that far, so the Git window keeps asking for a repository however slow the
-  // machine is.
+  // The chat reads the models, then the projects, and opens the newest one for every window. When the
+  // models cannot be read it never gets that far, so the Git window keeps asking for a repository
+  // however slow the machine is.
   await page.route(/\/api\/models(?:\?|$)/u, (route) => route.abort("connectionreset"));
   await page.addInitScript(
     ({ storageKeys }) => {
