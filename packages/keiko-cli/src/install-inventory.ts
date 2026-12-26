@@ -204,6 +204,13 @@ export function defaultInstallInventoryContext(
   };
 }
 
+// Whether the later source's place is the one the next step speaks of: a portable root, or the npm
+// prefix of a global command that is also the running Keiko.
+function namesInstall(first: InstallCandidate, next: InstallCandidate): boolean {
+  if (first.installedAs === undefined && next.installedAs === "portable-root") return true;
+  return first.kind === "running-entry" && next.kind === "path-shim";
+}
+
 function mergeCandidates(
   first: InstallCandidate,
   sources: InstallInventoryKind[],
@@ -212,10 +219,7 @@ function mergeCandidates(
   if (!sources.includes(next.kind)) sources.push(next.kind);
   return {
     ...first,
-    location:
-      first.installedAs === undefined && next.installedAs === "portable-root"
-        ? (next.location ?? first.location)
-        : first.location,
+    location: namesInstall(first, next) ? (next.location ?? first.location) : first.location,
     version: first.version ?? next.version,
     finding: first.finding ?? next.finding,
     pathRole: first.pathRole ?? next.pathRole,

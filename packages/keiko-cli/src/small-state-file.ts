@@ -24,8 +24,23 @@ export function readExactFileBytes(
   return bytes;
 }
 
+class StateFileReplaced extends Error {}
+
+// A writer replaces these files by rename; a read that meets the rename starts over.
+const REPLACED_READ_ATTEMPTS = 3;
+
 /** Reads one measured regular file. Missing files are distinct from refused or unreadable ones. */
 export function readSmallStateFile(path: string): string | undefined {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return readSmallStateFileOnce(path);
+    } catch (error) {
+      if (!(error instanceof StateFileReplaced) || attempt >= REPLACED_READ_ATTEMPTS) throw error;
+    }
+  }
+}
+
+function readSmallStateFileOnce(path: string): string | undefined {
   const before = lstatSync(path, { throwIfNoEntry: false });
   if (before === undefined) return undefined;
   if (!before.isFile() || before.size > MAX_SMALL_STATE_BYTES) {
@@ -41,7 +56,7 @@ export function readSmallStateFile(path: string): string | undefined {
       throw new Error("expected a small regular state file");
     }
     if (opened.dev !== before.dev || opened.ino !== before.ino) {
-      throw new Error("state file identity changed before the read");
+      throw new StateFileReplaced("state file identity changed before the read");
     }
     return readExactFileBytes(
       descriptor,

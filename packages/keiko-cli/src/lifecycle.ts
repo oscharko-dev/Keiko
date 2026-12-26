@@ -2232,7 +2232,11 @@ async function cmdStatus(
   } else {
     io.out(`Keiko UI address could not be confirmed for tracked pid ${String(current.pid)}.\n`);
   }
-  io.out(readinessStatusLine(observed.health));
+  io.out(
+    observed.outcome === "identity-unverified" && health.reachable
+      ? "Diagnostic evidence: unknown (the health answer did not come from the tracked Keiko).\n"
+      : readinessStatusLine(observed.health),
+  );
   io.out(credentialCustodyStatusLine(observed.health));
   emitLifecycleStatus(deps.securityLogSink, {
     outcome: observed.outcome,

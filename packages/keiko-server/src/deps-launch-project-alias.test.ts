@@ -88,7 +88,7 @@ function aliasFor(context: TestContext, fixture: LaunchFixture, spelling: "link"
 }
 
 describe("launch project recency through directory aliases", () => {
-  it.each([
+  it.for([
     { spelling: "link", legacy: false },
     { spelling: "case", legacy: false },
     { spelling: "link", legacy: true },

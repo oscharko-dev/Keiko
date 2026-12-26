@@ -162,6 +162,20 @@ describe("classifyInstallFolder", () => {
     });
   });
 
+  it.skipIf(process.platform === "win32")(
+    "finds the portable root behind a lower-case spelling of the macOS launcher folder",
+    () => {
+      const root = makeRoot();
+      const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST, "macos-arm64");
+      writePackage(layout.appRoot, "1.7.2");
+      const spelled = join(layout.installRoot, "contents", "macos");
+      mkdirSync(spelled, { recursive: true });
+      expect(
+        classifyInstallFolder(spelled, { ...context(root), platform: "darwin", arch: "arm64" }),
+      ).toMatchObject({ layout: "portable", version: "1.7.2" });
+    },
+  );
+
   it("resolves a same-drive relative Windows location against the working folder", () => {
     const cwd = "C:\\keiko-doctor-classifier-fixture\\work";
     const result = classifyInstallFolder("C:bin", { ...context(cwd), platform: "win32" });

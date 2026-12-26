@@ -162,20 +162,22 @@ function isShortcutOfHome(homedir: string, approvedDir: string, path: string): b
   }
 }
 
-function isEntryContained(entry: LauncherStateEntry, options: ParseOptions): boolean {
-  if (options.homedir === undefined) return true;
+type EntryContainment = "contained" | "refused" | "unresolved";
+
+function entryContainment(entry: LauncherStateEntry, options: ParseOptions): EntryContainment {
+  if (options.homedir === undefined) return "contained";
   const approvedDir = launcherFor(entry.platform).installDirFor(options.homedir);
   try {
-    if (isShortcutOfHome(options.homedir, approvedDir, entry.path)) return true;
+    if (isShortcutOfHome(options.homedir, approvedDir, entry.path)) return "contained";
   } catch (error) {
     if (options.onUnresolvedEntry === undefined) throw error;
     options.onUnresolvedEntry(error);
-    return false;
+    return "unresolved";
   }
   options.onWarn?.(
     `keiko launcher: refusing tampered state entry — path is outside the approved directory.\n  approved: ${approvedDir}\n  path:     ${safeForTerminal(entry.path)}\n`,
   );
-  return false;
+  return "refused";
 }
 
 function rawLauncherEntries(raw: unknown): readonly unknown[] | undefined {
@@ -186,12 +188,10 @@ function rawLauncherEntries(raw: unknown): readonly unknown[] | undefined {
   return entries;
 }
 
-export function parseState(raw: unknown, options: ParseOptions = {}): LauncherState {
-  const rawEntries = rawLauncherEntries(raw);
-  if (rawEntries === undefined) {
-    options.onReadIssue?.({ kind: "damaged" });
-    return emptyState();
-  }
+function sortEntries(
+  rawEntries: readonly unknown[],
+  options: ParseOptions,
+): { readonly entries: LauncherStateEntry[]; readonly refused: number } {
   const entries: LauncherStateEntry[] = [];
   let refused = 0;
   for (const item of rawEntries) {
@@ -200,9 +200,20 @@ export function parseState(raw: unknown, options: ParseOptions = {}): LauncherSt
       options.onReadIssue?.({ kind: "damaged" });
       continue;
     }
-    if (isEntryContained(shaped, options)) entries.push(shaped);
-    else refused += 1;
+    const containment = entryContainment(shaped, options);
+    if (containment === "contained") entries.push(shaped);
+    else if (containment === "refused") refused += 1;
   }
+  return { entries, refused };
+}
+
+export function parseState(raw: unknown, options: ParseOptions = {}): LauncherState {
+  const rawEntries = rawLauncherEntries(raw);
+  if (rawEntries === undefined) {
+    options.onReadIssue?.({ kind: "damaged" });
+    return emptyState();
+  }
+  const { entries, refused } = sortEntries(rawEntries, options);
   if (refused > 0) {
     options.onReadIssue?.({ kind: "damaged" });
     emitStatePathRefusal(options.securityLogSink, "launcher-records", refused);

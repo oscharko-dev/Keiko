@@ -192,7 +192,7 @@ function normalizeHeading(line: string): string | undefined {
 
 // A bullet starts with a non-whitespace character after its marker, so the separator and
 // content cannot backtrack over the same space.
-const BULLET_PATTERN = /^[*-]\s+(\S.*)$/u;
+const BULLET_PATTERN = /^[*-]\s+(\S[\s\S]*)$/u;
 
 function extractNoteSections(
   body: string,

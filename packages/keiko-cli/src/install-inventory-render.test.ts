@@ -355,14 +355,14 @@ describe("text for people", () => {
   it("says how many places could not be read, by step and kind, and nothing when all were read", () => {
     const base = inventory([entry({})]);
     expect(renderInstallInventory(base, { home: "/home/dev", platform: "linux" })).not.toContain(
-      "Could not read",
+      "failed (",
     );
     const one = renderInstallInventory(
       { ...base, readFailures: [{ step: "folder-stat", errorKind: "permission-denied" }] },
       { home: "/home/dev", platform: "linux" },
     );
     expect(one).toContain(
-      "Could not read 1 place (folder-stat: permission-denied). An install at one of these places may be missing from the list or shown with less detail.",
+      "1 read failed (folder-stat: permission-denied). An install may be missing from the list or shown with less detail.",
     );
     const two = renderInstallInventory(
       {
@@ -374,6 +374,6 @@ describe("text for people", () => {
       },
       { home: "/home/dev", platform: "linux" },
     );
-    expect(two).toContain("Could not read 2 places (package-manifest: validation-failed).");
+    expect(two).toContain("2 reads failed (package-manifest: validation-failed).");
   });
 });

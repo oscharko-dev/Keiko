@@ -189,10 +189,11 @@ function readFailureLines(inventory: InstallInventory): string[] {
   const causes = [
     ...new Set(readFailures.map((failure) => `${failure.step}: ${failure.errorKind}`)),
   ];
-  const places = readFailures.length === 1 ? "1 place" : `${String(readFailures.length)} places`;
+  // One folder can fail several reads, so the number is of reads, not of places.
+  const reads = readFailures.length === 1 ? "1 read" : `${String(readFailures.length)} reads`;
   return [
     "",
-    `Could not read ${places} (${causes.join(", ")}). An install at one of these places may be missing from the list or shown with less detail.`,
+    `${reads} failed (${causes.join(", ")}). An install may be missing from the list or shown with less detail.`,
   ];
 }
 

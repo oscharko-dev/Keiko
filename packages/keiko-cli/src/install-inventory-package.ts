@@ -19,7 +19,7 @@ import type { InstallReadFailureLog } from "./install-inventory-failures.js";
 import { nodeSupportOf } from "./node-support.js";
 import { PACKAGE_NAME } from "./portable-shared.js";
 
-// A Keiko manifest is a few kilobytes; anything near this bound is not one.
+// A Keiko manifest is tens of kilobytes; anything near this bound is not one.
 export const MAX_PACKAGE_MANIFEST_BYTES = 1 << 20;
 
 export type PackageManifest =
@@ -131,6 +131,23 @@ interface PackageCandidateOptions {
   readonly pathRole?: PathRole | undefined;
 }
 
+// A build folder we may not look into is not a missing build.
+function missingLayoutFinding(
+  root: string,
+  context: InstallInventoryScope,
+): "version-unreadable" | "install-incomplete" {
+  const api = pathApiFor(context.platform);
+  const unreadable = [
+    ["cli", "index.js"],
+    ["ui", "static", "index.html"],
+  ].some(
+    (file) =>
+      probeInventoryPath(api.join(root, "dist", ...file), context.readFailureLog).kind ===
+      "unreadable",
+  );
+  return unreadable ? "version-unreadable" : "install-incomplete";
+}
+
 function manifestFinding(
   manifest: PackageManifest,
   root: string,
@@ -142,7 +159,7 @@ function manifestFinding(
   // Only a name that is there and differs is evidence of another program: the root already sits
   // where npm puts Keiko's own package.
   if (manifest.name !== undefined && manifest.name !== PACKAGE_NAME) return "package-name-mismatch";
-  if (!hasBuiltKeikoLayout(root)) return "install-incomplete";
+  if (!hasBuiltKeikoLayout(root)) return missingLayoutFinding(root, context);
   if (nodeSupportOf(context.nodeVersion, manifest.enginesNode) === "unsupported") {
     return "node-engine-mismatch";
   }

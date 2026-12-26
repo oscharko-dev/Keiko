@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync, type BigIntStats } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 
@@ -70,12 +70,24 @@ export function cliTargetIsAtOrBelow(candidate: string, target: string): boolean
   );
 }
 
+// A candidate that loops, has too long a name or lies beneath a folder we may not search is not
+// the target directory; its parents are still compared.
+function comparableStat(path: string): BigIntStats | undefined {
+  try {
+    return statSync(path, { throwIfNoEntry: false, bigint: true });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ELOOP" || code === "EACCES" || code === "ENAMETOOLONG") return undefined;
+    throw error;
+  }
+}
+
 function matchingDirectoryAncestor(candidate: string, target: string): string | undefined {
   const identity = statSync(target, { throwIfNoEntry: false, bigint: true });
   if (identity === undefined) return undefined;
   let cursor = resolve(candidate);
   for (;;) {
-    const stat = statSync(cursor, { throwIfNoEntry: false, bigint: true });
+    const stat = comparableStat(cursor);
     if (stat?.dev === identity.dev && stat.ino === identity.ino) return cursor;
     const parent = dirname(cursor);
     if (parent === cursor) return undefined;

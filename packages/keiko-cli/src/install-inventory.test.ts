@@ -297,6 +297,19 @@ describe("inventory status rules", () => {
     ]);
   });
 
+  it("shows the place under the npm prefix when the running Keiko is also the global command", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ kind: "running-entry", identity: "same", location: "/checkout" }),
+          candidate({ identity: "same", location: "/prefix/lib/node_modules/@oscharko-dev/keiko" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.entries[0]?.location).toBe("/prefix/lib/node_modules/@oscharko-dev/keiko");
+  });
+
   it("leaves an install that cannot run here out of the newest version and says so", () => {
     const project = candidate({ kind: "project-package", version: "1.8.0", identity: "p" });
     const unsupported = candidate({
@@ -586,6 +599,19 @@ describe("project and running entry", () => {
       );
       const kinds = collect(context(cwd)).entries.map((entry) => entry.kind);
       expect(kinds).not.toContain("project-package");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not call a build folder it cannot look into a missing build",
+    () => {
+      const cwd = makeRoot();
+      writePackage(projectPackageRoot(cwd), { version: "1.6.0" });
+      rmSync(join(projectPackageRoot(cwd), "dist"), { recursive: true, force: true });
+      symlinkSync("dist", join(projectPackageRoot(cwd), "dist"));
+      const inventory = collect(context(cwd));
+      expect(inventory.entries[0]).toMatchObject({ reason: "version-unreadable" });
+      expect(inventory.readFailures.map((failure) => failure.step)).toContain("folder-stat");
     },
   );
 

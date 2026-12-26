@@ -57,7 +57,7 @@ lookup finds an earlier command first. You can still start a hidden install by i
 a shortcut.
 
 **Not checked** lists unreadable, missing and skipped locations. Doctor checks up to 256 distinct
-launcher shortcuts and reports how many it left out. **Could not read** gives the count and the
+launcher shortcuts and reports how many it left out. **reads failed** gives the count and the
 step and error kind for read failures, such as a folder Keiko may not open or a broken
 `package.json`. An install at one of these places may be missing from the list or shown with less detail.
 

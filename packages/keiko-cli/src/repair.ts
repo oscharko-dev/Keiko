@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
 import { nativeUiGenerationReaped } from "./native-ui-reap.js";
 // `keiko repair` — an offline, deterministic remediation pass that fixes a broken or
@@ -1216,13 +1217,19 @@ function checkStateDir(
   resolved: ResolvedRepairDeps,
 ): readonly CheckResult[] {
   writeInstallLayoutOverrideEvidenceWithFactory(resolved.securityLogSinkFactory, stateDir, env);
-  const securityLogSink = createCliSecurityLogSink(stateDir, resolved.securityLogSinkFactory);
+  const correlationId = randomUUID();
+  const securityLogSink = createCliSecurityLogSink(
+    stateDir,
+    resolved.securityLogSinkFactory,
+    correlationId,
+  );
   const home = resolved.homedir();
   // A read-only repair can inspect a target while uninstall removes it.
   const inspectionSink = createIndependentCliControlLogSink(
     stateDir,
     home,
     resolved.securityLogSinkFactory,
+    correlationId,
   );
   const checksBeforePortable = [
     checkStalePid(stateDir, resolved.isProcessAlive, parsed.dryRun),

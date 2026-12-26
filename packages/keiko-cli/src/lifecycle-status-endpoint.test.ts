@@ -137,7 +137,7 @@ describe("the running Keiko's lifecycle address", () => {
     });
     expect(await run("status", ["--port", "23462"])).toBe(0);
     expect(output.join("")).toContain("Keiko UI address could not be confirmed");
-    expect(output.join("")).toContain("Diagnostic evidence: unknown");
+    expect(output.join("")).toContain("the health answer did not come from the tracked Keiko");
     const event = activity.find(({ op }) => op === "cli.lifecycle.status-projected");
     expect(typeof event?.correlationId).toBe("string");
     expect(event?.errorKind).toBe("conflict");

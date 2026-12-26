@@ -59,6 +59,17 @@ describe("cliControlStateConflictsWithTarget", () => {
     }
   });
 
+  it.skipIf(process.platform === "win32")("answers for a state folder that links to itself", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-control-loop-"));
+    const loop = join(root, "loop");
+    symlinkSync(loop, loop);
+    try {
+      expect(cliControlStateConflictsWithTarget(join(root, "control"), loop)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("detects a selected target nested below the canonical control root", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-control-parent-overlap-"));
     const control = join(root, "control");

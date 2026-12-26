@@ -27,6 +27,7 @@
 // `keiko start --open` as a subprocess. This keeps the launcher independent of the
 // lifecycle handler's runtime.
 
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   closeSync,
@@ -394,7 +395,7 @@ function errorCodeOf(error: unknown): string {
     const code = (error as { readonly code?: unknown }).code;
     if (typeof code === "string" && code.length > 0) return code;
   }
-  return "unreadable";
+  return "not a small regular file";
 }
 
 function cmdInstall(
@@ -651,8 +652,14 @@ export function runLauncherCli(
     resolved = r;
     writeInstallLayoutOverrideEvidenceWithFactory(factory, r.stateDir, env);
     const home = r.homedir();
-    const securityLogSink = createCliSecurityLogSink(r.stateDir, factory);
-    const inspectionSink = createIndependentCliControlLogSink(r.stateDir, home, factory);
+    const correlationId = randomUUID();
+    const securityLogSink = createCliSecurityLogSink(r.stateDir, factory, correlationId);
+    const inspectionSink = createIndependentCliControlLogSink(
+      r.stateDir,
+      home,
+      factory,
+      correlationId,
+    );
     const records = { stateDir: r.stateDir, homedir: home, securityLogSink, inspectionSink };
     const handlers: Readonly<Record<LauncherSubcommand, () => number>> = {
       install: () => dispatchInstall(rest, io, env, { ...r, securityLogSink, inspectionSink }),

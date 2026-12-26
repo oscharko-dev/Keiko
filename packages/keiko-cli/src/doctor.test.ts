@@ -382,4 +382,22 @@ describe("doctor launch report on a hostile path", () => {
     expect(printed).not.toContain("\u009b");
     expect(printed).not.toMatch(/^Status: all good/mu);
   });
+
+  // Windows has no control characters in file names.
+  it.skipIf(process.platform === "win32")(
+    "prints an install found inside a folder with a hostile name without control characters",
+    async () => {
+      const root = join(makeRoot(), hostileName);
+      writeInstalledPackage(root);
+      const captured = makeCapturedIo();
+      const argv = [process.execPath, join(root, "keiko.js")];
+      await runDoctorCli([], captured.io, {}, { cwd: root, argv, activityLog: LOG_MUST_NOT_LOAD });
+      emitDoctorWarning(captured.io, { cwd: root, argv });
+      const printed = `${captured.out()}${captured.err()}`;
+      expect(printed).toContain("Status: all good");
+      expect(printed).not.toContain("\u001b");
+      expect(printed).not.toContain("\u009b");
+      expect(printed).not.toMatch(/^Status: all good/mu);
+    },
+  );
 });

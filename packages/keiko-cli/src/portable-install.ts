@@ -300,7 +300,12 @@ function assertPortableFilePresent(path: string, message: string): void {
 }
 
 function readPortableFile(path: string, message: string): Buffer {
-  const stat = lstatSync(path);
+  let stat: Stats;
+  try {
+    stat = lstatSync(path);
+  } catch (error) {
+    throw new Error(message, { cause: error });
+  }
   if (!stat.isFile() || stat.size > MAX_PORTABLE_JSON_BYTES) throw new Error(message);
   return readPortableFileExact(
     path,

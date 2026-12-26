@@ -137,7 +137,7 @@ function portableInventoryRoot(folder: string, platform: NodeJS.Platform): strin
     api.basename(parent).toLowerCase() === "contents" &&
     api.basename(api.dirname(parent)).toLowerCase().endsWith(".app")
   ) {
-    return api.join(parent, "Resources");
+    return api.join(api.dirname(parent), "Contents", "Resources");
   }
   return folder;
 }
