@@ -500,7 +500,14 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
   });
 
   // The words of the producers, never restated here.
-  it.each(["missing", "policy-refused", "spawn-refused"] as const)(
+  it.each([
+    "missing",
+    "policy-refused",
+    "spawn-refused",
+    "probe-waiting",
+    "probe-mismatch",
+    "probe-silent-exit",
+  ] as const)(
     "names the helper and the Workbench when the step supervisor is unusable: %s",
     async (reason) => {
       writePackage({ test: 'node -e "process.exit(0)"' });

@@ -604,6 +604,11 @@ drive path consistently for the duration of the session.
 verified") or, on Windows, the run was interrupted; 1 means a check ran and did not pass, also when
 another one was refused, or the project folder or its plan could not be used.
 
+On Windows, `Windows could not start the step supervisor: it gave no answer within a minute` (or
+`it did not identify itself`) means that another program, or none, answered in place of
+`keiko-runtime-supervisor.exe`, as some application control tools arrange it. Ask your IT to allow
+the helper, or run the check in the Coding Workbench, which asks for your approval.
+
 **Symptom**
 
 A command that Keiko runs for a check or a workflow returns

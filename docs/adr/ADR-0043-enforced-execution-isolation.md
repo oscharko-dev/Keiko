@@ -1927,7 +1927,11 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   recorded (`runtime.windows-start-check.completed`). A project check waits for the same verdict:
   no execution path starts before it, and a supervisor silent for 60 seconds takes the check to the
   governed host route only after the person's yes (1.25). A late reply brings the next check back
-  into its boundary. Creation and transport errors apply to the
+  into its boundary. A check outside the Workbench's host route
+  (`keiko verify`, the editor, workflow stages, governed commands) asks the same start check before
+  it frames a step: a supervisor that could not be started, did not identify itself or stayed silent
+  for those 60 seconds refuses the step as isolation unavailable, so no step waits its whole wall
+  time for a program that is not the supervisor. Creation and transport errors apply to the
   current attempt. The shared probe takes its verdict from stdout and process exit. It drains
   stderr within the inspection budget and discards the rest without retaining its contents.
   A definite refusal can be checked again when a Workbench opens. The probe holds its private
