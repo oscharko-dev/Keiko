@@ -2716,7 +2716,7 @@ describe("GET /api/git/diff/structured", () => {
 describe("Git path that cannot be resolved", () => {
   // A name beyond the file system's limit is a failure other than "missing" on every POSIX host, also
   // for root. Windows calls it missing, so these cases do not run there. Where Windows refuses to
-  // follow a junction, the junction cases of this file expect the same 400.
+  // follow a junction, the cases that plant one before the request expect the same 400.
   const unresolvable = "n".repeat(300);
 
   it.skipIf(process.platform === "win32").each([
@@ -2777,7 +2777,7 @@ describe("Git path that cannot be resolved", () => {
     },
   );
 
-  it("judges a path below a file by the file's folder", async () => {
+  it("judges a path below a file by that file", async () => {
     await writeFile(join(root, "note"), "a file where a folder was\n");
     const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok(`${root}\n`)));
 
@@ -2787,6 +2787,25 @@ describe("Git path that cannot be resolved", () => {
     );
 
     expect(runner.mock.calls.some(([args]) => args.includes("status"))).toBe(true);
+  });
+
+  it("refuses a path below a file link that leads outside", async (context) => {
+    const outside = await mkdtemp(join(tmpdir(), "keiko-git-route-outside-"));
+    try {
+      await writeFile(join(outside, "secret.txt"), "outside\n");
+      plantSymlinkOrSkip(context, join(outside, "secret.txt"), join(root, "note"), "file");
+      const runner = vi.fn<GitProcessRunner>().mockResolvedValueOnce(ok(`${root}\n`));
+
+      const result = await handleGitStatus(
+        ctx(`/api/git/status?root=${encodeURIComponent(root)}&path=note%2Fgone.txt`),
+        deps(runner),
+      );
+
+      expect(result).toMatchObject({ status: 400, body: { error: { code: "BAD_PATH" } } });
+      expect(runner).toHaveBeenCalledTimes(1);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 
   it("leaves a loop of links to Git", async (context) => {
