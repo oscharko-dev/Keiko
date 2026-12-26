@@ -37,6 +37,7 @@ export {
 export {
   GITHUB_REST_API_VERSION,
   githubResponseFailure,
+  githubTargetFailure,
   verifyGitHubConnection,
   type GitHubConnectionFailure,
   type GitHubConnectionProbe,
@@ -393,6 +394,7 @@ export {
   jiraTemplateValueText,
   matchingJiraIssueTemplates,
   resolveJiraTemplateFieldIds,
+  jiraTemplateViolationData,
   jiraTemplateViolationGuidance,
   jiraTemplateGuidanceVariants,
   jiraNoGoverningTemplateGuidance,

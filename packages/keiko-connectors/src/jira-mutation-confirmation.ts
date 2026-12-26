@@ -188,11 +188,10 @@ function linksAdded(values: JiraValidatedMutationFields, before: Record<string, 
 function relevantChange(input: JiraFieldConfirmation, current: Record<string, unknown>): boolean {
   const prior = input.prior;
   if (prior === undefined) return true; // Creation is attributed by its fresh returned identity.
-  if (input.targetStatusId !== undefined)
-    return (
-      asRecord(prior.fields.status)?.id !== input.targetStatusId &&
-      isSafeAtlassianIdentifier(asRecord(prior.fields.status)?.id)
-    );
+  // Jira's acknowledgement attributes a transition, also one that leads back to the same status, and
+  // the caller has read the target status and the fields. A move that asks only for the status the
+  // issue already had was never sent.
+  if (input.targetStatusId !== undefined) return true;
   const setsChanged = Object.entries(input.values.fields).some(([id, expected]) =>
     fieldChanged(input.metadata, id, expected, prior.fields, current),
   );
@@ -237,6 +236,20 @@ export function jiraEditAlreadyHeld(
         field !== undefined && Object.hasOwn(current, id) && valueHeld(field, expected, current[id])
       );
     })
+  );
+}
+/**
+ * Whether a transition asks for nothing but the status the issue verifiably has. A loop transition
+ * that only runs a post function reads exactly the same, so it is not sent either (ADR-0128).
+ */
+export function jiraMoveAlreadyHeld(
+  targetStatusId: string,
+  values: JiraValidatedMutationFields,
+  current: Record<string, unknown>,
+): boolean {
+  return (
+    jiraMutationFieldSelection(values).length === 0 &&
+    asRecord(current.status)?.id === targetStatusId
   );
 }
 /** Refused before any write: the state already holds, and repeating it could only look uncertain. */

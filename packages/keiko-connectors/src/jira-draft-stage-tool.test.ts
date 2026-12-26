@@ -773,6 +773,86 @@ describe("jira.draft-stage (#4178)", () => {
     });
   });
 
+  // The template names its parent field as a person reads it; the draft item names it by id.
+  describe("a parentField written as the field's name", () => {
+    const EPIC_LINK = "customfield_10014";
+    const EPIC_LINK_SCHEMA = { type: "any", custom: "com.pyxis.greenhopper.jira:gh-epic-link" };
+    const fields = [
+      ...CREATE_FIELDS,
+      { ...field(EPIC_LINK, "any"), name: "Epic Link", schema: EPIC_LINK_SCHEMA },
+    ];
+    const route: ExtraRoute = (path) => {
+      if (path.endsWith("/issuetype/10009")) return response({ id: "10009", name: "Epic" });
+      if (path.endsWith("/rest/api/2/field"))
+        return response([{ id: EPIC_LINK, name: "Epic Link", schema: EPIC_LINK_SCHEMA }]);
+      return undefined;
+    };
+    const underEpic = (reference: string): JiraIssueTemplate =>
+      template(`parentField: "${reference}"`, "parentIssueTypes: [Epic]");
+    const bound = (reference: string): JiraIssueTemplate => ({
+      ...underEpic(reference),
+      binding: { digest: "0".repeat(32), issueTypeId: "10001", parentFieldId: EPIC_LINK },
+    });
+    const stageUnderEpic = (
+      templates: readonly JiraIssueTemplate[],
+      child: Record<string, unknown>,
+    ): ReturnType<ReturnType<typeof harness>["stage"]> =>
+      harness({
+        templates: [{ ...template(), issueType: "Epic" }, ...templates],
+        unreadable: 0,
+      }).stage(
+        {
+          items: [
+            item("epic", { issueTypeId: "10009" }),
+            item("a", child),
+            item("b", child),
+          ] as CatalogJsonObject[],
+        },
+        "chat-1",
+        fields,
+        route,
+      );
+
+    it.each([
+      ["its name", [underEpic("Epic Link")]],
+      ["its name in another case", [underEpic("epic link")]],
+      ["its id", [underEpic(EPIC_LINK)]],
+      ["a former name bound to its id", [bound("Epic-Verknüpfung")]],
+      ["its name and its id, by two templates", [underEpic("Epic Link"), underEpic(EPIC_LINK)]],
+    ])("stages an Epic and two issues under it when it is %s", async (_spelling, templates) => {
+      const staged = await stageUnderEpic(templates, {
+        parent: { fieldId: EPIC_LINK, ref: "epic" },
+      });
+      expect(staged.data).toMatchObject({ outcome: "succeeded", itemCount: 3 });
+    });
+
+    it("still refuses an existing parent whose type cannot be read, by the template's own name", async () => {
+      const refused = await stageUnderEpic([underEpic("Epic Link")], {
+        parent: { fieldId: EPIC_LINK, issueKey: "SYN-404" },
+      });
+      expect(refused).toMatchObject({ isError: true, data: { ref: "a" } });
+      // The result schema is closed: the id the rule is compared by never reaches the model.
+      expect(refused.data.violations).toEqual([
+        { ruleId: "template-unreadable", subject: "Epic Link", template: "SYN/Story" },
+      ]);
+    });
+
+    it("still refuses an unreadable parent in another field than the draft item's parent", async () => {
+      const refused = await stageUnderEpic([underEpic("Epic Link")], {
+        parent: { fieldId: "parent", ref: "epic" },
+        fields: {
+          summary: "Item",
+          description: "h2. Acceptance criteria\n* works",
+          [EPIC_LINK]: "SYN-404",
+        },
+      });
+      expect(refused).toMatchObject({
+        isError: true,
+        data: { ref: "a", violations: [{ ruleId: "template-unreadable", subject: "Epic Link" }] },
+      });
+    });
+  });
+
   it.each([
     ["an empty page", { items: [] }],
     ["an unknown argument", { items: [item("a")], extra: true }],

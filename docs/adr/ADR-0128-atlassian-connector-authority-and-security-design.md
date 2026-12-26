@@ -736,11 +736,22 @@ operation's documented 201/204 response, required identity and successful bounde
 establish a confirmed result. Confirmation checks the affected resource: returned creation/comment identity and
 requested content, edited field values, assignment identity, or the transition's current target
 status and requested fields. Edit/assignment/transition capture the relevant state before dispatch.
-A state that already matched before dispatch does not establish a new effect. An edit or assignment
-that the captured state verifiably already holds is therefore refused before any write, and the
-journal settles it as rejected, so it cannot block the turn's later writes as an uncertain one. An
-opaque value proves this only when identical, because Jira may reshape it on read; otherwise the
-write proceeds and an unchanged readback stays unconfirmed. A self-transition remains unconfirmed.
+For an edit or assignment, a state that already matched before dispatch does not establish a new effect. An edit or assignment
+that the captured state verifiably already holds, or a transition without fields to the status the
+issue already has, is therefore refused before any write, and the journal settles it as rejected, so
+it cannot block the turn's later writes as an uncertain one. For an edit, an opaque value proves this only when
+identical, because Jira may reshape it on read; otherwise the write proceeds and an unchanged readback stays unconfirmed. A transition that carries fields is sent
+also when it leads back to the same status: Jira's 204 attributes it, and a readback with the target
+status and the requested fields confirms it.
+Known limit: a loop transition without fields whose only effect is a post function is refused the same
+way, so its post function does not run. The result says that the issue already holds this and that
+nothing was written; it does not mention the post function. Keiko reads a transition's id, name, target
+status and fields, and none of them tells such a loop from a global transition that is offered again
+once the issue is in its target status. Sending both would let a new call repeat a move that already
+succeeded, and its post functions with it: the journal stops a replay of the same call and a write
+after an uncertain one, not a new call after a confirmed one. A loop transition that offers a field is
+sent when that field goes with it, also with a value the issue already holds; one that offers no field
+has to be run in Jira itself.
 Label updates compare only the requested membership changes, while
 replacement sets ignore ordering and reference labels never substitute for identities. Failed or
 contradictory readback remains acknowledged-but-unconfirmed in the server composer and never permits

@@ -4606,6 +4606,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "github-review-template",
   "github-review-workflow",
   "github-storage",
+  "github-target-not-found",
   "github-transport",
   "github-unavailable",
   "github.branches",

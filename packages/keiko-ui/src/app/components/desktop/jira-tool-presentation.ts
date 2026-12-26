@@ -633,6 +633,13 @@ function serverQuestionUnconfirmed(exchange: ChatToolExchange): boolean {
     (approval.state === "rejected" || approval.state === "expired")
   );
 }
+// A write whose approval was refused, expired or revoked before the call started sent nothing.
+function mcpWriteNeverSent(exchange: ChatToolExchange): boolean {
+  const { approval, result } = exchange;
+  if (!exchange.call.name.startsWith("mcp_") || approval?.kind !== "mcp-chat-write") return false;
+  if (result === undefined) return false;
+  return result.status !== "completed" && !result.effectStarted;
+}
 /** The state of a write whose owner names it: an MCP write, a Jira mutation or a Git change. */
 function ownedWriteState(
   exchange: ChatToolExchange,
@@ -642,6 +649,7 @@ function ownedWriteState(
     return serverQuestionUnconfirmed(exchange)
       ? "chat.mcp.write.serverDeclined"
       : MCP_OUTCOME_KEYS[exchange.mutationOutcome];
+  if (mcpWriteNeverSent(exchange)) return "chat.processing.blocked";
   if (jiraToolIsMutation(exchange)) return managedMutationState(exchange, turnState);
   return connectedGitToolState(exchange);
 }

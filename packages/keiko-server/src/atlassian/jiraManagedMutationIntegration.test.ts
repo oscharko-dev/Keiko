@@ -204,6 +204,7 @@ type RemoteMode =
   | "transition-moved-empty"
   | "transition-moved-html"
   | "transition-moved-truncated"
+  | "same-status-bare"
   | "parent-offered"
   | "epic-link-unknown"
   | "unresolved-binding";
@@ -339,6 +340,8 @@ function parentOfferedRead(
   state: MutationRemoteState,
 ): ReturnType<typeof fixtureRead> | undefined {
   if (mode === "epic-link-unknown") return epicLinkUnknownRead(path, state);
+  if (mode === "same-status-bare" && path.endsWith("/transitions"))
+    return response({ transitions: [{ id: "31", to: { id: "3" }, fields: {} }] });
   if (mode === "unresolved-binding" && /\/project\/(?:SYN|10000)$/u.test(path))
     return response({
       id: "10000",
@@ -1391,6 +1394,49 @@ it.each(["transition-moved-404", "transition-moved-400"] as const)(
       result: { data: { outcome: "succeeded" } },
     });
     expect(f.writes()).toBe(2);
+  },
+);
+// Jira accepts a move to the status the issue already has with 204. It settled
+// `succeeded-unconfirmed`, so the Chat called it uncertain and blocked the turn's later writes.
+it.each([
+  ["nothing goes with it", "same-status-bare", {}, "rejected", 0],
+  [
+    "a field goes with it",
+    "confirmed",
+    { fields: { customfield_10000: "Required" } },
+    "succeeded",
+    1,
+  ],
+] as const)(
+  "settles a move to the status already held and keeps the turn going when %s",
+  async (_, mode, extra, outcome, writes) => {
+    const f = await fixture(mode, undefined, "jira.transition");
+    f.state.fields.status = { id: "3" };
+
+    const moved = await f.invoke("jira.transition", {
+      issueKey: "SYN-1",
+      transitionId: "31",
+      ...extra,
+    });
+
+    expect(moved).toMatchObject({ kind: "settled", result: { data: { outcome } } });
+    if (outcome === "rejected")
+      expect(moved).toMatchObject({
+        result: {
+          data: {
+            reason: "conflict",
+            unchanged: true,
+            messages: ["SYN-1 already holds this. Nothing was written."],
+          },
+        },
+      });
+    expect(f.writes()).toBe(writes);
+    expect(f.journal.find(f.intent().invocationId)).toMatchObject({ phase: "settled", outcome });
+    expect(await f.invoke("jira.comment", { issueKey: "SYN-1", body: "Moving on" })).toMatchObject({
+      kind: "settled",
+      result: { data: { outcome: "succeeded" } },
+    });
+    expect(f.writes()).toBe(writes + 1);
   },
 );
 // The no-replay rule (#2953): a moved-away transition answered WITHOUT Jira's error document (an

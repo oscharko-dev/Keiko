@@ -71,6 +71,12 @@ export interface GitHubProbeResponse {
   readonly status: number;
   readonly body: unknown;
   readonly headers: Pick<Headers, "get">;
+  /**
+   * The request named one item inside a repository, such as a pull request or a ref, and not the
+   * repository itself or one of its lists. The transport sets it: only there is the requested path
+   * still known.
+   */
+  readonly insideRepository?: true;
 }
 
 type TransportFailure = "credential-reflected" | "target-refused" | "tls-untrusted" | "unreachable";
@@ -208,6 +214,24 @@ export function githubResponseFailure(
   if (result.status === 401) return failure("invalid-or-expired-token");
   if (result.status === 403 || result.status === 429) return githubForbidden(result);
   return otherStatusFailure(result.status);
+}
+
+/** A connection failure, or a target inside a repository that GitHub did not find. */
+export type GitHubTargetFailure =
+  | GitHubConnectionFailure
+  | { readonly status: "failed"; readonly reason: "github-target-not-found" };
+
+/**
+ * The failure of an operation on a bound repository. GitHub answers a missing pull request, issue,
+ * file or tag like a repository the token cannot reach, so the status alone cannot tell them apart.
+ */
+export function githubTargetFailure(result: GitHubProbeResult): GitHubTargetFailure | undefined {
+  const refusal = githubResponseFailure(result);
+  return refusal?.reason === "repository-unavailable" &&
+    result.kind === "response" &&
+    result.insideRepository === true
+    ? { status: "failed", reason: "github-target-not-found" }
+    : refusal;
 }
 
 function accountFromBody(body: unknown): GitHubAccount | undefined {

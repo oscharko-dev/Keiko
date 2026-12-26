@@ -1,6 +1,6 @@
 import type { GitHubCreationReceipt } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import { githubResponseFailure } from "../github-connection-verification.js";
+import { githubTargetFailure } from "../github-connection-verification.js";
 import type { GitHubEverydayWriteInput } from "./writeDispatcher.js";
 import type { GitHubReadBinding } from "./provider.js";
 import {
@@ -128,7 +128,7 @@ function writeFailure(result: GitHubReviewWriteResult): Refusal | undefined {
   if (result.kind === "cancelled" || result.kind === "stale-connection")
     return refused(result.notDispatched === true ? "approval-stale" : "outcome-unknown");
   if (result.notDispatched === true)
-    return refused(githubResponseFailure(result)?.reason ?? "approval-stale");
+    return refused(githubTargetFailure(result)?.reason ?? "approval-stale");
   if (result.kind !== "response") return refused("outcome-unknown");
   return responseFailure(result);
 }
@@ -141,11 +141,11 @@ function responseFailure(
     return refused(
       status === 409 || status === 422
         ? "review-rejected"
-        : (githubResponseFailure(result)?.reason ?? "review-rejected"),
+        : (githubTargetFailure(result)?.reason ?? "review-rejected"),
     );
   if (
     result.truncated === true ||
-    githubResponseFailure(result) !== undefined ||
+    githubTargetFailure(result) !== undefined ||
     gitHubJsonObject(result.body)?.errors !== undefined
   )
     return refused("outcome-unknown");
