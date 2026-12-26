@@ -1,7 +1,8 @@
 // Upgrade lab (#4956): the negative control. After the old version's seed the bench keeps a snapshot
 // of its stopped data folder and browser profile; for every kind of check it restores the
 // snapshot, plants one damage of that kind and lets the new version verify. A bench that sees the
-// damage turns exactly that check red and leaves every other check as it was in the clean scenario.
+// damage turns exactly that check red and leaves every other check as it was in the clean scenario,
+// apart from the checks that were already lost there.
 import { spawnSync } from "node:child_process";
 import { cpSync, lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -123,6 +124,8 @@ export function plantDamage({ kind, adapter, sandbox, seeded }) {
 /**
  * What one damage case proved, from the clean scenario's checks and the damaged start's checks.
  * `wrong` means the bench did not see the damage, or saw it in another place: the bench is broken.
+ * Another check that was already lost in the clean scenario is not compared: it says nothing about
+ * where this damage landed, and its loss is reported by the scenario itself.
  */
 export function evaluateCase({ kind, clean, damaged }) {
   const target = DAMAGE_KINDS[kind];
@@ -131,7 +134,7 @@ export function evaluateCase({ kind, clean, damaged }) {
   if (before === undefined || before === "not-applicable") return "not-applicable";
   if (before === "lost") return "already-lost";
   if (status(damaged, target) !== "lost") return "wrong";
-  const others = clean.filter((check) => check.id !== target);
+  const others = clean.filter((check) => check.id !== target && check.status !== "lost");
   return others.every((check) => status(damaged, check.id) === check.status)
     ? "red-at-the-right-place"
     : "wrong";

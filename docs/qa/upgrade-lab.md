@@ -162,12 +162,14 @@ Keiko rightly treats as no longer connected. The snapshot keeps the access lists
 owner-private files: on Windows a plain copy would inherit the folder's list, and the new version
 would refuse its own model activation after a restore (`OwnerPrivateFileRefused`).
 
-A case is `red-at-the-right-place` when exactly its check is lost and every other check has the
-status it had in the clean scenario. `already-lost` (the check was lost in the clean scenario
-already) and `not-applicable` (also every kind the start version's adapter lists in `missing`:
-the lab plants no damage there) are reported as they are. `wrong` (the damage went unseen, or a
-second check turned red) means the lab is broken: the run does not count (exit 2), also when other
-cases of the same start version were seen at their place.
+A case is `red-at-the-right-place` when its check is lost and every other check that was not already
+lost in the clean scenario has the status it had there. A check that was lost there says nothing
+about where this damage landed, so the case does not compare it; its loss is still reported.
+`already-lost` (the case's own check was lost in the clean scenario already) and `not-applicable`
+(also every kind the start version's adapter lists in `missing`: the lab plants no damage there) are
+reported as they are. `wrong` (the damage went unseen, or a second check changed that was not already
+lost) means the lab is broken: the run does not count (exit 2), also when other cases of the same
+start version were seen at their place.
 
 ## Reading the result
 

@@ -240,6 +240,30 @@ describe("evaluateCase", () => {
     expect(evaluateCase({ kind: "chat", clean, damaged: [lost("chat")] })).toBe("wrong");
   });
 
+  it("ignores another check that was already lost in the clean scenario", () => {
+    const withLoss = CHECK_IDS.map((id) => (id === "chat" ? lost(id) : kept(id)));
+    const cameBack = CHECK_IDS.map((id) => (id === "repository" ? lost(id) : kept(id)));
+    const stillLost = CHECK_IDS.map((id) =>
+      id === "repository" || id === "chat" ? lost(id) : kept(id),
+    );
+    for (const damaged of [cameBack, stillLost]) {
+      expect(evaluateCase({ kind: "repository", clean: withLoss, damaged })).toBe(
+        "red-at-the-right-place",
+      );
+    }
+  });
+
+  it("stays strict about the other checks when one was already lost", () => {
+    const withLoss = CHECK_IDS.map((id) => (id === "chat" ? lost(id) : kept(id)));
+    const secondLoss = CHECK_IDS.map((id) =>
+      id === "repository" || id === "knowledge-pod" ? lost(id) : kept(id),
+    );
+    expect(evaluateCase({ kind: "repository", clean: withLoss, damaged: secondLoss })).toBe(
+      "wrong",
+    );
+    expect(evaluateCase({ kind: "repository", clean: withLoss, damaged: withLoss })).toBe("wrong");
+  });
+
   it("reports a check that was already lost or never applied", () => {
     const withLoss = CHECK_IDS.map((id) => (id === "chat" ? lost(id) : kept(id)));
     expect(evaluateCase({ kind: "chat", clean: withLoss, damaged: withLoss })).toBe("already-lost");
