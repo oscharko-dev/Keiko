@@ -51,12 +51,14 @@ jobs:
         run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Run test:e2e:coding-issue-publish
         run: npm run test:e2e:coding-issue-publish
-      - name: Upload failure artifacts (traces, screenshots)
+      - name: Upload failure artifacts (traces, screenshots, Activity Log)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: publish-journeys-failure
-          path: test-results/
+          path: |
+            test-results/
+            /tmp/keiko-e2e/**/logs/
           retention-days: 14
 
   review:
@@ -91,12 +93,14 @@ jobs:
       - name: Run test:e2e:coding-issue-intake
         if: ${{ !cancelled() }}
         run: npm run test:e2e:coding-issue-intake
-      - name: Upload failure artifacts (traces, screenshots)
+      - name: Upload failure artifacts (traces, screenshots, Activity Log)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-journeys-failure
-          path: test-results/
+          path: |
+            test-results/
+            /tmp/keiko-e2e/**/logs/
           retention-days: 14
 
   code-task:
@@ -140,10 +144,12 @@ jobs:
       - name: Run test:e2e:code-task-research-2387
         if: ${{ !cancelled() }}
         run: npm run test:e2e:code-task-research-2387
-      - name: Upload failure artifacts (traces, screenshots)
+      - name: Upload failure artifacts (traces, screenshots, Activity Log)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: code-task-journeys-failure
-          path: test-results/
+          path: |
+            test-results/
+            /tmp/keiko-e2e/**/logs/
           retention-days: 14

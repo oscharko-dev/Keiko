@@ -36,6 +36,7 @@ import {
   DELIVERY_TEMPLATE,
   DELIVERY_TITLE,
   deliveryDescriptionModelState,
+  deliveryModeFile,
   deliveryRemote,
   deliveryRepository,
   deliveryRevisionPath,
@@ -44,7 +45,6 @@ import {
 } from "./support/coding-issue-delivery.js";
 import {
   readState,
-  writeState,
   type DeliveryProviderState,
 } from "./servers/coding-issue-delivery-transport.mjs";
 import type { DeliveryDescriptionModelState } from "./servers/coding-issue-description-model.mjs";
@@ -718,7 +718,7 @@ test("#3387 @coding-issue-delivery Full consumed proposals fail closed on replay
 });
 
 function setProviderMode(mode: DeliveryProviderState["mode"]): void {
-  writeState(stateDir, { ...provider(), mode });
+  deliveryModeFile.write(stateDir, mode);
 }
 async function pushApproved(
   page: Page,
