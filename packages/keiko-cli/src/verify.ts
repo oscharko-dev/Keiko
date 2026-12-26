@@ -252,19 +252,25 @@ async function runInHostScope(
     return await withInterrupt(async (signal) => {
       interrupt = signal;
       const scope = await host.stepScope(correlationId, signal);
-      return scope(deps.workspace, async (stepScope) => {
-        reportPassedOverEngines(stepScope, deps, io);
-        const report = await runVerification(plan, {
-          ...deps,
-          ...stepScope,
-          platform: host.platform,
-          signal,
+      try {
+        return await scope(deps.workspace, async (stepScope) => {
+          reportPassedOverEngines(stepScope, deps, io);
+          const report = await runVerification(plan, {
+            ...deps,
+            ...stepScope,
+            platform: host.platform,
+            signal,
+          });
+          if (stepScope?.stepWorkspace !== undefined && report.results.some(ranInCopy)) {
+            io.err(PRIVATE_COPY_NOTE);
+          }
+          return report;
         });
-        if (stepScope?.stepWorkspace !== undefined && report.results.some(ranInCopy)) {
-          io.err(PRIVATE_COPY_NOTE);
-        }
-        return report;
-      });
+      } finally {
+        // Ctrl+C leaves a silent program's check waiting; it must not hold the process for its
+        // minute. Without a step scope nothing waits, and a server that did not load stays unloaded.
+        await host.releaseStartChecks();
+      }
     });
   } catch (error) {
     // The CLI's own typed errors and a programming error keep their ordinary reporting.
@@ -275,9 +281,6 @@ async function runInHostScope(
     throw new StepScopeError(error instanceof Error ? error.message : "unknown error", {
       cause: error,
     });
-  } finally {
-    // Ctrl+C leaves a silent program's check waiting; it must not hold the process for its minute.
-    await host.releaseStartChecks();
   }
 }
 

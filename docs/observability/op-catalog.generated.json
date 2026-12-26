@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "33dd05d4022bde6b944b03ec8fd718cbb73df6a1201cb23280018470b9e5685e",
+    "catalogDigest": "170764f9a0042ba2babe29328750406e72fb39f9a6a8337f6351d70c818e8987",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -6900,7 +6900,7 @@
         "proofIds": ["cli.verify.not-verified.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-cli/src/verify.ts:50",
-        "emitterSites": ["packages/keiko-cli/src/verify.ts:343"]
+        "emitterSites": ["packages/keiko-cli/src/verify.ts:346"]
       },
       {
         "contractKind": "activity-log-operation",

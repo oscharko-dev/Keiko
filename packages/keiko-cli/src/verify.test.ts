@@ -372,6 +372,19 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     expect(releaseStartChecks).toHaveBeenCalledOnce();
   });
 
+  it("keeps the refusal when the server itself does not load", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const broken = (): Promise<never> => Promise.reject(new Error("the server did not load"));
+    const code = await runVerifyCli(["--dir", dir], c.io, {
+      ...windowsHost([]),
+      stepScope: broken,
+      releaseStartChecks: broken,
+    });
+    expect(code).toBe(3);
+    expect(c.err()).toContain("Not checked: the server did not load");
+  });
+
   it("reads as not checked, with its own exit code and the ways that work", async () => {
     writePackage({ test: 'node -e "process.exit(0)"' });
     const c = makeIo();
