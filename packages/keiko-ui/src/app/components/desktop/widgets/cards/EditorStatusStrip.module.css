@@ -1,0 +1,42 @@
+/* A 24px target close to the outcome it closes. */
+.cmpDismiss {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: -6px 0 -6px -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.cmpDismiss:hover {
+  background: var(--line-soft);
+  color: var(--fg);
+}
+
+.cmpDismiss:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The bar makes room for the whole target, and the outcome keeps words beside it in a narrow pane. */
+:global(.ed-statusbar):has(> .cmpDismiss) {
+  min-height: 25px;
+}
+
+:global(.ed-statusbar) > :global(.ed-sb-field[data-field="run"]):has(+ .cmpDismiss) {
+  /* Keeps words beside the button and gives way to the other fields in a narrow pane. */
+  min-width: min(12ch, 100%);
+}
+
+/* Forced colors draw the focused bar's ring inside it: the pane clips what lies outside. */
+@media (forced-colors: active) {
+  :global(.ed-statusbar):focus-visible {
+    outline-offset: -3px;
+  }
+}

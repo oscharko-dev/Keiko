@@ -13,12 +13,14 @@
  * diagnostics, run state) and an assertive `alert` region for critical state (`alertSummary`: a failed
  * or conflicting save). The cursor — which changes on every keystroke — is in neither region.
  */
-import { type ReactElement } from "react";
+import { Fragment, type ReactElement, type ReactNode } from "react";
 
 import type { EditorStatusBarViewModel, EditorStatusTone } from "./status-bar.js";
 
 export interface EditorStatusBarProps {
   readonly viewModel: EditorStatusBarViewModel;
+  /** The host's control beside the run field, such as closing an outcome that stays. */
+  readonly runAction?: ReactNode;
 }
 
 const TONE_CLASS: Readonly<Record<EditorStatusTone, string>> = {
@@ -28,26 +30,38 @@ const TONE_CLASS: Readonly<Record<EditorStatusTone, string>> = {
   error: "ed-sb-error",
 };
 
-export function EditorStatusBar({ viewModel }: EditorStatusBarProps): ReactElement {
+// An outcome that stays leads the bar with its control; a narrow editor shortens its text only.
+function displayOrder(
+  { fields }: EditorStatusBarViewModel,
+  runStays: boolean,
+): EditorStatusBarViewModel["fields"] {
+  if (!runStays) return fields;
+  return [...fields].sort((a, b) => Number(b.id === "run") - Number(a.id === "run"));
+}
+
+export function EditorStatusBar({ viewModel, runAction }: EditorStatusBarProps): ReactElement {
   return (
     <div
       className="ed-statusbar"
       role="group"
       aria-label="Editor status"
       data-testid="editor-status-bar"
+      tabIndex={-1}
     >
-      {viewModel.fields.map((field) => {
+      {displayOrder(viewModel, runAction !== undefined && runAction !== null).map((field) => {
         const toneClass = TONE_CLASS[field.tone];
         return (
-          <span
-            key={field.id}
-            className={toneClass.length > 0 ? `ed-sb-field ${toneClass}` : "ed-sb-field"}
-            data-field={field.id}
-            aria-label={field.ariaLabel}
-            title={field.ariaLabel}
-          >
-            {field.label}
-          </span>
+          <Fragment key={field.id}>
+            <span
+              className={toneClass.length > 0 ? `ed-sb-field ${toneClass}` : "ed-sb-field"}
+              data-field={field.id}
+              aria-label={field.ariaLabel}
+              title={field.ariaLabel}
+            >
+              {field.label}
+            </span>
+            {field.id === "run" ? runAction : null}
+          </Fragment>
         );
       })}
       <span
