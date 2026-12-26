@@ -176,7 +176,7 @@ function UnreadPicture({
       title={name}
       onClick={onRetry}
     >
-      <FileTypeIcon name="image.png" size={20} quiet />
+      <FileTypeIcon name="image.png" size={20} />
       <span>{t("picture.unread")}</span>
       <span className={styles.cmpPictureRetry}>{t("picture.retry")}</span>
     </button>
@@ -200,7 +200,7 @@ function SentPictureContent({
   if (gone)
     return (
       <>
-        <FileTypeIcon name="image.png" size={20} quiet />
+        <FileTypeIcon name="image.png" size={28} />
         <FileName name={name} />
         <span>{t("picture.gone")}</span>
       </>
