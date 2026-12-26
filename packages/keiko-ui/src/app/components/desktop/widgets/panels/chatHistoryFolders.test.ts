@@ -59,6 +59,12 @@ describe("chatFolderNames", () => {
     ]);
   });
 
+  it("keeps expanding until a given name no longer collides with an expanded one", () => {
+    expect(
+      names(["/a/work/shop", "/b/work/shop", "/c/docs"], [project("/c/docs", "/a/work/shop")]),
+    ).toEqual(["/a/work/shop", "/b/work/shop", "c/docs"]);
+  });
+
   it("gives every folder a name of its own that its path ends in", async () => {
     await checkProperty<readonly string[]>({
       name: "folders of the history never share a name",
