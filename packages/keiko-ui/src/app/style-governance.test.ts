@@ -174,14 +174,36 @@ function valuesOfPair(node: ts.BinaryExpression): readonly string[] {
   return CHOICES.has(node.operatorToken.kind) ? sides.flat() : ["x"];
 }
 
-// What a table in place offers: any of its entries can be the one looked up.
-function valuesOfTable(node: ts.Expression): readonly string[] {
-  if (isWrapped(node)) return valuesOfTable(node.expression);
-  if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap(valuesOf);
+// The key a lookup names in the source, or undefined when only the running program knows it.
+function knownKey(
+  node: ts.ElementAccessExpression | ts.PropertyAccessExpression,
+): string | undefined {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  const key = node.argumentExpression;
+  return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key.text : undefined;
+}
+
+// Whether an entry can answer the lookup: a computed name or a spread can stand for any key.
+function answers(entry: ts.ObjectLiteralElementLike, key: string | undefined): boolean {
+  const name = entry.name;
+  if (key === undefined || name === undefined || ts.isComputedPropertyName(name)) return true;
+  return name.text === key;
+}
+
+function valuesOfList(node: ts.ArrayLiteralExpression, key: string | undefined): readonly string[] {
+  const known = key !== undefined && !node.elements.some(ts.isSpreadElement);
+  const element = known ? node.elements[Number(key)] : undefined;
+  return element === undefined ? node.elements.flatMap(valuesOf) : valuesOf(element);
+}
+
+// What a table in place offers: the entry a known key names, else any of its entries.
+function valuesOfTable(node: ts.Expression, key: string | undefined): readonly string[] {
+  if (isWrapped(node)) return valuesOfTable(node.expression, key);
+  if (ts.isArrayLiteralExpression(node)) return valuesOfList(node, key);
   if (!ts.isObjectLiteralExpression(node)) return ["x"];
-  return node.properties.flatMap((entry) =>
-    ts.isPropertyAssignment(entry) ? valuesOf(entry.initializer) : ["x"],
-  );
+  return node.properties
+    .filter((entry) => answers(entry, key))
+    .flatMap((entry) => (ts.isPropertyAssignment(entry) ? valuesOf(entry.initializer) : ["x"]));
 }
 
 function isWrapped(node: ts.Expression): node is ts.Expression & { expression: ts.Expression } {
@@ -198,7 +220,7 @@ function valuesOf(node: ts.Expression): readonly string[] {
   if (ts.isStringLiteralLike(node)) return [node.text];
   if (isWrapped(node)) return valuesOf(node.expression);
   if (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node))
-    return valuesOfTable(node.expression);
+    return valuesOfTable(node.expression, knownKey(node));
   if (ts.isConditionalExpression(node))
     return [...valuesOf(node.whenTrue), ...valuesOf(node.whenFalse)];
   if (ts.isBinaryExpression(node)) return valuesOfPair(node);
@@ -293,6 +315,13 @@ describe("Type scale", () => {
     ['{ font: ({ sm: "var(--text-caption)", md: "inherit" } as const)[size] }', 1],
     ['{ font: { sm: "var(--text-caption)", ...rest }.sm }', 1],
     ['{ font: ["var(--text-caption)", "var(--text-body)"][index]! }', 2],
+    ['{ font: { size: "var(--text-caption)", all: "inherit" }.all }', 0],
+    ['{ font: ({ size: "var(--text-caption)", all: "inherit" } as const)["all"] }', 0],
+    ['{ font: { size: "var(--text-caption)", "all": "inherit" }.size }', 1],
+    ['{ font: { size: "var(--text-caption)", [name]: "var(--text-body)" }.size }', 2],
+    ['{ font: ["var(--text-caption)", "inherit"][1] }', 0],
+    ['{ font: ["var(--text-caption)", "inherit"][0] }', 1],
+    ['{ font: [...rest, "var(--text-caption)"][0] }', 1],
   ])("reads the script value %s", (value, count) => {
     expect(sizeOnlyFonts("a.tsx", `export const a = ${value};`)).toHaveLength(count);
     const generic = `const id = <T>(value: T): T => value;\nexport const a = ${value};`;
