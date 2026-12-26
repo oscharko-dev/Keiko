@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
 import { cleanupEditorWorkspaces, createEditorWorkspace } from "./support/editorWorkspace.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
@@ -49,6 +49,19 @@ function stagedRepository(): string {
   writeFileSync(join(root, "note.txt"), "staged\n");
   git(["add", "--", "note.txt"]);
   return root;
+}
+
+async function registerRepository(
+  request: APIRequestContext,
+  root: string,
+  name: string,
+): Promise<void> {
+  const registration = await request.post("/api/projects", {
+    headers: MUTATION_HEADERS,
+    data: { path: root, name },
+  });
+  await expect(registration).toBeOK();
+  registeredRoots.push(root);
 }
 
 async function seedUnconnectedGit(page: Page): Promise<void> {
@@ -114,13 +127,7 @@ test("Git repository list and commit preview keep Retry focused @smoke", async (
   page,
   request,
 }) => {
-  const root = stagedRepository();
-  const registration = await request.post("/api/projects", {
-    headers: MUTATION_HEADERS,
-    data: { path: root, name: REPOSITORY_NAME },
-  });
-  await expect(registration).toBeOK();
-  registeredRoots.push(root);
+  await registerRepository(request, stagedRepository(), REPOSITORY_NAME);
   await seedUnconnectedGit(page);
   const retryList = await interruptRead(page, "/api/projects", "GET");
   await page.goto("/");
@@ -130,4 +137,37 @@ test("Git repository list and commit preview keep Retry focused @smoke", async (
   const retryPreview = await interruptRead(page, "/api/git-delivery/commit/preview", "POST");
   await git.getByRole("button", { name: new RegExp(REPOSITORY_NAME, "u") }).click();
   await retryPreview(git.getByRole("button", { name: "Retry preview", exact: true }));
+});
+
+// The list grows with every folder a person opened. Taller than the window, it has to scroll in both
+// directions: centred content once left the actions and the first repositories above the top edge,
+// where no scrolling reaches.
+test("a long repository list keeps the actions and every repository in reach @smoke", async ({
+  page,
+  request,
+}) => {
+  const names = Array.from({ length: 14 }, (_, index) => `Long list ${String(index + 1)}`);
+  for (const name of names) {
+    const { root } = createEditorWorkspace([{ path: "note.txt", content: "x\n" }]);
+    await registerRepository(request, root, name);
+  }
+  await seedUnconnectedGit(page);
+  // The window opens the newest repository by itself. Only after a failed first read does it wait
+  // for the person to choose one from the list.
+  const retryList = await interruptRead(page, "/api/projects", "GET");
+  await page.goto("/");
+  const git = page.getByRole("region", { name: /^Git\b/u });
+  await retryList(git.getByRole("button", { name: "Retry", exact: true }));
+  const rows = git.getByRole("list").getByRole("button");
+  await expect(rows.filter({ hasText: "Long list" })).toHaveCount(names.length);
+
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect(rows.last()).toBeInViewport({ ratio: 1 });
+  await rows.first().scrollIntoViewIfNeeded();
+  await expect(rows.first()).toBeInViewport({ ratio: 1 });
+  for (const name of ["Connect repository", "Clone from URL"]) {
+    const action = git.getByRole("button", { name, exact: true });
+    await action.scrollIntoViewIfNeeded();
+    await expect(action).toBeInViewport({ ratio: 1 });
+  }
 });
