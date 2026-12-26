@@ -498,7 +498,10 @@
           <p>
             Everything is reachable and visibly focusable. Tab through these — a two-tone ring (a
             neutral separator plus the accent outside it) stays visible on every surface, including
-            the green primary button, and surfaces in Windows High Contrast.
+            the green primary button, and surfaces in Windows High Contrast. Forced colors draw no
+            fill or shadow of our own, so there the system ring outranks every component: a control
+            that shows focus with a tint or a line, like a split divider, gets the outline as well.
+            The composer, whose frame already shows the ring, gets no second one.
           </p>
         </div>
         <div class="card demo-card">
@@ -615,6 +618,15 @@
                 </td>
               </tr>
               <tr>
+                <th scope="row" class="fgw">Dialogs</th>
+                <td>
+                  The workspace dialogs and the Git confirmation are never wider or taller than the
+                  window, and their actions wrap before they are cut. A workspace dialog's body
+                  scrolls, and in a low window (400% zoom) the whole dialog; the Git confirmation
+                  always scrolls as a whole, so that every action stays reachable.
+                </td>
+              </tr>
+              <tr>
                 <th scope="row" class="fgw">Density</th>
                 <td>Comfortable by default; the workspace zoom lets users scale cards to taste.</td>
               </tr>
@@ -637,7 +649,8 @@
           </div>
           <div class="check">
             <span class="ico" data-licon="check" data-size="18"></span>Offer a ≥ 24px hit target
-            with non-colliding spacing.
+            with non-colliding spacing. A smaller mark, like a window's connect dot, is drawn inside
+            a 24 × 24px button.
           </div>
           <div class="check">
             <span class="ico" data-licon="check" data-size="18"></span>Show a visible focus ring and

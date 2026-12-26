@@ -49,4 +49,24 @@ describe("globals.css keyboard focus-ring contract", () => {
     const matches = css.match(/\.gpref-slider:focus-visible/g) ?? [];
     expect(matches).toHaveLength(1);
   });
+
+  // A component that replaces the ring with a background or shadow loses it in forced colors,
+  // where only the outline is drawn. The forced-colors ring therefore outranks every component.
+  it("keeps the focus ring in forced colors above any component that removes the outline", () => {
+    const block = /@media \(forced-colors: active\) \{ :focus-visible \{([^}]*)\}/.exec(cssCompact);
+    expect(block?.[1]).toMatch(/outline: 3px solid Highlight !important;/);
+  });
+
+  it("shows one ring, not two, where the composer frame already marks the focused field", () => {
+    const composer = readStylesheet(
+      resolve(here, "components/desktop/composer/composerParts.module.css"),
+    );
+    // Same guards as the frame ring: without them a field could be left with no ring at all.
+    expect(composer.replace(/\s+/g, " ")).toContain(
+      ':root[data-input-modality="keyboard"] .cmpComposerBox:not([data-voice-aura="on"]):has(.cmpComposerInputStack :focus-visible) { outline: var(--focus-w) solid Highlight;',
+    );
+    expect(composer.replace(/\s+/g, " ")).toContain(
+      ':root[data-input-modality="keyboard"] .cmpComposerBox:not([data-voice-aura="on"]) .cmpComposerInputStack :is([contenteditable], textarea):focus-visible { outline: none !important; }',
+    );
+  });
 });

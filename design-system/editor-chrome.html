@@ -539,6 +539,98 @@
             <span class="it">TypeScript</span>
           </div>
         </div>
+        <div class="ev-anat" style="margin-top: 16px">
+          <div
+            class="ev-status"
+            lang="en"
+            style="border: 1px solid var(--line); border-radius: var(--radius-sm); margin-top: 8px"
+          >
+            <span class="di e"
+              >Verification: failed<button
+                class="ev-dismiss"
+                type="button"
+                aria-label="Dismiss"
+                title="Dismiss"
+              >
+                <span
+                  class="ico"
+                  data-licon="close"
+                  data-size="12"
+                  aria-hidden="true"
+                ></span></button
+            ></span>
+            <span class="sp"></span>
+            <span class="it">TypeScript</span>
+          </div>
+          <div
+            class="ev-status"
+            lang="en"
+            style="border: 1px solid var(--line); border-radius: var(--radius-sm); margin-top: 8px"
+          >
+            <span class="di w"
+              >Verification: workspace script trust required<button
+                class="ev-dismiss"
+                type="button"
+                aria-label="Dismiss"
+                title="Dismiss"
+              >
+                <span
+                  class="ico"
+                  data-licon="close"
+                  data-size="12"
+                  aria-hidden="true"
+                ></span></button
+            ></span>
+            <span class="sp"></span>
+            <span class="it">TypeScript</span>
+          </div>
+          <div
+            class="ev-status"
+            lang="en"
+            style="border: 1px solid var(--line); border-radius: var(--radius-sm); margin-top: 8px"
+          >
+            <span class="br"
+              ><span class="ico" data-licon="branch" data-size="13"></span>feature/client</span
+            >
+            <span class="sp"></span>
+            <span class="di run">Verification: test…</span>
+            <span class="it">TypeScript</span>
+          </div>
+          <div
+            class="ev-status"
+            lang="en"
+            style="border: 1px solid var(--line); border-radius: var(--radius-sm); margin-top: 8px"
+          >
+            <span class="br"
+              ><span class="ico" data-licon="branch" data-size="13"></span>feature/client</span
+            >
+            <span class="sp"></span>
+            <span class="it">Verification: passed</span>
+            <span class="it">TypeScript</span>
+          </div>
+          <div
+            class="ev-status"
+            lang="de"
+            style="border: 1px solid var(--line); border-radius: var(--radius-sm); margin-top: 8px"
+          >
+            <span class="di e"
+              >Verifizierung: fehlgeschlagen<button
+                class="ev-dismiss"
+                type="button"
+                aria-label="Ausblenden"
+                title="Ausblenden"
+              >
+                <span
+                  class="ico"
+                  data-licon="close"
+                  data-size="12"
+                  aria-hidden="true"
+                ></span></button
+            ></span>
+            <span class="sp"></span>
+            <span class="it">TypeScript</span>
+          </div>
+        </div>
         <div class="ev-legend">
           <div class="li">
             <div>
@@ -561,6 +653,21 @@
           <div class="li">
             <div>
               <b>Language</b> — resolved language mode for the file. Click → language switcher.
+            </div>
+          </div>
+          <div class="li">
+            <div>
+              <b>Check outcome</b> — a failed check stays until it is closed or the next check runs:
+              red when the check failed, amber when it could not start, was not complete or waits on
+              you. A status that waits on you follows its reason when Keiko reads the check list
+              again (after a trust change, or when an editor opens): it goes once the check can run
+              and names the new reason if another one holds. A trust change that failed goes once
+              one goes through. A failed check that such a status covered is back once it goes or is
+              closed. Only a confirmation (passed, cancelled) goes by itself. The close control
+              hands the focus back to the status bar. An outcome that stays leads the bar with its
+              control; in a narrow editor its text is shortened before another field is pushed out.
+              Levels as in <a href="messages.html#mapping">messages</a>; a denied check is amber
+              here, because the status bar has no info tone.
             </div>
           </div>
         </div>
