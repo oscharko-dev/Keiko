@@ -20,6 +20,7 @@ import type {
   LocationFailureReason,
   WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
+import type { UnreadyTaskPlace } from "./useNewTaskPlace";
 import { asksForPlace, type StartPlaceQuestion } from "./workbenchWorkPlace";
 
 const WarningIcon = Icons.warning;
@@ -170,6 +171,38 @@ export function LocationBindingNotices(props: LocationChoiceProps): ReactNode {
         label: t("codingWorkbench.repository.retryLoad"),
         onRetry: locationState.retrySelection,
       }}
+    />
+  );
+}
+
+/**
+ * A new task's worktree is not bound, so the window still stands in the previous task's. The person
+ * decides, and nothing starts until then (design-system/messages.html#mapping).
+ */
+export function NewTaskPlaceNotice({
+  place,
+}: {
+  readonly place: UnreadyTaskPlace | undefined;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (place === undefined) return null;
+  return (
+    <InlineMessage
+      tone="warn"
+      compact
+      announce
+      data-testid="coding-new-place-unready"
+      icon={<WarningIcon size={18} />}
+      title={t("codingWorkbench.repository.newPlaceTitle")}
+      body={t("codingWorkbench.repository.newPlaceBody")}
+      actions={
+        <>
+          <Button onClick={place.retry}>{t("codingWorkbench.repository.retryLoad")}</Button>
+          <Button variant="ghost" onClick={place.keepPrevious}>
+            {t("codingWorkbench.repository.newPlaceKeepPrevious")}
+          </Button>
+        </>
+      }
     />
   );
 }

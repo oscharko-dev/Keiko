@@ -804,6 +804,35 @@ function adapterForRepository(
 // widened from the identity-proof failure to every gathering failure by the 2026-09-03 audit).
 // Only the gathering is isolated: a failure to persist or evidence the verdict is not a fact about
 // the repository and propagates under its own name, never relabelled as an unreachable repository.
+// A row a provision is writing right now. That provision holds the row's `ws:` key for its whole
+// checkout, and nothing read now could be stored, so the pass neither waits for it nor writes.
+function provisioningInFlight(
+  ctx: ReconcileCtx,
+  workspaceId: string,
+): WorkspaceInstance | undefined {
+  const row = ctx.deps.store.getById(workspaceId);
+  if (row?.lifecycleState !== "provisioning" || row.lock?.reason !== "provisioning")
+    return undefined;
+  return lockIsLive(row.lock, ctx.deps.now(), ctx.lockTtlMs) ? row : undefined;
+}
+
+/** The report says `locked`, as a live lock always has; the row stays the provision's to write. */
+function reportProvisioningRow(ctx: ReconcileCtx, row: WorkspaceInstance): WorkspaceInstance {
+  logWorkspaceLifecycle(ctx.deps, {
+    operation: "reconcile",
+    outcome: "blocked",
+    workspaceId: row.workspaceId,
+    taskId: row.taskId,
+    correlationId: ctx.correlationId,
+    parentCorrelationId: ctx.parentCorrelationId,
+    attempt: 1,
+    durationMs: 0,
+    worktreeCount: 0,
+    errorCode: "LOCK_CONTENTION",
+  });
+  return { ...row, health: "locked-out" };
+}
+
 async function reconcileOneOrCarryForward(
   ctx: ReconcileCtx,
   adapter: GitWorktreeAdapter,
@@ -811,6 +840,8 @@ async function reconcileOneOrCarryForward(
   instance: WorkspaceInstance,
   correlationId: string | undefined,
 ): Promise<WorkspaceInstance | undefined> {
+  const inFlight = provisioningInFlight(ctx, instance.workspaceId);
+  if (inFlight !== undefined) return reportProvisioningRow(ctx, inFlight);
   return runWithWorkspaceLifecycleFailureLogging(
     ctx.deps,
     {

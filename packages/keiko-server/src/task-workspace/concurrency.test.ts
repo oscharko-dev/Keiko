@@ -26,6 +26,8 @@ import { createWorkspaceMutexRegistry, type WorkspaceMutexRegistry } from "./mut
 import { createWorkspaceProvisioningService } from "./provisioning.js";
 import { createWorkspaceLifecycleService } from "./lifecycle.js";
 import { createWorkspaceCleanupService } from "./cleanup.js";
+import { createWorkspaceReconciliationService } from "./reconciliation.js";
+import { createWorkspaceRepairService } from "./repair.js";
 import { deriveRepositoryId } from "./naming.js";
 import { TaskWorkspaceError } from "./errors.js";
 import type {
@@ -155,6 +157,223 @@ describe("concurrent provision of different tasks in the same repository", () =>
     expect(existsSync(a.instance.managedWorktreePath)).toBe(true);
     expect(existsSync(b.instance.managedWorktreePath)).toBe(true);
     expect(store.listByRepository(deriveRepositoryId(repoRoot))).toHaveLength(2);
+  });
+});
+
+// A new worktree was refused as `locked` by the bind that had just created it (N153). `git worktree
+// add` creates the directory long before its checkout ends, so a pass that started meanwhile read the
+// `provisioning` row, spawned git for it, and wrote that stale row back over the finished one.
+describe("a reconciliation pass during a provision", () => {
+  function servicesDeps(createAdapter: typeof adapterFor): {
+    store: WorkspaceInstanceStore;
+    activePointerStore: ActiveWorkspacePointerStore;
+    evidenceStore: EvidenceStore;
+    managedRoot: string;
+    createAdapter: typeof adapterFor;
+    redactString: (s: string) => string;
+    now: () => number;
+    newId: () => string;
+    mutex: WorkspaceMutexRegistry;
+  } {
+    return {
+      store,
+      activePointerStore: pointerStore,
+      evidenceStore: noopEvidence(),
+      managedRoot,
+      createAdapter,
+      redactString: (s: string): string => s,
+      now: (): number => Date.now(),
+      newId: (): string => `id-${String(idCounter++)}`,
+      mutex,
+    };
+  }
+
+  function gate(): { readonly opened: Promise<void>; readonly open: () => void } {
+    let open = (): void => undefined;
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { opened, open };
+  }
+
+  it("reports a row under provision as locked without waiting for it or writing it", async () => {
+    const added = gate();
+    const finishAdd = gate();
+    const createAdapter = (workspace: WorkspaceInfo): ReturnType<typeof adapterFor> => {
+      const adapter = adapterFor(workspace);
+      return {
+        ...adapter,
+        addWorktree: async (args) => {
+          const result = await adapter.addWorktree(args);
+          added.open();
+          await finishAdd.opened;
+          return result;
+        },
+      };
+    };
+    const deps = servicesDeps(createAdapter);
+    const provisioned = createWorkspaceProvisioningService(deps).provision(provisionRequest("new"));
+    await added.opened;
+    const before = store.listAll();
+    // Resolves while the checkout is still running, so no Workbench waits for another's.
+    const report = await createWorkspaceReconciliationService(deps).reconcile(repoRoot);
+
+    expect(report.entries).toMatchObject([{ status: "locked" }]);
+    expect(store.listAll()).toEqual(before);
+    finishAdd.open();
+    await expect(provisioned).resolves.toMatchObject({ created: true });
+  });
+
+  // What the browser does: the bind pass it sends after the 201 must read the new row healthy at
+  // once, although a pass that began during the checkout is still running.
+  it("binds on the first attempt while a pass from during the checkout still runs", async () => {
+    await provisioning.provision(provisionRequest("older"));
+    const added = gate();
+    const finishAdd = gate();
+    const probed = gate();
+    const answerOlder = gate();
+    let olderPass = false;
+    const createAdapter = (workspace: WorkspaceInfo): ReturnType<typeof adapterFor> => {
+      const adapter = adapterFor(workspace);
+      return {
+        ...adapter,
+        addWorktree: async (args) => {
+          const result = await adapter.addWorktree(args);
+          added.open();
+          await finishAdd.opened;
+          return result;
+        },
+        // Holds the first pass on the other row for as long as the test wants.
+        localBranchExists: async (branch) => {
+          if (olderPass) {
+            olderPass = false;
+            probed.open();
+            await answerOlder.opened;
+          }
+          return adapter.localBranchExists(branch);
+        },
+      };
+    };
+    const deps = servicesDeps(createAdapter);
+    const passes = createWorkspaceReconciliationService(deps);
+    const provisioned = createWorkspaceProvisioningService(deps).provision(
+      provisionRequest("next"),
+    );
+    await added.opened;
+    olderPass = true;
+    const older = passes.reconcile(repoRoot);
+    await probed.opened;
+    finishAdd.open();
+    const { instance } = await provisioned;
+
+    const bind = passes.reconcile(repoRoot);
+    answerOlder.open();
+    const report = await bind;
+    expect(report.entries.find((e) => e.workspaceId === instance.workspaceId)?.status).toBe(
+      "healthy",
+    );
+    await expect(
+      lifecycle.setActive({
+        workspaceId: instance.workspaceId,
+        requestedBy: "actor",
+        acquireLock: false,
+      }),
+    ).resolves.toMatchObject({ instance: { lifecycleState: "active", lock: null } });
+    await older;
+    expect(store.getById(instance.workspaceId)).toMatchObject({ health: "healthy", lock: null });
+  });
+
+  // The repair holds the row's key already; a provision of the same row waits behind it instead of
+  // standing in front of its repository key.
+  it("lets a repair re-materialize while a provision of the same task is queued", async () => {
+    const { instance } = await provisioning.provision(provisionRequest("mend"));
+    rmSync(instance.managedWorktreePath, { recursive: true, force: true });
+    const repair = createWorkspaceRepairService({ ...servicesDeps(adapterFor), provisioning });
+    const results = await Promise.allSettled([
+      repair.repair({
+        workspaceId: instance.workspaceId,
+        requestedBy: "actor",
+        strategy: "recreate-worktree",
+        operatorApproved: true,
+      }),
+      provisioning.provision(provisionRequest("mend")),
+    ]);
+
+    expect(results[0].status).toBe("fulfilled");
+  });
+
+  // A provision of an existing row waits for the pass reading it, so the pass cannot write last.
+  it("holds a provision back while a pass is reading the same row", async () => {
+    await provisioning.provision(provisionRequest("kept"));
+    const probed = gate();
+    const answer = gate();
+    const createAdapter = (workspace: WorkspaceInfo): ReturnType<typeof adapterFor> => {
+      const adapter = adapterFor(workspace);
+      return {
+        ...adapter,
+        localBranchExists: async (branch) => {
+          probed.open();
+          await answer.opened;
+          return adapter.localBranchExists(branch);
+        },
+      };
+    };
+    const pass = createWorkspaceReconciliationService(servicesDeps(createAdapter)).reconcile(
+      repoRoot,
+    );
+    await probed.opened;
+    let resumed = false;
+    const provisioned = provisioning.provision(provisionRequest("kept")).then(() => {
+      resumed = true;
+    });
+    // Enough turns for an unserialized resume to finish: it only resolves the repository first.
+    await provisioning.provision(provisionRequest("other"));
+
+    expect(resumed).toBe(false);
+    answer.open();
+    await Promise.all([pass, provisioned]);
+    expect(resumed).toBe(true);
+  });
+
+  // The pass starts while the checkout runs (N153): it must not store what it saw then.
+  it("leaves the provisioned workspace active and unlocked", async () => {
+    const added = gate();
+    const finishAdd = gate();
+    const answerPass = gate();
+    let adding = false;
+    const createAdapter = (workspace: WorkspaceInfo): ReturnType<typeof adapterFor> => {
+      const adapter = adapterFor(workspace);
+      return {
+        ...adapter,
+        addWorktree: async (args) => {
+          const result = await adapter.addWorktree(args);
+          adding = true;
+          added.open();
+          await finishAdd.opened;
+          return result;
+        },
+        localBranchExists: async (branch) => {
+          if (adding) await answerPass.opened;
+          return adapter.localBranchExists(branch);
+        },
+      };
+    };
+    const deps = servicesDeps(createAdapter);
+    const provisioned = createWorkspaceProvisioningService(deps).provision(provisionRequest("new"));
+    await added.opened;
+    const pass = createWorkspaceReconciliationService(deps).reconcile(repoRoot);
+    finishAdd.open();
+    const { instance } = await provisioned;
+    adding = false;
+    answerPass.open();
+    const report = await pass;
+
+    const stored = store.getById(instance.workspaceId);
+    expect(stored).toMatchObject({ lifecycleState: "active", health: "healthy", lock: null });
+    expect(report.entries).toMatchObject([{ workspaceId: instance.workspaceId, status: "locked" }]);
+    // The bind that follows the provision reads it healthy.
+    const next = await createWorkspaceReconciliationService(deps).reconcile(repoRoot);
+    expect(next.entries).toMatchObject([{ status: "healthy" }]);
   });
 });
 

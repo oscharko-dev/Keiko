@@ -1592,6 +1592,11 @@
                 Its first answer is a button, the second one the quiet button.
               </li>
               <li>
+                When a new task's worktree cannot be bound, the window still stands in the previous
+                one. Say so as a warning with "Retry" and "Use the previous one", and start nothing
+                until the person answers.
+              </li>
+              <li>
                 When the options of a question are the answers, they start right under the title and
                 scroll as a list; nothing is pinned over them.
               </li>
@@ -3959,6 +3964,35 @@ received &quot;1.0 s&quot;</pre>
                 </button>
                 <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Lokal arbeiten">
                   Work in Local
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Der neue Worktree ist noch nicht bereit">
+                The new worktree is not ready yet
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Keiko konnte nicht auf den neuen Worktree wechseln, darum startet noch nichts. Im bisherigen Worktree liegen die Änderungen der letzten Aufgabe."
+              >
+                Keiko could not switch to the new worktree, so nothing starts yet. The previous
+                worktree still holds the last task's changes.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Erneut versuchen">
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  class="c-btn c-btn--sm c-btn--ghost"
+                  data-de="Bisherigen verwenden"
+                >
+                  Use the previous one
                 </button>
               </div>
             </div>

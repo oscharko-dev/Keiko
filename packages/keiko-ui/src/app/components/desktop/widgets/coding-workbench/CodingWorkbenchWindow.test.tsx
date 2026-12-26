@@ -2010,6 +2010,33 @@ describe("CodingWorkbenchWindow", () => {
     });
   });
 
+  // N153: the new worktree was not bound, the composer stayed open, and the run started in the
+  // previous task's worktree.
+  it("sends no start while a new task's worktree is not bound", async () => {
+    const user = userEvent.setup();
+    const actual =
+      await vi.importActual<typeof import("./useCodingTaskSession")>("./useCodingTaskSession");
+    taskSessionHookMock.mockImplementation(actual.useCodingTaskSession);
+    const workspace = activeWorkspaceWithBinding("/repo", "/worktrees/task-1");
+    vi.mocked(workspace.provision).mockResolvedValue(false);
+    const liveActions = renderWorkbench(liveState(), actions(), undefined, workspace);
+
+    await user.click(screen.getByRole("button", { name: "New task" }));
+
+    const notice = await screen.findByTestId("coding-new-place-unready");
+    expect(notice).toHaveTextContent("The new worktree is not ready yet");
+    await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Second task");
+    const start = screen.getByRole("button", { name: "Start coding run" });
+    await user.click(start);
+    expect(liveActions.start).not.toHaveBeenCalled();
+
+    await user.click(within(notice).getByRole("button", { name: "Retry" }));
+    expect(workspace.provision).toHaveBeenCalledTimes(2);
+    await user.click(within(notice).getByRole("button", { name: "Use the previous one" }));
+    await user.click(start);
+    expect(liveActions.start).toHaveBeenCalledOnce();
+  });
+
   // #4491: a continued local task whose checkout moved to another branch was refused by the server
   // with an opaque "Review the live state and retry"; the Workbench now names both branches first.
   it("names both branches instead of starting a local task whose checkout moved", async () => {

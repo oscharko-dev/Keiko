@@ -865,8 +865,8 @@ async function runWorktreeMutation(
   return { instance: active, binding: buildBinding(active), created: attemptedHere };
 }
 
-// The gated provisioning critical section. Runs under the `prov:<repositoryId>:<taskId>` mutex key
-// (#449, ADR-0093 D1) so two concurrent provisions of the SAME (repo, task) serialize instead of both
+// The gated provisioning critical section. Runs under the row's `ws:` key and the
+// `prov:<repositoryId>:<taskId>` mutex key (#449, ADR-0093 D1) so two concurrent provisions of the SAME (repo, task) serialize instead of both
 // passing the check-then-write gates and racing `git worktree add`. It also runs under `repo:` because
 // `git worktree add` mutates shared repository metadata even for distinct task branches. The advisory
 // cross-actor LOCK_CONTENTION check (assertProvisionable → assertNotLocked) stays INSIDE this section,
@@ -938,10 +938,16 @@ async function provisionImpl(
   // Resolve the repository identity (read-only git-root resolution) BEFORE acquiring the key — the key
   // is derived from (repositoryId, taskId) and serialization must cover only the mutating gated section.
   const repo = await resolveRepositoryContext(ctx, request);
-  return ctx.deps.mutex.runExclusive(
-    [repositoryKey(repo.repositoryId), provisionKey(repo.repositoryId, request.taskId)],
-    () => provisionLocked(ctx, request, repo),
-  );
+  const mutation = (): Promise<WorkspaceProvisionResult> =>
+    ctx.deps.mutex.runExclusive(
+      [repositoryKey(repo.repositoryId), provisionKey(repo.repositoryId, request.taskId)],
+      () => provisionLocked(ctx, request, repo),
+    );
+  if (request.holdsWorkspaceKey === true) return mutation();
+  // Every writer of a row holds its `ws:` key, this one included: without it a pass that read the
+  // row during the checkout wrote that stale copy back over the finished one. Taken before `repo:`,
+  // never together with it: a queued `repo:` would stand in front of a repair that holds `ws:`.
+  return ctx.deps.mutex.runExclusive([workspaceKey(repo.workspaceId)], mutation);
 }
 
 // ─── activate orchestration ──────────────────────────────────────────────────────────────────────

@@ -25,6 +25,7 @@ import { secureRandomId } from "@/lib/secure-random";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import type { ClientDiagnosticCodingHistoryScope } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import { useNewTaskPlace, type NewTaskPlace, type UnreadyTaskPlace } from "./useNewTaskPlace";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 
 /** The task the person chose to fork, and where: just before a user message, or as it ended. */
@@ -65,6 +66,8 @@ export interface CodingTaskSession {
   /** Whether a handed-over draft may reach this window's composer now (see `CodingTaskHandoff`). */
   readonly handoff: CodingTaskHandoff;
   readonly newTask: () => Promise<void>;
+  /** Present while a new task's worktree is not bound: nothing starts until the person answers. */
+  readonly newPlace?: UnreadyTaskPlace;
   readonly finish: () => Promise<void>;
   /** Repeats the read or update that failed and raised `error`; absent when nothing can be repeated. */
   readonly retry: (() => void) | undefined;
@@ -220,6 +223,7 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const { slotTask, ...taskSwitch } = useSlotTaskSwitch(latest, controller);
   useRemovedRepository(latest, controller, ignoredRun, scopeTasks, taskSwitch.releaseDraftOf);
   const { switchTo, syncScope } = taskSwitch;
+  const place = useNewTaskPlace(options.workspace, detail !== null);
   const newTask = useNewTask(
     latest,
     ignoredRun,
@@ -227,6 +231,7 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
     controller,
     scopeTasks,
     taskSwitch.forgetDraftOwner,
+    place.open,
   );
   const steps = { load, switchTo, newTask };
   const resolvedRun = useSessionSelection(input, steps, ignoredRun, awaitingRun, scopeTasks);
@@ -243,6 +248,7 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   slotTask.current = slotDraftOwner(input.snapshot, ignoredRun.current, view.handoff);
   return {
     ...heldSessionView(input, controller, view, taskSwitch.draftHeld),
+    ...(place.unready === undefined ? {} : { newPlace: place.unready }),
     preview: taskPreview(controller, ignoredRun, awaitingRun),
     newTask,
     finish,
@@ -1493,6 +1499,7 @@ function useNewTask(
   controller: TaskLoader,
   scopeTasks: ScopeTasks,
   forgetDraftOwner: () => void,
+  openPlace: NewTaskPlace["open"],
 ): () => Promise<void> {
   const { sequence, setDetail, setError, setPending, retryOperation, setPreview } = controller;
   const newTask = useCallback(async (): Promise<void> => {
@@ -1512,7 +1519,7 @@ function useNewTask(
     setError(false);
     setPending(true);
     try {
-      const ok = await provisionNewTask(current);
+      const ok = await openPlace(current);
       reportClientDiagnostic("[keiko] coding task new workspace requested");
       setError(!ok);
     } catch (cause) {
@@ -1533,22 +1540,9 @@ function useNewTask(
     setPending,
     retryOperation,
     scopeTasks,
+    openPlace,
   ]);
   return newTask;
-}
-
-async function provisionNewTask(current: SessionInput): Promise<boolean | undefined> {
-  if (current.location === "local" || current.placeOpen === true) return true;
-  const workspace = current.workspace;
-  if (workspace === null) return undefined;
-  const root = current.root ?? workspace.activeInstance?.repositoryRoot;
-  const baseBranch = workspace.activeInstance?.baseBranch;
-  if (root === undefined || baseBranch === undefined) return await workspace.clearActive();
-  return await workspace.provision({
-    root,
-    baseBranch,
-    taskId: `coding-${secureRandomId("task")}`,
-  });
 }
 
 interface SelectionSteps {

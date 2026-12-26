@@ -633,6 +633,8 @@ const BODY_FREE_CLIENT_NOTES: ReadonlySet<string> = new Set([
   "[keiko] coding workbench worktree trust grant refused",
   "[keiko] coding workbench issue selection released after terminal run",
   "[keiko] coding workbench issue intake opened",
+  "[keiko] coding task new workspace not ready",
+  "[keiko] coding task previous workspace kept",
   "[keiko] journey initial refresh failed",
   "[keiko] memory correction predecessor response rejected (kind=invalid-response)",
   "git-client: stale generated commit draft cleared (repository-revision-changed)",

@@ -50,6 +50,11 @@ export interface WorkspaceProvisionRequest {
    */
   readonly operatorApprovedRepair?: boolean | undefined;
   /**
+   * The caller already holds the `ws:` mutex key of the row this call writes. Set only by the repair
+   * service; every other caller leaves the key to provisioning, which takes it itself.
+   */
+  readonly holdsWorkspaceKey?: true | undefined;
+  /**
    * The server's write guard for an existing row of this task: it runs inside the critical section
    * before the reuse or drift write, and again after the provisionability check's last await before
    * the row moves to `provisioning`. From then on the row is neither active nor free of its
