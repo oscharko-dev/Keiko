@@ -181,18 +181,29 @@ describe("Windows step supervisor start check", () => {
     });
   });
 
-  it("starts no step when Keiko closes while the check waits", async () => {
-    silentProgram();
-    const prepare = await preparation();
-    const stopped = expect(prepare(new AbortController().signal)).rejects.toMatchObject({
-      name: "AbortError",
-    });
-    await vi.waitFor(() => {
-      expect(children).toHaveLength(1);
-    });
-    releaseWindowsProgramProbes();
-    await stopped;
-  });
+  // A program that ends its output but stays leaves the check waiting for its exit instead.
+  it.each([false, true])(
+    "starts no step when Keiko closes while the check waits (output ended: %s)",
+    async (ended) => {
+      silentProgram();
+      const prepare = await preparation();
+      const stopped = expect(prepare(new AbortController().signal)).rejects.toMatchObject({
+        name: "AbortError",
+      });
+      await vi.waitFor(() => {
+        expect(children).toHaveLength(1);
+      });
+      const output = children[0]?.stdout;
+      if (ended && output !== undefined) {
+        const seen = new Promise((resolve) => output.once("end", resolve));
+        output.push(null);
+        await seen;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      releaseWindowsProgramProbes();
+      await stopped;
+    },
+  );
 
   it("ends the wait of a program that stays silent, and asks nobody twice", async () => {
     silentProgram();

@@ -1843,7 +1843,10 @@ appear for it under its own correlation id. When it cannot verify it records
 
 `editor.verification.windows-step-refused` records a warning with the closed refusal code
 and launch phase. Code zero with `before-launch` records refusal to start the supervisor
-or loss of the supervisor before START. A reply or a missing acknowledgement from a running
+or loss of the supervisor before START. The same code carries `startCheck` when the start check
+refused the step before it was framed to the supervisor (`spawn-refused`, `probe-waiting`,
+`probe-mismatch` or `probe-silent-exit`), also where the verdict was remembered from an earlier
+check. A reply or a missing acknowledgement from a running
 supervisor never authorizes switching to the host. A launch probe that failed for
 another reason than Windows, the program or its silence leaves the isolated backend selected, and
 `editor.verification.workspace` records `probe-failed` on that correlation. A supervisor that is

@@ -288,7 +288,8 @@ function startProbe(
       if (!lifetime.aborted) recordProbeFailure(probe, error);
       clearTimeout(fallback);
       // An earlier refusal never stands in for a failure: that would let a run go on unguarded.
-      reject(error);
+      // An ended wait rejects with one error, however far the program had got.
+      reject(lifetime.aborted ? lifetime.reason : error);
     },
   );
   // With a standing refusal nobody waits for this verdict. Its failure is recorded above and must
