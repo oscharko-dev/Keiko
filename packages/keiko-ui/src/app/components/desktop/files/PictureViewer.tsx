@@ -177,7 +177,7 @@ function PictureMissing({
   if (!picture.gone && !picture.unread) return null;
   return (
     <div className={styles.cmpPictureGone}>
-      <FileTypeIcon name="image.png" size={40} quiet />
+      <FileTypeIcon name="image.png" size={40} />
       <p>{t(picture.unread ? "picture.unread" : "picture.gone")}</p>
       {picture.unread ? (
         <button type="button" className={styles.cmpPictureRetry} onClick={onRetry}>

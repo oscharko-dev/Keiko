@@ -156,7 +156,7 @@ async function openProblems(page: Page): Promise<void> {
 
 async function awaitRunCompletion(pane: Locator): Promise<void> {
   const runField = pane.locator(`${EDITOR_SELECTORS.statusBar} [data-field="run"]`);
-  // Terminal labels intentionally remain visible for four seconds so the result is perceivable.
+  // A confirmation goes after four seconds; a failed outcome stays until it is closed.
   // Wait for one of the closed terminal states without requiring the transient "starting" label:
   // a healthy stream may advance to step-started before Playwright's first locator poll. The
   // terminal state still proves that the subscriber observed the complete run lifecycle.
@@ -198,6 +198,12 @@ test("running tests for the active file through the command palette streams to t
   await expect(
     workspaceLocator.locator(`${EDITOR_SELECTORS.tabHit}[aria-selected="true"]`),
   ).toContainText(FAILING_TEST);
+
+  // The failed outcome is still in the status bar; the person closes it there.
+  const runField = pane.locator(`${EDITOR_SELECTORS.statusBar} [data-field="run"]`);
+  await expect(runField).toHaveText("Verification: failed");
+  await pane.locator(EDITOR_SELECTORS.statusBar).getByRole("button", { name: "Dismiss" }).click();
+  await expect(runField).toHaveCount(0);
 });
 
 test("running a workspace typecheck through the command palette exercises the non-file-targeted path", async ({
@@ -275,6 +281,8 @@ test("fixing and saving in Monaco before rerunning clears the problem", async ({
   await workspaceLocator.getByRole("button", { name: "Save", exact: true }).click();
   await expect(workspaceLocator.locator(EDITOR_SELECTORS.saveField)).toHaveText("Saved");
   await expect.poll(() => readFileSync(join(ws.root, SOURCE), "utf8")).toBe(FIXED_SOURCE);
+  // The first run's failed outcome is still there: close it, so that the wait sees the second run.
+  await pane.locator(EDITOR_SELECTORS.statusBar).getByRole("button", { name: "Dismiss" }).click();
   await runPaletteCommand(page, "Run Tests for File");
   await awaitRunCompletion(pane);
 

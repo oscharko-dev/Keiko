@@ -1484,3 +1484,7 @@ nine Chromium cases passed on Linux x64 with Node 26, and the captures that run 
 The records were produced again after `globals.css` lost the unused `.upd-note-section` rules. All nine
 Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced are the committed
 ones.
+
+The records were produced again on the sources merged with `dev`'s failed-check and dialog changes.
+All nine Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced are the
+committed ones.

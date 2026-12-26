@@ -33,6 +33,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Ein Prompt trägt höchstens 16 Dateien. Entferne eine Datei, um eine weitere anzuhängen.",
   "codingWorkbench.attach.rejected.damaged":
     "Diese Datei ist beschädigt, daher konnte kein Text daraus gelesen werden. Repariere sie oder exportiere sie neu und hänge sie dann an.",
+  "codingWorkbench.attach.rejected.off": "Diese Eingabe nimmt gerade keine Dateien an.",
   "codingWorkbench.attach.rejected.unreadable":
     "Die Datei konnte nicht gelesen werden. Füge sie erneut hinzu.",
   "codingWorkbench.schedules.title": "Geplante Fortsetzungen",

@@ -1,8 +1,10 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EDITOR_VERIFICATION_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/editor-verification";
 import { WORKSPACE_TRUST_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/workspace-trust";
+import { loadOptionalWidgetMessages } from "../../../../../lib/optional-widget-i18n";
+import { I18nProvider, loadLocaleMessages, useSetLocale } from "../../../../../lib/i18n";
 import { WORKSPACE_TRUST_CHANGED_EVENT } from "../../../../../lib/workspace-trust-api";
 import { createOriginLocksFixture } from "../../../../../test-utils/origin-locks-fixture";
 import {
@@ -324,6 +326,394 @@ describe("useEditorVerificationRun", () => {
     },
   );
 
+  // A failure and a check that waits on the person stay; only a confirmation goes by itself
+  // (design-system/messages.html, "Persistence").
+  it.each([
+    ["passed", undefined],
+    ["cancelled", undefined],
+    ["skipped", "warn"],
+    ["denied", "warn"],
+    ["failed", "error"],
+  ])("keeps the outcome of a %s run at level %s", async (overall, tone) => {
+    vi.useFakeTimers();
+    try {
+      const { result } = render();
+      await tick();
+      await act(async () => {
+        result.current.runWorkspaceVerification("test");
+        await Promise.resolve();
+      });
+      await tick();
+      const source = FakeEventSource.instances[0];
+      await act(async () => {
+        source?.emit("run-started", {
+          runId: "run-1",
+          projectId: "/ws",
+          kinds: ["test"],
+          startedAtMs: 1,
+        });
+        source?.emit("run-completed", { runId: "run-1", ...completed(overall) });
+        await Promise.resolve();
+      });
+      expect(result.current.statusBarRun?.tone).toBe(tone);
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+        await Promise.resolve();
+      });
+      expect(result.current.statusBarRun === null).toBe(tone === undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a failed outcome after the last window of the project closed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const first = render();
+    await tick();
+    await act(async () => {
+      first.result.current.runWorkspaceVerification("test");
+      await Promise.resolve();
+    });
+    await tick();
+    await act(async () => {
+      FakeEventSource.instances[0]?.emit("run-started", {
+        runId: "run-1",
+        projectId: "/ws",
+        kinds: ["test"],
+        startedAtMs: 1,
+      });
+      FakeEventSource.instances[0]?.emit("run-failed", { runId: "run-1", reason: "crashed" });
+      await Promise.resolve();
+    });
+    first.unmount();
+    // Longer than a confirmation stays: a failed outcome is not forgotten with time.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    vi.useRealTimers();
+    const again = render();
+    await tick();
+    expect(again.result.current.statusBarRun).toEqual({
+      label: "Verification: failed",
+      busy: false,
+      tone: "error",
+      announced: true,
+    });
+    // The next run replaces it.
+    await act(async () => {
+      again.result.current.runWorkspaceVerification("test");
+      await Promise.resolve();
+    });
+    await tick();
+    expect(again.result.current.statusBarRun?.tone).toBeUndefined();
+    expect(again.result.current.verificationRunning).toBe(true);
+  });
+
+  // Which catalog answer the next fetch gives; every other request keeps the default.
+  function catalogAnswers(trustState: () => "trusted" | "approval-required"): void {
+    const base = fetchMock.getMockImplementation() as (
+      url: string,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (!url.startsWith("/api/editor/verification/catalog")) return base(url, init);
+      const answer = catalog() as { kinds: { trustState: string }[] };
+      for (const kind of answer.kinds) kind.trustState = trustState();
+      return Promise.resolve(response(answer));
+    });
+  }
+
+  it("ends the status that asks for trust once the catalog allows the check", async () => {
+    let trustState: "trusted" | "approval-required" = "approval-required";
+    catalogAnswers(() => trustState);
+    const { result } = render();
+    await tick();
+    act(() => result.current.runWorkspaceVerification("typecheck"));
+    await tick();
+    expect(result.current.statusBarRun).toMatchObject({
+      label: "Verification: workspace script trust required",
+      tone: "warn",
+    });
+    trustState = "trusted";
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(WORKSPACE_TRUST_CHANGED_EVENT, { detail: { projectId: "/ws" } }),
+      );
+      await Promise.resolve();
+    });
+    await tick();
+    expect(result.current.statusBarRun).toBeNull();
+  });
+
+  it("warns about a trust change that failed and ends that status when one goes through", async () => {
+    const base = fetchMock.getMockImplementation() as (
+      url: string,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    let offline = true;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url === "/api/editor/verification/trust" && offline
+        ? Promise.reject(new Error("offline"))
+        : base(url, init),
+    );
+    const { result } = render();
+    await tick();
+    await act(async () => {
+      await result.current.revokeWorkspaceScriptTrust();
+    });
+    await tick();
+    expect(result.current.statusBarRun).toMatchObject({
+      label: "Verification: workspace trust update failed",
+      tone: "warn",
+    });
+    offline = false;
+    await act(async () => {
+      await result.current.revokeWorkspaceScriptTrust();
+    });
+    await tick();
+    expect(result.current.statusBarRun).toBeNull();
+  });
+
+  it("does not let an earlier warning's timer overwrite the check that started since", async () => {
+    const base = fetchMock.getMockImplementation() as (
+      url: string,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url === "/api/editor/verification/trust"
+        ? Promise.reject(new Error("offline"))
+        : base(url, init),
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { result } = render();
+      await tick();
+      act(() => result.current.runWorkspaceVerification("typecheck"));
+      await tick();
+      await act(async () => {
+        FakeEventSource.instances[0]?.emit("run-started", {
+          runId: "run-1",
+          projectId: "/ws",
+          kinds: ["typecheck"],
+          startedAtMs: 1,
+        });
+        await Promise.resolve();
+      });
+      await act(async () => {
+        await result.current.revokeWorkspaceScriptTrust();
+      });
+      await tick();
+      await act(async () => {
+        FakeEventSource.instances[0]?.emit("step-started", {
+          runId: "run-1",
+          stepKind: "typecheck",
+        });
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(result.current.statusBarRun?.label).toBe("Verification: typecheck…");
+      expect(result.current.verificationRunning).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("speaks the chosen language, the check's name included, and follows a switch", async () => {
+    window.localStorage.setItem("keiko.locale", "en");
+    // Both catalogs are there before the switch, so only the status itself can lag behind it.
+    await loadLocaleMessages("de");
+    await loadOptionalWidgetMessages("de");
+    try {
+      const { result } = renderHook(
+        () => ({
+          run: useEditorVerificationRun({ root: "/ws", activeFile: "src/a.test.ts" }),
+          setLocale: useSetLocale(),
+        }),
+        { wrapper: I18nProvider },
+      );
+      await tick();
+      act(() => result.current.run.runWorkspaceVerification("typecheck"));
+      await tick();
+      act(() => {
+        FakeEventSource.instances[0]?.emit("run-started", {
+          runId: "run-1",
+          projectId: "/ws",
+          kinds: ["typecheck"],
+          startedAtMs: 1,
+        });
+        FakeEventSource.instances[0]?.emit("step-started", {
+          runId: "run-1",
+          stepKind: "typecheck",
+        });
+      });
+      await tick();
+      expect(result.current.run.statusBarRun?.label).toBe("Verification: typecheck…");
+      act(() => result.current.setLocale("de"));
+      await waitFor(() =>
+        expect(result.current.run.statusBarRun?.label).toBe("Verifizierung: Typprüfung…"),
+      );
+    } finally {
+      window.localStorage.removeItem("keiko.locale");
+    }
+  });
+
+  async function trustEvent(projectId: string): Promise<void> {
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(WORKSPACE_TRUST_CHANGED_EVENT, { detail: { projectId } }),
+      );
+      await Promise.resolve();
+    });
+    await tick();
+  }
+
+  it.each([
+    {
+      before: { trustState: "approval-required", available: true },
+      after: { trustState: "trusted", available: false },
+      then: "Verification: typecheck unavailable",
+    },
+    {
+      before: { trustState: "trusted", available: false },
+      after: { trustState: "approval-required", available: true },
+      then: "Verification: workspace script trust required",
+    },
+    {
+      before: { trustState: "approval-required", available: true },
+      after: { trustState: "approval-required", available: true },
+      then: "Verification: workspace script trust required",
+    },
+  ])("names the reason the catalog gives now: $then", async ({ before, after, then }) => {
+    let now = before;
+    const base = fetchMock.getMockImplementation() as (
+      url: string,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (!url.startsWith("/api/editor/verification/catalog")) return base(url, init);
+      const answer = catalog() as { kinds: { trustState: string; available: boolean }[] };
+      for (const kind of answer.kinds) Object.assign(kind, now);
+      return Promise.resolve(response(answer));
+    });
+    const { result } = render();
+    await tick();
+    act(() => result.current.runWorkspaceVerification("typecheck"));
+    await tick();
+    now = after;
+    await trustEvent("/ws");
+    expect(result.current.statusBarRun).toMatchObject({ label: then, tone: "warn" });
+  });
+
+  it("does not announce a status again when the catalog gives the same reason", async () => {
+    vi.useFakeTimers();
+    try {
+      const base = fetchMock.getMockImplementation() as (
+        url: string,
+        init?: RequestInit,
+      ) => Promise<Response>;
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        if (!url.startsWith("/api/editor/verification/catalog")) return base(url, init);
+        const answer = catalog() as { kinds: { trustState: string }[] };
+        for (const kind of answer.kinds) kind.trustState = "approval-required";
+        return Promise.resolve(response(answer));
+      });
+      const { result } = render();
+      await tick();
+      act(() => result.current.runWorkspaceVerification("typecheck"));
+      await tick();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_000);
+      });
+      expect(result.current.statusBarRun?.announced).toBe(true);
+      await trustEvent("/ws");
+      expect(result.current.statusBarRun?.announced).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("brings the failed check back once the status that covered it is gone", async () => {
+    const base = fetchMock.getMockImplementation() as (
+      url: string,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url === "/api/editor/verification/trust"
+        ? Promise.reject(new Error("offline"))
+        : base(url, init),
+    );
+    const { result } = render();
+    await tick();
+    act(() => result.current.runWorkspaceVerification("typecheck"));
+    await tick();
+    act(() => {
+      FakeEventSource.instances[0]?.emit("run-failed", { runId: "run-1", reason: "crashed" });
+    });
+    await tick();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await act(async () => {
+        await result.current.revokeWorkspaceScriptTrust();
+      });
+      await tick();
+      expect(result.current.statusBarRun?.tone).toBe("warn");
+    }
+    // Closing the status that covers it brings the failed check back as well.
+    act(() => result.current.dismissStatus());
+    await tick();
+    expect(result.current.statusBarRun?.tone).toBe("error");
+    await act(async () => {
+      await result.current.revokeWorkspaceScriptTrust();
+    });
+    await tick();
+    expect(result.current.statusBarRun?.tone).toBe("warn");
+    await trustEvent("/ws");
+    expect(result.current.statusBarRun).toMatchObject({ tone: "error", announced: true });
+    act(() => result.current.dismissStatus());
+    await tick();
+    expect(result.current.statusBarRun).toBeNull();
+  });
+
+  it("keeps a failed check through a trust change", async () => {
+    const { result } = render();
+    await tick();
+    act(() => result.current.runWorkspaceVerification("typecheck"));
+    await tick();
+    act(() => {
+      FakeEventSource.instances[0]?.emit("run-failed", {
+        runId: "run-1",
+        reason: "crashed",
+      });
+    });
+    await tick();
+    await trustEvent("/ws");
+    expect(result.current.statusBarRun?.tone).toBe("error");
+  });
+
+  it("ends a failed trust change for its own project only, also while no editor is open", async () => {
+    const base = fetchMock.getMockImplementation() as (
+      url: string,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url === "/api/editor/verification/trust"
+        ? Promise.reject(new Error("offline"))
+        : base(url, init),
+    );
+    const first = render();
+    await tick();
+    await act(async () => {
+      await first.result.current.revokeWorkspaceScriptTrust();
+    });
+    await trustEvent("/other");
+    expect(first.result.current.statusBarRun?.label).toBe(
+      "Verification: workspace trust update failed",
+    );
+    first.unmount();
+    await trustEvent("/ws");
+    const second = render();
+    await tick();
+    expect(second.result.current.statusBarRun).toBeNull();
+  });
+
   it("waits for the SSE subscriber handshake before starting a run", async () => {
     FakeEventSource.autoOpen = false;
     const { result } = render();
@@ -492,6 +882,12 @@ describe("useEditorVerificationRun", () => {
       });
 
       expect(result.current.verificationRunning).toBe(false);
+      expect(result.current.statusBarRun?.label).toBe("Verification: status unknown");
+      // The unknown outcome stays, amber, until the person closes it.
+      expect(result.current.statusBarRun?.tone).toBe("warn");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
       expect(result.current.statusBarRun?.label).toBe("Verification: status unknown");
       expect(getEditorProblemsSourceHealth("/ws")).toBe("failed");
       expect(replacement?.closed).toBe(true);
@@ -1024,7 +1420,7 @@ describe("useEditorVerificationRun", () => {
     ["non-ok", () => Promise.resolve(response({ code: "DENIED" }, false))],
     ["malformed", () => Promise.resolve(response({ runId: undefined }))],
     ["network", () => Promise.reject(new Error("offline"))],
-  ])("settles and dismisses a %s start failure", async (_label, failedStart) => {
+  ])("settles a %s start failure and keeps it until it is closed", async (_label, failedStart) => {
     vi.useFakeTimers();
     try {
       fetchMock.mockImplementation((url: string, init?: RequestInit) => {
@@ -1046,10 +1442,132 @@ describe("useEditorVerificationRun", () => {
         vi.advanceTimersByTime(10_000);
         await Promise.resolve();
       });
+      // It never ran, so it waits on the person and is no failure; announced once, then only shown.
+      expect(result.current.statusBarRun?.tone).toBe("warn");
+      expect(result.current.statusBarRun?.announced).toBe(true);
+      await act(async () => {
+        result.current.dismissStatus();
+        await Promise.resolve();
+      });
       expect(result.current.statusBarRun).toBeNull();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each([["start fails"], ["is cancelled before it is sent"]])(
+    "brings a failed check back when the next one %s",
+    async (how) => {
+      const { result } = render();
+      await tick();
+      act(() => result.current.runWorkspaceVerification("typecheck"));
+      await tick();
+      await act(async () => {
+        FakeEventSource.instances[0]?.emit("run-started", {
+          runId: "run-1",
+          projectId: "/ws",
+          kinds: ["typecheck"],
+          startedAtMs: 1,
+        });
+        FakeEventSource.instances[0]?.emit("step-completed", {
+          runId: "run-1",
+          stepKind: "typecheck",
+          status: "denied",
+          durationMs: 5,
+        });
+        await Promise.resolve();
+      });
+      expect(result.current.statusBarRun?.label).toBe(
+        "Verification: typecheck not verified (denied)",
+      );
+      await act(async () => {
+        FakeEventSource.instances[0]?.emit("run-completed", {
+          runId: "run-1",
+          ...completed("failed"),
+        });
+        await Promise.resolve();
+      });
+      expect(result.current.statusBarRun?.label).toBe("Verification: failed");
+      if (how === "start fails") {
+        fetchMock.mockImplementation(() => Promise.reject(new Error("offline")));
+      } else {
+        FakeEventSource.autoOpen = false;
+      }
+      act(() => result.current.runWorkspaceVerification("typecheck"));
+      await tick();
+      if (how === "start fails") {
+        expect(result.current.statusBarRun?.label).toBe("Verification: failed to start");
+        await act(async () => {
+          result.current.dismissStatus();
+          await Promise.resolve();
+        });
+      } else {
+        await act(async () => {
+          result.current.cancelVerification();
+          await Promise.resolve();
+        });
+      }
+      expect(result.current.statusBarRun?.label).toBe("Verification: failed");
+      expect(result.current.verificationRunning).toBe(false);
+      // It was announced when it came; it returns without being announced a second time.
+      if (how !== "start fails") expect(result.current.statusBarRun?.announced).toBe(true);
+    },
+  );
+
+  it("has nothing to bring back after starts that failed with no check before them", async () => {
+    const { result } = render();
+    await tick();
+    fetchMock.mockImplementation(() => Promise.reject(new Error("offline")));
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      act(() => result.current.runWorkspaceVerification("typecheck"));
+      await tick();
+    }
+    await act(async () => {
+      result.current.dismissStatus();
+      await Promise.resolve();
+    });
+    expect(result.current.statusBarRun).toBeNull();
+    act(() => result.current.runWorkspaceVerification("typecheck"));
+    await tick();
+    FakeEventSource.autoOpen = false;
+    act(() => result.current.runWorkspaceVerification("typecheck"));
+    await tick();
+    await act(async () => {
+      result.current.cancelVerification();
+      await Promise.resolve();
+    });
+    expect(result.current.statusBarRun?.label).not.toBe("Verification: failed to start");
+  });
+
+  it("keeps the failed check through two starts that fail in a row", async () => {
+    const { result } = render();
+    await tick();
+    act(() => result.current.runWorkspaceVerification("typecheck"));
+    await tick();
+    await act(async () => {
+      FakeEventSource.instances[0]?.emit("run-started", {
+        runId: "run-1",
+        projectId: "/ws",
+        kinds: ["typecheck"],
+        startedAtMs: 1,
+      });
+      FakeEventSource.instances[0]?.emit("run-completed", {
+        runId: "run-1",
+        ...completed("failed"),
+      });
+      await Promise.resolve();
+    });
+    fetchMock.mockImplementation(() => Promise.reject(new Error("offline")));
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      act(() => result.current.runWorkspaceVerification("typecheck"));
+      await tick();
+      expect(result.current.statusBarRun?.label).toBe("Verification: failed to start");
+    }
+    await act(async () => {
+      result.current.dismissStatus();
+      await Promise.resolve();
+    });
+    expect(result.current.statusBarRun?.label).toBe("Verification: failed");
   });
 
   it("coalesces double start and queues one cancel while the POST response is pending", async () => {
