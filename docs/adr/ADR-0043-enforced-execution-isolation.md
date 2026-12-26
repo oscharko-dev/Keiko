@@ -1937,8 +1937,9 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   current attempt. The shared probe takes its verdict from stdout and process exit. It drains
   stderr within the inspection budget and discards the rest without retaining its contents.
   A definite refusal can be checked again when a Workbench opens. The probe holds its private
-  copy until the child closes. A one-shot command such as `keiko verify` ends without signalling a
-  program that never answered, so that program and its private copy stay behind. The actual
+  copy until the child closes. A one-shot command
+  such as `keiko verify` can end before a program that never answered has closed. Windows then ends
+  that program with the command, and its private copy stays behind. The actual
   supervisor start has 120 seconds
   for the profile, recovery sweeps, folder grants and launch reply. Stop can interrupt it, and
   an elapsed deadline is never remembered as a refusal.
