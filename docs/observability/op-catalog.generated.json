@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9a2b618be95cb6412fdf0cdac32632070b4876220d1e336cd7f44b9e1b2f689f",
+    "catalogDigest": "998a6dc117ce63e27d1def11459eccd58fa8c0c265c17258fc61f656e80177b5",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -3404,8 +3404,8 @@
         },
         "failureClasses": ["chat-deletion"],
         "proofIds": ["chat.deletion.outcome"],
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:233",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:247"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:234",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:248"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -3790,6 +3790,54 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/chat-activity.ts:788",
         "emitterSites": ["packages/keiko-server/src/chat-activity.ts:822"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "chat.history.read",
+        "category": "gateway",
+        "owner": "keiko-server",
+        "emitter": "chat-history-log.logChatHistoryRead",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "chatCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "folderCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "withheldChatCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "morePages": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["chat-history-visibility"],
+        "proofIds": ["chat.history.read.page"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/chat-history-log.ts:10",
+        "emitterSites": ["packages/keiko-server/src/chat-history-log.ts:46"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55174,8 +55222,8 @@
         },
         "failureClasses": ["project-removal"],
         "proofIds": ["project.removal.outcome"],
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:189",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:819"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:190",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:820"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55208,8 +55256,8 @@
         },
         "failureClasses": ["workspace-reconnect"],
         "proofIds": ["project.workspace.reconnect.outcome"],
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:165",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:685"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:166",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:686"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -62956,7 +63004,7 @@
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/store/db.ts:174",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1226"]
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1231"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -69392,6 +69440,27 @@
           "atlassian.jira.human-input",
           "atlassian.target.admission"
         ],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
+        "failureClass": "chat-history-visibility",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": [],
+          "end": ["chat.history.read"],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["chat.history.read"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["chat.history.read"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["chat.history.read"],
         "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
@@ -81575,8 +81644,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 460,
-      "completeClassCount": 460,
+      "supportedClassCount": 461,
+      "completeClassCount": 461,
       "completeness": "complete",
       "classes": [
         {
@@ -87018,6 +87087,74 @@
                 "causeChain": false
               },
               "proofIds": ["chat.draft.operation.lifecycle"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
+          "failureClass": "chat-history-visibility",
+          "requirementContract": "chat-history-visibility",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["end"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": [],
+            "end": ["chat.history.read"],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "chat.history.read",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["chat.history.read"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "chat.history.read",
+              "owner": "keiko-server",
+              "category": "gateway",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "chatCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "folderCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "morePages",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "withheldChatCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["chat.history.read.page"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -151910,7 +152047,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:1941",
+      "site": "packages/keiko-server/src/store-handlers.ts:1973",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -151952,7 +152089,7 @@
     {
       "op": "DELETE /api/projects",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:892",
+      "site": "packages/keiko-server/src/store-handlers.ts:893",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -152474,7 +152611,7 @@
     {
       "op": "chat.deletion",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:235",
+      "site": "packages/keiko-server/src/store-handlers.ts:236",
       "package": "keiko-server"
     },
     {
@@ -152513,6 +152650,12 @@
       "op": "chat.grounded-tool-round.completed",
       "category": "gateway",
       "site": "packages/keiko-server/src/chat-activity.ts:791",
+      "package": "keiko-server"
+    },
+    {
+      "op": "chat.history.read",
+      "category": "gateway",
+      "site": "packages/keiko-server/src/chat-history-log.ts:13",
       "package": "keiko-server"
     },
     {
@@ -156851,7 +156994,7 @@
     {
       "op": "project.create.trust.grant",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:536",
+      "site": "packages/keiko-server/src/store-handlers.ts:537",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -156864,19 +157007,19 @@
     {
       "op": "project.removal",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:191",
+      "site": "packages/keiko-server/src/store-handlers.ts:192",
       "package": "keiko-server"
     },
     {
       "op": "project.workspace.reconnect",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:167",
+      "site": "packages/keiko-server/src/store-handlers.ts:168",
       "package": "keiko-server"
     },
     {
       "op": "project.workspace.reconnect",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:701",
+      "site": "packages/keiko-server/src/store-handlers.ts:702",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -158077,6 +158220,7 @@
     "chat.git.read",
     "chat.git.write",
     "chat.grounded-tool-round.completed",
+    "chat.history.read",
     "chat.memory.auto-maintenance",
     "chat.messages.projected",
     "chat.regeneration.cut-record",

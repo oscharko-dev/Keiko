@@ -211,9 +211,12 @@ windows.
    A response version cannot move its answer earlier. Explicit historical inserts keep their
    recorded times. History capture reports only the count of equal-time turn anchors.
    The default Chat list stays ordered by recency. Chat History walks bounded pages in descending
-   insertion order, seeking below the last returned row in the project index. Edits to unread
-   chats and deletion of that row cannot skip earlier conversations. The client orders the
-   collected history by last update, preserving insertion order for ties.
+   insertion order, seeking below the last returned row. Edits to unread chats and deletion of that
+   row cannot skip earlier conversations. The client orders the collected history by last update,
+   preserving insertion order for ties. The history holds the chats of every folder the person has
+   and names the folder on each row, because a session holds the chats of one folder only and a
+   list built from it hides the rest. `GET /api/chats?history=1` without `projectPath` answers it;
+   every other chat list still needs a folder. Chats of managed task worktrees stay out.
    A Chat shows the newest stored rows and reads the ones before them on request ("Show earlier
    messages"). `GET /api/chats/messages` answers with `earlierCursor` while rows remain before the
    page and takes it back as `before`. The page uses the same order as every other transcript read

@@ -90,6 +90,22 @@
   background: color-mix(in oklch, var(--feedback-danger) 14%, transparent);
 }
 
+/* A delete that is easy to find and does not shout: neutral at rest, red once the person is about to
+   act. The dialog that asks carries the danger button. */
+.cmpButton_quiet-destructive:is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"]) {
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
+  background: color-mix(in oklch, var(--feedback-danger) 10%, transparent);
+  color: var(--feedback-danger);
+}
+
+/* Off means ink and edge, not dimmed text (design-system/tokens.html, "Control states"). */
+.cmpButton_quiet-destructive:is(:disabled, [aria-disabled="true"]) {
+  border-style: dashed;
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
 .cmpButtonSm {
   height: var(--control-height-sm);
   padding: 0 var(--space-3);
