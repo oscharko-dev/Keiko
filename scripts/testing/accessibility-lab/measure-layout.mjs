@@ -68,8 +68,9 @@ const SAME_CONTROL = Object.freeze([
 /**
  * The controls that 100 % reached and a zoom level does not. Look-alike controls (row actions) share a
  * signature, so each control is paired with one of the inventory: one that was out of reach at 100 %
- * stands for itself and for no other. A control without a counterpart is not checked: it exists only at
- * the zoom level, or a script gave it another class there.
+ * stands for itself and for no other. A control of the zoom level without a counterpart is not
+ * checked: it exists only there. A control that 100 % reached and that nothing is paired with is gone:
+ * the layout took it out of the page, or a script gave it another class.
  */
 function newlyMissed(facts, inventory) {
   const open = [...inventory];
@@ -87,7 +88,8 @@ function newlyMissed(facts, inventory) {
     now
       .filter((control) => control.state === state && before.get(control) === "reached")
       .map((control) => control.element);
-  return { lost: missed("lost"), hidden: missed("hidden") };
+  const gone = open.filter((was) => was.state === "reached");
+  return { lost: missed("lost"), hidden: missed("hidden"), gone };
 }
 
 /** The inventory of the surface as it is open now, at 100 %. */
@@ -152,6 +154,17 @@ function hiddenObservation(facts, zoom, vanished) {
   ];
 }
 
+function goneObservation(facts, zoom, gone) {
+  if (gone.length === 0) return [];
+  return [
+    {
+      outcome: "review",
+      element: { ...facts.root, anchor: `${facts.root.anchor}#gone` },
+      detail: `${gone.length === 1 ? "1 control reached at 100 % is" : `${String(gone.length)} controls reached at 100 % are`} no longer in the surface at ${String(zoom)} %${examples(gone)}; is there an equivalent?`,
+    },
+  ];
+}
+
 /**
  * A surface the workspace draws smaller at a zoom level (it fits its windows into the smaller
  * viewport) gives back part of the zoom: a person reviews how large its text really shows.
@@ -209,6 +222,7 @@ export function layoutObservations(facts, zoom, inventory) {
   return [
     ...lostObservation(facts, zoom, missed.lost),
     ...hiddenObservation(facts, zoom, missed.hidden),
+    ...goneObservation(facts, zoom, missed.gone),
     ...scrollObservations(facts, zoom),
     ...scaleObservation(facts, zoom),
   ].map((observation) => ({ measurement, criterion, ...observation }));

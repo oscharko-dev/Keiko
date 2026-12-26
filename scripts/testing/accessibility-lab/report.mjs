@@ -12,13 +12,30 @@ export const EXIT = Object.freeze({ clean: 0, findings: 1, benchFailed: 2 });
 /** Why the run does not count, or undefined. Pure; every reason is named. */
 function controlFailures(control, raw) {
   if (raw.control === undefined) return ["the negative control produced no result"];
-  if (control.passed) return [];
+  if (control.passed === true) return [];
   const reasons = [];
-  if (control.missed.length > 0)
+  if (control.missed?.length > 0)
     reasons.push(`the negative control missed: ${control.missed.join(", ")}`);
-  if (control.falseFindings.length > 0)
+  if (control.falseFindings?.length > 0)
     reasons.push(`the clean control page has findings: ${control.falseFindings.join(", ")}`);
-  return reasons;
+  return reasons.length > 0 ? reasons : ["the negative control did not pass"];
+}
+
+const KEIKO_LISTS = ["surfaces", "oneLanguage", "skipped", "observations", "errors"];
+
+/** The parts the Keiko raw file must hold; a damaged file never reads as an empty, clean run. */
+function missingParts(keiko) {
+  const lists = KEIKO_LISTS.filter((name) => !Array.isArray(keiko[name]));
+  const coverage = keiko.coverage;
+  if (!Array.isArray(coverage?.rows) || !Array.isArray(coverage.missing)) lists.push("coverage");
+  if (!Array.isArray(keiko.blocked?.destructive)) lists.push("blocked");
+  return lists;
+}
+
+function keikoFailures(keiko) {
+  if (keiko === undefined) return ["the Keiko measurement produced no result"];
+  const missing = missingParts(keiko ?? {});
+  return missing.length === 0 ? [] : [`the Keiko result is incomplete: ${missing.join(", ")}`];
 }
 
 /** A request the guard stopped that only a pressed delete or a native picker sends. */
@@ -30,9 +47,12 @@ function guardFailures(blocked) {
 }
 
 export function benchFailures({ control, coverage, errors, raw, playwrightExit, blocked }) {
-  const reasons = [...controlFailures(control, raw), ...guardFailures(blocked)];
-  if (raw.keiko === undefined) reasons.push("the Keiko measurement produced no result");
-  if (coverage !== undefined && coverage.missing.length > 0) {
+  const reasons = [
+    ...controlFailures(control, raw),
+    ...guardFailures(blocked),
+    ...keikoFailures(raw.keiko),
+  ];
+  if (coverage?.missing?.length > 0) {
     reasons.push(`discovery missed contract surfaces: ${coverage.missing.join(", ")}`);
   }
   if (errors.length > 0) reasons.push(`${String(errors.length)} measurement or replay errors`);
@@ -68,24 +88,31 @@ function publicSurface(surface, paths) {
 const NO_CONTROL = Object.freeze({ passed: false, cases: [], missed: [], falseFindings: [] });
 const NO_COVERAGE = Object.freeze({ rows: [], missing: [] });
 
-/** The Keiko raw file with every list present, so a missing file reads as an empty run. */
+const listOf = (value) => (Array.isArray(value) ? value : []);
+
+/**
+ * The Keiko raw file with every part present, so the report of a missing or damaged file can still be
+ * written; `keikoFailures` makes such a run count as failed.
+ */
 function keikoParts(raw) {
   const keiko = raw.keiko ?? {};
+  const { coverage, blocked } = keiko;
+  const covered = Array.isArray(coverage?.rows) && Array.isArray(coverage.missing);
   return {
-    coverage: keiko.coverage,
-    surfaces: keiko.surfaces ?? [],
-    oneLanguage: keiko.oneLanguage ?? [],
-    skipped: keiko.skipped ?? [],
-    observations: keiko.observations ?? [],
-    errors: keiko.errors ?? [],
-    blocked: keiko.blocked ?? { external: 0, destructive: [] },
+    coverage: covered ? coverage : undefined,
+    surfaces: listOf(keiko.surfaces),
+    oneLanguage: listOf(keiko.oneLanguage),
+    skipped: listOf(keiko.skipped),
+    observations: listOf(keiko.observations),
+    errors: listOf(keiko.errors),
+    blocked: { external: blocked?.external ?? 0, destructive: listOf(blocked?.destructive) },
   };
 }
 
 /** Builds the result object from the raw files the two specs wrote. */
 export function buildResult({ raw, meta, plan, conditions, paths }) {
   const keiko = keikoParts(raw);
-  const control = raw.control?.verdict ?? NO_CONTROL;
+  const control = { ...NO_CONTROL, ...raw.control?.verdict };
   const errors = [...(raw.control?.errors ?? []), ...keiko.errors];
   const merged = mergeObservations(keiko.observations);
   const failures = benchFailures({

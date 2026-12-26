@@ -128,7 +128,7 @@ export const MEASUREMENTS = Object.freeze({
     title: "Pointer-only control",
     criterion: "2.1.1",
     method:
-      "A visible element with a pointer cursor that is neither in the Tab order nor inside a control that is, nor a member of a composite widget whose container takes focus; a container around a control Tab reaches is listed for review.",
+      "A visible element with a pointer cursor that is neither in the Tab order nor inside a control that is, nor a member of a composite widget the keyboard can enter; a container around a control Tab reaches is listed for review.",
     limits:
       "Whether every function has a keyboard path elsewhere; a pointer cursor on an element without a click handler.",
   },

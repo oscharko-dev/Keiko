@@ -109,6 +109,43 @@ describe("accessibility lab element signatures", () => {
     }
   });
 
+  it("exempts members of a composite only when the keyboard can enter it", () => {
+    const restore = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 20,
+      bottom: 20,
+      width: 20,
+      height: 20,
+    });
+    try {
+      const member = (label) =>
+        `<div role="option" tabindex="-1" aria-label="${label}" style="cursor: pointer"></div>`;
+      document.body.innerHTML = `<div id="root">
+        <div role="listbox" tabindex="-1">${member("Unreachable container")}</div>
+        <button disabled aria-controls="a">Open</button>
+        <div role="listbox" id="a" tabindex="-1">${member("Disabled controller")}</div>
+        <button tabindex="-1" aria-owns="b">Open</button>
+        <div role="listbox" id="b">${member("Unreachable controller")}</div>
+        <input type="search" aria-controls="c" />
+        <div role="listbox" id="c" tabindex="-1">${member("Driven by a search field")}</div>
+        <div role="listbox" tabindex="0">${member("Focusable container")}</div>
+        <div role="listbox" tabindex="-1"><div role="option" tabindex="0"></div>${member("Roving member")}</div>
+      </div>`;
+      const found = pointerOnly(document.getElementById("root"));
+      expect(found.map((element) => element.label)).toEqual([
+        "Unreachable container",
+        "Disabled controller",
+        "Unreachable controller",
+      ]);
+    } finally {
+      Element.prototype.getBoundingClientRect = restore;
+    }
+  });
+
   it("leaves disabled controls out of pointer-only and marks members of a roving composite", () => {
     const restore = Element.prototype.getBoundingClientRect;
     Element.prototype.getBoundingClientRect = () => ({
@@ -920,9 +957,12 @@ describe("accessibility lab layout verdicts", () => {
     const parked = control("Skip to content", ["skip"]);
     const shown = control("Send", ["send"]);
     const inventory = inventoryOf(facts({ laidOut: [parked, shown], lost: [parked] }));
+    // "Send" is gone from the page here: a review item, never a lost control.
     expect(
-      layoutObservations(facts({ laidOut: [parked], lost: [parked] }), 200, inventory),
-    ).toEqual([]);
+      layoutObservations(facts({ laidOut: [parked], lost: [parked] }), 200, inventory).map(
+        (entry) => [entry.element.anchor, entry.outcome],
+      ),
+    ).toEqual([["#gone", "review"]]);
     const out = layoutObservations(
       facts({ laidOut: [parked, shown], lost: [parked, shown] }),
       200,
@@ -932,6 +972,29 @@ describe("accessibility lab layout verdicts", () => {
     expect(out[0].detail).toBe(
       '1 of 2 controls cannot be brought into view at 200 % (for example "Send").',
     );
+  });
+
+  it("reviews a reached control that a zoom level takes out of the page", () => {
+    const stays = control("Stays", ["stays"]);
+    const removed = control("Removed", ["removed"]);
+    const hidden = control("Hidden", ["hidden"]);
+    const lostBefore = control("Parked", ["parked"]);
+    const inventory = inventoryOf(
+      facts({ laidOut: [stays, removed, hidden, lostBefore], lost: [lostBefore] }),
+    );
+    const out = layoutObservations(facts({ laidOut: [stays], hidden: [hidden] }), 200, inventory);
+    expect(out.map((entry) => [entry.element.anchor, entry.outcome, entry.detail])).toEqual([
+      [
+        "#hidden",
+        "review",
+        '1 control shown at 100 % is hidden at 200 % (for example "Hidden"); is there an equivalent?',
+      ],
+      [
+        "#gone",
+        "review",
+        '1 control reached at 100 % is no longer in the surface at 200 % (for example "Removed"); is there an equivalent?',
+      ],
+    ]);
   });
 
   it("reads the alpha of computed colours, so a transparent layer counts as painting nothing", () => {
@@ -1031,7 +1094,10 @@ describe("accessibility lab layout verdicts", () => {
     // A control that appears where another one left is not that other one.
     const more = control("More", ["more"]);
     const swapped = facts({ laidOut: [never, more], lost: [never, more] });
-    expect(layoutObservations(swapped, 400, inventory)).toEqual([]);
+    // The one that left is reviewed as gone.
+    expect(
+      layoutObservations(swapped, 400, inventory).map((entry) => entry.element.anchor),
+    ).toEqual(["#gone"]);
   });
 
   it("tells controls of one name but different signatures apart", () => {
@@ -1076,7 +1142,7 @@ describe("accessibility lab layout verdicts", () => {
     const compare = (before, after) =>
       layoutObservations(rows(...after), 200, inventoryOf(rows(...before))).map((entry) => [
         entry.element.anchor,
-        entry.detail.replace(/ cannot.*| shown.*/u, ""),
+        entry.detail.replace(/ cannot.*| shown.*| reached.*/u, ""),
       ]);
     const D = "Delete";
 
@@ -1108,7 +1174,12 @@ describe("accessibility lab layout verdicts", () => {
         [[], ["A 2 min"], ["B 2 min"]],
         [["#lost", "1 of 1 controls"]],
       ],
-      ["a renamed one that could be the hidden one", [["A"], [], ["B"]], [[], ["C"], []], []],
+      [
+        "a renamed one that could be the hidden one",
+        [["A"], [], ["B"]],
+        [[], ["C"], []],
+        [["#gone", "1 control"]],
+      ],
       [
         "both reached ones gone",
         [["A", "B"], ["C"], ["E"]],

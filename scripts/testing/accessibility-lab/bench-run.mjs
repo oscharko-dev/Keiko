@@ -21,13 +21,12 @@ async function applyContrast(page, mode) {
   }, mode === "high-contrast");
 }
 
+/** Whether the surface is open. A probe that fails is no answer: it becomes a bench error. */
 async function rootOpen(page) {
-  return page
-    .evaluate((selector) => {
-      const root = document.querySelector(selector);
-      return root !== null && window.__a11yLab?.isVisible(root) === true;
-    }, ROOT_SELECTOR)
-    .catch(() => false);
+  return page.evaluate((selector) => {
+    const root = document.querySelector(selector);
+    return root !== null && window.__a11yLab?.isVisible(root) === true;
+  }, ROOT_SELECTOR);
 }
 
 function errorMessage(error) {

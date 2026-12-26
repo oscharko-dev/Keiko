@@ -2,7 +2,7 @@
 // runner and suite, and the condition plan.
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CONTRAST_MODES,
@@ -14,6 +14,7 @@ import {
   runPlan,
 } from "../testing/accessibility-lab/conditions.mjs";
 import { LAB_ENV, readLabEnv } from "../testing/accessibility-lab/lab-env.mjs";
+import { runPlanOver } from "../testing/accessibility-lab/bench-run.mjs";
 import { criterionOfRule } from "../testing/accessibility-lab/measure-axe.mjs";
 import {
   EXIT,
@@ -97,6 +98,20 @@ const meta = {
 };
 const plan = runPlan("standard");
 
+/** A Keiko raw file with every part, as the bench writes it. */
+function keikoRaw(parts = {}) {
+  return {
+    coverage: { rows: [], missing: [] },
+    surfaces: [],
+    oneLanguage: [],
+    skipped: [],
+    observations: [],
+    errors: [],
+    blocked: { external: 0, destructive: [] },
+    ...parts,
+  };
+}
+
 function result(raw) {
   return buildResult({
     raw,
@@ -135,12 +150,34 @@ describe("accessibility lab exit codes", () => {
   });
 });
 
+describe("accessibility lab incomplete evidence", () => {
+  const verdict = { passed: true, missed: [], falseFindings: [] };
+
+  it("does not count a Keiko file that lacks parts", () => {
+    const built = result({ control: { verdict }, keiko: {} });
+    expect(built.exitCode).toBe(EXIT.benchFailed);
+    expect(built.complete).toBe(false);
+    expect(built.failures).toEqual([
+      "the Keiko result is incomplete: surfaces, oneLanguage, skipped, observations, errors, coverage, blocked",
+    ]);
+    expect(renderReport(built)).toContain("The run does not count");
+  });
+
+  it("does not count a failed control verdict without any diagnostics", () => {
+    for (const control of [{}, { verdict: { passed: false } }]) {
+      const built = result({ control, keiko: undefined });
+      expect(built.failures).toContain("the negative control did not pass");
+      expect(built.exitCode).toBe(EXIT.benchFailed);
+    }
+  });
+});
+
 describe("accessibility lab run status", () => {
   const clean = {
     control: { passed: true, missed: [], falseFindings: [] },
     coverage: { missing: [] },
     errors: [],
-    raw: { control: {}, keiko: {} },
+    raw: { control: {}, keiko: keikoRaw() },
   };
 
   it("names a Playwright failure no other reason explains", () => {
@@ -177,6 +214,76 @@ describe("accessibility lab focus return targets", () => {
     expect(returnsFocus({ kind: "dialog", path: [] })).toBe(false);
     expect(returnsFocus({ kind: "window", path: [step] })).toBe(false);
     expect(returnsFocus({ kind: "view", path: [step, step] })).toBe(false);
+  });
+});
+
+describe("accessibility lab surface probe", () => {
+  it("reports a probe that fails as a bench error, never as a surface closed by zoom", async () => {
+    const page = {
+      setViewportSize: vi.fn(),
+      emulateMedia: vi.fn(),
+      evaluate: vi.fn((script) =>
+        typeof script === "function" && String(script).includes("isVisible")
+          ? Promise.reject(new Error("probe failed"))
+          : Promise.resolve({ laidOut: [], hidden: [], lost: [] }),
+      ),
+      waitForFunction: vi.fn(),
+      waitForLoadState: vi.fn(),
+      waitForTimeout: vi.fn(),
+      addScriptTag: vi.fn(),
+    };
+    const context = {
+      close: vi.fn(),
+      newCDPSession: vi.fn(() => Promise.resolve({ send: vi.fn(), detach: vi.fn() })),
+    };
+    page.context = () => context;
+    const recorder = { record: vi.fn() };
+    const errors = [];
+    const plan = {
+      sessions: [
+        {
+          theme: "dark",
+          lang: "en",
+          steps: [{ contrast: "baseline", zoom: 200, measurements: ["resize-text"] }],
+        },
+      ],
+      focusReturn: [],
+      motion: [],
+    };
+    const target = { surface: { key: "s", kind: "window" }, open: () => ({ context, page }) };
+    await runPlanOver(plan, () => [target], recorder, errors);
+    expect(errors.map((entry) => entry.message)).toEqual(["probe failed"]);
+    expect(recorder.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("accessibility lab storage", () => {
+  it("keeps storage overrides of the shell inside the throwaway folder", async () => {
+    const stateDir = join(tmpdir(), "a11y-lab-state");
+    const outside = join(tmpdir(), "developer-own");
+    const names = [
+      "KEIKO_UI_DB",
+      "KEIKO_EVIDENCE_DIR",
+      "KEIKO_UPDATE_STATE_DIR",
+      "KEIKO_WORKSPACE_INDEX_DIR",
+      "KEIKO_DEV_PID_FILE",
+      "KEIKO_QUALIFICATION_SPEND_LEDGER_PATH",
+    ];
+    for (const name of names) vi.stubEnv(name, outside);
+    for (const [index, name] of Object.values(LAB_ENV).entries()) {
+      vi.stubEnv(name, name.endsWith("PORT") ? String(20_000 + index) : join(tmpdir(), name));
+    }
+    vi.stubEnv(LAB_ENV.secret, "s".repeat(43));
+    vi.stubEnv(LAB_ENV.mode, "standard");
+    vi.stubEnv(LAB_ENV.stateDir, stateDir);
+    try {
+      const { default: config } =
+        await import("../testing/accessibility-lab/playwright.config.mjs");
+      const env = config.webServer.at(-1).env;
+      for (const name of names) expect(env[name].startsWith(stateDir + sep), name).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -467,7 +574,7 @@ describe("accessibility lab result and report", () => {
   it("builds a complete result with findings and exit 1", () => {
     const out = result({
       control: passedControl,
-      keiko: { surfaces: [...surfaces, editor], coverage, observations: [observation], errors: [] },
+      keiko: keikoRaw({ surfaces: [...surfaces, editor], coverage, observations: [observation] }),
     });
     expect(out.exitCode).toBe(EXIT.findings);
     expect(out.complete).toBe(true);
@@ -480,12 +587,11 @@ describe("accessibility lab result and report", () => {
     expect(result({}).exitCode).toBe(EXIT.benchFailed);
     const withErrors = result({
       control: passedControl,
-      keiko: {
+      keiko: keikoRaw({
         surfaces,
         coverage,
-        observations: [],
         errors: [{ surface: "shell", measurement: "axe", message: "at C:\\x\\y" }],
-      },
+      }),
     });
     expect(withErrors.exitCode).toBe(EXIT.benchFailed);
     expect(withErrors.complete).toBe(false);
@@ -495,7 +601,7 @@ describe("accessibility lab result and report", () => {
   it("marks a quick run as not complete even when it is clean", () => {
     const quick = runPlan("quick");
     const out = buildResult({
-      raw: { control: passedControl, keiko: { surfaces, coverage, observations: [], errors: [] } },
+      raw: { control: passedControl, keiko: keikoRaw({ surfaces, coverage }) },
       meta: { ...meta, mode: "quick" },
       plan: quick,
       conditions: conditionsOf(quick),
@@ -540,7 +646,7 @@ describe("accessibility lab result and report", () => {
     const clean = renderReport(
       result({
         control: passedControl,
-        keiko: { surfaces, coverage, observations: [], errors: [] },
+        keiko: keikoRaw({ surfaces, coverage }),
       }),
     );
     expect(clean).toContain("Complete, no findings.");
@@ -551,7 +657,7 @@ describe("accessibility lab result and report", () => {
           verdict: { passed: false, cases: [], missed: ["motion"], falseFindings: [] },
           errors: [],
         },
-        keiko: { surfaces, coverage, observations: [], errors: [] },
+        keiko: keikoRaw({ surfaces, coverage }),
       }),
     );
     expect(failed).toContain("**The run does not count**");
@@ -562,7 +668,7 @@ describe("accessibility lab result and report", () => {
     const out = buildResult({
       raw: {
         control: passedControl,
-        keiko: {
+        keiko: keikoRaw({
           surfaces,
           coverage,
           observations: [],
@@ -572,7 +678,7 @@ describe("accessibility lab result and report", () => {
             external: 2,
             destructive: [{ method: "POST", path: "/api/files/delete", count: 1 }],
           },
-        },
+        }),
       },
       meta,
       plan: runPlan("standard"),
@@ -643,6 +749,10 @@ describe("accessibility lab command line", () => {
     expect(readComparison(file("other.json", '{"a":1}')).reason).toMatch(
       /not an accessibility-lab/u,
     );
+    for (const entry of ["null", "1", "{}", '{"key":""}', '{"key":7}']) {
+      const path = file("entry.json", `{"mode":"standard","findings":[${entry}]}`);
+      expect(readComparison(path).reason, entry).toMatch(/not an accessibility-lab result/u);
+    }
     const good = readComparison(file("good.json", '{"mode":"standard","findings":[]}'));
     expect(good).toEqual({ previous: { mode: "standard", findings: [] } });
   });

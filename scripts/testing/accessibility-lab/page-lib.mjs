@@ -302,18 +302,26 @@ function holdsControl(element) {
   return [...element.querySelectorAll(INTERACTIVE_SELECTOR)].some(tabReachable);
 }
 
-/** A member of a composite widget whose container takes focus or is driven by a focused control. */
-function inFocusedComposite(element) {
-  const member = element.closest(MEMBER_SELECTOR);
-  const container = member === null ? null : member.closest(COMPOSITE_SELECTOR);
-  if (container === null) return false;
-  if (isFocusable(container)) return true;
+/**
+ * Tab reaches the focusable container or one of its members, or a control that drives the container.
+ * A container with `tabindex="-1"` and nothing else in the Tab order is no way in.
+ */
+function hasKeyboardEntry(container) {
+  const members = () => [...container.querySelectorAll(MEMBER_SELECTOR)];
+  if (isFocusable(container) && (tabReachable(container) || members().some(tabReachable)))
+    return true;
   const id = container.getAttribute("id");
   if (id === null) return false;
   const escaped = CSS.escape(id);
-  return (
-    document.querySelector(`[aria-controls~="${escaped}"], [aria-owns~="${escaped}"]`) !== null
-  );
+  const drivers = `[aria-controls~="${escaped}"], [aria-owns~="${escaped}"]`;
+  return [...document.querySelectorAll(drivers)].some(tabReachable);
+}
+
+/** A member of a composite widget that the keyboard can enter. */
+function inFocusedComposite(element) {
+  const member = element.closest(MEMBER_SELECTOR);
+  const container = member === null ? null : member.closest(COMPOSITE_SELECTOR);
+  return container !== null && hasKeyboardEntry(container);
 }
 
 /**
@@ -1085,6 +1093,7 @@ const HELPERS = [
   insideControl,
   holdsControl,
   inRovingComposite,
+  hasKeyboardEntry,
   inFocusedComposite,
   isLabelForControl,
   pointerOnlyCandidate,

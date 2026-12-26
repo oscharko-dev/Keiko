@@ -2,7 +2,7 @@
 // writes these variables, the configuration and the specs read them back here, and a missing or
 // malformed value stops the suite before any server starts.
 import { homedir } from "node:os";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -82,6 +82,22 @@ export function readLabEnv(env) {
     runtimeConfigPath: absolute(env, LAB_ENV.runtimeConfig),
     outDir: absolute(env, LAB_ENV.outDir),
   });
+}
+
+/**
+ * The write targets that a variable of the shell or of the repository's `.env` can redirect, pinned
+ * beneath the throwaway state folder: a run's data would otherwise reach the developer's own files.
+ * @param {string} stateDir
+ */
+export function labStorageEnv(stateDir) {
+  return {
+    KEIKO_UI_DB: join(stateDir, "ui", "keiko-ui.db"),
+    KEIKO_EVIDENCE_DIR: join(stateDir, "evidence"),
+    KEIKO_UPDATE_STATE_DIR: join(stateDir, "updates"),
+    KEIKO_WORKSPACE_INDEX_DIR: join(stateDir, "workspace-index"),
+    KEIKO_DEV_PID_FILE: join(stateDir, "dev-ui.pid.json"),
+    KEIKO_QUALIFICATION_SPEND_LEDGER_PATH: join(stateDir, "spend-ledger.json"),
+  };
 }
 
 /**

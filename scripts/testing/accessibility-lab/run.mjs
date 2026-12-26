@@ -215,6 +215,14 @@ function cleanUp(run, keep) {
   }
 }
 
+function isResult(value) {
+  const findings = value !== null && typeof value === "object" ? value.findings : undefined;
+  return (
+    Array.isArray(findings) &&
+    findings.every((entry) => entry !== null && typeof entry?.key === "string" && entry.key !== "")
+  );
+}
+
 /**
  * The earlier result `--compare` names, read before measuring: a missing, malformed or foreign file
  * fails at once instead of after half an hour. Returns the result or a reason it cannot be used.
@@ -229,7 +237,7 @@ export function readComparison(path) {
       reason: `${path} is not JSON (${error instanceof Error ? error.message : String(error)})`,
     };
   }
-  if (parsed === null || typeof parsed !== "object" || !Array.isArray(parsed.findings)) {
+  if (!isResult(parsed)) {
     return { reason: `${path} is not an accessibility-lab result` };
   }
   return { previous: parsed };

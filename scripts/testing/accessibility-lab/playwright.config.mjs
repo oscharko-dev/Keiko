@@ -6,7 +6,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { join } from "node:path";
 import { devServerEnv } from "../../../tests/e2e/support/dev-server-env.js";
 import { modelMockWebServer } from "../../../tests/e2e/support/model-mock-web-server.js";
-import { readLabEnv } from "./lab-env.mjs";
+import { labStorageEnv, readLabEnv } from "./lab-env.mjs";
 
 const root = process.cwd();
 const lab = readLabEnv(process.env);
@@ -64,6 +64,7 @@ export default defineConfig({
           stateDir: lab.stateDir,
           runtimeConfigPath: lab.runtimeConfigPath,
         }),
+        ...labStorageEnv(lab.stateDir),
         KEIKO_DEV_UI_STATIC_ROOT: join(root, "dist", "ui", "static"),
         KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: lab.secret,
       },
