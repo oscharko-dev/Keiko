@@ -101,7 +101,9 @@ function readHistory({ setState, refresh, noteRefusal, asked }: CatalogSink): ()
       listed = ids;
       const current = changes.reduce<readonly Chat[]>((list, change) => change(list), chats);
       setState({ chats: current, error: undefined });
-      if (early.filter((mutation) => takeUnlisted(mutation, ids, asked)).length > 0) refresh();
+      // Every one is noted, not only the first, so that none asks again.
+      const unknown = early.filter((mutation) => takeUnlisted(mutation, ids, asked));
+      if (unknown.length > 0) refresh();
     },
     (error: unknown) => {
       if (left) return;
