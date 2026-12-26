@@ -2715,7 +2715,8 @@ describe("GET /api/git/diff/structured", () => {
 
 describe("Git path that cannot be resolved", () => {
   // A name beyond the file system's limit is a failure other than "missing" on every POSIX host, also
-  // for root. Windows calls it missing; there the junction cases of this file cover the refusal.
+  // for root. Windows calls it missing, so these cases do not run there. Where Windows refuses to
+  // follow a junction, the junction cases of this file expect the same 400.
   const unresolvable = "n".repeat(300);
 
   it.skipIf(process.platform === "win32").each([
@@ -2775,6 +2776,18 @@ describe("Git path that cannot be resolved", () => {
       }
     },
   );
+
+  it("judges a path below a file by the file's folder", async () => {
+    await writeFile(join(root, "note"), "a file where a folder was\n");
+    const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok(`${root}\n`)));
+
+    await handleGitStatus(
+      ctx(`/api/git/status?root=${encodeURIComponent(root)}&path=note%2Fgone.txt`),
+      deps(runner),
+    );
+
+    expect(runner.mock.calls.some(([args]) => args.includes("status"))).toBe(true);
+  });
 
   it("leaves a loop of links to Git", async (context) => {
     plantSymlinkOrSkip(context, "cycle.txt", join(root, "cycle.txt"), "file");
