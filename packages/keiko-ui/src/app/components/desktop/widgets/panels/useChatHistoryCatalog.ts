@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { fetchChatHistory } from "@/lib/api";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -35,9 +42,17 @@ function chatChange(mutation: ChatMutation): Change {
   return (chats) => chats.map((chat) => (chat.id === next.id ? next : chat));
 }
 
-/** The chat an acknowledged change names that no read has listed yet. */
-function unlisted(mutation: ChatMutation, listed: ReadonlySet<string>): boolean {
-  return mutation.type !== "delete" && !listed.has(mutation.chat.id);
+/** Whether a change names a chat that no read has listed or been asked for, and notes it. */
+function takeUnlisted(
+  mutation: ChatMutation,
+  listed: ReadonlySet<string>,
+  asked: Set<string>,
+): boolean {
+  if (mutation.type === "delete") return false;
+  const { id } = mutation.chat;
+  if (listed.has(id) || asked.has(id)) return false;
+  asked.add(id);
+  return true;
 }
 
 function reportLoadFailure(error: unknown, correlationId: string): void {
@@ -53,10 +68,12 @@ interface CatalogSink {
   readonly setState: Dispatch<SetStateAction<CatalogState>>;
   readonly refresh: () => void;
   readonly noteRefusal: (error: unknown) => void;
+  /** The chats a read was already asked for, so that one the server never lists asks only once. */
+  readonly asked: Set<string>;
 }
 
 /** Reads the history once and keeps it current until the returned function is called. */
-function readHistory({ setState, refresh, noteRefusal }: CatalogSink): () => void {
+function readHistory({ setState, refresh, noteRefusal, asked }: CatalogSink): () => void {
   let left = false;
   // A change acknowledged while the list loads may be missing from what the server read.
   const changes: Change[] = [];
@@ -71,7 +88,7 @@ function readHistory({ setState, refresh, noteRefusal }: CatalogSink): () => voi
   const stopChats = subscribeChatMutations((mutation) => {
     apply(chatChange(mutation));
     if (listed === undefined) early.push(mutation);
-    else if (unlisted(mutation, listed)) refresh();
+    else if (takeUnlisted(mutation, listed, asked)) refresh();
   });
   const stopProjects = subscribeProjectRemoved((path) =>
     apply((chats) => chats.filter((chat) => chat.projectPath !== path)),
@@ -84,13 +101,14 @@ function readHistory({ setState, refresh, noteRefusal }: CatalogSink): () => voi
       listed = ids;
       const current = changes.reduce<readonly Chat[]>((list, change) => change(list), chats);
       setState({ chats: current, error: undefined });
-      if (early.some((mutation) => unlisted(mutation, ids))) refresh();
+      if (early.filter((mutation) => takeUnlisted(mutation, ids, asked)).length > 0) refresh();
     },
     (error: unknown) => {
       if (left) return;
       reportLoadFailure(error, correlationId);
       noteRefusal(error);
-      setState({ chats: undefined, error });
+      // Rows already on screen stay; a first read or a retry has none.
+      setState((previous) => ({ chats: previous.chats, error }));
     },
   );
   return (): void => {
@@ -114,8 +132,12 @@ export function useChatHistoryCatalog(): ChatHistoryCatalog {
     refresh();
   }, [refresh]);
   const noteRefusal = useAskAgainOnSessionReturn(reload);
+  const asked = useRef(new Set<string>());
 
-  useEffect(() => readHistory({ setState, refresh, noteRefusal }), [attempt, noteRefusal, refresh]);
+  useEffect(
+    () => readHistory({ setState, refresh, noteRefusal, asked: asked.current }),
+    [attempt, noteRefusal, refresh],
+  );
 
   return { ...state, reload };
 }
