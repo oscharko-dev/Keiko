@@ -79,6 +79,9 @@ let withheldReads = 0;
 /** The last refusal a caller was answered with, until the readers are told of a session. */
 let unanswered: Refusal | undefined;
 
+/** When the person came back during the attempt under way; its end takes the return up. */
+let returnedAt: number | undefined;
+
 function dueNow(): void {
   if (ended !== undefined) ended.retryAt = 0;
 }
@@ -87,11 +90,7 @@ function dueNow(): void {
  * The person came back to the window, perhaps from signing in in another tab. Nothing may be about
  * to read, so a window that still shows a refusal asks for its session itself and tells its readers.
  */
-async function resumeOnReturn(): Promise<void> {
-  const startedAt = performance.now();
-  // An attempt under way may end refused, and need not tell the reads refused before it, so a return
-  // during it waits for its end instead of being dropped.
-  while (settling !== undefined) await settling.settled.catch(() => undefined);
+async function resumeOnReturn(startedAt: number): Promise<void> {
   if (unanswered === undefined) return;
   const repair = await repairLocalCodingAppSessionWithEvidence();
   // An overlapping return that shared this repair may have told the readers already.
@@ -102,6 +101,22 @@ async function resumeOnReturn(): Promise<void> {
   report(refusal.correlationId, "reads-resumed", repair.correlationId);
   // A restore that renewed an approval announced the session itself.
   tellReadersUnlessTold(session?.refusedAt ?? startedAt);
+}
+
+/**
+ * An attempt under way may end refused, and need not tell the reads refused before it, so a return
+ * during it waits for its end instead of being dropped.
+ */
+function returned(startedAt: number): void {
+  if (settling === undefined) void resumeOnReturn(startedAt);
+  else returnedAt ??= startedAt;
+}
+
+/** Another attempt may have begun since; the return then waits for that one. */
+function takeUpReturn(): void {
+  const startedAt = returnedAt;
+  returnedAt = undefined;
+  if (startedAt !== undefined) returned(startedAt);
 }
 
 function tellReaders(): void {
@@ -118,7 +133,7 @@ function tellReadersUnlessTold(refusedAt: number): void {
 if (typeof window !== "undefined") {
   window.addEventListener("focus", dueNow);
   window.addEventListener("focus", () => {
-    void resumeOnReturn();
+    returned(performance.now());
   });
   // Captured, so the attempt is due before the pressed control ("Try again") reads.
   window.addEventListener("click", dueNow, { capture: true });
@@ -293,6 +308,8 @@ async function startAttempt(refusal: Refusal, read: WaitingRead): Promise<Respon
   };
   const settled = settleSession(refusal, probe).finally((): void => {
     settling = undefined;
+    // After the waiting reads had their turn: one of them may start the next attempt at once.
+    setTimeout(takeUpReturn);
   });
   settling = { refusal, settled };
   // A caller that left ends only its own wait.

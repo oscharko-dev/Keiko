@@ -859,7 +859,9 @@ describe("session-bound reads of a window whose session is gone", () => {
     },
   );
 
-  it("tells the window when the return falls into the very first attempt", async () => {
+  it("holds a return until the attempt that a waiting read took over has ended", async () => {
+    sessionRenewable = true;
+    confirming = false;
     const { read, client } = await transports();
     const { act, renderHook } = await import("@testing-library/react");
     const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
@@ -868,26 +870,84 @@ describe("session-bound reads of a window whose session is gone", () => {
       answerRepair = resolve;
     });
     const network = fetch;
+    vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+      if (path === "/api/read/0" && paired) {
+        // The first read fails on its own, so the second starts the next attempt, which is refused.
+        paired = false;
+        sessionRenewable = false;
+        repairAnswered = new Promise((resolve) => {
+          answerRepair = resolve;
+        });
+        return Promise.reject(new TypeError("network"));
+      }
+      // Signed in from another tab: the repair of the return is the first to find it.
+      if (path === LOCAL_SESSION && requestsTo(LOCAL_SESSION).length === 2) {
+        confirming = true;
+        paired = true;
+      }
+      return network(path, init);
+    });
+    const told = result.current;
+    const waiting = Promise.allSettled(reads(read, 3));
+    await vi.waitFor(() => {
+      expect(requestsTo(LOCAL_SESSION)).toHaveLength(1);
+      expect(refusedReads()).toHaveLength(3);
+    });
+    window.dispatchEvent(new Event("focus"));
+    answerRepair();
+    await vi.waitFor(() => {
+      expect(requestsTo(LOCAL_SESSION)).toHaveLength(2);
+    });
+    // The second attempt is still under way: the return asks for nothing of its own yet.
+    await new Promise((resolve) => setTimeout(resolve));
+    await act(async () => {
+      answerRepair();
+      await waiting;
+    });
+
+    await vi.waitFor(() => {
+      expect(result.current).toBe(told + 1);
+    });
+    expect(requestsTo(LOCAL_SESSION)).toHaveLength(3);
+  });
+
+  it("tells the window when a return falls into the very first attempt, and into a later one", async () => {
+    const { read, client } = await transports();
+    const { act, renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    const network = fetch;
     let signedInElsewhere = false;
     vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
       if (path === LOCAL_SESSION && signedInElsewhere) paired = true;
       return network(path, init);
     });
-    const told = result.current;
-    const first = read(0);
-    await vi.waitFor(() => {
-      expect(requestsTo(LOCAL_SESSION)).toHaveLength(1);
-    });
-    window.dispatchEvent(new Event("focus"));
-    await act(async () => {
-      signedInElsewhere = true;
-      answerRepair();
-      await Promise.allSettled([first]);
-      await vi.advanceTimersByTimeAsync(10);
-    });
-    await vi.waitFor(() => {
-      expect(result.current).toBe(told + 1);
-    });
+    const returnDuringAttempt = async (): Promise<void> => {
+      paired = false;
+      signedInElsewhere = false;
+      let answerRepair: () => void = () => undefined;
+      repairAnswered = new Promise((resolve) => {
+        answerRepair = resolve;
+      });
+      const told = result.current;
+      const attempts = requestsTo(LOCAL_SESSION).length;
+      const refused = read(0);
+      await vi.waitFor(() => {
+        expect(requestsTo(LOCAL_SESSION)).toHaveLength(attempts + 1);
+      });
+      vi.advanceTimersByTime(10);
+      window.dispatchEvent(new Event("focus"));
+      await act(async () => {
+        signedInElsewhere = true;
+        answerRepair();
+        await Promise.allSettled([refused]);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      await vi.waitFor(() => {
+        expect(result.current).toBe(told + 1);
+      });
+    };
+    await returnDuringAttempt();
+    await returnDuringAttempt();
   });
 
   it("tells the window on return although only one route was refused", async () => {
