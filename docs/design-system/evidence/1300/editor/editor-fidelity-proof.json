@@ -144,8 +144,8 @@
     "keiko-editor-tokens.css": "f6003eb2fbbad9ac0f4e4cb6fff2476d63e7a1e33e48ec218e7bef8df2e3cffc"
   },
   "run": {
-    "generatedAt": "2026-12-26T17:20:15.965Z",
-    "repoHeadSha": "f7f782b6b92099ba4adaabc2e88dcd95efd07d8c"
+    "generatedAt": "2026-12-26T18:25:34.360Z",
+    "repoHeadSha": "ad37ea8f2fd84f04bda83649ffc181bbb37fdb09"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "tokenFidelity": {
@@ -699,7 +699,7 @@
       "mode": "dark",
       "title": "Editor · Gutter · Keiko Design System",
       "theme": "dark",
-      "textLen": 6715
+      "textLen": 6825
     },
     {
       "file": "ref-editor-gutter-light.png",
@@ -707,7 +707,7 @@
       "mode": "light",
       "title": "Editor · Gutter · Keiko Design System",
       "theme": "light",
-      "textLen": 6715
+      "textLen": 6825
     },
     {
       "file": "ref-editor-navigation-dark.png",
