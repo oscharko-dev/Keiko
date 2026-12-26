@@ -211,6 +211,7 @@ function isWrapped(node: ts.Expression): node is ts.Expression & { expression: t
   return (
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
     ts.isSatisfiesExpression(node) ||
     ts.isNonNullExpression(node)
   );
@@ -329,6 +330,12 @@ describe("Type scale", () => {
     expect(sizeOnlyFonts("a.tsx", `export const a = ${value};`)).toHaveLength(count);
     const generic = `const id = <T>(value: T): T => value;\nexport const a = ${value};`;
     expect(sizeOnlyFonts("a.ts", generic)).toHaveLength(count);
+  });
+
+  it("follows a key inside an angle-bracket assertion, which only a .ts file can hold", () => {
+    const source = `export const a = { font: { size: "var(--text-caption)", all: "inherit" }[<const>"all"] };`;
+    expect(sizeOnlyFonts("a.ts", source)).toEqual([]);
+    expect(sizeOnlyFonts("a.ts", source.replace('"all"]', '"size"]'))).toHaveLength(1);
   });
 });
 
