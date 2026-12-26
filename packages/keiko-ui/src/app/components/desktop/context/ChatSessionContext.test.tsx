@@ -29,6 +29,7 @@ function session(overrides: Partial<ChatSessionApi> = {}): ChatSessionApi {
     regeneratingMessageId: undefined,
     error: undefined,
     setDraft: vi.fn(),
+    noteDraft: vi.fn(() => 0),
     setSelectedModel: vi.fn(),
     openNewChat: vi.fn().mockResolvedValue(undefined),
     openProject: vi.fn().mockResolvedValue(undefined),
@@ -122,6 +123,45 @@ function BubbleHarness(props: {
     </ChatSessionProvider>
   );
 }
+
+// Every optional function of the session, so a new one fails the type check until it is handed on.
+type OptionalSessionFunctions = {
+  [
+    K in keyof ChatSessionApi as undefined extends ChatSessionApi[K]
+      ? NonNullable<ChatSessionApi[K]> extends (...args: never[]) => unknown
+        ? K
+        : never
+      : never
+  ]-?: NonNullable<ChatSessionApi[K]>;
+};
+
+it("hands every session function on to the composer", () => {
+  const value: ChatSessionApi & OptionalSessionFunctions = {
+    ...session(),
+    clearError: vi.fn(),
+    sayBrowserWait: vi.fn(),
+    clearNotice: vi.fn(),
+    canonicalVoiceCaptureMustPause: vi.fn(() => false),
+    retryPendingCanonicalVoiceTurn: vi.fn(),
+    discardPendingCanonicalVoiceTurn: vi.fn(),
+    interruptCanonicalVoiceDelivery: vi.fn(),
+    loadEarlierMessages: vi.fn(),
+    enqueueCanonicalVoiceTurn: vi.fn(),
+  };
+  let received: object = {};
+  function Probe(): ReactNode {
+    received = useChatSessionComposer();
+    return null;
+  }
+  render(
+    <ChatSessionProvider value={value}>
+      <Probe />
+    </ChatSessionProvider>,
+  );
+  const functions = Object.entries(value).filter(([, member]) => typeof member === "function");
+  expect(functions.length).toBeGreaterThan(0);
+  expect(received).toMatchObject(Object.fromEntries(functions));
+});
 
 describe("GEN-PERF-CHAT-002 — settled bubble render insulation", () => {
   it("does not re-render a catalog-only bubble across draft + streaming updates", () => {

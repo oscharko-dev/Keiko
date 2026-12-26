@@ -460,6 +460,8 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "project-removal-received",
   "equivalent-edit-ignored",
   "stale-draft-echo-ignored",
+  // A saved draft arrived over newer typing; the typing stayed and the person chooses.
+  "typed-draft-kept",
   "non-text-paste-ignored",
   "text-copied",
   "coding-task-submission",

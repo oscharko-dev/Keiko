@@ -1,4 +1,4 @@
-import { readState, writeState } from "./coding-issue-delivery-transport.mjs";
+import { writeHeadRef } from "./coding-issue-delivery-transport.mjs";
 import { createProductionDraftDeliveryDependencies } from "../../../packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.js";
 import type { DraftDeliveryDependencies } from "../../../packages/keiko-server/src/gitDelivery/draftDeliveryTypes.js";
 import type { UiHandlerDeps } from "../../../packages/keiko-server/src/deps.js";
@@ -42,7 +42,7 @@ export function selectDeliveryProviderRef(
   stateDir: string,
   run: ProductionRuntimeBackendInput,
 ): void {
-  writeState(stateDir, { ...readState(stateDir), headRef: run.context.branch.headRef });
+  writeHeadRef(stateDir, run.context.branch.headRef);
 }
 
 export class DeliveryFixtureDriver {

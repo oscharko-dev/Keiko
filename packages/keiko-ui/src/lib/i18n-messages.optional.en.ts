@@ -3278,6 +3278,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.permissionMissing": "The GitHub token lacks permission for this read.",
   "githubResults.rateLimit": "GitHub has limited requests. Try again after the rate limit resets.",
   "githubResults.repositoryUnavailable": "The GitHub token cannot reach this repository.",
+  "githubResults.targetNotFound":
+    "GitHub did not find this. It does not exist, or this token may not see it.",
   "githubResults.ssoRequired":
     "The organization requires single sign-on. Authorize a classic token for it: in GitHub open Settings, Developer settings, Personal access tokens, select this token, choose Configure SSO and authorize the organization. A fine-grained token is authorized when it is created: create a new one with the organization as resource owner.",
   "githubResults.githubUnavailable":

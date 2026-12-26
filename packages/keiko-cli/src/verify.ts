@@ -96,15 +96,20 @@ type StepScope = ReturnType<
 export interface VerifyHost {
   readonly platform: NodeJS.Platform;
   readonly stepScope: (correlationId: string, signal: AbortSignal) => Promise<StepScope>;
+  /** Ends a start check still waiting for its program, so the command can exit. */
+  readonly releaseStartChecks: () => Promise<void>;
   readonly activityLog: () => Promise<
     Pick<Awaited<ReturnType<typeof cliActivityLogSink>>, "write">
   >;
 }
 
-const NODE_VERIFY_HOST: VerifyHost = {
+export const NODE_VERIFY_HOST: VerifyHost = {
   platform: process.platform,
   stepScope: async (correlationId, signal) =>
     (await loadServer()).workflowVerificationStepScope(correlationId, signal),
+  releaseStartChecks: async () => {
+    (await loadServer()).releaseWindowsProgramProbes();
+  },
   activityLog: cliActivityLogSink,
 };
 
@@ -247,19 +252,25 @@ async function runInHostScope(
     return await withInterrupt(async (signal) => {
       interrupt = signal;
       const scope = await host.stepScope(correlationId, signal);
-      return scope(deps.workspace, async (stepScope) => {
-        reportPassedOverEngines(stepScope, deps, io);
-        const report = await runVerification(plan, {
-          ...deps,
-          ...stepScope,
-          platform: host.platform,
-          signal,
+      try {
+        return await scope(deps.workspace, async (stepScope) => {
+          reportPassedOverEngines(stepScope, deps, io);
+          const report = await runVerification(plan, {
+            ...deps,
+            ...stepScope,
+            platform: host.platform,
+            signal,
+          });
+          if (stepScope?.stepWorkspace !== undefined && report.results.some(ranInCopy)) {
+            io.err(PRIVATE_COPY_NOTE);
+          }
+          return report;
         });
-        if (stepScope?.stepWorkspace !== undefined && report.results.some(ranInCopy)) {
-          io.err(PRIVATE_COPY_NOTE);
-        }
-        return report;
-      });
+      } finally {
+        // Ctrl+C leaves a silent program's check waiting; it must not hold the process for its
+        // minute. Without a step scope nothing waits.
+        await host.releaseStartChecks();
+      }
     });
   } catch (error) {
     // The CLI's own typed errors and a programming error keep their ordinary reporting.

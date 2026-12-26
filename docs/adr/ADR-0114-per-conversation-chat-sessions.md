@@ -132,7 +132,9 @@ windows.
    an older acknowledgement cannot replace a newer revision. Conversation replacement resets that
    binding. This transient revision is separate from the server's persisted compare-and-set revision
    and carries no draft text into evidence or browser storage. External resynchronization uses the
-   existing body-free Composer activity event.
+   existing body-free Composer activity event. The Composer coalesces drawing into frames, but it
+   records every edit in the draft store at once: a saved draft or a turn confirmation that arrives
+   before the frame ends therefore meets the typed text and cannot replace an unsaved edit.
 2. **D2 — Global shell session.** `AppShell` retains one application session for catalog, project,
    history, and shell consumers. Nested window providers shadow it for all ChatWindow descendants.
    A window never claims or mutates another window's active conversation state.

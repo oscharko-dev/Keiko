@@ -53,8 +53,11 @@ GitHub asks for single sign-on, authorize the token for that organization before
 
 Verifying a connection checks the GitHub identity without selecting a repository. A 404 from an identity or
 server metadata probe means the configured URL did not answer as a supported GitHub API. The
-repository-unavailable result applies to GitHub Pod repository selection and scoped reads, where
-a specific repository has been requested.
+repository-unavailable result applies when the request named only the repository: GitHub Pod
+repository selection, a plain list such as its pull requests or branches, or a creation in it. When
+the request named one item in a bound repository, such as a pull request, issue, file or ref, the
+same answer is `github-target-not-found`: it does not exist, or the token may not see it. GitHub
+answers both alike, so Keiko does not claim either.
 
 ## Custody and verification ownership
 

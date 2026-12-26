@@ -609,6 +609,53 @@ describe("a required field typed in another language", () => {
   });
 });
 
+// A draft leaves the type of a parent that does not exist yet to the create gate, and finds that
+// one violation by the field's native id, because the subject repeats the template's own spelling.
+describe("the native field of a parent whose type could not be read", () => {
+  const catalog: readonly JiraFieldCatalogEntry[] = [
+    { id: "customfield_10014", name: "Epic Link" },
+    { id: "customfield_1", name: "Team" },
+    { id: "customfield_2", name: "Team" },
+  ];
+  const under = (reference: string, parentFieldId?: string): JiraIssueTemplate => ({
+    ...parsed([`parentField: ${reference}`, "parentIssueTypes: [Epic]"], "# T"),
+    ...(parentFieldId === undefined
+      ? {}
+      : { binding: { digest: "0".repeat(32), issueTypeId: "10001", parentFieldId } }),
+  });
+  const unread = (reference: string, fieldId?: string): Record<string, unknown> => ({
+    ruleId: "template-unreadable",
+    subject: reference,
+    template: "ABC/Story",
+    ...(fieldId === undefined ? {} : { fieldId }),
+  });
+
+  it.each([
+    ["the name", under("Epic Link"), "Epic Link"],
+    ["the name in another case", under("epic link"), "epic link"],
+    ["the id", under("customfield_10014"), "customfield_10014"],
+    ["a former name bound to the id", under("Epos", "customfield_10014"), "Epos"],
+  ])("is on the violation when the template writes %s", (_spelling, template, written) => {
+    const issue = subject({ customfield_10014: "ABC-1" });
+    expect(checkJiraIssueTemplate(template, issue, catalog)).toEqual([
+      unread(written, "customfield_10014"),
+    ]);
+  });
+
+  it("is absent when several fields share the name, so no field is taken for the parent", () => {
+    const issue = subject({ customfield_1: "ABC-1" });
+    expect(checkJiraIssueTemplate(under("Team"), issue, catalog)).toEqual([unread("Team")]);
+  });
+
+  it("keeps two templates apart that bind the same name to different fields", () => {
+    const issue = subject({ customfield_1: "ABC-1", customfield_2: "ABC-2" });
+    const templates = [under("Team", "customfield_1"), under("Team", "customfield_2")];
+    expect(
+      checkJiraIssueTemplates(templates, issue, catalog).map((violation) => violation.fieldId),
+    ).toEqual(["customfield_1", "customfield_2"]);
+  });
+});
+
 // G1 (PR #4464): the system parent is shown as `Übergeordnet` while a custom field is called `Parent`;
 // the template names both clauses `Parent`, each bound to its own id. Each clause is read by its role.
 describe("a parent clause and a required clause that share one name", () => {

@@ -1,6 +1,7 @@
 import {
   jiraPropertyUserText,
   jiraPropertyPathKey,
+  jiraTemplateViolationData,
   jiraTemplateViolationGuidance,
 } from "@oscharko-dev/keiko-connectors";
 import {
@@ -889,7 +890,9 @@ export function jiraMutationToolResult(
       ...(replayed ? { replayed: true } : {}),
       ...jiraFailureDetailData(detail),
       ...linkData(links),
-      ...(violations === undefined ? {} : { violations: violations.map((item) => ({ ...item })) }),
+      ...(violations === undefined
+        ? {}
+        : { violations: violations.map((violation) => jiraTemplateViolationData(violation)) }),
     },
     ...(outcome === "succeeded" ? {} : { isError: true }),
   };

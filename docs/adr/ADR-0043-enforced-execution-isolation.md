@@ -1927,11 +1927,20 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   recorded (`runtime.windows-start-check.completed`). A project check waits for the same verdict:
   no execution path starts before it, and a supervisor silent for 60 seconds takes the check to the
   governed host route only after the person's yes (1.25). A late reply brings the next check back
-  into its boundary. Creation and transport errors apply to the
+  into its boundary. A check outside the Workbench's host route
+  (`keiko verify`, the editor, workflow stages, governed commands) asks the same start check before
+  it frames a step: a supervisor that could not be started, did not identify itself or stayed silent
+  for those 60 seconds refuses the step as isolation unavailable instead of letting it wait its
+  whole wall time for a program that is not the supervisor. The check's verdict is remembered as
+  for every start check, so a program replaced after a good check, in a Keiko that keeps running,
+  is not seen until the next Coding run launch that fails its proof or a restart. Creation and transport errors apply to the
   current attempt. The shared probe takes its verdict from stdout and process exit. It drains
   stderr within the inspection budget and discards the rest without retaining its contents.
   A definite refusal can be checked again when a Workbench opens. The probe holds its private
-  copy until the child closes. The actual supervisor start has 120 seconds
+  copy until the child closes. A one-shot command
+  such as `keiko verify` can end before a program that never answered has closed. Windows then ends
+  that program with the command, and its private copy stays behind. The actual
+  supervisor start has 120 seconds
   for the profile, recovery sweeps, folder grants and launch reply. Stop can interrupt it, and
   an elapsed deadline is never remembered as a refusal.
   - **Confined step Node.js (#4492).** Inside the AppContainer every official Node.js 26.13.1 hangs

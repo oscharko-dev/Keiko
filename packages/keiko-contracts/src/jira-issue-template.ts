@@ -212,6 +212,11 @@ export interface JiraTemplateViolation {
   readonly subject: string;
   /** `PROJECT/Issue type` of the template that raised it. */
   readonly template: string;
+  /**
+   * The native id of the parent field a parent-type rule could not read, however the template spells
+   * it: what code compares. Internal, never part of a tool result; `subject` is what is shown.
+   */
+  readonly fieldId?: string;
 }
 
 /** What a template check yields for the model: bounded, closed ids plus short names. */

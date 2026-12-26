@@ -18,7 +18,7 @@ import {
   type CiProviderState,
 } from "../support/coding-issue-ci.js";
 import { deliveryProviderState, DELIVERY_REPOSITORY } from "../support/coding-issue-delivery.js";
-import type { DeliveryProviderState } from "./coding-issue-delivery-transport.mjs";
+import type { DeliveryProviderRecords } from "./coding-issue-delivery-transport.mjs";
 
 function response(value: unknown, exitCode = 0, stderr = ""): CommandResult {
   return {
@@ -117,7 +117,7 @@ export function createCiFixtureReader(stateDir: string): GitCiProviderReader {
       const state = readState(stateDir);
       const provider = JSON.parse(
         readFileSync(deliveryProviderState(stateDir), "utf8"),
-      ) as DeliveryProviderState;
+      ) as DeliveryProviderRecords;
       const pr = provider.pullRequests.find(
         (candidate) => String(candidate.number) === target.prExternalId,
       );

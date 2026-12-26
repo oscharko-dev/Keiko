@@ -37,6 +37,8 @@ export interface MarkdownComposerProps {
   readonly inputRef: RefObject<ComposerInputHandle | null>;
   readonly labels: ComposerEditorLabels;
   readonly onChange: (value: string, cursor: number) => number | void;
+  /** Every edit at once, before the coalesced `onChange`; returns the revision it was given. */
+  readonly onInput?: ((value: string) => number) | undefined;
   readonly onSelect: (value: string, cursor: number) => void;
   readonly onKeyDown: (event: ComposerKeyEvent, value: string) => void;
 }

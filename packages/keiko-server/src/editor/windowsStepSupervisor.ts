@@ -150,6 +150,13 @@ const WINDOWS_STEP_REFUSED_OPERATION = defineActivityLogOperation({
       values: ["before-launch", "after-launch"],
     },
     refusalCode: { type: "integer", dataClass: "count", required: true },
+    // Present when the start check refused the step, before anything was framed to the supervisor.
+    startCheck: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["spawn-refused", "probe-waiting", "probe-mismatch", "probe-silent-exit"],
+    },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -492,7 +499,10 @@ export interface WindowsStepSupervisorInput {
   readonly readRootHost?: WindowsReadRootHost | undefined;
   /** Injectable for tests; defaults to the step Node.js pin compiled into this server. */
   readonly stepNodePin?: (() => NpmLaneStepNodeApproval | undefined) | undefined;
-  /** A probe runs only for an authorized Workbench step, after its workspace wait. */
+  /**
+   * The start check of the supervisor, asked before a step is framed to it and, for an authorized
+   * Workbench step, before the host is chosen.
+   */
   readonly probeHelperLaunch?: HelperLaunchProbe | undefined;
   /** Hermetic test seam: the clock the attestation durations are measured with. */
   readonly now?: (() => number) | undefined;
@@ -695,11 +705,49 @@ function bindVerifiedCopy(
   };
 }
 
+// A program that application control puts in the supervisor's place may start and then say nothing,
+// so a step framed to it would wait for an answer until its whole wall time is spent. It has to
+// identify itself first, within the start check's own allowance.
+async function assertSupervisorStarts(
+  probe: HelperLaunchProbe,
+  copy: VerifiedHelperExecutionCopy,
+  drives: WindowsStepDriveScope,
+  signal: AbortSignal,
+): Promise<void> {
+  const { correlationId } = drives;
+  let outcome: HelperLaunchProbeOutcome;
+  try {
+    outcome = await probe(copy.path, signal, copy.source, "use", correlationId);
+  } catch (error) {
+    signal.throwIfAborted();
+    // Keiko is closing and ended the wait: no step may start on a verdict that never came.
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    // A check that could not run is no verdict and is recorded by the probe itself; the step stays
+    // under the supervisor and reports its own failure.
+    return;
+  }
+  if (outcome === "started" || outcome === "probe-failed") return;
+  // Written for every refused step: a remembered verdict leaves no probe line under this run's id.
+  drives.activityLog.write(
+    activityLogEvent(
+      WINDOWS_STEP_REFUSED_OPERATION,
+      {
+        level: "warn",
+        errorKind: "unavailable",
+        correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
+      },
+      { phase: "before-launch", refusalCode: 0, startCheck: outcome },
+    ),
+  );
+  throw new WindowsStepUnavailableError("keiko-runtime-supervisor.exe", outcome);
+}
+
 async function prepareStepSupervisorCopy(
   helperPath: string,
   pin: string,
   drives: WindowsStepDriveScope,
   signal: AbortSignal,
+  probe: HelperLaunchProbe,
 ): Promise<PreparedWindowsStepSupervisorCopy> {
   const { correlationId } = drives;
   let copy: VerifiedHelperExecutionCopy;
@@ -710,7 +758,14 @@ async function prepareStepSupervisorCopy(
     throw verifiedCopyRefusal(error, correlationId);
   }
   let removal: Promise<void> | undefined;
+  // A check still watching its program keeps the file until that program ends.
   const discard = (): Promise<void> => (removal ??= discardCopy(copy, correlationId));
+  try {
+    await assertSupervisorStarts(probe, copy, drives, signal);
+  } catch (error) {
+    await discard();
+    throw error;
+  }
   return {
     acquire: (grantedRoots) => bindVerifiedCopy(copy, grantedRoots, drives, discard),
     discard,
@@ -823,7 +878,14 @@ function finishResolution(
         discardCopy(copy, drives.correlationId),
       );
     },
-    prepare: (signal) => prepareStepSupervisorCopy(binary.helperPath, binary.pin, drives, signal),
+    prepare: (signal) =>
+      prepareStepSupervisorCopy(
+        binary.helperPath,
+        binary.pin,
+        drives,
+        signal,
+        input.probeHelperLaunch ?? probeWindowsHelperLaunch,
+      ),
     readRoots,
     ...(plan.toolchainHomes === undefined ? {} : { toolchainHomes: plan.toolchainHomes }),
     omittedToolchainRoots: (count): void => {
