@@ -280,6 +280,7 @@ export function classifyInstallFolder(
     ...context,
     readFailureLog: createInstallReadFailureLog(),
   };
+  const api = pathApiFor(context.platform);
   const spelling = absoluteSpelling(folder, context);
   const resolved = resolvePathFolder(spelling, scope);
   const { layout, candidate } =
