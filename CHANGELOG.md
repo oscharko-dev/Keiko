@@ -5,6 +5,27 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.10.1
+
+### Before you update
+
+- If you used Keiko in a project folder before, it asks once whether to use that folder's `.keiko`. Answer yes if the folder is yours. Updating and restarting inside the app does not ask. #5003
+- Scripts and other unattended starts that use the `.keiko` of a project folder now stop with a message. If the folder is yours, run the command once there with `--trust-folder`; Keiko then remembers the folder on this computer. #5003
+- If `.keiko` in a project folder is a link, Keiko's commands now refuse it. Put a real folder in its place, or remove the link. #5003
+
+### Security
+
+- Several security gaps of earlier versions are closed. Update.
+
+### Fixed
+
+- An empty `KEIKO_STATE_DIR` now counts as not set: `keiko repair` and `keiko uninstall` no longer treat the current folder itself as Keiko's data folder. Found by HendrikD2005. #3620
+
+### Known limits
+
+- Chat: When an answer reaches the model's maximum answer length, Keiko can show an error instead of keeping the part already written. Ask for a shorter answer, or ask for it in several parts. #4974
+- Chat: The chat history lists the chats of one folder only, normally the folder you opened last. Chats of your other folders are missing from the list, but they are not deleted. #5002
+
 ## 1.10.0
 
 ### Before you update

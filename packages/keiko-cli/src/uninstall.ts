@@ -53,6 +53,7 @@ import {
 } from "./cli-control-state.js";
 import type { CliIo } from "./runner.js";
 import { LauncherError } from "./launcher-platforms.js";
+import { safeForTerminal } from "./terminal-text.js";
 import { removeLauncherShortcuts } from "./launcher.js";
 import {
   KEIKO_START_SCRIPT,
@@ -517,11 +518,11 @@ function removeOwnedFiles(
   for (const file of scan.files) {
     if (held.has(file.absPath)) continue;
     if (dryRun) {
-      io.out(`would-remove: ${file.absPath}\n`);
+      io.out(`would-remove: ${safeForTerminal(file.absPath)}\n`);
       continue;
     }
     unlinkSync(file.absPath);
-    io.out(`removed: ${file.absPath}\n`);
+    io.out(`removed: ${safeForTerminal(file.absPath)}\n`);
   }
 }
 
@@ -534,7 +535,7 @@ function retainedReasonLabel(reason: RetainedNode["reason"]): string {
 function reportRetained(scan: RuntimeStateScan, io: CliIo): void {
   for (const entry of scan.retained) {
     const why = retainedReasonLabel(entry.reason);
-    io.out(`kept: ${entry.absPath} (${why})\n`);
+    io.out(`kept: ${safeForTerminal(entry.absPath)} (${why})\n`);
   }
 }
 
@@ -551,11 +552,11 @@ function removeOwnedDirectories(
     if (scan.retained.some((entry) => isInsidePath(dir.absPath, entry.absPath))) continue;
     if ([...held].some((path) => isInsidePath(dir.absPath, path))) continue;
     if (dryRun) {
-      io.out(`would-remove: ${dir.absPath}\n`);
+      io.out(`would-remove: ${safeForTerminal(dir.absPath)}\n`);
       continue;
     }
     rmdirSync(dir.absPath);
-    io.out(`removed: ${dir.absPath}\n`);
+    io.out(`removed: ${safeForTerminal(dir.absPath)}\n`);
   }
 }
 
@@ -1282,7 +1283,7 @@ function printKeptSummary(
   if (opts.dryRun || !opts.scopes.state) return;
   const kept: string[] = [];
   if (state.retainedNames.length > 0) {
-    const shown = state.retainedNames.slice(0, MAX_KEPT_NAMES).join(", ");
+    const shown = safeForTerminal(state.retainedNames.slice(0, MAX_KEPT_NAMES).join(", "));
     const more = state.retainedNames.length - MAX_KEPT_NAMES;
     const moreText = more > 0 ? `, and ${String(more)} more` : "";
     kept.push(
@@ -1359,7 +1360,8 @@ function reportUninstallException(
     io.err(`${error.message}\n`);
     return 1;
   }
-  io.err(`keiko uninstall: ${error instanceof Error ? error.message : String(error)}\n`);
+  const text = error instanceof Error ? error.message : String(error);
+  io.err(`keiko uninstall: ${safeForTerminal(text)}\n`);
   return 1;
 }
 

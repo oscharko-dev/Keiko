@@ -368,6 +368,57 @@ describe("runUninstallCli — dry run", () => {
     expect(existsSync(join(stateDir, "logs"))).toBe(false);
   });
 
+  // A folder's names are read back to the person; an escape in one must not repaint the report.
+  it.skipIf(process.platform === "win32").each([
+    ["a preview", ["--dry-run", "--state"]],
+    ["a removal", ["--state"]],
+  ])("escapes control characters in the names %s found", async (_case, args) => {
+    const root = makeRoot();
+    const stateDir = seedState(root);
+    seedPackageJson(root, {});
+    writeFileSync(join(stateDir, "a\n\u001b[2Kremoved: all"), "x", "utf8");
+    // `updates/` is Keiko's as a whole, so a name in it reaches the lines about what is removed.
+    mkdirSync(join(stateDir, "updates", "b\u001b[2Kfolder"), { recursive: true });
+    writeFileSync(join(stateDir, "updates", "b\u001b[2Kfolder", "c\u001b[2Kfile"), "x", "utf8");
+    const c = makeIo();
+
+    await expect(
+      runUninstallCli([...args], c.io, {}, { cwd: root, homedir: () => root }),
+    ).resolves.toBe(0);
+
+    expect(c.out()).toContain(String.raw`a\x0a\x1b[2Kremoved: all`);
+    expect(c.out()).toContain(String.raw`b\x1b[2Kfolder`);
+    expect(c.out()).toContain(String.raw`c\x1b[2Kfile`);
+    expect(c.out()).not.toContain("\u001b");
+    expect(c.out()).not.toContain("\nremoved: all");
+  });
+
+  // A file system error names the path it failed on, a found name included.
+  it("escapes control characters in the text of a failure", async () => {
+    const root = makeRoot();
+    seedState(root);
+    seedPackageJson(root, {});
+    const c = makeIo();
+
+    await expect(
+      runUninstallCli(
+        ["--state"],
+        c.io,
+        {},
+        {
+          cwd: root,
+          homedir: () => root,
+          isProcessAlive: () => {
+            throw new Error("EACCES: permission denied, scandir 'x\u001b[2K'");
+          },
+        },
+      ),
+    ).resolves.toBe(1);
+
+    expect(c.err()).toContain(String.raw`scandir 'x\x1b[2K'`);
+    expect(c.err()).not.toContain("\u001b");
+  });
+
   it("reports would-remove without changing anything", async () => {
     const root = makeRoot();
     const stateDir = seedState(root);

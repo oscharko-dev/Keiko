@@ -460,3 +460,41 @@ when the server is not running.
 - W3C Web App Manifest specification: https://www.w3.org/TR/appmanifest/
 - MDN — Progressive web apps: https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps
 - What PWA Can Do Today (feature/browser matrix reference): https://whatpwacando.today/
+
+## Amendment 2026-12-25: a state folder is used only when Keiko can vouch for it
+
+The state directory defaults to `<start folder>/.keiko`, so a repository or an archive can bring
+one along. The program entry judges that folder before every command. Left out are only what uses no folder there: `--help` and `--version`, a command's help,
+`support analyze FILE` and `portable`, which keeps its data in the profile. A new command is judged
+unless it is added to that list.
+
+- **Proof.** The folder holds a random id (`state-id`), and the person's profile
+  (`<home>/.keiko/trusted-folders`) lists the same id under the folder's canonical path. A mark in
+  the folder alone, a copy at another path and a moved folder prove nothing. Every acceptance writes
+  a new id.
+- **Made by Keiko** means made by this check, before the command ran. A folder that merely appeared
+  is never trusted. Commands that run the project's own code (`verify`, `run`, `gen-tests`,
+  `investigate`) have the folder listed only after they ended, and only when it holds records alone
+  (`evidence`, `logs`, `activity-log-manifests`, `support-reports`, `support-incidents`). A folder
+  that nothing was put into is removed again.
+- **Without a question:** such a folder, the `.keiko` of the home folder and of the
+  desktop-shortcut folder, and a folder named with `--state-dir` or `KEIKO_STATE_DIR`. A
+  folder named with `--state-dir` for `start` or `restart`, which is also how the in-app update
+  restarts Keiko, is listed. One called `.keiko` is listed by the server itself right before it
+  accepts its first request, so a command typed while the browser still opens is not asked. Any other,
+  and one the server did not list, is listed by the command when it ends well. A start that fails
+  before the server accepts a request lists nothing.
+- **Prepared update.** A refused folder says nothing about the new version, so a first start that is
+  refused here does not count as a failed start of it.
+- **Otherwise** a terminal is asked in English and German; `--trust-folder` answers yes. Without a
+  terminal the command stops before anything in the folder is read or changed. A linked `.keiko` is
+  refused whatever the answer. Until a folder is admitted, and after a refusal, `KEIKO_STATE_DIR`
+  names the profile's folder, so a crash line cannot be written into the folder in question.
+- **Rejected:** owner or mode of the folder, moving all state into the profile (changes every
+  installation and the per-project behaviour), signed files (no per-person key on every platform),
+  trusting whatever folder exists after a command.
+- **Limits:** the decision is about the folder, not about each later change in it. A first
+  `verify`, `run`, `gen-tests` or `investigate` that is interrupted leaves a folder Keiko asks
+  about, and so can a second command that runs while a first one takes back its still empty folder.
+- **Evidence:** `security.state-folder.trust` and `security.state-folder.remember`, written to the
+  profile's log.

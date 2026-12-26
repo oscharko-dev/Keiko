@@ -37,6 +37,9 @@ If the workspace opens on **Connect browser**, see
 and if no window appears at all, see
 [Open Keiko when no browser window appears](browser-does-not-open.md).
 
+A command that stops at a `.keiko` folder is covered in
+[A command stops at a `.keiko` folder Keiko does not recognise yet](state-folder-not-created-by-keiko.md).
+
 A window that shows “Part of Keiko could not be loaded” in a tab that stayed open across an update
 is covered in [Reload a tab that still runs the previous Keiko version](window-not-loaded-after-update.md).
 
