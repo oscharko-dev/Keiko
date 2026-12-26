@@ -17,11 +17,11 @@ const FIELD_STYLE: CSSProperties = {
   borderRadius: "var(--radius-control)",
   background: "var(--background-secondary)",
   color: "var(--text-body)",
-  font: "var(--text-body-sm)",
+  fontSize: "var(--text-body-sm)",
 };
 
 const FIELD_LABEL_STYLE: CSSProperties = {
-  font: "var(--text-caption)",
+  fontSize: "var(--text-caption)",
   color: "var(--fg-muted)",
   display: "flex",
   flexDirection: "column",
@@ -30,7 +30,7 @@ const FIELD_LABEL_STYLE: CSSProperties = {
 };
 
 const FACT_STYLE: CSSProperties = {
-  font: "var(--text-caption)",
+  fontSize: "var(--text-caption)",
   color: "var(--fg-muted)",
   margin: 0,
 };
@@ -42,12 +42,14 @@ export function GovernedField(props: {
   readonly disabled: boolean;
   readonly onChange: (value: string) => void;
   readonly labelInput?: boolean;
+  readonly inputClassName?: string | undefined;
 }): ReactNode {
   return (
     <label style={FIELD_LABEL_STYLE}>
       {props.label}{" "}
       <input
-        style={FIELD_STYLE}
+        className={props.inputClassName}
+        style={props.inputClassName === undefined ? FIELD_STYLE : undefined}
         value={props.value}
         disabled={props.disabled}
         onChange={(event) => props.onChange(event.target.value)}
@@ -65,7 +67,11 @@ export function GovernedEmpty(props: {
   return (
     <div
       data-testid={props.testId}
-      style={{ padding: "var(--space-4)", color: "var(--fg-muted)", font: "var(--text-body-sm)" }}
+      style={{
+        padding: "var(--space-4)",
+        color: "var(--fg-muted)",
+        fontSize: "var(--text-body-sm)",
+      }}
     >
       <p>
         <GitIcon size={13} /> {props.text}
@@ -104,9 +110,18 @@ interface GovernedFieldSpec {
 export function GovernedFieldRow(props: {
   readonly disabled: boolean;
   readonly fields: readonly GovernedFieldSpec[];
+  readonly className?: string | undefined;
+  readonly inputClassName?: string | undefined;
 }): ReactNode {
   return (
-    <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
+    <div
+      className={props.className}
+      style={
+        props.className === undefined
+          ? { display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }
+          : undefined
+      }
+    >
       {props.fields.map((field) => (
         <GovernedField
           key={field.label}
@@ -114,6 +129,7 @@ export function GovernedFieldRow(props: {
           value={field.value}
           disabled={props.disabled}
           onChange={field.onChange}
+          inputClassName={props.inputClassName}
         />
       ))}
     </div>
@@ -227,7 +243,7 @@ export function GovernedDeliveryOutcome({
 }): ReactNode {
   if (error !== null) {
     return (
-      <p role="alert" style={{ font: "var(--text-body-sm)", color: "var(--feedback-danger)" }}>
+      <p role="alert" style={{ fontSize: "var(--text-body-sm)", color: "var(--feedback-danger)" }}>
         <InfoIcon size={12} /> {error}
       </p>
     );
@@ -238,11 +254,11 @@ export function GovernedDeliveryOutcome({
       data-testid={testId}
       style={{ display: "flex", flexDirection: "column", gap: "var(--space-1)" }}
     >
-      <p style={{ font: "var(--text-body-sm)", color: "var(--text-body)", margin: 0 }}>
+      <p style={{ fontSize: "var(--text-body-sm)", color: "var(--text-body)", margin: 0 }}>
         <CheckIcon size={12} /> {result.actionKind}: {result.status}
       </p>
       {details.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", font: "var(--text-caption)" }}>
+        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", fontSize: "var(--text-caption)" }}>
           {details.map((code) => (
             <li key={code} style={{ color: "var(--fg-muted)" }}>
               {code}

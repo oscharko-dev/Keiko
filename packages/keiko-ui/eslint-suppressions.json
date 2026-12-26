@@ -803,7 +803,7 @@
       "count": 1
     },
     "max-lines-per-function": {
-      "count": 3
+      "count": 2
     }
   },
   "src/app/components/desktop/widgets/cards/MultiRootFilesWidget.a11y.test.tsx": {

@@ -150,6 +150,7 @@ import {
   fetchGitBlame,
   fetchGitStatus,
   fetchGitStructuredDiff,
+  isGitEditorReadAvailable,
   reportEditorInlineCompletionTelemetry,
   requestEditorCallHierarchy,
   requestEditorCodeActions,
@@ -208,7 +209,7 @@ import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
-import { bffRequestErrorKind, isGitReadTimeout } from "@/lib/http";
+import { bffRequestErrorKind } from "@/lib/http";
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
 import { useEditorThemeVariant } from "../../hooks/useEditorThemeVariant";
 import { useModalInteractionLock } from "../../hooks/useModalInteractionLock";
@@ -230,6 +231,8 @@ import {
   useEditorLanguageIntelligenceTranslate,
 } from "./editor-language-intelligence-i18n";
 import { useEditorSourceControlTranslate } from "./editor-source-control-i18n";
+import { useEditorGitRetry } from "./useEditorGitRetry";
+import { GitRetryButton } from "./git-client/git-client-ui";
 import { EditorBreadcrumbBar } from "./EditorBreadcrumbBar";
 import EditorDiffSurface from "./EditorDiffSurface";
 import {
@@ -1680,40 +1683,6 @@ function useLatestSurfaceReveal(
   return current;
 }
 
-// A Git deadline can affect the status, the change markers, or a requested blame annotation.
-// Each reader retires its own retry with its request. A manual retry never enables blame.
-function useEditorGitRetry(): {
-  readonly observeDeadline: (result: unknown, signal: AbortSignal, retry: () => void) => void;
-  readonly retry: (() => void) | undefined;
-} {
-  const [pending, setPending] = useState<ReadonlyMap<AbortSignal, () => void>>(new Map());
-  const observeDeadline = useCallback(
-    (result: unknown, signal: AbortSignal, retry: () => void): void => {
-      if (signal.aborted || !isGitReadTimeout(result)) return;
-      setPending((current) => new Map(current).set(signal, retry));
-      signal.addEventListener(
-        "abort",
-        () => {
-          setPending((current) => {
-            if (!current.has(signal)) return current;
-            const next = new Map(current);
-            next.delete(signal);
-            return next;
-          });
-        },
-        { once: true },
-      );
-    },
-    [],
-  );
-  const retry = (): void => {
-    setPending(new Map());
-    const live = [...pending].filter(([signal]) => !signal.aborted);
-    for (const run of new Set(live.map(([, action]) => action))) run();
-  };
-  return { observeDeadline, retry: pending.size === 0 ? undefined : retry };
-}
-
 function EditorRuntimeWidget({
   windowId,
   sessionActive = true,
@@ -1986,7 +1955,7 @@ function EditorRuntimeWidget({
   useEffect(() => setFileHistoryOpen(false), [file, root]);
   const [formatRequestNonce, setFormatRequestNonce] = useState(0);
   const [gitGutterRefreshNonce, setGitGutterRefreshNonce] = useState(0);
-  const { observeDeadline, retry: retryGitRead } = useEditorGitRetry();
+  const { read: readGit, retry: retryGitRead, busy: gitRetryBusy } = useEditorGitRetry(root, file);
   const refreshGit = useCallback((): void => setGitGutterRefreshNonce((value) => value + 1), []);
   const [gitGutterPeek, setGitGutterPeek] = useState<EditorGitGutterPeek | null>(null);
   // GEN-UI-INTERACTION-003: the Save toolbar button stays in the tab order with
@@ -2006,10 +1975,19 @@ function EditorRuntimeWidget({
       return;
     }
     const request = new AbortController();
-    fetchGitStatus(root, { signal: request.signal })
+    readGit({
+      operation: "status-read",
+      signal: request.signal,
+      request: (correlationId) =>
+        fetchGitStatus(root, {
+          signal: request.signal,
+          ...(correlationId === undefined ? {} : { correlationId }),
+        }),
+      answer: (status) => status,
+      retry: refreshGit,
+    })
       .then((status) => {
         if (request.signal.aborted) return;
-        observeDeadline(status, request.signal, refreshGit);
         setWorkspaceGitSummary(
           status.available
             ? {
@@ -2019,13 +1997,12 @@ function EditorRuntimeWidget({
             : null,
         );
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (request.signal.aborted) return;
-        observeDeadline(error, request.signal, refreshGit);
         setWorkspaceGitSummary(null);
       });
     return () => request.abort();
-  }, [root, gitGutterRefreshNonce, observeDeadline, refreshGit]);
+  }, [root, gitGutterRefreshNonce, readGit, refreshGit]);
   const activeWorkspaceGitSummary =
     workspaceGitSummary?.requestedRoot === root ? workspaceGitSummary : null;
   const workspaceGitRepositoryRoot = activeWorkspaceGitSummary?.repositoryRoot ?? null;
@@ -3744,12 +3721,19 @@ function EditorRuntimeWidget({
       // in-flight requests running to completion underneath the discarded result. Both hops now
       // carry the SAME signal the bridge gave this call.
       resolve: async (signal) => {
-        const [staged, unstaged] = await Promise.all([
-          fetchGitStructuredDiff({ root, path: file, scope: "staged" }, signal),
-          fetchGitStructuredDiff({ root, path: file, scope: "unstaged" }, signal),
-        ]).catch((error: unknown) => {
-          observeDeadline(error, signal, refreshGit);
-          throw error;
+        const [staged, unstaged] = await readGit({
+          operation: "diff-read",
+          signal,
+          request: (correlationId) => {
+            const args: [AbortSignal, string?] =
+              correlationId === undefined ? [signal] : [signal, correlationId];
+            return Promise.all([
+              fetchGitStructuredDiff({ root, path: file, scope: "staged" }, ...args),
+              fetchGitStructuredDiff({ root, path: file, scope: "unstaged" }, ...args),
+            ]);
+          },
+          answer: (reads) => ({ available: reads.every(isGitEditorReadAvailable) }),
+          retry: refreshGit,
         });
         return {
           staged: hunksForPath(staged, file),
@@ -3758,7 +3742,7 @@ function EditorRuntimeWidget({
       },
       onPeek: setGitGutterPeek,
     };
-  }, [file, largeFileDegraded, root, sourceControlT, observeDeadline, refreshGit]);
+  }, [file, largeFileDegraded, root, sourceControlT, readGit, refreshGit]);
   const editorBlame = useMemo<EditorBlameHost | undefined>(() => {
     if (
       root === undefined ||
@@ -3769,6 +3753,7 @@ function EditorRuntimeWidget({
       return undefined;
     }
     const sessionKey = documentSessionKey(root, file);
+    const request = { root, path: file, startLine: 1, maxLines: GIT_EDITOR_BLAME_MAX_LINES };
     return {
       labels: {
         toggle: sourceControlT("blame.toggle"),
@@ -3784,18 +3769,14 @@ function EditorRuntimeWidget({
         }),
       formatAge: (authorTime: string) => relativeAge(locale, authorTime),
       resolve: async (signal, retry) => {
-        const response = await fetchGitBlame(
-          { root, path: file, startLine: 1, maxLines: GIT_EDITOR_BLAME_MAX_LINES },
+        const response = await readGit({
+          operation: "blame-read",
           signal,
-        ).catch((error: unknown) => {
-          if (
-            signal !== undefined &&
-            retry !== undefined &&
-            activeSessionKeyRef.current === sessionKey
-          ) {
-            observeDeadline(error, signal, retry);
-          }
-          throw error;
+          request: (correlationId) =>
+            fetchGitBlame(request, signal, ...(correlationId === undefined ? [] : [correlationId])),
+          answer: (read) => ({ available: isGitEditorReadAvailable(read) }),
+          retry,
+          isCurrent: () => activeSessionKeyRef.current === sessionKey,
         });
         return activeSessionKeyRef.current === sessionKey && response.path === file
           ? response
@@ -3803,7 +3784,7 @@ function EditorRuntimeWidget({
       },
       onCommit: (commitHash: string) => onOpenGitCommit(root, commitHash),
     };
-  }, [file, largeFileDegraded, locale, onOpenGitCommit, root, sourceControlT, observeDeadline]);
+  }, [file, largeFileDegraded, locale, onOpenGitCommit, root, sourceControlT, readGit]);
 
   useEffect(() => {
     setGitGutterPeek(null);
@@ -5345,9 +5326,12 @@ function EditorRuntimeWidget({
     return (
       <output className="ed-recovery">
         <span>{optionalT("chat.git.reason.timedOut")}</span>
-        <button type="button" className="ed-reload" onClick={retryGitRead}>
-          {commonT("editor.runtime.retry")}
-        </button>
+        <GitRetryButton
+          className="ed-reload"
+          label={commonT("editor.runtime.retry")}
+          busy={gitRetryBusy}
+          onRetry={retryGitRead}
+        />
       </output>
     );
   };

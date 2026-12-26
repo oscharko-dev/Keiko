@@ -1384,17 +1384,19 @@ function ConnectedRepositoryError({
   lockedToActiveRoot,
   selectedPath,
   error,
+  busy,
   onRetry,
 }: {
   readonly lockedToActiveRoot: boolean;
   readonly selectedPath: string | null;
   readonly error: string | null;
+  readonly busy: boolean;
   readonly onRetry: () => void;
 }): ReactNode {
   if (lockedToActiveRoot || selectedPath === null || error === null) return null;
   return (
     <div style={{ padding: "10px 18px" }}>
-      <RepositoryErrorNotice error={error} onRetry={onRetry} />
+      <RepositoryErrorNotice error={error} busy={busy} onRetry={onRetry} />
     </div>
   );
 }
@@ -1413,6 +1415,8 @@ type RepositoryRetry =
 interface RepositoryFailure {
   readonly message: string;
   readonly retry: RepositoryRetry;
+  /** Its Retry loaded the list again. The notice stays until the selection is decided on it. */
+  readonly reread?: true;
 }
 
 const RELOAD_LIST: RepositoryRetry = { kind: "reload-list" };
@@ -1430,15 +1434,48 @@ interface RepositoryRetryActions {
   readonly reloadList: () => void;
 }
 
-// A list read after another surface removed a repository says nothing about a failed switch to, or
-// hand-off of, a different repository: that failure and its Retry stay. One about the removed
-// repository goes with it, and a list failure goes because the list is read again (#4667).
-function survivesRemoval(failure: RepositoryFailure, removedPath: string): boolean {
-  return failure.retry.kind !== "reload-list" && failure.retry.path !== removedPath;
-}
-
 function repositoryFailureMessage(failure: RepositoryFailure | null): string | null {
   return failure === null ? null : failure.message;
+}
+
+// While its reloaded list is being decided, a notice does not hold that decision back.
+function undecidedFailureMessage(failure: RepositoryFailure | null): string | null {
+  return failure?.reread === true ? null : repositoryFailureMessage(failure);
+}
+
+// A repeated refusal replaces the notice in place, so its Retry keeps the focus. A hand-off that now
+// connects takes the notice over until it settles. Any other decision on the reloaded list ends it.
+function failureAfterDecision(
+  failure: RepositoryFailure | null,
+  decision: ReturnType<typeof decideRepositorySelection>,
+  listLoading: boolean,
+): RepositoryFailure | null {
+  if (failure?.reread !== true || decision.kind === "refuse" || listLoading) return failure;
+  return decision.kind === "connect-hand-off"
+    ? repositoryFailure(failure.message, { kind: "hand-off", path: decision.path })
+    : null;
+}
+
+function retriesRepository(failure: RepositoryFailure | null, path: string | null): boolean {
+  const retry = failure?.retry;
+  return retry !== undefined && retry.kind !== "reload-list" && retry.path === path;
+}
+
+// While Retry owns the notice, a background read of the list cannot drop it. Removing the
+// notice's own target still invalidates it. An unrelated removal preserves a switch or hand-off
+// failure even when its Retry has not started yet (#4667).
+function keepsFailureDuringListRefresh(
+  failure: RepositoryFailure | null,
+  listRetry: RepositoryFailure | undefined,
+  connectingPath: string | null,
+  removedPath: string | undefined,
+): boolean {
+  if (failure === null || retriesRepository(failure, removedPath ?? null)) return false;
+  return (
+    failure === listRetry ||
+    retriesRepository(failure, connectingPath) ||
+    (removedPath !== undefined && failure.retry.kind !== "reload-list")
+  );
 }
 
 /**
@@ -1540,7 +1577,9 @@ export function GitClientWindow({
   const t = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   const [repositories, setRepositories] = useState<readonly ProjectWithAvailability[]>([]);
-  const [reposLoading, setReposLoading] = useState(true);
+  const [reposListLoading, setReposListLoading] = useState(true);
+  const [reposConnectionLoading, setReposConnectionLoading] = useState(false);
+  const reposLoading = reposListLoading || reposConnectionLoading;
   const [reposFailure, setReposFailure] = useState<RepositoryFailure | null>(null);
   const reposError = repositoryFailureMessage(reposFailure);
   const [reposListFailed, setReposListFailed] = useState(false);
@@ -1621,6 +1660,8 @@ export function GitClientWindow({
   // the SAME sequence guard the history and sync reads use keeps the older answer from landing.
   const reposRequestSequenceRef = useRef(0);
   const repositoryConnectSeqRef = useRef(0);
+  const pendingRepositoryListRetryRef = useRef<RepositoryFailure | undefined>(undefined);
+  const pendingRepositoryConnectionRef = useRef<string | null>(null);
   const newBranchReturnFocusRef = useRef<HTMLElement | null>(null);
   const worktreeConfirmationReturnFocusRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -1733,34 +1774,54 @@ export function GitClientWindow({
   // workspace are answered only for a paired browser (PR #3452 review).
 
   const readRepositoryList = useCallback(
-    (keep: (failure: RepositoryFailure) => boolean): void => {
+    (removedPath?: string, retrying = pendingRepositoryListRetryRef.current): void => {
       reposRequestSequenceRef.current += 1;
       const requestSequence = reposRequestSequenceRef.current;
-      setReposLoading(true);
-      setReposFailure((current) => (current !== null && keep(current) ? current : null));
+      pendingRepositoryListRetryRef.current = retrying;
+      const connectingPath = pendingRepositoryConnectionRef.current;
+      setReposListLoading(true);
+      setReposFailure((current) =>
+        keepsFailureDuringListRefresh(current, retrying, connectingPath, removedPath)
+          ? current
+          : null,
+      );
       setReposListFailed(false);
       void client.listRepositories().then(
         (res) => {
           if (reposRequestSequenceRef.current !== requestSequence) return;
+          pendingRepositoryListRetryRef.current = undefined;
           // A root the read surface refuses as Keiko's own (its program files, ADR-0121 D9) has no Git
           // view. An inaccessible repository stays listed, so it never vanishes without a word: it
           // reads as unavailable and names the Coding Workbench's list it is removed from (#4667).
           setRepositories(res.projects.filter(listedRegistration));
-          setReposLoading(false);
+          setReposListLoading(false);
+          // A hand-off may still need registration and reconnection after the list returns.
+          if (retrying !== undefined && retrying.retry.kind !== "hand-off") {
+            setReposFailure((current) =>
+              current === retrying ? { ...retrying, reread: true } : current,
+            );
+          }
         },
         (err: unknown) => {
           if (reposRequestSequenceRef.current !== requestSequence) return;
+          pendingRepositoryListRetryRef.current = undefined;
+          const connectingPath = pendingRepositoryConnectionRef.current;
+          const listFailure = repositoryFailure(formatGitError(err));
           setRepositories([]);
-          setReposLoading(false);
+          setReposListLoading(false);
           setReposListFailed(true);
-          setReposFailure(repositoryFailure(formatGitError(err)));
+          setReposFailure((current) =>
+            connectingPath !== removedPath && retriesRepository(current, connectingPath)
+              ? current
+              : listFailure,
+          );
         },
       );
     },
     [client],
   );
   const loadRepositories = useCallback((): void => {
-    readRepositoryList(() => false);
+    readRepositoryList();
   }, [readRepositoryList]);
 
   useEffect(() => {
@@ -1771,7 +1832,7 @@ export function GitClientWindow({
   useEffect(
     () =>
       subscribeProjectRemoved((removedPath) => {
-        readRepositoryList((failure) => survivesRemoval(failure, removedPath));
+        readRepositoryList(removedPath);
       }),
     [readRepositoryList],
   );
@@ -2069,7 +2130,6 @@ export function GitClientWindow({
   const applyConnectedRepository = useCallback(
     (project: ProjectWithAvailability, switchPath: string): boolean => {
       if (project.available !== true) {
-        setReposLoading(false);
         setReposFailure(
           repositoryFailure(optionalT("gitClientWindow.repository.unavailable"), {
             kind: "switch",
@@ -2079,7 +2139,6 @@ export function GitClientWindow({
         return false;
       }
       if (project.workspaceAvailable !== true) {
-        setReposLoading(false);
         setReposFailure(
           repositoryFailure(optionalT("gitClientWindow.repository.workspaceUnavailable"), {
             kind: "switch",
@@ -2096,6 +2155,16 @@ export function GitClientWindow({
     [applyRepositorySelection, onRepositoryConnected, optionalT],
   );
 
+  const startRepositoryConnection = useCallback((path: string | null): void => {
+    pendingRepositoryConnectionRef.current = path;
+    setReposConnectionLoading(true);
+    setReposFailure((current) => (retriesRepository(current, path) ? current : null));
+  }, []);
+  const finishRepositoryConnection = useCallback((): void => {
+    pendingRepositoryConnectionRef.current = null;
+    setReposConnectionLoading(false);
+  }, []);
+
   const reconnectRepository = useCallback(
     (path: string): void => {
       const requestSequence = repositoryConnectSeqRef.current + 1;
@@ -2104,11 +2173,11 @@ export function GitClientWindow({
       // A replaced window (keyed remount) or a newer switch owns the outcome instead.
       const isLive = (): boolean =>
         mountedRef.current && requestSequence === repositoryConnectSeqRef.current;
-      setReposLoading(true);
-      setReposFailure(null);
+      startRepositoryConnection(path);
       void client.reconnectRepository(path).then(
         (response): void => {
           if (!isLive()) return;
+          finishRepositoryConnection();
           if (supersededByNewerHandOff(handOffAtStart, pendingHandOffRef.current, path)) {
             // The newer hand-off proceeds once the list is read again (#4103 F2).
             loadRepositories();
@@ -2118,7 +2187,7 @@ export function GitClientWindow({
         },
         (error: unknown): void => {
           if (!isLive()) return;
-          setReposLoading(false);
+          finishRepositoryConnection();
           setReposFailure(
             repositoryFailure(
               optionalT("gitClientWindow.repository.reconnectFailed", {
@@ -2130,7 +2199,16 @@ export function GitClientWindow({
         },
       );
     },
-    [applyConnectedRepository, client, loadRepositories, mountedRef, optionalT, pendingHandOffRef],
+    [
+      applyConnectedRepository,
+      client,
+      finishRepositoryConnection,
+      loadRepositories,
+      mountedRef,
+      optionalT,
+      pendingHandOffRef,
+      startRepositoryConnection,
+    ],
   );
 
   // Arms the hand-off of `path` again; the decision then connects, selects or refuses it as before.
@@ -2141,12 +2219,22 @@ export function GitClientWindow({
     [updateCfg],
   );
   const retryRepositoryError = useCallback((): void => {
+    if (reposLoading) return;
     retryRepositoryFailure(reposFailure, reposListFailed, {
       reconnect: reconnectRepository,
       handOffAgain,
-      reloadList: loadRepositories,
+      reloadList: () => {
+        readRepositoryList(undefined, reposFailure ?? undefined);
+      },
     });
-  }, [handOffAgain, loadRepositories, reconnectRepository, reposFailure, reposListFailed]);
+  }, [
+    handOffAgain,
+    readRepositoryList,
+    reconnectRepository,
+    reposFailure,
+    reposListFailed,
+    reposLoading,
+  ]);
 
   const onRepositoryAdded = useCallback(
     (project: ProjectWithAvailability): void => {
@@ -2169,12 +2257,11 @@ export function GitClientWindow({
   // by its root, so clearing it would replace the window and drop the failure it shows.
   const startHandedOffConnection = useCallback((): void => {
     setSelectedPath(null);
-    setReposLoading(true);
-    setReposFailure(null);
-  }, []);
+    startRepositoryConnection(handOffPath);
+  }, [handOffPath, startRepositoryConnection]);
   const failHandedOffConnection = useCallback(
     (error: unknown, path: string): void => {
-      setReposLoading(false);
+      finishRepositoryConnection();
       setReposFailure(
         repositoryFailure(
           optionalT("gitClientWindow.repository.reconnectFailed", {
@@ -2184,20 +2271,37 @@ export function GitClientWindow({
         ),
       );
     },
-    [optionalT],
+    [finishRepositoryConnection, optionalT],
   );
   const settleHandedOffConnection = useCallback((): void => {
     updateCfg?.({ connectRepository: undefined });
   }, [updateCfg]);
+  const addHandedOffRepository = useCallback(
+    (project: ProjectWithAvailability): void => {
+      finishRepositoryConnection();
+      // The server may spell the folder differently. The notice follows it, so its Retry stays.
+      setReposFailure((current) =>
+        current !== null && retriesRepository(current, handOffPath)
+          ? { ...current, retry: { kind: "switch", path: project.path } }
+          : current,
+      );
+      onRepositoryAdded(project);
+    },
+    [finishRepositoryConnection, handOffPath, onRepositoryAdded],
+  );
+  const reloadAfterSupersededHandOff = useCallback((): void => {
+    finishRepositoryConnection();
+    loadRepositories();
+  }, [finishRepositoryConnection, loadRepositories]);
   const connectHandedOffFolder = useHandedOffRepositoryConnection({
     handOffPath,
     client,
     actionSequence: repositoryConnectSeqRef,
     onStarted: startHandedOffConnection,
-    onAdded: onRepositoryAdded,
+    onAdded: addHandedOffRepository,
     onFailed: failHandedOffConnection,
     onSettled: settleHandedOffConnection,
-    onSuperseded: loadRepositories,
+    onSuperseded: reloadAfterSupersededHandOff,
   });
 
   const refuseRepository = useCallback(
@@ -2221,6 +2325,8 @@ export function GitClientWindow({
     [optionalT, updateCfg],
   );
 
+  // The effect reads the text, not the failure: a refusal sets a new failure and must not rerun it.
+  const decidingError = undecidedFailureMessage(reposFailure);
   useEffect((): void => {
     const decision = decideRepositorySelection({
       lockedToActiveRoot,
@@ -2229,9 +2335,10 @@ export function GitClientWindow({
       selectedPath,
       reposLoading,
       reposListFailed,
-      reposError,
+      reposError: decidingError,
       repositories,
     });
+    setReposFailure((current) => failureAfterDecision(current, decision, reposLoading));
     switch (decision.kind) {
       case "wait":
         return;
@@ -2260,7 +2367,7 @@ export function GitClientWindow({
     lockedToActiveRoot,
     refuseRepository,
     repositories,
-    reposError,
+    decidingError,
     reposListFailed,
     reposLoading,
     selectedPath,
@@ -2688,6 +2795,7 @@ export function GitClientWindow({
       previewDraft={commit.previewDraft}
       previewRequestRevision={commit.previewRequestRevision}
       previewError={commit.previewError}
+      previewBusy={commit.previewBusy}
       previewRevision={commitPreviewRevision}
       draftController={draftController}
       layout={useCommitWorkspace ? "workspace" : "sidebar"}
@@ -2755,6 +2863,7 @@ export function GitClientWindow({
         lockedToActiveRoot={lockedToActiveRoot}
         selectedPath={selectedPath}
         error={reposError}
+        busy={reposLoading}
         onRetry={retryRepositoryError}
       />
       {showBranchOutcome ? (

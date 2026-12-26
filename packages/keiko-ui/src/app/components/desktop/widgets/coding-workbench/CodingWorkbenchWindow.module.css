@@ -1136,7 +1136,7 @@ output.helpText {
   background: var(--surface-inset);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  font: var(--text-body-sm);
+  font-size: var(--text-body-sm);
 }
 
 .button:disabled,

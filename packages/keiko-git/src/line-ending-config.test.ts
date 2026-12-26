@@ -93,6 +93,30 @@ describe("local status read with the user's core.autocrlf=true", () => {
     expect(result.stdout).toBe("");
   });
 
+  // Git names every file whose line endings it would convert on stderr, which shares the byte limit
+  // with the answer. With Git for Windows' defaults a change to many files then returned no diff.
+  it("spends the byte limit of a diff on the diff, not on line-ending notices", async () => {
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    const env = { PATH: process.env.PATH ?? "", HOME: root, GIT_CONFIG_NOSYSTEM: "1" };
+    git(env, "init", "-q");
+    git(env, "config", "core.autocrlf", "true");
+    const names = Array.from({ length: 60 }, (_, index) => `file-${String(index)}.txt`);
+    for (const name of names) writeFileSync(join(repo, name), "before\n");
+    git(env, "-c", "core.safecrlf=false", "add", "--all");
+    for (const name of names) writeFileSync(join(repo, name), "after\n");
+
+    const result = await createLocalGitProcessRunner(() => env)(["-C", repo, "diff"], {
+      cwd: root,
+      timeoutMs: 30_000,
+      maxBytes: 4_096,
+    });
+
+    expect(result).toMatchObject({ truncated: true, stderr: "" });
+    expect(result.stdout).toMatch(/^diff --git /u);
+    expect(result.stdout).toHaveLength(4_096);
+  });
+
   // #4492 review: the line-ending query must spend the read's own deadline, never extend it.
   it("answers a read whose deadline the line-ending query used up as timed out", async () => {
     mkdirSync(join(root, "repo"));

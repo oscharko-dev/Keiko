@@ -8,8 +8,8 @@
 // deliberately not activated, tell a discarded clone from a discarded register, or tell a recovered
 // retry from one that failed again.
 //
-// AddRepositoryDialog.tsx and the manual Retry controls of the Git window, Files and the Workbench's
-// Changes view settle through this one helper, so the closed `operation`/`outcome` vocabulary (packages/keiko-contracts/src/
+// AddRepositoryDialog.tsx and the manual Retry controls of the Git window, Files, the Editor and the
+// Workbench's Changes view settle through this one helper, so the closed `operation`/`outcome` vocabulary (packages/keiko-contracts/src/
 // diagnostics.ts) and the correlation id / error kind plumbing stay in exactly one place instead of
 // being hand-built at each call site.
 

@@ -680,7 +680,9 @@ export const CONNECT_WRAP_STYLE: CSSProperties = {
   flex: 1,
   minHeight: 0,
   display: "flex",
-  alignItems: "center",
+  // "safe": content taller than the window starts at the top. Plain centring pushes its beginning
+  // above the edge, where no scrolling reaches it (design-system/git-window.html, .gw-connect).
+  alignItems: "safe center",
   justifyContent: "center",
   padding: 40,
   overflowY: "auto",

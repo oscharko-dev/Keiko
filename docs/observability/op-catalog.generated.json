@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "998a6dc117ce63e27d1def11459eccd58fa8c0c265c17258fc61f656e80177b5",
+    "catalogDigest": "54fdd8db568224d8422bdc8801a68078c250daeaa19aabc93a4972b510379a01",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -8396,7 +8396,8 @@
               "summary-read",
               "remotes-read",
               "history-read",
-              "diff-read"
+              "diff-read",
+              "blame-read"
             ]
           },
           "gitClientOperationOutcome": {
@@ -8839,6 +8840,7 @@
               "remotes-read",
               "history-read",
               "diff-read",
+              "blame-read",
               "repository-clone",
               "repository-register"
             ]
@@ -8884,7 +8886,8 @@
               "summary-read",
               "remotes-read",
               "history-read",
-              "diff-read"
+              "diff-read",
+              "blame-read"
             ]
           },
           "outcome": {
@@ -38279,6 +38282,74 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "git.last-sync.omitted",
+        "category": "process",
+        "owner": "keiko-server",
+        "emitter": "gitRepositoryReads.usableFetchTime",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["before-epoch", "in-future"]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["git-last-sync-omitted"],
+        "proofIds": ["git.last-sync.omitted.emitted-line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/gitRepositoryReads.ts:301",
+        "emitterSites": ["packages/keiko-server/src/gitRepositoryReads.ts:338"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "git.path.containment-unverified",
+        "category": "security",
+        "owner": "keiko-server",
+        "emitter": "gitRoutes.unverifiedGitPath",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["access-denied", "unresolvable"]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["git-path-containment-unverified"],
+        "proofIds": ["git.path.containment-unverified.emitted-line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/gitRoutes.ts:1102",
+        "emitterSites": ["packages/keiko-server/src/gitRoutes.ts:1134"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "git.pr-description",
         "category": "process",
         "owner": "keiko-server",
@@ -38596,7 +38667,7 @@
         "proofIds": ["git.process.failed.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitProcessActivity.ts:162",
-        "emitterSites": ["packages/keiko-server/src/gitProcessActivity.ts:476"]
+        "emitterSites": ["packages/keiko-server/src/gitProcessActivity.ts:477"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38691,7 +38762,7 @@
         "proofIds": ["git.process.refused.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitProcessActivity.ts:131",
-        "emitterSites": ["packages/keiko-server/src/gitProcessActivity.ts:448"]
+        "emitterSites": ["packages/keiko-server/src/gitProcessActivity.ts:449"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -76090,6 +76161,48 @@
       {
         "contractKind": "activity-log-failure-class",
         "schemaVersion": 1,
+        "failureClass": "git-last-sync-omitted",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": ["git.last-sync.omitted"],
+          "end": [],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["git.last-sync.omitted"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["git.last-sync.omitted"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["git.last-sync.omitted"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
+        "failureClass": "git-path-containment-unverified",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": ["git.path.containment-unverified"],
+          "end": [],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["git.path.containment-unverified"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["git.path.containment-unverified"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["git.path.containment-unverified"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
         "failureClass": "git-status-bounded",
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
@@ -81644,8 +81757,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 461,
-      "completeClassCount": 461,
+      "supportedClassCount": 463,
+      "completeClassCount": 463,
       "completeness": "complete",
       "classes": [
         {
@@ -124101,6 +124214,106 @@
           "completeness": "complete"
         },
         {
+          "failureClass": "git-last-sync-omitted",
+          "requirementContract": "git-last-sync-omitted",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["state"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": ["git.last-sync.omitted"],
+            "end": [],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "git.last-sync.omitted",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["git.last-sync.omitted"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "git.last-sync.omitted",
+              "owner": "keiko-server",
+              "category": "process",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["git.last-sync.omitted.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
+          "failureClass": "git-path-containment-unverified",
+          "requirementContract": "git-path-containment-unverified",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["state"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": ["git.path.containment-unverified"],
+            "end": [],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "git.path.containment-unverified",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["git.path.containment-unverified"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "git.path.containment-unverified",
+              "owner": "keiko-server",
+              "category": "security",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["git.path.containment-unverified.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
           "failureClass": "git-pr-description",
           "requirementContract": "git-pr-description",
           "productSurfaces": ["keiko-server"],
@@ -151838,14 +152051,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRoutes.ts:1541",
+      "site": "packages/keiko-server/src/gitRoutes.ts:1651",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRoutes.ts:1884",
+      "site": "packages/keiko-server/src/gitRoutes.ts:1977",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -155922,6 +156135,18 @@
       "package": "keiko-server"
     },
     {
+      "op": "git.last-sync.omitted",
+      "category": "process",
+      "site": "packages/keiko-server/src/gitRepositoryReads.ts:304",
+      "package": "keiko-server"
+    },
+    {
+      "op": "git.path.containment-unverified",
+      "category": "security",
+      "site": "packages/keiko-server/src/gitRoutes.ts:1105",
+      "package": "keiko-server"
+    },
+    {
       "op": "git.pr-description",
       "category": "process",
       "site": "packages/keiko-server/src/gitDelivery/prDescriptionProjection.ts:32",
@@ -156182,7 +156407,7 @@
     {
       "op": "health.model-speed.thresholds-invalid",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/routes.ts:591",
+      "site": "packages/keiko-server/src/routes.ts:595",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -158765,6 +158990,8 @@
     "git.journey-outcome.recorded",
     "git.journey-readiness.refreshed",
     "git.large-files-streamed",
+    "git.last-sync.omitted",
+    "git.path.containment-unverified",
     "git.pr-description",
     "git.pr-description.receipt",
     "git.process.failed",

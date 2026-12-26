@@ -1987,6 +1987,7 @@ export const CLIENT_GIT_CLIENT_OPERATION_KINDS = [
   "remotes-read",
   "history-read",
   "diff-read",
+  "blame-read",
 ] as const;
 export type ClientGitClientOperationKind = (typeof CLIENT_GIT_CLIENT_OPERATION_KINDS)[number];
 
@@ -2192,6 +2193,7 @@ export const CLIENT_GIT_RETRY_OPERATION_KINDS = [
   "remotes-read",
   "history-read",
   "diff-read",
+  "blame-read",
 ] as const satisfies readonly ClientGitRetryOperation[];
 const GIT_RETRY_OPERATIONS: ReadonlySet<string> = new Set<ClientGitRetryOperation>(
   CLIENT_GIT_RETRY_OPERATION_KINDS,
