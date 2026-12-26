@@ -6550,7 +6550,8 @@ describe("coding sidecar gateway turn failure projection", () => {
     // not. A Workbench guard rejected the turn; it keeps its diagnostic.
     [new ResponseRedactionError("synthetic redaction depth"), "turn-rejected", 400],
     [new TimeoutError("synthetic timeout"), "stream-incomplete", 503],
-    [new ContextOverflowError("synthetic context limit"), "turn-rejected", 503],
+    // keiko-lab #54: a too long conversation is named, and answered so that the runtime compacts.
+    [new ContextOverflowError("synthetic context limit"), "context-overflow", 400],
     [new CallerAttemptAdmissionError("synthetic caller grant"), "turn-rejected", 503],
   ] as const)("projects %s as %s without exposing provider text", async (error, code, status) => {
     const sink = captureServerLog("warn");
@@ -6720,6 +6721,107 @@ describe("coding sidecar gateway turn failure projection", () => {
           formatActivityLogProofLine(line ?? {}),
         );
         expect(JSON.stringify(result)).not.toContain(error.message);
+      },
+    );
+
+    // keiko-lab #54: OpenCode compacts and asks again only when it reads `context_length_exceeded`;
+    // a 503 made it repeat the identical request until the run failed.
+    const overflowChunk = '"error":{"code":"context_length_exceeded",';
+
+    it("answers a provider's context overflow with the code the runtime compacts on", async () => {
+      const sink = captureServerLog("warn");
+      const error = new ContextOverflowError("synthetic-overflow-canary");
+      const deps: UiHandlerDeps = {
+        ...depsValue(configValue(provider(), capability()), () => () => Promise.reject(error)),
+        codingRuntimeOrchestrator: runningOrchestrator,
+      };
+      const result = await handleCodingSidecarGatewayChatCompletions(
+        routeContext({ messages: [{ role: "user", content: "synthetic" }] }),
+        deps,
+      );
+      expect(result).toMatchObject({
+        status: 400,
+        body: { error: { code: "context_length_exceeded" } },
+      });
+      expect(JSON.stringify(result)).not.toContain(error.message);
+      expect(turnFailedLine(sink.events)).toMatchObject({ errorKind: "validation-failed" });
+      expect(turnFailedLine(sink.events)?.extra).toMatchObject({
+        failureCode: "context-overflow",
+        runtimeRetry: "refused",
+      });
+    });
+
+    it("names a conversation over the profile's message count as too long", async () => {
+      const sink = captureServerLog("warn");
+      const result = await handleCodingSidecarGatewayChatCompletions(
+        routeContext({
+          messages: Array.from({ length: profileMaxInputMessages() + 1 }, () => ({
+            role: "user",
+            content: "synthetic",
+          })),
+        }),
+        {
+          ...depsValue(configValue(provider(), capability())),
+          codingRuntimeOrchestrator: runningOrchestrator,
+        },
+      );
+      expect(result).toMatchObject({ body: { error: { code: "context_length_exceeded" } } });
+      expect(turnFailedLine(sink.events)?.extra).toMatchObject({
+        failureCode: "context-overflow",
+      });
+    });
+
+    it.each([
+      ["buffered", false],
+      ["streamed", true],
+    ] as const)(
+      "ends a %s stream's context overflow with the code the runtime compacts on",
+      async (_name, natural) => {
+        const error = new ContextOverflowError("synthetic-overflow-canary");
+        const response = mockResponse({ captureBody: true });
+        const stream = async function* (): AsyncGenerator<GatewayStreamChunk> {
+          await Promise.resolve();
+          yield* [];
+          throw error;
+        };
+        const deps = (
+          natural
+            ? {
+                ...runtimeGatewayDeps(
+                  () => ({ ok: true, binding: { runId: "run-stream-overflow" } }),
+                  undefined,
+                  createOpenCodeGatewayReadinessRegistry(),
+                  (): (() => AsyncIterable<GatewayStreamChunk>) =>
+                    (): AsyncIterable<GatewayStreamChunk> =>
+                      stream(),
+                ),
+                codingRuntimeOrchestrator: runningOrchestrator,
+              }
+            : {
+                ...depsValue(
+                  configValue(provider(), capability()),
+                  (): (() => Promise<never>) => () => Promise.reject(error),
+                ),
+                codingRuntimeOrchestrator: runningOrchestrator,
+              }
+        ) as UiHandlerDeps;
+        const request = {
+          model: "coding",
+          stream: true,
+          messages: [{ role: "user", content: "synthetic" }],
+          tools: modelVisibleTools(),
+        };
+        const context = natural
+          ? authenticatedContext(request)
+          : routeContext({ stream: true, messages: request.messages });
+        const result = await handleCodingSidecarGatewayChatCompletions(
+          { ...context, res: response.res },
+          deps,
+        );
+        expect(result).toBe(STREAMING);
+        expect(response.body()).toContain(overflowChunk);
+        expect(response.body()).not.toContain('"finish_reason":"error"');
+        expect(response.body()).not.toContain(error.message);
       },
     );
 
@@ -7352,13 +7454,13 @@ describe("coding sidecar gateway no-silent-turn matrix (#3593)", () => {
     ],
     [
       "a request over the transport cap",
-      "turn-rejected",
+      "context-overflow",
       (): TurnFault => refusedRequest("private-overflow".repeat(100_000)),
       "refused",
     ],
     [
       "a prompt over the model's window",
-      "turn-rejected",
+      "context-overflow",
       (): TurnFault => refusedRequest("private-window".repeat(40), 16),
       "refused",
     ],

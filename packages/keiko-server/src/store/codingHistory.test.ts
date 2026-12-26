@@ -1,3 +1,5 @@
+import type { CodingHistoryStore } from "./codingHistory.js";
+import { isolateCodingHistory } from "./codingHistoryIsolation.js";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -295,6 +297,18 @@ describe("Coding History on the existing conversation store", () => {
     expect(page?.messages[0]?.content).toBe(head + "tail");
     expect(page?.messages).toHaveLength(200);
     expect(page?.truncated).toBe(false);
+  });
+
+  it("reads no recorded question of a coding task through the chat store (#4885)", () => {
+    const listCutQuestions = vi.fn(() => []);
+    const isolated = isolateCodingHistory(
+      { listCutQuestions } as unknown as UiStore,
+      { get: (id: string) => (id === "coding" ? {} : undefined) } as unknown as CodingHistoryStore,
+    );
+    expect(isolated.listCutQuestions("coding", "row")).toEqual([]);
+    expect(listCutQuestions).not.toHaveBeenCalled();
+    isolated.listCutQuestions("chat", "row");
+    expect(listCutQuestions).toHaveBeenCalledWith("chat", "row");
   });
 
   it("retains messages across completion and reopening without duplicating captured output", () => {

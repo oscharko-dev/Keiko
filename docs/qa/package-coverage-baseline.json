@@ -270,7 +270,7 @@
       }
     },
     "keiko-security": {
-      "files": 72,
+      "files": 73,
       "uncoveredFiles": 2,
       "uncoveredLines": 260,
       "totalLines": 4923,
@@ -282,7 +282,7 @@
       }
     },
     "keiko-server": {
-      "files": 1396,
+      "files": 1412,
       "uncoveredFiles": 1,
       "uncoveredLines": 6338,
       "totalLines": 113259,
@@ -318,7 +318,7 @@
       }
     },
     "keiko-ui": {
-      "files": 1002,
+      "files": 1020,
       "uncoveredFiles": 4,
       "uncoveredLines": 2939,
       "totalLines": 58777,

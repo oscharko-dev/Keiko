@@ -148,7 +148,8 @@ describe("formatUserError", () => {
       const notice = toUserErrorNotice(error, "Could not send message.");
 
       expect(notice.message).toBe("Plain server text.");
-      expect(notice.title).toBe("Request failed");
+      // The server's sentence stays as it is; the title is Keiko's own and in the window's language.
+      expect(notice.title).toBe("Anfrage fehlgeschlagen");
       expect(notice.remediation).toBeUndefined();
       expect(formatUserError(error, "fallback")).toBe(
         "Plain server text. (JIRA_POD_SOMETHING_NEW)",
@@ -967,5 +968,20 @@ describe("formatUserError for a browser that is no longer connected", () => {
     expect(formatUserError(error, "Something went wrong.")).toBe(
       "The browser is not connected. Connect it at the top, then try again.",
     );
+  });
+});
+
+describe("titles in a German window", () => {
+  it.each([
+    [new Error("boom"), "Etwas ist schiefgegangen"],
+    [new ApiError("SOMETHING_NEW", "boom", 500), "Anfrage fehlgeschlagen"],
+  ])("are German (%o)", (error, title) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      const notice = toUserErrorNotice(error, "fallback");
+      expect(notice.title).toBe(title);
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
   });
 });

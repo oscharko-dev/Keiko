@@ -1,5 +1,6 @@
 "use client";
 
+import { CodingRunAgentModelsNotice } from "./CodingRunAgentModelsNotice";
 import { CodingRunProjectAgentsNotice } from "./CodingRunProjectAgentsNotice";
 import { requestCodingAppSessionReinspection } from "@/lib/coding-app-session-client";
 
@@ -152,6 +153,7 @@ import {
   nativeActionTitle,
 } from "./CodingWorkbenchNativeActionReview";
 import { CodingWorkbenchVerificationPreviewReview } from "./CodingWorkbenchVerificationPreview";
+import { isUnshownCodingWorkbenchNativeEdit } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
@@ -3905,6 +3907,15 @@ function useWorkbenchColumnStop({
   });
 }
 
+/**
+ * Whether the settled turn itself wrote or committed something, by Git's word. The changes list
+ * will not do: it also holds what was uncommitted before the turn.
+ */
+function turnWroteFiles(git: ReturnType<typeof useCodingWorkbenchRevert>["git"]): boolean {
+  if (git?.state === "uncounted") return git.commit !== undefined;
+  return git?.state === "read" && git.changed;
+}
+
 function WorkbenchTurnUndo({
   state,
   actions,
@@ -3919,6 +3930,7 @@ function WorkbenchTurnUndo({
   return (
     <CodingWorkbenchRevertBar
       revert={revert.revert}
+      unavailable={revert.unavailable !== undefined && turnWroteFiles(revert.git)}
       settled={!activeRunState(state.run.value?.state)}
       inCard={inCard}
       scope={revert.scope}
@@ -4304,11 +4316,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
           decisionKey={decisionKey}
         />
       }
-      answeredWithoutTools={answeredWithoutTools(
-        state,
-        activity.feed,
-        activity.finalConfirmed === true,
-      )}
+      answeredWithoutTools={answeredWithoutTools(state)}
     />
   );
   const freshSession = freshSessionNoticeOnDisplay(state.run.value, shownTaskId);
@@ -4434,10 +4442,8 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                   runId={state.run.value?.runId}
                   revision={state.run.value?.revision}
                 />
-                <CodingRunProjectAgentsNotice
-                  runId={state.run.value?.runId}
-                  events={state.events}
-                />
+                <CodingRunProjectAgentsNotice run={state.run.value} events={state.events} />
+                <CodingRunAgentModelsNotice run={state.run.value} events={state.events} />
                 <CodingWorkbenchRunMemories
                   runId={runMemoriesRunId(state.run.value?.runId, history.detail?.task)}
                   refresh={runMemoriesRefreshSignal(state.run.value?.state, activity.feed)}
@@ -5020,22 +5026,23 @@ function approvalReviewBound(
   const review = approvalReview.status === "ready" ? approvalReview.review : null;
   if (review?.requestId !== request.requestId) return false;
   if (request.actionKind === "git-branch" && review.gitBranch === undefined) return false;
-  // A native ask that names no command, path or address gives the human nothing to decide on.
+  // A native ask that names no command, path or address, or an edit without its change, gives the
+  // human nothing to decide on.
   return !isNativeActionPermission(request) || nativeActionNamesResource(review.nativeAction);
 }
 
 /**
  * Whether the evidence THIS request is decided on is loaded and belongs to it (#3381 review).
  *
- * A `file-edit` asks the operator to authorize writes to a set of paths, and a `network-egress` ask
+ * A `file-edit` asks the operator to authorize the exact change of its files, and a `network-egress` ask
  * authorizes one destination; both travel on their own authenticated channel, so a loading, failed,
  * unpaired or superseded read leaves the card carrying vocabulary — kind, class, risk — and nothing
  * about what would actually happen. Approving there is approving blind, which defeats the review
  * channel and the human-control invariant (ADR-0129 D1), so Approve fails closed until the evidence
  * is READY and its `requestId` binds it to the request on screen. Deny and the channel's own retry
  * stay available — the recovery path is to see the evidence or refuse, never to wave it through.
- * A native OpenCode ask whose review names no command, path or address stays unapprovable too:
- * there is nothing to decide about.
+ * A native OpenCode ask whose review names no command, path or address, or an edit whose change is
+ * missing, stays unapprovable too: there is nothing to decide about.
  */
 function approvalEvidenceBound(
   request: CodingWorkbenchRuntimePendingPermission,
@@ -5055,9 +5062,11 @@ function unboundNoteKey(
   native: boolean,
   approvalReview: UseCodingWorkbenchApprovalReviewResult,
 ): CodingWorkbenchMessageKey {
-  return native && approvalReview.review?.nativeAction !== undefined
-    ? "codingWorkbench.approval.native.nothingNamed"
-    : "codingWorkbench.approval.evidenceRequired";
+  const action = approvalReview.review?.nativeAction;
+  if (!native || action === undefined) return "codingWorkbench.approval.evidenceRequired";
+  return isUnshownCodingWorkbenchNativeEdit(action)
+    ? "codingWorkbench.approval.native.edit.notShown"
+    : "codingWorkbench.approval.native.nothingNamed";
 }
 
 function pendingPermissionKey(state: CodingWorkbenchRuntimeState): string {
@@ -5207,6 +5216,7 @@ function PermissionPrompt({
         github={approvalReview.review?.nativeAction?.githubReview}
         busy={state.mutation.status === "pending"}
         evidenceBound={evidenceBound}
+        denyOnly={native && isUnshownCodingWorkbenchNativeEdit(approvalReview.review?.nativeAction)}
         unboundNoteKey={unboundNoteKey(native, approvalReview)}
         onDecision={onDecision}
         t={t}
@@ -5315,7 +5325,7 @@ function ApprovalReviewContent({
   readonly review: UseCodingWorkbenchApprovalReviewResult;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  // A native OpenCode action (#3897): the human sees the agent's own command, paths or address.
+  // A native OpenCode action (#3897): the human sees the agent's own command, change or address.
   if (native) {
     const action = review.review?.nativeAction;
     return action === undefined ? (
@@ -5376,6 +5386,7 @@ function ApprovalDecisionControls({
   busy,
   github,
   evidenceBound,
+  denyOnly,
   unboundNoteKey,
   onDecision,
   t,
@@ -5383,6 +5394,8 @@ function ApprovalDecisionControls({
   readonly busy: boolean;
   readonly github: GitHubReviewConfirmation | undefined;
   readonly evidenceBound: boolean;
+  /** The evidence is loaded and shows no change to approve, so no Approve is offered at all. */
+  readonly denyOnly: boolean;
   /** Why Approve is unavailable: the evidence has not loaded, or it names nothing to approve. */
   readonly unboundNoteKey: CodingWorkbenchMessageKey;
   readonly onDecision: (decision: CodingWorkbenchRuntimeApprovalDecision) => void;
@@ -5393,31 +5406,38 @@ function ApprovalDecisionControls({
   const noteId = useWorkbenchDomId()(APPROVAL_EVIDENCE_NOTE_ID);
   return (
     <>
-      {evidenceBound ? null : (
-        <output className={styles.helpText} id={noteId}>
-          {t(unboundNoteKey)}
-        </output>
-      )}
+      {evidenceBound ? null : <UnboundNote id={noteId} text={t(unboundNoteKey)} />}
       <div className={cx(styles.controls, styles.cmpDecisionAnswers)}>
-        <WorkbenchDecisionButton
-          shortcut="1"
-          disabled={busy || !evidenceBound}
-          aria-busy={busy}
-          aria-describedby={evidenceBound ? undefined : noteId}
-          onClick={() => onDecision("approved")}
-        >
-          {approve}
-        </WorkbenchDecisionButton>
+        {denyOnly ? null : (
+          <WorkbenchDecisionButton
+            shortcut="1"
+            disabled={busy || !evidenceBound}
+            aria-busy={busy}
+            aria-describedby={evidenceBound ? undefined : noteId}
+            onClick={() => onDecision("approved")}
+          >
+            {approve}
+          </WorkbenchDecisionButton>
+        )}
         <WorkbenchDecisionButton
           shortcut="2"
           disabled={busy}
           aria-busy={busy}
+          aria-describedby={denyOnly ? noteId : undefined}
           onClick={() => onDecision("denied")}
         >
           {deny}
         </WorkbenchDecisionButton>
       </div>
     </>
+  );
+}
+
+function UnboundNote({ id, text }: { readonly id: string; readonly text: string }): ReactNode {
+  return (
+    <output className={styles.helpText} id={id}>
+      {text}
+    </output>
   );
 }
 

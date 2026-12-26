@@ -62,9 +62,11 @@ const TURN_FAILURE_CAUSES = [
   "output-exhausted",
   "empty-answer",
   "invalid-tool-call",
+  "context-overflow",
   "provider-unavailable",
   "time-limit",
   "edits-refused",
+  "budget-used",
 ] as const;
 
 // Run failures that name their cause themselves; a failed model step is named by its own event.
@@ -75,6 +77,7 @@ const RUN_FAILURE_CAUSES: ReadonlyMap<string, TurnFailureCause> = new Map([
   ["output-exhausted-repeated", "output-exhausted"],
   ["edits-blocked", "edits-refused"],
   ["edit-retries-exhausted", "edits-refused"],
+  ["authority-budget-exceeded", "budget-used"],
 ]);
 
 function isVerificationSummary(

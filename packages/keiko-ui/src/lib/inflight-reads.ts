@@ -67,6 +67,14 @@ function sendRead(
   );
 }
 
+/**
+ * For a caller with its own handling of the answer: a read goes through the shared session repair,
+ * a request that may change something is sent as it is.
+ */
+export function sessionRead(path: string, init?: RequestInit): Promise<Response> {
+  return isRead(init) ? sendRead(path, init) : Promise.resolve(fetch(path, init));
+}
+
 function joinedTo(
   init: RequestInit | undefined,
   correlationId: string | undefined,

@@ -1,6 +1,7 @@
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { memoryLearningRuntime } from "./memory-learning.js";
 import { browserChatMessages, type ChatLifecycleRefresh } from "./chat-message-projection.js";
+
 import {
   revokeChangedJiraChatAuthority,
   revokeJiraChatAccess,
@@ -55,6 +56,8 @@ import {
   currentGroundingLimits,
   modelUsedByPerson,
 } from "./deps.js";
+import { withCutQuestions } from "./chat-cut-page.js";
+import type { ChatMessagePage } from "./store/types.js";
 import { findCapability, findConfiguredCapability } from "@oscharko-dev/keiko-model-gateway";
 import {
   UiStoreError,
@@ -2155,8 +2158,8 @@ function readHandoffTurn(
   const user = deps.store.findMessageById(userMessageId);
   if (user?.role !== "user" || user.chatId !== message.chatId) return undefined;
   if (!matchesHandoffTurn(deps, message, user)) return undefined;
-  const { claimNotice, turnEnd } = user.toolTranscript ?? {};
-  return { claimNotice, turnEnd };
+  const { claimNotice, turnEnd, cutAnswers } = user.toolTranscript ?? {};
+  return { claimNotice, turnEnd, cutAnswers };
 }
 
 function matchesHandoffTurn(deps: UiHandlerDeps, message: ChatMessage, user: ChatMessage): boolean {
@@ -2209,6 +2212,20 @@ function readChatHandoffMessage(
   };
 }
 
+// What the log says about one page beyond its size: an earlier page, and a reach-back.
+function pageEvidence(
+  before: string | undefined,
+  page: ChatMessagePage,
+  shown: ChatMessagePage,
+): { readonly earlierRemaining?: boolean; readonly reachedBackRows?: number } | undefined {
+  const reachedBackRows = shown.messages.length - page.messages.length;
+  if (before === undefined && reachedBackRows === 0) return undefined;
+  return {
+    ...(before === undefined ? {} : { earlierRemaining: shown.earlierCursor !== undefined }),
+    ...(reachedBackRows === 0 ? {} : { reachedBackRows }),
+  };
+}
+
 export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
     const chatId = requireQuery(ctx, "chatId");
@@ -2230,7 +2247,10 @@ export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): Rout
     const before = ctx.url.searchParams.get("before") ?? undefined;
     const page = deps.store.listMessagePage(chatId, limit, before);
     if (page === undefined) return notFoundResult("Chat message not found.");
-    const messages = page.messages.filter((message) => !isLegacyEmptyAssistantPlaceholder(message));
+    const shown = withCutQuestions(deps.store, chatId, page);
+    const messages = shown.messages.filter(
+      (message) => !isLegacyEmptyAssistantPlaceholder(message),
+    );
     const projection = projectMessagesWithCurrentLocalKnowledgeLifecycle(deps, messages);
     return {
       status: 200,
@@ -2239,9 +2259,9 @@ export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): Rout
           projection.messages,
           ctx.correlationId,
           projection.refresh,
-          before === undefined ? undefined : { earlierRemaining: page.earlierCursor !== undefined },
+          pageEvidence(before, page, shown),
         ),
-        ...(page.earlierCursor === undefined ? {} : { earlierCursor: page.earlierCursor }),
+        ...(shown.earlierCursor === undefined ? {} : { earlierCursor: shown.earlierCursor }),
       } satisfies MessagesResponse,
     };
   });

@@ -1,3 +1,4 @@
+import { newlineCursor } from "@oscharko-dev/keiko-contracts/line-offsets";
 import { splitOwnAssessment } from "@oscharko-dev/keiko-contracts/runtime/grounded-assessment";
 import { markdownCodeRanges } from "@oscharko-dev/keiko-contracts/runtime/citation-markers";
 import {
@@ -131,12 +132,13 @@ function repairInsertions(
 ): readonly MarkerInsertion[] {
   const code = markdownCodeRanges(text);
   const result: MarkerInsertion[] = [];
+  const lines = newlineCursor(text);
   for (const match of bracketedRepositoryCitationCandidates(text)) {
     const { start, end } = match;
     if (!MARKER_BODY_LENGTH_RE.test(match.text.slice(1, -1))) continue;
     if (code.some((range) => range.start <= start && range.end > start)) continue;
     if (text.charAt(end) === "(" || text.charAt(end) === "[") continue;
-    const lineStart = text.lastIndexOf("\n", start) + 1;
+    const lineStart = lines.lineStart(start);
     if (/^\s*Missing evidence:/iu.test(text.slice(lineStart, start))) continue;
     if (supportedBracket(match.text, index, numericMarkers)) result.push({ start, end });
     if (result.length > INSERTION_MAX) return [];

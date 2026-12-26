@@ -1,3 +1,4 @@
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import {
   deriveContextProfile,
 } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { createInMemoryUiStore, type ChatMessage, type UiStore } from "./store/index.js";
+import { usableGatewayMessages } from "./conversation-gateway.js";
 import { captureChatHistory, checkpointFitsProfile } from "./chat-history-snapshot.js";
 import { rehydrateChatHistory } from "./chat-history-rehydration.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
@@ -307,6 +309,15 @@ describe("paged conversation continuity", () => {
     const result = rehydrateChatHistory(store, chatId, query, new Set(), []);
     expect(result).toContain(source.id);
     expect(result).toContain("ochre");
+  });
+
+  // A megabyte on one line with a match every seven characters: looking for the line of each match
+  // afresh takes far longer than the test limit.
+  it("passes a long line once when it is full of matches", () => {
+    const { store, chatId, add } = fixture();
+    const source = add("user", "budget ".repeat(149_000));
+    add("assistant", "Acknowledged.");
+    expect(rehydrateChatHistory(store, chatId, "budget?", new Set(), [])).toContain(source.id);
   });
 
   it("does not match identifier substrings or treat their punctuation as regex syntax", () => {
@@ -818,3 +829,88 @@ it.each([0, 20])(
     );
   },
 );
+
+// #4885: an unfinished answer is named when recalled, and no summary takes a decision from it.
+describe("history of an answer cut at the length limit", () => {
+  function cutTurn(): ReturnType<typeof fixture> & { readonly said: string } {
+    const made = fixture();
+    const said = `Decision: drop table Q7-42. ${"Long conversation reference. ".repeat(100)}`;
+    const user = made.add("user", "What now for Q7-42?");
+    made.store.updateChatToolTranscript(
+      user.id,
+      {
+        kind: "answer-cut",
+        cut: { reason: "length", answer: chatTurnEndAnswerFingerprint(said) },
+      },
+      "cut",
+    );
+    made.add("assistant", said);
+    return { ...made, said };
+  }
+
+  it("names the cut on a recalled excerpt without letting the note match a query", () => {
+    const { store, chatId } = cutTurn();
+    const recalled = rehydrateChatHistory(store, chatId, "Q7-42?", new Set(), []);
+    expect(recalled).toContain("is not complete");
+    expect(rehydrateChatHistory(store, chatId, "Keiko limit?", new Set(), [])).toBeUndefined();
+  });
+
+  it("recalls a cut answer and the same finished text once", () => {
+    const { store, chatId, add, said } = cutTurn();
+    add("user", "Say it again.");
+    add("assistant", said);
+    const recalled = rehydrateChatHistory(store, chatId, "Q7-42 drop table?", new Set(), []);
+    expect(recalled?.match(/assistant \[/gu)).toHaveLength(1);
+  });
+
+  it("does not rank a cut answer higher for the words of its note", () => {
+    const { store, chatId, add } = fixture();
+    const said = "Q7-42 drop table.";
+    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint(said) };
+    store.updateChatToolTranscript(add("user", "Plan?").id, { kind: "answer-cut", cut }, "cut");
+    add("assistant", said);
+    // Eight newer matches fill the excerpts; only a higher score would keep the oldest one.
+    for (let index = 0; index < 8; index += 1) {
+      add("user", "Next?");
+      add("assistant", `Q7-42 step ${String(index)}.`);
+    }
+    const recalled = rehydrateChatHistory(store, chatId, "Q7-42 length limit?", new Set(), []);
+    expect(recalled).toContain("step 7");
+    expect(recalled).not.toContain("drop table");
+  });
+
+  it("keeps the cut answer out of the summary of older turns", () => {
+    const { store, chatId, add } = cutTurn();
+    add("user", "Unrelated later question. ".repeat(100));
+    const current = add("user", "Continue.");
+    const history = captureChatHistory(store, chatId, current.id, profile(200), []);
+    expect(JSON.stringify(history.earlierCompaction)).toContain("What now");
+    expect(JSON.stringify(history.earlierCompaction)).not.toContain("drop table");
+  });
+
+  it("keeps the note where a restored checkpoint ends on the cut answer's question", () => {
+    const { store, chatId, add } = cutTurn();
+    const question = store.listMessages(chatId)[0];
+    if (question === undefined) throw new TypeError("Missing question");
+    const current = add("user", "Continue.");
+    const checkpoint = {
+      schemaVersion: CONTEXT_ENGINEERING_SCHEMA_VERSION,
+      laneId: "history-summary" as const,
+      reason: "manual maintenance",
+      itemsBefore: 1,
+      itemsAfter: 1,
+      tokensBefore: 100,
+      tokensAfter: 20,
+      conversationCoverage: {
+        version: 1 as const,
+        throughMessageId: question.id,
+        historyRevision: store.chatHistoryRevision(chatId),
+        contextWindowTokens: 4096,
+      },
+    };
+    const snapshot = captureChatHistory(store, chatId, current.id, profile(4096), [], checkpoint);
+    // The restored checkpoint brings its own token count along.
+    expect(snapshot.earlierCompaction?.tokensBefore).toBeGreaterThanOrEqual(100);
+    expect(JSON.stringify(usableGatewayMessages(snapshot.history))).toContain("is not complete");
+  });
+});

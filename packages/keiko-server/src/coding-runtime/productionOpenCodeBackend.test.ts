@@ -18,6 +18,7 @@ import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { openCodeCatalogAliasFor } from "../tool-catalog/catalogToolFacadeBridge.js";
 import { createCodingToolFacade } from "./codingToolFacade.js";
 import * as agents from "./opencodeAgents.js";
+import { productionOpenCodeToolProfile } from "../deps.js";
 import * as composition from "./opencodeRuntimeComposition.js";
 import type {
   SecureWorkspaceNativeFileIO,
@@ -2279,7 +2280,11 @@ describe("production OpenCode backend composition", () => {
       };
       return {
         readText,
-        source: { readText, nativeFileIO: { list, readBytes: unused, stat: unused } },
+        source: {
+          readText,
+          listNames: list,
+          nativeFileIO: { list, readBytes: unused, stat: unused },
+        },
       };
     }
 
@@ -2372,15 +2377,25 @@ describe("production OpenCode backend composition", () => {
       },
     );
 
-    it("hands the mapped profiles no admission at all", () => {
+    // The profile of Windows and Linux: nothing of the repository can join the run, but the person
+    // is told which of the project's agents do not run.
+    it("hands the mapped profile no admission, only the names of the project's items", async () => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-repository-items-backend-")));
       try {
         const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
         createProductionOpenCodeBackend({
           ...backendInput(root, releaseQualifiedLinuxRuntime(root)),
+          gatewayReadiness: createOpenCodeGatewayReadinessRegistry(
+            productionOpenCodeToolProfile("win32"),
+          ),
           secureWorkspaceTextRead: agentSource().source,
         }).createRun(runInput(root));
-        expect(compose.mock.calls.at(-1)?.[0].repositoryItems).toBeUndefined();
+        const composed = compose.mock.calls.at(-1)?.[0];
+        expect(composed?.repositoryItems).toBeUndefined();
+        expect(Object.keys(composed?.projectItemNames ?? {})).toEqual(["namesForRun"]);
+        expect(await composed?.projectItemNames?.namesForRun({ runId: "run-windows" })).toEqual([
+          { kind: "agent", name: "helper" },
+        ]);
       } finally {
         rmSync(root, { force: true, recursive: true });
       }
@@ -3021,16 +3036,21 @@ describe("production native retry projection", () => {
     }
   });
 
-  it("publishes the refused agent model count once, as a valid body-free runtime event (U-53)", async () => {
+  it("publishes the replaced agent models once, as a valid runtime event (U-53)", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-native-agent-models-"));
     try {
       const f = retryActivityFixture(root);
-      f.activity.observeAgentModels?.(2);
+      const replaced = [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }];
+      f.activity.observeAgentModels?.({ replaced, unusedCount: 2 });
       expect(f.events).toEqual([]);
       f.activity.arm();
-      f.activity.observeAgentModels?.(2);
+      f.activity.observeAgentModels?.({ replaced, unusedCount: 2 });
       expect(f.events).toMatchObject([
-        { kind: "native-agent-models-refused", refusedAgentModelCount: 2 },
+        {
+          kind: "native-agent-models-refused",
+          refusedAgentModelCount: 2,
+          replacedAgentModels: replaced,
+        },
       ]);
       expect(f.events.every((event) => validateCodingWorkbenchRuntimeEvent(event).ok)).toBe(true);
       await f.dispose();

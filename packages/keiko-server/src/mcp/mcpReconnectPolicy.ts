@@ -10,6 +10,13 @@ interface ServerState {
   notBefore: number;
 }
 
+/** The refusals of one backoff window, reported once the window ends. */
+export interface McpBackoffRefusals {
+  readonly count: number;
+  readonly failures: number;
+  readonly correlationId: string;
+}
+
 /**
  * Exponential reconnect backoff (5 s doubling to 60 s) per server name. A crashing server was
  * re-spawned on every call; during backoff a call now fails at once with the closed `backoff` code
@@ -20,8 +27,39 @@ interface ServerState {
 export class McpReconnectPolicy {
   readonly #state = new Map<string, ServerState>();
 
+  readonly #refused = new Map<string, McpBackoffRefusals>();
+
   // Read at each check rather than captured, so the policy follows a replaced clock.
-  public constructor(private readonly now: () => number = () => Date.now()) {}
+  public constructor(
+    private readonly now: () => number = () => Date.now(),
+    private readonly windowEnded: (refusals: McpBackoffRefusals) => void = () => undefined,
+  ) {}
+
+  /**
+   * Counts one refused call of the current window and answers whether it is the first: a program
+   * that retries for ever asks thousands of times, and equal refusals are written once (#4905).
+   */
+  public refused(name: string, correlationId: string): boolean {
+    const earlier = this.#refused.get(name);
+    this.#refused.set(name, {
+      count: (earlier?.count ?? 0) + 1,
+      failures: this.failures(name),
+      correlationId: earlier?.correlationId ?? correlationId,
+    });
+    return earlier === undefined;
+  }
+
+  /** Reports and forgets every open window, for a relay that closes. */
+  public close(): void {
+    for (const name of this.#refused.keys()) this.#endWindow(name);
+  }
+
+  // The first refusal of a window already has its own line; only the repeats need the count.
+  #endWindow(name: string): void {
+    const refusals = this.#refused.get(name);
+    this.#refused.delete(name);
+    if (refusals !== undefined && refusals.count > 1) this.windowEnded(refusals);
+  }
 
   public static delayAfter(failures: number): number {
     if (failures < 2) return 0;
@@ -45,6 +83,7 @@ export class McpReconnectPolicy {
   }
 
   public failed(name: string): number {
+    this.#endWindow(name);
     const failures = (this.#state.get(name)?.failures ?? 0) + 1;
     this.#state.set(name, {
       failures,
@@ -54,6 +93,7 @@ export class McpReconnectPolicy {
   }
 
   public succeeded(name: string): void {
+    this.#endWindow(name);
     this.#state.delete(name);
   }
 }

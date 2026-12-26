@@ -117,7 +117,7 @@ interface FilesWidgetBaseProps {
     activeDirectoryPath?: string | null,
   ) => void;
   // Called when the user opens a different machine path from the root bar. The window host
-  // persists it into cfg.root so the new root survives reload (widgets/index.tsx). When omitted,
+  // persists it into cfg.root so the new root survives reload (widgets/SelectionAwareWorkspaceHosts.tsx). When omitted,
   // the root bar is hidden (the widget is then locked to its configured/fallback root).
   readonly onRootChange?: (root: string) => void;
   readonly onOpenGitDelivery?: ((root: string) => void) | undefined;

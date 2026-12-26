@@ -146,7 +146,7 @@ async function confirm(run, stage, snapshot) {
   const permission = snapshot.pendingPermission;
   if (!permission || run.decided.has(permission.requestId)) return;
   const gate = workbench.locator('section[aria-labelledby="permission-title"]');
-  const name = stage === "reply" ? "Publish reply" : "Approve once";
+  const name = stage === "reply" ? "Publish reply" : "Allow once";
   const approve = gate.getByRole("button", { name, exact: true });
   if (!(await approve.isVisible()) || !(await approve.isEnabled())) return;
   const text = (await gate.innerText()).toLowerCase();

@@ -20,6 +20,7 @@ import type {
   CodingWorkbenchIssueBinding,
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchRevertRefusalReason,
   CodingWorkbenchRetryWidenedField,
   CodingWorkbenchContextUsage,
   CodingWorkbenchRuntimeVersion,
@@ -343,6 +344,8 @@ export type CodingRuntimeOrchestratorResult =
       readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
       // #3603: the closed reason a start refused the chosen model with, for the Workbench's sentence.
       readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason | undefined;
+      // Why an undo or restore changed no file, for the Workbench's sentence.
+      readonly revertRefusalReason?: CodingWorkbenchRevertRefusalReason | undefined;
       readonly slotHold?: CodingWorkbenchSlotHold | undefined;
       // #4698: the selection field a refused recovery Retry would have widened.
       readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField | undefined;

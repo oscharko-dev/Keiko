@@ -1403,7 +1403,7 @@ function preferredQuestionOption(labels: readonly string[]): number | undefined 
 }
 
 async function answerVisibleApproval(page: Page): Promise<void> {
-  await clickWhenActionable(page.getByRole("button", { name: "Approve once", exact: true }));
+  await clickWhenActionable(page.getByRole("button", { name: "Allow once", exact: true }));
   const changeReview = page.getByRole("region", {
     name: "Review the proposed file change",
     exact: true,
@@ -1423,11 +1423,11 @@ async function answerVisibleApproval(page: Page): Promise<void> {
 export class QualificationRunStopped extends Error {}
 
 /**
- * Polls `read()` until `isDone` accepts the value, clicking "Approve once" whenever it is visible
+ * Polls `read()` until `isDone` accepts the value, clicking "Allow once" whenever it is visible
  * on every iteration in between -- the ONE generic answer to both approval surfaces this harness
  * meets on the live lane: mid-run `pendingPermission` prompts (governed-assist workspace effects)
  * and the separate commit/push/PR "Reviewed …" delivery-review prompts (every mode, per the
- * ADR-0138 matrix). Both render the identical "Approve once" control, so one poller answers both
+ * ADR-0138 matrix). Both render the identical "Allow once" control, so one poller answers both
  * without needing to distinguish which surface is currently showing it.
  */
 export async function waitWhileAnsweringApprovals<T>(

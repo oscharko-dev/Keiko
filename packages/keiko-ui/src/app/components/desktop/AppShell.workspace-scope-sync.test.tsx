@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, type ReactNode, type RefObject } from "react";
 import {
   act,
+  configure,
   cleanup,
   fireEvent,
   render,
@@ -431,6 +432,10 @@ it("refreshes workspaces on project changes without replaying the hook's re-pair
   view.rerender(<AppShell />);
   await waitFor(() => expect(mocks.refreshWorkspace).toHaveBeenCalledOnce());
 });
+
+// The shell's standing live region repeats a waiting notice for screen readers. A text query here
+// means the visible notice.
+configure({ defaultIgnore: 'script, style, [data-testid="app-announcer-polite"]' });
 
 describe("AppShell canonical workspace scope synchronization", () => {
   it.each([

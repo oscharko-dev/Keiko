@@ -65,7 +65,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "answer api app-session apply apply-description approval-review approvals approve " +
     "approve-description atlassian-connectors attachments attempt audit authorization " +
     "authorize autonomy-policy bind blame bootstrap branches breakpoints browser build cancel " +
-    "capabilities capability capsule-sets capsules capture-from-conversation catalog " +
+    "capabilities capability capsule-sets capsules capture-from-conversation catalog certificate " +
     "challenge channel chat chats check citation-preview cleanup client clone code " +
     "codex-subscription coding-sidecar coding-workbench commands commit compact completion " +
     "completions config connect connection connections containers content " +

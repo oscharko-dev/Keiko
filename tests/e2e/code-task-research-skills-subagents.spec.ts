@@ -13,7 +13,7 @@ import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 // complete with no mutation attempted, and the timeline must show the read as untrusted content.
 //
 //   the scripted model asks to fetch one exact public URL → the run halts awaiting a network-egress
-//   approval (the fetch itself failed closed) → "Approve once" mints a request-line-bound grant and
+//   approval (the fetch itself failed closed) → "Allow once" mints a request-line-bound grant and
 //   the "Internet · Research only" chip surfaces the granted domain → a follow-up turn performs the
 //   governed fetch for real ("Research performed" in the timeline) → a stale revoke posted over
 //   HTTP fails closed and the grant survives → the operator's Revoke drops the grant in one
@@ -302,9 +302,9 @@ test("#2387 research: approval mints the grant, the governed fetch runs, revoke 
   const runId = (await currentSnapshot(page)).runId ?? "";
   expect(runId).not.toBe("");
 
-  // "Approve once" mints the request-line-bound grant: the run resumes and the content-free
+  // "Allow once" mints the request-line-bound grant: the run resumes and the content-free
   // "Internet · Research only" chip names exactly the approved public domain.
-  await page.getByRole("button", { name: "Approve once" }).click();
+  await page.getByRole("button", { name: "Allow once" }).click();
   await expect(workbench(page)).toHaveAttribute("data-state", "running");
   const chip = page.getByRole("group", { name: "Internet · Research only" });
   await expect(chip).toBeVisible();

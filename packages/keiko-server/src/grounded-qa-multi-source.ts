@@ -1,4 +1,5 @@
 import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
+import { folderDeliveryObserver } from "./chat-source-delivery.js";
 import { deploymentContentPolicy, currentContentRedactor } from "./content-redactor.js";
 import { withMarkdownSkillAdmission } from "./markdown-skill-admission.js";
 import {
@@ -854,6 +855,7 @@ export function defaultRetriever(
         ? {}
         : { workspaceIndexForRoot: deps.workspaceIndexForRoot }),
       diagnostics: deps?.diagnostics,
+      onRetrieved: folderDeliveryObserver(deps),
       ...(semanticLease.providerFor === undefined
         ? {}
         : { repoSemanticSearchProviderFor: semanticLease.providerFor }),

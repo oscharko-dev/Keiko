@@ -23,6 +23,7 @@ import {
 import { CODING_MCP_RELAY_MAX_BINDINGS } from "../coding-runtime/codingRunCeilings.js";
 import { RelayCapabilityStore, relayCredentialSpellings } from "../relay/relayCapabilityStore.js";
 import { awaitSseDrain, whenSseWritable } from "../sse-write.js";
+import { McpRelayRefusalWindows } from "./mcpRelayRefusalWindows.js";
 import {
   declaredBodyBytes,
   pauseEndedSettled,
@@ -104,9 +105,13 @@ export interface McpCredentialRelay {
    */
   wasRevoked?(relayId: string, capability: string | undefined): boolean;
   releaseRun(runId: string): void;
+  /** The open windows of equal refusals, written once and counted (#4905). */
+  readonly refusals?: McpRelayRefusalWindows | undefined;
 }
 
 class InMemoryMcpCredentialRelay implements McpCredentialRelay {
+  public readonly refusals = new McpRelayRefusalWindows();
+
   private readonly store = new RelayCapabilityStore<McpRelayTarget>({
     maxBindings: CODING_MCP_RELAY_MAX_BINDINGS,
     freeze: (target): McpRelayTarget =>
@@ -238,6 +243,8 @@ const MCP_RELAY_OPERATION = defineActivityLogOperation({
     // Consecutive failures behind a recycle or a backoff, and how long the next attempt must wait.
     failureCount: OPTIONAL_COUNT,
     backoffMs: OPTIONAL_COUNT,
+    // How many calls one window of equal refusals refused, written once when the window ends.
+    refusedCallCount: OPTIONAL_COUNT,
     frames: {
       type: "string-array",
       dataClass: "opaque-id",
@@ -273,6 +280,7 @@ export interface McpRelayLine
       | "redactedCount"
       | "failureCount"
       | "backoffMs"
+      | "refusedCallCount"
     > {
   readonly method?: McpRelayMethod | undefined;
   readonly status?: number | undefined;
@@ -290,6 +298,7 @@ const MCP_RELAY_LINE_FIELDS = [
   "durationMs",
   "failureCount",
   "backoffMs",
+  "refusedCallCount",
 ] as const;
 
 /** Counts and closed values only; never a credential, a URL or a server name. */
@@ -845,6 +854,29 @@ function settledLine(
   };
 }
 
+// The first of equal refusals writes its line, the window's end their number (#4905). Equal means
+// one run, or one revoked relay, with one reason and method; other requests share a window.
+function firstRefusalOfWindow(
+  options: McpRelayServeOptions,
+  scope: string,
+  line: McpRelayLine,
+  correlationId: string,
+): boolean {
+  if (line.outcome !== "refused") return true;
+  const key = [scope, line.reason, line.method].join(" ");
+  return (
+    options.relay?.refusals?.first(key, (refusedCallCount) => {
+      recordMcpRelay(options.activityLog, correlationId, {
+        action: "request",
+        outcome: "refused",
+        reason: line.reason,
+        method: line.method,
+        refusedCallCount,
+      });
+    }) ?? true
+  );
+}
+
 /**
  * Serves one relayed request of the MCP Streamable HTTP transport and records one line for it. A
  * refused request answers its status without reaching the server; a failed one answers 502 before
@@ -860,7 +892,7 @@ export async function serveMcpRelayRequest(
   const startedAt = now();
   const state = freshExchangeState(options.correlationId);
   const recordSettled = (settled: Pick<McpRelayLine, "outcome" | "reason" | "error">): void => {
-    recordMcpRelay(options.activityLog, state.correlationId, {
+    const line: McpRelayLine = {
       action: "request",
       ...settled,
       method: input.method,
@@ -869,11 +901,17 @@ export async function serveMcpRelayRequest(
       responseBytes: state.responseBytes,
       redactedCount: state.redactedCount,
       durationMs: Math.max(0, now() - startedAt),
-    });
+    };
+    // Only a proven, revoked capability names its relay; an unknown one must not open windows of its own.
+    const scope = runId ?? (line.reason === "binding-revoked" ? input.relayId : "");
+    if (firstRefusalOfWindow(options, scope, line, state.correlationId))
+      recordMcpRelay(options.activityLog, state.correlationId, line);
   };
+  let runId: string | undefined;
   let detach = (): void => undefined;
   try {
     const admission = admittedExchange(request, input.relayId, options);
+    runId = admission.target.runId;
     detach = boundExchange(response, admission, options, state);
     await exchange(request, response, admission, input.method, options, state);
     recordSettled({ outcome: "relayed" });

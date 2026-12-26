@@ -1,4 +1,5 @@
 import { contextWithMessageSurface, requestMemorySurface } from "./memory-source-surface.js";
+import { withCutNotes } from "./chat-cut-answers.js";
 import { githubChatReviewRequest } from "./github/reviewIntent.js";
 import { chatAuthenticationInterruption } from "./chat-authentication-interruption.js";
 import { browserChatMessages } from "./chat-message-projection.js";
@@ -97,6 +98,8 @@ import {
   CONVERSATION_IMAGE_DELIVERY_INTENT,
   classifyAttachmentMime,
   normalizeAttachmentMime,
+  chatCutAnswerFingerprint,
+  type ChatCutAnswerReason,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   MemoryAuditEvent,
@@ -276,7 +279,7 @@ import {
 } from "./diagnostics-log.js";
 import { emitGatewayErrorDiagnostic } from "./gateway-error-diagnostic.js";
 import {
-  assertFinishedAssistantAnswer,
+  assistantAnswerCut,
   assertUsableAssistantContent,
   isLegacyEmptyAssistantPlaceholder,
 } from "./assistant-response.js";
@@ -1413,6 +1416,19 @@ export function settlePromptPreparationRejection(
     settleRejectedDesktopChatTurn(deps, prepared, admitted);
   }
   return true;
+}
+
+/** The committed answer of a turn: named as unfinished first, when it is. */
+export function createKeptAssistantMessage(
+  deps: UiHandlerDeps,
+  request: SendDesktopChatRequest,
+  answer: KeptChatAnswer,
+  modelId: string,
+  userMessage: ChatMessage,
+  correlationId: string,
+): ChatMessage {
+  markCutAnswer(deps, userMessage.id, answer, correlationId);
+  return createAssistantMessage(deps, request, answer.content, modelId, userMessage);
 }
 
 export function createAssistantMessage(
@@ -3186,16 +3202,63 @@ interface BufferedTurnResult {
   readonly documentDeliveries?: readonly ConversationDocumentDeliveryWire[];
 }
 
-/** Only a finished answer may enter Chat history, response versions or memory. */
-export function completedChatContent(
+export interface KeptChatAnswer {
+  readonly content: string;
+  /** Set when the text is stored unfinished, which its turn then records. */
+  readonly cut: ChatCutAnswerReason | undefined;
+}
+
+/** What of a model answer may enter Chat history and response versions, and as what. */
+export function keptChatAnswer(
   deps: UiHandlerDeps,
   response: ChatCompletion,
   modelId: string,
-): string {
-  assertFinishedAssistantAnswer(response);
-  const content = currentContentRedactor(deps)(response.content) as string;
+): KeptChatAnswer {
+  const cut = assistantAnswerCut(response, modelId);
+  // A cut can split a character: the store keeps the lone half as U+FFFD, so the answer is that
+  // text from here on, or a stored version would not match its own row.
+  const redacted = currentContentRedactor(deps)(response.content) as string;
+  const content = redacted.replace(/\p{Cs}/gu, "\uFFFD");
   assertUsableAssistantContent(content, modelId);
-  return content;
+  return { content, cut };
+}
+
+/**
+ * Stored BEFORE the answer: a cut answer that could not be marked is never committed, and a record
+ * whose answer never follows only matters if that very text is written after all.
+ */
+export function markCutAnswer(
+  deps: UiHandlerDeps,
+  userMessageId: string,
+  answer: KeptChatAnswer,
+  correlationId: string,
+): void {
+  const fingerprint = chatCutAnswerFingerprint(answer.content);
+  if (answer.cut === undefined) {
+    withdrawCutRecord(deps, userMessageId, fingerprint, correlationId);
+    return;
+  }
+  deps.store.updateChatToolTranscript(
+    userMessageId,
+    { kind: "answer-cut", cut: { reason: answer.cut, answer: fingerprint } },
+    correlationId,
+  );
+}
+
+// A regeneration can finish the very text an earlier version was cut at.
+function withdrawCutRecord(
+  deps: UiHandlerDeps,
+  userMessageId: string,
+  fingerprint: string,
+  correlationId: string,
+): void {
+  const records = deps.store.findMessageById(userMessageId)?.toolTranscript?.cutAnswers;
+  if (records?.some((entry) => entry.answer === fingerprint) !== true) return;
+  deps.store.updateChatToolTranscript(
+    userMessageId,
+    { kind: "answer-whole", answer: fingerprint },
+    correlationId,
+  );
 }
 
 interface BufferedCompactionContext {
@@ -3236,28 +3299,29 @@ async function finalizeAndRecordBufferedTurn(
   return finalized;
 }
 
+type BufferedTurnCommit = Pick<BufferedTurnResult, "userMessage" | "documentDeliveries"> & {
+  readonly response: Pick<NormalizedResponse, "content"> & {
+    readonly usage?: NormalizedResponse["usage"];
+  };
+};
+
 function commitBufferedTurn(
   deps: UiHandlerDeps,
   turn: BufferedTurnContext,
   memory: ConversationMemoryResultWire,
-  result: {
-    readonly userMessage: ChatMessage;
-    readonly response: Pick<NormalizedResponse, "content"> & {
-      readonly usage?: NormalizedResponse["usage"];
-    };
-    readonly documentDeliveries?: readonly ConversationDocumentDeliveryWire[];
-  },
-  redactedContent: string,
+  result: BufferedTurnCommit,
+  answer: KeptChatAnswer,
   memoryActions: readonly ConversationMemoryActionWire[],
   correlationId: string,
 ): RouteResult {
   const { request, chat, modelId, memoryContext } = turn;
-  const createdAssistant = createAssistantMessage(
+  const createdAssistant = createKeptAssistantMessage(
     deps,
     request,
-    redactedContent,
+    answer,
     modelId,
     result.userMessage,
+    correlationId,
   );
   const updatedChat = commitChatAfterTurn(deps, chat, request, modelId, correlationId);
   const [userMessage, assistantMessage] = completeDesktopChatTurn(
@@ -3272,7 +3336,7 @@ function commitBufferedTurn(
     { ...request, sourceMessageId: result.userMessage.id },
     memoryContext,
     memory,
-    redactedContent,
+    answer.content,
     assistantMessage.id,
   );
   return {
@@ -3301,7 +3365,7 @@ async function finalizeBufferedTurn(
   const { request, modelId, memoryContext } = turn;
   // Issue #631 — redact the model's raw content before persisting and before returning it to the
   // browser, mirroring the grounded-QA path which already applies deps.redactor here.
-  const redactedContent = completedChatContent(deps, result.response, modelId);
+  const answer = keptChatAnswer(deps, result.response, modelId);
   const memoryActions = await collectMemoryActions(
     deps,
     request,
@@ -3318,7 +3382,7 @@ async function finalizeBufferedTurn(
     turn,
     memory,
     result,
-    redactedContent,
+    answer,
     memoryActions,
     correlationId ?? UNKNOWN_CORRELATION_ID,
   );
@@ -3419,7 +3483,11 @@ async function generateAdmittedGitChangeTurn(
     scope,
     correlationId,
     signal,
-    history: gatewayHistoryPrefix(gatewayTurn),
+    // The stored words only: no attached document and no tool data reaches this prompt.
+    history: withCutNotes(
+      gatewayHistoryPrefix(gatewayTurn),
+      (user) => user.toolTranscript?.cutAnswers,
+    ),
     latestIntent: prepared.request.content,
     waitPolicy,
   });
@@ -5068,6 +5136,58 @@ function validateRegenerateCommit(
   return current.assistant;
 }
 
+function statesCutAnswer(message: ChatMessage | undefined): boolean {
+  return message?.toolTranscript?.cutAnswers !== undefined;
+}
+
+// The turn message as it reads now, whenever it states or just withdrew a cut answer.
+function cutRecordMessage(
+  deps: UiHandlerDeps,
+  id: string,
+  statedBefore: boolean,
+): readonly ChatMessage[] {
+  const stored = deps.store.findMessageById(id);
+  return stored !== undefined && (statedBefore || statesCutAnswer(stored)) ? [stored] : [];
+}
+
+function createKeptResponseVersion(
+  deps: UiHandlerDeps,
+  prepared: PreparedDesktopChatRegenerate,
+  assistantId: string,
+  kept: { readonly answer: KeptChatAnswer; readonly correlationId: string },
+): ChatMessage {
+  const mark = (): void => {
+    markCutAnswer(deps, prepared.turn.user.id, kept.answer, kept.correlationId);
+  };
+  // A cut answer is marked before it is written. A finished one withdraws an old record only once
+  // it is written: a version that is refused must leave the stored answer marked.
+  if (kept.answer.cut !== undefined) mark();
+  const version = deps.store.createAssistantResponseVersion(
+    assistantId,
+    kept.answer.content,
+    Date.now(),
+  );
+  // The version is written by now. A withdrawal that fails leaves it marked, which claims too
+  // little and never too much, so the turn does not fail for it.
+  if (kept.answer.cut === undefined) {
+    try {
+      mark();
+    } catch (error) {
+      emitServerDiagnostic(
+        deps.diagnostics,
+        serverDiagnosticFromError({
+          correlationId: kept.correlationId,
+          operation: "chat.regeneration.cut-record",
+          source: "chat.regeneration.post-commit",
+          error,
+          redact: (message) => String(deps.redactor(message)),
+        }),
+      );
+    }
+  }
+  return version;
+}
+
 function commitRegeneratedChatTurn(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatRegenerate,
@@ -5080,14 +5200,15 @@ function commitRegeneratedChatTurn(
 ): RouteResult {
   const { memory, response } = delivered;
   const { chat, modelId, memoryRequest } = prepared;
-  const redactedContent = completedChatContent(deps, response, modelId);
+  const answer = keptChatAnswer(deps, response, modelId);
+  const redactedContent = answer.content;
   const currentAssistant = validateRegenerateCommit(deps, prepared);
   if (isRouteResult(currentAssistant)) return currentAssistant;
-  const assistantMessage = deps.store.createAssistantResponseVersion(
-    currentAssistant.id,
-    redactedContent,
-    Date.now(),
-  );
+  const statedBefore = statesCutAnswer(deps.store.findMessageById(prepared.turn.user.id));
+  const assistantMessage = createKeptResponseVersion(deps, prepared, currentAssistant.id, {
+    answer,
+    correlationId: delivered.correlationId ?? UNKNOWN_CORRELATION_ID,
+  });
   const updatedChat = commitChatAfterTurn(
     deps,
     chat,
@@ -5109,7 +5230,10 @@ function commitRegeneratedChatTurn(
     status: 200,
     body: {
       chat: updatedChat,
-      messages: [assistantMessage],
+      messages: browserChatMessages([
+        assistantMessage,
+        ...cutRecordMessage(deps, prepared.turn.user.id, statedBefore),
+      ]),
       usage: response.usage,
       memory: { ...memory, actions: [] },
       ...turnDeliveryReceipts(memoryRequest, delivered.documentDeliveries),

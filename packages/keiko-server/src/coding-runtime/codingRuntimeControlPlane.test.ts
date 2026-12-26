@@ -100,6 +100,7 @@ describe("coding runtime control plane", () => {
             retryable: false,
           }),
         health: () => ({ status: "stopped" }),
+        releaseApprovalReview: () => undefined,
         pendingApprovalReview: () => undefined,
         result: () => undefined,
       }),
@@ -620,6 +621,7 @@ function unqualifiedManager(): ReturnType<CodingRuntimeHost["createManager"]> {
     reconcile: () =>
       Promise.resolve({ ok: false, failureCode: "runtime-run-mismatch", retryable: false }),
     health: () => ({ status: "stopped" }),
+    releaseApprovalReview: () => undefined,
     pendingApprovalReview: () => undefined,
     result: () => undefined,
   };

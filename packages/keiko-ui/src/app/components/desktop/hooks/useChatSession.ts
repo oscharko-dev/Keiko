@@ -2,6 +2,7 @@
 
 import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-changes";
+import { confirmedSourceChat, hasPendingSourceWrite } from "@/lib/pending-source-writes";
 import { isMemoryInterfaceOffered } from "../windows/interfaceOffer";
 import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
 import {
@@ -9,6 +10,7 @@ import {
   raceUiAbort,
   watchBufferedModelStatusLazily,
   watchBufferedRequest,
+  watchChatSourceDeliveriesLazily,
 } from "@/lib/chat-buffered-model-status-lazy";
 import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 import { restoredPendingToolTurn, useRestoredToolTurn } from "./useRestoredToolTurn";
@@ -367,8 +369,8 @@ const CANONICAL_VOICE_SCOPE_IDENTITY_ERROR =
 const CANONICAL_VOICE_HASHING_ERROR =
   "The spoken transcript could not be added to chat. Restart Voice and try again.";
 // KEIKO-0608: the typed-specific equivalent of CANONICAL_VOICE_INPUT_ERROR, used when
-// desktopChatInputSizeCheck rejects typed content in resolveSendMessageAdmission. Exported (like
-// GROUNDED_ATTACHMENT_NOTICE) so the test can pin the exact string without duplicating it.
+// desktopChatInputSizeCheck rejects typed content in resolveSendMessageAdmission. Exported so the
+// test can pin the exact string without duplicating it.
 export const DESKTOP_CHAT_INPUT_TOO_LARGE_ERROR =
   "The message is outside the supported size limit. Shorten it and try again.";
 
@@ -427,17 +429,15 @@ export function isInFlight(status: SendStatus): boolean {
 // pin the exact string without duplicating it.
 export const CONTEXT_OVERSIZED_USER_MESSAGE =
   "The request exceeds the model's context window. If the provider reports its window, Keiko adopts it.";
-export const GROUNDED_ATTACHMENT_NOTICE =
-  "Attachments are not supported for grounded chats. Remove the attachment or switch to a non-grounded chat.";
-// KEIKO-0793: the voice "admit-and-drop" case (executeSendAttempt's grounded branch, when a
-// spoken turn arrives with staged attachments) is NOT a rejection — ADR-0154 D1 requires a
-// settled final transcript to always be sent, never discarded. It is a materially different
-// outcome from GROUNDED_ATTACHMENT_NOTICE's true pre-admission full-reject (typed path,
-// resolveSendMessageAdmission), which sends nothing at all. Reusing the same string for both
-// described two different outcomes identically, so this is a distinct notice for the
-// admit-and-drop case only.
-export const GROUNDED_ATTACHMENT_DROPPED_NOTICE =
-  "The turn was sent, but its attachments are not supported for grounded chats and were not included.";
+// Why a send left files out. It is a warning at the composer, never a failure (messages.html, "from
+// state to level"): nothing is lost and the person can act. `text` is already in their language; the
+// other two are worded where they are shown.
+export type AttachmentWarning =
+  | { readonly kind: "text"; readonly text: string }
+  // A typed send into a grounded chat with files is not sent at all.
+  | { readonly kind: "grounded-refused" }
+  // A settled spoken turn is always sent (ADR-0154 D1); only its files are left out (KEIKO-0793).
+  | { readonly kind: "grounded-dropped" };
 export const EMPTY_MODEL_RESPONSE_USER_MESSAGE =
   "The model request completed, but the provider did not return any answer text. Retry once; if it happens again, check the selected model deployment in Settings.";
 
@@ -543,6 +543,20 @@ function retainStreamFailure(error: unknown, context: StreamFailureContext): voi
     correlationId: correlationIdOf(error) ?? context.correlationId,
     errorKind: stalled ? "timeout" : bffRequestErrorKind(error),
     errorEvidence: clientErrorEvidence(error),
+  });
+}
+
+// Body-free Activity Log evidence of a send that waits for its own source change.
+function reportSourceWait(message: string, correlationId: string): void {
+  reportClientDiagnostic(message, { kind: "other", correlationId });
+}
+
+function afterSourceChange(chat: Chat, correlationId: string): Promise<Chat> {
+  // i18n-exempt: body-free Activity Log evidence, never rendered.
+  reportSourceWait("Send waited for its own source change.", correlationId);
+  return confirmedSourceChat(chat, () => {
+    // i18n-exempt: body-free Activity Log evidence, never rendered.
+    reportSourceWait("Send stopped waiting for an unanswered source change.", correlationId);
   });
 }
 
@@ -1216,7 +1230,7 @@ export type ChatSessionApi = UseChatSessionResult;
 // chat context must make the same retrieval decisions. The staged attachments are captured into
 // `canonicalVoiceTarget.attachments` at handoff rather than read live at drain time (see that field),
 // and a grounded chat carries scope instead of attachments for spoken and typed turns alike — with
-// GROUNDED_ATTACHMENT_NOTICE surfaced either way, never a silent drop (#2843).
+// a warning at the composer either way, never a silent drop (#2843).
 // It cannot rely on `setDraft(text)` + `sendMessage()` in the same tick: `sendMessage`
 // reads `draft` from React state captured in its closure, so the just-set draft is invisible until the
 // next render and the send would early-return on an empty draft. Passing the committed text directly
@@ -1233,6 +1247,8 @@ interface SendMessageOptions {
   // An immediate typed send supplies the editor's live text before React acknowledges the draft.
   // Spoken turns continue to preserve any independently typed draft.
   readonly clearDraftOnAdmission?: true;
+  // A fixed follow-up such as "continue the answer": the composer's files stay staged.
+  readonly withoutAttachments?: true;
   // Internal admission/result acknowledgement for the canonical Voice Twin handoff. Ordinary typed
   // callers retain the historical Promise<void> surface; Voice uses the terminal outcome so a blocked
   // send cannot silently consume a final transcript or arm speech for an unrelated later answer.
@@ -1947,6 +1963,8 @@ export interface UseChatSessionResult {
   regeneratingMessageId: string | undefined;
   error: string | undefined;
   notice?: string | undefined;
+  /** Files the last send left out, shown as a warning at the composer. */
+  attachmentWarning?: AttachmentWarning | undefined;
   clearError?: (() => void) | undefined;
   /** Says calmly in this chat that nothing was sent because the browser is not connected. */
   sayBrowserWait?: (() => void) | undefined;
@@ -3420,7 +3438,11 @@ function canonicalTurnInProgressFailure(error: unknown): FailedSendOutcome {
 type UserPersistenceProof = "persisted" | "missing" | "unknown";
 
 type SendMessageAdmission =
-  | { readonly kind: "rejected"; readonly error?: string }
+  | {
+      readonly kind: "rejected";
+      readonly error?: string;
+      readonly attachmentWarning?: AttachmentWarning;
+    }
   | {
       readonly kind: "accepted";
       readonly canonicalTarget: CanonicalVoiceSendTarget | undefined;
@@ -3472,7 +3494,7 @@ function resolveSendMessageAdmission(input: {
     return { kind: "rejected", error: DESKTOP_CHAT_INPUT_TOO_LARGE_ERROR };
   }
   if (canonicalTarget === undefined && hasGroundingScope(chat) && pendingAttachmentCount > 0) {
-    return { kind: "rejected", error: GROUNDED_ATTACHMENT_NOTICE };
+    return { kind: "rejected", attachmentWarning: { kind: "grounded-refused" } };
   }
   return { kind: "accepted", canonicalTarget, chat, project, content, modelId };
 }
@@ -3857,8 +3879,18 @@ function attachmentsForSend(
   options: SendMessageOptions | undefined,
   pending: readonly PendingAttachment[],
 ): readonly PendingAttachment[] {
-  if (options?.githubReviewPublication !== undefined) return [];
+  if (options?.githubReviewPublication !== undefined || options?.withoutAttachments === true)
+    return [];
   return options?.canonicalVoiceTarget?.attachments ?? pending;
+}
+
+// The chat whose own source change a typed send has to wait for; a spoken turn waits for none.
+function chatAwaitingSources(
+  chat: Chat | undefined,
+  options: SendMessageOptions | undefined,
+): Chat | undefined {
+  if (chat === undefined || options?.canonicalVoiceTarget !== undefined) return undefined;
+  return hasPendingSourceWrite(chat.id) ? chat : undefined;
 }
 
 function clearsComposerDraft(options: SendMessageOptions | undefined): boolean {
@@ -4242,6 +4274,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const error = useChatError(reportedError);
   const [sessionNotice, setSessionNotice] = useState<string | typeof VOICE_ATTACHMENTS_OMITTED>();
   const notice = sessionNoticeText(sessionNotice, uiLanguage);
+  const [attachmentWarning, setAttachmentWarning] = useState<AttachmentWarning>();
   // Issue #185 — most recent grounded answer for the active chat. Cleared when the active
   // chat changes (see openChat) so a stale answer never overhangs into another conversation.
   const [latestGrounded, setLatestGrounded] = useState<GroundedAnswerWire | undefined>();
@@ -4405,6 +4438,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       });
     }
     setPendingAttachments((previous) => previous.filter((attachment) => attachment.id !== id));
+    // Acting on a file answers what was said about it, so it goes (design-system/messages.html).
+    setAttachmentWarning(undefined);
   }, []);
 
   // Clears all pending attachments (exposed on the session API for surfaces that discard the whole
@@ -4456,6 +4491,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     setLastSentDocuments([]);
     restoredDraftRef.current = undefined;
     setSubmittedDraft(undefined);
+    setAttachmentWarning(undefined);
     clearPendingAttachments();
   }, [clearPendingAttachments]);
 
@@ -4465,7 +4501,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     async (
       staged: readonly PendingAttachment[],
       signal: AbortSignal,
-      correlationId?: string,
+      correlationId: string | undefined,
+      chatId: string,
     ): Promise<readonly ConversationDocumentContextWire[] | undefined> => {
       const documents = staged.filter(
         (attachment): attachment is PendingAttachment & PendingDocument =>
@@ -4484,7 +4521,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const extracted = await reader.extractDocumentContext(documents, t, signal);
       const notices = extracted.failures;
       // A cancelled send reads no further file and reports no notice for the one it stopped.
-      if (notices.length > 0 && !signal.aborted) setReportedError(notices.join(" "));
+      if (notices.length > 0 && !signal.aborted && activeChatIdRef.current === chatId) {
+        setAttachmentWarning({ kind: "text", text: notices.join(" ") });
+      }
       return extracted.entries;
     },
     [t],
@@ -5716,6 +5755,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         clientTurnId,
         retainPendingApproval,
       );
+      const stopSourceWatch = watchChatSourceDeliveriesLazily(signal, chat.id, correlationId);
       try {
         updateOwnedSendStatus(signal, "contacting");
         const result = await askGrounded(
@@ -5793,6 +5833,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (failure.canonicalTurnInProgress !== true) setReportedError(errorMessage(error_));
         return failure;
       } finally {
+        stopSourceWatch();
         stopConsentWatch();
       }
     },
@@ -5815,7 +5856,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         !grounded && canonicalTarget !== undefined && exceedsAttachmentLimit(staged.length);
       const sent = deliverableAttachments(chat, canonicalTarget !== undefined, staged);
       const documentContext =
-        sent.length === 0 ? [] : await buildDocumentContext(sent, signal, request.correlationId);
+        sent.length === 0
+          ? []
+          : await buildDocumentContext(sent, signal, request.correlationId, chat.id);
       if (signal.aborted || documentContext === undefined)
         return localAttempt(failedPreparation(signal, request.correlationId));
       const attachments: readonly ConversationAttachmentDescriptorWire[] =
@@ -5825,11 +5868,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // A typed send in this state is rejected before admission (resolveSendMessageAdmission), so
       // only a spoken turn can reach here with files staged. A settled final transcript must never
       // be discarded (ADR-0154 D1), so the turn proceeds and a DISTINCT notice
-      // (GROUNDED_ATTACHMENT_DROPPED_NOTICE, not the typed path's full-reject
-      // GROUNDED_ATTACHMENT_NOTICE — see KEIKO-0793) states that the staged attachments were not
-      // part of it. Unconditional on purpose: whichever caller arrives here with staged files,
-      // the user is told rather than silently ignored.
-      if (grounded && staged.length > 0) setReportedError(GROUNDED_ATTACHMENT_DROPPED_NOTICE);
+      // (the "grounded-dropped" warning, not the typed path's full-reject
+      // "grounded-refused" one — see KEIKO-0793) states that the staged attachments were not
+      // part of it. Every caller that arrives here with staged files warns, in the chat the turn
+      // belongs to: a turn drained while another chat is open warns nobody there.
+      if (grounded && staged.length > 0 && isStillActiveChat(chat.id))
+        setAttachmentWarning({ kind: "grounded-dropped" });
       const delivery = sendDelivery(request, memory);
       if (hasGroundedRouteScope(chat)) {
         const terminal = await sendGrounded({ ...delivery, correlationId: request.correlationId });
@@ -6052,6 +6096,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // request is in flight this is a safe no-op. Unleased requests abort at once.
   // A leased turn needs an authenticated Stop acknowledgement before the UI
   // publishes "cancelled"; a detached transport alone does not stop native work.
+  // The newest send that waits. A later press, or Stop, takes the older one's place.
+  const sourceWaitRef = useRef({ newest: 0, shownAsQueued: false });
   const releaseCancelledSendController = useCallback((): void => {
     sendControllerRef.current = null;
     sendControllerOwnerRef.current = null;
@@ -6181,6 +6227,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const cancelSend = useCallback(() => {
     if (!isInFlight(sendStatusRef.current)) return;
+    sourceWaitRef.current.newest += 1;
+    // A send that only waits has no request yet: nothing to abort or to tell the server.
+    const waitsOnly = sourceWaitRef.current.shownAsQueued && sendControllerRef.current === null;
+    if (waitsOnly && sendStatusRef.current === "queued") {
+      sourceWaitRef.current.shownAsQueued = false;
+      updateSendStatus("cancelled");
+      return;
+    }
     const controller = sendControllerRef.current;
     const correlationId = sendControllerOwnerRef.current?.correlationId;
     const target = pendingStopTarget({
@@ -6206,7 +6260,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     releaseCancelledSendController();
     if (leased !== null)
       launchChatWork(noticeServerOfStop(leased.chatId, leased.clientTurnId, correlationId));
-  }, [releaseCancelledSendController, stopPendingToolTurn]);
+  }, [releaseCancelledSendController, stopPendingToolTurn, updateSendStatus]);
 
   // ADR-0154 D4 barge-in. Unlike cancelSend (the visible stop control, which cancels whatever the
   // user can see in flight) this is scoped by send owner exactly like openChat's abort: a typed
@@ -6393,18 +6447,72 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         admission.error ??
         (modelRefreshRefusedAt === undefined ? undefined : browserSessionWaitText());
       if (refusal !== undefined) setReportedError(refusal);
+      if (admission.attachmentWarning !== undefined)
+        setAttachmentWarning(admission.attachmentWarning);
     },
     [selectionUnavailable, refuseHeldSelection],
   );
 
+  // What the person sees of this send. Anything changed during a wait ends the send, so it never
+  // overwrites newer input or sends from a conversation that is no longer shown.
+  const composerStamp = useCallback(
+    (usesComposer: boolean): readonly unknown[] => [
+      mountedRef.current,
+      sessionStateRef.current.activeChat?.id,
+      sessionStateRef.current.selectedModel,
+      usesComposer ? draftRevisionRef.current : undefined,
+      usesComposer ? pendingAttachmentsRef.current : undefined,
+    ],
+    [],
+  );
+  const releaseSourceWait = useCallback((): void => {
+    const wait = sourceWaitRef.current;
+    const stillShown = sendControllerRef.current === null && sendStatusRef.current === "queued";
+    if (wait.shownAsQueued && stillShown) updateSendStatus("idle");
+    wait.shownAsQueued = false;
+  }, [updateSendStatus]);
+  const confirmedSendChat = useCallback(
+    async (chat: Chat, options: SendMessageOptions | undefined): Promise<Chat | undefined> => {
+      const wait = sourceWaitRef.current;
+      const mine = (wait.newest += 1);
+      const usesComposer = clearsComposerDraft(options);
+      const correlationId = options?.correlationId ?? newClientCorrelationId();
+      const before = composerStamp(usesComposer);
+      // The wait is visible and can be stopped like any queued send.
+      if (!isInFlight(sendStatusRef.current)) {
+        wait.shownAsQueued = true;
+        updateSendStatus("queued");
+      }
+      const confirmed = await afterSourceChange(chat, correlationId);
+      if (wait.newest !== mine) return undefined;
+      // An accepted send stays "queued" until it is admitted, so nothing takes its place between.
+      if (composerStamp(usesComposer).every((value, index) => value === before[index]))
+        return confirmed;
+      releaseSourceWait();
+      // i18n-exempt: body-free Activity Log evidence, never rendered.
+      reportSourceWait("Send ended because its input changed while it waited.", correlationId);
+      return undefined;
+    },
+    [composerStamp, releaseSourceWait, updateSendStatus],
+  );
   const sendMessage = useCallback(
     async (options?: SendMessageOptions): Promise<SendMessageOutcome> => {
       const attachmentSnapshot = attachmentsForSend(options, pendingAttachments);
+      // A typed send waits for its own source change before it is admitted, so that admission
+      // and request see the same sources. A spoken turn keeps the state it was queued with.
+      let activeChat = state.activeChat;
+      const waiting = chatAwaitingSources(activeChat, options);
+      if (waiting !== undefined) {
+        activeChat = await confirmedSendChat(waiting, options);
+        if (activeChat === undefined) return { status: "not-sent" };
+        // In the same synchronous stretch as the admission below.
+        releaseSourceWait();
+      }
       const admission = admitCurrentSource(
         resolveSendMessageAdmission({
           options,
           draft: draftState,
-          activeChat: state.activeChat,
+          activeChat,
           selectedModel: selectedSessionModelId,
           selectionUnavailable,
           pendingAttachmentCount: attachmentSnapshot.length,
@@ -6436,6 +6544,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       updateSendStatus("queued");
       const clearedDraftRevision = clearAdmittedDraft(options, canonicalTarget);
       setReportedError(undefined);
+      setAttachmentWarning(undefined);
       // AC2 (#2670) — the queue re-attempts a retryable transport failure with the SAME optimistic
       // row, whose id reconciliation already replaced with the durable row it fetched. The id guard
       // alone would therefore project the transcript a second time next to that row, so a
@@ -6560,6 +6669,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       state.activeChat,
       selectedSessionModelId,
       pendingAttachments,
+      confirmedSendChat,
+      releaseSourceWait,
       clearAdmittedDraft,
       executeSendAttempt,
       presentCompletedSend,
@@ -7048,8 +7159,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           messages:
             replacement === undefined
               ? previous.messages
-              : previous.messages.map((message) =>
-                  message.id === assistantMessageId ? replacement : message,
+              : previous.messages.map(
+                  (message) =>
+                    // The turn's own message travels too when it now records a cut answer.
+                    result.messages.find((next) => next.id === message.id) ?? message,
                 ),
         }));
         notifyTurnChat(result.chat, beforeTurn, acknowledgedChatRef.current);
@@ -7154,6 +7267,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       regeneratingMessageId,
       error,
       notice,
+      attachmentWarning,
       clearError,
       sayBrowserWait,
       clearNotice,
@@ -7218,6 +7332,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       regeneratingMessageId,
       error,
       notice,
+      attachmentWarning,
       clearError,
       sayBrowserWait,
       clearNotice,

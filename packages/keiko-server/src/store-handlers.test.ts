@@ -1,3 +1,5 @@
+import type { MessagesResponse } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   resetServerLogger,
   resetServerLogFailureNotices,
@@ -5094,6 +5096,11 @@ describe("GET /api/chats/messages", () => {
       messages: [{ id: source.id, content: source.content }],
       handoffTurn: {},
     });
+    const cut = { reason: "length", answer: "3:0000000a" } as const;
+    store.updateChatToolTranscript(user.id, { kind: "answer-cut", cut }, "cut");
+    expect(await (await browser.fetch(requested)).json()).toMatchObject({
+      handoffTurn: { cutAnswers: [cut] },
+    });
     expect(JSON.stringify(response)).not.toContain(user.content);
     requested.searchParams.set("turnUserMessageId", earlierUser.id);
     expect((await browser.fetch(requested)).status).toBe(404);
@@ -5102,6 +5109,228 @@ describe("GET /api/chats/messages", () => {
     expect((await browser.fetch(exact(user.id))).status).toBe(404);
     expect((await browser.fetch(exact(source.id, join(projDir, "different")))).status).toBe(404);
     expect((await fetch(exact(source.id))).status).toBe(401);
+  });
+
+  // #4885: the question holds the record that its answer was cut.
+  it("brings the question along when a page would start on a cut answer", async () => {
+    store.createProject(projDir);
+    const chat = store.createChat(projDir, "Paged", "m");
+    const [, question, answer] = ["Earlier", "Count.", "one, two"].map((content, index) =>
+      store.createMessage({
+        chatId: chat.id,
+        role: index === 2 ? "assistant" : "user",
+        content,
+        timestamp: index + 1,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      }),
+    );
+    const query = new URLSearchParams({ chatId: chat.id, projectPath: projDir, limit: "1" });
+    const page = async (): Promise<unknown> =>
+      (await browser.fetch(url(`/api/chats/messages?${query.toString()}`))).json();
+    expect(await page()).toMatchObject({ messages: [{ id: answer?.id }] });
+    const cut = { reason: "length", answer: chatTurnEndAnswerFingerprint("one, two") } as const;
+    store.updateChatToolTranscript(question?.id ?? "", { kind: "answer-cut", cut }, "cut");
+    expect(await page()).toMatchObject({
+      messages: [{ id: question?.id }, { id: answer?.id }],
+      earlierCursor: question?.id,
+    });
+  });
+
+  type Row = readonly ["user" | "assistant" | "system", string];
+
+  // A chat with `rows`, its `question`th row recording `cut` as cut, read with a page of `limit`.
+  async function cutPage(
+    rows: readonly Row[],
+    question: number,
+    cut: string,
+    limit: number,
+    other?: readonly [number, string],
+  ): Promise<{ ids: readonly string[]; body: MessagesResponse }> {
+    store.createProject(projDir);
+    const chat = store.createChat(projDir, "Paged", "m");
+    const ids = rows.map(([role, content], index) => {
+      const row = { chatId: chat.id, role, content, timestamp: index + 1 };
+      return store.createMessage({
+        ...row,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      }).id;
+    });
+    const records: readonly (readonly [number, string])[] = [[question, cut]];
+    for (const [asked, answer] of other === undefined ? records : [...records, other]) {
+      const record = { reason: "length", answer: chatTurnEndAnswerFingerprint(answer) } as const;
+      store.updateChatToolTranscript(ids[asked] ?? "", { kind: "answer-cut", cut: record }, "cut");
+    }
+    const query = new URLSearchParams({
+      chatId: chat.id,
+      projectPath: projDir,
+      limit: String(limit),
+    });
+    const response = await browser.fetch(url(`/api/chats/messages?${query.toString()}`));
+    return { ids, body: (await response.json()) as MessagesResponse };
+  }
+
+  it.each<[string, readonly Row[], number, number]>([
+    [
+      "a run summary stands between them",
+      [
+        ["user", "Before"],
+        ["user", "Count."],
+        ["system", "Run done."],
+        ["assistant", "one, two"],
+      ],
+      1,
+      1,
+    ],
+    [
+      "another turn overlaps",
+      [
+        ["user", "Before"],
+        ["user", "Count."],
+        ["user", "Also."],
+        ["assistant", "one, two"],
+      ],
+      1,
+      1,
+    ],
+  ])("reaches back to the question of a cut answer when %s", async (_case, rows, asked, limit) => {
+    const { ids, body } = await cutPage(rows, asked, "one, two", limit);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(asked));
+    expect(body.earlierCursor).toBe(ids[asked]);
+  });
+
+  it("brings the question of an answer that the page only takes in on the way back", async () => {
+    const rows: readonly Row[] = [
+      ["user", "Before"],
+      ["user", "Count."],
+      ["user", "Name them."],
+      ["assistant", "one, two"],
+      ["assistant", "a, b"],
+    ];
+    const { ids, body } = await cutPage(rows, 2, "a, b", 1, [1, "one, two"]);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(1));
+    expect(body.earlierCursor).toBe(ids[1]);
+  });
+
+  it("reaches back past many rows to the question of a cut answer", async () => {
+    const rows: readonly Row[] = [
+      ["user", "Before"],
+      ["user", "Count."],
+      ...Array.from({ length: 150 }, (): Row => ["system", "Run done."]),
+      ["assistant", "one, two"],
+    ];
+    const { ids, body } = await cutPage(rows, 1, "one, two", 1);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(1));
+  });
+
+  it.each<[string, readonly Row[]]>([
+    [
+      "an old record names no shown answer",
+      [
+        ["user", "Count."],
+        ["assistant", "gone"],
+        ["user", "Again."],
+        ["assistant", "one, two"],
+      ],
+    ],
+    [
+      "the answer's own question already holds its record",
+      [
+        ["user", "Count."],
+        ["assistant", "one, two"],
+        ["user", "Again."],
+        ["assistant", "one, two"],
+      ],
+    ],
+  ])("does not reach further back when %s", async (_case, rows) => {
+    const own: readonly [number, string] | undefined =
+      rows[1]?.[1] === "one, two" ? [2, "one, two"] : undefined;
+    const { ids, body } = await cutPage(rows, 0, own === undefined ? "never" : "one, two", 2, own);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(2));
+    expect(body.earlierCursor).toBe(ids[2]);
+  });
+
+  const cutAsk: Row = ["user", "Count."];
+  const same: Row = ["assistant", "one, two"];
+
+  it("reaches back to the nearest question that records a shown answer", async () => {
+    const rows: readonly Row[] = [["user", "Before"], cutAsk, same, cutAsk, same];
+    const { ids, body } = await cutPage(rows, 1, "one, two", 1, [3, "one, two"]);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(3));
+  });
+
+  it("does not let a later question name an earlier answer of the page", async () => {
+    const rows: readonly Row[] = [["user", "Before"], cutAsk, same, cutAsk];
+    const { ids, body } = await cutPage(rows, 1, "one, two", 2, [3, "one, two"]);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(1));
+  });
+
+  it("counts a regenerated answer's current text once", async () => {
+    const list = store.listMessagePage.bind(store);
+    vi.spyOn(store, "listMessagePage").mockImplementation((chatId, limit, before) => {
+      const page = list(chatId, limit, before);
+      const messages = page?.messages.map((message) => ({
+        ...message,
+        ...(message.role === "assistant"
+          ? { responseVersions: [{ content: message.content } as never] }
+          : {}),
+      }));
+      return page === undefined || messages === undefined ? page : { ...page, messages };
+    });
+    const rows: readonly Row[] = [["user", "Before"], cutAsk, cutAsk, same];
+    const { ids, body } = await cutPage(rows, 1, "one, two", 1, [2, "one, two"]);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(2));
+  });
+
+  // Once no shown answer is left to name, nothing further back is read.
+  it("stops the way back when a record has named the last answer that has one", async () => {
+    const list = vi.spyOn(store, "listMessagePage");
+    const rows: readonly Row[] = [
+      ["user", "Before"],
+      ...Array.from({ length: 150 }, (): Row => ["system", "Run done."]),
+      cutAsk,
+      same,
+      same,
+    ];
+    const { ids, body } = await cutPage(rows, 151, "one, two", 2);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(151));
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers no earlier page when the question it brings is the chat's first row", async () => {
+    const rows: readonly Row[] = [
+      ["user", "Count."],
+      ["assistant", "one, two"],
+    ];
+    const { ids, body } = await cutPage(rows, 0, "one, two", 1);
+    expect(body.messages.map((message) => message.id)).toEqual(ids);
+    expect(body).not.toHaveProperty("earlierCursor");
+  });
+
+  it("brings the question along when an earlier version of the answer was cut", async () => {
+    const list = store.listMessagePage.bind(store);
+    vi.spyOn(store, "listMessagePage").mockImplementation((chatId, limit, before) => {
+      const page = list(chatId, limit, before);
+      if (page === undefined || before !== undefined) return page;
+      const messages = page.messages.map((message) => ({
+        ...message,
+        responseVersions: [{ content: "one, two" } as never],
+      }));
+      return { ...page, messages };
+    });
+    const rows: readonly Row[] = [
+      ["user", "Count."],
+      ["assistant", "one to ten"],
+    ];
+    const { ids, body } = await cutPage(rows, 0, "one, two", 1);
+    expect(body.messages.map((message) => message.id)).toEqual(ids);
   });
 
   it("lists messages for a chat", async () => {

@@ -138,6 +138,8 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "process_guard_unavailable",
   "windows_process_tracking",
   "rollback_incomplete",
+  // V115: whether a succeeded Build run called no tool at all. A closed flag only.
+  "no_tools_used",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",
@@ -259,6 +261,8 @@ const EXPECTED_TABLES = new Set([
   "chat_tool_jira_draft_receipts",
   "chat_tool_read_grants",
   "chat_drafts",
+  // Which answers the model cut at its length limit: a fingerprint and a closed reason (#4885).
+  "chat_answer_cuts",
   "coding_workbench_drafts",
   // V62 (#4213): how far each Chat has been learned, as a message position; no text.
   "chat_memory_learning",

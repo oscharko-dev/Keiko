@@ -1763,6 +1763,9 @@ const filesCreationPath = "/api/desktop/chats";
 const filesCreationEntry = "creation-witness.ts";
 const filesCreationSource = "export const creationWitness = true;\n";
 const filesCreationRefusal = "Open a ready chat window before connecting a source.";
+// A refusal that cannot work yet is a calm notice, not an alert (design-system/messages.html).
+const filesCreationNotice = (page) =>
+  page.locator("[data-connection-notice]").filter({ hasText: filesCreationRefusal });
 export const filesCreationEdgeSelector = 'path.conn-path[id^="conn-path-"]:not(.conn-temp)';
 
 function filesCreationCorrelation(value) {
@@ -1983,7 +1986,7 @@ export async function provePendingFilesCreationAdmission(scenario) {
     "files-create-canonical-owner",
   );
   await connectFiles(files, bound);
-  await expect(page.getByRole("alert").filter({ hasText: filesCreationRefusal })).toBeVisible();
+  await expect(filesCreationNotice(page)).toBeVisible();
   await observeCreationRefusal(stateDir);
   await expect(opening).toBeVisible();
   check(creation.captured().request.failure() === null, "files-create-reply-closed-early");
@@ -2048,7 +2051,7 @@ export async function rejectSettledFilesCreationAdmission(scenario, pending) {
   const edges = page.locator(`svg.conn-svg ${filesCreationEdgeSelector}`);
   await expect.poll(() => edges.evaluateAll(matchesFilesCreationEdge, expectedEdgeId)).toBe(true);
   await expect(bound.locator(".scope-pill")).toContainText("Folder:");
-  await expect(page.getByRole("alert").filter({ hasText: filesCreationRefusal })).toHaveCount(0);
+  await expect(filesCreationNotice(page)).toHaveCount(0);
   await expect
     .poll(() =>
       scopeDecisions(stateDir).some(

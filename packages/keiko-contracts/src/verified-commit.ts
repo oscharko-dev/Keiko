@@ -87,6 +87,8 @@ export interface VerifiedCommitResult extends VerifiedCommitBinding {
   readonly failedChecks?: readonly VerificationKind[];
   // Beside `failedChecks`: the package folders the red checks ran in, "." for the project root.
   readonly failedCheckPackages?: readonly VerifiedCommitCheckPackage[];
+  // On a proposal: the checks Keiko ran itself that passed on this staged tree, with their folders.
+  readonly coveredChecks?: readonly VerifiedCommitCheckPackage[];
 }
 
 export interface VerifiedCommitCheckPackage {
@@ -121,6 +123,7 @@ const KEYS = new Set([
   "violations",
   "failedChecks",
   "failedCheckPackages",
+  "coveredChecks",
 ]);
 const STATUSES = new Set<string>(VERIFIED_COMMIT_STATUSES);
 const REASONS = new Set<string>(VERIFIED_COMMIT_REASONS);
@@ -295,6 +298,15 @@ function validFailedCheckPackages(value: Record<string, unknown>): boolean {
   );
 }
 
+function validCoveredChecks(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.length > 0 &&
+      value.every((entry) => validCheckPackage(entry, [...CHECK_KINDS])))
+  );
+}
+
 // Named exactly for the one reason that holds a commit on them: closed kinds, each once.
 function validFailedChecks(value: Record<string, unknown>): boolean {
   const checks = value.failedChecks;
@@ -337,6 +349,7 @@ export function isVerifiedCommitResult(value: unknown): value is VerifiedCommitR
     validBlockedDetails(record),
     validFailedChecks(record),
     validFailedCheckPackages(record),
+    validCoveredChecks(record.coveredChecks),
   ];
   return conditions.every(Boolean);
 }

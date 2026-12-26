@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "637ae1376c371e5926777b0ffdead41e7a39242e2ab03025d1c25f5fae65c05a"
+    "catalogDigest": "cf49508fa1e0a3151ea78ae7c9c98a15c73595dc008e4274616465838448f67c"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 888,
-    "proofCount": 914,
-    "resolvedProofCount": 914,
+    "operationCount": 890,
+    "proofCount": 916,
+    "resolvedProofCount": 916,
     "failureClassCount": 460,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -347,6 +347,7 @@
         "gateway.activation.persistence",
         "gateway.catalog.automatic.completed",
         "gateway.catalog.metadata.wait",
+        "gateway.certificate.checked",
         "gateway.chat.completed",
         "gateway.chat.failed",
         "gateway.chat.started",
@@ -787,6 +788,7 @@
         "search.connected-context.source-details",
         "search.connected-context.started",
         "search.entailment.judged",
+        "search.grounded.source-delivered",
         "search.index-invalidated-for-capsule",
         "search.knowledge-pod.ranked",
         "search.native-runtime-resolved",
@@ -2760,6 +2762,7 @@
     "gateway.catalog.metadata.wait.line": [
       "packages/keiko-server/src/gateway-startup-catalog.test.ts"
     ],
+    "gateway.certificate.checked.line": ["packages/keiko-server/src/gateway-certificate.test.ts"],
     "gateway.chat.completed.emitted-line": [
       "packages/keiko-model-gateway/src/gateway.logging.test.ts"
     ],
@@ -3821,6 +3824,9 @@
     ],
     "search.entailment.judged.line": [
       "packages/keiko-server/src/grounded-entailment-stage.test.ts"
+    ],
+    "search.grounded.source-delivered.line": [
+      "packages/keiko-server/src/chat-source-delivery.test.ts"
     ],
     "search.index-invalidated-for-capsule.digest": [
       "packages/keiko-local-knowledge/src/retrieval/local-vector-index-port.test.ts"

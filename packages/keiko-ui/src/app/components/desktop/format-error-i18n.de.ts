@@ -3,6 +3,11 @@ import type { OwnErrorTextKey } from "./format-error-i18n.en";
 // #3591: a slow gateway is not a broken gateway, and no gateway timeout text blames the size of the
 // request.
 export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> = {
+  "chat.error.title.unknown": "Etwas ist schiefgegangen",
+  "chat.error.title.request": "Anfrage fehlgeschlagen",
+  "chat.error.title.tooBroad": "Frage zur verbundenen Quelle eingrenzen",
+  "chat.error.title.tooBroad.remediation":
+    "Frage nach einer bestimmten Datei, einem Ordner, Symbol, Bezeichner oder genauen Wortlaut. Bei weiten Fragen über große Projektordner zuerst den Bereich unter Dateien eingrenzen.",
   "chat.error.modelNotReady.title": "Modellprüfung erforderlich",
   "chat.error.modelNotReady.message":
     "Die Bereitschaftsprüfung für das ausgewählte Modell fehlt, ist nicht mehr gültig oder ist fehlgeschlagen.",
@@ -78,7 +83,7 @@ export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> =
   "chat.error.contextOverflow.message":
     "Die Anfrage überschreitet das Kontextfenster des Modells. Meldet der Anbieter sein Fenster, übernimmt Keiko es.",
   "chat.error.contextOverflow.remediation":
-    "Kürze die Nachricht oder wähle ein Modell mit größerem Kontextfenster.",
+    "Kürze die Nachricht, beginne einen neuen Chat oder wähle ein Modell mit größerem Kontextfenster.",
   "chat.error.attemptAdmission.title": "Versuchsgrenze der Anfrage erreicht",
   "chat.error.attemptAdmission.message":
     "Keiko hat weitere Modellversuche gestoppt, um die Grenzen dieser Anfrage einzuhalten. Ein früherer Versuch kann Tokens verwendet haben, obwohl keine Antwort empfangen wurde.",

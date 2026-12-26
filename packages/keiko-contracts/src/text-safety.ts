@@ -49,26 +49,9 @@ function isBidiOrZeroWidthCodePoint(cp: number): boolean {
   );
 }
 
-// U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR render as a line break in most text
-// renderers, Markdown/HTML pipelines, and JSON deserializers. They are neither C0/C1 controls nor
-// bidi/zero-width format characters, so the two predicates above miss them — leaving a spoofing
-// gap where untrusted evidence containing one of these separators can still smuggle a fresh line
-// (and therefore a fake `role:` header) into an LLM prompt or a citation wire. This predicate
-// closes that gap so stripUnsafeFormatChars removes them the same way it removes bidi overrides.
-function isUnsafeLineSeparatorCodePoint(cp: number): boolean {
-  return cp === 0x2028 || cp === 0x2029;
-}
-
 // The raw C0/DEL/C1 control range (0x00–0x1F, 0x7F–0x9F), no exception.
 function isControlCodePoint(cp: number): boolean {
   return cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f);
-}
-
-// True for a C0 control (0x00–0x1F) or DEL/C1 control (0x7F–0x9F), EXCEPT TAB/LF/CR which
-// are legitimate whitespace and preserved.
-function isStrippableControlCodePoint(cp: number): boolean {
-  if (cp === 0x09 || cp === 0x0a || cp === 0x0d) return false;
-  return isControlCodePoint(cp);
 }
 
 /**
@@ -86,17 +69,14 @@ export function hasControlCharacter(value: string): boolean {
   return false;
 }
 
-// Single "unsafe format" predicate covering every class stripUnsafeFormatChars removes:
-// bidi/zero-width/BOM/format overrides, C0/C1/DEL controls (except TAB/LF/CR), and the U+2028/
-// U+2029 line and paragraph separators. Consolidated so the scan and rebuild loops stay under the
-// complexity cap and, more importantly, so a future added class only needs one line to include.
-function isUnsafeFormatCodePoint(cp: number): boolean {
-  return (
-    isBidiOrZeroWidthCodePoint(cp) ||
-    isStrippableControlCodePoint(cp) ||
-    isUnsafeLineSeparatorCodePoint(cp)
-  );
-}
+// Every class stripUnsafeFormatChars removes, as one native pattern: the bidi/zero-width/BOM/format
+// overrides of isBidiOrZeroWidthCodePoint, the C0/DEL/C1 controls except TAB/LF/CR, and the U+2028/
+// U+2029 separators. Native, because this runs over whole patches of several MiB: a JavaScript loop
+// over their code points holds the event loop. The test compares it with the list, code point by
+// code point.
+const UNSAFE_FORMAT_PATTERN =
+  // eslint-disable-next-line no-control-regex -- the control characters are what is removed
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/gu;
 
 /**
  * Remove Unicode bidi/zero-width/BOM/format spoofing code points, the U+2028/U+2029 line and
@@ -105,21 +85,7 @@ function isUnsafeFormatCodePoint(cp: number): boolean {
  * points.
  */
 export function stripUnsafeFormatChars(value: string): string {
-  // Fast path: scan once; only allocate a rebuilt string if something must be removed.
-  let needsStrip = false;
-  for (const ch of value) {
-    if (isUnsafeFormatCodePoint(ch.codePointAt(0) ?? 0)) {
-      needsStrip = true;
-      break;
-    }
-  }
-  if (!needsStrip) return value;
-  let out = "";
-  for (const ch of value) {
-    if (isUnsafeFormatCodePoint(ch.codePointAt(0) ?? 0)) continue;
-    out += ch;
-  }
-  return out;
+  return value.replace(UNSAFE_FORMAT_PATTERN, "");
 }
 
 /**

@@ -533,9 +533,9 @@
                 </td>
                 <td class="ex">
                   An approval to give, a change that may already have been made, a merge conflict, a
-                  check that could not start, the context almost full, a worktree that is gone and
-                  needs a new place to work, a run that would have to start without the Windows
-                  sandbox.
+                  check that could not start, the context almost full, a conversation too long for
+                  the model, a worktree that is gone and needs a new place to work, a run that would
+                  have to start without the Windows sandbox.
                 </td>
               </tr>
               <tr>
@@ -597,6 +597,18 @@
                 </td>
               </tr>
               <tr>
+                <td>A usual action isn’t offered on this system</td>
+                <td>Info</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
+                </td>
+                <td class="ex">
+                  The Coding Workbench has no Undo on Windows. Shown where Undo would be, only after
+                  a turn that changed files, as one sentence: “Undo isn’t available on Windows.”
+                  <span lang="de">„Unter Windows gibt es kein Rückgängig.“</span>
+                </td>
+              </tr>
+              <tr>
                 <td>Works, with less protection than usual</td>
                 <td>Info</td>
                 <td>
@@ -606,6 +618,19 @@
                   A run without the Windows sandbox because the computer doesn't start Keiko's
                   helper. Nothing failed and work goes on — say what it means, what still holds and
                   who can change it. <a href="#notices">Closed once per start</a>.
+                </td>
+              </tr>
+              <tr>
+                <td>Works, but not with what the project's settings ask for</td>
+                <td>Info</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
+                </td>
+                <td class="ex">
+                  A project agent runs on another model because Keiko doesn't have the one it asks
+                  for, or an agent isn't offered in this run. Never replace it silently: name the
+                  agent, what it asks for, what it got, and the next step.
+                  <a href="coding-workbench-frame.html#agent-notices">Examples</a>.
                 </td>
               </tr>
               <tr>
@@ -638,8 +663,12 @@
                   <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
                 </td>
                 <td class="ex">
-                  A run that was interrupted, or whose programs Keiko could not confirm as ended.
-                  Nothing waits for the person — say what happened, what stays and what to check.
+                  A run that was interrupted, or whose programs Keiko could not confirm as ended. An
+                  answer the model cut at its length limit: the text stays, marked as not complete,
+                  and if no sources are connected and it is the current version of the Chat's last
+                  answer, it offers
+                  <i>Continue answer</i>. Nothing waits for the person — say what happened, what
+                  stays and what to check.
                 </td>
               </tr>
               <tr>
@@ -875,6 +904,15 @@
                 </td>
               </tr>
               <tr>
+                <th scope="row" class="fgw">Refused step</th>
+                <td>
+                  A notice that answers one step the person just tried, such as a connection that
+                  could not be made, has nothing left to watch: it keeps the close control, and it
+                  goes when such a step succeeds or what stood in the way is gone. It never times
+                  out.
+                </td>
+              </tr>
+              <tr>
                 <th scope="row" class="fgw">One at a time</th>
                 <td>
                   A window shows one hint: the first unmet step in the order model → a model that
@@ -1085,6 +1123,40 @@
               </div>
             </div>
             <figcaption class="mock-cap"><b>Hint</b> · no model active.</figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-chat-cut">
+              <div class="mock-hd">
+                <span class="ico" data-licon="compose" data-size="15"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="mock-bd">
+                <div data-copy="cut.answer">The release has three steps. First, the version is</div>
+                <div class="c-msg c-msg--info c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="info" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="cut.tt">
+                      Answer stopped at the length limit
+                    </div>
+                    <div class="c-msg-tx" data-copy="cut.tx">
+                      The model reached its maximum length. The text is kept, but it is not
+                      complete.
+                    </div>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm" data-copy="act.continueAnswer">
+                        Continue answer
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Info</b> · the model cut its answer at its length limit.
+            </figcaption>
           </figure>
 
           <figure class="mock-fig">
@@ -2183,9 +2255,9 @@
                 <th scope="row" class="fgw">Dismiss</th>
                 <td>
                   Every close control has an <span class="cls">aria-label</span> and a ≥ 24px
-                  target; dismissing is never the only way to act on an error, and a hint has no
-                  dismiss. Closing a <a href="#notices">notice</a> hands the focus to the place that
-                  keeps its words.
+                  target; dismissing is never the only way to act on an error, and a standing hint
+                  has no dismiss. Closing a <a href="#notices">notice</a> hands the focus to the
+                  place that keeps its words.
                 </td>
               </tr>
               <tr>
@@ -2272,6 +2344,11 @@
             "err.run.tx":
               "Die Verbindung zum Modell ist abgebrochen. Was schon da ist, bleibt im Chat.",
             "act.retry": "Erneut versuchen",
+            "cut.answer": "Das Release hat drei Schritte. Zuerst wird die Version",
+            "cut.tt": "Antwort am Längenlimit abgeschnitten",
+            "cut.tx":
+              "Das Modell hat seine maximale Länge erreicht. Der Text bleibt erhalten, ist aber nicht vollständig.",
+            "act.continueAnswer": "Antwort fortsetzen",
             "act.details": "Details",
             "err.send.tt": "Das Modell hat nicht geantwortet",
             "err.send.tx": "Deine Nachricht steht noch hier. Sende sie gleich noch einmal.",

@@ -9,6 +9,7 @@ import {
   type ConfirmRunProtection,
   UnguardedChoiceRequiredError,
 } from "./unguardedRunChoice.js";
+import type { CodingSafeActivityContent } from "./codingSafeActivityProjection.js";
 import { bindApprovalRequest } from "./approvalRequest.js";
 import { buildUiStoreOverDatabase, createInMemoryUiStore } from "../store/index.js";
 import { deferred } from "../_support.js";
@@ -49,8 +50,8 @@ import {
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
 import { noteWindowsStartCheckUnanswered } from "./windowsProgramProbe.js";
-import type { CodingRuntimeManager } from "./codingRuntimeManager.js";
-import type { CodingRuntimeEventHubInput } from "./codingRuntimeEventHub.js";
+import { MAX_QUEUED_APPROVALS_PER_RUN, type CodingRuntimeManager } from "./codingRuntimeManager.js";
+import { CodingRuntimeEventHub, type CodingRuntimeEventHubInput } from "./codingRuntimeEventHub.js";
 import { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import type { CodingRuntimeQuestionPort } from "./codingRuntimeQuestionPort.js";
 import {
@@ -69,7 +70,6 @@ import {
 import {
   createCodingRuntimeOrchestrator,
   MAX_APPROVAL_CHALLENGE_TTL_MS,
-  MAX_QUEUED_APPROVALS_PER_RUN,
   type CodingRuntimeDescriptionSupport,
   type CodingRuntimeIssueIntake,
   type CodingRuntimeOrchestrator,
@@ -764,6 +764,7 @@ function fixtureFrom({
       expiresAtMs: 1,
     })),
     declineApproval: vi.fn<NonNullable<CodingRuntimeManager["declineApproval"]>>(() => true),
+    releaseApprovalReview: vi.fn<CodingRuntimeManager["releaseApprovalReview"]>(),
     pause: vi.fn<CodingRuntimeManager["pause"]>(() => ({ ok: true, paused: true })),
     resume: vi.fn<CodingRuntimeManager["resume"]>(() => ({ ok: true, paused: false })),
     reconcile: vi.fn<CodingRuntimeManager["reconcile"]>(() =>
@@ -774,6 +775,7 @@ function fixtureFrom({
     ),
   };
   const eventHub = {
+    agentFactsOf: () => ({}),
     publish: vi.fn((_event: CodingRuntimeEventHubInput) => ({ ok: true })),
     deleteRuns: vi.fn(),
   };
@@ -1006,6 +1008,8 @@ function fakeSafeActivityProjection(): CodingSafeActivityProjection {
     recordDrops: vi.fn(),
     purge: vi.fn(),
     purgeAll: vi.fn(),
+    pauseExpiry: vi.fn(),
+    resumeExpiry: vi.fn(),
     markUnavailable: vi.fn(),
     interrupt: vi.fn(),
     currentContent: vi.fn(() => null),
@@ -4506,6 +4510,11 @@ describe("CodingRuntimeOrchestrator", () => {
       decision: "denied",
     });
     expect(f.manager.declineApproval).not.toHaveBeenCalled();
+    // Both answers give the room of the shown change back, or later edits lose theirs.
+    expect(f.manager.releaseApprovalReview.mock.calls).toEqual([
+      ["run-1", "permission-91"],
+      ["run-1", "permission-92"],
+    ]);
     expect(f.orchestrator.getSnapshot("run-1")?.state).toBe("running");
     expect(linesWithOp(captured, "coding-runtime.event.dropped")).toEqual([]);
     expect(
@@ -6573,6 +6582,61 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.orchestrator.pendingApprovalReview("run-1")).toBeUndefined();
   });
 
+  const unseen: ReturnType<CodingRuntimeManager["pendingApprovalReview"]> = {
+    requestId: "permission-1",
+    paths: ["src/a.ts"],
+    pathsTruncated: false,
+    fileCount: 1,
+    addedLines: 0,
+    deletedLines: 0,
+    nativeAction: { permission: "edit", resources: ["src/a.ts"] },
+  };
+
+  it.each([
+    ["kept without its change", unseen],
+    ["no longer kept", undefined],
+  ])("takes only a denial for a file change %s", async (_case, review) => {
+    const f = fixture();
+    f.manager.pendingApprovalReview.mockReturnValue(review);
+    await f.orchestrator.start(start);
+    await f.orchestrator.ingest({
+      schemaVersion: "1",
+      eventId: "event-0",
+      runId: "run-1",
+      occurredAt: "2026-01-01T00:00:00.000Z",
+      kind: "task-submitted",
+    });
+    await f.orchestrator.ingest({
+      schemaVersion: "1",
+      eventId: "event-1",
+      runId: "run-1",
+      occurredAt: "2026-01-01T00:00:00.000Z",
+      kind: "permission-requested",
+      permissionRequest: {
+        requestId: "permission-1",
+        kind: "workspace-write",
+        actionClass: "workspace-write",
+        reasonCode: "approval-required",
+        nativePermission: "edit",
+        expiresAt: "2026-01-01T00:01:00.000Z",
+      },
+    });
+
+    const approved = await f.orchestrator.decideApproval("run-1", {
+      requestId: "permission-1",
+      decision: "approved",
+      expectedRevision: 5,
+    });
+
+    expect(approved.ok).toBe(false);
+    const denied = await f.orchestrator.decideApproval("run-1", {
+      requestId: "permission-1",
+      decision: "denied",
+      expectedRevision: 5,
+    });
+    expect(denied.ok).toBe(true);
+  });
+
   it("fails closed and stops when the managed runtime cannot settle the exact permission", async () => {
     const f = fixture();
     await f.orchestrator.start(start);
@@ -6976,9 +7040,64 @@ describe("CodingRuntimeOrchestrator", () => {
             event.extra?.requestId === "permission-2",
         )?.extra,
       ).toMatchObject({ reason: "expired", replaced: false });
+      // Every ask that ended gave the room of its change back, decided or not.
+      expect(f.manager.releaseApprovalReview.mock.calls).toEqual([
+        ["run-1", "permission-1"],
+        ["run-1", "permission-2"],
+        ["run-1", "permission-3"],
+      ]);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("gives the room of a change back when its ask is withdrawn, wherever it waits", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture(undefined, () => new Date(FIXTURE_NOW_MS));
+      await f.orchestrator.start(start);
+      const asks = ["permission-1", "permission-2", "permission-3"].map((requestId) => {
+        const event = verificationPermission(requestId);
+        const request = new AbortController();
+        bindApprovalRequest(event.permissionRequest, request.signal);
+        return { event, request };
+      });
+      const [shown, queued, unasked] = asks;
+      if (shown === undefined || queued === undefined || unasked === undefined)
+        throw new Error("three asks expected");
+      await f.orchestrator.ingest(shown.event);
+      await f.orchestrator.ingest(queued.event);
+      queued.request.abort();
+      // Closed before it got a card: refused, and nothing is kept for it.
+      unasked.request.abort();
+      expect((await f.orchestrator.ingest(unasked.event)).ok).toBe(false);
+      expect(f.manager.releaseApprovalReview.mock.calls).toEqual([["run-1", "permission-3"]]);
+      // A second event under the id of the card on the screen takes nothing from that card.
+      expect((await f.orchestrator.ingest(verificationPermission("permission-1"))).ok).toBe(false);
+      expect(f.manager.releaseApprovalReview.mock.calls).toEqual([
+        ["run-1", "permission-3"],
+        ["run-1", "permission-2"],
+      ]);
+      shown.request.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.manager.releaseApprovalReview.mock.calls.at(-1)).toEqual(["run-1", "permission-1"]);
+      expect(f.orchestrator.status().state).toBe("running");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives the room of a change back when a paused run gets an ask that is already closed", async () => {
+    const f = fixture(undefined, () => new Date(FIXTURE_NOW_MS));
+    await f.orchestrator.start(start);
+    await f.orchestrator.pause("run-1", { requestId: "run-1" });
+    const event = verificationPermission("permission-1");
+    const request = new AbortController();
+    bindApprovalRequest(event.permissionRequest, request.signal);
+    request.abort();
+    expect((await f.orchestrator.ingest(event)).ok).toBe(false);
+    expect(f.manager.releaseApprovalReview.mock.calls).toEqual([["run-1", "permission-1"]]);
+    expect(f.orchestrator.status().state).toBe("paused");
   });
 
   it("returns the run to running when every queued challenge has expired", async () => {
@@ -9301,6 +9420,35 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     );
   });
 
+  it.each([
+    {
+      kind: "native-agent-models-refused",
+      refusedAgentModelCount: 0,
+      replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
+    },
+    {
+      kind: "native-project-agents-refused",
+      refusedProjectAgents: [{ name: "guarded", reason: "restriction" }],
+    },
+  ] as const)("brings the names of $kind to the browser's stream", async ({ kind, ...facts }) => {
+    const f = await runningFixture();
+    f.eventHub.publish.mockClear();
+
+    await f.orchestrator.ingest({
+      schemaVersion: "1",
+      eventId: `event-${kind}`,
+      runId: "run-1",
+      occurredAt: "2026-01-01T00:00:03.000Z",
+      kind,
+      ...facts,
+    });
+
+    const published = f.eventHub.publish.mock.calls.map(([event]) => event);
+    expect(published.map((event) => new CodingRuntimeEventHub().publish(event))).toMatchObject([
+      { ok: true, event: { eventKind: kind, ...facts } },
+    ]);
+  });
+
   it("still terminates a paused run on a redacted runtime failure", async () => {
     const captured = captureDiagnostics();
     const f = await runningFixture(undefined, captured.diagnostics);
@@ -9861,6 +10009,27 @@ describe("consecutive edit refusals (F5, #3873)", () => {
     kind: "refused",
     reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
   };
+
+  it("ends a run whose program keeps asking after its budget is used up (FU-1220-01.1)", async () => {
+    const { f, records } = await runningRun();
+
+    observe(f, { kind: "budget", source: "authority", refused: true }, 200);
+
+    await vi.waitFor(() => {
+      expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject({
+        state: "failed",
+        failureCode: "authority-budget-exceeded",
+      });
+    });
+    const escalated = opLines(records, "coding-runtime.run.refusal-escalated");
+    expect(escalated).toHaveLength(1);
+    expect(escalated[0]).toMatchObject({
+      correlationId: RUN_ID,
+      errorKind: "authority-denied",
+      extra: { reasonCode: "authority-budget-exceeded", consecutiveCount: 15 },
+    });
+    expect(settledLine(records).extra).toMatchObject({ failureCode: "authority-budget-exceeded" });
+  });
 
   it.each([
     ["stop", false],
@@ -13052,6 +13221,51 @@ describe("verification truth at task settlement", () => {
     await f.orchestrator.start(start);
     return { f, log, finish: (): void => finish?.("succeeded") };
   }
+
+  async function settledBuildRun(tools: readonly unknown[]) {
+    const log = captureActivityLog();
+    const projection = fakeSafeActivityProjection();
+    vi.mocked(projection.currentContent).mockReturnValue({
+      kind: "safe-activity",
+      feed: {
+        runId: "run-1",
+        availability: "available",
+        turns: [{ tools }],
+        truncated: false,
+        droppedEventCount: 0,
+      },
+    } as unknown as CodingSafeActivityContent);
+    const f = fixtureFrom({
+      settledFacts: new Map<string, CodingRuntimeSettledFacts>(),
+      seededRows: [],
+      activityLog: log.activityLog,
+      activityProjection: projection,
+    });
+    f.taskDispatcher.dispatch.mockResolvedValueOnce({
+      ok: true,
+      completion: Promise.resolve("succeeded" as const),
+    });
+    await f.orchestrator.start(start);
+    await vi.waitFor(() => {
+      expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({ state: "succeeded" });
+    });
+    return { snapshot: f.orchestrator.getSnapshot("run-1"), log };
+  }
+
+  it("stores a Build run that succeeded without one tool call as such (FU-1221-08.1)", async () => {
+    const { snapshot, log } = await settledBuildRun([]);
+
+    expect(snapshot).toMatchObject({ state: "succeeded", noToolsUsed: true });
+    expect(
+      log.records.find((event) => event.op === "coding-runtime.run.settled")?.extra,
+    ).toMatchObject({ noToolsUsed: true });
+  });
+
+  it("says nothing of the sort once the model called a tool", async () => {
+    const { snapshot } = await settledBuildRun([{ tool: "keiko_workspace_read" }]);
+
+    expect(snapshot).not.toHaveProperty("noToolsUsed");
+  });
 
   async function verification(
     f: ReturnType<typeof fixture>,

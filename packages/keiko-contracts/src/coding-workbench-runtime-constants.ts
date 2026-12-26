@@ -272,7 +272,9 @@ export type CodingWorkbenchTurnFailureCode =
   | "empty-answer"
   // The model's tool call did not parse or did not match the tool's schema, on every attempt the
   // gateway made — the model's result, not a provider rejection (1.1.8 lab run).
-  | "invalid-tool-call";
+  | "invalid-tool-call"
+  // keiko-lab #54: the conversation is longer than the model's context window; the runtime compacts.
+  | "context-overflow";
 
 /**
  * Why a run that changed code settled `verification-not-evidenced` (#4491): the concrete gap the

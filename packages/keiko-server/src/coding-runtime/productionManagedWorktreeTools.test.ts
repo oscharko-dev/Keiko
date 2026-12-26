@@ -1730,6 +1730,43 @@ describe("production managed worktree tools", () => {
     },
   );
 
+  // FU-1214-13.1: the context this facade is given already carries the run's expiry as a pause moved
+  // it. Crediting the pause a second time made reads and edits disagree about the run's expiry.
+  it("applies an edit of a resumed run, whose expiry already counts the pause", async () => {
+    const input = baseEditAdmissionInput();
+    const current = "export const value = 1;\n";
+    // What the real authority offers beside the two methods the facade is typed to use.
+    const resumed = Object.assign({}, input.authority, {
+      activeExpiresAt: (_runId: string, issuedAt: string): string =>
+        new Date(Date.parse(issuedAt) + 3 * 3_600_000).toISOString(),
+    });
+    const facade = createProductionManagedWorktreeToolFacade({
+      ...input,
+      authority: resumed,
+      secureWorkspaceTextRead: { readText: () => Promise.resolve({ ok: true, text: current }) },
+      onRuntimeEvent: vi.fn(),
+    });
+
+    const result = await facade.execute({
+      capability: "opaque-capability",
+      body: JSON.stringify({
+        action: "edit",
+        actionId: "edit-1",
+        idempotencyKey: "edit-key-1",
+        changeset: {
+          edits: [
+            { file: "src/a.ts", oldString: "value = 1", newString: "value = 2", replaceAll: false },
+          ],
+          deletions: [],
+          renames: [],
+          files: [{ file: "src/a.ts", expectedContentHash: secureWorkspaceTextDigest(current) }],
+        },
+      }),
+    });
+
+    expect(result).toMatchObject({ status: "completed" });
+  });
+
   // F5 (#3873, live Gemma qualification): the run's orchestration bounds consecutive refused edits,
   // so the production facade reports every applied or refused edit — through the real edit port and
   // the facade's own projection, as the model received it.

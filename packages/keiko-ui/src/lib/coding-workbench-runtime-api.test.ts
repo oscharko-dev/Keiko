@@ -17,6 +17,7 @@ import {
   newCodingWorkbenchRuntimeRequestId,
   parseCodingWorkbenchRuntimeEvent,
   retryCodingWorkbenchRuntime,
+  revertCodingWorkbenchRuntime,
   resumeCodingWorkbenchRuntime,
   startCodingWorkbenchRuntime,
   stopCodingWorkbenchRuntime,
@@ -507,6 +508,27 @@ describe("Coding Workbench runtime API", () => {
       else expect(failed).toMatchObject({ slotHold: kept });
     },
   );
+
+  it.each([
+    ["files-changed", "files-changed"],
+    ["not-possible", "not-possible"],
+    ["a-file-path", undefined],
+  ] as const)("keeps only a known reason for a refused undo (%s)", async (sent, kept) => {
+    const code = "CODING_RUNTIME_INVALID_INTENT";
+    const response = jsonResponse(
+      { error: { code, message: "Refused" }, revertRefusalReason: sent },
+      400,
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const failed = await revertCodingWorkbenchRuntime("run-1", {
+      requestId: "revert-refused",
+      expectedRevision: 1,
+      action: "undo",
+    }).catch(codingWorkbenchRuntimeApiError);
+    expect(failed).toMatchObject({ code });
+    if (kept === undefined) expect(failed).not.toHaveProperty("revertRefusalReason");
+    else expect(failed).toMatchObject({ revertRefusalReason: kept });
+  });
 
   it.each([
     ["UNPROTECTED_CHOICE_REQUIRED", "blocked", "blocked"],

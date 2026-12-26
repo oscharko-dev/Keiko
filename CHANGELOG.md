@@ -5,6 +5,56 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.11.0
+
+### Before you update
+
+- Stop Keiko and copy your data folder before you update. The first start of this version upgrades the database, and Keiko 1.10.x cannot open it afterwards. To go back, restore the copy. #4931
+
+### New
+
+- Chat: While an answer is written, the line from a connected source moves only when that source delivers something, so you can see where the answer draws from. #4931
+- Coding Workbench: On macOS, before you allow an edit you see the exact change, file by file, and can open it large; a change that cannot be shown can only be denied. #4931
+- Coding Workbench: On macOS, the approval also says when something is hidden or cannot be shown, names deletions, and asks about deleting a task workspace folder as its own question. #4931
+- Coding Workbench: A commit proposal lists the checks Keiko ran that passed on exactly these changes, with the package folder of each. #4931
+- Knowledge Pods: You can drop a Knowledge Pod on a chat or editor to connect it; where that does not work, Keiko says why. #4931
+- Settings and models: If your model gateway uses a company certificate, you can add it while you set up a model; Keiko trusts it only for that one address and you can remove it again. #4931
+
+### Improved
+
+- Chat: Long answers keep appearing while they are written, also after lines with a colon, a link or a bracket. #4885
+- Chat: Limits on connecting sources are shown as something to do, not as a failure, and the notice stays until you close it or the step succeeds. #4974
+- Chat: A file that was left out of a message is shown as a warning beside the message box instead of as an error. #4974
+- Chat: When a conversation is too long for the model, Keiko also suggests starting a new chat. #4931
+- Chat: The Regenerate button no longer looks like a Stop button, and error titles follow the language of the window. #4974
+- Coding Workbench: The list of repositories says what it is still reading and no longer calls your own project unavailable or closes by itself. #4931
+- Coding Workbench: A conversation that has grown too long is named as such; Keiko shortens its history and goes on, and if that is not enough it suggests a new coding task. #4931
+- Coding Workbench: On Windows, when a run does not use a project's agents, commands or skills, Keiko now names them and says what you can do. #4974
+- Coding Workbench: On macOS, when a project's agent runs on another model than it asks for, Keiko now says so and what you can do. #4974
+- Coding Workbench: The button that approves a request is now called "Allow once". #4931
+
+### Fixed
+
+- Chat: An answer cut off at the model's length limit is kept and marked as unfinished, and where no sources are connected you can continue it with one click. #4885
+- Chat: A question sent right after you changed the connected sources is no longer refused; it waits for the change and is then sent. #4931
+- Coding Workbench: Time a run is paused, or waits for you to trust project scripts or to allow a run without the sandbox, no longer counts against its time limit. #4883
+- Coding Workbench: A run that keeps asking after its budget is used up now ends and names the budget. #4905
+- Coding Workbench: A Build run that changed nothing and used no tool says so also in the history. #4931
+- Coding Workbench: On macOS, a refused undo says why no file changed. #4931
+- Coding Workbench: On Windows, where there is no Undo, Keiko now says so after a turn that changed files. #4931
+- Knowledge Pods: The re-index offered after an update now moves a pod to your current search model, so it can answer again. #4885
+- Knowledge Pods: A review of a very long document without line breaks no longer slows Keiko down. #4947
+- General: After Keiko restarts, the workspace and relationship views reconnect together instead of each showing its own refusal. #4905
+
+### Known limits
+
+- On Linux, Keiko from npm has no Coding Workbench; it runs on Windows (x64) and macOS. #4974
+- On Windows, the first Workbench task after Keiko starts takes about 5 seconds longer to begin than in 1.9.1: on average about 23 instead of 19 seconds, measured with five Workbenches starting at once, on the same five Windows 11 test computers with 1.9.1 and 1.10.0 (19 runs). The cause is not proven yet. #4931
+- In the Git window, pushing a branch and creating or changing a pull request work only while exactly one Coding Workbench task is running, and only in the folder of that task. After the task has ended, push with your usual Git program. #4931
+- On Windows without a container runtime, `keiko verify` checks a private copy of the project: files a build writes are not kept. #4842
+- When you change the model for new Chats in another browser window, Settings shows it only after you open or reload Settings again. #4842
+- Chat: The chat history lists the chats of one folder only, normally the folder you opened last. Chats of your other folders are missing from the list, but they are not deleted. #5002
+
 ## 1.10.1
 
 ### Before you update

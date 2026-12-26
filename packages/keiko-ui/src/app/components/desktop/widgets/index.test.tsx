@@ -19,6 +19,12 @@ vi.mock("./BoundRootTarget", async (importOriginal) => {
   return await importOriginal<typeof import("./BoundRootTarget")>();
 });
 
+const repositoryHostsModuleLoaded = vi.hoisted(() => vi.fn());
+vi.mock("./repositoryHosts", async (importOriginal) => {
+  repositoryHostsModuleLoaded();
+  return await importOriginal<typeof import("./repositoryHosts")>();
+});
+
 const connectedSourcesModuleLoaded = vi.hoisted(() => vi.fn());
 vi.mock("./quality-intelligence/connectedSources", async (importOriginal) => {
   connectedSourcesModuleLoaded();
@@ -655,6 +661,7 @@ vi.mock("../../../local-knowledge/connector-graph", () => ({
 
 import "./index";
 const boundRootModuleLoadsAtRegistryImport = boundRootModuleLoaded.mock.calls.length;
+const repositoryHostsLoadsAtRegistryImport = repositoryHostsModuleLoaded.mock.calls.length;
 const connectedSourcesModuleLoadsAtRegistryImport = connectedSourcesModuleLoaded.mock.calls.length;
 import {
   assertWindowRenderRegistryComplete,
@@ -748,6 +755,8 @@ describe("workspace widget renderer registry", () => {
 
   it("defers the real root picker until its window opens and keeps children unmounted while loading", async () => {
     expect(boundRootModuleLoadsAtRegistryImport).toBe(0);
+    // The first load stays free of the repository-root windows and their helpers.
+    expect(repositoryHostsLoadsAtRegistryImport).toBe(0);
     render(<>{WIN_TYPES.governedPullRequest.render({ projectPath: "/repo" }, makeCtx())}</>);
     await waitFor(() => expect(boundRootModuleLoaded).toHaveBeenCalledTimes(1));
   });

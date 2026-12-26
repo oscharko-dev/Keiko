@@ -5991,6 +5991,12 @@
               "required": false
             },
             {
+              "name": "cutReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "draftReceiptCount",
               "type": "integer",
               "dataClass": "count",
@@ -6626,6 +6632,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "reachedBackRows",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "stampMemo",
@@ -13292,6 +13304,12 @@
               "required": true
             },
             {
+              "name": "replacedAgentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
@@ -16181,6 +16199,12 @@
               "required": false
             },
             {
+              "name": "refusedCallCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "refusedServerCount",
               "type": "integer",
               "dataClass": "count",
@@ -16743,6 +16767,12 @@
             },
             {
               "name": "authorityReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "editRefusal",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
@@ -19682,6 +19712,12 @@
               "name": "modelTurnCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "noToolsUsed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -24550,6 +24586,7 @@
           "search.connected-context.metadata-unavailable",
           "search.connected-context.selection-details",
           "search.connected-context.source-details",
+          "search.grounded.source-delivered",
           "search.symbol-line.unavailable"
         ],
         "end": [
@@ -24606,6 +24643,10 @@
           "mode": "correlation"
         },
         {
+          "op": "search.grounded.source-delivered",
+          "mode": "correlation"
+        },
+        {
           "op": "search.symbol-line.unavailable",
           "mode": "correlation"
         }
@@ -24622,6 +24663,7 @@
         "search.connected-context.selection-details",
         "search.connected-context.source-details",
         "search.connected-context.started",
+        "search.grounded.source-delivered",
         "search.symbol-line.unavailable"
       ],
       "replayReferences": [],
@@ -26789,6 +26831,42 @@
             "causeChain": false
           },
           "proofIds": ["search.connected-context.started.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "search.grounded.source-delivered",
+          "owner": "keiko-server",
+          "category": "search",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "passages",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "sequence",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "sourceKind",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["search.grounded.source-delivered.line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -35988,21 +36066,67 @@
       "lifecycleTransitions": ["state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["gateway.setup.target.accepted"],
+        "state": ["gateway.certificate.checked", "gateway.setup.target.accepted"],
         "end": [],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
         {
+          "op": "gateway.certificate.checked",
+          "mode": "correlation"
+        },
+        {
           "op": "gateway.setup.target.accepted",
           "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["gateway.setup.target.accepted"],
+      "resourceSignals": ["gateway.certificate.checked", "gateway.setup.target.accepted"],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "gateway.certificate.checked",
+          "owner": "keiko-server",
+          "category": "gateway",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "certificateCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "certificateDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": false
+            },
+            {
+              "name": "stage",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "verdict",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["gateway.certificate.checked.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "gateway.setup.target.accepted",
           "owner": "keiko-server",

@@ -28,6 +28,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import type {
+  CodingToolBudgetOutcome,
   CodingToolAuthorityPort,
   CodingToolFacade,
   CodingToolFacadeOptions,
@@ -154,6 +155,8 @@ export interface CodingToolAuthorityContext {
   readonly runId?: string | undefined;
   readonly envelopeDigest?: string | undefined;
   readonly authorityExpiresAt?: string | undefined;
+  /** The run's expiry as it stands now; a pause moves it while a call is in flight. */
+  readonly readAuthorityExpiresAt?: (() => string) | undefined;
   // F8 (#3413): threads this run's correlation id into the tool-catalog.* lifecycle log lines the
   // catalog facade bridge emits. productionManagedWorktreeTools.ts's context provider now populates
   // this from `input.authorityRef.runId`, so those lines join the run's own activity log.
@@ -574,6 +577,19 @@ function materializedPatchIdentity(identity: string): string {
   return `materialized-patch:${createHash("sha256").update(identity, "utf8").digest("hex")}`;
 }
 
+// A binding admitted before a pause names the same run after it, so it reads the run's expiry live.
+function expiryOfBinding(
+  admitted: string,
+  current: (() => string) | undefined,
+): { readonly expiresAt: string } {
+  if (current === undefined) return { expiresAt: admitted };
+  return {
+    get expiresAt(): string {
+      return current();
+    },
+  };
+}
+
 function producerBinding(
   context: CodingToolAuthorityContext,
 ): CodingToolProducerBinding | undefined {
@@ -586,12 +602,53 @@ function producerBinding(
   ) {
     return undefined;
   }
-  return {
+  const binding = {
     runId: context.runId,
     envelopeDigest: context.envelopeDigest,
     ...projectedWorkspace(context.liveFacts.binding),
-    expiresAt: context.authorityExpiresAt,
   };
+  return Object.defineProperties(
+    binding,
+    Object.getOwnPropertyDescriptors(
+      expiryOfBinding(context.authorityExpiresAt, context.readAuthorityExpiresAt),
+    ),
+  ) as CodingToolProducerBinding;
+}
+
+// Every delegation of a run's facade, whichever path asks, answers its budget here, so a run that
+// only goes on asking after its budget is used up can be ended (FU-1220-01.1).
+function budgetObservedAuthority(
+  authority: Parameters<typeof createRuntimeCodingToolFacade>[0],
+  observe: ((outcome: CodingToolBudgetOutcome) => void) | undefined,
+): Parameters<typeof createRuntimeCodingToolFacade>[0] &
+  Partial<Pick<CodingRuntimeAuthorityService, "delegationFits">> {
+  if (observe === undefined) return authority;
+  const fits = (authority as Partial<Pick<CodingRuntimeAuthorityService, "delegationFits">>)
+    .delegationFits;
+  // An admission matters only after a refusal: it ends that streak.
+  let refusing = false;
+  return {
+    resolveCapabilityForDelegation: (
+      input,
+    ): ReturnType<CodingRuntimeAuthorityService["resolveCapabilityForDelegation"]> => {
+      const resolution = authority.resolveCapabilityForDelegation(input);
+      const exhausted = !resolution.ok && resolution.reason === "authority-budget-exceeded";
+      if (exhausted || (resolution.ok && refusing)) {
+        refusing = exhausted;
+        observe({ kind: "budget", source: "authority", refused: exhausted });
+      }
+      return resolution;
+    },
+    revalidateCapabilityForMutation: (input) => authority.revalidateCapabilityForMutation(input),
+    ...(fits === undefined ? {} : { delegationFits: fits.bind(authority) }),
+  };
+}
+
+function observedDelegate(
+  ports: CodingToolGovernedPorts,
+  { ciRepairBudget, observeEditOutcome }: RuntimeCodingToolFacadeOptions,
+): ReturnType<typeof createCodingToolGovernedDelegate> {
+  return createCodingToolGovernedDelegate(ports, ciRepairBudget, undefined, observeEditOutcome);
 }
 
 export function createRuntimeCodingToolFacade(
@@ -604,6 +661,7 @@ export function createRuntimeCodingToolFacade(
   options: RuntimeCodingToolFacadeOptions = {},
 ): CodingToolFacade {
   const configuration = { ...options };
+  authority = budgetObservedAuthority(authority, configuration.observeEditOutcome);
   const activityLog = configuration.catalogActivityLog ?? processServerLogSink();
   const nativeOptions = withInvocationContext(configuration, context);
   const authorityPort = createCodingToolAuthorityPort(authority, context, {
@@ -619,7 +677,7 @@ export function createRuntimeCodingToolFacade(
   const facade = createCodingToolFacade(
     {
       authority: authorityPort,
-      delegate: createCodingToolGovernedDelegate(governedPorts, configuration.ciRepairBudget),
+      delegate: observedDelegate(governedPorts, configuration),
     },
     {
       ...configuration,

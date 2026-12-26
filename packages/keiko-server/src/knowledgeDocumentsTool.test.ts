@@ -1,3 +1,6 @@
+import { reportKnowledgeToolDelivery } from "./chat-source-delivery-knowledge.js";
+import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
+import { bindSourceDeliveryReporter } from "./chat-source-delivery-store.js";
 import {
   deriveRequirementInventory,
   REQUIREMENT_DOCUMENT_SCOPE_LENGTH,
@@ -2261,5 +2264,112 @@ describe("a follow-up search reads the Pods as the first answer does (#4885)", (
 
     expect(result).toMatchObject({ outcome: "failed", reason: "source-changed" });
     expect(asked).toEqual([]);
+  });
+});
+
+describe("what the model reads moves the source's connection", () => {
+  function reads(correlationId: string): { source: unknown; passages: number }[] {
+    const seen: { source: unknown; passages: number }[] = [];
+    bindSourceDeliveryReporter(correlationId, (source, passages) =>
+      seen.push({ source, passages }),
+    );
+    return seen;
+  }
+
+  it("reports a read window and a search for the Pod it came from, and no inventory", async () => {
+    const f = await fixture();
+    const override = { correlationId: "delivery-documents" };
+    const args = await documentArgs(f);
+    const seen = reads("delivery-documents");
+    const pod = { kind: "capsule", id: f.capsuleIds[0] };
+
+    await call(f, "knowledge.documents", { view: "inventory" }, override);
+    expect(seen).toEqual([]);
+    await call(f, "knowledge.documents", { view: "read", ...args }, override);
+    expect(seen).toEqual([{ source: pod, passages: 1 }]);
+    await call(f, "knowledge.requirements", {}, override);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]?.source).toEqual(pod);
+    expect(seen[1]?.passages).toBeGreaterThan(0);
+  });
+
+  it("reports searches, but no list of documents and no review from its cache", async () => {
+    const f = await fixture();
+    const override = { correlationId: "delivery-views" };
+    const args = await documentArgs(f);
+    const seen = reads("delivery-views");
+
+    await call(f, "knowledge.requirements", { view: "documents" }, override);
+    expect(seen).toEqual([]);
+    await call(f, "knowledge.documents", { view: "search", query: "Schadenmeldungen" }, override);
+    expect(seen).toHaveLength(1);
+    const generated = vi.fn(() => Promise.resolve(response({ complete: true, findings: [] })));
+    Object.assign(f.deps, { modelPortFactory: () => ({ call: generated }) });
+    for (const passages of [2, 2]) {
+      // The first review reads the window; the second is served from its cache.
+      expect(await call(f, "knowledge.review", args, override)).toMatchObject({
+        outcome: "succeeded",
+      });
+      expect(seen).toHaveLength(passages);
+    }
+  });
+
+  it("keeps the read when the report fails, and records why", async () => {
+    const f = await fixture();
+    const args = await documentArgs(f);
+    const record = vi.fn();
+    Object.assign(f.deps, { diagnostics: { record } });
+    bindSourceDeliveryReporter("delivery-fault", () => {
+      throw new Error("no window");
+    });
+
+    const read = await call(
+      f,
+      "knowledge.documents",
+      { view: "read", ...args },
+      { correlationId: "delivery-fault" },
+    );
+
+    expect(read.outcome).toBe("succeeded");
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: "chat.source-delivery.report",
+        correlationId: "delivery-fault",
+      }),
+    );
+  });
+
+  it("does not count a passage whose text was withheld", async () => {
+    const f = await fixture();
+    const documentScope = (await documentArgs(f)).documentScope as string;
+    const seen = reads("delivery-withheld");
+    const reader = { chatId: context(f, {}).chatId, correlationId: "delivery-withheld" };
+    const store = openKnowledgeStoreForDeps(f.deps, { recover: false });
+
+    reportKnowledgeToolDelivery(f.deps, store.store, reader, {
+      outcome: "succeeded",
+      view: "retrieve",
+      items: [
+        { documentScope, sourceUnavailable: true },
+        { documentScope, text: "" },
+      ],
+    });
+    store.close();
+
+    expect(seen).toEqual([]);
+  });
+
+  it("reports nothing for a refused read", async () => {
+    const f = await fixture();
+    const seen = reads("delivery-refused");
+
+    await call(
+      f,
+      "knowledge.documents",
+      { view: "read", documentScope: "nope", revisionDigest: "0".repeat(64) },
+      { correlationId: "delivery-refused" },
+    );
+
+    expect(seen).toEqual([]);
   });
 });

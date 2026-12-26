@@ -1,6 +1,7 @@
+import { CHAT_CUT_ANSWERS_COLUMN } from "./chatCutAnswers.js";
 import { decodeStoredDocumentContext, encodeStoredDocumentContext } from "./chatDocumentContext.js";
 import { projectChatToolMutationHistory } from "./chatToolMutationProjection.js";
-import { decodeChatToolTranscriptForHistory } from "./chatToolTranscript.js";
+import { decodeChatToolTranscriptForHistory, withChatCutAnswers } from "./chatToolTranscript.js";
 import { listedTurnImages } from "./chatTurnImages.js";
 // ADR-0013 — chat_messages CRUD. shortResult is redacted+truncated to ≤ MAX_SHORT_RESULT before persist.
 // Issue #66 adds:
@@ -27,6 +28,7 @@ import type {
   WorkflowStatus,
   GatewayHistoryVisitor,
   ChatMessagePage,
+  CutQuestion,
 } from "./types.js";
 import { invalidRequest, notFound, UiStoreError } from "./errors.js";
 
@@ -63,6 +65,7 @@ interface MessageRow {
   readonly client_turn_content_digest: string | null;
   readonly assistant_response_versions_json: string | null;
   readonly tool_transcript_json: string | null;
+  readonly cut_answers_json: string;
   readonly document_context_json: string | null;
   readonly turn_images_json: string | null;
 }
@@ -223,7 +226,8 @@ function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
     groundedAnswer,
     documentContext,
     attachments: sentAttachments(row, documentContext),
-    toolTranscript: history.transcript,
+    // Only user turns have cut records, so the column reads as empty on any other row.
+    toolTranscript: withChatCutAnswers(row.cut_answers_json, history.transcript),
   };
   return projectChatToolMutationHistory(
     db,
@@ -235,7 +239,8 @@ function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
 }
 
 const COLUMNS =
-  "id, chat_id, role, content, timestamp, run_id, workflow_id, workflow_status, short_result, task_type, grounded_answer_json, grounded_preview_citations_json, client_turn_id, client_turn_state, client_turn_content_digest, assistant_response_versions_json, tool_transcript_json, document_context_json, turn_images_json";
+  "id, chat_id, role, content, timestamp, run_id, workflow_id, workflow_status, short_result, task_type, grounded_answer_json, grounded_preview_citations_json, client_turn_id, client_turn_state, client_turn_content_digest, assistant_response_versions_json, tool_transcript_json, document_context_json, turn_images_json, " +
+  CHAT_CUT_ANSWERS_COLUMN;
 
 const SQL_LIST = `SELECT ${COLUMNS} FROM chat_messages WHERE chat_id = ? ORDER BY timestamp ASC, rowid ASC`;
 const SQL_LIST_LIMITED = `
@@ -262,6 +267,13 @@ WHERE chat_id = ?
   AND (timestamp < ? OR (timestamp = ? AND rowid < ?))
 ORDER BY timestamp DESC, rowid DESC
 LIMIT ?`;
+const SQL_LIST_CUT_QUESTIONS = `
+SELECT id, ${CHAT_CUT_ANSWERS_COLUMN}
+FROM chat_messages
+WHERE chat_id = ? AND role = 'user'
+  AND EXISTS (SELECT 1 FROM chat_answer_cuts WHERE message_id = chat_messages.id)
+  AND (timestamp, rowid) < (SELECT timestamp, rowid FROM chat_messages WHERE id = ? AND chat_id = ?)
+ORDER BY timestamp ASC, rowid ASC`;
 const SQL_LIST_PREFIX_LIMITED = `${SQL_LIST} LIMIT ?`;
 const SQL_COUNT = "SELECT COUNT(*) AS count FROM chat_messages WHERE chat_id = ?";
 const SQL_LATEST_MESSAGE_ID = `
@@ -481,6 +493,19 @@ export function listRecentMessageRows(
     ) as unknown as MessageRow[];
   rows.reverse();
   return rows.map((row) => rowToMessage(db, row));
+}
+
+/** The questions before a row that record an answer of theirs as cut, oldest first. */
+export function listCutQuestions(
+  db: DatabaseSync,
+  chatId: string,
+  beforeId: string,
+): readonly CutQuestion[] {
+  const rows = db.prepare(SQL_LIST_CUT_QUESTIONS).all(chatId, beforeId, chatId);
+  return (rows as unknown as Pick<MessageRow, "id" | "cut_answers_json">[]).map((row) => ({
+    id: row.id,
+    cutAnswers: withChatCutAnswers(row.cut_answers_json, undefined)?.cutAnswers ?? [],
+  }));
 }
 
 /**

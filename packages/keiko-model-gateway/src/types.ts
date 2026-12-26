@@ -176,6 +176,12 @@ export interface RerankerConfig {
   readonly egress?: OutboundHttpEgressConfig | undefined;
 }
 
+export interface HostCertificate {
+  /** `host:port` of the HTTPS address, port always written; see `tlsAuthority`. */
+  readonly authority: string;
+  readonly caPath: string;
+}
+
 export interface OutboundHttpEgressConfig {
   /** Internal narrowing constraints; never parsed from environment or generic egress config. */
   readonly requiredTargetClass?: "public" | "private" | "loopback";
@@ -184,6 +190,12 @@ export interface OutboundHttpEgressConfig {
   readonly httpsProxy?: string | undefined;
   readonly noProxy?: readonly string[] | undefined;
   readonly caBundlePath?: string | undefined;
+  /**
+   * Set only on the egress of a model connection, from `GatewayConfig.gatewayCertificates`. Each is
+   * trusted in addition to the usual authorities, only for TLS to exactly that host and port, never
+   * for a proxy hop.
+   */
+  readonly hostCertificates?: readonly HostCertificate[] | undefined;
   readonly allowPrivateNetwork?: boolean | undefined;
   // Narrow, non-config-file, non-env-mapped opt-in set ONLY by the model-gateway setup route
   // after its own dedicated KEIKO_ALLOW_LINK_LOCAL_GATEWAY-gated check has already approved the
@@ -276,6 +288,11 @@ export interface GatewayConfig {
   // the Workbench can show it. Absent means "on"; with "off" the gateway still parses the
   // reasoning and discards it. Every other surface always discards it.
   readonly codingReasoningDisplay?: GatewayFeatureSwitch | undefined;
+  /**
+   * Company certificates a person added in model setup (FU-1224-06.15). They reach the model
+   * connections only: `egress`, which every other outbound tool reads, never carries them.
+   */
+  readonly gatewayCertificates?: readonly HostCertificate[] | undefined;
   readonly capabilities?: readonly ModelCapability[] | undefined;
   readonly grounding?: Partial<GroundingLimits> | undefined;
   readonly reranker?: RerankerConfig | undefined;

@@ -240,6 +240,25 @@ describe("connectedDocumentLines", () => {
     expect(lines.join("")).toBe(page);
   });
 
+  it("cuts after the last space of the second half of a window, later windows included", () => {
+    const early = "a".repeat(100);
+    const late = "b".repeat(899);
+    const tail = "d".repeat(100);
+    const lines = connectedDocumentLines(`${early} ${late} ${early} ${late} ${tail}`);
+    expect(lines).toEqual([`${early} ${late} `, `${early} ${late} `, tail]);
+    // A space in the first half only is no place to cut.
+    expect(connectedDocumentLines(`${early} ${"c".repeat(2000)}`)[0]).toHaveLength(1023);
+  });
+
+  // Sixteen million characters without a space. Looking back through the whole text for each of the
+  // sixteen thousand cuts takes far longer than the test limit; one window at a time takes a moment.
+  it("splits a long document without spaces in time that grows with its length", () => {
+    const text = "\u6587".repeat(16 * 1024 * 1024);
+    const lines = connectedDocumentLines(text);
+    expect(lines).toHaveLength(Math.ceil(text.length / 1023));
+    expect(lines.at(-1)).toHaveLength(text.length % 1023);
+  });
+
   it("never cuts a surrogate pair", () => {
     const lines = connectedDocumentLines("😀".repeat(1500));
     expect(lines.join("")).toBe("😀".repeat(1500));

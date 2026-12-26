@@ -617,3 +617,13 @@ describe("a Jira connection that waits for the person", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("JIRA_POD_UNSUPPORTED_VERSION");
   });
 });
+
+it.each([
+  ["GATEWAY_CONTEXT_OVERFLOW", "warn"],
+  ["GATEWAY_TIMEOUT", "danger"],
+])("shows %s in the %s level", (code, tone) => {
+  const { container } = render(
+    <ErrorNoticeFromError error={new ApiError(code, "Request failed", 0)} fallback="Failed." />,
+  );
+  expect(container.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe(tone);
+});

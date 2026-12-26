@@ -1,3 +1,4 @@
+import type { CodingToolEditOutcome } from "./codingToolFacadePorts.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +18,7 @@ import { EDITOR_AGENT_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runti
 
 import {
   createCodingToolAuthorityPort,
+  type CodingToolAuthorityContext,
   createCodingToolAuthorityPreview,
   createRuntimeCodingToolFacade,
 } from "./codingToolAuthorityPort.js";
@@ -219,6 +221,29 @@ describe("CodingToolAuthorityPort", () => {
       const port = createCodingToolAuthorityPort(authority, runtimeContext);
       expect(port.admit("capability", request).ok).toBe(expected);
     }
+  });
+
+  it("keeps a binding on the run's expiry when a pause moves it under a call (#4883)", () => {
+    const envelope = fullyAuthorizedEnvelope as CodingWorkbenchRuntimeAuthorityEnvelope;
+    const authority = {
+      revalidateCapabilityForMutation: vi.fn(() => ({ ok: true as const, envelope })),
+      resolveCapabilityForDelegation: vi.fn(() => ({ ok: true as const, envelope })),
+    };
+    let expiresAt: string = runtimeContext().authorityExpiresAt;
+    const context = (): CodingToolAuthorityContext => ({
+      ...runtimeContext(),
+      readAuthorityExpiresAt: (): string => expiresAt,
+    });
+    const admitted = createCodingToolAuthorityPort(authority, context).admit("capability", {
+      action: "skill",
+      skillId: "skl_a@1",
+      actionId: "skill-1",
+      idempotencyKey: "skill-1",
+    });
+    if (!admitted.ok) throw new Error("expected admission");
+
+    expiresAt = "2099-01-01T00:00:00.000Z";
+    expect(admitted.mutationGuard.binding?.expiresAt).toBe(expiresAt);
   });
 
   it("#3417: answers a delegated read's fit from the authority, and no when it cannot answer", () => {
@@ -836,6 +861,45 @@ describe("CodingToolAuthorityPort", () => {
       expect(resolveCapabilityForDelegation).not.toHaveBeenCalled();
     },
   );
+  it("reports every delegation's budget answer, so a looping program can be ended (FU-1220-01.1)", async () => {
+    const envelope = restrictedEnvelope({ effectiveMode: "autonomous-delivery" });
+    let exhausted = false;
+    const authority = {
+      revalidateCapabilityForMutation: vi.fn(() => ({ ok: true as const, envelope })),
+      resolveCapabilityForDelegation: vi.fn(() =>
+        exhausted
+          ? { ok: false as const, reason: "authority-budget-exceeded" as const }
+          : { ok: true as const, envelope },
+      ),
+    };
+    const observed: CodingToolEditOutcome[] = [];
+    const runtime = createRuntimeCodingToolFacade(authority, runtimeContext, governedPorts(), {
+      catalogActivityLog: createBufferedServerLogSink(),
+      disableCatalogBridge: true,
+      observeEditOutcome: (outcome) => observed.push(outcome),
+    });
+    const call = (id: string): Promise<unknown> =>
+      runtime.execute({
+        capability: "capability",
+        body: JSON.stringify({
+          action: "read",
+          actionId: id,
+          idempotencyKey: id,
+          relativePath: "src/a.ts",
+        }),
+      });
+
+    await call("admitted");
+    exhausted = true;
+    await call("refused-1");
+    await call("refused-2");
+
+    expect(observed.filter((outcome) => outcome.kind === "budget")).toEqual([
+      { kind: "budget", source: "authority", refused: true },
+      { kind: "budget", source: "authority", refused: true },
+    ]);
+  });
+
   it("emits body-free denial evidence when narrowed internet effects reach the facade", async () => {
     const envelope = restrictedEnvelope({ effectiveMode: "governed-assist" });
     const authority = {

@@ -40,6 +40,7 @@ import {
   KNOWLEDGE_POD_MODEL_USE_OPERATIONS,
   resolveKnowledgePodModelUsePolicy,
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
+import { sessionRead } from "./inflight-reads";
 
 // ---------------------------------------------------------------------------
 // Wire shapes
@@ -710,7 +711,7 @@ export interface CapsuleDetail {
 
 export async function fetchCapsuleDetail(
   capsuleId: KnowledgeCapsuleId,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof sessionRead = sessionRead,
 ): Promise<CapsuleDetail> {
   const path = `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}`;
   const res = await fetchImpl(path, {

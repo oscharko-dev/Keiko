@@ -108,7 +108,7 @@ test("autonomous closeout narrow viewport has no horizontal overflow @smoke", as
   await fixture.closeInformation();
   await page.getByLabel("Task instructions").fill("Close out the autonomous run safely");
   await page.getByRole("button", { name: "Start coding run" }).click();
-  await page.getByRole("button", { name: "Approve once" }).click();
+  await page.getByRole("button", { name: "Allow once" }).click();
   await expect(fixture.workbench).toHaveAttribute("data-state", "running");
   await page.getByRole("button", { name: "Stop run" }).click();
   await expect(fixture.workbench).toHaveAttribute("data-state", "recovery-required");

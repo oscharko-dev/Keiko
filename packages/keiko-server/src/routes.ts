@@ -165,6 +165,10 @@ import {
   handleGatewaySelectionCheck,
 } from "./gateway-readiness.js";
 import { handleApplyGatewayVerifiedCapabilities, handleGatewaySetup } from "./gateway-setup.js";
+import {
+  handleGatewayCertificate,
+  handleGetGatewayCertificate,
+} from "./gateway-certificate-route.js";
 import { GATEWAY_RETRIEVAL_SETTINGS_PATH } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
   handleGetGatewayRetrievalSettings,
@@ -707,6 +711,8 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
   { method: "POST", pattern: "/api/voice/speak/stream", handler: handleVoiceSpeakStream },
   { method: "POST", pattern: "/api/gateway/readiness", handler: handleGatewayReadiness },
   { method: "POST", pattern: "/api/gateway/setup", handler: handleGatewaySetup },
+  { method: "GET", pattern: "/api/gateway/certificate", handler: handleGetGatewayCertificate },
+  { method: "POST", pattern: "/api/gateway/certificate", handler: handleGatewayCertificate },
   {
     method: "GET",
     pattern: GATEWAY_RETRIEVAL_SETTINGS_PATH,

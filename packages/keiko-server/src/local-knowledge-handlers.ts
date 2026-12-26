@@ -533,7 +533,7 @@ async function resolveFullReindexModel(
 }
 
 // While a change of the search model is open, it alone moves pods from one model to another.
-function searchModelChangeOwnsPod(
+export function searchModelChangeOwnsPod(
   store: KnowledgeStore,
   capsule: KnowledgeCapsule,
   identity: EmbeddingModelIdentity,

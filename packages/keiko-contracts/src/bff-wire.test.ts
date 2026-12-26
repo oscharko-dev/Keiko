@@ -1,3 +1,4 @@
+import { chatCutAnswerReason, isChatCutAnswer, chatCutAnswerFingerprint } from "./bff-wire.js";
 // Unit tests for the GroundedAnswerContextPackSummary builder (Issue #187 / ADR-0022).
 // Each test mutates one field of a known-good fixture so failures point precisely at the
 // broken invariant; tests assert structural absence of leak vectors (scopeId, workspaceRoot,
@@ -1931,5 +1932,32 @@ describe("isChatToolContextElision", () => {
     ]) {
       expect(isChatToolContextElision(value)).toBe(false);
     }
+  });
+});
+
+describe("cut answer records (#4885)", () => {
+  const record = { reason: "length", answer: chatTurnEndAnswerFingerprint("part") } as const;
+
+  it("accepts only the closed reason, a fingerprint and no other key", () => {
+    expect(isChatCutAnswer(record)).toBe(true);
+    for (const bad of [
+      null,
+      "length",
+      { ...record, reason: "stop" },
+      { ...record, answer: "part" },
+      { ...record, text: "part" },
+    ])
+      expect(isChatCutAnswer(bad)).toBe(false);
+  });
+
+  it("reads the reason for the exact text only, as the store keeps it", () => {
+    // A cut can split an emoji; the store keeps the lone half as U+FFFD.
+    expect(chatCutAnswerFingerprint("part \uD83D")).toBe(chatCutAnswerFingerprint("part \uFFFD"));
+    expect(chatCutAnswerFingerprint("part \u{1F600}")).not.toBe(
+      chatCutAnswerFingerprint("part \uFFFD"),
+    );
+    expect(chatCutAnswerReason([record], "part")).toBe("length");
+    expect(chatCutAnswerReason([record], "part.")).toBeUndefined();
+    expect(chatCutAnswerReason(undefined, "part")).toBeUndefined();
   });
 });

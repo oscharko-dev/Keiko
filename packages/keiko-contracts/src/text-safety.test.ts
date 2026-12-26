@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   boundedFileName,
+  containsBidiOrZeroWidth,
   containsAbsolutePath,
   containsPseudoRoleMarker,
   hasControlCharacter,
@@ -30,6 +31,20 @@ const LS = String.fromCodePoint(0x2028); // LINE SEPARATOR (renders as \n in man
 const PS = String.fromCodePoint(0x2029); // PARAGRAPH SEPARATOR (renders as \n in many renderers)
 
 describe("stripUnsafeFormatChars (GRD-001)", () => {
+  it("removes exactly the listed classes, code point by code point", () => {
+    const wrong: number[] = [];
+    for (let cp = 0; cp <= 0x10ffff; cp += 1) {
+      const ch = String.fromCodePoint(cp);
+      const listed =
+        containsBidiOrZeroWidth(ch) ||
+        (hasControlCharacter(ch) && !"\t\n\r".includes(ch)) ||
+        cp === 0x2028 ||
+        cp === 0x2029;
+      if ((stripUnsafeFormatChars(ch) === "") !== listed) wrong.push(cp);
+    }
+    expect(wrong).toEqual([]);
+  });
+
   it("returns clean text byte-identical (no-op)", () => {
     const clean = "The Aurora cooling threshold is 27.4 degrees Celsius.";
     expect(stripUnsafeFormatChars(clean)).toBe(clean);

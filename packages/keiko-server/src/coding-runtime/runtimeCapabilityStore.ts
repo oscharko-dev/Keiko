@@ -34,6 +34,8 @@ export type RuntimeCapabilityResolution =
   | { readonly ok: false; readonly reason: "invalid" | "expired" | "revoked" };
 
 export interface RuntimeCapabilityStore {
+  /** Replaces the lifetime of a run\'s live capabilities, after a pause began or ended. */
+  readonly renewRun: (runId: string, expiresAtMs: number) => void;
   issue(binding: RuntimeCapabilityBinding): RuntimeCapabilityIssue;
   authenticate(capability: string, nowMs: number): RuntimeCapabilityResolution;
   resolve(input: RuntimeCapabilityResolutionInput): RuntimeCapabilityResolution;
@@ -127,6 +129,15 @@ class InMemoryRuntimeCapabilityStore implements RuntimeCapabilityDirectory {
       : { ok: false, reason: "invalid" };
   }
 
+  public renewRun(runId: string, expiresAtMs: number): void {
+    if (this.revokedRuns.has(runId) || !Number.isSafeInteger(expiresAtMs)) return;
+    for (const [hash, record] of this.records) {
+      if (record.binding.runId !== runId) continue;
+      const binding = Object.freeze({ ...record.binding, expiresAtMs });
+      this.records.set(hash, { ...record, binding });
+    }
+  }
+
   public revokeRun(runId: string): void {
     if (runId.length === 0) return;
     const expiry = [...this.records.values()]
@@ -159,6 +170,9 @@ export function capabilitiesForRun(
     },
     resolve: (input) =>
       input.runId === runId ? directory.resolve(input) : { ok: false, reason: "invalid" },
+    renewRun: (id, expiresAtMs): void => {
+      if (id === runId) directory.renewRun(id, expiresAtMs);
+    },
     revokeRun: (id): void => {
       if (id === runId) directory.revokeRun(id);
     },

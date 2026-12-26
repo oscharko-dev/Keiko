@@ -128,6 +128,10 @@ export function createProductionAuxiliaryPorts(
     ...input,
     secureWorkspaceTextRead: workspaceAuthorityCheckedRead(input),
   };
+  // A spread would keep the deadline of this moment; a pause moves it.
+  Object.defineProperty(authorizedInput, "authorityExpiresAt", {
+    get: () => input.authorityExpiresAt,
+  });
   const runner = createProductionReadOnlyChildRunner({
     modelPortFactory: input.modelPortFactory,
     secureWorkspaceTextRead: authorizedInput.secureWorkspaceTextRead,

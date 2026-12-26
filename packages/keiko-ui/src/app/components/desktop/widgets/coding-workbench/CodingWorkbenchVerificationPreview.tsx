@@ -26,7 +26,7 @@ function noteKey(
 }
 
 /**
- * What Approve runs for a governed verification (ADR-0124 D6): the command lines the runner would
+ * What "Allow once" runs for a governed verification (ADR-0124 D6): the command lines the runner would
  * run, shown as text on the authenticated review channel's projection. Never empty: a targeted
  * test, an unresolved package or a failed lookup each say so in a plain sentence, and Approve is
  * never blocked by the lookup, because the kind of check is still named on the card.

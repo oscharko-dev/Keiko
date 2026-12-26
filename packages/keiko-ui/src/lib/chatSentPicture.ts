@@ -1,6 +1,7 @@
 import { CORRELATION_HEADER, newClientCorrelationId } from "./bff-correlation";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { clientErrorEvidence } from "./client-error-evidence";
+import { sessionRead } from "./inflight-reads";
 
 /** Where the server serves the picture of one sent question while it still holds it. */
 export function chatPictureAddress(messageId: string, imageId: string): string {
@@ -16,7 +17,7 @@ export function chatPictureAddress(messageId: string, imageId: string): string {
 export async function chatPictureHeld(address: string): Promise<boolean> {
   const correlationId = newClientCorrelationId();
   try {
-    const { ok, status, body } = await fetch(address, {
+    const { ok, status, body } = await sessionRead(address, {
       cache: "no-store",
       headers: { [CORRELATION_HEADER]: correlationId },
     });

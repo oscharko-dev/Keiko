@@ -1,4 +1,5 @@
 import type { CodingAppSessionModelProgress } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
+import { CODING_RUN_PAUSE_CREDIT_MAX_MS } from "./codingRunActiveClock.js";
 import type { ModelProgressStep } from "../chat-model-progress.js";
 import { createHash } from "node:crypto";
 import type {
@@ -570,6 +571,9 @@ export interface CodingSafeActivityProjection {
   // `correlationId` is the calling operation (a server shutdown); see the implementation.
   readonly purgeAll: (reason: CodingSafeActivityPurgeReason, correlationId?: string) => void;
   readonly markUnavailable: (runId: string) => void;
+  /** Retention stands still while the run is paused. */
+  readonly pauseExpiry: (runId: string) => void;
+  readonly resumeExpiry: (runId: string) => void;
   readonly interrupt: (runId: string, reason: "stop" | "takeover" | "run-ended") => void;
   readonly currentContent: (runId?: string) => CodingSafeActivityContent | null;
   /** A listed assistant answer's complete text, for Coding History; undefined when there is none. */
@@ -687,7 +691,9 @@ interface ProjectionEntry {
   readonly runId: string;
   readonly workspaceId: string;
   readonly workspaceIsCurrent: () => boolean;
-  readonly expiresAtMs: number;
+  expiresAtMs: number;
+  /** While the run is paused: when the pause began and what the expiry was then. */
+  pause?: { readonly atMs: number; readonly expiresAtMs: number } | undefined;
   readonly signalIds: Set<string>;
   readonly messageTurns: Map<string, string>;
   /** The message each tool row belongs to (callId to messageId), so a message leaves with its calls. */
@@ -1199,6 +1205,24 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
         if (this.subscribers.size === 0) this.subscriberRunId = undefined;
       },
     };
+  }
+
+  /** A pause is not part of the feed's retention, up to the run clock's own upper limit. */
+  public pauseExpiry(runId: string): void {
+    const entry = this.liveEntry(runId);
+    if (entry === undefined || entry.pause !== undefined) return;
+    entry.pause = { atMs: this.now(), expiresAtMs: entry.expiresAtMs };
+    entry.expiresAtMs += CODING_RUN_PAUSE_CREDIT_MAX_MS;
+    this.scheduleExpiry(entry);
+  }
+
+  public resumeExpiry(runId: string): void {
+    const entry = this.liveEntry(runId);
+    if (entry?.pause === undefined) return;
+    const pausedMs = Math.min(CODING_RUN_PAUSE_CREDIT_MAX_MS, this.now() - entry.pause.atMs);
+    entry.expiresAtMs = entry.pause.expiresAtMs + pausedMs;
+    entry.pause = undefined;
+    this.scheduleExpiry(entry);
   }
 
   private liveEntry(runId?: string): ProjectionEntry | undefined {

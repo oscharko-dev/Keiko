@@ -1,3 +1,4 @@
+import { replacedAgentModelsText } from "./CodingRunAgentModelsNotice";
 import { refusedProjectAgentsText } from "./CodingRunProjectAgentsNotice";
 import { openUnprotectedQuestion } from "@/lib/unprotected-choice";
 import { gatewayVerificationContradictsReadiness } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
@@ -595,14 +596,21 @@ export function eventTitle(
     : runStateLabel(event.state, t);
 }
 
-// U-53: how many repository agent models the run did not use, as a count with the reason.
+// U-53: the agents that run on another model, by name, and how many settings name no agent of the run.
 function eventAgentModelsDetail(
   event: CodingWorkbenchRuntimeSseEvent,
   t: CodingWorkbenchTranslate,
 ): string {
   if (event.kind !== "runtime-event" || event.eventKind !== "native-agent-models-refused")
     return "";
-  const count = event.refusedAgentModelCount ?? 0;
+  const replaced = replacedAgentModelsText(event.replacedAgentModels ?? [], t);
+  return [replaced, unusedAgentModelsText(event.refusedAgentModelCount ?? 0, t)]
+    .filter((part) => part.length > 0)
+    .join(" ");
+}
+
+function unusedAgentModelsText(count: number, t: CodingWorkbenchTranslate): string {
+  if (count === 0) return "";
   return count === 1
     ? t("codingWorkbench.event.agentModelsRefused.one")
     : t("codingWorkbench.event.agentModelsRefused", { count });
@@ -657,6 +665,7 @@ const NAMED_RUN_FAILURES = [
   "verification-not-evidenced",
   "edits-blocked",
   "edit-retries-exhausted",
+  "authority-budget-exceeded",
   "invalid-intent",
   "workspace-unqualified",
   "runtime-supervisor-grants-acl",
@@ -768,6 +777,7 @@ const MODEL_STEP_FAILURES = [
   "output-exhausted",
   "empty-answer",
   "invalid-tool-call",
+  "context-overflow",
 ] as const;
 
 /** Why a model step failed and what helps, for the codes that have a sentence of their own. */
@@ -1322,6 +1332,25 @@ function startRefusalSummaryKey(
   );
 }
 
+// A refused undo or restore is not a refused start: it says why no file changed.
+function revertRefusalKey(
+  mutationError: CodingWorkbenchClientError,
+  operation: CodingWorkbenchMutationKind | null,
+): CodingWorkbenchMessageKey | undefined {
+  if (operation !== "revert" || mutationError.code !== "CODING_RUNTIME_INVALID_INTENT")
+    return undefined;
+  return `codingWorkbench.revert.refused.${mutationError.revertRefusalReason ?? "other"}`;
+}
+
+// messages.html: an undo that can't work is a calm hint; nothing failed and nothing waits.
+function mutationTone(
+  mutationError: CodingWorkbenchClientError,
+  operation: CodingWorkbenchMutationKind | null,
+): WorkbenchNoticeTone {
+  if (revertRefusalKey(mutationError, operation) !== undefined) return "hint";
+  return workbenchRunRefusalTone(mutationError.code) ?? "error";
+}
+
 function mutationFailureAlert(
   mutationError: CodingWorkbenchClientError,
   operation: CodingWorkbenchMutationKind | null,
@@ -1339,6 +1368,8 @@ function mutationFailureAlert(
   if (mutationError.widenedSelectionField !== undefined) {
     return actionFailureAlert("codingWorkbench.alert.startRefusedRetryWidened", mutationError, t);
   }
+  const revertKey = revertRefusalKey(mutationError, operation);
+  if (revertKey !== undefined) return actionFailureAlert(revertKey, mutationError, t);
   return actionFailureAlert(
     startRefusalSummaryKey(mutationError.code, operation, mutationError.modelRefusalReason),
     mutationError,
@@ -1365,7 +1396,7 @@ export function visibleWorkbenchNotice(
   if (mutationError) {
     return {
       message: mutationFailureAlert(mutationError, state.mutation.kind, t, checkoutBranchChangedTo),
-      tone: workbenchRunRefusalTone(mutationError.code) ?? "error",
+      tone: mutationTone(mutationError, state.mutation.kind),
       failure: mutationError,
     };
   }

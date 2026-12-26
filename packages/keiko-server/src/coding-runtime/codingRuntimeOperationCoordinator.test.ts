@@ -1683,31 +1683,38 @@ describe("CodingRuntimeOperationCoordinator turn revert", () => {
   });
 
   it.each([
-    ["already-staged", "invalid-intent"],
-    ["nothing-staged", "invalid-intent"],
-    ["nothing-to-undo", "invalid-intent"],
-    ["turn-boundary-missing", "invalid-intent"],
-    ["unsupported", "invalid-intent"],
-    ["workspace-changed", "invalid-intent"],
-    ["not-admitted", "authority-resolution-failed"],
-    ["interrupt-failed", "runtime-failed"],
-    ["revert-failed", "runtime-failed"],
-    ["run-unavailable", "runtime-failed"],
-    ["turn-blocked", "runtime-failed"],
-  ] as const)("answers the refusal %s as %s and releases the request id", async (reason, code) => {
-    let answer: Awaited<ReturnType<Revert>> = { ok: false, reason };
-    const taskDispatcher = withRevert(() => Promise.resolve(answer));
-    const subject = coordinator({ taskDispatcher });
+    ["already-staged", "invalid-intent", "nothing-left"],
+    ["nothing-staged", "invalid-intent", "nothing-left"],
+    ["nothing-to-undo", "invalid-intent", "nothing-left"],
+    ["turn-boundary-missing", "invalid-intent", "not-possible"],
+    ["unsupported", "invalid-intent", "not-possible"],
+    ["workspace-changed", "invalid-intent", "files-changed"],
+    ["index-changed", "invalid-intent", "index-changed"],
+    ["not-admitted", "authority-resolution-failed", undefined],
+    ["interrupt-failed", "runtime-failed", undefined],
+    ["revert-failed", "runtime-failed", undefined],
+    ["run-unavailable", "runtime-failed", undefined],
+    ["turn-blocked", "runtime-failed", undefined],
+  ] as const)(
+    "answers the refusal %s as %s and releases the request id",
+    async (reason, code, said) => {
+      let answer: Awaited<ReturnType<Revert>> = { ok: false, reason };
+      const taskDispatcher = withRevert(() => Promise.resolve(answer));
+      const subject = coordinator({ taskDispatcher });
 
-    await expect(subject.submitRevert("run-1", revertBody())).resolves.toEqual({
-      ok: false,
-      failureCode: code,
-    });
+      await expect(subject.submitRevert("run-1", revertBody())).resolves.toEqual({
+        ok: false,
+        failureCode: code,
+        ...(said === undefined ? {} : { revertRefusalReason: said }),
+      });
 
-    // The refusal released the reservation: the same request id is admitted once it can succeed.
-    answer = applied();
-    await expect(subject.submitRevert("run-1", revertBody())).resolves.toMatchObject({ ok: true });
-  });
+      // The refusal released the reservation: the same request id is admitted once it can succeed.
+      answer = applied();
+      await expect(subject.submitRevert("run-1", revertBody())).resolves.toMatchObject({
+        ok: true,
+      });
+    },
+  );
 
   it("keeps the run alive when an undo stops its turn: the cancelled outcome is dropped", async () => {
     const settleTask = vi.fn();

@@ -676,6 +676,12 @@ operation and the serialized mutation correlation.
 failure emits WARN with the existing closed `errorKind` header and bounded `errorClass`, `frames`
 and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-free.
 
+`search.grounded.source-delivered` records, under the request's correlation id, one delivery of a
+connected source to an open grounded request: `sourceKind` (`folder`, `capsule`, `capsule-set`),
+`passages` and the `sequence` within the request. It covers the searches of the answer and what the
+model reads through the Knowledge Pod and folder tools; a list of names, a withheld passage and a
+cached review record nothing. The window reads the same deliveries to move the source's connection.
+
 ## Bounded git reads
 
 `chat.git.read` records the selected repository view, its outcome and the returned byte count
@@ -1166,6 +1172,17 @@ Restore reservation prevented release of the tool call. Known edit targets can p
 disjoint files. An admitted command with unknown targets holds the entire checkout until the
 host proves its process tree has exited. The event carries the requesting run's correlation
 and omits the path and the peer's identity.
+`file-changed` means that a file named by an edit was not the one the change was computed from, or
+could no longer be read: found before the question (then nobody was asked, and no
+`coding-runtime.approval.decided` line follows for its `requestId`) or after the approval. The edit
+was refused and nothing was written. `nothing-to-review` also covers an edit that was never asked
+because its change could not be shown whole and true. `editRefusal` names the reason of both:
+`changed`; `no-change` (the edit does not apply), `no-file` (no file and no folder at the path, or a link to a folder),
+`not-showable` (too large, too many files or no readable diff), `occupied` (a new or moved file would replace one that
+exists), `unfaithful` (the shown lines are not the file's), `unreadable` (no UTF-8 text, or larger than
+64 MiB), `reindented` (any change of the `patch` tool, whose diff leaves out the indentation) or
+`byte-order-mark` (the content adds one that no shown line contains). The change itself is shown on
+the approval review only and never reaches the line, which keeps `patchBytes` and counts.
 A read or list of an accepted external reference that the same call's approved
 `external_directory` card already named (exactly that target, still inside the approved directory)
 is recorded with `effect` `ask`, `outcome` `approved`, `approvalCarried` `external-directory` and no
@@ -1468,7 +1485,8 @@ bridge registration
 (`bridge-registration-refused` with the closed `refusal` `root-boundary` or `lease`, under the
 refused request's correlation and the run as parent; #4117) and a diff that switched to the
 windowed review (`diff-windowed` with the closed `surface` `changeset-review`, `run-changes`,
-`answer-diff` or `tool-diff` (a file-change tool call's diff in the run timeline), and `fileCount`, `totalLineCount`, `totalByteCount`; once per diff, not per page turn;
+`answer-diff`, `tool-diff` (a file-change tool call's diff in the run timeline) or `approval-diff`
+(the change on a decision card), and `fileCount`, `totalLineCount`, `totalByteCount`; once per diff, not per page turn;
 never a path or diff text; #4108). An unpaired window names the missing pairing once, in the
 run status sentence, and holds its secondary notices until it is paired; each hold is recorded as
 `notice-held` with the closed `notice` (`task-session`, `skills`, `mcp`, `activity`, `questions`,
@@ -1651,6 +1669,11 @@ can also record a confirmed missing executable after discovery. `ReaderLaunchRef
 the operating system refused to create the reader and point-of-use verification still passed.
 The refusal applies to this request only. `ReaderProbeWaiting` means the request used the
 contained descriptor while the Windows probe remained under observation.
+`ReaderWithoutListing` means the Windows reader works but lists no folder, and the server looked into
+one itself for the notice that names what a run leaves out. That lookup, also under `ReaderMissing` or
+`ReaderPolicyRefused` where the reader is absent, records `LIST_READ` or
+`LIST_REFUSED` for each of the few item folders; a folder the project does not have is `LIST_REFUSED`
+without a suffix, which is routine.
 On Windows, `ReaderProbeNoReply` and `ReaderProbeWrongReply` describe the definite verdict
 of the probe that sends no file request. The shared start check records `SLOW` after 5 seconds without
 an answer, `WAITING` at its 60 second limit, `READY` after a valid answer, and a body-free exit code for an unrecognized program.
@@ -2278,7 +2301,9 @@ delivered than offered means the prompt's part for documents had no room for the
 answer's receipt says so. A regeneration refused because an image of its question is gone records
 `chat.regeneration.rejected` with the reason `attachments-unavailable`; `attachments-unsupported`
 means that the chosen model cannot take what the question carries. When a person loads earlier
-messages, `chat.messages.projected` carries `earlierRemaining`.
+messages, `chat.messages.projected` carries `earlierRemaining`. A page that was led further back to reach the
+question of an answer cut at the length limit carries `reachedBackRows`, also on the newest page,
+which then has no `earlierRemaining`.
 
 Gateway admission additionally records `imageCount`, optional `documentCount`, the selected
 `imageAccounting` rule, `imageReserveTokens`, `localPromptTokens`, `fallbackPromptTokens`, and,
@@ -2401,8 +2426,8 @@ limit, so a cut-off answer is read off the line instead of inferred from `comple
 finish (those fail elsewhere) and a stream that settled no answer; it is never a guessed `stop`.
 The same finish reaches the Coding Workbench timeline as a closed fact on the assistant message
 (`outputLimitReached`), read from the runtime message's finish, never from its text. The Workbench's
-"The model answered without using any tools" line is a display fact over the run's own feed (a
-settled Build run with no tool call) and writes nothing new.
+"The model answered without using any tools" line shows a stored fact of a settled Build run
+that called no tool; `coding-runtime.run.settled` carries it as `noToolsUsed`.
 
 `gateway.chat.failed` and `gateway.stream.failed` carry `callerEnded`. True means that Keiko's own
 caller ended the call, by a stop or by its own time limit, or that the call's time was already spent

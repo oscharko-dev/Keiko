@@ -108,6 +108,33 @@ function registeredExceptions(
   return new Map(register.exceptions.map(({ source, ...details }) => [source, details]));
 }
 
+// The dev server refuses a module whose `composes` names a class declared further down, and it then
+// never comes up; the static export accepts the same file.
+function composesBeforeDeclaration(source: string): readonly string[] {
+  const declared = new Set<string>();
+  const early: string[] = [];
+  postcss.parse(source).walkRules((rule) => {
+    rule.walkDecls("composes", (declaration) => {
+      if (/\s(?:from)\s/u.test(declaration.value)) return;
+      early.push(...declaration.value.split(/\s+/u).filter((name) => !declared.has(name)));
+    });
+    for (const match of rule.selector.matchAll(/\.([A-Za-z_][\w-]*)/gu))
+      declared.add(match[1] ?? "");
+  });
+  return early;
+}
+
+describe("CSS Module composition order", () => {
+  it("composes only classes declared earlier in the same module", () => {
+    const early = cssModulePaths(appDirectory).flatMap((path) =>
+      composesBeforeDeclaration(readFileSync(path, "utf8")).map(
+        (name) => `${relative(repositoryRoot, path).split(sep).join("/")}: ${name}`,
+      ),
+    );
+    expect(early).toEqual([]);
+  });
+});
+
 describe("Design-system styling exception register", () => {
   it("is a shrink-only, exhaustive inventory of CSS Module compatibility exceptions", () => {
     const register = exceptionRegister();

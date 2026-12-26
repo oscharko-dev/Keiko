@@ -942,7 +942,8 @@ points; they refine D5 and the section above, they do not widen any authority.
   server. Only a deadline the server let pass counts; a call that expired in Keiko's own
   declaration queue never asked the server (`isLocalDeadlineError`) and recycles nothing. Consecutive failures back off 5 s doubling to 60 s (the first reconnect is immediate); a
   call during backoff fails at once with the closed `backoff` code, recorded as
-  `coding-runtime.mcp-relay` `reconnect-backoff` / `server-hung-recycled`. A revoked relay binding
+  `coding-runtime.mcp-relay` `reconnect-backoff` / `server-hung-recycled`. Equal refusals of one
+  window write one line, then their number (`refusedCallCount`). A revoked relay binding
   answers `binding-revoked` with a fixed message when the caller proves the old capability. The
   shared connection of a bound server is started while the run launches. A harvested OAuth credential
   never replaces one with a later `expires`.

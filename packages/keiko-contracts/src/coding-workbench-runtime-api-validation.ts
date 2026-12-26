@@ -1,4 +1,7 @@
-import { isCodingWorkbenchRefusedProjectAgents } from "./coding-workbench.js";
+import {
+  isCodingWorkbenchRefusedProjectAgents,
+  isCodingWorkbenchReplacedAgentModels,
+} from "./coding-workbench.js";
 import { exactKeys, isRecord } from "./contract-validation-primitives.js";
 export { exactKeys, isRecord } from "./contract-validation-primitives.js";
 import {
@@ -95,6 +98,7 @@ export function sseEventKeys(kind: unknown): readonly string[] {
         "startingMcpServerCount",
         "refusedAgentModelCount",
         "refusedProjectAgents",
+        "replacedAgentModels",
       ]
     : [...common, "verificationGap"];
 }
@@ -124,6 +128,7 @@ export function validateSseEventFields(
   validateSseCountFact(value, errors, "native-mcp-starting-changed", "startingMcpServerCount");
   validateSseCountFact(value, errors, "native-agent-models-refused", "refusedAgentModelCount");
   validateSseProjectAgents(value, errors);
+  validateSseReplacedAgentModels(value, errors);
 }
 
 function validateSseProjectAgents(value: Record<string, unknown>, errors: string[]): void {
@@ -131,6 +136,14 @@ function validateSseProjectAgents(value: Record<string, unknown>, errors: string
   const agents = value.refusedProjectAgents;
   if (own ? !isCodingWorkbenchRefusedProjectAgents(agents) : agents !== undefined) {
     errors.push("refusedProjectAgents is invalid");
+  }
+}
+
+function validateSseReplacedAgentModels(value: Record<string, unknown>, errors: string[]): void {
+  const own = value.kind === "runtime-event" && value.eventKind === "native-agent-models-refused";
+  const models = value.replacedAgentModels;
+  if (own ? !isCodingWorkbenchReplacedAgentModels(models) : models !== undefined) {
+    errors.push("replacedAgentModels is invalid");
   }
 }
 
@@ -234,6 +247,7 @@ const TURN_FAILURE_CODES: Readonly<Record<CodingWorkbenchTurnFailureCode, true>>
   "output-exhausted": true,
   "empty-answer": true,
   "invalid-tool-call": true,
+  "context-overflow": true,
 };
 
 function isTurnFailureCode(value: unknown): boolean {
