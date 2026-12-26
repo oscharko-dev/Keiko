@@ -120,15 +120,15 @@ export function refuseNewServers(refused = true) {
 
 /**
  * Kills every server this process started and that has not exited; returns how many. Every kill is
- * tried; a kill that failed is thrown afterwards.
+ * tried; a kill that failed is thrown afterwards, and its server stays listed for the next call.
  */
 export function killLiveServers() {
   const live = [...LIVE_SERVERS];
-  LIVE_SERVERS.clear();
   const failed = [];
-  for (const { pid, kill } of live) {
+  for (const entry of live) {
     try {
-      kill(pid);
+      entry.kill(entry.pid);
+      LIVE_SERVERS.delete(entry);
     } catch (error) {
       failed.push(error);
     }

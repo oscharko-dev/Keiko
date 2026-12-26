@@ -181,7 +181,7 @@ describe("adapter ranges", () => {
       );
     }
     const twice = [ADAPTERS[1], { ...ADAPTERS[1], id: "copy" }];
-    expect(() => adapterFor("1.6.0", twice)).toThrow(
+    expect(() => adapterFor("1.5.16", twice)).toThrow(
       expect.objectContaining({ reason: "unknown-version-range" }),
     );
   });
@@ -262,6 +262,16 @@ describe("evaluateCase", () => {
       "wrong",
     );
     expect(evaluateCase({ kind: "repository", clean: withLoss, damaged: withLoss })).toBe("wrong");
+  });
+
+  it("looks at the other checks also when the damaged check was already lost", () => {
+    const withLoss = CHECK_IDS.map((id) => (id === "chat" ? lost(id) : kept(id)));
+    const secondLoss = CHECK_IDS.map((id) =>
+      id === "chat" || id === "repository" ? lost(id) : kept(id),
+    );
+    expect(evaluateCase({ kind: "chat", clean: withLoss, damaged: secondLoss })).toBe("wrong");
+    const cameBack = CHECK_IDS.map((id) => kept(id));
+    expect(evaluateCase({ kind: "chat", clean: withLoss, damaged: cameBack })).toBe("already-lost");
   });
 
   it("reports a check that was already lost or never applied", () => {

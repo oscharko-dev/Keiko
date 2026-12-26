@@ -121,7 +121,7 @@ function kindOf(stats) {
 }
 
 /** The entry's `lstat`, undefined when it is gone, or `"unreadable"` when it cannot be read. */
-function entryStats(path, stat = lstatSync) {
+function entryStats(path, stat) {
   try {
     return stat(path, { throwIfNoEntry: false });
   } catch {
@@ -134,22 +134,24 @@ function targetKind(target) {
   return typeof target === "string" ? target : kindOf(target);
 }
 
-function listFolder(root, lines, label) {
+function listFolder(root, lines, label, io, unreadable) {
   const stack = [""];
   while (stack.length > 0 && lines.length < MAX_ENTRIES) {
     const relative = stack.pop();
     let names;
     try {
-      names = readdirSync(join(root, relative));
+      names = io.readdir(join(root, relative));
     } catch {
+      unreadable();
       lines.push(`${label}\0${relative}\0unreadable`);
       continue;
     }
     for (const name of names.toSorted(ordinal)) {
       const child = relative === "" ? name : `${relative}/${name}`;
-      const stats = entryStats(join(root, child));
+      const stats = entryStats(join(root, child), io.lstat);
       if (stats === undefined) continue;
       if (stats === "unreadable") {
+        unreadable();
         lines.push(`${label}\0${child}\0unreadable`);
         continue;
       }
@@ -160,27 +162,41 @@ function listFolder(root, lines, label) {
   }
 }
 
-/** A digest of the listing of every folder in `folders` that exists, and how many there were. */
-export function listingDigest(folders) {
+const LISTING_IO = Object.freeze({ lstat: lstatSync, stat: statSync, readdir: readdirSync });
+
+/**
+ * A digest of the listing of every folder in `folders` that exists, how many there were, and whether
+ * something could not be read: two equal digests then prove nothing about that part.
+ */
+export function listingDigest(folders, overrides = {}) {
+  const io = { ...LISTING_IO, ...overrides };
   const lines = [];
   let present = 0;
+  let incomplete = false;
+  const unreadable = () => {
+    incomplete = true;
+  };
   folders.forEach((folder, index) => {
     const label = String(index);
-    const stats = entryStats(folder);
+    const stats = entryStats(folder, io.lstat);
     if (stats === undefined) return;
     present += 1;
     if (stats === "unreadable") {
+      unreadable();
       lines.push(`${label}\0.\0unreadable`);
       return;
     }
     // A guarded folder that is a link is listed where it points; the link itself is listed too.
-    const target = stats.isSymbolicLink() ? entryStats(folder, statSync) : stats;
+    const target = stats.isSymbolicLink() ? entryStats(folder, io.stat) : stats;
+    if (target === "unreadable") unreadable();
     lines.push(`${label}\0.\0${kindOf(stats)}\0${targetKind(target)}\0${String(stats.mtimeMs)}`);
-    if (typeof target === "object" && target.isDirectory()) listFolder(folder, lines, label);
+    if (typeof target === "object" && target.isDirectory())
+      listFolder(folder, lines, label, io, unreadable);
   });
   return {
     digest: createHash("sha256").update(lines.join("\n"), "utf8").digest("hex"),
     present,
     truncated: lines.length >= MAX_ENTRIES,
+    unreadable: incomplete,
   };
 }

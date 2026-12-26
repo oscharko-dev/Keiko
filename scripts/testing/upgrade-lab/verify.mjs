@@ -44,12 +44,18 @@ const USES = Object.freeze({
   "settings-server": (ui, page) => ui.useServerSettings(page, { tabSize: SEED.tabSize }),
   "settings-browser": (ui, page, expected) =>
     ui.useBrowserSettings(page, { theme: expected.theme }),
-  // A continued chat returns the conversation it now shows, which a later start must show again.
+  // A continued chat returns the conversation it now shows, which a later start must show again,
+  // unless it changed an earlier turn: then the old record stays expected.
   // The reopened chat shows no attachment, so the continuation must carry it to the model.
-  chat: async (ui, page, _expected, context) => {
+  chat: async (ui, page, expected, context) => {
     const before = context.markedRequests();
     const record = await ui.useChat(page, { title: SEED.chatTitle, text: SEED.continueText });
     if (record === undefined) return false;
+    // The sent turn and its answer come on top; everything before them must be what was expected.
+    if (!sameRecord({ ...record, turns: record.turns.slice(0, -2) }, expected)) {
+      await context.report("chat", "use", "the continuation changed an earlier turn");
+      return false;
+    }
     const carried = context.markedRequests() > before;
     if (!carried)
       await context.report("chat", "use", "the continuation did not carry the attachment");

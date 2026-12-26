@@ -221,6 +221,7 @@ function resultBody({ to, sections, options, realBefore, realAfter, services, st
         present: realBefore.present,
         unchanged: realBefore.digest === realAfter.digest,
         truncated: realBefore.truncated || realAfter.truncated,
+        unreadable: realBefore.unreadable || realAfter.unreadable,
       },
     },
     labSourceDigest: labSourceDigest(LAB_ROOT, { extras: SHARED_SOURCES, base: REPO_ROOT }),
@@ -229,7 +230,7 @@ function resultBody({ to, sections, options, realBefore, realAfter, services, st
   };
 }
 
-/** A real Keiko folder that changed, or that could not be listed whole, voids any other verdict. */
+/** A real Keiko folder that changed, or that could not be listed or read whole, voids any verdict. */
 function realFolderFailure(body) {
   const real = body.isolation.realKeikoFolders;
   if (!real.unchanged) {
@@ -239,6 +240,12 @@ function realFolderFailure(body) {
     return new BenchError(
       "real-folder-unlisted",
       "a real Keiko folder is too large to list whole, so the lab cannot prove it unchanged",
+    );
+  }
+  if (real.unreadable) {
+    return new BenchError(
+      "real-folder-unlisted",
+      "a real Keiko folder could not be read whole, so the lab cannot prove it unchanged",
     );
   }
   return undefined;

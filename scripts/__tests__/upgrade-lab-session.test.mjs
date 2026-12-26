@@ -551,6 +551,25 @@ describe("startKeiko", () => {
     await server.exited;
   });
 
+  it("keeps a server whose kill failed, so the next sweep tries it again", async () => {
+    killLiveServers(); // servers earlier tests left to their fakes
+    const stubborn = fakeWorld();
+    let attempts = 0;
+    stubborn.deps.killTree = () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("taskkill ended with 1");
+      stubborn.exit(1);
+    };
+    await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4121 },
+      stubborn.deps,
+    );
+    expect(() => killLiveServers()).toThrow("1 kill(s) failed");
+    expect(killLiveServers()).toBe(1);
+    expect(attempts).toBe(2);
+    expect(killLiveServers()).toBe(0);
+  });
+
   it("kills every server still running when the bench crashes, and forgets an exited one", async () => {
     killLiveServers(); // servers earlier tests left to their fakes
     const running = fakeWorld();
@@ -576,7 +595,7 @@ describe("startKeiko", () => {
     stubborn.deps.killTree = () => {
       throw new Error("access denied");
     };
-    await startKeiko(
+    const server = await startKeiko(
       { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4113 },
       stubborn.deps,
     );
@@ -589,6 +608,9 @@ describe("startKeiko", () => {
       expect.objectContaining({ message: "1 kill(s) failed", live: 2 }),
     );
     expect(running.state.alive).toBe(false);
+    expect(() => killLiveServers()).toThrow(expect.objectContaining({ live: 1 }));
+    stubborn.exit(1);
+    await server.exited;
     expect(killLiveServers()).toBe(0);
   });
 

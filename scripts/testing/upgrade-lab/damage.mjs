@@ -125,17 +125,16 @@ export function plantDamage({ kind, adapter, sandbox, seeded }) {
  * What one damage case proved, from the clean scenario's checks and the damaged start's checks.
  * `wrong` means the bench did not see the damage, or saw it in another place: the bench is broken.
  * Another check that was already lost in the clean scenario is not compared: it says nothing about
- * where this damage landed, and its loss is reported by the scenario itself.
+ * where this damage landed, and its loss is reported by the scenario itself. A case whose own check
+ * was already lost proves nothing about its damage, but the other checks are still compared.
  */
 export function evaluateCase({ kind, clean, damaged }) {
   const target = DAMAGE_KINDS[kind];
   const status = (checks, id) => checks.find((check) => check.id === id)?.status;
   const before = status(clean, target);
   if (before === undefined || before === "not-applicable") return "not-applicable";
-  if (before === "lost") return "already-lost";
-  if (status(damaged, target) !== "lost") return "wrong";
+  if (before !== "lost" && status(damaged, target) !== "lost") return "wrong";
   const others = clean.filter((check) => check.id !== target && check.status !== "lost");
-  return others.every((check) => status(damaged, check.id) === check.status)
-    ? "red-at-the-right-place"
-    : "wrong";
+  if (!others.every((check) => status(damaged, check.id) === check.status)) return "wrong";
+  return before === "lost" ? "already-lost" : "red-at-the-right-place";
 }

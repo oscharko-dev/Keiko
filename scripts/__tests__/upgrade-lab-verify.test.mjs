@@ -404,6 +404,24 @@ describe("verifyThroughUi", () => {
     expect(carried.adapter.marked.count).toBe(1);
   });
 
+  it("loses a chat whose continuation rewrote an earlier turn, and keeps expecting the old one", async () => {
+    const { adapter } = fakeAdapter();
+    const [first, ...rest] = RECORDS.chat.turns;
+    for (const turns of [[`${first} rewritten`, ...rest], rest, [first, "inserted", ...rest]]) {
+      adapter.ui.useChat = async (_page, { text }) => {
+        adapter.marked.count += 1;
+        return { ...RECORDS.chat, turns: [...turns, text, "answer"] };
+      };
+      const heard = [];
+      const report = async (check, phase, detail) =>
+        heard.push(`${check} ${phase} ${String(detail)}`);
+      const { checks, nextExpected } = await verifyThroughUi(context(adapter, { report }));
+      expect(statusOf(checks).chat).toBe("lost:unusable");
+      expect(nextExpected.chat).toEqual(RECORDS.chat);
+      expect(heard).toContain("chat use the continuation changed an earlier turn");
+    }
+  });
+
   it("keeps the checks body-free: no record, text or name of an item reaches them", async () => {
     const records = {
       ...RECORDS,

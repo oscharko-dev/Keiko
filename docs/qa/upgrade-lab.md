@@ -112,7 +112,8 @@ The chat attachment is proven by use, because a reopened chat does not show it. 
 holds the marker `UPGRADE_LAB_ATTACHMENT_7F3A`, and the model front counts the chat requests whose
 body carries it. The seed fails unless the first turn sends the attachment and a later turn sends
 the stored attachment again; in the new version the chat is `unusable` unless its continued turn
-sends it too.
+sends it too. It is also `unusable` when the continued chat no longer shows every earlier turn as it
+was; a later start is then still held to the old record.
 
 A check is `kept` when the new version shows the same record the old one showed and the item still
 works. Otherwise it is `lost`, with the part that failed: `missing` (the new version does not show
@@ -167,8 +168,8 @@ lost in the clean scenario has the status it had there. A check that was lost th
 about where this damage landed, so the case does not compare it; its loss is still reported.
 `already-lost` (the case's own check was lost in the clean scenario already) and `not-applicable`
 (also every kind the start version's adapter lists in `missing`: the lab plants no damage there) are
-reported as they are. `wrong` (the damage went unseen, or a second check changed that was not already
-lost) means the lab is broken: the run does not count (exit 2), also when other cases of the same
+reported as they are. An `already-lost` case still compares the other checks. `wrong` (the damage
+went unseen, or a second check changed that was not already lost) means the lab is broken: the run does not count (exit 2), also when other cases of the same
 start version were seen at their place.
 
 ## Reading the result
@@ -183,14 +184,14 @@ start version whose later step failed still reports every scenario and damage ca
 their losses. That includes the start that failed only while its browser closed or its server
 stopped: its checks are kept, but it has no entry in `starts`.
 
-| Exit | Meaning                                                                                                                                                                                                                                                                            |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | every item kept                                                                                                                                                                                                                                                                    |
-| 1    | an item was lost: `losses` lists version, scenario, check and part                                                                                                                                                                                                                 |
-| 2    | the lab failed (install, start, pairing, stop, seed, negative control missing or skipped, unreadable check, real folder touched or not listed whole, a Keiko server or lab service still running after the run, unknown version range, unsupported target): the run does not count |
+| Exit | Meaning                                                                                                                                                                                                                                                                          |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | every item kept                                                                                                                                                                                                                                                                  |
+| 1    | an item was lost: `losses` lists version, scenario, check and part                                                                                                                                                                                                               |
+| 2    | the lab failed (install, start, pairing, stop, seed, negative control missing or skipped, unreadable check, real folder touched or not read whole, a Keiko server or lab service still running after the run, unknown version range, unsupported target): the run does not count |
 
 One reason is reported, in this order: a real Keiko folder that changed (`real-folder-touched`) or
-could not be listed whole (`real-folder-unlisted`) voids every other verdict; then the first
+could not be listed or read whole (`real-folder-unlisted`) voids every other verdict; then the first
 failure of the run; then an unreadable check; then a missing, skipped or wrong negative control.
 Every failure that is not the reported one is still written to `<out>/bench-error.log`.
 
@@ -243,9 +244,9 @@ failed, and `failure.log`, every cleanup step after a failure that did not work.
 - The lab lists the person's own Keiko folders (the standard places, `~/.local/state/keiko`,
   `/Applications/Keiko.app` on macOS and any absolute `KEIKO_STATE_DIR`, `KEIKO_UI_DATA_DIR` or
   `KEIKO_MEMORY_DIR`) before and after the run; a change fails the run (`real-folder-touched`). A
-  folder that is a link is listed where it points, and an entry that cannot be read is listed as
-  unreadable. A listing that stopped at its size bound cannot show a change, so it fails the run
-  too (`real-folder-unlisted`).
+  folder that is a link is listed where it points. A listing that stopped at its size bound, or in
+  which an entry could not be read, cannot show a change, so it fails the run too
+  (`real-folder-unlisted`).
 - On Windows a child process takes `HOMEDRIVE` and `HOMEPATH` from its parent when its environment
   lacks them; the sandbox sets both to its own home folder.
 

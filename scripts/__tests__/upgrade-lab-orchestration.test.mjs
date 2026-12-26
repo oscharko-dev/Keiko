@@ -231,6 +231,7 @@ vi.mock("../testing/upgrade-lab/session/real-folders.mjs", () => ({
     digest: fakes.realDigests.shift() ?? "same",
     present: 1,
     truncated: fakes.realTruncated,
+    unreadable: fakes.realUnreadable,
   }),
 }));
 
@@ -281,6 +282,7 @@ beforeEach(() => {
     duringRun: undefined,
     insideReal: false,
     realTruncated: false,
+    realUnreadable: false,
   });
 });
 afterEach(() => {
@@ -825,6 +827,18 @@ describe("main", () => {
     expect(readFileSync(join(out, "bench-error.log"), "utf8")).toContain("too large to list whole");
   });
 
+  it("voids a run whose real Keiko folders could not be read whole", async () => {
+    fakes.realUnreadable = true;
+    const out = join(tempRoot(), "unreadable-real");
+    expect(
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "real-folder-unlisted",
+    });
+    expect(readFileSync(join(out, "bench-error.log"), "utf8")).toContain("could not be read");
+  });
+
   it("refuses an output folder inside a real Keiko folder, and one another run uses", async () => {
     fakes.insideReal = true;
     const inside = join(tempRoot(), "inside");
@@ -876,7 +890,7 @@ describe("main", () => {
     expect(existsSync(join(out, ".keiko-lab-upgrade-lab-running"))).toBe(false);
     expect(result.isolation).toEqual({
       keychain: "off",
-      realKeikoFolders: { present: 1, unchanged: true, truncated: false },
+      realKeikoFolders: { present: 1, unchanged: true, truncated: false, unreadable: false },
     });
     expect(log).toContain("[upgrade-lab] 1.6.0 ran");
     expect(readFileSync(join(out, "summary.md"), "utf8")).toContain("Exit code: 0");

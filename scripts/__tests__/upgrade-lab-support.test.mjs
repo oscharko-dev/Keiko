@@ -3,11 +3,14 @@
 // child process on a free loopback port; nothing leaves loopback, and no browser is launched.
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -803,6 +806,29 @@ describe("real Keiko folders", () => {
     const dangling = listingDigest([link]);
     expect(dangling.present).toBe(1);
     expect(dangling.digest).not.toBe(before.digest);
+  });
+
+  it("says so when something could not be read, so equal digests prove nothing", () => {
+    const root = tempRoot();
+    const folder = join(root, ".keiko");
+    mkdirSync(join(folder, "ui"), { recursive: true });
+    writeFileSync(join(folder, "ui", "a.json"), "1");
+    expect(listingDigest([folder, join(root, "absent")]).unreadable).toBe(false);
+    const denied = () => {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    };
+    const failingAt = (name, real) => (path, options) =>
+      String(path).endsWith(name) ? denied() : real(path, options);
+    for (const io of [
+      { readdir: failingAt("ui", readdirSync) },
+      { lstat: failingAt("a.json", lstatSync) },
+      { lstat: failingAt(".keiko", lstatSync) },
+    ]) {
+      expect(listingDigest([folder], io).unreadable).toBe(true);
+    }
+    const link = join(root, "linked");
+    symlinkSync(folder, link, "junction");
+    expect(listingDigest([link], { stat: failingAt("linked", statSync) }).unreadable).toBe(true);
   });
 
   it("changes its digest when anything in a folder changes, and ignores absent folders", () => {
