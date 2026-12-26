@@ -807,6 +807,31 @@ describe("portable registration", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "says nothing about a registration behind a linked home folder that holds none",
+    () => {
+      const real = makeRoot();
+      const home = join(makeRoot(), "home");
+      symlinkSync(real, home);
+      mkdirSync(stateDirOf(home));
+      const inventory = collect(context(makeRoot(), { home }));
+      expect(inventory.entries).toEqual([]);
+      expect(inventory.readFailures).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "reports a registration that is a link to nothing as unreadable",
+    () => {
+      const cwd = makeRoot();
+      mkdirSync(stateDirOf(cwd));
+      symlinkSync(join(cwd, "gone"), join(stateDirOf(cwd), "portable-install-state.json"));
+      expect(collect(context(cwd)).entries[0]).toMatchObject({
+        reason: "portable-registration-unreadable",
+      });
+    },
+  );
+
   it("reports a registration path that is a folder as unreadable, not as a crash", () => {
     const cwd = makeRoot();
     mkdirSync(join(stateDirOf(cwd), "portable-install-state.json"), { recursive: true });

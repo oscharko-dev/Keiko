@@ -58,6 +58,7 @@ import {
   writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
 import { resolveConfigPathFromArgs } from "./gateway-config.js";
+import { firstLinkOn } from "./launcher-paths.js";
 import { safeForTerminal } from "./terminal-text.js";
 import {
   classifyLauncherEntry,
@@ -67,7 +68,10 @@ import {
   type LauncherStateEntry,
 } from "./launcher-state.js";
 import { attestPortableInstallRegistration } from "./portable-install.js";
-import { readPortableRegistrationSnapshot } from "./portable-registration.js";
+import {
+  mayHoldPortableRegistration,
+  readPortableRegistrationSnapshot,
+} from "./portable-registration.js";
 import {
   inspectPortableManagedInstall,
   portableRegistrationHealth,
@@ -972,6 +976,13 @@ type PortableRecordResult =
     }
   | { readonly kind: "error"; readonly message: string };
 
+function portableReadFailureMessage(stateDir: string): string {
+  const link = firstLinkOn(stateDir);
+  return link === undefined
+    ? "could not check the portable registration safely — verify that portable-install-state.json is a small regular local file and that you can read it and the installed files."
+    : `could not check the portable registration: the state folder is reached through a link (${safeForTerminal(link)}) — name the real folder with --state-dir.`;
+}
+
 // Read once for both portable checks, so that a refused path leaves one line.
 function readPortableRecordForRepair(
   stateDir: string,
@@ -980,6 +991,8 @@ function readPortableRecordForRepair(
   securityLogSink: SecurityLogSink | undefined,
   inspectionSink: SecurityLogSink | undefined,
 ): PortableRecordResult {
+  // Without a registration there is nothing to read, also behind a linked folder.
+  if (!mayHoldPortableRegistration(stateDir)) return { kind: "ok", record: undefined };
   try {
     const snapshot = readPortableRegistrationSnapshot(stateDir);
     if (snapshot.refusedNetworkRoot)
@@ -1010,11 +1023,7 @@ function readPortableRecordForRepair(
       { records: "portable-registration", outcome: "unreadable" },
       installReadFailureKindOf(error),
     );
-    return {
-      kind: "error",
-      message:
-        "could not check the portable registration safely — verify that portable-install-state.json is a small regular local file and that you can read it and the installed files.",
-    };
+    return { kind: "error", message: portableReadFailureMessage(stateDir) };
   }
 }
 

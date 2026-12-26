@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type TestContext } from "vitest";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { buildUiHandlerDeps } from "./deps.js";
 import { restoreV13SchemaFixture } from "./store/legacySchemaTestFixture.js";
@@ -65,10 +65,25 @@ function launchFixture(): LaunchFixture {
   };
 }
 
-function aliasFor(fixture: LaunchFixture, spelling: "link" | "case"): string {
+// Windows refuses to follow a junction that a session without elevation made over SSH (its
+// redirection guard, "untrusted mount point", reported as UNKNOWN). Such a host cannot run the case.
+function skipUnlessWalkable(context: TestContext, path: string): void {
+  try {
+    statSync(path);
+  } catch (error) {
+    if (process.platform === "win32" && Reflect.get(error as Error, "code") === "UNKNOWN") {
+      context.skip("this Windows session cannot follow a junction it made");
+    }
+    throw error;
+  }
+}
+
+function aliasFor(context: TestContext, fixture: LaunchFixture, spelling: "link" | "case"): string {
   const path = join(fixture.root, spelling === "link" ? "link" : "original");
-  if (spelling === "link") symlinkSync(fixture.original, path, "junction");
-  else if (!existsSync(path)) mkdirSync(path);
+  if (spelling === "link") {
+    symlinkSync(fixture.original, path, "junction");
+    skipUnlessWalkable(context, path);
+  } else if (!existsSync(path)) mkdirSync(path);
   return path;
 }
 
@@ -80,9 +95,9 @@ describe("launch project recency through directory aliases", () => {
     { spelling: "case", legacy: true },
   ] as const)(
     "keeps the prior opening time through $spelling (older database: $legacy)",
-    async ({ spelling, legacy }) => {
+    async ({ spelling, legacy }, context) => {
       const fixture = launchFixture();
-      const alias = aliasFor(fixture, spelling);
+      const alias = aliasFor(context, fixture, spelling);
       const originalObject = statSync(fixture.original, { bigint: true });
       const aliasObject = statSync(alias, { bigint: true });
       const sameDirectory =
@@ -128,9 +143,9 @@ describe("launch project recency through directory aliases", () => {
     },
   );
 
-  it("counts an explicit launch-folder selection through a link as opened", async () => {
+  it("counts an explicit launch-folder selection through a link as opened", async (context) => {
     const fixture = launchFixture();
-    const link = aliasFor(fixture, "link");
+    const link = aliasFor(context, fixture, "link");
     const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
     await fixture.boot(fixture.original).dispose?.();
     clock.mockReturnValue(2_000);

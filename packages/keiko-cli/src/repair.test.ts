@@ -1128,6 +1128,32 @@ describe("runRepairCli — credential storage", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32").each([false, true])(
+    "blames a link above the state folder only when a registration lies behind it (%s)",
+    async (registered) => {
+      const real = makeRoot();
+      const link = join(makeRoot(), "linked");
+      symlinkSync(real, link);
+      const stateDir = join(link, "state");
+      mkdirSync(stateDir, { mode: 0o700 });
+      if (registered) writeFileSync(join(stateDir, "portable-install-state.json"), "{}");
+      const root = makeRoot();
+      seedInstalledLayout(root);
+      const home = makeRoot();
+      const c = makeIo();
+
+      await runRepairCli(
+        ["--state-dir", stateDir, "--dry-run"],
+        c.io,
+        {},
+        { ...healthyDeps(root), homedir: () => home },
+      );
+
+      expect(c.out().includes(`reached through a link (${link})`)).toBe(registered);
+      expect(c.out()).not.toContain("is a small regular local file");
+    },
+  );
+
   it("still reads the profile's configuration beside a linked state folder", async (ctx) => {
     if (process.platform === "win32") ctx.skip();
     const root = makeRoot();

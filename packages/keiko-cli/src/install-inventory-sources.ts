@@ -39,6 +39,7 @@ import {
 } from "./launcher-state.js";
 import { attestPortableInstallRegistration } from "./portable-install.js";
 import {
+  mayHoldPortableRegistration,
   readPortableRegistrationSnapshot,
   type PortableInstallRegistration,
 } from "./portable-registration.js";
@@ -208,6 +209,8 @@ function readPortableCandidates(
     return skippedSource("portable-registration", "state-dir-absent", stateDir);
   }
   const registrationFile = pathApiFor(context.platform).join(stateDir, REGISTRATION_FILE);
+  // Without a registration there is nothing to refuse, also behind a linked folder.
+  if (!mayHoldPortableRegistration(stateDir)) return EMPTY;
   const read = readRegistration(stateDir, context.readFailureLog);
   if (read.kind !== "readable") {
     return only(

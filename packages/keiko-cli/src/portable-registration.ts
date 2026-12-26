@@ -208,6 +208,16 @@ function registrationFileExists(path: string): boolean {
   }
 }
 
+// Looks at the registration's own entry only, so that a folder without one has nothing to refuse,
+// also behind a link. A failed look answers true and leaves the refusal to the reader.
+export function mayHoldPortableRegistration(stateDir: string): boolean {
+  try {
+    return registrationFileExists(join(stateDir, REGISTRATION_FILE));
+  } catch {
+    return true;
+  }
+}
+
 export function hasPortableInstallRegistration(stateDir: string): boolean {
   assertStateDirSafe(stateDir);
   const path = join(stateDir, REGISTRATION_FILE);
