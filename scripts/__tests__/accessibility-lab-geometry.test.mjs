@@ -703,12 +703,12 @@ describe("accessibility lab layout facts", () => {
     ],
     [
       "a control below a box that cuts sideways only",
-      '<div style="overflow-x: clip" data-rect="0,0,900,5"><button data-rect="50,40,20,20" data-top>Below</button></div>',
+      '<div style="overflow-x: clip" data-rect="0,0,900,5" data-client="900,5"><button data-rect="50,40,20,20" data-top>Below</button></div>',
       0,
     ],
     [
       "a control beside a box that cuts up and down only",
-      '<div style="overflow-y: clip" data-rect="0,0,5,900"><button data-rect="40,50,20,20" data-top>Beside</button></div>',
+      '<div style="overflow-y: clip" data-rect="0,0,5,900" data-client="5,900"><button data-rect="40,50,20,20" data-top>Beside</button></div>',
       0,
     ],
     [
@@ -926,11 +926,30 @@ describe("accessibility lab layout verdicts", () => {
     laidOut: [],
     hidden: [],
     lost: [],
+    clipped: [],
     pageScrollsX: false,
     scrollersX: [],
     twoD: false,
     root,
     ...overrides,
+  });
+
+  it("reviews a clipped control and still reports complete loss after clipping at 100 percent", () => {
+    const partly = control("Partly visible");
+    const unavailable = control("Out of view");
+    const before = inventoryOf(facts({ laidOut: [partly, unavailable], clipped: [unavailable] }));
+    const current = facts({
+      laidOut: [partly, unavailable],
+      clipped: [partly],
+      lost: [unavailable],
+    });
+    expect(layoutObservations(current, 200, before)).toEqual([
+      expect.objectContaining({
+        outcome: "finding",
+        detail: expect.stringContaining("Out of view"),
+      }),
+      expect.objectContaining({ outcome: "review", rule: "clipped-control", element: partly }),
+    ]);
   });
 
   it("turns many lost controls of one surface into one observation with examples", () => {
@@ -1230,6 +1249,15 @@ describe("accessibility lab layout verdicts", () => {
 });
 
 const CLASSES = {
+  "axe-incomplete": "planted-axe-incomplete",
+  "modal-unvisited-action": "planted-skipped-action",
+  "modal-unvisited-transparent-input": "planted-faded-input",
+  "modal-unvisited-image-map": "planted-map-action",
+  "modal-body-boundary": "native-control-modal",
+  "partly-clipped-at-200": "planted-sliver",
+  "partly-clipped-at-400": "planted-sliver",
+  "partly-clipped-at-padding-edge-at-200": "planted-bordered-sliver",
+  "partly-clipped-at-padding-edge-at-400": "planted-bordered-sliver",
   "missing-label": "planted-label",
   "low-contrast": "planted-contrast",
   "pointer-only": "planted-pointer",
@@ -1258,6 +1286,7 @@ const ANCHORS = {
 };
 
 describe("accessibility lab negative control verdict", () => {
+  const pointerOnlyCase = PLANTED.find((entry) => entry.id === "pointer-only");
   const finding = (entry, surface = entry.surface ?? "control-planted") => ({
     measurement: entry.measurement,
     criterion: entry.criterion ?? "1.3.1",
@@ -1287,7 +1316,7 @@ describe("accessibility lab negative control verdict", () => {
       "autofocus-skips-start",
       "unwalked-surface",
     ]);
-    const dirty = evaluateControl([...all, finding(PLANTED[2], "control-clean")]);
+    const dirty = evaluateControl([...all, finding(pointerOnlyCase, "control-clean")]);
     expect(dirty.passed).toBe(false);
     expect(dirty.falseFindings).toEqual(["keyboard-reach:2.1.1"]);
   });
@@ -1296,7 +1325,21 @@ describe("accessibility lab negative control verdict", () => {
     const uncertain = PLANTED.filter((entry) => entry.outcome === "review").map(
       (entry) => entry.id,
     );
-    expect(uncertain).toEqual(["clickable-container", "unfocusable-opener", "opener-loses-focus"]);
+    expect(uncertain).toEqual([
+      "axe-incomplete",
+      "axe-bypass-blocks",
+      "clickable-container",
+      "modal-unvisited-action",
+      "modal-unvisited-transparent-input",
+      "modal-unvisited-image-map",
+      "modal-body-boundary",
+      "unfocusable-opener",
+      "opener-loses-focus",
+      "partly-clipped-at-200",
+      "partly-clipped-at-400",
+      "partly-clipped-at-padding-edge-at-200",
+      "partly-clipped-at-padding-edge-at-400",
+    ]);
     const review = PLANTED.map((entry) => ({ ...finding(entry), outcome: "review" }));
     expect(evaluateControl(review).missed).toHaveLength(PLANTED.length - uncertain.length);
     const sure = PLANTED.map((entry) => ({ ...finding(entry), outcome: "finding" }));
@@ -1304,10 +1347,18 @@ describe("accessibility lab negative control verdict", () => {
     expect(evaluateControl([]).passed).toBe(false);
   });
 
-  it("ignores review items on the clean page", () => {
+  it("accepts only deliberate review controls on the clean page", () => {
     const all = PLANTED.map((entry) => finding(entry));
-    const reviewed = { ...finding(PLANTED[2], "control-clean"), outcome: "review" };
-    expect(evaluateControl([...all, reviewed]).passed).toBe(true);
+    const reviewed = { ...finding(pointerOnlyCase, "control-clean"), outcome: "review" };
+    expect(evaluateControl([...all, reviewed])).toMatchObject({
+      passed: false,
+      unexpectedReviews: ["keyboard-reach:2.1.1"],
+    });
+    const intentional = {
+      ...reviewed,
+      signature: { classes: [], anchor: "data-testid=pointer-duplicate,type=button" },
+    };
+    expect(evaluateControl([...all, intentional]).passed).toBe(true);
   });
 
   it("finds each planted case only by its own observation", () => {
@@ -1355,6 +1406,7 @@ describe("accessibility lab page script", () => {
       "positiveTabindex",
       "restoreScroll",
       "settle",
+      "tabInventory",
       "targetSize",
       "watchMotion",
     ]);

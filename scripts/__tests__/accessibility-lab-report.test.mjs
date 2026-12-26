@@ -219,13 +219,32 @@ describe("accessibility lab focus return targets", () => {
 
 describe("accessibility lab surface probe", () => {
   it("reports a probe that fails as a bench error, never as a surface closed by zoom", async () => {
+    const layoutFacts = {
+      root: {
+        role: "region",
+        tag: "section",
+        classes: [],
+        parentClasses: [],
+        anchor: "",
+        label: "",
+        rect: { x: 0, y: 0, width: 800, height: 600 },
+      },
+      laidOut: [],
+      hidden: [],
+      lost: [],
+      clipped: [],
+      pageScrollsX: false,
+      scrollersX: [],
+      twoD: false,
+      scale: 1,
+    };
     const page = {
       setViewportSize: vi.fn(),
       emulateMedia: vi.fn(),
       evaluate: vi.fn((script) =>
         typeof script === "function" && String(script).includes("isVisible")
           ? Promise.reject(new Error("probe failed"))
-          : Promise.resolve({ laidOut: [], hidden: [], lost: [] }),
+          : Promise.resolve(layoutFacts),
       ),
       waitForFunction: vi.fn(),
       waitForLoadState: vi.fn(),
@@ -445,13 +464,27 @@ describe("accessibility lab focus visibility verdict", () => {
 });
 
 describe("accessibility lab modal walk end", () => {
+  it.each([
+    [true, false],
+    [false, true],
+  ])("judges modality at the exit when it changes from %s to %s", (before, atExit) => {
+    expect(
+      leftModal({
+        end: "left",
+        stops: [{ rootModal: before }],
+        info: { onBody: true, rootOpen: true, rootModal: atExit },
+      }),
+    ).toBe(atExit);
+  });
+
   it("finds Tab leaving a modal also when the first Tab already left it", () => {
     const outside = { onBody: false, rootModal: true };
     expect(leftModal({ end: "left", stops: [], info: outside })).toBe(true);
-    expect(leftModal({ end: "left", stops: [{ rootModal: true }], info: { onBody: false } })).toBe(
+    expect(leftModal({ end: "left", stops: [{ rootModal: true }], info: outside })).toBe(true);
+    expect(leftModal({ end: "left", stops: [], info: { onBody: true, rootModal: true } })).toBe(
       true,
     );
-    expect(leftModal({ end: "left", stops: [], info: { onBody: true, rootModal: true } })).toBe(
+    expect(leftModal({ end: "left", stops: [], info: { onBody: true, rootModal: false } })).toBe(
       false,
     );
     expect(leftModal({ end: "left", stops: [], info: { onBody: false, rootModal: false } })).toBe(

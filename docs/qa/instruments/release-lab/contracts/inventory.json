@@ -1349,12 +1349,12 @@
         "positive": {
           "path": "scripts/__tests__/op-catalog-drift.test.mjs",
           "title": "matches the checked-in file in generated order",
-          "proofSha256": "10ab3c1ab2adb9c16a813a7cecd86fcffd35f76f89ce8696dc7b2b87f45b3311"
+          "proofSha256": "834ee7cdc13e2361fd50b917313f107c3a03d15cc2d1fa418e74f4a16a2cfb70"
         },
         "negative": {
           "path": "scripts/__tests__/op-catalog-drift.test.mjs",
           "title": "when one entry is removed",
-          "proofSha256": "279a5312ba79e244c2842c026a8fcf5761c7eae2b809bde27550e7c138c8f714"
+          "proofSha256": "aa1f0256594615a6ee29fa02ba886338ad16f7e7c1bcad07f2c0be1f9cd32fec"
         },
         "breaks": "Dropping a registration from the generated operation catalogue must produce a mismatch.",
         "mocks": [],
@@ -1444,12 +1444,12 @@
         "positive": {
           "path": "scripts/__tests__/op-catalog-drift.test.mjs",
           "title": "accepts exactly satisfied explicit lifecycle, loss, causal, proof, and replay duties",
-          "proofSha256": "c09dd626fc2089ae3b31a17fd1d77726b859cadf4c3df31804813f40e9a1de8a"
+          "proofSha256": "7043a54f6203d965c4a6f71009ca04302b2891d34f22cd66458b36072e7f447e"
         },
         "negative": {
           "path": "scripts/__tests__/op-catalog-drift.test.mjs",
           "title": "rejects a proof obligation that does not cover every required operation",
-          "proofSha256": "49c125aac3d0e47fab79bbcabb45395e4d34b41f1ecc7cd8df514fc6db8e7a9e"
+          "proofSha256": "47cbea81345413e08e5b4b63d033380369b08f17c6d2d6b815087398228fce30"
         },
         "breaks": "Enforce proof coverage across the complete registered lifecycle. Omitting an operation from an otherwise valid contract must raise the inconsistency for requiredProofOperations.",
         "mocks": ["typed operation and failure-class fixtures"],
@@ -1642,12 +1642,12 @@
       {
         "path": "scripts/__tests__/op-catalog-drift.test.mjs",
         "title": "matches the checked-in file in generated order",
-        "proofSha256": "10ab3c1ab2adb9c16a813a7cecd86fcffd35f76f89ce8696dc7b2b87f45b3311"
+        "proofSha256": "834ee7cdc13e2361fd50b917313f107c3a03d15cc2d1fa418e74f4a16a2cfb70"
       },
       {
         "path": "scripts/__tests__/op-catalog-drift.test.mjs",
         "title": "fails drift when the authoritative typed registry has any violation",
-        "proofSha256": "913a09b82a357bb94ebca5aef6b33e5f8313cf9315125d3489416443a7f83ba2"
+        "proofSha256": "8291d70aba51ee9276deb7d0d48f3da6141c6d270c0da5aee4700ac794b85f93"
       }
     ]
   },
@@ -7455,12 +7455,12 @@
         "positive": {
           "path": "scripts/__tests__/op-catalog-drift.test.mjs",
           "title": "accepts exactly satisfied explicit lifecycle, loss, causal, proof, and replay duties",
-          "proofSha256": "c09dd626fc2089ae3b31a17fd1d77726b859cadf4c3df31804813f40e9a1de8a"
+          "proofSha256": "7043a54f6203d965c4a6f71009ca04302b2891d34f22cd66458b36072e7f447e"
         },
         "negative": {
           "path": "scripts/__tests__/op-catalog-drift.test.mjs",
           "title": "rejects missing, duplicate, and unknown failure-class declarations",
-          "proofSha256": "ed7f948f91569f7385e7a2a014d453838420f9cd0b1c4eaa4ec464edfad1e2ac"
+          "proofSha256": "8f9ccb4d9c3e610740b5aa108456896161e12e42ad3bfe24e1043d46ecfb7cdc"
         },
         "breaks": "Dropped, repeated or unknown failure-class obligations invalidate the declared matrix.",
         "mocks": ["operation manifest fixture"],
@@ -7494,12 +7494,12 @@
         "positive": {
           "path": "scripts/__tests__/op-catalog-drift.test.mjs",
           "title": "accepts one exact reviewed operation and failure-class boundary",
-          "proofSha256": "20005afbf571a78d67ef7609193dae048ff17dc3eb0011fa0e3ff6f690ebab15"
+          "proofSha256": "6761ee7c539318f80c42c87c950c02afc80da0fce4275b28cb5f2c22a7d2b759"
         },
         "negative": {
           "path": "scripts/__tests__/op-catalog-drift.test.mjs",
           "title": "rejects duplicate exemption ids",
-          "proofSha256": "67f8b04ad4f45668721b0322a60c27dde9d1bb759665deffa5f55b1f33ef0f23"
+          "proofSha256": "67110dc97ee193727cd550f3db319da30270c37f5abc77f041008c8cd8937b4e"
         },
         "breaks": "An exemption cannot be duplicated or shared outside the reviewed pair.",
         "mocks": ["fixed registry clock", "synthetic operation"],
@@ -7510,12 +7510,12 @@
       {
         "path": "scripts/__tests__/op-catalog-drift.test.mjs",
         "title": "accepts one exact reviewed operation and failure-class boundary",
-        "proofSha256": "20005afbf571a78d67ef7609193dae048ff17dc3eb0011fa0e3ff6f690ebab15"
+        "proofSha256": "6761ee7c539318f80c42c87c950c02afc80da0fce4275b28cb5f2c22a7d2b759"
       },
       {
         "path": "scripts/__tests__/op-catalog-drift.test.mjs",
         "title": "rejects duplicate exemption ids",
-        "proofSha256": "67f8b04ad4f45668721b0322a60c27dde9d1bb759665deffa5f55b1f33ef0f23"
+        "proofSha256": "67110dc97ee193727cd550f3db319da30270c37f5abc77f041008c8cd8937b4e"
       }
     ]
   },

@@ -38,4 +38,5 @@ test("negative control: every planted defect found, the clean page clean", async
   expect(errors, "the control measurements ran without errors").toEqual([]);
   expect(verdict.missed, "planted defects the bench did not find").toEqual([]);
   expect(verdict.falseFindings, "findings on the clean page").toEqual([]);
+  expect(verdict.unexpectedReviews, "unexpected reviews on the clean page").toEqual([]);
 });

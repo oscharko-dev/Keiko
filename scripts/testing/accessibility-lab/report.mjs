@@ -18,6 +18,10 @@ function controlFailures(control, raw) {
     reasons.push(`the negative control missed: ${control.missed.join(", ")}`);
   if (control.falseFindings?.length > 0)
     reasons.push(`the clean control page has findings: ${control.falseFindings.join(", ")}`);
+  if (control.unexpectedReviews?.length > 0)
+    reasons.push(
+      `unexpected reviews on the clean control page: ${control.unexpectedReviews.join(", ")}`,
+    );
   return reasons.length > 0 ? reasons : ["the negative control did not pass"];
 }
 
@@ -85,7 +89,13 @@ function publicSurface(surface, paths) {
   };
 }
 
-const NO_CONTROL = Object.freeze({ passed: false, cases: [], missed: [], falseFindings: [] });
+const NO_CONTROL = Object.freeze({
+  passed: false,
+  cases: [],
+  missed: [],
+  falseFindings: [],
+  unexpectedReviews: [],
+});
 const NO_COVERAGE = Object.freeze({ rows: [], missing: [] });
 
 const listOf = (value) => (Array.isArray(value) ? value : []);
@@ -203,6 +213,7 @@ function controlSection(result) {
     ),
     "",
     `Findings on the clean page: ${result.control.falseFindings.length === 0 ? "none" : result.control.falseFindings.join(", ")}.`,
+    `Unexpected reviews on the clean page: ${result.control.unexpectedReviews.length === 0 ? "none" : result.control.unexpectedReviews.join(", ")}.`,
     "",
   ];
 }
