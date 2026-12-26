@@ -56,7 +56,7 @@ const RECOMMENDATIONS: Readonly<Record<InstallInventoryReason, string | undefine
   "newest-found": undefined,
   "older-than-newest": "Update it, or remove it if you no longer use it.",
   "version-unreadable":
-    "Keiko could not read this install's version. Check it before you rely on it.",
+    "Keiko could not read all of this install. Check access to it before you rely on it.",
   "layout-unrecognized":
     "This `keiko` was not installed in a way Keiko recognizes, for example by another package manager. Check which program it starts.",
   "portable-attestation-unavailable":

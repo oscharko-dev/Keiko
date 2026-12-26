@@ -1693,7 +1693,7 @@ function PatchNoteFold({
         </span>
         <ChevronRightIcon size={12} aria-hidden="true" />
       </button>
-      <ul className={styles.cmpNoteItems} id={id} hidden={!open}>
+      <ul lang="en" className={styles.cmpNoteItems} id={id} hidden={!open}>
         {bullets.map((entry) => (
           <li key={entry}>{entry}</li>
         ))}

@@ -186,7 +186,7 @@ describe("text for people", () => {
     [
       "running-entry",
       "version-unreadable",
-      "Keiko could not read this install's version. Check it before you rely on it.",
+      "Keiko could not read all of this install. Check access to it before you rely on it.",
     ],
     [
       "path-shim",

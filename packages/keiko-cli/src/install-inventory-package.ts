@@ -132,7 +132,7 @@ interface PackageCandidateOptions {
 }
 
 // A build folder we may not look into is not a missing build.
-function missingLayoutFinding(
+export function missingLayoutFinding(
   root: string,
   context: InstallInventoryScope,
 ): "version-unreadable" | "install-incomplete" {

@@ -395,7 +395,7 @@ function errorCodeOf(error: unknown): string {
     const code = (error as { readonly code?: unknown }).code;
     if (typeof code === "string" && code.length > 0) return code;
   }
-  return "not a small regular file";
+  return "not readable as a small regular file";
 }
 
 function cmdInstall(

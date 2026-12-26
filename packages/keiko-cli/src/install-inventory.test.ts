@@ -310,6 +310,20 @@ describe("inventory status rules", () => {
     expect(inventory.entries[0]?.location).toBe("/prefix/lib/node_modules/@oscharko-dev/keiko");
   });
 
+  it("keeps the first global command's place when the same install is on PATH twice", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ kind: "running-entry", identity: "same", location: "/checkout" }),
+          candidate({ identity: "same", location: "/first", pathRole: "winner" }),
+          candidate({ identity: "same", location: "/shadowed" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.entries[0]?.location).toBe("/first");
+  });
+
   it("leaves an install that cannot run here out of the newest version and says so", () => {
     const project = candidate({ kind: "project-package", version: "1.8.0", identity: "p" });
     const unsupported = candidate({

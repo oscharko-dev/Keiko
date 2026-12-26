@@ -15,6 +15,7 @@ import type {
 } from "./install-inventory.js";
 import {
   canonicalIdentity,
+  missingLayoutFinding,
   pathApiFor,
   probeInventoryPath,
   readPackageManifest,
@@ -99,7 +100,8 @@ function portableFinding(
   if (manifest.kind === "unreadable") return "version-unreadable";
   // The app folder of another program is not Keiko, whatever version it names.
   if (manifest.name !== undefined && manifest.name !== PACKAGE_NAME) return "package-name-mismatch";
-  if (!hasBuiltKeikoLayout(app.layout.appRoot)) return "install-incomplete";
+  if (!hasBuiltKeikoLayout(app.layout.appRoot))
+    return missingLayoutFinding(app.layout.appRoot, scope);
   return portableLaunchFinding(app.layout, scope);
 }
 

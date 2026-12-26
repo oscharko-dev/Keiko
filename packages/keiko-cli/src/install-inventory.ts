@@ -216,10 +216,12 @@ function mergeCandidates(
   sources: InstallInventoryKind[],
   next: InstallCandidate,
 ): InstallCandidate {
+  // Only the first folder on PATH names the global command; a later, shadowed one does not.
+  const takesLocation = !sources.includes(next.kind) && namesInstall(first, next);
   if (!sources.includes(next.kind)) sources.push(next.kind);
   return {
     ...first,
-    location: namesInstall(first, next) ? (next.location ?? first.location) : first.location,
+    location: takesLocation ? (next.location ?? first.location) : first.location,
     version: first.version ?? next.version,
     finding: first.finding ?? next.finding,
     pathRole: first.pathRole ?? next.pathRole,
