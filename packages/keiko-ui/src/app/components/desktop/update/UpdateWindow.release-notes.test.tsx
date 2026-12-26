@@ -78,7 +78,12 @@ describe("patch note groups", () => {
         notes: ["A preface entry", "A sectioned entry"],
         noteSections: [{ title: "Fixed", bullets: ["A sectioned entry"] }],
       },
-      patchNotes: { ...REPORT.patchNotes, bullets: ["A preface entry", "A sectioned entry"] },
+      patchNotes: {
+        collapsed: true,
+        summary: "Release notes",
+        bullets: ["A preface entry", "A sectioned entry"],
+        details: [],
+      },
     });
     fireEvent.click(await screen.findByText("Patch notes"));
     fireEvent.click(screen.getByRole("button", { name: /Other changes/u }));
