@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b33f699b4ea6024d526dee7fbfdfcf8008e5981a364bf15c84d77d137669fa9a"
+    "catalogDigest": "1fbf77a7fc82e2544e3ada3ded3e4d1412c2dccbadb071de531b9c414680060d"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 891,
-    "proofCount": 917,
-    "resolvedProofCount": 917,
-    "failureClassCount": 461,
+    "operationCount": 893,
+    "proofCount": 919,
+    "resolvedProofCount": 919,
+    "failureClassCount": 463,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -889,6 +889,8 @@
         "git.journey-outcome.recorded",
         "git.journey-readiness.refreshed",
         "git.large-files-streamed",
+        "git.last-sync.omitted",
+        "git.path.containment-unverified",
         "git.pr-description",
         "git.pr-description.receipt",
         "git.process.failed",
@@ -1349,6 +1351,8 @@
     "files-search-availability": ["bff.dependency-failure"],
     "git-diff-search-bounded": ["editor-delivery.loss"],
     "git-diff-view-bounded": ["editor-delivery.dependency-failure"],
+    "git-last-sync-omitted": ["editor-delivery.dependency-failure"],
+    "git-path-containment-unverified": ["editor-delivery.dependency-failure"],
     "git-status-bounded": ["editor-delivery.dependency-failure"],
     "git-draft-checks": ["editor-delivery.dependency-failure"],
     "git-draft-delivery": ["editor-delivery.dependency-failure"],
@@ -3101,6 +3105,8 @@
     "git.large-files-streamed.emitted-line": [
       "packages/keiko-server/src/gitDelivery/verifiedCommitService.test.ts"
     ],
+    "git.last-sync.omitted.emitted-line": ["packages/keiko-server/src/gitRepositoryReads.test.ts"],
+    "git.path.containment-unverified.emitted-line": ["packages/keiko-server/src/gitRoutes.test.ts"],
     "git.pr-description.emitted-line": [
       "packages/keiko-server/src/gitDelivery/prDescriptionProjection.test.ts",
       "packages/keiko-server/src/gitDelivery/prDescriptionService.test.ts"

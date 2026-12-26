@@ -1,4 +1,9 @@
 import { captureActivityLog } from "./activityLogCapture.test-support.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
+import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -14,7 +19,7 @@ import {
   type UiHandlerDeps,
 } from "./index.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
-import type { RouteContext } from "./routes.js";
+import { matchRoute, type RouteContext } from "./routes.js";
 import type { UiStore } from "./store/index.js";
 import {
   handleGitHistory,
@@ -41,6 +46,15 @@ const DEFAULT_TEST_STATUS_BYTES = 4096;
 
 let root: string;
 let store: UiStore;
+
+// Windows cannot keep a time before 1970: it reads back as one far in the future.
+const beforeEpoch = process.platform === "win32" ? "in-future" : "before-epoch";
+const MINUTE = 60_000;
+const DAY = 86_400_000;
+const aheadOfNow =
+  (ms: number): (() => number) =>
+  () =>
+    Date.now() + ms;
 
 function deps(runner: GitProcessRunner, redactor = buildRedactor({})): UiHandlerDeps {
   return {
@@ -219,6 +233,47 @@ describe("GET /api/git/summary", () => {
 
     expect(first.status).toBe(200);
     expect(second.body).toEqual(first.body);
+    expect(runner).toHaveBeenCalledTimes(4);
+  });
+
+  it("still answers a second client when the first one leaves the shared read", async () => {
+    let release!: (result: Awaited<ReturnType<GitProcessRunner>>) => void;
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockImplementationOnce(
+        (_args, { abortSignal }) =>
+          new Promise((resolve) => {
+            release = resolve;
+            abortSignal?.addEventListener("abort", () => {
+              resolve({ ...ok(""), exitCode: 1, aborted: true });
+            });
+          }),
+      )
+      .mockResolvedValueOnce(ok(porcelain(["# branch.head main", "# branch.ab +0 -0"])))
+      .mockResolvedValue(ok(""));
+    const sharedDeps = deps(runner, (value) => value);
+    const route = matchRoute("GET", "/api/git/summary");
+    if (route === undefined || route === "method-not-allowed") throw new Error("Missing route");
+    const leaving = {
+      ...ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
+      res: new EventEmitter() as unknown as ServerResponse,
+    };
+    const staying = {
+      ...ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
+      res: new EventEmitter() as unknown as ServerResponse,
+    };
+
+    const first = route.definition.handler(leaving, sharedDeps);
+    const second = route.definition.handler(staying, sharedDeps);
+    await vi.waitFor(() => {
+      expect(runner).toHaveBeenCalledOnce();
+    });
+    leaving.req.emit("aborted");
+    leaving.res.emit("close");
+    release(ok(`${root}\n`));
+
+    await first;
+    await expect(second).resolves.toMatchObject({ status: 200, body: { available: true } });
     expect(runner).toHaveBeenCalledTimes(4);
   });
 
@@ -497,27 +552,51 @@ describe("GET /api/git/summary", () => {
   // with a pre-epoch mtime, which Node reports as a NEGATIVE mtimeMs -- forwarding that verbatim
   // would make the wire contract's own validator (isGitLastSyncMetadata, which requires a
   // non-negative integer) reject a response this route itself produced, failing the summary fetch
-  // for an otherwise valid local repository. Omitted here rather than surfaced as a meaningless
-  // negative timestamp, the same way every other "cannot determine" case in readLastSync is.
-  it("omits lastSync when FETCH_HEAD has a pre-epoch mtime", async () => {
+  // for an otherwise valid local repository. Windows reads the same file time back 2^32 seconds later
+  // (1960 becomes 2096), so the sign alone does not tell a meaningless time.
+  it.each([
+    { name: "a time in 1960", at: (): number => Date.UTC(1960, 0, 1), reason: beforeEpoch },
+    { name: "a time in 2096", at: (): number => 3_979_348_096_000, reason: "in-future" },
+    { name: "a clock just over a day ahead", at: aheadOfNow(DAY + MINUTE), reason: "in-future" },
+    { name: "a clock just under a day ahead", at: aheadOfNow(DAY - MINUTE), reason: undefined },
+    { name: "a millisecond before 1970", at: (): number => -1, reason: beforeEpoch },
+    { name: "the first moment of 1970", at: (): number => 0, reason: undefined },
+  ])("judges a FETCH_HEAD with $name (omitted because: $reason)", async ({ at, reason }) => {
+    const activity = captureActivityLog();
     const fetchHead = join(root, "FETCH_HEAD");
     await writeFile(fetchHead, "0".repeat(40));
     const realFetchHead = await realpath(fetchHead);
-    const preEpoch = new Date("1960-01-01T00:00:00Z");
-    await utimes(realFetchHead, preEpoch, preEpoch);
+    const time = new Date(at());
+    await utimes(realFetchHead, time, time);
     const runner = vi
       .fn<GitProcessRunner>()
       .mockResolvedValueOnce(ok(`${root}\n`))
       .mockResolvedValueOnce(ok(porcelain(["# branch.head main"])))
       .mockResolvedValueOnce(ok(""))
       .mockResolvedValueOnce(ok(`${realFetchHead}\n`));
+    const base = deps(runner, (value) => value);
 
     const result = await handleGitSummary(
-      ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
-      deps(runner, (value) => value),
+      {
+        ...ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
+        correlationId: "corr-last-sync-01",
+      },
+      { ...base, gitRouteOptions: { ...base.gitRouteOptions, runner, activityLog: activity.sink } },
     );
 
-    expect((result.body as { lastSync?: unknown }).lastSync).toBeUndefined();
+    expect((result.body as { lastSync?: unknown }).lastSync).toEqual(
+      reason === undefined ? { lastFetchAtMs: time.getTime() } : undefined,
+    );
+    const lines = activity.withOp("git.last-sync.omitted");
+    expect(lines).toHaveLength(reason === undefined ? 0 : 1);
+    if (reason === undefined) return;
+    expect(lines[0]).toMatchObject({ correlationId: "corr-last-sync-01", extra: { reason } });
+    const persisted = expectActivityLogProof(
+      "git.last-sync.omitted.emitted-line",
+      formatActivityLogProofLine(lines[0] ?? {}),
+    );
+    expect(persisted).toMatchObject({ reason });
+    expect(JSON.stringify(persisted)).not.toContain("FETCH_HEAD");
   });
 });
 
@@ -1780,10 +1859,16 @@ describe("GET /api/git/history — changed-file count without diffing contents",
       "new\nline.txt",
       "e".repeat(40),
     ];
-    for (const name of names) await put(name, `${String(name.length)}\n`);
-    await commitAll("hostile names");
+    // Windows allows no such file name, but a repository from elsewhere can hold one: the names go
+    // into the commit without a file on disk. Git for Windows refuses them in the index otherwise.
+    await git(["config", "core.protectNTFS", "false"]);
+    const blob = (await git(["rev-parse", "HEAD:seed.txt"])).trim();
+    for (const name of names)
+      await git(["update-index", "--add", "--cacheinfo", `100644,${blob},${name}`]);
+    await git(["commit", "--quiet", "-m", "hostile names"]);
     await put("after.txt", "after\n");
-    await commitAll("after hostile");
+    await git(["add", "after.txt"]);
+    await git(["commit", "--quiet", "-m", "after hostile"]);
     const expected = await shortstatCounts([]);
 
     const history = await readHistory(root);

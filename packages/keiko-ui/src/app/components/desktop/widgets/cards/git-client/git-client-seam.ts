@@ -275,11 +275,23 @@ function useMutationFlow(projectId: string, repositoryRoot?: string): MutationFl
   return { flow, runMutation, resetFlow };
 }
 
-interface CommitPreviewController {
+interface CommitPreviewState {
   readonly preview: GitDeliveryCommitPreviewResponse | null;
   readonly previewDraft: string | null;
   readonly previewRequestRevision: number | null;
   readonly previewError: string | null;
+  readonly previewBusy: boolean;
+}
+
+const EMPTY_COMMIT_PREVIEW: CommitPreviewState = {
+  preview: null,
+  previewDraft: null,
+  previewRequestRevision: null,
+  previewError: null,
+  previewBusy: false,
+};
+
+interface CommitPreviewController extends CommitPreviewState {
   readonly runPreview: (messageDraft: string, requestRevision?: number) => void;
   readonly resetPreview: () => void;
 }
@@ -287,33 +299,40 @@ interface CommitPreviewController {
 // The commit-preview half of useGitActions: tracks the last previewed draft/result and guards
 // against a late (stale) preview response overwriting a newer one via previewSeqRef.
 function useCommitPreviewFlow(client: GitClientSeam, projectId: string): CommitPreviewController {
-  const [preview, setPreview] = useState<GitDeliveryCommitPreviewResponse | null>(null);
-  const [previewDraft, setPreviewDraft] = useState<string | null>(null);
-  const [previewRequestRevision, setPreviewRequestRevision] = useState<number | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [state, setState] = useState(EMPTY_COMMIT_PREVIEW);
   const previewSeqRef = useRef(0);
-
   const runPreview = useCallback(
-    (messageDraft: string, requestRevision?: number): void => {
+    (messageDraft: string, revision: number | null = null): void => {
       const seq = previewSeqRef.current + 1;
       previewSeqRef.current = seq;
-      setPreview(null);
-      setPreviewDraft(null);
-      setPreviewRequestRevision(null);
-      setPreviewError(null);
+      setState((current) => ({
+        ...EMPTY_COMMIT_PREVIEW,
+        previewRequestRevision: revision,
+        // The same message is only previewed again, by Retry or after a status read. Its notice and
+        // the focused Retry stay until that preview settles.
+        ...(current.previewDraft === messageDraft
+          ? { previewDraft: messageDraft, previewError: current.previewError }
+          : {}),
+        previewBusy: true,
+      }));
       void client.commitPreview({ projectId, messageDraft }).then(
-        (res) => {
+        (preview) => {
           if (previewSeqRef.current !== seq) return;
-          setPreview(res);
-          setPreviewDraft(messageDraft);
-          setPreviewRequestRevision(requestRevision ?? null);
+          setState({
+            ...EMPTY_COMMIT_PREVIEW,
+            preview,
+            previewDraft: messageDraft,
+            previewRequestRevision: revision,
+          });
         },
         (err: unknown) => {
           if (previewSeqRef.current !== seq) return;
-          setPreview(null);
-          setPreviewDraft(null);
-          setPreviewRequestRevision(requestRevision ?? null);
-          setPreviewError(formatGitError(err));
+          setState({
+            ...EMPTY_COMMIT_PREVIEW,
+            previewDraft: messageDraft,
+            previewRequestRevision: revision,
+            previewError: formatGitError(err),
+          });
         },
       );
     },
@@ -322,13 +341,10 @@ function useCommitPreviewFlow(client: GitClientSeam, projectId: string): CommitP
 
   const resetPreview = useCallback((): void => {
     previewSeqRef.current += 1;
-    setPreview(null);
-    setPreviewDraft(null);
-    setPreviewRequestRevision(null);
-    setPreviewError(null);
+    setState(EMPTY_COMMIT_PREVIEW);
   }, []);
 
-  return { preview, previewDraft, previewRequestRevision, previewError, runPreview, resetPreview };
+  return { ...state, runPreview, resetPreview };
 }
 
 export function useGitActions(
@@ -341,8 +357,9 @@ export function useGitActions(
   readonly previewDraft: string | null;
   readonly previewRequestRevision: number | null;
   readonly previewError: string | null;
+  readonly previewBusy: boolean;
   readonly runMutation: (op: () => Promise<GitMutationOutcome>) => void;
-  readonly runPreview: (messageDraft: string, requestRevision?: number) => void;
+  readonly runPreview: CommitPreviewController["runPreview"];
   readonly reset: () => void;
 } {
   const mutationFlow = useMutationFlow(projectId, repositoryRoot);
@@ -364,6 +381,7 @@ export function useGitActions(
     previewDraft: commitPreview.previewDraft,
     previewRequestRevision: commitPreview.previewRequestRevision,
     previewError: commitPreview.previewError,
+    previewBusy: commitPreview.previewBusy,
     runMutation: mutationFlow.runMutation,
     runPreview: commitPreview.runPreview,
     reset,

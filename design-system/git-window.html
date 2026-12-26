@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="keiko-editor-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="keiko-inputs.css" />
     <link rel="stylesheet" href="file-types.css" />
     <style>
       /* Git-window showcase — scoped to this page only; every value reads a design token. */
@@ -1080,6 +1081,30 @@
           min-block-size: min(10rem, 60dvh);
         }
       }
+      #merge-form .card {
+        padding: var(--space-3);
+      }
+      #merge-form .c-form-row {
+        gap: var(--space-1);
+        font-size: var(--text-caption);
+        color: var(--fg-muted);
+      }
+      #merge-form .c-select select {
+        inline-size: 100%;
+      }
+      @media (forced-colors: active) {
+        #merge-form .c-check input:checked + .bx {
+          border-color: Highlight;
+        }
+        #merge-form .c-check input:focus-visible + .bx {
+          outline-color: Highlight;
+          outline-offset: var(--space-1);
+        }
+        #merge-form .c-check input:disabled + .bx {
+          border-color: GrayText;
+          color: GrayText;
+        }
+      }
     </style>
   </head>
   <body class="ds">
@@ -1831,9 +1856,11 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
         <p>
           The message stands where the answer should have been and says how to get it. A failed read
           is an error. A read that ran out of time is a calm hint (see the table on the messages
-          page). Retry stays in place while the read it asked for runs, keeps the keyboard focus,
-          and names its read for assistive technology. In the toolbar and in Files, where no card
-          fits, the same Retry stands beside the failed line.
+          page). An unavailable diff, or an unavailable changes list in the Coding Workbench, is a
+          calm note, announced politely; an empty diff never stands in for it. Retry stays in place
+          while the read it asked for runs, keeps the keyboard focus, and names its read for
+          assistive technology. In the toolbar and in Files, where no card fits, the same Retry
+          stands beside the failed line.
         </p>
         <div style="display: grid; gap: 12px; max-width: 420px">
           <div class="c-msg c-msg--danger c-msg--compact" role="alert">
@@ -1860,10 +1887,25 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
               </div>
             </div>
           </div>
+          <div class="c-msg c-msg--info c-msg--compact">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="info" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <output>
+                <span class="c-msg-tt">This diff is unavailable</span>
+                <span class="c-msg-tx">This repository cannot be read at the moment.</span>
+              </output>
+              <div class="c-msg-act">
+                <button class="c-btn" aria-label="Retry: Compare changes">Retry</button>
+              </div>
+            </div>
+          </div>
         </div>
         <p lang="de">
           Deutsch: „Der Commit-Verlauf konnte nicht geladen werden.“ und „Git hat zu lange
-          gebraucht, deshalb hat Keiko abgebrochen.“, Schaltfläche „Erneut versuchen“.
+          gebraucht, deshalb hat Keiko abgebrochen.“ und „Dieser Diff ist nicht verfügbar“ mit
+          „Dieses Repository kann gerade nicht gelesen werden.“, Schaltfläche „Erneut versuchen“.
         </p>
       </section>
 
@@ -1885,6 +1927,77 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           Deutsch: Unter 56rem Inhaltsbreite stehen Liste und Inhalt untereinander. Seitlich rollen
           nur lange Zeilen im Diff.
         </p>
+      </section>
+
+      <section class="sec" id="merge-form">
+        <h2>Merge target and strategy</h2>
+        <p>
+          Keep each field label above its field, at the caption size. Let the target fields stack
+          when the pane narrows. Preview supplies the eligible strategies. A checkbox records each
+          optional choice or explicit confirmation and keeps its mark and focus outline in forced
+          colours.
+        </p>
+        <div class="card c-form-grid">
+          <label class="c-form-row"
+            >Repository (owner/repo)<input class="c-field" value="octo/example"
+          /></label>
+          <label class="c-form-row"
+            >Pull Request number<input class="c-field" inputmode="numeric" value="42"
+          /></label>
+          <label class="c-form-row">Base branch<input class="c-field" value="main" /></label>
+          <label class="c-form-row"
+            >Head branch<input class="c-field" value="feature/review"
+          /></label>
+          <label class="c-form-row"
+            >Merge strategy<span class="c-select"
+              ><select>
+                <option>Squash and merge</option>
+                <option>Rebase and merge</option></select
+              ><span
+                class="chev ico"
+                data-licon="chevron"
+                data-size="14"
+                aria-hidden="true"
+              ></span></span
+          ></label>
+          <label class="c-check"
+            ><input type="checkbox" /><span class="bx" aria-hidden="true"
+              ><span data-licon="check" data-size="12"></span></span
+            >Delete head branch after merge</label
+          >
+        </div>
+        <details lang="de">
+          <summary>Merge-Formular auf Deutsch</summary>
+          <div class="card c-form-grid">
+            <label class="c-form-row"
+              >Repository (Eigentümer/Repo)<input class="c-field" value="octo/example"
+            /></label>
+            <label class="c-form-row"
+              >Pull-Request-Nummer<input class="c-field" inputmode="numeric" value="42"
+            /></label>
+            <label class="c-form-row">Basis-Branch<input class="c-field" value="main" /></label>
+            <label class="c-form-row"
+              >Head-Branch<input class="c-field" value="feature/review"
+            /></label>
+            <label class="c-form-row"
+              >Merge-Strategie<span class="c-select"
+                ><select>
+                  <option>Squash und Merge</option>
+                  <option>Rebase und Merge</option></select
+                ><span
+                  class="chev ico"
+                  data-licon="chevron"
+                  data-size="14"
+                  aria-hidden="true"
+                ></span></span
+            ></label>
+            <label class="c-check"
+              ><input type="checkbox" /><span class="bx" aria-hidden="true"
+                ><span data-licon="check" data-size="12"></span></span
+              >Head-Branch nach dem Merge löschen</label
+            >
+          </div>
+        </details>
       </section>
 
       <section class="sec" id="anatomy">

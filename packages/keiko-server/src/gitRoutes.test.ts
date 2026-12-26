@@ -4,8 +4,22 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+import {
+  plantDirectoryRedirect,
+  plantSymlinkOrSkip,
+} from "../../../tests/support/symlink-fixture.js";
 import { Buffer } from "node:buffer";
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -344,6 +358,112 @@ describe("one deadline for a whole Git read (#4795)", () => {
       errorKind: "timeout",
       extra: { endedBy: "not-started", timedOut: true, readDeadlineSpent: true },
     });
+  });
+});
+
+describe.each([
+  { command: "status", path: "status", query: "", code: "GIT_READ_CANCELLED" },
+  {
+    command: "blame",
+    path: "blame",
+    query: "&path=app.ts&startLine=1&maxLines=1",
+    code: "GIT_READ_CANCELLED",
+  },
+  {
+    command: "diff",
+    path: "diff/structured",
+    query: "&path=app.ts&scope=unstaged",
+    code: "GIT_DIFF_CANCELLED",
+  },
+  { command: "for-each-ref", path: "branches", query: "", code: "GIT_READ_CANCELLED" },
+  { command: "log", path: "history", query: "", code: "GIT_READ_CANCELLED" },
+  { command: "remote", path: "remotes", query: "", code: "GIT_READ_CANCELLED" },
+])("Git $path cancellation", ({ command, path, query, code }) => {
+  const route = matchRoute("GET", `/api/git/${path}`);
+  if (route === undefined || route === "method-not-allowed") {
+    throw new Error(`Missing GET route for Git ${path}`);
+  }
+  const { handler: handle } = route.definition;
+
+  it.each(["request abort", "response close", "upstream abort"] as const)(
+    "stops the running read on %s",
+    async (source) => {
+      const readStarted = deferred<AbortSignal | undefined>();
+      const finished = deferred<Awaited<ReturnType<GitProcessRunner>>>();
+      const runner = vi.fn<GitProcessRunner>((args, { abortSignal }) => {
+        if (!args.includes(command)) return Promise.resolve(ok(`${root}\n`));
+        abortSignal?.addEventListener(
+          "abort",
+          // A closing process can still report exit code zero with incomplete output.
+          () => {
+            finished.resolve({ ...ok(""), aborted: true, truncated: true });
+          },
+          { once: true },
+        );
+        readStarted.resolve(abortSignal);
+        return finished.promise;
+      });
+      const correlationId = "corr-editor-git-cancel";
+      const request = ctx(
+        `/api/git/${path}?root=${encodeURIComponent(root)}${query}`,
+        correlationId,
+      );
+      const upstream = new AbortController();
+      const activity = captureActivityLog();
+      const base = deps(runner);
+      const pending = Promise.resolve(
+        handle(request, {
+          ...base,
+          gitRouteOptions: {
+            ...base.gitRouteOptions,
+            abortSignal: upstream.signal,
+            activityLog: activity.sink,
+          },
+        }),
+      );
+      try {
+        const signal = await Promise.race([readStarted.promise, pending.then(() => undefined)]);
+        if (source === "request abort") request.req.emit("aborted");
+        else if (source === "response close") request.res.emit("close");
+        else upstream.abort();
+
+        expect(signal?.aborted).toBe(true);
+        await expect(pending).resolves.toMatchObject({
+          status: 499,
+          body: { error: { code, correlationId } },
+        });
+        expect(runner).toHaveBeenCalledTimes(2);
+        expect(runner.mock.calls[0]?.[1].abortSignal).toBe(signal);
+        expect(activity.withOp("git.process.failed")).toMatchObject([
+          {
+            correlationId,
+            level: "info",
+            errorKind: "cancelled",
+            extra: { aborted: true, failureKind: "git-cancelled" },
+          },
+        ]);
+        expect(request.req.listenerCount("aborted")).toBe(0);
+        expect(request.res.listenerCount("close")).toBe(0);
+      } finally {
+        finished.resolve(ok(""));
+        await pending;
+      }
+    },
+  );
+
+  it("does not start Git for an already cancelled request", async () => {
+    const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(fail("")));
+    const request = ctx(`/api/git/${path}?root=${encodeURIComponent(root)}${query}`);
+    const base = deps(runner);
+    const result = await handle(request, {
+      ...base,
+      gitRouteOptions: { ...base.gitRouteOptions, abortSignal: AbortSignal.abort() },
+    });
+
+    expect(runner).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: 499, body: { error: { code } } });
+    expect(request.req.listenerCount("aborted")).toBe(0);
+    expect(request.res.listenerCount("close")).toBe(0);
   });
 });
 
@@ -868,7 +988,7 @@ describe("GET /api/git/status", () => {
   it("rejects a file-scoped status symlink escape before running status", async () => {
     const outside = await mkdtemp(join(tmpdir(), "keiko-git-route-outside-"));
     try {
-      await symlink(outside, join(root, "escape"));
+      plantDirectoryRedirect(outside, join(root, "escape"));
       const runner = vi.fn<GitProcessRunner>().mockResolvedValueOnce(ok(`${root}\n`));
 
       const result = await handleGitStatus(
@@ -1679,7 +1799,7 @@ describe("GET /api/git/diff", () => {
   });
 
   // Git's own notices are not error output. On Windows nearly every diff of a file with LF line
-  // endings carries the line-ending warning, and a large one was read as a failed diff.
+  // endings carried the line-ending warning, and a large one was read as a failed diff.
   it("keeps a cut diff a bounded view when git only printed warnings", async () => {
     const runner = vi
       .fn<GitProcessRunner>()
@@ -1779,7 +1899,7 @@ describe("GET /api/git/diff", () => {
 
 describe("GET /api/git/diff/structured", () => {
   it.each(["raw", "structured"])(
-    "renders an untracked LF file with the Windows Git conversion warning (%s)",
+    "renders an untracked LF file beside a Git warning (%s)",
     async (view) => {
       await runRealGit(["init", "--quiet"]);
       await writeFile(join(root, "notes.txt"), "added\n", "utf8");
@@ -1789,9 +1909,9 @@ describe("GET /api/git/diff/structured", () => {
           ["-c", "core.autocrlf=true", ...args],
           options,
         );
-        expect(result.exitCode).toBe(1);
-        expect(result.stderr).toMatch(/^warning: .*CRLF/mu);
-        return result;
+        // The conversion notice itself is no longer asked for; any other warning must do no harm.
+        expect(result).toMatchObject({ exitCode: 1, stderr: "" });
+        return { ...result, stderr: "warning: could not open directory 'x/'\n" };
       };
       const path = `root=${encodeURIComponent(root)}&path=notes.txt`;
       if (view === "structured") {
@@ -2096,6 +2216,29 @@ describe("GET /api/git/diff/structured", () => {
     });
   });
 
+  it("shows a large change whose line endings Git would convert", async () => {
+    await runRealGit(["init", "--quiet"]);
+    await runRealGit(["config", "core.autocrlf", "true"]);
+    const names = Array.from({ length: 60 }, (_, index) => `file-${String(index)}.txt`);
+    for (const name of names) await writeFile(join(root, name), "before\n", "utf8");
+    await runRealGit(["-c", "core.safecrlf=false", "add", "--all"]);
+    for (const name of names) await writeFile(join(root, name), "after\n", "utf8");
+
+    const result = await handleGitDiff(
+      ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree`),
+      deps(defaultGitProcessRunner, (value) => value),
+      {
+        runner: defaultGitProcessRunner,
+        maxDiffBytes: 4_096,
+        maxStatusBytes: 4_096,
+        maxChanges: 100,
+      },
+    );
+
+    expect(result).toMatchObject({ status: 200, body: { available: true, truncated: true } });
+    expect(result.body).toHaveProperty("diff", expect.stringMatching(/^diff --git /u));
+  });
+
   it("rejects a symlink swap after Git confirms the untracked path", async (): Promise<void> => {
     const directory = join(root, "inside");
     const outside = await mkdtemp(join(tmpdir(), "keiko-git-outside-"));
@@ -2133,14 +2276,26 @@ describe("GET /api/git/diff/structured", () => {
     );
     await enumerationStarted;
     await rm(directory, { recursive: true });
-    await symlink(outside, directory, "dir");
+    plantDirectoryRedirect(outside, directory);
+    // Windows may refuse to follow a link an ordinary account made in a remote session. Then the read
+    // fails instead of finding the target outside; both answers keep the outside file unread.
+    const followed = await realpath(directory).then(
+      () => true,
+      () => false,
+    );
     releaseEnumeration?.();
     const result = await pending;
     await rm(outside, { recursive: true, force: true });
 
+    expect(followed || process.platform === "win32").toBe(true);
     expect(result).toMatchObject({
-      status: 400,
-      body: { error: { code: "BAD_PATH", correlationId: "cid-untracked-swap" } },
+      status: followed ? 400 : 500,
+      body: {
+        error: {
+          code: followed ? "BAD_PATH" : "GIT_DIFF_FAILED",
+          correlationId: "cid-untracked-swap",
+        },
+      },
     });
     expect(JSON.stringify(result.body)).not.toContain("outside-secret");
     expect(runner).toHaveBeenCalledTimes(3);
@@ -2221,7 +2376,7 @@ describe("GET /api/git/diff/structured", () => {
     expect(JSON.stringify(result.body)).not.toContain("captured");
   });
 
-  it("rejects an outside-root replacement after snapshot reading", async (): Promise<void> => {
+  it("rejects an outside-root replacement after snapshot reading", async (context): Promise<void> => {
     await runRealGit(["init", "--quiet"]);
     const target = join(root, "escaped.txt");
     const displaced = join(root, "escaped-original.txt");
@@ -2231,6 +2386,8 @@ describe("GET /api/git/diff/structured", () => {
     await writeFile(outsideTarget, "outside-secret\n", "utf8");
 
     try {
+      // The swap runs inside the route, which would answer a missing Windows privilege with a 500.
+      plantSymlinkOrSkip(context, outsideTarget, join(outside, "probe"), "file");
       const result = await handleGitDiff(
         ctx(
           `/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree&path=escaped.txt`,
@@ -2259,12 +2416,13 @@ describe("GET /api/git/diff/structured", () => {
     }
   });
 
-  it("returns STALE_PATH when a symlink loop appears after reading", async (): Promise<void> => {
+  it("returns STALE_PATH when a symlink loop appears after reading", async (context): Promise<void> => {
     await runRealGit(["init", "--quiet"]);
     const target = join(root, "looping.txt");
     const displaced = join(root, "looping-original.txt");
     const peer = join(root, "loop-peer.txt");
     await writeFile(target, "captured\n", "utf8");
+    plantSymlinkOrSkip(context, "looping.txt", peer, "file");
 
     const result = await handleGitDiff(
       ctx(
@@ -2280,7 +2438,6 @@ describe("GET /api/git/diff/structured", () => {
         snapshotReadObserver: async (): Promise<void> => {
           await rename(target, displaced);
           await symlink("loop-peer.txt", target);
-          await symlink("looping.txt", peer);
         },
       },
     );
@@ -2292,9 +2449,9 @@ describe("GET /api/git/diff/structured", () => {
     expect(JSON.stringify(result.body)).not.toContain("captured");
   });
 
-  it("treats a stable cyclic symlink as a non-retryable Git diff failure", async (): Promise<void> => {
+  it("treats a stable cyclic symlink as a non-retryable Git diff failure", async (context): Promise<void> => {
     await runRealGit(["init", "--quiet"]);
-    await symlink("cycle.txt", join(root, "cycle.txt"));
+    plantSymlinkOrSkip(context, "cycle.txt", join(root, "cycle.txt"), "file");
 
     const result = await handleGitDiff(
       ctx(
@@ -2535,7 +2692,7 @@ describe("GET /api/git/diff/structured", () => {
 
   it("rejects a symlink escape through the diff route's path parameter before diffing", async () => {
     const outside = await mkdtemp(join(tmpdir(), "keiko-git-route-outside-"));
-    await symlink(outside, join(root, "escape"));
+    plantDirectoryRedirect(outside, join(root, "escape"));
     const symlinkRunner = vi.fn<GitProcessRunner>().mockResolvedValueOnce(ok(`${root}\n`));
     const escaped = await handleGitStructuredDiff(
       ctx(
@@ -2554,6 +2711,156 @@ describe("GET /api/git/diff/structured", () => {
     expect(rawEscaped.status).toBe(400);
     expect(rawRunner).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("Git path that cannot be resolved", () => {
+  // A name beyond the file system's limit is a failure other than "missing" on every POSIX host, also
+  // for root. Windows calls it missing, so these cases do not run there. Where Windows refuses to
+  // follow a junction, the cases that plant one before the request expect the same 400.
+  const unresolvable = "n".repeat(300);
+
+  it.skipIf(process.platform === "win32").each([
+    ["status", handleGitStatus, "/api/git/status?"],
+    ["diff", handleGitDiff, "/api/git/diff?scope=worktree&"],
+    ["structured diff", handleGitStructuredDiff, "/api/git/diff/structured?scope=staged&"],
+    ["blame", handleGitBlame, "/api/git/blame?startLine=1&maxLines=1&"],
+  ] as const)("refuses the %s read and records why", async (_name, read, url) => {
+    const activity = captureActivityLog();
+    const runner = vi.fn<GitProcessRunner>().mockResolvedValueOnce(ok(`${root}\n`));
+    const base = deps(runner);
+
+    const result = await read(
+      ctx(`${url}root=${encodeURIComponent(root)}&path=${unresolvable}`, "corr-path-unverified"),
+      { ...base, gitRouteOptions: { ...base.gitRouteOptions, runner, activityLog: activity.sink } },
+    );
+
+    expect(result).toMatchObject({ status: 400, body: { error: { code: "BAD_PATH" } } });
+    expect(runner).toHaveBeenCalledTimes(1);
+    const lines = activity.withOp("git.path.containment-unverified");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      correlationId: "corr-path-unverified",
+      extra: { reason: "unresolvable" },
+    });
+    expect(JSON.stringify(lines[0])).not.toContain(unresolvable);
+    const persisted = expectActivityLogProof(
+      "git.path.containment-unverified.emitted-line",
+      formatActivityLogProofLine(lines[0] ?? {}),
+    );
+    expect(persisted).toMatchObject({ reason: "unresolvable" });
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "names a folder the account may not enter",
+    async () => {
+      const activity = captureActivityLog();
+      const closed = join(root, "closed");
+      await mkdir(closed);
+      await chmod(closed, 0o000);
+      const runner = vi.fn<GitProcessRunner>().mockResolvedValueOnce(ok(`${root}\n`));
+      const base = deps(runner);
+      try {
+        const result = await handleGitStatus(
+          ctx(`/api/git/status?root=${encodeURIComponent(root)}&path=closed%2Fnote.txt`),
+          {
+            ...base,
+            gitRouteOptions: { ...base.gitRouteOptions, runner, activityLog: activity.sink },
+          },
+        );
+        expect(result).toMatchObject({ status: 400, body: { error: { code: "BAD_PATH" } } });
+        expect(activity.withOp("git.path.containment-unverified")[0]).toMatchObject({
+          extra: { reason: "access-denied" },
+        });
+      } finally {
+        await chmod(closed, 0o700);
+      }
+    },
+  );
+
+  it("judges a path below a file by that file", async () => {
+    await writeFile(join(root, "note"), "a file where a folder was\n");
+    const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok(`${root}\n`)));
+
+    await handleGitStatus(
+      ctx(`/api/git/status?root=${encodeURIComponent(root)}&path=note%2Fgone.txt`),
+      deps(runner),
+    );
+
+    expect(runner.mock.calls.some(([args]) => args.includes("status"))).toBe(true);
+  });
+
+  it("refuses a path below a file link that leads outside", async (context) => {
+    const outside = await mkdtemp(join(tmpdir(), "keiko-git-route-outside-"));
+    try {
+      await writeFile(join(outside, "secret.txt"), "outside\n");
+      plantSymlinkOrSkip(context, join(outside, "secret.txt"), join(root, "note"), "file");
+      const runner = vi.fn<GitProcessRunner>().mockResolvedValueOnce(ok(`${root}\n`));
+
+      const result = await handleGitStatus(
+        ctx(`/api/git/status?root=${encodeURIComponent(root)}&path=note%2Fgone.txt`),
+        deps(runner),
+      );
+
+      expect(result).toMatchObject({ status: 400, body: { error: { code: "BAD_PATH" } } });
+      expect(runner).toHaveBeenCalledTimes(1);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves a loop of links to Git", async (context) => {
+    plantSymlinkOrSkip(context, "cycle.txt", join(root, "cycle.txt"), "file");
+    const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok(`${root}\n`)));
+
+    await handleGitStatus(
+      ctx(`/api/git/status?root=${encodeURIComponent(root)}&path=cycle.txt`),
+      deps(runner),
+    );
+
+    expect(runner.mock.calls.some(([args]) => args.includes("status"))).toBe(true);
+  });
+});
+
+describe("editor Git read availability", () => {
+  it.each([
+    ["structured diff", handleGitStructuredDiff, "/api/git/diff/structured?scope=staged"],
+    ["blame", handleGitBlame, "/api/git/blame?path=src%2Fapp.ts&startLine=1&maxLines=10"],
+  ] as const)(
+    "distinguishes an unavailable %s from a clean empty result",
+    async (_name, read, url) => {
+      const request = (): RouteContext => ctx(`${url}&root=${encodeURIComponent(root)}`);
+      const repository = ok(`${root}\n`);
+      const available = await read(
+        request(),
+        deps(
+          vi.fn<GitProcessRunner>().mockResolvedValueOnce(repository).mockResolvedValueOnce(ok("")),
+        ),
+      );
+      const membership = await read(
+        request(),
+        deps(vi.fn<GitProcessRunner>().mockResolvedValueOnce(fail("fatal: not a git repository"))),
+      );
+      const process = await read(
+        request(),
+        deps(
+          vi
+            .fn<GitProcessRunner>()
+            .mockResolvedValueOnce(repository)
+            .mockResolvedValueOnce(structuredUnavailableFailures[0].result),
+        ),
+      );
+
+      expect(available.status).toBe(200);
+      expect(available.headers?.["X-Keiko-Git-Read-Unavailable"]).toBeUndefined();
+      for (const result of [membership, process]) {
+        expect(result).toMatchObject({
+          status: 200,
+          headers: { "X-Keiko-Git-Read-Unavailable": "1" },
+        });
+        expect(result.body).toEqual(available.body);
+      }
+    },
+  );
 });
 
 describe("GET /api/git/blame", () => {
@@ -2643,7 +2950,7 @@ describe("GET /api/git/blame", () => {
     expect(traversalRunner).not.toHaveBeenCalled();
 
     const outside = await mkdtemp(join(tmpdir(), "keiko-git-route-outside-"));
-    await symlink(outside, join(root, "escape"));
+    plantDirectoryRedirect(outside, join(root, "escape"));
     const symlinkRunner = vi.fn<GitProcessRunner>().mockResolvedValueOnce(ok(`${root}\n`));
     const escaped = await handleGitBlame(
       ctx(

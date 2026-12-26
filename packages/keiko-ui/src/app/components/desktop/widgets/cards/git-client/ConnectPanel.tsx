@@ -31,6 +31,7 @@ import {
   SECONDARY_BTN,
   SUBTLE_TEXT_STYLE,
 } from "./git-client-styles";
+import { GitRetryButton } from "./git-client-ui";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const FolderIcon = Icons.folder;
@@ -61,6 +62,7 @@ interface RecentRepositoriesProps {
 
 interface RepositoryErrorNoticeProps {
   readonly error: string;
+  readonly busy: boolean;
   readonly onRetry: () => void;
 }
 
@@ -69,16 +71,18 @@ interface RepositoryErrorNoticeProps {
  * and reloads the list after any other failure. The connected view shows it too (#4103 F2), so a
  * failure never hides behind the repository the window still shows.
  */
-export function RepositoryErrorNotice({ error, onRetry }: RepositoryErrorNoticeProps): ReactNode {
+export function RepositoryErrorNotice({
+  error,
+  busy,
+  onRetry,
+}: RepositoryErrorNoticeProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
       <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, margin: 0 }}>
         {error}
       </p>
-      <button type="button" style={SECONDARY_BTN} onClick={onRetry}>
-        {t("gitDelivery.action.retry")}
-      </button>
+      <GitRetryButton label={t("gitDelivery.action.retry")} busy={busy} onRetry={onRetry} />
     </div>
   );
 }
@@ -191,14 +195,14 @@ function RecentRepositories({
 }: RecentRepositoriesProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   if (error !== null) {
-    const notice = <RepositoryErrorNotice error={error} onRetry={onRetry} />;
     // #4103: a refused or failed repository leaves the loaded list usable, so it stays below the
     // notice and the person can choose another repository; a failed list load leaves no list.
-    if (repositories.length === 0) return notice;
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {notice}
-        <RepositoryList repositories={repositories} onSelect={onSelect} />
+        <RepositoryErrorNotice error={error} busy={loading} onRetry={onRetry} />
+        {repositories.length > 0 ? (
+          <RepositoryList repositories={repositories} onSelect={onSelect} />
+        ) : null}
       </div>
     );
   }

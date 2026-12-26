@@ -94,6 +94,27 @@ describe("GovernedMergeCard", () => {
     expect(select.value).toBe("");
   });
 
+  it("uses the Keiko fields, select and checkbox controls for a governed merge", async () => {
+    const mergePreview = vi.fn(async () => makePreview({ requiresApproval: true }));
+    render(<GovernedMergeCard projectId={PROJECT} client={makeClient({ mergePreview })} />);
+
+    for (const field of screen.getAllByRole("textbox")) expect(field).toHaveClass("dlg-input");
+    expect(screen.getByRole("combobox", { name: "Merge strategy" })).toHaveClass("dlg-input");
+    const deleteBranch = screen.getByRole("checkbox", { name: "Delete head branch after merge" });
+    expect(deleteBranch.closest("label")).toHaveClass("c-check");
+    expect(deleteBranch).not.toBeChecked();
+    fireEvent.click(deleteBranch);
+    expect(deleteBranch).toBeChecked();
+
+    fillTarget();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const confirm = await screen.findByRole("checkbox", { name: "I confirm this high-risk merge" });
+    expect(confirm.closest("label")).toHaveClass("c-check");
+    expect(screen.getByTestId("gm-submit")).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(screen.getByTestId("gm-submit")).toBeEnabled();
+  });
+
   it("populates the strategy selector from the preview and defaults to the selected default (AC2)", async () => {
     render(<GovernedMergeCard projectId={PROJECT} client={makeClient()} />);
     fillTarget();
@@ -119,7 +140,10 @@ describe("GovernedMergeCard", () => {
     fillTarget();
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
-    expect(screen.getByText(/is not eligible/i)).toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent(
+      "The requested strategy “Rebase and merge” is not eligible. Defaulting to “Squash and merge”.",
+    );
+    expect(screen.getByRole("option", { name: "Squash and merge" })).toBeInTheDocument();
   });
 
   it("dispatches a governed merge with the right payload and surfaces merged + branch flags", async () => {

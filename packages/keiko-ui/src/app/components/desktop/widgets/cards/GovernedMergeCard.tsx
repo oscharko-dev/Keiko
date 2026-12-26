@@ -8,12 +8,15 @@
 // from the preview's eligible strategies (policy ∩ provider capability — never a hard-coded default), a
 // readiness summary (mergeable + severity-ranked blockers), the recommendation and policy decision, and a
 // final high-risk approval affordance — then merges the PR. Provider failures are normalized into typed
-// rejection / recovery states. Outcome is conveyed by TEXT + icon, never colour alone (WCAG 2.2 AA). Styling
-// uses inline styles backed by existing CSS custom properties so globals.css is untouched (ADR-0051 gate).
+// rejection / recovery states. Outcome is conveyed by TEXT + icon (WCAG 2.2 AA). The form uses the Keiko
+// controls with a scoped layout backed by design tokens.
 
-import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import {
+  useOptionalWidgetTranslate,
+  type OptionalWidgetTranslate,
+} from "@/lib/optional-widget-i18n";
 import { useCallback, useId, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import {
   fetchGitDeliveryMergeApprove,
@@ -35,10 +38,13 @@ import {
   governedDeliveryOutcomeDetails,
   useGovernedDeliveryPreview,
 } from "./governed-delivery-shared";
+import styles from "./GovernedMergeCard.module.css";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const GitIcon = Icons.git;
 const InfoIcon = Icons.info;
+const CheckIcon = Icons.check;
+const ChevronIcon = Icons.chevron;
 
 // ─── Injected client (DI seam for tests) ────────────────────────────────────────────────────────
 
@@ -61,71 +67,17 @@ const DEFAULT_CLIENT: GovernedMergeClient = {
 
 // The human-readable label for a merge strategy. The set is closed (validated server-side), so an
 // unrecognized value falls back to the raw token rather than throwing.
-const STRATEGY_LABELS: Readonly<Record<GitDeliveryMergeStrategy, string>> = {
-  squash: "Squash and merge",
-  rebase: "Rebase and merge",
-  "merge-commit": "Create a merge commit",
-  "provider-default": "Provider default",
-};
+const STRATEGY_LABELS = {
+  squash: "governedDelivery.ui.strategySquash",
+  rebase: "governedDelivery.ui.strategyRebase",
+  "merge-commit": "governedDelivery.ui.strategyMergeCommit",
+  "provider-default": "governedDelivery.ui.strategyProviderDefault",
+} as const satisfies Readonly<Record<GitDeliveryMergeStrategy, string>>;
 
-function strategyLabel(strategy: string): string {
-  return STRATEGY_LABELS[strategy as GitDeliveryMergeStrategy] ?? strategy;
+function strategyLabel(strategy: string, t: OptionalWidgetTranslate): string {
+  const label = STRATEGY_LABELS[strategy as GitDeliveryMergeStrategy];
+  return label === undefined ? strategy : t(label);
 }
-
-// ─── Shared inline-style tokens (CSS custom properties — globals.css untouched) ──────────────────
-
-const SECTION_STYLE: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-2)",
-  padding: "var(--space-3)",
-  border: "1px solid var(--border-default)",
-  borderRadius: "var(--radius-surface)",
-  background: "var(--card)",
-};
-const HEADING_STYLE: CSSProperties = {
-  margin: 0,
-  font: "var(--text-label)",
-  color: "var(--text-heading)",
-};
-const FIELD_STYLE: CSSProperties = {
-  width: "100%",
-  padding: "var(--space-2)",
-  border: "1px solid var(--border-default)",
-  borderRadius: "var(--radius-control)",
-  background: "var(--background-secondary)",
-  color: "var(--text-body)",
-  font: "var(--text-body-sm)",
-};
-const ROW_STYLE: CSSProperties = { display: "flex", gap: "var(--space-2)", flexWrap: "wrap" };
-const PRIMARY_BTN: CSSProperties = {
-  padding: "var(--space-2) var(--space-3)",
-  border: "1px solid var(--border-default)",
-  borderRadius: "var(--radius-control)",
-  background: "var(--button-primary-surface)",
-  color: "var(--button-primary-text)",
-  cursor: "pointer",
-};
-const GHOST_BTN: CSSProperties = {
-  padding: "var(--space-2) var(--space-3)",
-  border: "1px solid var(--border-default)",
-  borderRadius: "var(--radius-control)",
-  background: "var(--button-secondary-surface)",
-  color: "var(--button-secondary-text)",
-  cursor: "pointer",
-};
-const LABEL_STYLE: CSSProperties = {
-  font: "var(--text-caption)",
-  color: "var(--fg-muted)",
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-1)",
-};
-const KV_LABEL: CSSProperties = {
-  font: "var(--text-caption)",
-  color: "var(--fg-muted)",
-  margin: 0,
-};
 
 // ─── Form state ───────────────────────────────────────────────────────────────────────────────────
 
@@ -317,6 +269,8 @@ function MergeBranchFields({ form, busy, onChange }: FieldsProps): ReactNode {
   return (
     <GovernedFieldRow
       disabled={busy}
+      className={styles.cmpFieldRow}
+      inputClassName="dlg-input"
       fields={[
         {
           label: t("governedDelivery.ui.baseBranch"),
@@ -338,21 +292,22 @@ function MergeTargetFields({ form, busy, onChange }: FieldsProps): ReactNode {
   const prNumberHintId = useId();
   const prIdInvalid = form.prExternalId !== "" && !isValidPrNumber(form.prExternalId);
   return (
-    <section style={SECTION_STYLE} aria-label={t("governedDelivery.ui.mergeTarget")}>
-      <h3 style={HEADING_STYLE}>
+    <section className={styles.cmpSection} aria-label={t("governedDelivery.ui.mergeTarget")}>
+      <h3 className={styles.cmpHeading}>
         <GitIcon size={12} /> {t("governedDelivery.ui.mergeTarget")}
       </h3>
-      <div style={ROW_STYLE}>
+      <div className={styles.cmpFieldRow}>
         <GovernedField
           label={t("governedDelivery.ui.repository")}
           value={form.ownerAndRepo}
           disabled={busy}
+          inputClassName="dlg-input"
           onChange={(v) => onChange("ownerAndRepo", v)}
         />
-        <label style={{ ...LABEL_STYLE, flex: 1 }}>
+        <label className={styles.cmpLabel}>
           {t("governedDelivery.ui.prNumber")}{" "}
           <input
-            style={FIELD_STYLE}
+            className="dlg-input"
             value={form.prExternalId}
             disabled={busy}
             onChange={(e) => onChange("prExternalId", e.target.value)}
@@ -365,7 +320,7 @@ function MergeTargetFields({ form, busy, onChange }: FieldsProps): ReactNode {
             <p
               id={prNumberHintId}
               data-testid="gm-pr-number-hint"
-              style={{ font: "var(--text-caption)", color: "var(--feedback-danger)", margin: 0 }}
+              className={styles.cmpWarningFact}
             >
               {t("governedDelivery.ui.prNumberHint")}
             </p>
@@ -377,7 +332,76 @@ function MergeTargetFields({ form, busy, onChange }: FieldsProps): ReactNode {
   );
 }
 
+function MergeCheckbox({
+  label,
+  checked,
+  disabled,
+  onChange,
+}: {
+  readonly label: string;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (checked: boolean) => void;
+}): ReactNode {
+  return (
+    <label className={`c-check ${styles.cmpCheckbox}${disabled ? " is-disabled" : ""}`}>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className="bx" aria-hidden="true">
+        <CheckIcon size={12} />
+      </span>
+      <span>{label}</span>
+    </label>
+  );
+}
+
 // ─── Strategy selector (populated from preview.eligibleStrategies — no hard-coded default; AC2) ──────
+
+function MergeStrategyField({
+  value,
+  eligible,
+  busy,
+  onChange,
+}: {
+  readonly value: string;
+  readonly eligible: readonly GitDeliveryMergeStrategy[];
+  readonly busy: boolean;
+  readonly onChange: (value: string) => void;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <label className={styles.cmpLabel}>
+      {t("governedDelivery.ui.mergeStrategy")}{" "}
+      <span className={styles.cmpSelect}>
+        <select
+          className="dlg-input"
+          value={value}
+          disabled={busy || eligible.length === 0}
+          onChange={(e) => onChange(e.target.value)}
+          aria-label={t("governedDelivery.ui.mergeStrategy")}
+          data-testid="gm-strategy"
+        >
+          {eligible.length === 0 ? (
+            <option value="">{t("governedDelivery.ui.runPreview")}</option>
+          ) : (
+            eligible.map((strategy) => (
+              <option key={strategy} value={strategy}>
+                {strategyLabel(strategy, t)}
+              </option>
+            ))
+          )}
+        </select>
+        <span className={styles.cmpChevron} aria-hidden="true">
+          <ChevronIcon size={14} />
+        </span>
+      </span>
+    </label>
+  );
+}
 
 function StrategySelector({
   form,
@@ -394,49 +418,34 @@ function StrategySelector({
   const eligible = preview?.eligibleStrategies ?? [];
   const requestedIneligible = preview !== null && !preview.requestedStrategyEligible;
   return (
-    <section style={SECTION_STYLE} aria-label={t("governedDelivery.ui.mergeStrategy")}>
-      <h3 style={HEADING_STYLE}>
+    <section className={styles.cmpSection} aria-label={t("governedDelivery.ui.mergeStrategy")}>
+      <h3 className={styles.cmpHeading}>
         <GitIcon size={12} /> {t("governedDelivery.ui.strategy")}
       </h3>
-      <label style={LABEL_STYLE}>
-        {t("governedDelivery.ui.mergeStrategy")}{" "}
-        <select
-          style={FIELD_STYLE}
-          value={form.mergeStrategy}
-          disabled={busy || eligible.length === 0}
-          onChange={(e) => onChange("mergeStrategy", e.target.value)}
-          aria-label={t("governedDelivery.ui.mergeStrategy")}
-          data-testid="gm-strategy"
-        >
-          {eligible.length === 0 ? (
-            <option value="">{t("governedDelivery.ui.runPreview")}</option>
-          ) : (
-            eligible.map((strategy) => (
-              <option key={strategy} value={strategy}>
-                {strategyLabel(strategy)}
-              </option>
-            ))
-          )}
-        </select>
-      </label>
+      <MergeStrategyField
+        value={form.mergeStrategy}
+        eligible={eligible}
+        busy={busy}
+        onChange={(value) => onChange("mergeStrategy", value)}
+      />
       {requestedIneligible ? (
-        <p style={KV_LABEL} role="note" data-field="strategy-ineligible">
-          The requested strategy “{strategyLabel(preview.requestedStrategy)}” is not eligible.
+        <p className={styles.cmpFact} role="note" data-field="strategy-ineligible">
+          {t("governedDelivery.ui.strategyIneligible", {
+            strategy: strategyLabel(preview.requestedStrategy, t),
+          })}{" "}
           {preview.selectedDefaultStrategy !== undefined
-            ? ` Defaulting to “${strategyLabel(preview.selectedDefaultStrategy)}”.`
+            ? t("governedDelivery.ui.strategyDefault", {
+                strategy: strategyLabel(preview.selectedDefaultStrategy, t),
+              })
             : ""}
         </p>
       ) : null}
-      <label style={{ ...LABEL_STYLE, flexDirection: "row", alignItems: "center" }}>
-        <input
-          type="checkbox"
-          checked={form.deleteBranchAfterMerge}
-          disabled={busy}
-          onChange={(e) => onChange("deleteBranchAfterMerge", e.target.checked)}
-          aria-label={t("governedDelivery.ui.deleteBranch")}
-        />{" "}
-        {t("governedDelivery.ui.deleteBranch")}
-      </label>
+      <MergeCheckbox
+        label={t("governedDelivery.ui.deleteBranch")}
+        checked={form.deleteBranchAfterMerge}
+        disabled={busy}
+        onChange={(checked) => onChange("deleteBranchAfterMerge", checked)}
+      />
     </section>
   );
 }
@@ -451,15 +460,15 @@ function MergeReadinessPanel({
   const tUi = useOptionalWidgetTranslate();
   return (
     <section
-      style={SECTION_STYLE}
+      className={styles.cmpSection}
       aria-label={tUi("governedDelivery.ui.readiness")}
       aria-live="polite"
       data-testid="gm-readiness"
     >
-      <h3 style={HEADING_STYLE}>
+      <h3 className={styles.cmpHeading}>
         <InfoIcon size={12} /> {tUi("governedDelivery.ui.readiness")}
       </h3>
-      <p style={KV_LABEL} data-field="mergeable">
+      <p className={styles.cmpFact} data-field="mergeable">
         {tUi("governedDelivery.ui.mergeable", {
           value: tUi(
             preview.readiness.mergeable ? "governedDelivery.ui.yes" : "governedDelivery.ui.no",
@@ -471,13 +480,13 @@ function MergeReadinessPanel({
         policyOutcome={preview.policyOutcome}
         policyBlockReason={preview.policyBlockReason}
       />
-      <p style={KV_LABEL} data-field="risk">
+      <p className={styles.cmpFact} data-field="risk">
         {tUi("governedDelivery.ui.riskSeverity", {
           riskClass: preview.riskClass,
           severity: preview.riskSeverity,
         })}
       </p>
-      <p style={KV_LABEL} data-field="approval">
+      <p className={styles.cmpFact} data-field="approval">
         {tUi("governedDelivery.ui.approvalRequired", {
           value: tUi(
             preview.requiresApproval ? "governedDelivery.ui.yes" : "governedDelivery.ui.no",
@@ -485,7 +494,7 @@ function MergeReadinessPanel({
         })}
       </p>
       {preview.readiness.blockers.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", font: "var(--text-caption)" }}>
+        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", fontSize: "var(--text-caption)" }}>
           {preview.readiness.blockers.map((blocker) => (
             <li key={blocker.code} style={{ color: "var(--fg-muted)" }} data-blocker={blocker.code}>
               {tUi("governedDelivery.ui.blocker", {
@@ -515,24 +524,20 @@ function MergeApprovalGate({
   const t = useOptionalWidgetTranslate();
   return (
     <section
-      style={SECTION_STYLE}
+      className={styles.cmpSection}
       aria-label={t("governedDelivery.ui.highRiskAria")}
       data-testid="gm-approval"
     >
-      <h3 style={HEADING_STYLE}>
+      <h3 className={styles.cmpHeading}>
         <InfoIcon size={12} /> {t("governedDelivery.ui.highRisk")}
       </h3>
-      <p style={KV_LABEL}>{t("governedDelivery.ui.highRiskHint")}</p>
-      <label style={{ ...LABEL_STYLE, flexDirection: "row", alignItems: "center" }}>
-        <input
-          type="checkbox"
-          checked={confirmed}
-          disabled={busy}
-          onChange={(e) => onChange(e.target.checked)}
-          aria-label={t("governedDelivery.ui.confirmHighRisk")}
-        />{" "}
-        {t("governedDelivery.ui.confirmHighRisk")}
-      </label>
+      <p className={styles.cmpFact}>{t("governedDelivery.ui.highRiskHint")}</p>
+      <MergeCheckbox
+        label={t("governedDelivery.ui.confirmHighRisk")}
+        checked={confirmed}
+        disabled={busy}
+        onChange={onChange}
+      />
     </section>
   );
 }
@@ -568,7 +573,7 @@ function MergeOutcome({
     return (
       <p
         data-testid="gm-outcome"
-        style={{ font: "var(--text-body-sm)", color: "var(--text-body)", margin: 0 }}
+        style={{ fontSize: "var(--text-body-sm)", color: "var(--text-body)", margin: 0 }}
       >
         <InfoIcon size={12} /> {pendingMessage}
       </p>
@@ -688,6 +693,7 @@ function GovernedMergeBody({
     (!requiresApproval || confirmed);
   return (
     <div
+      className={styles.cmpForm}
       style={{
         display: "flex",
         flexDirection: "column",
@@ -698,7 +704,7 @@ function GovernedMergeBody({
       }}
       aria-labelledby={titleId}
     >
-      <h2 id={titleId} style={{ ...HEADING_STYLE, font: "var(--text-title)" }}>
+      <h2 id={titleId} className={styles.cmpTitle}>
         <GitIcon size={14} /> {tUi("governedDelivery.ui.merge")}
       </h2>
       <p
@@ -726,10 +732,10 @@ function GovernedMergeBody({
       {requiresApproval ? (
         <MergeApprovalGate confirmed={confirmed} busy={async.busy} onChange={setConfirmed} />
       ) : null}
-      <div style={ROW_STYLE}>
+      <div className={styles.cmpActionRow}>
         <button
           type="button"
-          style={GHOST_BTN}
+          className="dlg-btn"
           disabled={async.busy || !canPreview}
           onClick={onPreview}
         >
@@ -737,7 +743,7 @@ function GovernedMergeBody({
         </button>
         <button
           type="button"
-          style={PRIMARY_BTN}
+          className="dlg-btn dlg-primary"
           disabled={async.busy || !canExecute}
           onClick={onExecute}
           data-testid="gm-submit"

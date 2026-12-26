@@ -66,18 +66,18 @@ Repository state for the sync banner and header.
   then a best-effort `rev-parse --git-path FETCH_HEAD` `stat` for the last-fetch time.
 - **Response** (`GitRepositorySummary`, `schemaVersion: "1"`):
 
-| Field                                                               | Type                   | Notes                                                            |
-| ------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------- |
-| `root`, `repositoryRoot`                                            | string                 | Selected root and resolved repository toplevel.                  |
-| `state`, `available`, `reason`, `message`                           | —                      | Availability envelope (see §1).                                  |
-| `branch`, `detached`                                                | string? / boolean      | `branch` absent and `detached` true for a detached HEAD.         |
-| `upstream`                                                          | `GitUpstreamSummary`?  | `{ ref, remote?, branch? }`, e.g. `origin/main`.                 |
-| `ahead`, `behind`                                                   | non-negative int       | Parsed from `# branch.ab +A -B`; 0 when no upstream.             |
-| `stagedCount`, `unstagedCount`, `untrackedCount`, `conflictedCount` | non-negative int       | Parsed from porcelain-v2 change records.                         |
-| `clean`                                                             | boolean                | True when there are no change records.                           |
-| `remotes`                                                           | `GitRemoteSummary[]`   | `{ name, fetchUrl?, pushUrl? }`, deduplicated by name.           |
-| `lastSync`                                                          | `GitLastSyncMetadata`? | `{ lastFetchAtMs }` when `FETCH_HEAD` exists; omitted otherwise. |
-| `truncated`                                                         | boolean                | True when the bounded status read was truncated.                 |
+| Field                                                               | Type                   | Notes                                                                            |
+| ------------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------- |
+| `root`, `repositoryRoot`                                            | string                 | Selected root and resolved repository toplevel.                                  |
+| `state`, `available`, `reason`, `message`                           | —                      | Availability envelope (see §1).                                                  |
+| `branch`, `detached`                                                | string? / boolean      | `branch` absent and `detached` true for a detached HEAD.                         |
+| `upstream`                                                          | `GitUpstreamSummary`?  | `{ ref, remote?, branch? }`, e.g. `origin/main`.                                 |
+| `ahead`, `behind`                                                   | non-negative int       | Parsed from `# branch.ab +A -B`; 0 when no upstream.                             |
+| `stagedCount`, `unstagedCount`, `untrackedCount`, `conflictedCount` | non-negative int       | Parsed from porcelain-v2 change records.                                         |
+| `clean`                                                             | boolean                | True when there are no change records.                                           |
+| `remotes`                                                           | `GitRemoteSummary[]`   | `{ name, fetchUrl?, pushUrl? }`, deduplicated by name.                           |
+| `lastSync`                                                          | `GitLastSyncMetadata`? | `{ lastFetchAtMs }` when a usable `FETCH_HEAD` time is known; omitted otherwise. |
+| `truncated`                                                         | boolean                | True when the bounded status read was truncated.                                 |
 
 - **Unreadable record**: a record that cannot be read ends the page there and marks it `truncated`
   (it is never skipped, so the next page starts at that commit); when the very first record is
@@ -306,7 +306,9 @@ a run no earlier cause explains.
   read, fetch, and pull; the Sync banner's push leg routes through the existing governed publish route.
 - **Pull is fast-forward only.** A divergent branch reports `not-fast-forward`; resolving it is a
   governed merge (ADR-0087), not a sync-executor concern.
-- **`lastSync` is best-effort.** It is the `FETCH_HEAD` mtime when that file exists; it is omitted when
-  the repository has never fetched. It is not a guarantee of remote freshness.
+- **`lastSync` is best-effort.** It is the `FETCH_HEAD` mtime when Keiko can determine a usable one, and
+  omitted otherwise: an omitted value does not prove that the repository has never fetched. A time
+  before 1970 or more than a day ahead of this machine's clock is not usable; the Activity Log records
+  it as `git.last-sync.omitted`. The value is not a guarantee of remote freshness.
 - **History pagination is `git log` `--max-count`/`--skip`.** `truncated` flags that more commits may
   exist beyond the page; there is no total-count read.

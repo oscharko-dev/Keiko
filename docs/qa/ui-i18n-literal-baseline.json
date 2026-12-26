@@ -78,11 +78,6 @@
       "Sync:",
       "Syncing"
     ],
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedMergeCard.tsx": [
-      "” is not eligible.",
-      "Defaulting to “”.",
-      "The requested strategy “"
-    ],
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/pdf-citation-preview-session.ts": [
       "Preview changed",
       "Preview not ready",
