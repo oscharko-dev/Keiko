@@ -479,9 +479,21 @@ function recordFor(
   const record = observation.result?.draftDelivery?.record;
   if (record === undefined)
     throw new Error(`Expected delivery record: ${JSON.stringify(observation.result)}`);
-  // A wrong phase alone does not say which step wrote it: show the record's reason and the controls.
-  expect(record.phase, JSON.stringify(observation)).toBe(phase);
+  if (record.phase !== phase) expect(record.phase, phaseEvidence(observation)).toBe(phase);
   return record;
+}
+// A wrong phase alone does not say why: show the record, what the product read from the provider
+// and what the controlled provider refused.
+function phaseEvidence(observation: Observation): string {
+  const { mode, headRef, rejectionReasons, lastLocalGitFailure } = provider();
+  const reads = activityLogLines()
+    .filter((line) => line.op === "git.draft-remote.observed")
+    .slice(-3);
+  return JSON.stringify({
+    observation,
+    reads,
+    provider: { mode, headRef, rejectionReasons, lastLocalGitFailure },
+  });
 }
 function runFor(observation: Observation): string {
   if (observation.runId === undefined) throw new Error("Expected run observation");
