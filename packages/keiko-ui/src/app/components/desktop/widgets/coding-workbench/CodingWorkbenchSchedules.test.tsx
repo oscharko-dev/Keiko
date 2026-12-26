@@ -247,10 +247,11 @@ describe("CodingWorkbenchSchedules", () => {
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Delete: /u }));
     await screen.findByRole("alert");
-    const reads = vi.mocked(fetchCodingSchedules).mock.calls.length;
+    // The failed change reads the list again by itself, after the alert is already on screen.
+    await waitFor(() => expect(fetchCodingSchedules).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    await waitFor(() => expect(fetchCodingSchedules).toHaveBeenCalledTimes(reads + 1));
+    await waitFor(() => expect(fetchCodingSchedules).toHaveBeenCalledTimes(3));
   });
 
   it("shows the error when the list cannot be read", async () => {

@@ -255,7 +255,7 @@ export function createLocalKnowledgeRemediationPort(
         const before = inspectRemediationStore(env.store);
         let failedCapsules = 0;
         for (const capsule of listCapsules(env.store)) {
-          const ok = await reindexCapsule(options, env.store, capsule.id);
+          const ok = await reindexCapsule(options, env.store, capsule.id); // NOSONAR typescript:S9382 -- one pod at a time, each run writes the same store
           failedCapsules += ok ? 0 : 1;
         }
         const scope = inspectRemediationStore(env.store);

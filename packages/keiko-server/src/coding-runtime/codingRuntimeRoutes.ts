@@ -451,16 +451,28 @@ function failureStatus(failureCode: CodingWorkbenchRuntimeStartFailureCode): num
   return CONFLICT_START_FAILURES.has(failureCode) ? 409 : 400;
 }
 
+interface FailureDetails {
+  readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure | undefined;
+  readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason | undefined;
+  readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField | undefined;
+  readonly slotHold?: CodingWorkbenchSlotHold | undefined;
+  readonly unprotectedReason?: CodingWorkbenchUnprotectedReason | undefined;
+  readonly revertRefusalReason?: CodingWorkbenchRevertRefusalReason | undefined;
+}
+
 function failureResult(
   failureCode: CodingWorkbenchRuntimeStartFailureCode,
   correlationId?: string,
-  issueBindingFailure?: CodingWorkbenchIssueBindingFailure,
-  modelRefusalReason?: CodingWorkbenchModelRefusalReason,
-  widenedSelectionField?: CodingWorkbenchRetryWidenedField,
-  slotHold?: CodingWorkbenchSlotHold,
-  unprotectedReason?: CodingWorkbenchUnprotectedReason,
-  revertRefusalReason?: CodingWorkbenchRevertRefusalReason,
+  details: FailureDetails = {},
 ): RouteResult {
+  const {
+    issueBindingFailure,
+    modelRefusalReason,
+    widenedSelectionField,
+    slotHold,
+    unprotectedReason,
+    revertRefusalReason,
+  } = details;
   const status = failureStatus(failureCode);
   return {
     status,
@@ -713,18 +725,17 @@ function runtimeMutationResult(
   // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
   const hold = result.failureCode === "active-run-conflict" ? result.slotHold : undefined;
   logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result), hold);
-  return failureResult(
-    result.failureCode,
-    ctx.correlationId,
-    result.issueBindingFailure,
-    result.modelRefusalReason,
-    result.widenedSelectionField,
-    hold,
-    result.failureCode === "unprotected-choice-required"
-      ? unguardedStartReason(result.runId ?? ctx.correlationId)
-      : undefined,
-    result.revertRefusalReason,
-  );
+  return failureResult(result.failureCode, ctx.correlationId, {
+    issueBindingFailure: result.issueBindingFailure,
+    modelRefusalReason: result.modelRefusalReason,
+    widenedSelectionField: result.widenedSelectionField,
+    slotHold: hold,
+    unprotectedReason:
+      result.failureCode === "unprotected-choice-required"
+        ? unguardedStartReason(result.runId ?? ctx.correlationId)
+        : undefined,
+    revertRefusalReason: result.revertRefusalReason,
+  });
 }
 
 function refuseMutationBody(

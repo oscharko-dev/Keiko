@@ -1,7 +1,6 @@
 import type { CodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
 import type {
   AvailableCodingSafeActivityFeed,
-  CodingSafeActivityFeed,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
