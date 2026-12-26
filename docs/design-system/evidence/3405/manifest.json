@@ -1,7 +1,7 @@
 {
   "issue": 3405,
   "epic": 3403,
-  "generatedAt": "2026-12-26T19:25:10.579Z",
+  "generatedAt": "2026-12-26T20:19:04.923Z",
   "command": "npm run test:e2e:update-ui-1696",
   "requiredCiCommand": "npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage",
   "artifacts": [
@@ -139,7 +139,7 @@
   "harnessProvenanceSha256": {
     "tests/e2e/config/playwright.issue-1696-update-ui.config.ts": "12b6f53c0cd31b809271d01e7dc6f73f2f141d9034b64cd652d9f26927f9f6cf",
     "tests/e2e/fixtures/keiko.e2e.config.json": "9ccdb592af0021033cb26f4868ff263badff5dcc4d716bb4a2fbac54c6dd69f6",
-    "tests/e2e/support/evidence.ts": "54712c17afcf8c47de426c02c9983c5837fbd2e665f5beccc112d7ec312414fd",
+    "tests/e2e/support/evidence.ts": "1c75091e129133d458699404e8c9e2dfbcd5c0ddf4f2e4cd2a9012656f66043e",
     "tests/e2e/support/update-bff-outage-3405.mjs": "4c68997db95199d578a7bfcc4d535c541f6d0c7fd50e4ee1b7d270bd2ea196bb",
     "tests/e2e/support/workspace-storage.ts": "d72f8306c6969b00a1839c9e734536c03ecf6b4336d92bacf9df414490bf4cc4",
     "scripts/lib/d12-baseline.mjs": "81b71b8c5bf86a8c1cf735fed941e3d99f084bc094f372f51f85be06a481cc64",

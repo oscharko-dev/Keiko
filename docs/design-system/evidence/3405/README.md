@@ -1476,3 +1476,6 @@ new sources. The captures were not kept; the committed captures stay.
 The evidence was produced again on the merged sources. The producing case passed on Linux x64 with
 Node 26 and Chromium, and the three records bind the merged sources. The captures it changed are the
 committed ones.
+
+The records were produced once more after the evidence path helper accepted Windows separators. All
+nine Chromium cases passed on Linux x64 with Node 26.
