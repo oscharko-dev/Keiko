@@ -1686,6 +1686,8 @@ export function CodingWorkbenchWindow({
   onOpenSettings,
   leftRun,
   onLeftRun,
+  savedNewPlace,
+  onSaveNewPlace,
   onOpenEditorFile,
   taskSeed,
   onTaskSeedHandled,
@@ -1713,6 +1715,9 @@ export function CodingWorkbenchWindow({
   /** The run this window left with New task, persisted in its window configuration. */
   readonly leftRun?: string | undefined;
   readonly onLeftRun?: ((runId: string | undefined) => void) | undefined;
+  /** A new task's worktree not bound yet, persisted in the window configuration (N153). */
+  readonly savedNewPlace?: string | undefined;
+  readonly onSaveNewPlace?: ((saved: string | undefined) => void) | undefined;
   readonly onOpenGit?: ((target: CodingWorkbenchGitTarget) => void) | undefined;
   /** Persists the Workbench's repository selection in its own window configuration. */
   readonly onSelectRepository?: ((root: string) => void) | undefined;
@@ -1785,6 +1790,8 @@ export function CodingWorkbenchWindow({
     onDraftReset,
     leftRun,
     onLeftRun,
+    savedNewPlace,
+    onSaveNewPlace,
     onTaskPicked: pickTask,
   });
   shownDetail.current = selectedHistory.detail;

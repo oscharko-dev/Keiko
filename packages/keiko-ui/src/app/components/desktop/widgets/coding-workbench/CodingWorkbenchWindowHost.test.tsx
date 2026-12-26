@@ -41,6 +41,8 @@ interface WindowProps {
   readonly onOpenHistory?: () => void;
   readonly onOpenGit?: (target: CodingWorkbenchGitTarget) => void;
   readonly onSelectRepository?: (root: string) => void;
+  readonly savedNewPlace?: string | undefined;
+  readonly onSaveNewPlace?: (saved: string | undefined) => void;
   readonly onSelectBranch?: (branch: string, repositoryRoot: string | null) => void;
   readonly onSelectLocation?: (location: "local" | "worktree") => void;
   readonly onPinRepository?: (root: string) => void;
@@ -648,6 +650,15 @@ describe("CodingWorkbenchWindowHost", () => {
     expect(props?.leftRun).toBe("run-7");
     props?.onLeftRun?.("run-8");
     expect(context.updateCfg).toHaveBeenCalledWith({ leftRunId: "run-8" });
+  });
+
+  it("saves a held new worktree in the window and hands it back after a reload (N153)", () => {
+    windowRendered.mockClear();
+    const context = renderHost({ repositoryPath: "/repos/a", pendingTaskPlace: "held-7" });
+    const props = windowRendered.mock.calls.at(-1)?.[0];
+    expect(props?.savedNewPlace).toBe("held-7");
+    props?.onSaveNewPlace?.("held-8");
+    expect(context.updateCfg).toHaveBeenCalledWith({ pendingTaskPlace: "held-8" });
   });
 
   it("keeps where the window worked, by repository", () => {

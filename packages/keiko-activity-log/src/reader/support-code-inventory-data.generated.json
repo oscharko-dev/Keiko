@@ -3356,6 +3356,7 @@
     "keiko-ui/app/components/desktop/hooks/documentContext",
     "keiko-ui/app/components/desktop/hooks/isSecretShapedString",
     "keiko-ui/app/components/desktop/hooks/memorySettings",
+    "keiko-ui/app/components/desktop/hooks/pendingTaskPlace",
     "keiko-ui/app/components/desktop/hooks/qualityIntelligenceRetentionSettings",
     "keiko-ui/app/components/desktop/hooks/restored-turn-observation",
     "keiko-ui/app/components/desktop/hooks/run-summary-poll",

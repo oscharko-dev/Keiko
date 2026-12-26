@@ -185,7 +185,9 @@ export function NewTaskPlaceNotice({
   readonly place: UnreadyTaskPlace | undefined;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  if (place === undefined) return null;
+  // While the new task's own bind is still running there is nothing to answer yet.
+  if (place === undefined || place.busy === "first") return null;
+  const retrying = place.busy === "retry";
   return (
     <InlineMessage
       tone="warn"
@@ -197,8 +199,10 @@ export function NewTaskPlaceNotice({
       body={t("codingWorkbench.repository.newPlaceBody")}
       actions={
         <>
-          <Button onClick={place.retry}>{t("codingWorkbench.repository.retryLoad")}</Button>
-          <Button variant="ghost" onClick={place.keepPrevious}>
+          <Button onClick={place.retry} disabled={retrying} aria-busy={retrying}>
+            {t("codingWorkbench.repository.retryLoad")}
+          </Button>
+          <Button variant="ghost" onClick={place.keepPrevious} disabled={retrying}>
             {t("codingWorkbench.repository.newPlaceKeepPrevious")}
           </Button>
         </>

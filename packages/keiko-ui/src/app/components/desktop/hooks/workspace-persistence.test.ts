@@ -354,6 +354,34 @@ describe("workspace-persistence", () => {
     }
   });
 
+  it("retains a new task's held worktree and drops one that is not whole (N153)", () => {
+    const held = {
+      request: { root: "/repos/a", baseBranch: "main", taskId: "coding-task-1" },
+      previous: "ws-a",
+      correlationId: "correlation-1",
+    };
+    const kept = (value: unknown): unknown =>
+      sanitizePersistedWindows([
+        win({ id: "coding-1", type: "coding", cfg: { pendingTaskPlace: value as string } }),
+      ])[0]?.cfg.pendingTaskPlace;
+
+    expect(kept(JSON.stringify(held))).toBe(JSON.stringify(held));
+    expect(kept(JSON.stringify({ ...held, extra: true }))).toBe(JSON.stringify(held));
+    for (const damaged of [
+      "{",
+      "null",
+      "[]",
+      42,
+      JSON.stringify({ ...held, previous: "" }),
+      JSON.stringify({ ...held, previous: "ws a" }),
+      JSON.stringify({ ...held, request: { ...held.request, root: "relative/path" } }),
+      JSON.stringify({ ...held, request: { ...held.request, baseBranch: "-main" } }),
+      JSON.stringify({ ...held, request: { root: "/repos/a", baseBranch: "main" } }),
+    ]) {
+      expect(kept(damaged)).toBeUndefined();
+    }
+  });
+
   // U-3: the marker of a repository a run pinned survives a reload; a layout saved before it existed
   // still loads, and only `true` is kept.
   it("retains the pinned-repository marker and still loads layouts without it", () => {

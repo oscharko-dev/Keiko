@@ -1,5 +1,6 @@
 "use client";
 
+import { pendingTaskPlaceOf } from "./pendingTaskPlace";
 import {
   isLiveConnectorKind,
   isLocalKnowledgeConnectorKind,
@@ -159,6 +160,8 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     "openWorkRoots",
     "leftRunId",
     "heldDraftTaskId",
+    // A new task's worktree that is not bound yet: Start stays held after a reload (N153).
+    "pendingTaskPlace",
     "taskSeedReference",
     // Parallel Coding Workbenches (owner decision 2026-12-12): the server slot the window owns, so a
     // reload reconnects each window to its own runs and active workspace.
@@ -281,6 +284,19 @@ function sanitizeOpaqueReferenceValue(value: unknown): AppWindow["cfg"][string] 
   return typeof value === "string" && isSafeOpaqueReference(value) ? value : undefined;
 }
 
+function sanitizePendingTaskPlace(value: unknown): AppWindow["cfg"][string] {
+  const place = typeof value === "string" ? pendingTaskPlaceOf(value) : undefined;
+  if (place === undefined) return undefined;
+  const root = sanitizeCodingRoot(place.request.root);
+  const branch = sanitizeCodingBranch(place.request.baseBranch);
+  const identifiers = [place.request.taskId, place.previous, place.correlationId];
+  return root === place.request.root &&
+    branch === place.request.baseBranch &&
+    identifiers.every(isSafeOpaqueReference)
+    ? JSON.stringify(place)
+    : undefined;
+}
+
 function sanitizeSha256Digest(value: unknown): AppWindow["cfg"][string] {
   return typeof value === "string" && SHA256_HEX_DIGEST.test(value) ? value : undefined;
 }
@@ -323,6 +339,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:openWorkRoots": sanitizeCodingRoots,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
   "coding:heldDraftTaskId": sanitizeOpaqueReferenceValue,
+  "coding:pendingTaskPlace": sanitizePendingTaskPlace,
   "coding:workbenchSlot": sanitizeWorkbenchSlot,
   "coding:taskSeedReference": sanitizeChatHandoffReference,
   "files:rootBinding": sanitizeCodingRepositoryBinding,

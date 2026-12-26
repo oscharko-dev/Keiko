@@ -1594,7 +1594,8 @@
               <li>
                 When a new task's worktree cannot be bound, the window still stands in the previous
                 one. Say so as a warning with "Retry" and "Use the previous one", and start nothing
-                until the person answers.
+                until the person answers. While a retry runs, both buttons wait. The question is
+                still there after a reload.
               </li>
               <li>
                 When the options of a question are the answers, they start right under the title and
@@ -3978,10 +3979,10 @@ received &quot;1.0 s&quot;</pre>
               </div>
               <div
                 class="c-msg-tx"
-                data-de="Keiko konnte nicht auf den neuen Worktree wechseln, darum startet noch nichts. Im bisherigen Worktree liegen die Änderungen der letzten Aufgabe."
+                data-de="Keiko konnte nicht auf den neuen Worktree wechseln, darum startet noch nichts. Das Fenster nutzt noch den bisherigen Worktree."
               >
-                Keiko could not switch to the new worktree, so nothing starts yet. The previous
-                worktree still holds the last task's changes.
+                Keiko could not switch to the new worktree, so nothing starts yet. This window still
+                uses the previous worktree.
               </div>
               <div class="c-msg-act">
                 <button type="button" class="c-btn c-btn--sm" data-de="Erneut versuchen">

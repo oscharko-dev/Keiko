@@ -122,6 +122,9 @@ interface SessionInput {
   /** The run the person left with New task in this window; a reload does not follow it again. */
   readonly leftRun?: string | undefined;
   readonly onLeftRun?: ((runId: string | undefined) => void) | undefined;
+  /** A new task's worktree this window does not work in yet, as the window saved it. */
+  readonly savedNewPlace?: string | undefined;
+  readonly onSaveNewPlace?: ((saved: string | undefined) => void) | undefined;
 }
 
 /**
@@ -1559,7 +1562,7 @@ function useNewTaskWithPlace(
   scopeTasks: ScopeTasks,
   forgetDraftOwner: () => void,
 ): Pick<CodingTaskSession, "newTask" | "newPlace"> {
-  const place = useNewTaskPlace(latest.current.workspace, controller.detail !== null);
+  const place = useNewTaskPlace(latest.current, controller.detail !== null);
   const newTask = useNewTask(
     latest,
     ignoredRun,

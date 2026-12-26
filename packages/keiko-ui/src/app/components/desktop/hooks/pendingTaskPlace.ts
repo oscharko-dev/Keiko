@@ -1,0 +1,55 @@
+// The worktree a Coding Workbench window asked for with "New task" and does not work in yet. It is
+// kept in the window's configuration so that a reload cannot free Start in the previous worktree.
+
+export interface PendingTaskPlace {
+  readonly request: {
+    readonly root: string;
+    readonly baseBranch: string;
+    readonly taskId: string;
+  };
+  /** The workspace the window worked in when it asked for the new one. */
+  readonly previous: string;
+  /** Joins the refusal and the person's answer in the Activity Log. */
+  readonly correlationId: string;
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function record(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return isRecord(value) ? value : undefined;
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function parsed(saved: string): unknown {
+  try {
+    return JSON.parse(saved);
+  } catch {
+    // A damaged entry holds nothing; the persisted-layout sanitizer drops it too.
+    return undefined;
+  }
+}
+
+function requestOf(value: unknown): PendingTaskPlace["request"] | undefined {
+  const source = record(value);
+  const root = text(source?.root);
+  const baseBranch = text(source?.baseBranch);
+  const taskId = text(source?.taskId);
+  if (root === undefined || baseBranch === undefined || taskId === undefined) return undefined;
+  return { root, baseBranch, taskId };
+}
+
+/** The saved entry, or undefined when there is none or it is not one. */
+export function pendingTaskPlaceOf(saved: string | undefined): PendingTaskPlace | undefined {
+  const source = saved === undefined ? undefined : record(parsed(saved));
+  const request = requestOf(source?.request);
+  const previous = text(source?.previous);
+  const correlationId = text(source?.correlationId);
+  if (request === undefined || previous === undefined || correlationId === undefined)
+    return undefined;
+  return { request, previous, correlationId };
+}

@@ -8,6 +8,7 @@ import type {
   WorkspaceReconciliationReport,
   WorkspaceReconciliationStatus,
 } from "@oscharko-dev/keiko-contracts";
+import * as diagnostics from "@/lib/client-diagnostics";
 import * as api from "@/lib/task-workspace-api";
 import { ApiError } from "@/lib/api-shared-primitives";
 import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
@@ -64,6 +65,7 @@ const server = {
 
 beforeEach(() => {
   Object.assign(server, { active: "ws-a", next: "healthy", refusal: undefined });
+  windowCfg.newPlace = undefined;
   vi.spyOn(api, "getActiveTaskWorkspace").mockImplementation(async () => view(server.active));
   vi.spyOn(api, "listTaskWorkspaces").mockResolvedValue([instance("ws-a")]);
   vi.spyOn(api, "provisionTaskWorkspace").mockImplementation(async () => ({
@@ -99,7 +101,10 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-function renderSession(): RenderHookResult<
+// The window's own configuration, which outlives a reload.
+const windowCfg = { newPlace: undefined as string | undefined };
+
+function renderSession(location: "local" | "worktree" = "worktree"): RenderHookResult<
   {
     readonly workspace: ActiveWorkspaceApi;
     readonly session: CodingTaskSession;
@@ -113,8 +118,12 @@ function renderSession(): RenderHookResult<
       active: false,
       workspace,
       root: "/repo",
-      location: "worktree",
+      location,
       selection: undefined,
+      savedNewPlace: windowCfg.newPlace,
+      onSaveNewPlace: (value): void => {
+        windowCfg.newPlace = value;
+      },
     });
     return { workspace, session };
   });
@@ -188,5 +197,121 @@ describe("a new task whose worktree is not bound (N153)", () => {
     await act(() => hook.result.current.workspace.switchTo("ws-c"));
 
     expect(hook.result.current.session.newPlace).toBeUndefined();
+  });
+});
+
+type Provisioned = Awaited<ReturnType<typeof api.provisionTaskWorkspace>>;
+
+// The next provision answers only when the test says so.
+function holdProvision(): { readonly fail: () => Promise<void> } {
+  let reject: ((cause: Error) => void) | undefined;
+  vi.mocked(api.provisionTaskWorkspace).mockImplementationOnce(
+    () =>
+      new Promise<Provisioned>((_resolve, refuse) => {
+        reject = refuse;
+      }),
+  );
+  return {
+    // The bind reaches the server a few microtasks after the click.
+    fail: async (): Promise<void> => {
+      await vi.waitFor(() => expect(reject).toBeDefined());
+      reject?.(new Error("refused"));
+    },
+  };
+}
+
+async function refusedNewTask(): Promise<ReturnType<typeof renderSession>> {
+  const hook = renderSession();
+  await ready(hook);
+  server.next = "locked";
+  await act(() => hook.result.current.session.newTask());
+  return hook;
+}
+
+describe("the hold on a new task's place (N153)", () => {
+  it("survives a reload, and the retry then completes the same worktree", async () => {
+    const before = await refusedNewTask();
+    before.unmount();
+
+    const after = renderSession();
+    await ready(after);
+    expect(after.result.current.session.newPlace).toBeDefined();
+
+    server.next = "healthy";
+    await act(async () => after.result.current.session.newPlace?.retry());
+
+    expect(after.result.current.workspace.activeInstance?.workspaceId).toBe("ws-b");
+    expect(after.result.current.session.newPlace).toBeUndefined();
+    expect(windowCfg.newPlace).toBeUndefined();
+    const calls = vi.mocked(api.provisionTaskWorkspace).mock.calls;
+    expect(calls[1]?.[0]).toStrictEqual(calls[0]?.[0]);
+  });
+
+  it("is recorded before the first bind answers", async () => {
+    const hook = renderSession();
+    await ready(hook);
+    holdProvision();
+
+    act(() => void hook.result.current.session.newTask());
+
+    expect(windowCfg.newPlace).toContain('"previous":"ws-a"');
+    expect(hook.result.current.session.newPlace?.busy).toBe("first");
+  });
+
+  it("takes no second answer while a retry runs", async () => {
+    const hook = await refusedNewTask();
+    const held = holdProvision();
+
+    act(() => hook.result.current.session.newPlace?.retry());
+    expect(hook.result.current.session.newPlace?.busy).toBe("retry");
+
+    await act(() => held.fail());
+    await waitFor(() => expect(hook.result.current.session.newPlace?.busy).toBeUndefined());
+    expect(hook.result.current.session.newPlace).toBeDefined();
+  });
+
+  it("is not raised again by a retry that a later new task replaced", async () => {
+    const hook = await refusedNewTask();
+    const held = holdProvision();
+    act(() => hook.result.current.session.newPlace?.retry());
+    await act(() => vi.waitFor(() => expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(2)));
+
+    server.next = "healthy";
+    let second: Promise<void> = Promise.resolve();
+    act(() => {
+      second = hook.result.current.session.newTask();
+    });
+    await act(async () => {
+      await held.fail();
+      await second;
+    });
+
+    expect(hook.result.current.session.newPlace).toBeUndefined();
+    expect(windowCfg.newPlace).toBeUndefined();
+  });
+
+  it("does not hold a run in the person's own folder", async () => {
+    (await refusedNewTask()).unmount();
+
+    const local = renderSession("local");
+    await ready(local);
+
+    expect(local.result.current.session.newPlace).toBeUndefined();
+  });
+
+  it("logs the refusal and the person's choice under one correlation id", async () => {
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    const hook = await refusedNewTask();
+
+    act(() => hook.result.current.session.newPlace?.keepPrevious());
+
+    const lines = report.mock.calls.filter(([note]) => /new workspace not|kept/u.test(note));
+    expect(lines.map(([note]) => note)).toStrictEqual([
+      "[keiko] coding task new workspace not ready",
+      "[keiko] coding task previous workspace kept",
+    ]);
+    expect(lines[0]?.[1]?.correlationId).toBeDefined();
+    expect(lines[1]?.[1]?.correlationId).toBe(lines[0]?.[1]?.correlationId);
+    expect(windowCfg.newPlace).toBeUndefined();
   });
 });

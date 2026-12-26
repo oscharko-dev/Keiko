@@ -1,24 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { secureRandomId } from "@/lib/secure-random";
-
-type PlaceRequest = Parameters<ActiveWorkspaceApi["provision"]>[0];
+import { pendingTaskPlaceOf, type PendingTaskPlace } from "../../hooks/pendingTaskPlace";
 
 /** A new task asked for a new worktree that this window does not work in yet. */
 export interface UnreadyTaskPlace {
+  /** Which answer of the server is awaited: the new task's own, or a retry's. */
+  readonly busy: "first" | "retry" | undefined;
   readonly retry: () => void;
   /** The person's own word that the next task works where the window still is. */
   readonly keepPrevious: () => void;
-}
-
-interface Unready {
-  readonly request: PlaceRequest;
-  /** The workspace the window worked in when it asked for the new one. */
-  readonly previous: string;
 }
 
 export interface NewTaskPlaceInput {
@@ -26,6 +21,9 @@ export interface NewTaskPlaceInput {
   readonly root: string | undefined;
   readonly location?: "local" | "worktree";
   readonly placeOpen?: boolean;
+  /** The held place as the window saved it, so that a reload holds it too. */
+  readonly savedNewPlace?: string | undefined;
+  readonly onSaveNewPlace?: ((saved: string | undefined) => void) | undefined;
 }
 
 export interface NewTaskPlace {
@@ -35,7 +33,8 @@ export interface NewTaskPlace {
   readonly unready: UnreadyTaskPlace | undefined;
 }
 
-type Bind = (api: ActiveWorkspaceApi, next: Unready) => Promise<void>;
+type Bind = (api: ActiveWorkspaceApi, next: PendingTaskPlace, busy: Busy) => Promise<void>;
+type Busy = NonNullable<UnreadyTaskPlace["busy"]>;
 
 async function openPlace(current: NewTaskPlaceInput, bind: Bind): Promise<boolean | undefined> {
   if (current.location === "local" || current.placeOpen === true) return true;
@@ -46,29 +45,81 @@ async function openPlace(current: NewTaskPlaceInput, bind: Bind): Promise<boolea
   const baseBranch = instance?.baseBranch;
   if (instance === null || root === undefined || baseBranch === undefined)
     return await api.clearActive();
-  const taskId = `coding-${secureRandomId("task")}`;
-  await bind(api, { request: { root, baseBranch, taskId }, previous: instance.workspaceId });
+  const request = { root, baseBranch, taskId: `coding-${secureRandomId("task")}` };
+  const next = { request, previous: instance.workspaceId, correlationId: newClientCorrelationId() };
+  await bind(api, next, "first");
   return true;
+}
+
+interface HeldPlace {
+  readonly held: PendingTaskPlace | undefined;
+  readonly busy: Busy | undefined;
+  readonly forget: () => void;
+  readonly bind: Bind;
+}
+
+/** The one record of the held place; only the answer to its latest request changes it. */
+function useHeldPlace(input: NewTaskPlaceInput): HeldPlace {
+  const [held, setHeld] = useState(() => pendingTaskPlaceOf(input.savedNewPlace));
+  const [busy, setBusy] = useState<Busy | undefined>(undefined);
+  const latest = useRef(0);
+  const save = useRef(input.onSaveNewPlace);
+  save.current = input.onSaveNewPlace;
+
+  const keep = useCallback((next: PendingTaskPlace | undefined, awaited?: Busy): number => {
+    latest.current += 1;
+    setHeld(next);
+    setBusy(awaited);
+    save.current?.(next === undefined ? undefined : JSON.stringify(next));
+    return latest.current;
+  }, []);
+
+  const bind = useCallback<Bind>(
+    async (api, next, awaited) => {
+      // Recorded before the server answers: a reload in between must hold Start as well.
+      const request = keep(next, awaited);
+      const bound = await api.provision(next.request);
+      if (request !== latest.current) return;
+      if (bound) {
+        keep(undefined);
+        return;
+      }
+      reportClientDiagnostic("[keiko] coding task new workspace not ready", {
+        correlationId: next.correlationId,
+      });
+      setBusy(undefined);
+    },
+    [keep],
+  );
+
+  const forget = useCallback((): void => void keep(undefined), [keep]);
+  return { held, busy, forget, bind };
 }
 
 function answers(
   workspace: ActiveWorkspaceApi | null,
-  unready: Unready,
-  bind: Bind,
-  forget: () => void,
+  held: PendingTaskPlace,
+  { busy, bind, forget }: HeldPlace,
 ): UnreadyTaskPlace {
   return {
+    busy,
     retry: (): void => {
       // The same request again: it completes the worktree that may already be there.
-      if (workspace !== null) void bind(workspace, unready);
+      if (workspace !== null) void bind(workspace, held, "retry");
     },
     keepPrevious: (): void => {
       reportClientDiagnostic("[keiko] coding task previous workspace kept", {
-        correlationId: newClientCorrelationId(),
+        correlationId: held.correlationId,
       });
       forget();
     },
   };
+}
+
+// Another repository or the person's own folder is not where the held Start would run.
+function concerns(input: NewTaskPlaceInput, held: PendingTaskPlace): boolean {
+  if (input.location === "local") return false;
+  return input.root === undefined || input.root === held.request.root;
 }
 
 /**
@@ -76,37 +127,27 @@ function answers(
  * stands in the previous task's worktree, with that task's changes: nothing starts there unless the
  * person says so. Another workspace, or another task on screen, ends the question.
  */
-export function useNewTaskPlace(
-  workspace: ActiveWorkspaceApi | null,
-  taskShown: boolean,
-): NewTaskPlace {
-  const [unready, setUnready] = useState<Unready | undefined>(undefined);
-  const active = workspace?.activeInstance?.workspaceId;
+export function useNewTaskPlace(input: NewTaskPlaceInput, taskShown: boolean): NewTaskPlace {
+  const place = useHeldPlace(input);
+  const { held, bind, forget } = place;
+  const active = input.workspace?.activeInstance?.workspaceId;
   const settled =
-    unready !== undefined && (taskShown || (active !== undefined && active !== unready.previous));
+    held !== undefined && (taskShown || (active !== undefined && active !== held.previous));
   useEffect(() => {
-    if (settled) setUnready(undefined);
-  }, [settled]);
-
-  const bind = useCallback(async (api: ActiveWorkspaceApi, next: Unready): Promise<void> => {
-    if (await api.provision(next.request)) {
-      setUnready(undefined);
-      return;
-    }
-    reportClientDiagnostic("[keiko] coding task new workspace not ready", {
-      correlationId: newClientCorrelationId(),
-    });
-    setUnready(next);
-  }, []);
+    if (settled) forget();
+  }, [settled, forget]);
 
   const open = useCallback(
     (current: NewTaskPlaceInput): Promise<boolean | undefined> => {
-      setUnready(undefined);
+      forget();
       return openPlace(current, bind);
     },
-    [bind],
+    [bind, forget],
   );
 
-  if (unready === undefined || settled) return { open, unready: undefined };
-  return { open, unready: answers(workspace, unready, bind, () => setUnready(undefined)) };
+  const shown = held !== undefined && !settled && concerns(input, held) ? held : undefined;
+  return {
+    open,
+    unready: shown === undefined ? undefined : answers(input.workspace, shown, place),
+  };
 }
