@@ -98,7 +98,7 @@ export function samplePath(d: string): readonly PathPoint[] {
   return evenlySpaced(cubicCurve(corners));
 }
 
-export function pathLength(points: readonly PathPoint[]): number {
+function pathLength(points: readonly PathPoint[]): number {
   return points.reduce((sum, point, i) => {
     const previous = points[i - 1];
     return previous === undefined

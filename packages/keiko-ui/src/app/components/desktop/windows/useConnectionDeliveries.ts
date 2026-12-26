@@ -9,7 +9,7 @@ import type { ChatWindowRuntimeTarget } from "./chatWindowActivity";
 import { deliveryMs } from "./connectionParticles";
 import type { Connection } from "./types";
 
-export interface Delivery {
+interface Delivery {
   /** Counts up with every delivery, so the line sends each one's points once. */
   readonly sequence: number;
   readonly passages: number;
