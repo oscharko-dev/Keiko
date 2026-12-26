@@ -546,8 +546,8 @@ function notRun({ leftOut, affected, untested }) {
       "part of its rules",
     `${String(leftOut.length)} other commands of the Linux jobs (--list)`,
     "the run steps in which no npm or node command was found, except the secret scan, each with its reason " +
-      "(--list); steps that use an action and the npm and node steps of the macOS and Windows jobs " +
-      "are not listed",
+      "(--list); steps that use an action and the macOS and Windows steps in which such a command " +
+      "was found are not listed",
   ].filter(Boolean);
 }
 
