@@ -1,9 +1,15 @@
 import { facadeFetchSource } from "./opencodePluginFacadeFetch.js";
 import {
+  GOVERNED_PATCH_MAX_BYTES,
   GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS,
   GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
 } from "@oscharko-dev/keiko-contracts/runtime/tools";
 
+import { OPENCODE_NATIVE_EDIT_ABSENT } from "./opencodeNativeEditBase.js";
+import {
+  OPENCODE_NATIVE_EDIT_MAX_CHANGES,
+  OPENCODE_NATIVE_EDIT_MAX_FILE_CHARS,
+} from "./opencodeNativeEditReview.js";
 import { outlastingPauseHold } from "./codingRunPauseHold.js";
 import { GITHUB_NATIVE_CALL_FIELD, GITHUB_NATIVE_WRITE_ACTIONS } from "./codingGitHubNativeCall.js";
 
@@ -222,6 +228,7 @@ function pluginConstantsSource(programReviewed: boolean): readonly string[] {
     ...patchBytesSource(),
     ...managementSource(),
     ...metadataPathSource(),
+    ...editNoteSource(),
     "function boundedResources(resources) {",
     "  if (resources === undefined || resources === null) return [];",
     "  if (!Array.isArray(resources) || resources.length > MAX_RESOURCES) return null;",
@@ -260,24 +267,48 @@ function metadataPathSource(): readonly string[] {
     "// The producer's external directory ask names only the directory; the path a `read` call",
     "// names is kept from the call itself, before it runs, so the card names the file (C08).",
     "const READ_TARGETS = new Map();",
-    "const READ_TARGETS_MAX = 64;",
+    "const NOTED_CALLS_MAX = 64;",
     'function callKey(sessionID, messageID, id) { return JSON.stringify([String(sessionID ?? ""), String(messageID ?? ""), String(id ?? "")]); }',
     "function noteReadTarget(event) {",
     '  if (event.tool !== "read" || !event.input || typeof event.input !== "object") return;',
     "  const path = event.input.path;",
     '  if (typeof path !== "string" || path.length === 0 || path.length > MAX_RESOURCE_CHARS) return;',
-    "  const key = callKey(event.sessionID, event.messageID, event.id);",
-    "  READ_TARGETS.delete(key);",
-    "  READ_TARGETS.set(key, path);",
-    "  for (const oldest of READ_TARGETS.keys()) {",
-    "    if (READ_TARGETS.size <= READ_TARGETS_MAX) break;",
-    "    READ_TARGETS.delete(oldest);",
+    "  remember(READ_TARGETS, callKey(event.sessionID, event.messageID, event.id), path);",
+    "}",
+    "function remember(calls, key, value) {",
+    "  calls.delete(key);",
+    "  calls.set(key, value);",
+    "  for (const oldest of calls.keys()) {",
+    "    if (calls.size <= NOTED_CALLS_MAX) break;",
+    "    calls.delete(oldest);",
     "  }",
     "}",
     "function externalTarget(event) {",
     '  if (String(event.action) !== "external_directory") return undefined;',
     "  const call = source(event.source);",
     "  return call === null ? undefined : READ_TARGETS.get(callKey(event.sessionID, call.messageID, call.id));",
+    "}",
+  ];
+}
+
+/** What a permission's metadata does not say about the edit it belongs to, noted from the call. */
+function editNoteSource(): readonly string[] {
+  return [
+    "// `write` asks with a diff that leaves out a byte order mark it is about to write, and `patch`",
+    "// with one that lost its common indentation: the server has to know both to judge the diff.",
+    "const EDIT_NOTES = new Map();",
+    "function editNote(event) {",
+    '  if (event.tool === "patch") return { reindented: true };',
+    '  const content = event.tool === "write" ? event.input?.content : undefined;',
+    String.raw`  return typeof content === "string" && content.startsWith("\uFEFF") ? { byteOrderMark: true } : undefined;`,
+    "}",
+    "function noteEdit(event) {",
+    "  const note = editNote(event);",
+    "  if (note !== undefined) remember(EDIT_NOTES, callKey(event.sessionID, event.messageID, event.id), note);",
+    "}",
+    "function notedEdit(event) {",
+    "  const call = source(event.source);",
+    "  return call === null ? undefined : EDIT_NOTES.get(callKey(event.sessionID, call.messageID, call.id));",
     "}",
   ];
 }
@@ -334,7 +365,11 @@ function scheduleSource(): readonly string[] {
 function patchBytesSource(): readonly string[] {
   return [
     "const ENCODER = new TextEncoder();",
-    "// The size of the unified diff the producer computed for a proposed edit; only the size leaves.",
+    `const MAX_CHANGE_BYTES = ${String(GOVERNED_PATCH_MAX_BYTES)};`,
+    `const MAX_CHANGES = ${String(OPENCODE_NATIVE_EDIT_MAX_CHANGES)};`,
+    `const MAX_CHANGE_FILE_CHARS = ${String(OPENCODE_NATIVE_EDIT_MAX_FILE_CHARS)};`,
+    `const MAX_CHANGE_JSON_CHARS = ${String(2 * GOVERNED_PATCH_MAX_BYTES)};`,
+    "// The size of the unified diff the producer computed for a proposed edit; the run is charged with it.",
     "// No diff means the edit cannot apply; one this plugin cannot measure is reported as -1, which",
     "// the server refuses, so a changed producer is refused rather than left uncharged.",
     "function patchBytes(event) {",
@@ -345,18 +380,49 @@ function patchBytesSource(): readonly string[] {
     '  if (parts.length === 0 || parts.some((part) => typeof part !== "string")) return -1;',
     "  return parts.reduce((total, part) => total + ENCODER.encode(part).length, 0);",
     "}",
+    "// The diff itself, for the person who decides; the text is what patchBytes measured. null when",
+    "// it cannot be shown as a whole: the server then refuses to ask instead of asking blindly.",
+    "function changes(event) {",
+    "  const bytes = patchBytes(event);",
+    "  const files = event.metadata?.files;",
+    "  if (bytes === null || bytes < 0 || bytes > MAX_CHANGE_BYTES || !Array.isArray(files) || files.length > MAX_CHANGES) return null;",
+    '  if (files.some((file) => typeof file.file !== "string" || file.file.length > MAX_CHANGE_FILE_CHARS || typeof file.status !== "string")) return null;',
+    "  const note = notedEdit(event);",
+    "  const list = files.map(({ file, status, patch }) => ({ file, status, patch, ...note }));",
+    "  return JSON.stringify(list).length > MAX_CHANGE_JSON_CHARS ? null : list;",
+    "}",
+    "// The content the producer computed the diff from, taken before the ask can wait anywhere: the",
+    "// server compares it with the files before it asks and once more before the edit is written.",
+    "// The producer names a file relative to the directory its session works in.",
+    "async function changeBase(list, resources, directory) {",
+    "  if (list === null) return null;",
+    '  const { createHash } = await import("node:crypto");',
+    '  const { readFile } = await import("node:fs/promises");',
+    '  const { resolve } = await import("node:path");',
+    "  const files = [...new Set([...resources, ...list.map(({ file }) => file)])];",
+    "  return await Promise.all(files.map(async (file) => {",
+    "    try {",
+    '      const content = await readFile(resolve(directory ?? process.env.KEIKO_CODING_WORKSPACE_ROOT ?? "", file));',
+    '      return { file, digest: createHash("sha256").update(content).digest("hex") };',
+    "    } catch (error) {",
+    `      return { file, digest: error?.code === "ENOENT" || error?.code === "ENOTDIR" ? ${JSON.stringify(OPENCODE_NATIVE_EDIT_ABSENT)} : null };`,
+    "    }",
+    "  }));",
+    "}",
   ];
 }
 
 function policyEvaluationSource(): readonly string[] {
   return [
-    "async function evaluate(event) {",
+    "async function evaluate(event, directory) {",
     '  const refusal = { effect: "deny", message: DENY_MESSAGE };',
     "  if (!endpoint || !capability || !runId) return refusal;",
     "  const resources = boundedResources(event.resources);",
     '  if (resources === null) return { effect: "deny", message: OVERSIZED_MESSAGE };',
     "  try {",
-    '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), externalTarget: externalTarget(event), patchBytes: patchBytes(event), targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
+    "    const list = changes(event);",
+    "    const base = await changeBase(list, resources, directory);",
+    '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, directory, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), externalTarget: externalTarget(event), patchBytes: patchBytes(event), changes: list, base, targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
     '    const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(WAIT_MS), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
@@ -392,7 +458,7 @@ function pluginBodySource(mcpOnly: boolean, windowsShell: boolean): readonly str
     "      // An earlier hook's deny stands: this hook can only keep or narrow the configured effect.",
     '      if (event.effect === "deny") return;',
     ...mappedPermissionFilter(mcpOnly, windowsShell),
-    "      const decision = await evaluate(event);",
+    "      const decision = await evaluate(event, ctx.location?.directory);",
     "      event.effect = decision.effect;",
     "      if (decision.effect === 'allow') bindGitHubNativeCall(event);",
     "      if (decision.message !== undefined) event.message = decision.message;",
@@ -430,6 +496,7 @@ function nativeEffectHooksSource(windowsShell: boolean): readonly string[] {
     "    // decides them here; a refusal blocks the call with the policy's message.",
     '    await ctx.tool.hook("execute.before", async (event) => {',
     "      noteReadTarget(event);",
+    "      noteEdit(event);",
     "      // An automation tool this list does not know (a later runtime's update or run-now) is decided",
     "      // under its own name, which the policy refuses; only the listing reads without a decision.",
     '      const scheduleOperation = Object.hasOwn(SCHEDULE_TOOLS, event.tool) ? SCHEDULE_TOOLS[event.tool] : String(event.tool).startsWith("automation_") && event.tool !== "automation_list" ? String(event.tool).slice("automation_".length) : undefined;',

@@ -192,7 +192,8 @@ function buildEvidenceManifest(
 
 function egressSecretValues(egress: GatewayConfig["egress"]): readonly string[] {
   if (egress === undefined) return [];
-  return [egress.httpProxy, egress.httpsProxy, egress.caBundlePath].filter(
+  const added = (egress.hostCertificates ?? []).map((entry) => entry.caPath);
+  return [egress.httpProxy, egress.httpsProxy, egress.caBundlePath, ...added].filter(
     (value): value is string => value !== undefined && value.length > 0,
   );
 }

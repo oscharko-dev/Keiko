@@ -36,6 +36,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import {
   CODING_WORKBENCH_RETRY_WIDENED_FIELDS,
+  CODING_WORKBENCH_REVERT_REFUSAL_REASONS,
+  type CodingWorkbenchRevertRefusalReason,
   CODING_WORKBENCH_SLOT_HOLDS,
   CODING_WORKBENCH_UNPROTECTED_REASONS,
   type CodingWorkbenchUnprotectedReason,
@@ -181,10 +183,22 @@ export interface CodingWorkbenchRuntimeApiError {
   readonly correlationId?: string;
   readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
+  readonly revertRefusalReason?: CodingWorkbenchRevertRefusalReason;
   readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
   readonly slotHold?: CodingWorkbenchSlotHold;
   /** The start waits for the person's word on working without the Windows sandbox, and why. */
   readonly unprotectedReason?: CodingWorkbenchUnprotectedReason;
+}
+
+/** Only the closed undo-refusal vocabulary can cross the browser's boundary. */
+function revertRefusalFacts(value: unknown): {
+  readonly revertRefusalReason?: CodingWorkbenchRevertRefusalReason;
+} {
+  if (typeof value !== "object" || value === null || !("revertRefusalReason" in value)) return {};
+  const revertRefusalReason = CODING_WORKBENCH_REVERT_REFUSAL_REASONS.find(
+    (reason) => reason === value.revertRefusalReason,
+  );
+  return revertRefusalReason === undefined ? {} : { revertRefusalReason };
 }
 
 /** Only the closed Retry-field vocabulary (#4698) can cross the browser's boundary. */
@@ -217,6 +231,7 @@ function runtimeRefusalFacts(
   CodingWorkbenchRuntimeApiError,
   | "issueBindingFailure"
   | "modelRefusalReason"
+  | "revertRefusalReason"
   | "widenedSelectionField"
   | "slotHold"
   | "unprotectedReason"
@@ -238,6 +253,7 @@ function runtimeRefusalFacts(
     ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
     ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
     ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
+    ...revertRefusalFacts(error),
   };
 }
 

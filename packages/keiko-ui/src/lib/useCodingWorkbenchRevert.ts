@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import type {
   CodingWorkbenchRuntimeGitOutcome,
+  CodingWorkbenchRuntimeRevertChannelPayload,
   CodingWorkbenchRuntimeRevertState,
+  CodingWorkbenchRuntimeRevertUnavailable,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import {
@@ -37,6 +39,8 @@ export interface UseCodingWorkbenchRevertInput {
 export interface UseCodingWorkbenchRevertResult {
   /** Counts of the newest turn, or of the staged undo; `null` when the run offers no undo. */
   readonly revert: CodingWorkbenchRuntimeRevertState | null;
+  /** Why the system offers no Undo at all; absent where it offers one. */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
   /** What Git holds after the newest turn; `null` without Git or a turn Keiko saw begin. */
   readonly git: CodingWorkbenchRuntimeGitOutcome | null;
   readonly scope?: string;
@@ -54,6 +58,7 @@ interface ScopedRevert {
   readonly scope: string;
   readonly value: CodingWorkbenchRuntimeRevertState | null;
   readonly git: CodingWorkbenchRuntimeGitOutcome | null;
+  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
 
 /**
@@ -87,7 +92,13 @@ export function useCodingWorkbenchRevert(
       setScoped((last) =>
         answer === null && last?.scope === scope
           ? last
-          : { runId, scope, value: answer?.value ?? null, git: answer?.git ?? null },
+          : {
+              runId,
+              scope,
+              value: answer?.value ?? null,
+              git: answer?.git ?? null,
+              unavailable: answer?.unavailable,
+            },
       ),
     );
   }, [runId, reads, scope, returns]);
@@ -102,6 +113,8 @@ export function useCodingWorkbenchRevert(
     scope,
     returns,
     refreshing: live && refreshing,
+    // A fact of the system, so an older answer of the same run stays true.
+    unavailable: scoped.unavailable,
   };
 }
 
@@ -126,9 +139,20 @@ function useGitReturns(listening: boolean): number {
   return returns;
 }
 
+type RevertAnswer = Pick<ScopedRevert, "value" | "git" | "unavailable">;
+
+function revertAnswer(payload: CodingWorkbenchRuntimeRevertChannelPayload): RevertAnswer {
+  const active = payload.session === "active" ? payload : undefined;
+  return {
+    value: active?.revert ?? null,
+    git: active?.git ?? null,
+    unavailable: active?.unavailable,
+  };
+}
+
 function startRevertSync(
   runId: string,
-  publish: (answer: Pick<ScopedRevert, "value" | "git"> | null) => void,
+  publish: (answer: RevertAnswer | null) => void,
 ): () => void {
   const controller = new AbortController();
 
@@ -138,8 +162,7 @@ function startRevertSync(
       if (controller.signal.aborted) return;
       const payload = await getCodingWorkbenchRuntimeRevertState(runId, controller.signal);
       if (controller.signal.aborted) return;
-      const active = payload.session === "active" ? payload : undefined;
-      publish({ value: active?.revert ?? null, git: active?.git ?? null });
+      publish(revertAnswer(payload));
     } catch (error) {
       if (controller.signal.aborted) return;
       reportClientDiagnostic(

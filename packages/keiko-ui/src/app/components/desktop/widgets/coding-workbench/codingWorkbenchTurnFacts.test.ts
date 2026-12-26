@@ -532,6 +532,15 @@ describe("the facts of the newest request", () => {
       });
     });
 
+    // keiko-lab #54: the run that ended on a too long conversation says so.
+    it("names a too long conversation as the cause", () => {
+      expect(failed("model-turn-failed", "context-overflow")).toEqual({
+        runId,
+        code: "model-turn-failed",
+        cause: "context-overflow",
+      });
+    });
+
     // A step may fail and recover; the run then ended on something else.
     it("does not blame a model step that recovered", () => {
       expect(failed("runtime-failed", "stream-incomplete")).toEqual({
@@ -548,6 +557,7 @@ describe("the facts of the newest request", () => {
       ["output-exhausted-repeated", "output-exhausted"],
       ["edits-blocked", "edits-refused"],
       ["edit-retries-exhausted", "edits-refused"],
+      ["authority-budget-exceeded", "budget-used"],
     ] as const)("takes the run's own cause for %s", (code, cause) => {
       expect(failed(code, "provider-failed")).toEqual({ runId, code, cause });
     });

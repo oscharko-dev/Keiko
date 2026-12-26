@@ -514,6 +514,9 @@ it("keeps a pending write approval open past the tool's work budget and ends it 
     await vi.advanceTimersByTimeAsync(ATLASSIAN_ACTION_APPROVAL_TTL_MS);
     await pending;
     expect(approval()).toBe("expired");
+    expect(
+      f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.result,
+    ).toMatchObject({ status: "denied", effectStarted: false });
     expect(f.effects).toEqual([]);
   } finally {
     vi.useRealTimers();
@@ -533,6 +536,9 @@ it("revokes a pending write approval when its actual connection closes without a
   expect(
     f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.approval?.state,
   ).toBe("revoked");
+  expect(
+    f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.result,
+  ).toMatchObject({ status: "denied", effectStarted: false });
 });
 
 // Codex review #7: a server whose tool list moves only stops new calls. A call it already received

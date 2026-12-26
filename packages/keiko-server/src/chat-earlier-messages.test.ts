@@ -5,7 +5,10 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { MessagesResponse } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  chatTurnEndAnswerFingerprint,
+  type MessagesResponse,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -180,5 +183,50 @@ describe("reading a long conversation back to its first message", () => {
       messageCount: 3,
       earlierRemaining: false,
     });
+  });
+
+  it("records how many rows a page took in to reach the question of a cut answer (#4885)", async () => {
+    const chatId = conversation(6);
+    const [question, , , , , answer] = world.store.listMessages(chatId);
+    const record = {
+      reason: "length",
+      answer: chatTurnEndAnswerFingerprint(answer?.content ?? ""),
+    } as const;
+    world.store.updateChatToolTranscript(
+      question?.id ?? "",
+      { kind: "answer-cut", cut: record },
+      "cut",
+    );
+    await page(chatId, { limit: "1" });
+    expect(world.log.events.filter((line) => line.op === OPERATION).at(-1)?.extra).toEqual({
+      messageCount: 6,
+      omittedDocumentCount: 0,
+      reachedBackRows: 5,
+      completeness: "complete",
+      loss: "none",
+    });
+  });
+
+  it("says what lies before an earlier page that also reached back (#4885)", async () => {
+    const chatId = conversation(8);
+    const rows = world.store.listMessages(chatId);
+    const record = {
+      reason: "length",
+      answer: chatTurnEndAnswerFingerprint(rows[5]?.content ?? ""),
+    } as const;
+    world.store.updateChatToolTranscript(
+      rows[2]?.id ?? "",
+      { kind: "answer-cut", cut: record },
+      "cut",
+    );
+    const read = await page(chatId, { limit: "2", before: rows[6]?.id ?? "" });
+    expect(contents(read)).toEqual(rowNames(2, 6));
+    expect(world.log.events.filter((line) => line.op === OPERATION).at(-1)?.extra).toMatchObject({
+      earlierRemaining: true,
+      reachedBackRows: 2,
+    });
+    expect(read.earlierCursor).toBe(rows[2]?.id);
+    const first = await page(chatId, { limit: "2", before: read.earlierCursor ?? "" });
+    expect(first.earlierCursor).toBeUndefined();
   });
 });

@@ -65,6 +65,7 @@ const GatewayConfigUpload = dynamic(
   { ssr: false, loading: DynamicChunkLoadFailure },
 );
 import styles from "./GatewaySetupDialog.module.css";
+import { GatewayCertificateInUse, GatewayCertificateStatus } from "./GatewayCertificate";
 import { shownErrorCode } from "@/lib/browser-session-wait";
 
 /**
@@ -1086,6 +1087,7 @@ async function performGatewaySubmission(
   fields: GatewayFormFields,
   t: GatewaySetupTranslate,
   revision: string | undefined,
+  gatewayCertificate?: string,
 ): Promise<GatewaySubmissionOutcome> {
   const parsedDeploymentNames = deploymentNamesFromInput(fields.deploymentNames);
   const foundryError = validateFoundryDeploymentNames(fields.baseUrl, parsedDeploymentNames, t);
@@ -1155,7 +1157,10 @@ async function performGatewaySubmission(
     fields.workflowEligibleModelIdsConfigured;
   const submittedFigmaCredential = fields.figmaAccessToken.trim() !== "";
   const result = await sendGatewaySetup(
-    buildSetupGatewayPayload(fields, derived, voiceCredentialFields),
+    {
+      ...buildSetupGatewayPayload(fields, derived, voiceCredentialFields),
+      ...(gatewayCertificate === undefined ? {} : { gatewayCertificate }),
+    },
     revision,
   );
   if (!result.ok) return { kind: "embedding-preview", preview: result.embeddingChange };
@@ -3502,6 +3507,16 @@ export function GatewaySetupDialog({
     });
   }
 
+  // A confirmed certificate stays with its address, also across an embedding confirmation.
+  const certificateRef = useRef<{ readonly baseUrl: string; readonly id: string } | undefined>(
+    undefined,
+  );
+
+  function connectWithCertificate(id: string | undefined): void {
+    certificateRef.current = id === undefined ? undefined : { baseUrl, id };
+    void submit();
+  }
+
   async function submit(): Promise<void> {
     if (busy || (embeddingChange === undefined && !canSubmit)) return;
     if (embeddingChange === undefined) {
@@ -3567,6 +3582,7 @@ export function GatewaySetupDialog({
         },
         t,
         embeddingChange?.revision,
+        certificateRef.current?.baseUrl === baseUrl ? certificateRef.current.id : undefined,
       );
       if (outcome.kind === "validation-error") {
         setError(outcome.message);
@@ -3831,7 +3847,21 @@ export function GatewaySetupDialog({
           {/* role=alert/status: the test result arrives after a long async wait
               while all controls are disabled — without a live region screen
               readers never hear it (audit C084). */}
-          <GatewaySetupStatus error={error} errorCode={errorCode} success={success} busy={busy} />
+          {preserveExisting ? <GatewayCertificateInUse disabled={busy} /> : null}
+          <GatewayCertificateStatus
+            untrusted={errorCode === "GATEWAY_CERTIFICATE_UNTRUSTED" && error !== undefined}
+            baseUrl={baseUrl}
+            disabled={busy}
+            onConnect={connectWithCertificate}
+            status={
+              <GatewaySetupStatus
+                error={error}
+                errorCode={errorCode}
+                success={success}
+                busy={busy}
+              />
+            }
+          />
           {/* FE-03: visually-hidden description tells AT users what is required
               when the submit button cannot be activated (WCAG 3.3.4). */}
           <span id="gw-submit-requirements" className="visually-hidden">

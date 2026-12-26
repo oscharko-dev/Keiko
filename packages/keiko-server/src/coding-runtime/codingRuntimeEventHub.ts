@@ -7,6 +7,7 @@ import type {
 import { validateCodingWorkbenchRuntimeSseEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type {
   CodingWorkbenchRuntimeFailureCode,
+  CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
   CodingWorkbenchVerificationGap,
@@ -58,6 +59,10 @@ export type CodingRuntimeEventHubInput =
         CodingWorkbenchRuntimeSseEvent,
         { kind: "runtime-event" }
       >["refusedProjectAgents"];
+      readonly replacedAgentModels?: Extract<
+        CodingWorkbenchRuntimeSseEvent,
+        { kind: "runtime-event" }
+      >["replacedAgentModels"];
       readonly verificationSummary?: Extract<
         CodingWorkbenchRuntimeSseEvent,
         { kind: "runtime-event" }
@@ -133,6 +138,8 @@ interface ModelCallFailure {
 
 interface RunBuffer {
   nextSequence: number;
+  /** The highest sequence that ever left the buffer, -1 for none. */
+  evictedThrough: number;
   bytes: number;
   terminal: boolean;
   readonly events: RetainedEvent[];
@@ -147,6 +154,11 @@ const TERMINAL_STATES = new Set<CodingWorkbenchRuntimeStateName>([
 ]);
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
+export type CodingRuntimeAgentFacts = Pick<
+  CodingWorkbenchRuntimeSnapshot,
+  "refusedProjectAgents" | "replacedAgentModels"
+>;
+
 /**
  * A bounded, per-run SSE replay/fan-out primitive. It intentionally accepts only the public
  * content-free projection; cursor, sequence and timestamp are created here and never trusted from
@@ -158,6 +170,10 @@ export class CodingRuntimeEventHub {
   // serve that call (a retryable status, a rate limit, an open breaker); bounded like `runs` by the
   // durable snapshot ledger's retention through `deleteRuns`.
   private readonly modelCallFailures = new Map<string, ModelCallFailure>();
+  // The once-per-run facts about the project's agents: names in closed alphabets, never file text.
+  // Kept apart from the replay, which a run's end clears, so that a page loaded again still tells
+  // the person (#4974); bounded like `modelCallFailures`.
+  private readonly agentFacts = new Map<string, CodingRuntimeAgentFacts>();
   private readonly maxEvents: number;
   private readonly maxBytes: number;
   private readonly maxSubscribers: number;
@@ -193,6 +209,7 @@ export class CodingRuntimeEventHub {
     }) as CodingWorkbenchRuntimeSseEvent;
     if (!validateCodingWorkbenchRuntimeSseEvent(event).ok)
       return { ok: false, reason: "invalid-event" };
+    this.rememberAgentFacts(event);
     const retained: RetainedEvent = {
       event,
       bytes: Buffer.byteLength(JSON.stringify(event), "utf8"),
@@ -314,6 +331,11 @@ export class CodingRuntimeEventHub {
     return this.modelCallFailures.get(runId)?.gatewayCut === true;
   }
 
+  /** What the run told once about the project's agents; it outlives the replay, not the run's row. */
+  agentFactsOf(runId: string): CodingRuntimeAgentFacts {
+    return this.agentFacts.get(runId) ?? {};
+  }
+
   replay(runId: string, lastEventId?: string): CodingRuntimeEventHubReplay {
     const run = this.runs.get(runId);
     if (lastEventId === undefined || lastEventId === "") {
@@ -325,6 +347,8 @@ export class CodingRuntimeEventHub {
     const earliest = retainedRun.events[0]?.event.sequence;
     // Resume is valid only from a retained event. Treating a gap as replayable risks silently
     // claiming continuity after a lossy eviction, even when all currently retained events follow it.
+    // A frame kept at the front (a critical one, a once-per-run fact) does not close the gap behind it.
+    if (parsed.sequence < retainedRun.evictedThrough) return reset("cursor-evicted");
     if (earliest !== undefined && parsed.sequence < earliest) return reset("cursor-evicted");
     return {
       ok: true,
@@ -359,6 +383,7 @@ export class CodingRuntimeEventHub {
   deleteRuns(runIds: readonly string[]): void {
     for (const runId of runIds) {
       this.modelCallFailures.delete(runId);
+      this.agentFacts.delete(runId);
       const run = this.runs.get(runId);
       if (run === undefined) continue;
       this.closeSubscribers(run);
@@ -366,9 +391,21 @@ export class CodingRuntimeEventHub {
     }
   }
 
+  private rememberAgentFacts(event: CodingWorkbenchRuntimeSseEvent): void {
+    if (event.kind !== "runtime-event") return;
+    const { runId, refusedProjectAgents, replacedAgentModels } = event;
+    if (refusedProjectAgents === undefined && replacedAgentModels === undefined) return;
+    this.agentFacts.set(runId, {
+      ...this.agentFacts.get(runId),
+      ...(refusedProjectAgents === undefined ? {} : { refusedProjectAgents }),
+      ...(replacedAgentModels === undefined ? {} : { replacedAgentModels }),
+    });
+  }
+
   private newRun(runId: string): RunBuffer {
     const run: RunBuffer = {
       nextSequence: 0,
+      evictedThrough: -1,
       bytes: 0,
       terminal: false,
       events: [],
@@ -402,11 +439,7 @@ export class CodingRuntimeEventHub {
     )
       return false;
     while (run.events.length >= this.maxEvents || run.bytes + incoming.bytes > this.maxBytes) {
-      const lossyIndex = evictionIndex(run, incoming);
-      if (lossyIndex < 0) return false;
-      const removed = run.events.splice(lossyIndex, 1)[0];
-      if (removed === undefined) return false;
-      run.bytes -= removed.bytes;
+      if (!evictOne(run, incoming)) return false;
     }
     return true;
   }
@@ -415,8 +448,8 @@ export class CodingRuntimeEventHub {
     for (let index = run.events.length - 1; index >= 0; index -= 1) {
       const retained = run.events[index];
       if (retained !== undefined && !retained.critical) {
-        run.bytes -= retained.bytes;
         run.events.splice(index, 1);
+        noteRemoved(run, retained);
       }
     }
   }
@@ -440,12 +473,40 @@ export class CodingRuntimeEventHub {
   }
 }
 
+function evictOne(run: RunBuffer, incoming: RetainedEvent): boolean {
+  const index = evictionIndex(run, incoming);
+  const removed = index < 0 ? undefined : run.events.splice(index, 1)[0];
+  if (removed === undefined) return false;
+  noteRemoved(run, removed);
+  return true;
+}
+
+function noteRemoved(run: RunBuffer, removed: RetainedEvent): void {
+  run.bytes -= removed.bytes;
+  run.evictedThrough = Math.max(run.evictedThrough, removed.event.sequence);
+}
+
 // A terminal frame always fits: once no ordinary frame is left to evict, it displaces the oldest
 // retained non-terminal frame, so a subscriber that reconnects still learns how the run ended.
 function evictionIndex(run: RunBuffer, incoming: RetainedEvent): number {
+  const ordinary = run.events.findIndex(
+    ({ critical, event }) => !critical && !isOncePerRunFact(event),
+  );
+  if (ordinary >= 0) return ordinary;
   const lossy = run.events.findIndex(({ critical }) => !critical);
   if (lossy >= 0 || !isTerminal(incoming.event)) return lossy;
   return run.events.findIndex(({ event }) => !isTerminal(event));
+}
+
+// Told once per run: ordinary frames leave before them, so a reload in a long run still finds them.
+// They are not critical: they never cost a run its capacity, and a terminal projection drops them like
+// every other frame that carries repository text. The snapshot tells them after that (`agentFactsOf`).
+function isOncePerRunFact(event: CodingWorkbenchRuntimeSseEvent): boolean {
+  return (
+    event.kind === "runtime-event" &&
+    (event.eventKind === "native-project-agents-refused" ||
+      event.eventKind === "native-agent-models-refused")
+  );
 }
 
 function validateReplayCursor(
@@ -537,6 +598,7 @@ function isExactInput(value: unknown): value is CodingRuntimeEventHubInput {
           "startingMcpServerCount",
           "refusedAgentModelCount",
           "refusedProjectAgents",
+          "replacedAgentModels",
           "eventKind",
           "failureCode",
           "kind",

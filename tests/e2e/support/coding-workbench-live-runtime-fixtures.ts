@@ -4,7 +4,9 @@ import type {
   CodingWorkbenchCodexAuthMethod,
   CodingWorkbenchCodexAuthSetupPlan,
   CodingWorkbenchCodexSubscriptionProfile,
+  CodingWorkbenchNativeActionChange,
   CodingWorkbenchRuntimeApprovalReviewChannelPayload,
+  CodingWorkbenchRuntimePendingApprovalReview,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
@@ -28,6 +30,18 @@ import type { LiveRuntimeFixtureOptions } from "./coding-workbench-live-runtime.
 
 /** Binds `snapshot()`'s hardcoded `awaiting-approval` permission to its authenticated review. */
 export const FIXTURE_APPROVAL_REQUEST_ID = "permission-2257";
+const PUSH_PERMISSION = {
+  kind: "delivery-substrate",
+  actionClass: "delivery-substrate",
+  actionKind: "push",
+  risk: "high",
+} as const;
+const NATIVE_EDIT_PERMISSION = {
+  kind: "workspace-write",
+  actionClass: "workspace-write",
+  nativePermission: "edit",
+  risk: "medium",
+} as const;
 
 export type FixtureAuthStatus = Extract<
   CodingWorkbenchCodexSubscriptionProfile["status"],
@@ -46,6 +60,7 @@ export interface RuntimeFixtureState {
   editorSnapshotRegistrations: number;
   streamConnections: number;
   readonly validationErrors: string[];
+  readonly nativeEdit?: readonly CodingWorkbenchNativeActionChange[] | undefined;
 }
 
 interface ActiveWorkspaceFixture {
@@ -275,12 +290,9 @@ export function snapshot(fixture: RuntimeFixtureState): CodingWorkbenchRuntimeSn
       ? {
           pendingPermission: {
             requestId: FIXTURE_APPROVAL_REQUEST_ID,
-            kind: "delivery-substrate",
-            actionClass: "delivery-substrate",
+            ...(fixture.nativeEdit === undefined ? PUSH_PERMISSION : NATIVE_EDIT_PERMISSION),
             reasonCode: "approval-required",
-            actionKind: "push",
             scopeLabel: "workspace-scope",
-            risk: "high",
             policyReason: "approval-required",
             expiresAt: "2026-07-13T12:05:00.000Z",
           },
@@ -299,7 +311,7 @@ export function snapshot(fixture: RuntimeFixtureState): CodingWorkbenchRuntimeSn
  * through mocked snapshots, so no such run ever exists server-side and the route would otherwise
  * 404 forever, leaving `evidenceBound` (CodingWorkbenchWindow.tsx) permanently false and the
  * Approve control permanently disabled (release-smoke failure on coding-workbench-1992.spec.ts:
- * locator.click timed out waiting for "Approve once" to become enabled).
+ * locator.click timed out waiting for "Allow once" to become enabled).
  */
 function pushDeliveryRecord(): DraftDeliveryRecord {
   return {
@@ -331,24 +343,40 @@ function pushDeliveryRecord(): DraftDeliveryRecord {
   };
 }
 
+function nativeEditReview(
+  changes: readonly CodingWorkbenchNativeActionChange[],
+): CodingWorkbenchRuntimePendingApprovalReview {
+  const paths = changes.map(({ path }) => path);
+  const lines = changes.flatMap(({ patch }) => patch.split("\n"));
+  return {
+    requestId: FIXTURE_APPROVAL_REQUEST_ID,
+    nativeAction: { permission: "edit", resources: paths, changes },
+    paths,
+    pathsTruncated: false,
+    fileCount: paths.length,
+    addedLines: lines.filter((line) => line.startsWith("+")).length,
+    deletedLines: lines.filter((line) => line.startsWith("-")).length,
+  };
+}
+
 export function approvalReview(
   fixture: RuntimeFixtureState,
 ): CodingWorkbenchRuntimeApprovalReviewChannelPayload {
+  const pending =
+    fixture.nativeEdit === undefined
+      ? {
+          requestId: FIXTURE_APPROVAL_REQUEST_ID,
+          paths: [],
+          pathsTruncated: false,
+          fileCount: 0,
+          addedLines: 0,
+          deletedLines: 0,
+          draftDelivery: { record: pushDeliveryRecord() },
+        }
+      : nativeEditReview(fixture.nativeEdit);
   const payload: CodingWorkbenchRuntimeApprovalReviewChannelPayload = {
     session: "active",
-    ...(fixture.state === "awaiting-approval"
-      ? {
-          pending: {
-            requestId: FIXTURE_APPROVAL_REQUEST_ID,
-            paths: [],
-            pathsTruncated: false,
-            fileCount: 0,
-            addedLines: 0,
-            deletedLines: 0,
-            draftDelivery: { record: pushDeliveryRecord() },
-          },
-        }
-      : {}),
+    ...(fixture.state === "awaiting-approval" ? { pending } : {}),
   };
   expect(validateCodingWorkbenchRuntimeApprovalReviewChannelPayload(payload).ok).toBe(true);
   return payload;
@@ -370,5 +398,6 @@ export function createRuntimeFixture(options: LiveRuntimeFixtureOptions): Runtim
     editorSnapshotRegistrations: 0,
     streamConnections: 0,
     validationErrors: [],
+    nativeEdit: options.nativeEdit,
   };
 }

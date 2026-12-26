@@ -47,6 +47,8 @@ export const REPOSITORY_ITEM_REFUSAL_REASONS = [
   "agent-not-admitted",
   "name-mismatch",
   "restriction-unrepresentable",
+  // The run's tool profile takes no item of the project at all, whatever its definition says.
+  "items-unsupported",
   // #3903 AC2: the project's own opencode.json.
   "config-malformed",
   "config-unsupported-format",
@@ -156,12 +158,22 @@ export interface RepositoryItemContext {
 
 type AgentMode = "subagent" | "primary" | "all";
 
+/** What came of the `model` an admitted agent names: exactly one of the two, or a nameless wish. */
+export interface RepositoryAgentModel {
+  /** The gateway-bound model the copy carries. */
+  readonly routed?: string;
+  /** The untrusted text of a model the gateway does not serve; the copy carries none. */
+  readonly wanted?: string;
+}
+
 export type RepositoryItemOutcome =
   | {
       readonly ok: true;
       readonly content: string;
       /** The admitted agent's mode; absent for a command and a skill. */
       readonly mode?: AgentMode;
+      /** Present when the admitted agent names a model of its own. */
+      readonly model?: RepositoryAgentModel;
       readonly strippedAuthorityKeyCount: number;
       readonly strippedOtherKeyCount: number;
     }
@@ -222,8 +234,10 @@ export function sanitizeRepositoryItem(
   if (read.value.fields.some(([key]) => key === "model")) allowed.add("model");
   const stripped = entries.filter(({ key }) => !allowed.has(key));
   const authority = stripped.filter(({ key }) => AUTHORITY_KEY_NAMES.has(key)).length;
+  const model = kind === "agent" ? repositoryAgentModel(entries, context) : undefined;
   return {
     ok: true,
+    ...(model === undefined ? {} : { model }),
     content: renderItem(read.value.fields, body),
     ...(read.value.mode === undefined ? {} : { mode: read.value.mode }),
     strippedAuthorityKeyCount: authority,
@@ -371,18 +385,38 @@ function descriptionReader(kind: RepositoryItemKind): (value: string) => Step<st
 
 /**
  * An agent's own `model`, kept only as the gateway-bound model it names (#3903 AC1): the copy then
- * routes the agent through the Model Gateway. A model the gateway does not serve is dropped like
- * any other authority key, and the agent keeps the run's model.
+ * routes the agent through the Model Gateway. A model the gateway does not serve is dropped, the
+ * agent keeps the run's model or the one a configuration document gives it, and the outcome names the wish so that the person is told.
  */
 function agentModelField(
   entries: readonly FrontmatterEntry[],
   context: RepositoryItemContext,
 ): Step<Field | undefined> {
-  const entry = entryNamed(entries, "model");
-  if (entry === undefined || context.agentModel === undefined) return ok(undefined);
-  const scalar = scalarOf(entry);
-  const routed = scalar.ok ? context.agentModel(scalar.value) : undefined;
+  const routed = repositoryAgentModel(entries, context)?.routed;
   return ok(routed === undefined ? undefined : (["model", JSON.stringify(routed)] as const));
+}
+
+// YAML spells "no value" as nothing, `~` or `null`; an empty text asks for no model either.
+const NO_MODEL = /^(?:~|null|Null|NULL|""|'')?$/u;
+
+function namesNoModel({ value, continuation }: FrontmatterEntry): boolean {
+  // An empty block scalar (`|`, `>-`) is an empty text.
+  const first = BLOCK_SCALAR_INDICATOR.test(stripInlineComment(value)) ? "" : value;
+  const written = [first, ...continuation].map(stripInlineComment).filter((line) => line !== "");
+  return NO_MODEL.test(written.join(" "));
+}
+
+function repositoryAgentModel(
+  entries: readonly FrontmatterEntry[],
+  context: RepositoryItemContext,
+): RepositoryAgentModel | undefined {
+  const entry = entryNamed(entries, "model");
+  if (entry === undefined || context.agentModel === undefined) return undefined;
+  if (namesNoModel(entry)) return undefined;
+  const scalar = scalarOf(entry);
+  if (!scalar.ok) return {};
+  const routed = context.agentModel(scalar.value);
+  return routed === undefined ? { wanted: scalar.value } : { routed };
 }
 
 function enumReader(allowed: readonly string[]): (value: string) => Step<string> {

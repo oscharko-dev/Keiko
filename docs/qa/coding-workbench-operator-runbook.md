@@ -232,7 +232,7 @@ built-in (`build`, `plan`, `general`, `explore`, `init`, `review`, `opencode`, `
 Global JSONC shares the project configuration parser and the existing owner-private descriptor reader. Every admitted producer merges `opencode.json` followed by `opencode.jsonc` and none loads `config.json`. Malformed JSONC is refused as a whole. Objects with parser-created non-standard prototypes are refused at every depth.
 
 It is on by default. An operator sets `KEIKO_CODING_REPOSITORY_ITEMS_ENABLED=false` before starting
-the server to disable it; any value other than `true` disables it. Each native run records one
+the server to disable it; any value other than `true` disables it. Each run records one
 body-free `coding-runtime.repository-items.admitted` line (`disabled`, `unavailable`, `empty`,
 `completed` or `failed`, with admitted and refused counts per kind, the closed refusal reasons, the
 stripped-key counts and a digest of the copies, never a name or a body). To see why an item did not
@@ -240,7 +240,11 @@ appear, read its `refusalReasons`: `invalid-name`, `reserved-name`, `duplicate-n
 `frontmatter-malformed`, `frontmatter-unsupported`, `value-invalid`, `description-missing`,
 `body-empty`, `unsafe-characters`, `oversize`, `template-shell-substitution`, `agent-not-admitted`,
 `name-mismatch`, `not-regular-file`, `unreadable`, `directory-unreadable`, `limit-exceeded`,
-`restriction-unrepresentable`, `config-malformed` or `config-unsupported-format`.
+`restriction-unrepresentable`, `items-unsupported`, `config-malformed` or
+`config-unsupported-format`.
+
+On the mapped profile (Windows and Linux) a run admits none of these items. It reads only which
+ones the project defines, counts them as refused (`items-unsupported`), and names up to 32 of each kind once in the Workbench. The switch above turns that off as well.
 
 ## Remote skill sources
 

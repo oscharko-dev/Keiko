@@ -1,7 +1,6 @@
 import type { CodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
 import type {
   AvailableCodingSafeActivityFeed,
-  CodingSafeActivityFeed,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
@@ -220,31 +219,13 @@ export function runStartingMcpServers(
 }
 
 /**
- * True for a Build run that settled successfully although the model never used a tool: the feed of
- * the run is whole and holds no tool call and no plan, so no file was edited and no command ran. A
- * display fact over counts the run already has, never a change to its outcome. The agent is the
- * run's own, never the picker for the next turn, and an unreported agent counts as not Build. A
- * Plan or custom agent is excluded: answering without edits is what a planning turn does. A feed
- * that lost turns or dropped signals proves nothing, and a plan tool becomes a plan, not a tool.
- * The runtime status and the activity feed arrive separately, so a feed still held from before the
- * settlement can predate a tool call: only a feed read after the run settled (`finalConfirmed`)
- * proves the absence.
+ * True for a Build run that settled successfully although the model never used a tool: no file was
+ * edited and no command ran. The server proves it at settlement and stores it with the run
+ * (`noToolsUsed`, FU-1221-08.1), so a reload or restart says the same.
  */
-export function answeredWithoutTools(
-  state: CodingWorkbenchRuntimeState,
-  feed: CodingSafeActivityFeed | null,
-  finalConfirmed: boolean,
-): boolean {
+export function answeredWithoutTools(state: CodingWorkbenchRuntimeState): boolean {
   const run = state.run.value;
-  if (!finalConfirmed || run?.state !== "succeeded" || run.agent !== "build") return false;
-  if (feed?.availability !== "available" || feed.runId !== run.runId) return false;
-  return feedProvesNoTools(feed);
-}
-
-// A whole feed (no evicted turn, no dropped signal) with turns, no plan and no tool in any turn.
-function feedProvesNoTools(feed: AvailableCodingSafeActivityFeed): boolean {
-  if (feed.truncated || feed.droppedEventCount !== 0 || feed.plan !== undefined) return false;
-  return feed.turns.length > 0 && feed.turns.every((turn) => turn.tools.length === 0);
+  return run?.state === "succeeded" && run.noToolsUsed === true;
 }
 
 /** The current phase of the run, or null when the run is not live or its phase is not known. */

@@ -970,7 +970,8 @@
               <td>
                 Result card, last and quiet, and Changes; it confirms once with Cancel focused.
                 Afterwards the same place offers to bring the changes back; an undo that is not
-                finished yet says so there
+                finished yet says so there. Where the system has no Undo (Windows), that place says
+                so in one calm info line after a turn that changed files (messages.html)
               </td>
               <td>
                 Undo / Rückgängig machen; full name: Undo last request / Letzte Anfrage rückgängig
@@ -1138,7 +1139,31 @@
                 so. When the person has changed one of these files after the end, or one Keiko
                 edited, Undo is refused and says so. A file that only a command or the person
                 changed while Keiko worked goes back as well; the question names it. Naming the file
-                is new work; the server returns only the reason.
+                is new work; the server returns only the reason. An undo or restore refused as an
+                invalid request is a calm hint under the card, never the sentence of a refused
+                start, and says why no file changed:
+                <ul>
+                  <li>
+                    Keiko can't confirm the files are unchanged: "Keiko changed no file, because it
+                    can't be sure that none of them has changed since, for example by you, a command
+                    or another run. Review the changes and adjust by hand what you need." /
+                    <span lang="de"
+                      >„Keiko hat keine Datei geändert, weil es nicht sicher weiß, ob seitdem eine
+                      davon geändert wurde, zum Beispiel durch dich, einen Befehl oder einen anderen
+                      Lauf. Sieh dir die Änderungen an und passe von Hand an, was du
+                      brauchst.“</span
+                    >
+                  </li>
+                  <li>The Git index changed: the same, naming the Git index and Git.</li>
+                  <li>
+                    No longer applies: "This undo or restore no longer applies, because the state
+                    has moved on. No file was changed. Check which action is offered now."
+                  </li>
+                  <li>
+                    Not possible for this run: "Keiko can't undo the changes of this run. No file
+                    was changed; take them back with Git or in the Editor."
+                  </li>
+                </ul>
               </li>
               <li>
                 Actions stay in place while the person types: one that would write into the message
@@ -1364,6 +1389,64 @@
             </div>
           </article>
           <!-- /push card -->
+          <article class="wf-spec-card wf-spec-decision wf-spec-stack" id="wf-approval-change">
+            <h3 data-de="Darf Keiko diese 2 Dateien ändern?">May Keiko change these 2 files?</h3>
+            <div class="wf-spec-large">
+              <button type="button" data-de="Groß öffnen">Open large</button>
+            </div>
+            <div class="wf-spec-change">
+              <div class="fh">
+                <span id="wf-change-1">src/format/duration.ts</span
+                ><span><span class="wb-add">+2</span> <span class="wb-del">-1</span></span>
+              </div>
+              <section class="rows" tabindex="0" aria-labelledby="wf-change-1">
+                <div class="ln">
+                  <span>12</span><span>12</span><span> </span
+                  ><span>export function formatDuration(ms: number): string {</span>
+                </div>
+                <div class="ln d">
+                  <span>13</span><span></span><span>-</span
+                  ><span> if (ms &lt; 1000) return `${ms} ms`;</span>
+                </div>
+                <div class="ln a">
+                  <span></span><span>13</span><span>+</span
+                  ><span> if (!Number.isFinite(ms) || ms &lt; 0) return "–";</span>
+                </div>
+                <div class="ln a">
+                  <span></span><span>14</span><span>+</span
+                  ><span> if (ms &lt; 1000) return `${Math.round(ms)} ms`;</span>
+                </div>
+                <div class="ln">
+                  <span>14</span><span>15</span><span> </span
+                  ><span> return `${(ms / 1000).toFixed(1)} s`;</span>
+                </div>
+              </section>
+            </div>
+            <div class="wf-spec-change">
+              <div class="fh">
+                <span>src/format/index.ts</span
+                ><span data-de="(zuvor src/format.ts)">(previously src/format.ts)</span>
+              </div>
+              <p class="wf-nolines" data-de="Es ändert sich keine Zeile.">No line changes.</p>
+            </div>
+            <p
+              class="wf-spec-meta"
+              data-de="Keiko schreibt genau diese Änderung, einmal. Speichert vorher jemand anderes eine der Dateien, schreibt Keiko nichts."
+            >
+              Keiko writes exactly this change, once. If somebody else saves one of the files first,
+              Keiko writes nothing.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn wf-spec-primary">
+                <kbd class="wf-spec-key">1</kbd>
+                <span data-de="Einmal erlauben">Allow once</span>
+              </button>
+              <button type="button" class="wf-spec-btn">
+                <kbd class="wf-spec-key">2</kbd>
+                <span data-de="Ablehnen">Deny</span>
+              </button>
+            </div>
+          </article>
           <p
             class="wf-spec-meta"
             data-de="Kleines Fenster: Der Text scrollt, die Antworten bleiben sichtbar."
@@ -1372,17 +1455,45 @@
           </p>
           <div class="wf-spec-dock" id="wf-approval-decision-small">
             <article class="wf-spec-card wf-spec-decision wf-spec-stack">
-              <h3 data-de="Darf Keiko diese Dateien ändern?">May Keiko change these files?</h3>
-              <code>src/format/duration.ts · +4 −2</code>
-              <code>src/format/duration.test.ts · +2</code>
+              <h3 data-de="Darf Keiko diese Datei ändern?">May Keiko change this file?</h3>
+              <div class="wf-spec-large">
+                <button type="button" data-de="Groß öffnen">Open large</button>
+              </div>
+              <div class="wf-spec-change">
+                <div class="fh">
+                  <span id="wf-change-small">src/format/duration.ts</span
+                  ><span><span class="wb-add">+2</span> <span class="wb-del">-1</span></span>
+                </div>
+                <section class="rows" tabindex="0" aria-labelledby="wf-change-small">
+                  <div class="ln">
+                    <span>12</span><span>12</span><span> </span
+                    ><span>export function formatDuration(ms: number): string {</span>
+                  </div>
+                  <div class="ln d">
+                    <span>13</span><span></span><span>-</span
+                    ><span> if (ms &lt; 1000) return `${ms} ms`;</span>
+                  </div>
+                  <div class="ln a">
+                    <span></span><span>13</span><span>+</span
+                    ><span> if (!Number.isFinite(ms) || ms &lt; 0) return "–";</span>
+                  </div>
+                  <div class="ln a">
+                    <span></span><span>14</span><span>+</span
+                    ><span> if (ms &lt; 1000) return `${Math.round(ms)} ms`;</span>
+                  </div>
+                  <div class="ln">
+                    <span>14</span><span>15</span><span> </span
+                    ><span> return `${(ms / 1000).toFixed(1)} s`;</span>
+                  </div>
+                </section>
+              </div>
               <p
                 class="wf-spec-meta"
-                data-de="Dauern unter 10 s zeigen eine Nachkommastelle, ungültige Werte einen Strich."
+                data-de="Keiko schreibt genau diese Änderung, einmal. Speichert vorher jemand anderes die Datei, schreibt Keiko nichts."
               >
-                Durations under 10 s show one decimal, invalid values a dash.
+                Keiko writes exactly this change, once. If somebody else saves the file first, Keiko
+                writes nothing.
               </p>
-              <code>src/format/index.ts · +1</code>
-              <code>docs/format.md · +3 −1</code>
               <div class="wf-spec-actions">
                 <button type="button" class="wf-spec-btn wf-spec-primary">
                   <kbd class="wf-spec-key">1</kbd>
@@ -1436,7 +1547,33 @@
                 input".
               </li>
               <li>
+                A long file path takes a second line in the card. It is never cut, because the
+                person decides about exactly this file.
+              </li>
+              <li>
                 Show the exact command, files or address in mono, then one plain sentence why.
+              </li>
+              <li>
+                An edit shows the change itself, file by file, in the rows of the Changes diff: line
+                numbers, signs, highlighting. A list of file names is never enough to decide on.
+                Every file is there: a new empty, moved or deleted file says so in words. A long
+                change scrolls inside its own block; a very large one shows one file and one page at
+                a time. "Open large" stands above the change, so a small window shows it without a
+                scroll; it opens the same change in the
+                <a href="patterns.html#viewer">Viewer</a>, without answers there.
+              </li>
+              <li>
+                Allow is offered only while the whole change is loaded and can be read to its end,
+                page by page if it is long. When a password or key in it is hidden, one quiet line
+                above the change says so, in the card and in the large view: "Passwords and keys are
+                hidden here. Keiko makes the change unaltered, also at the hidden places." When the
+                change cannot be shown, the card says why right above the answers and offers only
+                Deny.
+              </li>
+              <li>
+                Deleting a worktree folder is a question of its own, not a file change: the title
+                says what happens, the folder stands in mono, and one sentence says that changes
+                never committed go with it.
               </li>
               <li>
                 The title and the answers are in view from the first moment, also in a small window:
@@ -1481,9 +1618,9 @@
               <li>
                 One card for every decision, push included (a publish step names its step on the
                 button): white card, green rule, the question as its title, "Allow once" / "Einmal
-                erlauben". Today's grey card with a facts table ("Geprüftes Übermittlungsziel"), the
-                title "Push" and "Einmal genehmigen" becomes this one; the facts that decide stand
-                in one line, the rest under Details.
+                erlauben". Today's grey card with a facts table ("Geprüftes Übermittlungsziel") and
+                the title "Push" becomes this one; the facts that decide stand in one line, the rest
+                under Details.
               </li>
               <li>
                 The primary button is neutral; the accent is only the left rule that marks a
@@ -3953,6 +4090,75 @@ received &quot;1.0 s&quot;</pre>
               ><button type="button" class="wf-spec-btn">
                 <span data-de="Änderungen ansehen">Review changes</span>
               </button>
+            </div>
+          </div>
+        </div>
+        <h3 id="agent-notices" style="margin-top: 28px">
+          When an agent is not what the project asks for
+        </h3>
+        <p style="max-width: 66ch">
+          Once per run, above the steps, without a button: which agent, which model it asks for,
+          which one it runs on, and the next step. The run goes on, so the level is info. No notice
+          of its own per agent and none per call. Where Keiko takes no agent, command or skill of
+          the project at all, the same notice names those it finds, up to 32 of each kind: one
+          notice, not three. It stays with the run on display, also when the run has ended or the
+          page was loaded again, until Keiko itself is restarted.
+        </p>
+        <div class="wf-spec-stack" style="display: grid; gap: 12px; max-width: 640px">
+          <div class="c-msg c-msg--info c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="info" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Agenten-Modelleinstellungen nicht verwendet">
+                Agent model settings not used
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Diese Agenten laufen mit einem anderen Modell, weil Keiko kein aktives Coding-Modell mit dem gewünschten Namen hat: reviewer (gewünscht: lab/gemma-small, benutzt: gemma-large). Aktiviere das Modell in den Einstellungen oder gib dem Agenten eines, das Keiko hat, und starte dann eine neue Aufgabe."
+              >
+                These agents run on another model because Keiko has no active coding model of the
+                name they ask for: reviewer (asks for lab/gemma-small, runs on gemma-large).
+                Activate the model in Settings, or give the agent one that Keiko has, then start a
+                new task.
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--info c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="info" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Nicht alles aus dem Projekt angeboten">
+                Not everything from the project is offered
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="In diesem Lauf nicht angeboten: guarded. Der Projekt-Agent legt eigene Berechtigungs- oder Werkzeugregeln fest, die Keiko nicht umsetzen kann. Entferne diese Einstellungen beim Agenten, um ihn zu nutzen; dann bestimmt der Modus des Laufs, was er darf."
+              >
+                Not offered in this run: guarded. The project's agent sets its own permission or
+                tool rules, which Keiko cannot apply. To use it, remove those settings from the
+                agent; the run's mode then decides what it may do.
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--info c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="info" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Nicht alles aus dem Projekt angeboten">
+                Not everything from the project is offered
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="In diesem Lauf nicht angeboten. Agenten: reviewer, helper. Befehle: ship. Skills: release-notes. Eigene Agenten, Befehle und Skills eines Projekts nutzt Keiko bisher nur auf macOS. Der Lauf erledigt die Arbeit ohne sie. Braucht er ihre Anweisungen, schreibe sie in deine Aufgabe."
+              >
+                Not offered in this run. Agents: reviewer, helper. Commands: ship. Skills:
+                release-notes. So far, Keiko uses a project's own agents, commands and skills only
+                on macOS. The run does the work without them. If it needs their instructions, write
+                them into your task.
+              </div>
             </div>
           </div>
         </div>

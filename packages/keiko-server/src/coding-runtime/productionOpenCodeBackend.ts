@@ -135,7 +135,15 @@ import {
   type CodingSafeActivitySignal,
 } from "./codingSafeActivityProjection.js";
 import { createCodingSafeActivityRunDirectory } from "./codingSafeActivityRunDirectory.js";
-import { createCodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepositoryItems.js";
+import {
+  createCodingRuntimeRepositoryItemsPort,
+  type CodingRuntimeRepositoryItemsPort,
+} from "./codingRuntimeRepositoryItems.js";
+import {
+  createCodingRuntimeProjectItemNamesPort,
+  type CodingRuntimeProjectItemNamesInput,
+  type CodingRuntimeProjectItemNamesPort,
+} from "./codingRuntimeProjectItemNames.js";
 import {
   createOperatorPluginsPort,
   type OperatorPluginRegistry,
@@ -150,7 +158,11 @@ import {
   readGlobalConfigDocuments,
   readProjectConfigDocuments,
 } from "./opencodeConfigDocuments.js";
-import { gatewayAgentModel, type OpenCodeAgentModelCatalog } from "./opencodeNativeAgentModels.js";
+import {
+  gatewayAgentModel,
+  type OpenCodeAgentModelCatalog,
+  type OpenCodeRefusedAgentModels,
+} from "./opencodeNativeAgentModels.js";
 import type { OutboundHttpEgressConfig } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import type {
   NativeWorkspaceSource,
@@ -933,6 +945,7 @@ function composeOpenCodeRun(
     // #3873: one submitted task's whole agent loop is bounded by the run's own envelope duration,
     // never by a fixed turn wall shorter than the envelope the operator configured.
     maxTurnWaitMs: run.context.budget.maxRuntimeMs,
+    ...(run.pausedMs === undefined ? {} : { turnPausedMs: run.pausedMs }),
   });
 }
 
@@ -1424,7 +1437,7 @@ function nativeConnectorInputs(
 }
 
 // What only a native run reads from the repository and the operator: its Markdown items (#3903)
-// and its MCP servers (C04).
+// and its MCP servers (C04). A mapped run only learns which of the project's items it cannot offer.
 function nativeRunInputs(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
@@ -1433,6 +1446,7 @@ function nativeRunInputs(
 ): Pick<
   OpenCodeRuntimeCompositionInput,
   | "repositoryItems"
+  | "projectItemNames"
   | "operatorPlugins"
   | "repositoryInstructions"
   | "mcpMutations"
@@ -1454,7 +1468,7 @@ function nativeRunInputs(
   | "configDocuments"
   | "agentModelCatalog"
 > {
-  if (toolProfile !== "native") return {};
+  if (toolProfile !== "native") return { projectItemNames: projectItemNamesFor(input, run) };
   return {
     repositoryItems: repositoryItemsFor(input, run),
     configDocuments: configDocumentsFor(input, run),
@@ -1686,19 +1700,35 @@ function configDocumentsFor(
 }
 
 // The run's own repository items (#3903), read only while its workspace is still the active one.
-function repositoryItemsFor(
+function repositoryItemsSource(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
-): ReturnType<typeof createCodingRuntimeRepositoryItemsPort> {
-  const catalog = agentModelCatalogFor(input, run);
-  return createCodingRuntimeRepositoryItemsPort({
+): CodingRuntimeProjectItemNamesInput {
+  return {
     enabled: input.repositoryItemsEnabled !== false,
     source: input.secureWorkspaceTextRead,
     isRunWorkspace: run.workspaceIsCurrent,
     activityLog: input.activityLog ?? processServerLogSink(),
-    // #3903 AC1: an agent file's own model, kept when it names a model the gateway serves.
+  };
+}
+
+// #3903 AC1: an agent file's own model, kept when it names a model the gateway serves.
+function repositoryItemsFor(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+): CodingRuntimeRepositoryItemsPort {
+  const catalog = agentModelCatalogFor(input, run);
+  return createCodingRuntimeRepositoryItemsPort({
+    ...repositoryItemsSource(input, run),
     agentModel: (value) => gatewayAgentModel(value, catalog),
   });
+}
+
+function projectItemNamesFor(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+): CodingRuntimeProjectItemNamesPort {
+  return createCodingRuntimeProjectItemNamesPort(repositoryItemsSource(input, run));
 }
 
 // The operator's plugins (#3903 AC2); a workspace source is read only while the run's workspace is
@@ -2194,13 +2224,13 @@ function startingMcpObserver(
   };
 }
 
-// How many per-agent model settings of the repository the run refused (U-53): a count alone, once.
+// The per-agent model settings the run did not use (U-53): replaced models by name, the rest as a count.
 function agentModelsObserver(
   runId: string,
   isArmed: () => boolean,
   onRuntimeEvent: ProductionRuntimeBackendInput["onRuntimeEvent"],
-): (refusedCount: number) => void {
-  return (refusedCount) => {
+): (refused: OpenCodeRefusedAgentModels) => void {
+  return ({ replaced, unusedCount }) => {
     if (!isArmed()) return;
     onRuntimeEvent({
       schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
@@ -2208,7 +2238,8 @@ function agentModelsObserver(
       runId,
       occurredAt: new Date().toISOString(),
       kind: "native-agent-models-refused",
-      refusedAgentModelCount: refusedCount,
+      refusedAgentModelCount: unusedCount,
+      replacedAgentModels: replaced,
     });
   };
 }
@@ -2219,7 +2250,7 @@ function agentNoticeObservers(
   isArmed: () => boolean,
   onRuntimeEvent: ProductionRuntimeBackendInput["onRuntimeEvent"],
 ): {
-  readonly observeAgentModels: (refusedCount: number) => void;
+  readonly observeAgentModels: (refused: OpenCodeRefusedAgentModels) => void;
   readonly observeProjectAgents: (refused: readonly CodingWorkbenchRefusedProjectAgent[]) => void;
 } {
   return {
@@ -2228,7 +2259,7 @@ function agentNoticeObservers(
   };
 }
 
-// The project's agents this run does not offer, by name and closed cause, once.
+// What this run does not offer of the project, by name and closed cause, once.
 function projectAgentsObserver(
   runId: string,
   isArmed: () => boolean,

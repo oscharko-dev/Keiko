@@ -3,6 +3,7 @@ import { newClientCorrelationId } from "./bff-correlation";
 import { clientErrorEvidence } from "./client-error-evidence";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { bffRequestErrorKind } from "./http";
+import { trackSourceWrite } from "./pending-source-writes";
 import type { Chat, ChatGitChangeScope, ChatResponse } from "./types";
 
 // Source-mutation replies describe the scope; the targeted chat response owns its identity.
@@ -23,7 +24,17 @@ export async function canonicalGroundingChat(
 
 // A source conflict refreshes only this chat and never replays a stale replacement list.
 // The original refusal stays visible so the user can review the canonical sources and retry.
-export async function withGroundingScopeRefresh(
+export function withGroundingScopeRefresh(
+  chat: Chat,
+  mutation: () => Promise<ChatResponse>,
+  onChatChanged: ((chat: Chat) => void) | undefined,
+): Promise<ChatResponse> {
+  const write = refreshingOnConflict(chat, mutation, onChatChanged);
+  trackSourceWrite(chat.id, write);
+  return write;
+}
+
+async function refreshingOnConflict(
   chat: Chat,
   mutation: () => Promise<ChatResponse>,
   onChatChanged: ((chat: Chat) => void) | undefined,

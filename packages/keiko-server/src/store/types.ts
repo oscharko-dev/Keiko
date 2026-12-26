@@ -26,6 +26,7 @@ import type {
   ChatDraft,
   ChatDraftUpdate,
   CodingWorkbenchDraftUpdate,
+  ChatCutAnswer,
   ChatMessage,
   ChatTurnState,
   CreateChatOptions,
@@ -182,6 +183,12 @@ export interface ChatHistoryPage extends ChatsResponse {
   readonly nextCursor?: string;
 }
 
+/** A question and the records saying that answers of it are unfinished, without its content. */
+export interface CutQuestion {
+  readonly id: string;
+  readonly cutAnswers: readonly ChatCutAnswer[];
+}
+
 /** One page of a conversation, oldest row first. */
 export interface ChatMessagePage {
   readonly messages: readonly ChatMessage[];
@@ -217,8 +224,9 @@ export interface UiStore {
   ) => void;
 
   readonly listChats: (projectPath: string, limit?: number) => readonly Chat[];
+  /** One page of a project's chats, or of the chats of every project when `projectPath` is absent. */
   readonly listChatHistory: (
-    projectPath: string,
+    projectPath: string | undefined,
     limit: number,
     cursor?: number,
   ) => ChatHistoryPage;
@@ -265,6 +273,8 @@ export interface UiStore {
     limit: number,
     beforeId?: string,
   ) => ChatMessagePage | undefined;
+  /** The questions before a row that record an answer of theirs as cut, oldest first. */
+  readonly listCutQuestions: (chatId: string, beforeId: string) => readonly CutQuestion[];
   readonly listMessagesPrefix: (chatId: string, limit: number) => readonly ChatMessage[];
   readonly listGatewayMessages: (
     chatId: string,

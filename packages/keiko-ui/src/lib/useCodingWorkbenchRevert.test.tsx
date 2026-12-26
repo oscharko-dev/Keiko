@@ -78,6 +78,17 @@ describe("useCodingWorkbenchRevert", () => {
     expect(getRevertStateMock).not.toHaveBeenCalled();
   });
 
+  // Where the system has no Undo (#74), the card needs the reason also after the run settled.
+  it.each([true, false])("passes on why there is no Undo (live: %s)", async (live) => {
+    getRevertStateMock.mockResolvedValue({ session: "active", unavailable: "windows" });
+    const { result } = renderHook(() =>
+      useCodingWorkbenchRevert({ ...LIVE, live, settled: !live }),
+    );
+    await elapse();
+
+    expect(result.current.unavailable).toBe("windows");
+  });
+
   it("reads what Git holds for a settled run without offering an undo", async () => {
     const git = {
       state: "read",

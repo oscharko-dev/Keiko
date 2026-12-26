@@ -1025,12 +1025,48 @@ interface AskOptions {
   readonly chatToolTurn?: UiHandlerDeps["chatToolTurn"];
   // What the model answers a citation repair with; absent repeats the first answer.
   readonly repair?: { readonly content: string; readonly finishReason: FinishReason };
+  // How the first answer ended; absent is a natural stop.
+  readonly finishReason?: FinishReason;
 }
 
 function lexicalSupports(answer: GroundedAnswer): readonly ("weak" | undefined)[] {
   if (answer.groundingKind !== "local-knowledge")
     throw new TypeError("expected a Knowledge Pod answer");
   return answer.citations.map((citation) => citation.lexicalSupport);
+}
+
+function repairToolTurn(
+  loops: Parameters<ModelPort["call"]>[0][],
+  atDeadlineRead: () => void = (): void => undefined,
+  ended: () => boolean = (): boolean => false,
+): NonNullable<UiHandlerDeps["chatToolTurn"]> {
+  return {
+    onTranscript: (): void => undefined,
+    hasUsableObservation: (): boolean => true,
+    reportEvidence: [],
+    reportsToolAction: false,
+    readOnlySynthesisRequest: (request): Parameters<ModelPort["call"]>[0] => request,
+    meter: (model): ModelPort => model,
+    stream: (): never => {
+      throw new TypeError("Streaming was not requested");
+    },
+    call: (model, request, signal): ReturnType<ModelPort["call"]> => {
+      loops.push(request);
+      return model.call(request, signal);
+    },
+    signal: new AbortController().signal,
+    get deadlineAtMs(): number {
+      atDeadlineRead();
+      return Date.now() + 60_000;
+    },
+    answersAtDeadline: false,
+    answersAfterScopeChange: false,
+    get endedEarly(): boolean {
+      return ended();
+    },
+    settleRetryFailure: (): undefined => undefined,
+    bindEvidenceSources: (): void => undefined,
+  };
 }
 
 describe("weakly supported citations", () => {
@@ -1075,9 +1111,11 @@ describe("weakly supported citations", () => {
           judgeVerdict,
           repair: answerCalls > 1 ? options.repair : undefined,
         });
+        const cut = kind === "answer" && answerCalls === 1 ? options.finishReason : undefined;
         return Promise.resolve({
           modelId: "chat-model",
           ...reply,
+          ...(cut === undefined ? {} : { finishReason: cut }),
           toolCalls: [],
           structuredOutput: null,
           usage: {
@@ -1343,34 +1381,14 @@ describe("weakly supported citations", () => {
       const prompts: string[] = [];
       const loops: Parameters<ModelPort["call"]>[0][] = [];
       let ended = false;
-      const turn: NonNullable<UiHandlerDeps["chatToolTurn"]> = {
-        onTranscript: (): void => undefined,
-        hasUsableObservation: (): boolean => true,
-        reportEvidence: [],
-        reportsToolAction: false,
-        readOnlySynthesisRequest: (request): Parameters<ModelPort["call"]>[0] => request,
-        meter: (model): ModelPort => model,
-        stream: (): never => {
-          throw new TypeError("Streaming was not requested");
-        },
-        call: (model, request, signal): ReturnType<ModelPort["call"]> => {
-          loops.push(request);
-          return model.call(request, signal);
-        },
-        signal: new AbortController().signal,
-        get deadlineAtMs(): number {
+      const turn = repairToolTurn(
+        loops,
+        () => {
           // Simulate the turn ending after repair planning, while the final grant is captured.
           if (endAtRepair && prompts.length > 0) ended = true;
-          return Date.now() + 60_000;
         },
-        answersAtDeadline: false,
-        answersAfterScopeChange: false,
-        get endedEarly(): boolean {
-          return ended;
-        },
-        settleRetryFailure: (): undefined => undefined,
-        bindEvidenceSources: (): void => undefined,
-      };
+        () => ended,
+      );
       const complete =
         "The release checklist covers signing, notarization and upload, each step in order.";
       const answer = await askWith(
@@ -1459,6 +1477,77 @@ describe("weakly supported citations", () => {
     } finally {
       resetServerLogger();
     }
+  });
+
+  it("marks a Pod answer the model cut at its length limit as cut off", async () => {
+    const answer = await askWith(
+      "The release checklist covers signing, notarization and",
+      "length-cut",
+      undefined,
+      undefined,
+      {
+        finishReason: "length",
+        // The citation repair ran out of tokens as well, so nothing finished replaces the answer.
+        repair: {
+          content: "The release checklist covers signing, notarization and",
+          finishReason: "length",
+        },
+      },
+    );
+    expect(answer.content).toContain("notarization and");
+    expect(answer.uncertainty.map((marker) => marker.kind)).toContain("incomplete-answer");
+  });
+
+  it("adds no cut mark to a Pod answer kept complete over a cut citation repair", async () => {
+    const answer = await askWith(
+      "The release checklist covers signing, notarization and upload, each step in order.",
+      "repair-cut-unmarked",
+      undefined,
+      undefined,
+      { repair: { content: "The release checklist [1", finishReason: "length" } },
+    );
+    expect(answer.uncertainty.map((marker) => marker.kind)).not.toContain("incomplete-answer");
+  });
+
+  it("adds no cut mark when a finished citation repair replaces a cut answer", async () => {
+    const answer = await askWith(
+      "The release checklist covers signing, notarization and",
+      "cut-then-repaired",
+      undefined,
+      undefined,
+      {
+        finishReason: "length",
+        repair: {
+          content: "The release checklist covers signing, notarization and upload [1].",
+          finishReason: "stop",
+        },
+      },
+    );
+    expect(answer.content).toContain("upload");
+    expect(answer.uncertainty.map((marker) => marker.kind)).not.toContain("incomplete-answer");
+  });
+
+  // A tool turn keeps its first answer when the finished repair changed more than the citations.
+  it("keeps the cut mark when a mixed repair is refused and the cut answer stands", async () => {
+    const first = "The release checklist covers signing, notarization and";
+    const answer = await askWith(first, "cut-kept", undefined, undefined, {
+      finishReason: "length",
+      chatToolTurn: repairToolTurn([]),
+      repair: { content: "Nothing of this was in the first answer [1].", finishReason: "stop" },
+    });
+    expect(answer.content).toContain("notarization and");
+    expect(answer.content).not.toContain("Nothing of this");
+    expect(answer.uncertainty.map((marker) => marker.kind)).toContain("incomplete-answer");
+  });
+
+  it("keeps the cut mark when a mixed repair only adds markers to the cut answer", async () => {
+    const first = "The release checklist covers signing, notarization and upload";
+    const answer = await askWith(first, "cut-marked", undefined, undefined, {
+      finishReason: "length",
+      chatToolTurn: repairToolTurn([]),
+      repair: { content: `${first} [1]`, finishReason: "stop" },
+    });
+    expect(answer.uncertainty.map((marker) => marker.kind)).toContain("incomplete-answer");
   });
 
   it("adds no caveat when the claim shares its wording with the cited excerpt", async () => {
@@ -4771,7 +4860,11 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
         return Promise.resolve({
           modelId: "chat-model",
           content,
-          finishReason: "stop" as const,
+          // The answer after the search is the one cut at the length limit.
+          finishReason:
+            !isQueryTransform && answerPrompts.length === 2
+              ? ("length" as const)
+              : ("stop" as const),
           toolCalls: [],
           structuredOutput: null,
           usage: {
@@ -4835,6 +4928,7 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
         GroundedAnswer,
         { readonly groundingKind: "local-knowledge" }
       >;
+      expect(answer.uncertainty.map((marker) => marker.kind)).toContain("incomplete-answer");
       expect(answer.content).toBe("The notice period is three months [1].");
       // The single chunk was already shown, so the search found nothing new and the model
       // was asked to answer from what it had.
@@ -4876,6 +4970,7 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
     readonly window?: () => number;
     readonly chatToolTurn?: UiHandlerDeps["chatToolTurn"];
     readonly policy?: KnowledgePodModelUsePolicy;
+    readonly finishReason?: "stop" | "length";
   }): Promise<{
     readonly answer: GroundedAnswer;
     readonly prompts: readonly string[];
@@ -4917,7 +5012,7 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
         return Promise.resolve({
           modelId: "chat-model",
           content,
-          finishReason: "stop" as const,
+          finishReason: rewrites ? "stop" : (input.finishReason ?? "stop"),
           toolCalls: [],
           structuredOutput: null,
           usage: {
@@ -5027,6 +5122,20 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
     });
   });
 
+  // The notice that replaces a spent search is Keiko's own text, so the cut does not mark it.
+  it("does not mark the not-found notice that replaces a cut search line", async () => {
+    const asked = await askPod({
+      slug: "follow-up-cut-spent",
+      text: "The notice period is three months.",
+      answer: () => "SEARCH: termination period",
+      finishReason: "length",
+    });
+    expect(asked.answer.content).not.toContain("SEARCH:");
+    expect(asked.answer.uncertainty.map((marker) => marker.kind)).not.toContain(
+      "incomplete-answer",
+    );
+  });
+
   it("offers no plain-text search to a model that searches with its tools", async () => {
     const asked = await askPod({
       slug: "follow-up-tool-turn",
@@ -5036,6 +5145,18 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
     });
     expect(asked.prompts[0]).not.toContain("SEARCH: <search words>");
     expect(asked.reconciled?.extra).not.toHaveProperty("followUpSearchOutcome");
+  });
+
+  // #4885: only a search that was offered makes a cut SEARCH line a request instead of an answer.
+  it("marks a cut line that looks like a search as unfinished where no search was offered", async () => {
+    const asked = await askPod({
+      slug: "follow-up-cut-tool-turn",
+      text: "The notice period is three months.",
+      answer: () => "SEARCH: termination",
+      chatToolTurn: answeringToolTurn(),
+      finishReason: "length",
+    });
+    expect(asked.answer.uncertainty.map((marker) => marker.kind)).toContain("incomplete-answer");
   });
 
   // FU-1218-73.1: the model's words are embedding input like the question, under the same policies.

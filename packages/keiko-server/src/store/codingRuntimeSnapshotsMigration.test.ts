@@ -108,6 +108,7 @@ describe("V81 supervisor-refusal causes", () => {
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
         rollback_incomplete: 0,
+        no_tools_used: null,
       })),
     );
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
@@ -219,6 +220,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
         rollback_incomplete: 0,
+        no_tools_used: null,
       })),
     );
     for (const cause of [...WINDOWS_CAUSES, ...CAUSES, "output-limit-reached"]) settle(db, cause);
@@ -267,6 +269,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         "process_guard_unavailable",
         "windows_process_tracking",
         "rollback_incomplete",
+        "no_tools_used",
       ].sort(),
       indexes: before.indexes,
     });
@@ -345,6 +348,7 @@ describe("V96 run workspace binding (#4682)", () => {
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
         rollback_incomplete: 0,
+        no_tools_used: null,
       },
       {
         ...before[1],
@@ -357,6 +361,7 @@ describe("V96 run workspace binding (#4682)", () => {
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
         rollback_incomplete: 0,
+        no_tools_used: null,
       },
     ]);
     expect(selections()).toEqual(beforeSelections);
@@ -434,6 +439,7 @@ describe("V97 native resource run causes (#4682)", () => {
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
         rollback_incomplete: 0,
+        no_tools_used: null,
       })),
     });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
@@ -502,6 +508,7 @@ describe("the persisted Wake fence reason", () => {
       process_guard_unavailable: 0,
       windows_process_tracking: 0,
       rollback_incomplete: 0,
+      no_tools_used: null,
     });
     expect(db.prepare(indexes).all()).toEqual(priorIndexes);
     expect(db.prepare(receipts).all()).toEqual(priorReceipts);
@@ -537,7 +544,8 @@ describe("V106 denied path lookup (#4774)", () => {
           (column) =>
             column.name !== "process_guard_unavailable" &&
             column.name !== "windows_process_tracking" &&
-            column.name !== "rollback_incomplete",
+            column.name !== "rollback_incomplete" &&
+            column.name !== "no_tools_used",
         ),
       db
         .prepare(
@@ -558,6 +566,7 @@ describe("V106 denied path lookup (#4774)", () => {
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
         rollback_incomplete: 0,
+        no_tools_used: null,
       },
       shape: before.shape,
     });
@@ -646,7 +655,11 @@ it("adds private Windows recovery storage at V112 without inferring a legacy roo
   const before = db.prepare(query).get();
   runMigrations(db);
   runMigrations(db);
-  expect(db.prepare(query).get()).toEqual({ ...before, rollback_incomplete: 0 });
+  expect(db.prepare(query).get()).toEqual({
+    ...before,
+    rollback_incomplete: 0,
+    no_tools_used: null,
+  });
   for (const invalid of [null, 2, -1]) {
     expect(() =>
       db.prepare("UPDATE coding_runtime_snapshots SET rollback_incomplete = ?").run(invalid),
@@ -708,10 +721,11 @@ describe("V110 session read failures", () => {
     const after = preserved();
     expect(after).toEqual({
       ...before,
-      rows: before.rows.map((row) => ({ ...row, rollback_incomplete: 0 })),
+      rows: before.rows.map((row) => ({ ...row, rollback_incomplete: 0, no_tools_used: null })),
       columns: [
         ...before.columns,
         expect.objectContaining({ name: "rollback_incomplete", dflt_value: "0", notnull: 1 }),
+        expect.objectContaining({ name: "no_tools_used", dflt_value: null, notnull: 0 }),
       ],
     });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
@@ -744,6 +758,7 @@ const LATER_COLUMNS = [
   "process_guard_unavailable",
   "windows_process_tracking",
   "rollback_incomplete",
+  "no_tools_used",
 ];
 
 function tableDefinition(db: DatabaseSync): string {
@@ -760,6 +775,7 @@ function tableDefinition(db: DatabaseSync): string {
     .replace(/failure_code IN \([^)]*\)/u, "failure_code IN (…)")
     .replace(/"?coding_runtime_snapshots(?:_v\d+)?"?/u, "coding_runtime_snapshots")
     .replaceAll(/\s+/gu, " ")
+    .replace(/, no_tools_used INTEGER CHECK \(no_tools_used IS NULL OR no_tools_used = 1\)/u, "")
     .replace(
       /, verification_gap TEXT CHECK \(verification_gap IS NULL OR verification_gap IN \([^)]*\)\)/u,
       "",

@@ -1,4 +1,5 @@
 import { correlationIdOrUnknown } from "./correlation.js";
+import { knowledgeSourceRef, reportKnowledgeDelivery } from "./chat-source-delivery.js";
 import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
 import {
   type GatewayCallRequest,
@@ -55,6 +56,8 @@ import {
   resolveHtmlManualCitationTarget,
   resolveScopeModelUsePolicy,
   runGroundedAnswer,
+  isFollowUpSearchShaped,
+  type GroundedCitationRepair,
   type AnswerGenerator,
   type RetrievalDependencies,
   type AnswerGeneratorInput,
@@ -161,6 +164,7 @@ import { buildHtmlManualCitationNavigationTarget } from "./html-manual-citation-
 import {
   buildPackCitationIndex,
   entailmentUnavailableMarker,
+  incompleteAnswerMarker,
   missingCitationMarkerFor,
   reconcileNumericCitations,
   segmentNumericCitedClaims,
@@ -984,6 +988,10 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
   private measuredPromptTokens = 0;
   private readonly synthesis = createGroundedSynthesisCallBudget();
   private lastComplete = true;
+  // Whether the last answer, and the last citation repair, returned a text cut at the length limit
+  // (#4885). A follow-up search request is neither.
+  private answerCut = false;
+  private repairCut = false;
   private lastInput: AnswerGeneratorInput | undefined;
   /** The original of this generator's mixed answer, never another turn or persisted history. */
   private lastAnswer: string | undefined;
@@ -1007,7 +1015,20 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     assertUsableAssistantContent(content, this.modelId);
     if (input.citationRepair !== true) this.lastAnswer = content;
     const original = this.mixedRepairOriginal(input);
-    return original === undefined ? content : this.validatedRepair(original, content);
+    const returned = original === undefined ? content : this.validatedRepair(original, content);
+    // Only where a search is offered is a one-line search request no answer.
+    const request =
+      input.followUpSearchInstruction !== undefined && isFollowUpSearchShaped(content);
+    const cut = response.finishReason === "length" && !request;
+    if (input.citationRepair !== true) this.answerCut = cut;
+    // A repair on a tool turn only adds markers to the first answer: its text ends where that did.
+    else this.repairCut = original === undefined ? cut : this.answerCut;
+    return returned;
+  }
+
+  /** Whether the text the turn publishes was cut: the repair's if it was applied, else the answer's. */
+  public publishedAnswerCut(repair: GroundedCitationRepair | undefined): boolean {
+    return repair === "applied" ? this.repairCut : this.answerCut;
   }
 
   private mixedRepairOriginal(input: AnswerGeneratorInput): string | undefined {
@@ -3097,6 +3118,7 @@ interface PersistScopedGroundedAnswerInput {
   readonly context: ScopedEvidenceAnswerContext;
   readonly numericEvidence: readonly NumericEntailmentEvidence[];
   readonly promptContext?: GroundedPromptContextWire | undefined;
+  readonly answerCut: boolean;
 }
 
 function withScopedPromptContext(
@@ -3120,7 +3142,12 @@ async function persistScopedGroundedAnswer(
   );
   if (context.signal.aborted) throw new CancelledError("grounded request cancelled");
   context.assertEvidenceCurrent();
-  return publishScopedGroundedAnswer(input, citationUncertainty, elapsedMs);
+  const cutMarker = input.answerCut ? [incompleteAnswerMarker(Date.now())] : [];
+  const uncertainty = [
+    ...citationUncertainty,
+    ...cutMarker.map(({ kind, claim }) => ({ kind, claim })),
+  ];
+  return publishScopedGroundedAnswer(input, uncertainty, elapsedMs);
 }
 
 function publishScopedGroundedAnswer(
@@ -3311,6 +3338,12 @@ function scopedGroundedPorts(
   };
 }
 
+// One search covers the Chat's single knowledge connection, so its delivery is that source's.
+function reportSelectedDelivery(deps: UiHandlerDeps, chat: Chat, passages: number): void {
+  const scope = chat.localKnowledgeScope;
+  if (scope !== undefined) reportKnowledgeDelivery(deps, knowledgeSourceRef(scope), passages);
+}
+
 async function runScopedGroundedAnswer(
   chat: Chat,
   input: AskInput,
@@ -3335,6 +3368,7 @@ async function runScopedGroundedAnswer(
       answerGenerator: generator,
       observeRetrieval: (retrieval): void => {
         recordKnowledgeRetrieval(env.store, selected.capsules, retrieval);
+        reportSelectedDelivery(deps, chat, retrieval.references.length);
       },
       ...promptOnlyFollowUpSearch(deps, limits),
       signal,
@@ -3356,6 +3390,7 @@ async function runScopedGroundedAnswer(
     context: { ...context, modelId, assertEvidenceCurrent: assertCurrent },
     numericEvidence: generator.numericEntailmentEvidence(),
     promptContext: generator.promptContext(),
+    answerCut: generator.publishedAnswerCut(result.citationRepair),
   });
 }
 

@@ -4,6 +4,7 @@ import {
   type WorkspaceRootPath,
   type WorkspaceRootDigest,
 } from "../coding-runtime/runtimeIdentifiers.js";
+import { CodingRunActiveClock } from "../coding-runtime/codingRunActiveClock.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
@@ -180,11 +181,6 @@ function expired(nowIso: string, expiresAt: string): boolean {
   return Number.isNaN(now) || Number.isNaN(expiry) || now >= expiry;
 }
 
-function runtimeBudgetExceeded(record: RetainedAuthorityRecord, nowIso: string): boolean {
-  const nowMs = Date.parse(nowIso);
-  return Number.isNaN(nowMs) || nowMs - record.registeredAtMs > record.envelope.budget.maxRuntimeMs;
-}
-
 function safeEqual(left: string, right: string): boolean {
   const leftBytes = Buffer.from(left, "utf8");
   const rightBytes = Buffer.from(right, "utf8");
@@ -215,6 +211,23 @@ interface Revocation {
 }
 
 export class EditorAgentAuthorityRegistry {
+  /** The one owner of every run's active time; the authority service drives it on pause. */
+  public readonly activeClock = new CodingRunActiveClock();
+
+  // A record's expiry, moved by the time its run has been paused.
+  private expiryOf(record: RetainedAuthorityRecord, nowIso: string): string {
+    const { runId, expiresAt } = record.envelope;
+    return this.activeClock.expiresAt(runId, expiresAt, Date.parse(nowIso));
+  }
+
+  private runtimeBudgetExceeded(record: RetainedAuthorityRecord, nowIso: string): boolean {
+    const nowMs = Date.parse(nowIso);
+    if (Number.isNaN(nowMs)) return true;
+    const activeMs =
+      nowMs - record.registeredAtMs - this.activeClock.pausedMs(record.envelope.runId, nowMs);
+    return activeMs > record.envelope.budget.maxRuntimeMs;
+  }
+
   private readonly records = new Map<string, AuthorityRecord | ChatAuthorityRecord>();
   private readonly revocations = new Map<string, Revocation>();
   private revocationsPrunedAtMs = 0;
@@ -261,7 +274,7 @@ export class EditorAgentAuthorityRegistry {
     record: AuthorityRecord | ChatAuthorityRecord,
     nowIso: string,
   ): EditorAgentAuthorityRegistration {
-    if (expired(nowIso, record.envelope.expiresAt)) return { ok: false, reason: "expired" };
+    if (expired(nowIso, this.expiryOf(record, nowIso))) return { ok: false, reason: "expired" };
     const authorityRef = { runId: record.envelope.runId, envelopeDigest: record.digest };
     const key = recordKey(authorityRef);
     if (this.isRevoked(authorityRef)) return { ok: false, reason: "revoked" };
@@ -509,11 +522,11 @@ export class EditorAgentAuthorityRegistry {
     if (this.revocations.has(reference.runId)) return { ok: false, reason: "revoked" };
     if (record?.kind !== "chat" || !validateChatToolAuthoritySubject(subject).ok)
       return { ok: false, reason: "invalid" };
-    if (expired(nowIso, record.envelope.expiresAt)) {
+    if (expired(nowIso, this.expiryOf(record, nowIso))) {
       this.records.delete(key);
       return { ok: false, reason: "expired" };
     }
-    if (runtimeBudgetExceeded(record, nowIso)) return { ok: false, reason: "budget-exceeded" };
+    if (this.runtimeBudgetExceeded(record, nowIso)) return { ok: false, reason: "budget-exceeded" };
     const matches =
       record.envelope.deploymentCeiling === deploymentCeiling &&
       safeEqual(canonicalise(record.envelope.subject), canonicalise(subject)) &&
@@ -694,11 +707,11 @@ export class EditorAgentAuthorityRegistry {
     if (record?.runtimeEnvelope === undefined) {
       return { ok: false, reason: "authority-resolution-failed" };
     }
-    if (expired(nowIso, record.envelope.expiresAt)) {
+    if (expired(nowIso, this.expiryOf(record, nowIso))) {
       this.records.delete(recordKey(reference));
       return { ok: false, reason: "authority-expired" };
     }
-    if (runtimeBudgetExceeded(record, nowIso)) {
+    if (this.runtimeBudgetExceeded(record, nowIso)) {
       return { ok: false, reason: "authority-budget-exceeded" };
     }
     return { ok: true, record };
@@ -734,11 +747,11 @@ export class EditorAgentAuthorityRegistry {
     if (this.isRevoked(reference)) return { ok: false, reason: "revoked" };
     const record = this.codingRecord(key);
     if (record === undefined) return { ok: false, reason: "invalid" };
-    if (expired(nowIso, record.envelope.expiresAt)) {
+    if (expired(nowIso, this.expiryOf(record, nowIso))) {
       this.records.delete(key);
       return { ok: false, reason: "expired" };
     }
-    if (runtimeBudgetExceeded(record, nowIso)) {
+    if (this.runtimeBudgetExceeded(record, nowIso)) {
       return { ok: false, reason: "budget-exceeded" };
     }
     return this.recordMatches(record, reference, workspaceRoot, deploymentCeiling)
@@ -931,7 +944,7 @@ export class EditorAgentAuthorityRegistry {
 
   private dropExpired(nowIso: string): void {
     for (const [key, record] of this.records) {
-      if (expired(nowIso, record.envelope.expiresAt)) this.records.delete(key);
+      if (expired(nowIso, this.expiryOf(record, nowIso))) this.records.delete(key);
     }
     this.pruneRevocations(nowIso);
   }
@@ -953,6 +966,7 @@ export class EditorAgentAuthorityRegistry {
     const run = Array.from(this.records).filter(([, record]) => record.envelope.runId === runId);
     if (run.some(([, record]) => !record.settled)) return 0;
     for (const [key] of run) this.records.delete(key);
+    this.activeClock.forget(runId);
     return run.length;
   }
 

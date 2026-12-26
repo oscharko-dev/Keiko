@@ -1415,7 +1415,7 @@ async function readApprovalWidget(trial, edit) {
   const { driver, frame, page, runId, wire, workspace } = trial;
   const card = frame.getByRole("region", { name: "File change", exact: true });
   await expect(card).toHaveCount(1);
-  await expect(card.getByRole("button", { name: "Approve once", exact: true })).toBeEnabled();
+  await expect(card.getByRole("button", { name: "Allow once", exact: true })).toBeEnabled();
   const live = await driver.fixtureRunSnapshot(page, runId);
   const requestId = liveApprovalRequest(live, workspace.id);
   const names = await reviewResources(
@@ -1454,7 +1454,7 @@ async function readApprovalWidget(trial, edit) {
 async function decideApprovalWidget({ page, baseURL, driver, runId, wire }, widget, decision) {
   const url = baseURL + driver.fixtureRunPath(runId, "/approvals");
   const before = wire.decisions.length;
-  const label = decision === "approved" ? "Approve once" : "Deny";
+  const label = decision === "approved" ? "Allow once" : "Deny";
   const [reply] = await Promise.all([
     page.waitForResponse(
       (response) => response.url() === url && response.request() === wire.decisions[before],

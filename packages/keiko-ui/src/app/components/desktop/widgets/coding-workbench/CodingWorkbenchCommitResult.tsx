@@ -10,6 +10,7 @@ import { Icons } from "../../Icons";
 import { InlineMessage } from "../shared/InlineMessage";
 import { CodingWorkbenchCommitBinding } from "./CodingWorkbenchCommitReview";
 import styles from "./CodingWorkbenchWindow.module.css";
+import { checkName } from "./codingWorkbenchCheckName";
 
 const WarningIcon = Icons.warning;
 
@@ -92,11 +93,8 @@ function CommitReason({ result }: { readonly result: VerifiedCommitResult }): Re
     );
   const checks = (result.failedChecks ?? [])
     .flatMap((kind) => {
-      const check = t(`codingWorkbench.verification.verifier.${kind}`);
       const ran = (result.failedCheckPackages ?? []).filter((entry) => entry.kind === kind);
-      if (ran.length === 0) return [check];
-      const root = t("codingWorkbench.commitResult.redCheck.projectRoot");
-      return ran.map(({ packageDir }) => `${check} (${packageDir === "." ? root : packageDir})`);
+      return (ran.length === 0 ? [{ kind }] : ran).map((entry) => checkName(t, entry));
     })
     .join(", ");
   return (

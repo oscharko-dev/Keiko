@@ -362,7 +362,7 @@ Node.js TLS error codes:
 - `UNABLE_TO_VERIFY_LEAF_SIGNATURE`
 
 The browser UI shows a Gateway Setup error and the loopback BFF returns
-`GATEWAY_SETUP_FAILED`. The base URL is correct and the API token has
+`GATEWAY_CERTIFICATE_UNTRUSTED`. The base URL is correct and the API token has
 not been rejected.
 
 **Root Cause**
@@ -392,10 +392,14 @@ same base URL, the host trust store is missing the chain.
 
 **Resolution**
 
-- Obtain the gateway's certificate authority bundle from the team that
-  operates the gateway. Concatenate the required intermediates and the
-  root into a single PEM file.
-- Export the path before starting Keiko, then restart the UI:
+- Obtain the gateway's certificate authority from the team that operates the
+  gateway: one `.pem`, `.crt` or `.cer` file with the certificate, never a key.
+- In model setup choose **Add certificate**. Keiko shows who issued it, how
+  long it is valid and for which address it will be trusted. It applies to
+  model calls to exactly that host and port, and it can be removed again under
+  Edit connection.
+- To trust an authority for every outbound tool instead, export its path before
+  starting Keiko, then restart:
 
   ```bash
   export NODE_EXTRA_CA_CERTS=/absolute/path/to/corporate-ca.pem
@@ -603,6 +607,12 @@ drive path consistently for the duration of the session.
 `keiko verify` exits 3 when a check was refused before it could run (the report reads "not
 verified") or, on Windows, the run was interrupted; 1 means a check ran and did not pass, also when
 another one was refused, or the project folder or its plan could not be used.
+
+On Windows, `Windows could not start the step supervisor: it gave no answer within a minute` (or
+`it did not identify itself`) means that `keiko-runtime-supervisor.exe` did not answer as itself:
+some application control tools put another program in its place, and the helper may also have ended
+early. Ask your IT to allow the helper, then restart Keiko, which remembers the answer of its last
+check. Or run the check in the Coding Workbench, which asks for your approval.
 
 **Symptom**
 

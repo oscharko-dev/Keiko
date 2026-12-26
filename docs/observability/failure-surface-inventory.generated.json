@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b042976bb39d1c42f205289a9400d7310f8035a7194d1cf84deec71f6bedf038"
+    "catalogDigest": "998a6dc117ce63e27d1def11459eccd58fa8c0c265c17258fc61f656e80177b5"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 888,
-    "proofCount": 914,
-    "resolvedProofCount": 914,
-    "failureClassCount": 460,
+    "operationCount": 891,
+    "proofCount": 917,
+    "resolvedProofCount": 917,
+    "failureClassCount": 461,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -142,6 +142,7 @@
         "chat.deletion",
         "chat.draft.operation",
         "chat.grounded-tool-round.completed",
+        "chat.history.read",
         "chat.messages.projected",
         "chat.regeneration.rejected",
         "chat.response.message",
@@ -347,6 +348,7 @@
         "gateway.activation.persistence",
         "gateway.catalog.automatic.completed",
         "gateway.catalog.metadata.wait",
+        "gateway.certificate.checked",
         "gateway.chat.completed",
         "gateway.chat.failed",
         "gateway.chat.started",
@@ -787,6 +789,7 @@
         "search.connected-context.source-details",
         "search.connected-context.started",
         "search.entailment.judged",
+        "search.grounded.source-delivered",
         "search.index-invalidated-for-capsule",
         "search.knowledge-pod.ranked",
         "search.native-runtime-resolved",
@@ -1127,6 +1130,7 @@
     "github-connection-custody": ["bff.rejection", "editor-delivery.rejection"],
     "github-transport": ["bff.dependency-failure"],
     "atlassian-credential-custody": ["bff.rejection"],
+    "chat-history-visibility": ["bff.dependency-failure"],
     "chat-admission": ["bff.rejection"],
     "chat-turn": ["bff.dependency-failure"],
     "cli-audit": ["runtime-packages.dependency-failure"],
@@ -1698,6 +1702,7 @@
     "chat.grounded-tool-round.completed.schedule": [
       "packages/keiko-server/src/chat-activity.test.ts"
     ],
+    "chat.history.read.page": ["packages/keiko-server/src/store-handlers.test.ts"],
     "chat.messages.projected.document-context": [
       "packages/keiko-server/src/chat-earlier-messages.test.ts",
       "packages/keiko-server/src/chat-message-projection.test.ts"
@@ -2760,6 +2765,7 @@
     "gateway.catalog.metadata.wait.line": [
       "packages/keiko-server/src/gateway-startup-catalog.test.ts"
     ],
+    "gateway.certificate.checked.line": ["packages/keiko-server/src/gateway-certificate.test.ts"],
     "gateway.chat.completed.emitted-line": [
       "packages/keiko-model-gateway/src/gateway.logging.test.ts"
     ],
@@ -3821,6 +3827,9 @@
     ],
     "search.entailment.judged.line": [
       "packages/keiko-server/src/grounded-entailment-stage.test.ts"
+    ],
+    "search.grounded.source-delivered.line": [
+      "packages/keiko-server/src/chat-source-delivery.test.ts"
     ],
     "search.index-invalidated-for-capsule.digest": [
       "packages/keiko-local-knowledge/src/retrieval/local-vector-index-port.test.ts"

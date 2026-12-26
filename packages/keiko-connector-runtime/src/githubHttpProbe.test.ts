@@ -608,7 +608,7 @@ describe("typed GitHub everyday transport", () => {
   it.each([
     ["/repositories/8/pulls/999", 404, "github-target-not-found"],
     ["/repositories/8/issues/999", 410, "github-target-not-found"],
-    ["/repositories/8/contents/missing.txt", 451, "github-target-not-found"],
+    ["/repositories/8/contents/missing.txt", 451, "repository-unavailable"],
     ["/repositories/8", 404, "repository-unavailable"],
     ["/repos/team/gone", 404, "repository-unavailable"],
     ["/repos/team/gone/pulls", 404, "repository-unavailable"],

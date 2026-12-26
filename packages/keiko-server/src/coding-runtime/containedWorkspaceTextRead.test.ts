@@ -26,6 +26,7 @@ import type { DevLaneSecureReadBinding } from "./devLanePortableCodingRuntime.js
 import { createDevLaneSecureWorkspaceTextReadPort } from "./devLaneSecureWorkspaceTextRead.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
 import { discoverInstructionSources } from "./codingRuntimeInstructionSources.js";
+import { createCodingRuntimeProjectItemNamesPort } from "./codingRuntimeProjectItemNames.js";
 import { createCodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepositoryItems.js";
 import {
   createContainedWorkspaceTextReadPort,
@@ -807,6 +808,110 @@ describe("Windows Workbench reader identification before the request", () => {
       reason: "native-io-unavailable",
     });
   });
+
+  // On a usual Windows computer the reader starts, but it has no folder listing (#4974).
+  it("names the project's items for the notice when a started reader lists no folder", async () => {
+    const probe = readerProbeChild(
+      encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
+    );
+    const port = windowsPort(
+      () => readerClose(),
+      undefined,
+      true,
+      () => probe.child,
+    );
+    mkdirSync(join(root, ".opencode", "commands"), { recursive: true });
+    writeFileSync(join(root, ".opencode", "commands", "ship.md"), "Ship it.\n");
+    const names = createCodingRuntimeProjectItemNamesPort({
+      enabled: true,
+      source: port,
+      isRunWorkspace: () => true,
+      activityLog: undefined,
+    });
+    await expect(names.namesForRun({ runId: "reader-lists-nothing" })).resolves.toEqual([
+      { kind: "command", name: "ship" },
+    ]);
+    expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({
+        errorClass: "ReaderWithoutListing",
+        code: "LIST_READ",
+        correlationId: "reader-lists-nothing",
+      }),
+    );
+    // A run's own scan, and every other operation, stay with the reader.
+    const io = port.nativeFileIO;
+    const unavailable = { ok: false, reason: "native-io-unavailable" };
+    await expect(io?.list({ relativePath: ".opencode/commands" })).resolves.toEqual(unavailable);
+    await expect(io?.readBytes(request)).resolves.toEqual(unavailable);
+    await expect(io?.stat(request)).resolves.toEqual(unavailable);
+  });
+
+  // Both ways a Windows computer has no listing reader: it starts but lists nothing, or it is absent
+  // or refused from the start, as under application control.
+  const listingPorts = {
+    "a started reader": (): SecureWorkspaceTextReadPort => {
+      const reply = encodeSecureWorkspaceReadResponse({ status: "malformed-request" });
+      return windowsPort(
+        () => readerClose(),
+        undefined,
+        true,
+        () => readerProbeChild(reply).child,
+      );
+    },
+    "no reader": (): SecureWorkspaceTextReadPort =>
+      createContainedWorkspaceTextReadPort({
+        platform: windows,
+        resolveWorkspaceRoot: () => root,
+        unavailable: "policy-refused",
+      }),
+  };
+
+  it.each(["a started reader", "no reader"] as const)(
+    "keeps the deny list, the no-link rule and the run for the notice's folders with %s",
+    async (reader) => {
+      for (const folder of ["elsewhere", ".git", ".claude/projects", ".opencode/commands"])
+        mkdirSync(join(root, folder), { recursive: true });
+      writeFileSync(join(root, ".opencode", "commands", "ship.md"), "Ship it.\n");
+      symlinkSync(join(root, "elsewhere"), join(root, ".opencode", "agents"), "junction");
+      const port = workspaceReadForRun(listingPorts[reader](), "run-names");
+      const listed = (relativePath: string): ReturnType<NonNullable<typeof port.listNames>> => {
+        if (port.listNames === undefined) throw new Error("Missing listing");
+        return port.listNames({ relativePath });
+      };
+      await expect(listed(".opencode/commands")).resolves.toMatchObject({
+        ok: true,
+        entries: [{ name: "ship.md", type: "file" }],
+      });
+      for (const relativePath of [".opencode/agents", ".git", ".claude/projects", "../elsewhere"])
+        await expect(listed(relativePath)).resolves.toMatchObject({ ok: false, reason: "denied" });
+      await expect(listed(".agents/skills")).resolves.toEqual({ ok: false, reason: "not-found" });
+      const codes = vi
+        .mocked(diagnostics.emitServerDiagnostic)
+        .mock.calls.map(([, line]) => line)
+        .filter(({ correlationId, code }) => correlationId === "run-names" && code !== "READY")
+        .map(({ code }) => code);
+      expect(codes).toEqual(["LIST_READ", "LIST_REFUSED_OUTSIDE_ROOT", "LIST_REFUSED"]);
+
+      const stale = { relativePath: ".opencode/commands", isCurrent: (): boolean => false };
+      await expect(port.listNames?.(stale)).resolves.toEqual({ ok: false, reason: "denied" });
+      const names = createCodingRuntimeProjectItemNamesPort({
+        enabled: true,
+        source: port,
+        isRunWorkspace: () => true,
+        activityLog: undefined,
+      });
+      await expect(names.namesForRun({ runId: "run-names-port" })).resolves.toEqual([
+        { kind: "command", name: "ship" },
+      ]);
+
+      const ended = exactWorkspaceRead(port, () => false, "workspace-unavailable");
+      await expect(ended.listNames?.({ relativePath: ".opencode/commands" })).resolves.toEqual({
+        ok: false,
+        reason: "workspace-unavailable",
+      });
+    },
+  );
 
   it.each(["UNKNOWN", "EACCES", "EPERM"] as const)(
     "falls back after each of three %s creation refusals without remembering one",

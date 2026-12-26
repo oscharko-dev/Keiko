@@ -137,6 +137,25 @@ describe("CodingToolGovernedDelegate", () => {
     expect(ports.verificationRunner.execute).not.toHaveBeenCalled();
     expect(budget.admitTool).toHaveBeenCalledOnce();
   });
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])("counts a repair refusal as used-up budget only when exhausted: %s", async (used, times) => {
+    const budget = {
+      admitTool: vi.fn(() => undefined),
+      admitModelCall: vi.fn(() => REFUSED_PROMPT),
+      observed: vi.fn(),
+      repairBudgetExhausted: vi.fn(() => used),
+    };
+    const observe = vi.fn();
+    const delegate = createCodingToolGovernedDelegate(governedPorts(), budget, undefined, observe);
+    await delegate.execute(
+      { ...identity, action: "verification", verifierId: "test" },
+      undefined,
+      liveGuard,
+    );
+    expect(observe).toHaveBeenCalledTimes(times);
+  });
   it("tells the model to refresh CI when post-PR work lacks a fresh observation", async () => {
     const ports = governedPorts();
     const budget = {

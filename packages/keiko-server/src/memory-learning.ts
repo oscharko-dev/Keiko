@@ -5,6 +5,8 @@
 // has been learned: the text stays in the Chat's own messages, and a turn written while memory was
 // off carries no mark and is never learned.
 
+import { cutAnswerIds } from "./chat-cut-answers.js";
+import { withCutQuestions } from "./chat-cut-page.js";
 import {
   contextWithMessageSurface,
   requestMemorySurface,
@@ -114,7 +116,10 @@ function turnAt(
   return {
     turn: {
       user,
-      assistantText: answers.map((row) => row.content).join("\n\n"),
+      assistantText: answers
+        .map((row) => row.content)
+        .filter((content) => content !== "")
+        .join("\n\n"),
       correlationId: answers[0]?.id ?? user.id,
       answered: answers.length > 0,
     },
@@ -730,13 +735,30 @@ export class MemoryLearningRuntime {
       : this.replayParkedErasures(store, chatId, after, scope);
   }
 
+  // The person's words of a turn are learned; the text of an unfinished answer is not.
+  private finishedAnswersOnly(
+    rows: readonly PendingLearningMessage[],
+  ): readonly PendingLearningMessage[] {
+    // A pending row carries neither the marker of a grounded answer nor the earlier versions, and
+    // a page can start after the question that records its answer as cut.
+    const stored = rows.flatMap((row) => this.deps.store.findMessageById(row.id) ?? []);
+    const [first] = stored;
+    if (first === undefined) return rows;
+    const page = { messages: stored, earlierCursor: first.id };
+    const cut = cutAnswerIds(
+      withCutQuestions(this.deps.store, first.chatId, page).messages,
+      (user) => user.toolTranscript?.cutAnswers,
+    );
+    return rows.map((row) => (cut.has(row.id) ? { ...row, content: "" } : row));
+  }
+
   private async learnPendingChat(
     store: ChatMemoryLearningStore,
     chat: { readonly id: string; readonly selectedModel: string },
     scope: TurnScope,
   ): Promise<ChatPassOutcome> {
     const rows = store.listPending(chat.id, PENDING_PAGE);
-    const plan = planLearningTurns(rows, rows.length === PENDING_PAGE);
+    const plan = planLearningTurns(this.finishedAnswersOnly(rows), rows.length === PENDING_PAGE);
     if (plan.leadingEnd !== undefined) store.advance(chat.id, plan.leadingEnd);
     noteBacklog(scope.tally, plan.turns);
     const turns = plan.turns.slice(0, MAX_TURNS_PER_CHAT_PASS);

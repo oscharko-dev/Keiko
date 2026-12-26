@@ -944,6 +944,14 @@ function verifierKey(event: CodingWorkbenchRuntimeSseEvent): string | undefined 
   return `${event.runId}\u0000${event.verificationSummary.verifierId}`;
 }
 
+// A too long conversation the runtime shortened is not why a later failure ended the run (#54).
+function endedRunNamesIt(
+  event: CodingWorkbenchRuntimeSseEvent,
+  settled: CodingWorkbenchRuntimeSseEvent,
+): boolean {
+  return event.failureCode !== "context-overflow" || settled.failureCode === "model-turn-failed";
+}
+
 function turnFailureProgress(
   event: CodingWorkbenchRuntimeSseEvent,
   newest: CodingWorkbenchRuntimeSseEvent | undefined,
@@ -952,7 +960,9 @@ function turnFailureProgress(
 ): TurnFailureProgress {
   if (newest === undefined) return "finished";
   if (settledRunState(newest.state)) {
-    return newest.state === "failed" && event.cursor === lastFailureCursor
+    return newest.state === "failed" &&
+      event.cursor === lastFailureCursor &&
+      endedRunNamesIt(event, newest)
       ? "terminal"
       : "finished";
   }
@@ -3363,6 +3373,7 @@ const TURN_FAILURE_CAUSE_KEYS: Readonly<Partial<Record<string, CodingWorkbenchMe
   "output-exhausted": "codingWorkbench.event.turnCause.output-exhausted",
   "empty-answer": "codingWorkbench.event.turnCause.empty-answer",
   "invalid-tool-call": "codingWorkbench.event.turnCause.invalid-tool-call",
+  "context-overflow": "codingWorkbench.event.turnCause.context-overflow",
 };
 
 function timelineEventDetail(
@@ -3465,6 +3476,8 @@ function eventTone(event: CodingWorkbenchRuntimeSseEvent): "attention" | "routin
 function eventAttentionSeverity(event: CodingWorkbenchRuntimeSseEvent): "warning" | "error" {
   // #4878: a governed check that did not start remains an actionable verification gap.
   if (event.kind === "status" && runEndedUnchecked(event)) return "warning";
+  // keiko-lab #54: the person can act on a too long conversation, and the runtime may recover.
+  if (event.kind === "runtime-event" && event.failureCode === "context-overflow") return "warning";
   const summary = event.kind === "runtime-event" ? event.verificationSummary : undefined;
   return summary !== undefined && verificationCounts(summary).failed === 0 ? "warning" : "error";
 }

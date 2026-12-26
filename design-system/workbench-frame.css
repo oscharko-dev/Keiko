@@ -861,6 +861,83 @@
 .wf-spec-diff code {
   white-space: pre;
 }
+/* The change inside a decision: the card's own diff rows, one block per file. */
+.wf-spec-change {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  font: 12px/1.7 var(--font-mono);
+}
+.wf-spec-large {
+  display: flex;
+  justify-content: flex-end;
+}
+.wf-spec-large button {
+  min-height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0;
+  color: var(--accent-text);
+  background: transparent;
+  font: 600 12px/1.4 var(--font-ui);
+  cursor: pointer;
+}
+.wf-spec-large button:hover {
+  text-decoration: underline;
+}
+.wf-spec-large button:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.wf-spec-change .fh {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+.wf-spec-change .fh + * {
+  border-block-start: 1px solid var(--line-soft);
+}
+.wf-spec-change .rows {
+  max-height: 240px;
+  overflow: auto;
+  background: var(--inset);
+}
+.wf-spec-change .rows:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+.wf-spec-change .ln {
+  display: grid;
+  grid-template-columns: 34px 34px 16px 1fr;
+  min-width: max-content;
+  padding-inline-end: 10px;
+  white-space: pre;
+}
+.wf-spec-change .ln span:nth-child(-n + 2) {
+  padding-inline-end: 8px;
+  color: var(--fg-muted);
+  text-align: end;
+}
+.wf-spec-change .wb-add {
+  color: var(--accent-text);
+}
+.wf-spec-change .wb-del {
+  color: var(--change-removed);
+}
+.wf-spec-change .ln.a {
+  background: var(--change-added-line);
+}
+.wf-spec-change .ln.d {
+  background: var(--change-removed-line);
+}
+.wf-spec-change .wf-nolines {
+  padding: 6px 10px;
+  color: var(--fg-muted);
+  font-family: var(--font-ui);
+}
 .wf-spec-comment textarea {
   resize: vertical;
   width: 100%;

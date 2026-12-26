@@ -56,8 +56,6 @@ import { useBrowserReconnect } from "./useBrowserReconnect";
 import {
   CONTEXT_OVERSIZED_USER_MESSAGE,
   DESKTOP_CHAT_INPUT_TOO_LARGE_ERROR,
-  GROUNDED_ATTACHMENT_DROPPED_NOTICE,
-  GROUNDED_ATTACHMENT_NOTICE,
   MAX_ATTACHMENT_BYTES,
   canonicalVoicePageOutboxRetainsPlaintextForTests,
   clearCanonicalVoicePageOutboxForTests,
@@ -370,6 +368,27 @@ function ImmediateChatBindingHarness({ target }: { readonly target: Chat }): Rea
 
 describe("useChatSession bootstrap", () => {
   afterEach(resetClientDiagnosticWriter);
+
+  it("hands back the draft revision that noted typing now has", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat()] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const before = result.current.draftRevision ?? 0;
+    let noted = 0;
+    act(() => {
+      noted = result.current.noteDraft("typed");
+    });
+    // The composer compares this number with the drawn revision, so an early draw keeps the
+    // publication that is still waiting.
+    expect(noted).toBeGreaterThan(before);
+    act(() => {
+      result.current.setDraft("typed");
+    });
+    expect(result.current.draftRevision).toBe(noted + 1);
+  });
 
   it("loads run-summary formatting on demand and cancels before a delayed load can fetch", async () => {
     expect(runSummaryModule.loads).toBe(0);
@@ -3062,10 +3081,10 @@ describe("useChatSession bootstrap", () => {
     expect(result.current.models.map((entry) => entry.id)).toEqual(["chat-latest"]);
   });
 
-  // 0.3.0 release audit — the chat list carries trashed (status "closed") conversations so the
-  // Chat History "Deleted" tab can offer Restore, but the resume path took `sorted[0]` with no
-  // status filter. A user who trashed their most recent conversation was dropped back into it:
-  // it is hidden from the list, and every send is refused by the server with CHAT_CLOSED.
+  // 0.3.0 release audit — the chat list carries trashed (status "closed") conversations, and the
+  // resume path took `sorted[0]` with no status filter. A user who trashed their most recent
+  // conversation was dropped back into it: Chat History's Active tab hides it, and every send is
+  // refused by the server with CHAT_CLOSED.
   it("resumes the newest OPEN conversation and never a trashed one", async () => {
     const trashed = chat({ id: "chat-trashed", selectedModel: "chat-live", updatedAt: 30 });
     vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
@@ -3083,7 +3102,7 @@ describe("useChatSession bootstrap", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.activeChat?.id).toBe("chat-open");
     expect(fetchChatMessages).toHaveBeenCalledWith("chat-open", "/repo");
-    // The trashed chat stays in the list — the Deleted tab still has something to restore.
+    // The trashed chat stays in the list; resuming skips it.
     expect(result.current.chats.map((item) => item.id)).toEqual(["chat-trashed", "chat-open"]);
   });
 
@@ -4086,6 +4105,290 @@ describe("useChatSession bootstrap", () => {
     await waitFor(() => expect(result.current.sendStatus).toBe("cancelled"));
     await waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalledOnce());
     expect(result.current.error).toBeUndefined();
+  });
+
+  // keiko-lab #85: two MCP servers switched on, the question sent before the reply arrived.
+  it("sends a question only once its own source change is confirmed, with that state", async () => {
+    const before = chat({
+      id: "chat-boot",
+      selectedModel: "chat-live",
+      connectedScopes: [
+        { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+      ],
+    });
+    const after = { ...before, updatedAt: 2, groundingScopeIdentity: `gsi-v1:${"b".repeat(64)}` };
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [before] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let reply = (): void => undefined;
+    const write = replaceGroundingScopeList(
+      before,
+      [],
+      () =>
+        new Promise((resolve) => {
+          reply = (): void => resolve({ chat: after });
+        }),
+      result.current.replaceChat,
+    );
+    act(() => {
+      void result.current.sendMessage({ text: "Which servers can you use?" });
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(askGrounded).not.toHaveBeenCalled();
+    await act(async () => {
+      reply();
+      await write;
+    });
+    await waitFor(() => expect(askGrounded).toHaveBeenCalledOnce());
+    expect(vi.mocked(askGrounded).mock.lastCall?.[0].expectedGroundingScopeIdentity).toBe(
+      after.groundingScopeIdentity,
+    );
+    act(() => result.current.cancelSend());
+  });
+
+  it("keeps what the person typed while a send waited", async () => {
+    const before = chat({
+      id: "chat-boot",
+      selectedModel: "chat-live",
+      connectedScopes: [
+        { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+      ],
+    });
+    const after = { ...before, updatedAt: 2, groundingScopeIdentity: `gsi-v1:${"b".repeat(64)}` };
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [before] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let reply = (): void => undefined;
+    const write = replaceGroundingScopeList(
+      before,
+      [],
+      () =>
+        new Promise((resolve) => {
+          reply = (): void => resolve({ chat: after });
+        }),
+      result.current.replaceChat,
+    );
+    act(() => result.current.setDraft("Which servers can you use?"));
+    act(() => {
+      void result.current.sendMessage();
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(askGrounded).not.toHaveBeenCalled();
+    act(() => result.current.setDraft("Which servers can you use? And why?"));
+    await act(async () => {
+      reply();
+      await write;
+    });
+    expect(askGrounded).not.toHaveBeenCalled();
+    expect(result.current.draft).toBe("Which servers can you use? And why?");
+  });
+
+  it("sends nothing once another conversation is shown during the wait", async () => {
+    const before = chat({
+      id: "chat-boot",
+      selectedModel: "chat-live",
+      connectedScopes: [
+        { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+      ],
+    });
+    const after = { ...before, updatedAt: 2, groundingScopeIdentity: `gsi-v1:${"b".repeat(64)}` };
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [before] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let reply = (): void => undefined;
+    const write = replaceGroundingScopeList(
+      before,
+      [],
+      () =>
+        new Promise((resolve) => {
+          reply = (): void => resolve({ chat: after });
+        }),
+      result.current.replaceChat,
+    );
+    act(() => {
+      void result.current.sendMessage({ text: "Which servers can you use?" });
+    });
+    await act(() => result.current.openChat({ ...before, id: "chat-other" }));
+    await act(async () => {
+      reply();
+      await write;
+    });
+    expect(askGrounded).not.toHaveBeenCalled();
+    expect(result.current.sendStatus).toBe("idle");
+  });
+
+  it("sends once, for the newest press, when pressed twice during the wait", async () => {
+    const before = chat({
+      id: "chat-boot",
+      selectedModel: "chat-live",
+      connectedScopes: [
+        { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+      ],
+    });
+    const after = { ...before, updatedAt: 2, groundingScopeIdentity: `gsi-v1:${"b".repeat(64)}` };
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [before] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let reply = (): void => undefined;
+    const write = replaceGroundingScopeList(
+      before,
+      [],
+      () =>
+        new Promise((resolve) => {
+          reply = (): void => resolve({ chat: after });
+        }),
+      result.current.replaceChat,
+    );
+    act(() => {
+      void result.current.sendMessage({ text: "First press" });
+    });
+    expect(result.current.sendStatus).toBe("queued");
+    act(() => {
+      void result.current.sendMessage({ text: "Second press" });
+    });
+    await act(async () => {
+      reply();
+      await write;
+    });
+    await waitFor(() => expect(askGrounded).toHaveBeenCalledOnce());
+    expect(vi.mocked(askGrounded).mock.lastCall?.[0].content).toBe("Second press");
+    act(() => result.current.cancelSend());
+  });
+
+  it("sends nothing when the person stops during the wait", async () => {
+    const before = chat({
+      id: "chat-boot",
+      selectedModel: "chat-live",
+      connectedScopes: [
+        { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+      ],
+    });
+    const after = { ...before, updatedAt: 2, groundingScopeIdentity: `gsi-v1:${"b".repeat(64)}` };
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [before] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let reply = (): void => undefined;
+    const write = replaceGroundingScopeList(
+      before,
+      [],
+      () =>
+        new Promise((resolve) => {
+          reply = (): void => resolve({ chat: after });
+        }),
+      result.current.replaceChat,
+    );
+    act(() => {
+      void result.current.sendMessage({ text: "Which servers can you use?" });
+    });
+    act(() => result.current.cancelSend());
+    await act(async () => {
+      reply();
+      await write;
+    });
+    expect(askGrounded).not.toHaveBeenCalled();
+    expect(result.current.sendStatus).toBe("cancelled");
+  });
+
+  it("keeps a send that does not use the composer when the person types meanwhile", async () => {
+    const before = chat({
+      id: "chat-boot",
+      selectedModel: "chat-live",
+      connectedScopes: [
+        { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+      ],
+    });
+    const after = { ...before, updatedAt: 2, groundingScopeIdentity: `gsi-v1:${"b".repeat(64)}` };
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [before] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let reply = (): void => undefined;
+    const write = replaceGroundingScopeList(
+      before,
+      [],
+      () =>
+        new Promise((resolve) => {
+          reply = (): void => resolve({ chat: after });
+        }),
+      result.current.replaceChat,
+    );
+    act(() => {
+      void result.current.sendMessage({ text: "Explain this card." });
+    });
+    act(() => result.current.setDraft("something else"));
+    await act(async () => {
+      reply();
+      await write;
+    });
+    await waitFor(() => expect(askGrounded).toHaveBeenCalledOnce());
+    expect(result.current.draft).toBe("something else");
+    act(() => result.current.cancelSend());
+  });
+
+  it("keeps what the person typed when the composer's own send waited", async () => {
+    const before = chat({
+      id: "chat-boot",
+      selectedModel: "chat-live",
+      connectedScopes: [
+        { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+      ],
+    });
+    const after = { ...before, updatedAt: 2, groundingScopeIdentity: `gsi-v1:${"b".repeat(64)}` };
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [before] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let reply = (): void => undefined;
+    const write = replaceGroundingScopeList(
+      before,
+      [],
+      () =>
+        new Promise((resolve) => {
+          reply = (): void => resolve({ chat: after });
+        }),
+      result.current.replaceChat,
+    );
+    act(() => result.current.setDraft("Which servers can you use?"));
+    act(() => {
+      void result.current.sendMessage({
+        text: "Which servers can you use?",
+        clearDraftOnAdmission: true,
+      });
+    });
+    act(() => result.current.setDraft("Which servers can you use? And why?"));
+    await act(async () => {
+      reply();
+      await write;
+    });
+    expect(askGrounded).not.toHaveBeenCalled();
+    expect(result.current.draft).toBe("Which servers can you use? And why?");
+    expect(result.current.sendStatus).toBe("idle");
   });
 
   it("says when a grounded turn waits for the human's decision", async () => {
@@ -5442,7 +5745,7 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
     return rendered;
   }
 
-  it("sets GROUNDED_ATTACHMENT_NOTICE and does not call askGrounded when an attachment is present", async () => {
+  it("warns and does not call askGrounded when an attachment is present", async () => {
     const { result } = await setupGroundedSession();
 
     // Stage a document attachment (text/plain → "document" kind, no FileReader needed).
@@ -5463,10 +5766,21 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
       await result.current.sendMessage();
     });
 
-    expect(result.current.error).toBe(GROUNDED_ATTACHMENT_NOTICE);
+    expect(result.current.attachmentWarning).toEqual({ kind: "grounded-refused" });
+    expect(result.current.error).toBeUndefined();
     expect(askGrounded).not.toHaveBeenCalled();
     // The optimistic user message must NOT have been appended.
     expect(result.current.messages).toHaveLength(0);
+
+    // Another refused send (an empty Enter) leaves the warning; removing the file takes it away.
+    await act(async () => {
+      await result.current.sendMessage({ text: "" });
+    });
+    expect(result.current.attachmentWarning).toEqual({ kind: "grounded-refused" });
+    act(() => {
+      result.current.removePendingAttachment(result.current.pendingAttachments[0]?.id ?? "");
+    });
+    expect(result.current.attachmentWarning).toBeUndefined();
   });
 
   it("forgets a deleted chat's failed private draft without blocking another chat", async () => {
@@ -5532,7 +5846,8 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
       await result.current.sendMessage();
     });
 
-    expect(result.current.error).toBe(GROUNDED_ATTACHMENT_NOTICE);
+    expect(result.current.attachmentWarning).toEqual({ kind: "grounded-refused" });
+    expect(result.current.error).toBeUndefined();
     expect(askGrounded).not.toHaveBeenCalled();
   });
 
@@ -5943,61 +6258,68 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
   // for typed AND spoken turns. A typed send is rejected before admission; a settled final transcript
   // must never be discarded (ADR-0154 D1), so the spoken turn proceeds and a DISTINCT notice states
   // that the staged attachments were not part of it (KEIKO-0793: this used to reuse the typed path's
-  // full-reject GROUNDED_ATTACHMENT_NOTICE verbatim, describing two materially different outcomes —
+  // full-reject wording verbatim, describing two materially different outcomes —
   // "nothing was sent" vs. "the turn was sent, attachments dropped" — identically). Before the #2843
   // pin, the spoken turn was silent: the user saw an answer with no indication their attachment had
   // been ignored.
-  it("surfaces a distinct dropped-attachment notice for a spoken turn instead of dropping it silently", async (): Promise<void> => {
-    const { result } = await setupGroundedSession();
-    vi.mocked(fetchChatMessages).mockResolvedValue({
-      messages: [
-        message({ id: "grounded-user", chatId: "chat-grounded", role: "user" }),
-        message({ id: "grounded-assistant", chatId: "chat-grounded", role: "assistant" }),
-      ],
-    });
-    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-grounded" })] });
-    vi.mocked(askGrounded).mockResolvedValue({
-      assistantMessageId: "grounded-assistant",
-      content: "Grounded answer",
-      citations: [],
-    } as unknown as Awaited<ReturnType<typeof askGrounded>>);
-    await act(async (): Promise<void> => {
-      expect(
-        await result.current.addPendingAttachment(
-          new File(["hello"], "notes.txt", { type: "text/plain" }),
-        ),
-      ).toEqual({ ok: true });
-    });
+  it.each([
+    ["chat-grounded", { kind: "grounded-dropped" }],
+    // A turn that belongs to a chat that is not open warns nobody in the open one.
+    ["chat-elsewhere", undefined],
+  ] as const)(
+    "tells the chat a spoken turn belongs to that its files were dropped (%s)",
+    async (chatId, warning): Promise<void> => {
+      const { result } = await setupGroundedSession();
+      vi.mocked(fetchChatMessages).mockResolvedValue({
+        messages: [
+          message({ id: "grounded-user", chatId: "chat-grounded", role: "user" }),
+          message({ id: "grounded-assistant", chatId: "chat-grounded", role: "assistant" }),
+        ],
+      });
+      vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-grounded" })] });
+      vi.mocked(askGrounded).mockResolvedValue({
+        assistantMessageId: "grounded-assistant",
+        content: "Grounded answer",
+        citations: [],
+      } as unknown as Awaited<ReturnType<typeof askGrounded>>);
+      await act(async (): Promise<void> => {
+        expect(
+          await result.current.addPendingAttachment(
+            new File(["hello"], "notes.txt", { type: "text/plain" }),
+          ),
+        ).toEqual({ ok: true });
+      });
 
-    let outcome: SendMessageOutcome | undefined;
-    await act(async (): Promise<void> => {
-      outcome = await result.current.enqueueCanonicalVoiceTurn?.(
-        canonicalVoiceTurn(
-          "summarise the connected repository",
-          "grounded-voice-attachment",
-          chat({
-            id: "chat-grounded",
-            selectedModel: "chat-doc",
-            connectedScopes: [
-              { kind: "files" as const, relativePaths: ["README.md"], connectedAtMs: 1 },
-            ],
-          }),
-          "chat-doc",
-        ),
-      );
-    });
+      let outcome: SendMessageOutcome | undefined;
+      await act(async (): Promise<void> => {
+        outcome = await result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn(
+            "summarise the connected repository",
+            "grounded-voice-attachment",
+            chat({
+              id: chatId,
+              selectedModel: "chat-doc",
+              connectedScopes: [
+                { kind: "files" as const, relativePaths: ["README.md"], connectedAtMs: 1 },
+              ],
+            }),
+            "chat-doc",
+          ),
+        );
+      });
 
-    expect(outcome).toEqual({ status: "completed", assistantMessageId: "grounded-assistant" });
-    expect(askGrounded).toHaveBeenCalledTimes(1);
-    // KEIKO-0793: the voice admit-and-drop notice must be distinct from the typed path's true
-    // pre-admission full-reject notice — they describe materially different outcomes.
-    expect(result.current.error).toBe(GROUNDED_ATTACHMENT_DROPPED_NOTICE);
-    expect(result.current.error).not.toBe(GROUNDED_ATTACHMENT_NOTICE);
-    // Nothing was consumed, so the file stays staged and the user can remove it or move it to a
-    // non-grounded chat rather than silently losing it.
-    expect(result.current.pendingAttachments).toHaveLength(1);
-    expect(result.current.lastSentDocuments).toEqual([]);
-  });
+      expect(outcome).toEqual({ status: "completed", assistantMessageId: "grounded-assistant" });
+      expect(askGrounded).toHaveBeenCalledTimes(1);
+      // KEIKO-0793: the voice admit-and-drop notice must be distinct from the typed path's true
+      // pre-admission full-reject notice — they describe materially different outcomes.
+      expect(result.current.attachmentWarning).toEqual(warning);
+      expect(result.current.error).toBeUndefined();
+      // Nothing was consumed, so the file stays staged and the user can remove it or move it to a
+      // non-grounded chat rather than silently losing it.
+      expect(result.current.pendingAttachments).toHaveLength(1);
+      expect(result.current.lastSentDocuments).toEqual([]);
+    },
+  );
 
   it("does not mistake a stale identical server message for this failed admission", async () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
@@ -6273,6 +6595,24 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     await waitFor(() => expect(rendered.result.current.loading).toBe(false));
     return rendered;
   }
+
+  // #4885: Continue answer is Keiko's own message; the person's staged files stay for theirs.
+  it("sends no staged attachment with a message sent without attachments", async () => {
+    const { result } = await setupUngroundedAttachmentSession();
+    await act(async () => {
+      await result.current.addPendingAttachment(
+        new File(["Next question notes."], "for-next-turn.txt", { type: "text/plain" }),
+      );
+    });
+    await act(async () => {
+      await result.current.sendMessage({ text: "Continue.", withoutAttachments: true });
+    });
+    const sent = vi.mocked(sendDesktopChat).mock.calls[0]?.[0];
+    expect(sent?.content).toBe("Continue.");
+    expect(sent?.attachments).toBeUndefined();
+    expect(sent?.documentContext).toBeUndefined();
+    expect(result.current.pendingAttachments).toHaveLength(1);
+  });
 
   it("keeps the composer's pending file for the next message after choosing a GitHub verdict", async () => {
     const { result } = await setupUngroundedAttachmentSession();
@@ -6769,6 +7109,38 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     expect(result.current.lastSentDocuments).toEqual([
       { id: "large", displayName: "large.txt", truncated: false, omitted: true },
     ]);
+  });
+
+  // #4885: the person's turn holds the record that a regenerated answer was cut.
+  it("takes over the turn's cut record that a regeneration returns", async () => {
+    const { result } = await setupUngroundedAttachmentSession();
+    const question = message({ id: "u", role: "user", content: "Count." });
+    vi.mocked(sendDesktopChat).mockResolvedValue({
+      chat: chat({ selectedModel: "chat-attachments" }),
+      messages: [question, message({ id: "a", role: "assistant", content: "one, two" })],
+    });
+    act(() => result.current.setDraft("Count."));
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    const toolTranscript = {
+      schemaVersion: 1 as const,
+      exchanges: [],
+      cutAnswers: [{ reason: "length" as const, answer: "fingerprint" }],
+    };
+    vi.mocked(regenerateDesktopChat).mockResolvedValue({
+      chat: chat({ selectedModel: "chat-attachments" }),
+      messages: [
+        message({ id: "a", role: "assistant", content: "three" }),
+        { ...question, toolTranscript },
+      ],
+    });
+    await act(async () => {
+      await result.current.regenerateMessage("a");
+    });
+    expect(result.current.messages.find(({ id }) => id === "u")?.toolTranscript).toEqual(
+      toolTranscript,
+    );
   });
 
   // FU-1219-16.1: the note said "included" for every document that was sent, also for one the server
@@ -7675,23 +8047,29 @@ describe("Chat transcript recovery across browser tabs", () => {
     expect(result.current.messages).toEqual([...first, ...next]);
   });
 
-  it("retains a newer edit when a lost reply is confirmed on reconnect", async () => {
-    const { result } = await mountChat(false);
-    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
-    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
-    act(() => result.current.setDraft("Pick a flower"));
-    await act(async () => {
-      await result.current.sendMessage({ clientTurnId: "lost" });
-    });
-    act(() => result.current.setDraft("New draft"));
-    const messages = await pair("lost", "Pick a flower", "An orchid.");
-    vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
-    await act(async () => {
-      window.dispatchEvent(new Event("online"));
-    });
-    expect(result.current.messages).toEqual(messages);
-    expect(result.current.draft).toBe("New draft");
-  });
+  it.each([
+    ["drawn", "setDraft"],
+    ["typed but not drawn yet", "noteDraft"],
+  ] as const)(
+    "retains a newer edit that is %s when a lost reply is confirmed",
+    async (_name, edit) => {
+      const { result } = await mountChat(false);
+      vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
+      vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+      act(() => result.current.setDraft("Pick a flower"));
+      await act(async () => {
+        await result.current.sendMessage({ clientTurnId: "lost" });
+      });
+      act(() => void result.current[edit]("New draft"));
+      const messages = await pair("lost", "Pick a flower", "An orchid.");
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(result.current.messages).toEqual(messages);
+      expect(result.current.draft).toBe("New draft");
+    },
+  );
 
   it.each(["completed", "failed"] as const)(
     "reconciles an admitted pending turn that later becomes %s",

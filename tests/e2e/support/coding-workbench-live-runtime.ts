@@ -4,6 +4,7 @@ import type {
   CodingWorkbenchCodexAuthStatus,
   CodingWorkbenchExecutionLocation,
   CodingWorkbenchMode,
+  CodingWorkbenchNativeActionChange,
   CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
 import { createRuntimeFixture } from "./coding-workbench-live-runtime-fixtures.js";
@@ -16,6 +17,8 @@ type FixtureAuthStatus = Extract<
 
 export interface LiveRuntimeFixtureOptions {
   readonly initialState?: CodingWorkbenchRuntimeStateName;
+  /** The change a native edit waits with; absent, the waiting decision is a push. */
+  readonly nativeEdit?: readonly CodingWorkbenchNativeActionChange[] | undefined;
   readonly deploymentCeiling?: CodingWorkbenchMode;
   readonly requestedMode?: CodingWorkbenchMode;
   readonly eventCount?: number;

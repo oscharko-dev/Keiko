@@ -3955,7 +3955,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByRole("heading", { name: "Push" })).toBeInTheDocument();
     expect(screen.getByText("Details").closest("details")).not.toHaveAttribute("open");
     expect(screen.queryByText(/diff --git|Bearer|\/Users\//u)).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Approve once" }));
+    await user.click(screen.getByRole("button", { name: "Allow once" }));
     await user.click(screen.getByRole("button", { name: "Deny" }));
     expect(liveActions.decideApproval).toHaveBeenNthCalledWith(1, "approved");
     expect(liveActions.decideApproval).toHaveBeenNthCalledWith(2, "denied");
@@ -4372,10 +4372,88 @@ describe("CodingWorkbenchWindow", () => {
     scrollTop.value = 100;
     fireEvent.scroll(log);
 
-    await user.click(screen.getByRole("button", { name: "Approve once" }));
+    await user.click(screen.getByRole("button", { name: "Allow once" }));
 
     expect(liveActions.decideApproval).toHaveBeenCalledWith("approved");
     expect(scrollTop.value).toBe(1720);
+  });
+
+  it("tells the person which agents this run replaced a model for, and which it does not offer", () => {
+    const fact = {
+      schemaVersion: "1" as const,
+      occurredAt: "2026-07-13T12:09:00.000Z",
+      kind: "runtime-event" as const,
+      runId: "run-1",
+      state: "running" as const,
+      revision: 2,
+    };
+    const running = liveState({
+      run: {
+        status: "ready",
+        error: null,
+        value: snapshot({ state: "running", runId: "run-1", revision: 2 }),
+      },
+      events: [
+        {
+          ...fact,
+          cursor: "run-1:1",
+          sequence: 1,
+          eventKind: "native-agent-models-refused",
+          refusedAgentModelCount: 0,
+          replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
+        },
+        {
+          ...fact,
+          cursor: "run-1:2",
+          sequence: 2,
+          eventKind: "native-project-agents-refused",
+          refusedProjectAgents: [{ name: "guarded", reason: "restriction" }],
+        },
+      ],
+    });
+    runtimeHookMock.mockReturnValue({ state: running, actions: actions() });
+    render(<CodingWorkbenchWindow selectedRoot={undefined} />);
+
+    expect(screen.getByRole("region", { name: "Agent model settings not used" })).toHaveTextContent(
+      "reviewer (asks for lab/gone, runs on gemma-large)",
+    );
+    expect(
+      screen.getByRole("region", { name: "Not everything from the project is offered" }),
+    ).toHaveTextContent("guarded");
+  });
+
+  it("still tells both facts of an ended run whose events a reload found gone (#4974)", () => {
+    const ended = liveState({
+      run: {
+        status: "ready",
+        error: null,
+        value: {
+          ...snapshot({ state: "succeeded", runId: "run-1", revision: 5 }),
+          refusedProjectAgents: [{ name: "bench", reason: "unsupported" }],
+          replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
+        },
+      },
+      events: [],
+    });
+    activityHookMock.mockReturnValue({
+      status: "live",
+      feed: activityFeed(),
+      errorCode: null,
+      retry: vi.fn(),
+    } satisfies UseCodingWorkbenchSafeActivityResult);
+    runtimeHookMock.mockReturnValue({ state: ended, actions: actions() });
+    render(
+      <ActiveWorkspaceProvider value={activeWorkspaceWithBinding("/repo", "/repo")}>
+        <CodingWorkbenchWindow selectedRoot="/repo" />
+      </ActiveWorkspaceProvider>,
+    );
+
+    expect(
+      screen.getByRole("region", { name: "Not everything from the project is offered" }),
+    ).toHaveTextContent("bench");
+    expect(screen.getByRole("region", { name: "Agent model settings not used" })).toHaveTextContent(
+      "reviewer",
+    );
   });
 
   // Seen in the 1.5.9 release walk (#4491): a Full access run created its own task branch, but the
@@ -4635,7 +4713,7 @@ describe("CodingWorkbenchWindow", () => {
       </WorkbenchSlotProvider>,
     );
 
-    const approve = screen.getByRole("button", { name: "Approve once" });
+    const approve = screen.getByRole("button", { name: "Allow once" });
     expect(approve).toHaveAttribute(
       "aria-describedby",
       "coding-workbench-approval-evidence-note-workbench-1",
@@ -4647,13 +4725,13 @@ describe("CodingWorkbenchWindow", () => {
     approvalReviewHookMock.mockReturnValue({ status: "loading", review: null, retry: vi.fn() });
     renderWorkbench(nativeEditApprovalState());
     expect(screen.getByText("Loading the requested action…")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
     cleanup();
 
     approvalReviewHookMock.mockReturnValue({ status: "unavailable", review: null, retry: vi.fn() });
     renderWorkbench(nativeEditApprovalState());
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
     cleanup();
 
     approvalReviewHookMock.mockReturnValue({
@@ -4674,7 +4752,79 @@ describe("CodingWorkbenchWindow", () => {
     const review = screen.getByRole("group", { name: "What the agent wants to do" });
     expect(review).toHaveTextContent("src/app.ts");
     expect(review).toHaveTextContent("src/app.test.ts");
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
+    // File names alone are not the change: without it there is nothing to approve.
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    const deny = screen.getByRole("button", { name: "Deny" });
+    expect(deny).toBeEnabled();
+    expect(deny).toHaveAccessibleDescription(/^This change cannot be shown/u);
+    expect(review).not.toHaveTextContent(/once/u);
+  });
+
+  it("offers both answers for the removal of a worktree folder, which has no change to show", () => {
+    const loaded = nativeEditReview();
+    approvalReviewHookMock.mockReturnValue({
+      ...loaded,
+      review: {
+        ...loaded.review,
+        nativeAction: { permission: "opencode_worktree_remove", resources: ["../old-task"] },
+      },
+    });
+    renderWorkbench(nativeEditApprovalState());
+    expect(screen.getByRole("heading", { name: "Delete a worktree folder" })).toBeInTheDocument();
+    expect(screen.getByText(/including changes that were never committed/u)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+  });
+
+  function nativeEditReview(): UseCodingWorkbenchApprovalReviewResult {
+    const patch = "@@ -1,1 +1,1 @@\n-const a = 1;\n+const a = 2;\n";
+    return {
+      status: "ready",
+      review: {
+        requestId: "permission-native-edit-1",
+        nativeAction: {
+          permission: "edit",
+          resources: ["src/app.ts"],
+          changes: [{ path: "src/app.ts", status: "modified", patch }],
+        },
+        paths: ["src/app.ts"],
+        pathsTruncated: false,
+        fileCount: 1,
+        addedLines: 1,
+        deletedLines: 1,
+      },
+      retry: vi.fn(),
+    };
+  }
+
+  it("offers a native edit for approval only together with its exact change", () => {
+    approvalReviewHookMock.mockReturnValue(nativeEditReview());
+    renderWorkbench(nativeEditApprovalState());
+    expect(
+      screen.getByRole("heading", { name: "May Keiko change this file?" }),
+    ).toBeInTheDocument();
+    const change = screen.getByRole("region", { name: "The change Keiko would write" });
+    expect(change).toHaveTextContent("const a = 1;");
+    expect(change).toHaveTextContent("const a = 2;");
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
+  });
+
+  it("answers no approval with a number key pressed in the large view of its change", () => {
+    approvalReviewHookMock.mockReturnValue(nativeEditReview());
+    const runtimeActions = actions();
+    renderWorkbench(nativeEditApprovalState(), runtimeActions);
+    fireEvent.click(screen.getByRole("button", { name: "Open large" }));
+    const dialog = screen.getByRole("dialog", { name: "The change Keiko would write" });
+    fireEvent.keyDown(
+      within(dialog).getByRole("region", { name: "The change Keiko would write" }),
+      { key: "1" },
+    );
+    expect(runtimeActions.decideApproval).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close the change" }));
+    fireEvent.keyDown(screen.getByRole("heading", { name: "May Keiko change this file?" }), {
+      key: "1",
+    });
+    expect(runtimeActions.decideApproval).toHaveBeenCalledTimes(1);
   });
 
   function nativeAskState(
@@ -4757,7 +4907,7 @@ describe("CodingWorkbenchWindow", () => {
       "fixture-server_write",
     );
     expect(screen.queryByRole("group", { name: "Research destination" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
   });
 
   // #3897 review: the generic "Raw commands, prompts, diffs, and file contents remain hidden." sat
@@ -4835,11 +4985,11 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByRole("list", { name: "Commands Keiko runs" }).textContent).toBe(
       "mvn -B test",
     );
-    const card = screen.getByRole("group", { name: "What Approve runs" });
+    const card = screen.getByRole("group", { name: "What Allow once runs" });
     expect(card).toHaveTextContent("credentials are masked");
     expect(card).toHaveTextContent("A very long command is cut");
     expect(screen.queryByText(/remain hidden/u)).toBeNull();
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
     expect(await axe(document.body)).toHaveNoViolations();
   });
 
@@ -4863,9 +5013,11 @@ describe("CodingWorkbenchWindow", () => {
       approvalReviewHookMock.mockReturnValue(verificationReview(preview));
       renderWorkbench(verificationAskState());
 
-      expect(screen.getByRole("group", { name: "What Approve runs" })).toHaveTextContent(sentence);
+      expect(screen.getByRole("group", { name: "What Allow once runs" })).toHaveTextContent(
+        sentence,
+      );
       expect(screen.queryByRole("list", { name: "Commands Keiko runs" })).toBeNull();
-      expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
     },
   );
 
@@ -4877,7 +5029,7 @@ describe("CodingWorkbenchWindow", () => {
     } as UseCodingWorkbenchApprovalReviewResult);
     renderWorkbench(verificationAskState());
 
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
   });
 
@@ -4939,7 +5091,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByRole("group", { name: "Branch to create" })).toHaveTextContent(
       "refactor/retry-limit",
     );
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
     expect(await axe(document.body)).toHaveNoViolations();
   });
 
@@ -4947,7 +5099,7 @@ describe("CodingWorkbenchWindow", () => {
     approvalReviewHookMock.mockReturnValue(branchReview(undefined, "loading"));
     renderWorkbench(branchAskState());
 
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
   });
 
@@ -4968,7 +5120,7 @@ describe("CodingWorkbenchWindow", () => {
     } as UseCodingWorkbenchApprovalReviewResult);
     renderWorkbench(branchAskState());
 
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
   });
 
@@ -5000,7 +5152,7 @@ describe("CodingWorkbenchWindow", () => {
     ]) {
       approvalReviewHookMock.mockReturnValue(review);
       renderWorkbench(nativeAskState("shell"));
-      expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
       cleanup();
     }
@@ -5010,7 +5162,7 @@ describe("CodingWorkbenchWindow", () => {
     approvalReviewHookMock.mockReturnValue(nativeReview("shell", []));
     renderWorkbench(nativeAskState("shell"));
 
-    const approve = screen.getByRole("button", { name: "Approve once" });
+    const approve = screen.getByRole("button", { name: "Allow once" });
     expect(screen.getByText("No command, path, or address was named.")).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -5025,7 +5177,7 @@ describe("CodingWorkbenchWindow", () => {
     approvalReviewHookMock.mockReturnValue(nativeReview("shell", ["ls -la"]));
     renderWorkbench(nativeAskState("shell"));
 
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
     expect(screen.queryByText(/Approval is unavailable|Approval stays unavailable/u)).toBeNull();
   });
 
@@ -5052,7 +5204,7 @@ describe("CodingWorkbenchWindow", () => {
         const waiting = nativeAskState("shell");
         show(waiting);
         const view = render(windows());
-        expect(screen.getAllByRole("button", { name: "Approve once" })).toHaveLength(2);
+        expect(screen.getAllByRole("button", { name: "Allow once" })).toHaveLength(2);
         show(
           codingWorkbenchRuntimeReducer(waiting, {
             kind: "events-received",
@@ -5060,7 +5212,7 @@ describe("CodingWorkbenchWindow", () => {
           }),
         );
         view.rerender(windows());
-        expect(screen.queryAllByRole("button", { name: "Approve once" })).toHaveLength(0);
+        expect(screen.queryAllByRole("button", { name: "Allow once" })).toHaveLength(0);
         expect(screen.getAllByText(notice)).toHaveLength(2);
         show(nativeAskState("shell", "next-request"));
         view.rerender(windows());
@@ -5228,7 +5380,7 @@ describe("CodingWorkbenchWindow", () => {
       actions: actions(),
     });
     const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    const approveA = screen.getByRole("button", { name: "Approve once" });
+    const approveA = screen.getByRole("button", { name: "Allow once" });
     approveA.focus();
     expect(approveA).toHaveFocus();
 
@@ -5238,7 +5390,7 @@ describe("CodingWorkbenchWindow", () => {
     });
     view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
 
-    const approveB = screen.getByRole("button", { name: "Approve once" });
+    const approveB = screen.getByRole("button", { name: "Allow once" });
     expect(approveB).not.toBe(approveA);
     expect(approveA).not.toBeInTheDocument();
     expect(approveB).not.toHaveFocus();
@@ -5249,7 +5401,7 @@ describe("CodingWorkbenchWindow", () => {
     const pending = nativeAskState("shell");
     runtimeHookMock.mockReturnValue({ state: pending, actions: actions() });
     const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    fireEvent.click(screen.getByRole("button", { name: "Approve once" }));
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
 
     runtimeHookMock.mockReturnValue({
       state: {
@@ -5283,12 +5435,12 @@ describe("CodingWorkbenchWindow", () => {
     approvalReviewHookMock.mockReturnValue(nativeReview("shell", ["echo hello"]));
     runtimeHookMock.mockReturnValue({ state: nativeAskState("shell"), actions: actions() });
     const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    const approve = screen.getByRole("button", { name: "Approve once" });
+    const approve = screen.getByRole("button", { name: "Allow once" });
     approve.focus();
 
     view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
 
-    expect(screen.getByRole("button", { name: "Approve once" })).toBe(approve);
+    expect(screen.getByRole("button", { name: "Allow once" })).toBe(approve);
     expect(approve).toHaveFocus();
   });
 
@@ -5370,7 +5522,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(
       screen.getByText(/Destination unavailable\. If this browser is not connected/u),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
     expect(await axe(document.body)).toHaveNoViolations();
     await user.click(screen.getByRole("button", { name: "Retry loading the destination" }));
     expect(retry).toHaveBeenCalledOnce();
@@ -5428,7 +5580,7 @@ describe("CodingWorkbenchWindow", () => {
       // Neither maps to "network-egress", so no destination-review coupling applies and the
       // approve control is not blocked waiting on evidence it has no reader for (3941816393).
       expect(screen.queryByText("Research destination")).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
     },
   );
 
@@ -5594,7 +5746,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(
       screen.getByText(/Changed files unavailable\. If this browser is not connected/u),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry loading the changed files" }));
     expect(retry).toHaveBeenCalledOnce();
   });
@@ -5617,7 +5769,7 @@ describe("CodingWorkbenchWindow", () => {
         runId: "run-1",
         permissionRequestId: "permission-7",
       });
-      expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
     },
   );
@@ -5661,7 +5813,7 @@ describe("CodingWorkbenchWindow", () => {
       screen.queryByRole("region", { name: "Reviewed commit message" }),
     ).not.toBeInTheDocument();
     expect(actions.decideApproval).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Approve once" }));
+    await user.click(screen.getByRole("button", { name: "Allow once" }));
     expect(actions.decideApproval).toHaveBeenCalledExactlyOnceWith("approved");
   });
 
@@ -5733,9 +5885,9 @@ describe("CodingWorkbenchWindow", () => {
         runId: "run-1",
         permissionRequestId: "proposal-3386",
       });
-      expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
-      await user.click(screen.getByRole("button", { name: "Approve once" }));
+      await user.click(screen.getByRole("button", { name: "Allow once" }));
       expect(liveActions.decideApproval).not.toHaveBeenCalled();
     },
   );
@@ -5761,7 +5913,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(screen.getByText("1".repeat(40))).toBeInTheDocument();
       expect(screen.getByText("2".repeat(40))).toBeInTheDocument();
       expect(screen.getByText("3".repeat(64))).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "Approve once" }));
+      await user.click(screen.getByRole("button", { name: "Allow once" }));
       expect(liveActions.decideApproval).toHaveBeenCalledExactlyOnceWith("approved");
       expect(await axe(document.body)).toHaveNoViolations();
     },
@@ -5802,7 +5954,7 @@ describe("CodingWorkbenchWindow", () => {
     if (shape === "unsafe-path") broken.paths = ["../private.txt"];
     approvalReviewHookMock.mockReturnValue({ status: "ready", review: broken, retry: vi.fn() });
     renderWorkbench(commitApprovalState());
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
     expect(screen.queryByText(/Untrusted <script>/u)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
   });
@@ -5827,7 +5979,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(
       screen.queryByRole("region", { name: "Reviewed commit message" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
   });
 
   function deliveryApprovalState(
@@ -5872,7 +6024,7 @@ describe("CodingWorkbenchWindow", () => {
         runId: "run-1",
         permissionRequestId: "delivery-1",
       });
-      expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
     },
   );
@@ -5913,7 +6065,7 @@ describe("CodingWorkbenchWindow", () => {
           screen.queryByRole("region", { name: "Reviewed pull request description" }),
         ).not.toBeInTheDocument();
       expect(actions.decideApproval).not.toHaveBeenCalled();
-      await userEvent.setup().click(screen.getByRole("button", { name: "Approve once" }));
+      await userEvent.setup().click(screen.getByRole("button", { name: "Allow once" }));
       expect(actions.decideApproval).toHaveBeenCalledExactlyOnceWith("approved");
       expect(await axe(document.body)).toHaveNoViolations();
     },
@@ -5953,7 +6105,7 @@ describe("CodingWorkbenchWindow", () => {
       Reflect.set(review, "verifiedCommit", commitReview().verifiedCommit);
     approvalReviewHookMock.mockReturnValue({ status: "ready", review, retry: vi.fn() });
     renderWorkbench(deliveryApprovalState("pull-request"));
-    expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
     expect(screen.queryByText(/exact reviewed delivery/u)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
   });
@@ -5968,7 +6120,7 @@ describe("CodingWorkbenchWindow", () => {
         retry: vi.fn(),
       });
       renderWorkbench(deliveryApprovalState(action));
-      expect(screen.getByRole("button", { name: "Approve once" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
       expect(
         screen.queryByRole("region", { name: "Reviewed pull request description" }),
       ).not.toBeInTheDocument();
@@ -6021,7 +6173,7 @@ describe("CodingWorkbenchWindow", () => {
       "href",
       "https://github.com/owner/repository/pull/7",
     );
-    expect(screen.queryByRole("button", { name: "Approve once" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
   });
 
   it("#3386: restores the durable commit finding after reload even without session events", () => {
@@ -6048,7 +6200,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByRole("region", { name: "Commit result" })).toHaveTextContent(
       "Target is a protected branch",
     );
-    expect(screen.queryByRole("button", { name: "Approve once" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("region", { name: "Reviewed commit message" }),
     ).not.toBeInTheDocument();
@@ -6076,7 +6228,7 @@ describe("CodingWorkbenchWindow", () => {
   };
 
   function approveButton(): HTMLElement {
-    return screen.getByRole("button", { name: "Approve once" });
+    return screen.getByRole("button", { name: "Allow once" });
   }
 
   it.each([
@@ -12948,10 +13100,7 @@ describe("CodingWorkbenchWindow live-region and stream-status semantics", () => 
     renderWorkbench(state);
 
     expect(document.querySelector("section[aria-busy]")).toBeNull();
-    expect(screen.getByRole("button", { name: "Approve once" })).toHaveAttribute(
-      "aria-busy",
-      "true",
-    );
+    expect(screen.getByRole("button", { name: "Allow once" })).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("button", { name: "Deny" })).toHaveAttribute("aria-busy", "true");
   });
 });
@@ -13353,6 +13502,47 @@ describe("the result card of the window", () => {
   const card = (): HTMLElement => screen.getByRole("region", { name: "Result" });
   const changesList = (): HTMLElement | null =>
     screen.queryByText(/changed files?$/u, { selector: "summary" });
+
+  function windowsRead(changed: boolean): object {
+    return {
+      revert: null,
+      unavailable: "windows",
+      git: { state: "read", changed, uncommittedCount: 2, uncommittedBeforeCount: 2 },
+      scope: "read",
+      refreshing: false,
+    };
+  }
+
+  // Windows runs offer no Undo (#74): the card says so where Undo would be, on every mount.
+  it("says after a turn that changed files that the system has no Undo, also after a reload", async () => {
+    revertHookMock.mockReturnValue(windowsRead(true));
+    for (let mount = 0; mount < 2; mount += 1) {
+      show();
+      expect(await screen.findByText("Undo isn't available on Windows.")).toBeVisible();
+      cleanup();
+    }
+  });
+
+  // Too many files to list still leaves the commit of the turn known.
+  it("says it after a commit also where the files are too many to count", async () => {
+    const git = { state: "uncounted", commit: { sha: "abc123def456" } };
+    revertHookMock.mockReturnValue({ ...windowsRead(true), git });
+    show();
+
+    expect(await screen.findByText("Undo isn't available on Windows.")).toBeVisible();
+  });
+
+  // The folder holds changes from before: only what Git says of this turn counts.
+  it.each([
+    ["the turn wrote nothing", windowsRead(false)],
+    ["the system offers Undo", { ...windowsRead(true), unavailable: undefined }],
+  ])("says nothing of Undo where %s", async (_case, read) => {
+    revertHookMock.mockReturnValue(read);
+    show();
+
+    expect((await screen.findAllByText(/parser\.ts/u)).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Undo isn't available on Windows.")).toBeNull();
+  });
 
   it("lists the files itself, and opens the review on the one that was chosen", async () => {
     revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });

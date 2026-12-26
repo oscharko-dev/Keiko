@@ -1,5 +1,13 @@
 // quick-check: guard
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -216,6 +224,7 @@ describe("dev quality workflows", () => {
       ["Resolve project version for SonarCloud", scans],
       ["Restore the pinned Sonar Scanner CLI archive", scans],
       ["Download Sonar Scanner CLI", scans],
+      ["Build the packages for the SonarCloud scanner", scans],
       ["SonarCloud CI-based analysis (ADR-0131 / ADR-0134)", scans],
       [
         "Verify Sonar changed-file analysis log",
@@ -1620,4 +1629,35 @@ describe("dev quality workflows", () => {
     expect(ci).not.toContain("pull_request_target");
     expect(ci).not.toContain("workflow_run");
   });
+});
+
+describe("every Sonar scan", () => {
+  const folder = join(process.cwd(), ".github", "workflows");
+  const scans = readdirSync(folder).flatMap((file) =>
+    Object.entries(parse(readFileSync(join(folder, file), "utf8")).jobs).flatMap(
+      ([job, { steps = [] }]) =>
+        steps
+          .map((step, at) => ({ file, job, step, before: steps.slice(0, at) }))
+          .filter(({ step }) => /bin\/sonar-scanner"? |run-sonar\.sh/u.test(step.run ?? "")),
+    ),
+  );
+
+  it("finds the scans of the pull request, the early signal and dev", () => {
+    expect(scans.map(({ job }) => job)).toEqual(
+      expect.arrayContaining(["sonar-early", "coverage-sonar"]),
+    );
+    expect(new Set(scans.map(({ file }) => file))).toEqual(
+      new Set(["ci.yml", "sonar-dev-analysis.yml"]),
+    );
+  });
+
+  it.each(scans.map((scan) => [`${scan.file} ${scan.job}`, scan]))(
+    "%s builds the packages first",
+    (_name, { step, before }) => {
+      const build = before.find((earlier) => earlier.run === "npm run build:packages");
+      expect(build).toBeDefined();
+      // A build that runs on fewer events than the scan would leave the scan without it.
+      expect([undefined, step.if]).toContain(build.if);
+    },
+  );
 });

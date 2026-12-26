@@ -1,6 +1,7 @@
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { memoryLearningRuntime } from "./memory-learning.js";
 import { browserChatMessages, type ChatLifecycleRefresh } from "./chat-message-projection.js";
+
 import {
   revokeChangedJiraChatAuthority,
   revokeJiraChatAccess,
@@ -38,6 +39,7 @@ import {
   deriveChatGroundingScopeIdentity,
   parseExpectedGroundingScopeIdentity,
 } from "./store/chat-grounding-scope-identity.js";
+import { logChatHistoryRead } from "./chat-history-log.js";
 import { logChatScopeUpdate } from "./chat-scope-update-log.js";
 import { refuseUnavailableKnowledgeScopes } from "./chat-knowledge-scope-availability.js";
 import { jiraChatPatchFields, jiraChatUpdateOptions } from "./atlassian/jiraChatBindingPatch.js";
@@ -55,6 +57,8 @@ import {
   currentGroundingLimits,
   modelUsedByPerson,
 } from "./deps.js";
+import { withCutQuestions } from "./chat-cut-page.js";
+import type { ChatMessagePage } from "./store/types.js";
 import { findCapability, findConfiguredCapability } from "@oscharko-dev/keiko-model-gateway";
 import {
   UiStoreError,
@@ -1179,7 +1183,7 @@ function runHandlerSync(worker: () => RouteResult): RouteResult {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// Route 17 — GET /api/chats?projectPath=...
+// Route 17 — GET /api/chats?projectPath=..., or ?history=1 for the chats of every folder
 // ──────────────────────────────────────────────────────────────────────────
 
 function validateChatPagination(params: URLSearchParams): void {
@@ -1197,9 +1201,39 @@ function validateChatPagination(params: URLSearchParams): void {
   }
 }
 
+function historyCursor(ctx: RouteContext): number | undefined {
+  return ctx.url.searchParams.has("cursor")
+    ? boundedQueryInteger(requireQuery(ctx, "cursor"), "cursor", Number.MAX_SAFE_INTEGER)
+    : undefined;
+}
+
+// Chat History belongs to the person, not to the folder opened last: a chat of any other folder
+// would be out of reach. A managed worktree is no folder the person chose, so its chats stay out.
+function readWholeChatHistory(ctx: RouteContext, deps: UiHandlerDeps, limit: number): RouteResult {
+  const page = deps.store.listChatHistory(undefined, limit, historyCursor(ctx));
+  const folders = new Set(
+    userFacingProjects(deps.store.listProjects(), deps.managedTaskWorkspaceRoot).map(
+      (project) => project.path,
+    ),
+  );
+  const chats = page.chats.filter((chat) => folders.has(chat.projectPath));
+  logChatHistoryRead(
+    {
+      chatCount: chats.length,
+      folderCount: new Set(chats.map((chat) => chat.projectPath)).size,
+      withheldChatCount: page.chats.length - chats.length,
+      morePages: page.nextCursor !== undefined,
+    },
+    ctx.correlationId,
+  );
+  return {
+    status: 200,
+    body: { ...page, chats: chats.map((chat) => chatWithToolModePolicy(chat, deps)) },
+  };
+}
+
 export function handleListChats(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
-    const projectPath = requireProjectPathQuery(ctx);
     const params = ctx.url.searchParams;
     validateChatPagination(params);
     const limit = optionalBoundedQueryInteger(
@@ -1208,17 +1242,18 @@ export function handleListChats(ctx: RouteContext, deps: UiHandlerDeps): RouteRe
       DEFAULT_CHAT_LIST_LIMIT,
       MAX_CHAT_LIST_LIMIT,
     );
+    if (params.has("history") && !params.has("projectPath")) {
+      return readWholeChatHistory(ctx, deps, limit);
+    }
+    const projectPath = requireProjectPathQuery(ctx);
     if (params.has("id")) {
       const selected = findChatById(deps, requireQuery(ctx, "id"));
       const chats =
         selected?.projectPath === projectPath ? [chatWithToolModePolicy(selected, deps)] : [];
       return { status: 200, body: { chats } };
     }
-    const cursor = params.has("cursor")
-      ? boundedQueryInteger(requireQuery(ctx, "cursor"), "cursor", Number.MAX_SAFE_INTEGER)
-      : undefined;
     const page = params.has("history")
-      ? deps.store.listChatHistory(projectPath, limit, cursor)
+      ? deps.store.listChatHistory(projectPath, limit, historyCursor(ctx))
       : { chats: deps.store.listChats(projectPath, limit) };
     const chats = page.chats.map((chat) => chatWithToolModePolicy(chat, deps));
     return { status: 200, body: { ...page, chats } };
@@ -2155,8 +2190,8 @@ function readHandoffTurn(
   const user = deps.store.findMessageById(userMessageId);
   if (user?.role !== "user" || user.chatId !== message.chatId) return undefined;
   if (!matchesHandoffTurn(deps, message, user)) return undefined;
-  const { claimNotice, turnEnd } = user.toolTranscript ?? {};
-  return { claimNotice, turnEnd };
+  const { claimNotice, turnEnd, cutAnswers } = user.toolTranscript ?? {};
+  return { claimNotice, turnEnd, cutAnswers };
 }
 
 function matchesHandoffTurn(deps: UiHandlerDeps, message: ChatMessage, user: ChatMessage): boolean {
@@ -2209,6 +2244,20 @@ function readChatHandoffMessage(
   };
 }
 
+// What the log says about one page beyond its size: an earlier page, and a reach-back.
+function pageEvidence(
+  before: string | undefined,
+  page: ChatMessagePage,
+  shown: ChatMessagePage,
+): { readonly earlierRemaining?: boolean; readonly reachedBackRows?: number } | undefined {
+  const reachedBackRows = shown.messages.length - page.messages.length;
+  if (before === undefined && reachedBackRows === 0) return undefined;
+  return {
+    ...(before === undefined ? {} : { earlierRemaining: shown.earlierCursor !== undefined }),
+    ...(reachedBackRows === 0 ? {} : { reachedBackRows }),
+  };
+}
+
 export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
     const chatId = requireQuery(ctx, "chatId");
@@ -2230,7 +2279,10 @@ export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): Rout
     const before = ctx.url.searchParams.get("before") ?? undefined;
     const page = deps.store.listMessagePage(chatId, limit, before);
     if (page === undefined) return notFoundResult("Chat message not found.");
-    const messages = page.messages.filter((message) => !isLegacyEmptyAssistantPlaceholder(message));
+    const shown = withCutQuestions(deps.store, chatId, page);
+    const messages = shown.messages.filter(
+      (message) => !isLegacyEmptyAssistantPlaceholder(message),
+    );
     const projection = projectMessagesWithCurrentLocalKnowledgeLifecycle(deps, messages);
     return {
       status: 200,
@@ -2239,9 +2291,9 @@ export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): Rout
           projection.messages,
           ctx.correlationId,
           projection.refresh,
-          before === undefined ? undefined : { earlierRemaining: page.earlierCursor !== undefined },
+          pageEvidence(before, page, shown),
         ),
-        ...(page.earlierCursor === undefined ? {} : { earlierCursor: page.earlierCursor }),
+        ...(shown.earlierCursor === undefined ? {} : { earlierCursor: shown.earlierCursor }),
       } satisfies MessagesResponse,
     };
   });

@@ -1,5 +1,6 @@
 import { deferred } from "../_support.js";
 import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
+import { bindApprovalRequest } from "./approvalRequest.js";
 import type { SidecarPermissionEvent } from "./codingSidecarEventParser.js";
 import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 import {
@@ -9,6 +10,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { decideOpenCodeNativePolicy } from "./opencodeNativePolicy.js";
 import { mcpToolAction } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -49,6 +51,7 @@ import {
 
 import {
   createCodingRuntimeManager as createProductionCodingRuntimeManager,
+  MAX_QUEUED_APPROVALS_PER_RUN,
   resolveCodingRuntimeSidecarLaunchTarget,
   type CodingRuntimeManager,
   type CodingRuntimeManagerDeps,
@@ -7826,6 +7829,180 @@ function nativeGitHubReviewAsk(
     nativeAction: { ...event.nativeAction, githubReview: REVIEW_PREVIEW },
   };
 }
+
+it("shows a native edit with the change it would write and keeps the change off the event stream", async () => {
+  const fixture = createManagedFixture();
+  const harness = createSpawnHarness();
+  const events: CodingWorkbenchRuntimeEvent[] = [];
+  let now = "2026-07-07T13:00:00.000Z";
+  let ask: ((event: SidecarPermissionEvent) => void) | undefined;
+  const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+  const manager = createTestCodingRuntimeManager({
+    supervisor: testSupervisor(harness.spawn),
+    processEnv: {},
+    nowIso: () => now,
+    diagnostics,
+    onRuntimeEvent: (event) => {
+      events.push(event);
+    },
+    openCodeLifecycleAdapter: {
+      handshake: (input) => {
+        ask = input.onPermission;
+        return Promise.resolve({ ok: true });
+      },
+    },
+  });
+  await manager.start(
+    governedAssistRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+  );
+  if (!ask) throw new Error("Missing native approval channel");
+  const decision = decideOpenCodeNativePolicy({
+    mode: "governed-assist",
+    workspaceRoot: fixture.workspaceRoot,
+    nowMs: Date.parse("2026-07-07T13:00:00.000Z"),
+    request: {
+      runId: "run-1991",
+      sessionID: "ses_fixture",
+      permission: "edit",
+      resources: ["src/a.ts", "src/old.ts", "src/b.ts"],
+      changes: [
+        {
+          file: "src/a.ts",
+          status: "added",
+          patch: "--- src/a.ts\n+++ src/a.ts\n@@ -0,0 +1,2 @@\n+PRIVATE_LINE\n+--- x\n",
+        },
+        {
+          file: "src/b.ts",
+          status: "modified",
+          patch: `--- ${fixture.workspaceRoot}/src/old.ts\n+++ x\n@@ -1,2 +1,1 @@\n-gone\n keep\n`,
+        },
+      ],
+    },
+  });
+  if (decision.effect !== "ask") throw new Error("Expected an edit ask");
+  ask(decision.event);
+  expect(manager.pendingApprovalReview("run-1991", decision.event.requestId)).toEqual({
+    requestId: decision.event.requestId,
+    nativeAction: {
+      permission: "edit",
+      resources: ["src/a.ts", "src/old.ts", "src/b.ts"],
+      changes: [
+        { path: "src/a.ts", status: "added", patch: "@@ -0,0 +1,2 @@\n+PRIVATE_LINE\n+--- x\n" },
+        {
+          path: "src/b.ts",
+          previousPath: "src/old.ts",
+          status: "modified",
+          patch: "@@ -1,2 +1,1 @@\n-gone\n keep\n",
+        },
+      ],
+    },
+    paths: ["src/a.ts", "src/old.ts", "src/b.ts"],
+    pathsTruncated: false,
+    fileCount: 3,
+    addedLines: 2,
+    deletedLines: 1,
+  });
+  expect(events.some(({ kind }) => kind === "permission-requested")).toBe(true);
+  expect(JSON.stringify(events)).not.toContain("PRIVATE_LINE");
+  // Reviews wait in memory: the change on the screen stays, one that has no room is left out.
+  const patch = `@@ -0,0 +1 @@\n+${"x".repeat(GOVERNED_PATCH_MAX_BYTES - 32)}\n`;
+  const large = ["1", "2", "3", "4", "5"].map((index) => `permission-${index}`);
+  const askLarge = (requestId: string, signal = new AbortController().signal): void => {
+    const edit = { changes: [{ path: "src/a.ts", status: "added" as const, patch }], digest: "" };
+    const event = {
+      ...decision.event,
+      requestId,
+      nativeAction: { permission: "edit" as const, resources: ["src/a.ts"], edit },
+    };
+    bindApprovalRequest(event, signal);
+    ask?.(event);
+  };
+  const withChange = (requestIds: readonly string[]): readonly string[] =>
+    requestIds.filter(
+      (requestId) =>
+        manager.pendingApprovalReview("run-1991", requestId)?.nativeAction?.changes !== undefined,
+    );
+  large.forEach((requestId) => {
+    askLarge(requestId);
+  });
+  expect(withChange([decision.event.requestId, ...large])).toEqual([
+    decision.event.requestId,
+    ...large.slice(0, 3),
+  ]);
+  expect(manager.pendingApprovalReview("run-1991", "permission-5")?.nativeAction).toEqual({
+    permission: "edit",
+    resources: ["src/a.ts"],
+  });
+  // A change left out is said in the log, without its path or a line of it.
+  const dropped = diagnostics.record.mock.calls
+    .map(([record]) => record)
+    .filter((record) => record.message === "approval-change-over-budget");
+  expect(dropped.map(({ code }) => code?.split(":")[0])).toEqual([
+    "requestId=permission-4",
+    "requestId=permission-5",
+  ]);
+  expect(JSON.stringify(dropped)).not.toContain("src/a.ts");
+  // An answered ask gives its room back.
+  manager.releaseApprovalReview("run-9999", "permission-1");
+  expect(withChange(["permission-1"])).toHaveLength(1);
+  manager.releaseApprovalReview("run-1991", "permission-1");
+  expect(manager.pendingApprovalReview("run-1991", "permission-1")).toBeUndefined();
+  askLarge("permission-8");
+  expect(withChange(["permission-8"])).toEqual(["permission-8"]);
+  // An ask whose call has ended holds no room either, long before its answer is due.
+  const ended = new AbortController();
+  manager.releaseApprovalReview("run-1991", "permission-8");
+  askLarge("permission-9", ended.signal);
+  askLarge("permission-10");
+  expect(withChange(["permission-9", "permission-10"])).toEqual(["permission-9"]);
+  ended.abort();
+  askLarge("permission-11");
+  expect(withChange(["permission-9", "permission-11"])).toEqual(["permission-11"]);
+  // So does one nobody answered in time.
+  now = "2026-07-08T13:00:00.000Z";
+  large.forEach((requestId) => {
+    askLarge(requestId);
+  });
+  expect(withChange(["permission-11", ...large])).toHaveLength(1);
+  // More files than the path list holds: the list is cut and says so, the change stays whole.
+  const many = Array.from({ length: 60 }, (_, index) => `src/f${String(index)}.ts`);
+  const small = "@@ -0,0 +1 @@\n+a\n";
+  const edit = {
+    changes: many.map((path) => ({ path, status: "added" as const, patch: small })),
+    digest: "",
+  };
+  const askFiles = (
+    requestId: string,
+    resources: readonly string[],
+    changes = edit.changes,
+  ): void =>
+    ask?.({
+      ...decision.event,
+      requestId,
+      nativeAction: { permission: "edit", resources, edit: { ...edit, changes } },
+    });
+  askFiles("permission-6", [...many, "src/f0.ts"]);
+  const review = manager.pendingApprovalReview("run-1991", "permission-6");
+  expect(review).toMatchObject({ pathsTruncated: true, fileCount: 60, addedLines: 60 });
+  expect(review?.paths).toHaveLength(50);
+  expect(review?.nativeAction?.changes).toHaveLength(60);
+  // A change the contract does not accept is never shown as if it had been checked.
+  askFiles("permission-7", ["src/a.ts"], [{ path: "src/a.ts", status: "added", patch: "no hunk" }]);
+  expect(manager.pendingApprovalReview("run-1991", "permission-7")).toMatchObject({
+    paths: [],
+    fileCount: 0,
+  });
+  now = "2026-07-07T13:00:00.000Z";
+  // The shown ask keeps its facts while the queue behind it fills up and one more arrives.
+  for (let index = 0; index <= MAX_QUEUED_APPROVALS_PER_RUN + 1; index += 1)
+    askFiles(`permission-${String(100 + index)}`, ["src/f0.ts"], edit.changes.slice(0, 1));
+  expect(manager.pendingApprovalReview("run-1991", "permission-100")).toMatchObject({
+    fileCount: 1,
+  });
+  const stopping = manager.stop("run-1991");
+  harness.children[0]?.exit(0);
+  await stopping;
+});
 
 it.each(REVIEW_MODES)(
   "holds a native GitHub thread resolution for a person in %s",

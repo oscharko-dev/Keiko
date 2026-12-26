@@ -155,6 +155,8 @@ export interface CodingRuntimeSnapshot {
    * Stop and on a run settled before the column existed.
    */
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
+  /** A succeeded Build run that called no tool (FU-1221-08.1). */
+  readonly noToolsUsed?: true | undefined;
   /** What ended a `recovery-required` run first (#4944). Shares the `failure_code` column. */
   readonly recoveryCause?: CodingWorkbenchRuntimeFailureCode | undefined;
   /**
@@ -259,6 +261,8 @@ export interface CodingRuntimeSnapshotTransition {
   readonly verificationGapDetail?: CodingWorkbenchVerificationGapDetail | undefined;
   // Written on every transition, so only the cancellation that Keiko's shutdown made keeps a cause.
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
+  /** A succeeded Build run that called no tool (FU-1221-08.1). */
+  readonly noToolsUsed?: true | undefined;
   // Written on every transition, so only an open recovery names what ended the run first.
   readonly recoveryCause?: CodingWorkbenchRuntimeFailureCode | undefined;
   // Written with the cancellation itself, so no crash leaves the run ended without the mark.
@@ -440,6 +444,7 @@ interface Row {
   readonly windows_cleanup: ProcessEnd | null;
   readonly recovery_acknowledged_at: string | null;
   readonly stop_cause: CodingWorkbenchStopCause | null;
+  readonly no_tools_used: number | null;
   readonly verification_gap_detail: CodingWorkbenchVerificationGapDetail | null;
   readonly created_at: string;
   readonly updated_at: string;
@@ -479,7 +484,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "run_id, schema_version, state, revision, requested_mode, runtime_source, model_source, failure_code, pause_reason, created_at, updated_at, terminal_at, recovery_acknowledged_at, predecessor_run_id, task_digest, workspace_digest, operator_digest, authority_digest, binding_digest, provenance_digest, patch_byte_count, model_request_count, recovery_handle, result_status, exit_code, stdout_byte_count, stdout_line_count, stdout_sha256, stdout_truncated, stderr_byte_count, stderr_line_count, stderr_sha256, stderr_truncated, issue_repository_id, issue_remote_digest, issue_number, issue_id_digest, issue_default_base_ref, issue_content_revision_digest, issue_binding_digest, verified_commit_result, draft_delivery_record, draft_delivery_source_receipt, issue_purpose, verification_gap, stop_cause, verification_gap_detail";
+  "run_id, schema_version, state, revision, requested_mode, runtime_source, model_source, failure_code, pause_reason, created_at, updated_at, terminal_at, recovery_acknowledged_at, predecessor_run_id, task_digest, workspace_digest, operator_digest, authority_digest, binding_digest, provenance_digest, patch_byte_count, model_request_count, recovery_handle, result_status, exit_code, stdout_byte_count, stdout_line_count, stdout_sha256, stdout_truncated, stderr_byte_count, stderr_line_count, stderr_sha256, stderr_truncated, issue_repository_id, issue_remote_digest, issue_number, issue_id_digest, issue_default_base_ref, issue_content_revision_digest, issue_binding_digest, verified_commit_result, draft_delivery_record, draft_delivery_source_receipt, issue_purpose, verification_gap, stop_cause, verification_gap_detail, no_tools_used";
 
 /**
  * Whether a ledger row is a run that still executes and holds its slot. A run whose end was never
@@ -704,7 +709,7 @@ export function createCodingRuntimeRunStore(
       .join(", ")}, ?, ?, ?, ?, ?)`,
   );
   const update = db.prepare(
-    `UPDATE coding_runtime_snapshots SET state=?, revision=?, updated_at=?, failure_code=?, pause_reason=?, verification_gap=?, stop_cause=?, verification_gap_detail=?, terminal_at=?, patch_byte_count=?, model_request_count=?, recovery_handle=?, result_status=?, exit_code=?, stdout_byte_count=?, stdout_line_count=?, stdout_sha256=?, stdout_truncated=?, stderr_byte_count=?, stderr_line_count=?, stderr_sha256=?, stderr_truncated=?, allowed_mode=? WHERE run_id=?`,
+    `UPDATE coding_runtime_snapshots SET state=?, revision=?, updated_at=?, failure_code=?, pause_reason=?, verification_gap=?, stop_cause=?, verification_gap_detail=?, no_tools_used=?, terminal_at=?, patch_byte_count=?, model_request_count=?, recovery_handle=?, result_status=?, exit_code=?, stdout_byte_count=?, stdout_line_count=?, stdout_sha256=?, stdout_truncated=?, stderr_byte_count=?, stderr_line_count=?, stderr_sha256=?, stderr_truncated=?, allowed_mode=? WHERE run_id=?`,
   );
   const remove = db.prepare("DELETE FROM coding_runtime_snapshots WHERE run_id = ?");
   const slotOf = db.prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?");
@@ -845,6 +850,7 @@ export function createCodingRuntimeRunStore(
         pauseReason: transition.pauseReason,
         verificationGap: transition.verificationGap,
         stopCause: transition.stopCause,
+        noToolsUsed: transition.noToolsUsed,
         recoveryCause: transition.recoveryCause,
         neverWorked: transition.neverWorked,
         verificationGapDetail: transition.verificationGapDetail,
@@ -1024,7 +1030,7 @@ function closeInterruptedRuns(
     // A restart interrupts the human wait along with the run. Only the recovery state
     // and its own cause survive, so a later read never presents a wait nobody is holding.
     const interrupt = db.prepare(
-      "UPDATE coding_runtime_snapshots SET state='recovery-required', failure_code='recovery-required', pause_reason=NULL, verification_gap=NULL, stop_cause=NULL, verification_gap_detail=NULL, revision=revision+1, updated_at=?, terminal_at=? WHERE run_id=?",
+      "UPDATE coding_runtime_snapshots SET state='recovery-required', failure_code='recovery-required', pause_reason=NULL, verification_gap=NULL, stop_cause=NULL, verification_gap_detail=NULL, no_tools_used=NULL, revision=revision+1, updated_at=?, terminal_at=? WHERE run_id=?",
     );
     const close = db.prepare(
       "UPDATE coding_runtime_snapshots SET revision=revision+1, terminal_at=? WHERE run_id=?",
@@ -1070,6 +1076,7 @@ function settlementReasonValues(snapshot: CodingRuntimeSnapshot): readonly Snaps
     snapshot.verificationGap ?? null,
     snapshot.stopCause ?? null,
     snapshot.verificationGapDetail ?? null,
+    snapshot.noToolsUsed === true ? 1 : null,
   ];
 }
 
@@ -1078,13 +1085,14 @@ function settlementReasons(
   row: Row,
 ): Pick<
   CodingRuntimeSnapshot,
-  "verificationGap" | "verificationGapDetail" | "stopCause" | "rollbackIncomplete"
+  "verificationGap" | "verificationGapDetail" | "stopCause" | "rollbackIncomplete" | "noToolsUsed"
 > {
   return {
     ...(row.verification_gap ? { verificationGap: row.verification_gap } : {}),
     ...(row.verification_gap_detail ? { verificationGapDetail: row.verification_gap_detail } : {}),
     ...(row.rollback_incomplete === 1 ? { rollbackIncomplete: true } : {}),
     ...(row.stop_cause ? { stopCause: row.stop_cause } : {}),
+    ...(row.no_tools_used === 1 ? { noToolsUsed: true } : {}),
   };
 }
 
@@ -1431,6 +1439,7 @@ function closingValues(snapshot: CodingRuntimeSnapshot): readonly SnapshotSqlVal
     snapshot.verificationGap ?? null,
     snapshot.stopCause ?? null,
     snapshot.verificationGapDetail ?? null,
+    snapshot.noToolsUsed === true ? 1 : null,
   ];
 }
 
@@ -1498,6 +1507,7 @@ function assertSnapshot(v: CodingRuntimeSnapshot): void {
   assertPauseReason(v);
   assertVerificationGap(v);
   assertStopCause(v);
+  assertNoToolsUsed(v);
   assertRecoveryCause(v);
   assertNeverWorked(v);
   assertVerificationGapDetail(v);
@@ -1540,6 +1550,11 @@ function assertVerificationGapDetail(v: CodingRuntimeSnapshot): void {
 
 // A stop cause explains a cancellation; on any other row it would describe an ending the run did not
 // have, so the store refuses it instead of persisting a contradiction.
+function assertNoToolsUsed(v: CodingRuntimeSnapshot): void {
+  if (v.noToolsUsed !== undefined && v.state !== "succeeded")
+    throw new Error("noToolsUsed is only valid on a succeeded run");
+}
+
 function assertStopCause(v: CodingRuntimeSnapshot): void {
   if (v.stopCause === undefined) return;
   if (!CODING_WORKBENCH_STOP_CAUSES.includes(v.stopCause)) throw new Error("invalid stopCause");

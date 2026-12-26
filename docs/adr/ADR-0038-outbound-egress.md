@@ -35,6 +35,10 @@ single-credential posture: the proxy layer may not introduce additional secrets.
    warns once instead of silently degrading. A caller requiring `singleAttempt` starts native HTTPS
    with the same composed trust set and disables fallback, including when an injected transport
    produces a TLS-shaped error. The option cannot disable certificate verification or DNS pinning.
+   A company certificate added in model setup (FU-1224-06.15) is kept in `gatewayCertificates`,
+   not in `egress`: only the model connections carry it, as one more authority for TLS to exactly
+   that host and port, never for a proxy hop. Checking is never switched off, and a private key is
+   refused. A changed address needs the certificate confirmed again.
 4. **Proxy semantics.** HTTPS targets tunnel via CONNECT (with connect/header timeouts mapping to
    `PROXY_UNREACHABLE`); the in-tunnel request sends a default-port-free `Host` header so
    pre-signed (SigV4) URLs survive proxying. `NO_PROXY` supports `*`, exact host, `.suffix` and

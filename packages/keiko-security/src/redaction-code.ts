@@ -727,6 +727,7 @@ export function standaloneSourceStart(
   text: string,
   before: number,
   canReleaseYaml: (line: string) => boolean,
+  isPublicProse: (line: string) => boolean,
 ): number {
   const ranges = markdownCodeRanges(text);
   let cursor = 0;
@@ -742,7 +743,8 @@ export function standaloneSourceStart(
     }
     const rest = text.slice(start, before);
     const end = Math.min(before, lineAfter(text, start, before));
-    if (retainSourceLine(rest, text.slice(start, end), canReleaseYaml)) return start;
+    const line = text.slice(start, end);
+    if (!isPublicProse(line) && retainSourceLine(rest, line, canReleaseYaml)) return start;
     start = end;
   }
   return before;

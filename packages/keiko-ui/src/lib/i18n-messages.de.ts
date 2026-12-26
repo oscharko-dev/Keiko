@@ -337,8 +337,9 @@ export const DE_MESSAGES = {
 
   "chat.error.supportId": "Support-ID: {correlationId}",
 
+  "chat.grounding.sourceLimitTitle": "Quellenlimit erreicht",
   "chat.grounding.sourceLimit":
-    "Quellenlimit erreicht — dieser Chat hat bereits {connectedCount} von {cap} verbundenen Quellen. Trenne eine Quelle, bevor du eine weitere verbindest.",
+    "Dieser Chat hat bereits {connectedCount} von {cap} verbundenen Quellen. Trenne eine Quelle, bevor du eine weitere verbindest.",
   "chat.grounding.readyChatRequired":
     "Öffne ein bereites Chatfenster, bevor du eine Quelle verbindest.",
   "chat.grounding.localFolderRequired":
@@ -391,6 +392,7 @@ export const DE_MESSAGES = {
   "select.optionCount.other": "{count} Optionen",
   "workspace.empty.newChat": "Neuen Chat beginnen",
   "workspace.notice.dismiss": "Arbeitsbereichshinweis schließen",
+  "workspace.windowLimitReachedTitle": "Fensterlimit erreicht",
   "workspace.windowLimitReached":
     "Im Arbeitsbereich sind bereits {limit} Fenster geöffnet. Schließe ein Fenster und versuche es erneut.",
   "workspace.empty.description": "Der Workspace ist leer. Öffne ein Fenster, um zu beginnen.",

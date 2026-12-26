@@ -18,6 +18,7 @@ import type {
 import {
   EDIT_PREPARE_CAUSES,
   EDIT_READ_REASONS,
+  type CodingToolBudgetOutcome,
   type CodingToolDelegatePort,
   type CodingToolMutationGuard,
   type EditPrepareCause,
@@ -119,21 +120,56 @@ function repairBudgetRefusalReason(budget: CiRepairExecutionBudget): string {
     : "ci-repair-budget-blocked";
 }
 
+// A refusal that asks for a fresh CI observation can be met, and one the budget gives for another
+// cause (authority, storage, a stale record) is no used-up budget: only exhaustion counts.
+function refusedByRepairBudget(
+  budget: CiRepairExecutionBudget,
+  observeOutcome: ((outcome: CodingToolBudgetOutcome) => void) | undefined,
+): { readonly outcome: "failed"; readonly reasonCode: string } {
+  const reasonCode = repairBudgetRefusalReason(budget);
+  if (reasonCode === "ci-repair-budget-blocked" && budget.repairBudgetExhausted?.() === true)
+    observeOutcome?.({ kind: "budget", source: "ci-repair", refused: true });
+  return { outcome: "failed", reasonCode };
+}
+
+type RepairAdmission =
+  | { readonly refused: ReturnType<typeof refusedByRepairBudget>; readonly lease?: undefined }
+  | { readonly refused?: undefined; readonly lease: CiRepairExecutionLease | undefined };
+
+// A refusal by the repair budget is reported, and so is the first admission after one.
+function repairAdmission(
+  budget: CiRepairExecutionBudget | undefined,
+  observeOutcome: ((outcome: CodingToolBudgetOutcome) => void) | undefined,
+): (request: CodingToolActionRequest) => RepairAdmission {
+  let refusing = false;
+  return (request) => {
+    const lease = budget?.admitTool(request);
+    if (budget !== undefined && lease === undefined) {
+      refusing = true;
+      return { refused: refusedByRepairBudget(budget, observeOutcome) };
+    }
+    if (lease !== undefined && refusing) {
+      refusing = false;
+      observeOutcome?.({ kind: "budget", source: "ci-repair", refused: false });
+    }
+    return { lease };
+  };
+}
+
 export function createCodingToolGovernedDelegate(
   ports: CodingToolGovernedPorts,
   budget?: CiRepairExecutionBudget,
   activityLog: ServerLogSink = processServerLogSink(),
+  observeOutcome?: (outcome: CodingToolBudgetOutcome) => void,
 ): CodingToolDelegatePort {
+  const admit = repairAdmission(budget, observeOutcome);
   return {
     execute: async (request, signal, mutationGuard): Promise<unknown> => {
       if (signal?.aborted === true) return { outcome: "failed" };
       if (!mutationGuard.check()) return { outcome: "failed" };
-      const lease = budget?.admitTool(request);
-      if (budget !== undefined && lease === undefined)
-        return {
-          outcome: "failed",
-          reasonCode: repairBudgetRefusalReason(budget),
-        };
+      const admission = admit(request);
+      if (admission.refused !== undefined) return admission.refused;
+      const lease = admission.lease;
       const guard = withRepairLease(mutationGuard, lease, budget);
       let result: GovernedCodingToolResult | undefined;
       try {

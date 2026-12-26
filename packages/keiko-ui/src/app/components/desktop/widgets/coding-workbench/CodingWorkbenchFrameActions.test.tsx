@@ -103,7 +103,7 @@ describe("the number keys of an open request", () => {
           aria-disabled={button.ariaDisabled}
           onClick={approve}
         >
-          Approve once
+          Allow once
         </button>
       </div>,
     );
@@ -161,7 +161,7 @@ describe("number keys for an open question", () => {
         </form>
         {extra === undefined ? null : (
           <button type="button" data-decision-key="1" onClick={actions.approve}>
-            Approve once
+            Allow once
           </button>
         )}
       </div>,
@@ -198,5 +198,5 @@ it("lists what each key does in every state of the Workbench", () => {
   expect(action("Enter")).toBe("Send the message or start the run");
   expect(action("Ctrl+Enter")).toBe("Queue the message while a run is working");
   expect(action("1–4")).toBe("Answer a single-choice question, outside text fields");
-  expect(action("1 / 2")).toBe("Approve or deny, while the approval has focus");
+  expect(action("1 / 2")).toBe("Allow or deny, while the approval has focus");
 });

@@ -80,6 +80,12 @@ export const STEP_UNAVAILABLE = {
   missing: "the verified Windows step supervisor is missing",
   "policy-refused": "Windows could not prepare the step supervisor copy",
   "spawn-refused": "Windows could not start the step supervisor",
+  // The start check's verdicts: the program in place of the supervisor is not known to be ours.
+  "probe-waiting": "Windows could not start the step supervisor: it gave no answer within a minute",
+  "probe-mismatch":
+    "Windows could not start the step supervisor: it did not identify itself; restart Keiko to check it again",
+  "probe-silent-exit":
+    "Windows could not start the step supervisor: it did not identify itself; restart Keiko to check it again",
 } as const;
 
 /** The check of the supervisor's copy got no answer in time: nothing was refused and nothing ran. */

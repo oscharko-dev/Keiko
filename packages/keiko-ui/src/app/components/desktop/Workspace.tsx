@@ -43,6 +43,8 @@ import {
   type LocalKnowledgeConnectorDragPayload,
   type LocalKnowledgeConnectorDropDetail,
 } from "../../local-knowledge/connector-drag";
+import { workspaceWindowAt } from "../../local-knowledge/pod-dock";
+import type { PodDockRequest } from "./useKnowledgeUseInChat";
 import {
   FIGMA_VIEW_DROP_EVENT,
   FIGMA_VIEW_DRAG_TYPE,
@@ -154,6 +156,30 @@ export function workspaceDropPointToWindowOrigin({
   };
 }
 
+/** Where a pod node goes: beside the window it docks to (left if there is room, else right). */
+function podNodePoint(
+  rect: DOMRect,
+  besideWindowId: string | undefined,
+  zoom: number,
+): { readonly clientX: number; readonly clientY: number } {
+  const middle = Math.round(rect.top + rect.height / 2);
+  const beside =
+    besideWindowId === undefined
+      ? null
+      : document.querySelector(`.window[data-window-id="${CSS.escape(besideWindowId)}"]`);
+  if (beside === null) return { clientX: Math.round(rect.left + rect.width / 4), clientY: middle };
+  const target = beside.getBoundingClientRect();
+  const half = (KNOWLEDGE_CONNECTOR_NODE_SIZE.w * zoom) / 2;
+  const left = target.left - half - 24;
+  const right = target.right + half + 24;
+  const fitsLeft = left - half >= rect.left;
+  const x = fitsLeft || right + half > rect.right ? Math.max(left, rect.left + half) : right;
+  // The node hangs 28 above the point and keeps its full height inside the canvas.
+  const lowest = rect.bottom - (KNOWLEDGE_CONNECTOR_NODE_SIZE.h - 28) * zoom - 8;
+  const y = Math.max(Math.min(target.top + 56, lowest), rect.top + 28 * zoom + 8);
+  return { clientX: Math.round(x), clientY: Math.round(y) };
+}
+
 function workspaceDropPayload(detail: unknown): Record<string, unknown> | undefined {
   if (typeof detail !== "object" || detail === null) return undefined;
   const record = detail as Record<string, unknown>;
@@ -203,6 +229,30 @@ function isFigmaImageDropDetail(detail: unknown): detail is FigmaImageDropDetail
     typeof payload["imageSrc"] === "string" &&
     isSafeFigmaImageSrc(payload["imageSrc"], payload["snapshotRunId"])
   );
+}
+
+/** A drop announced by a window event: handled when it names a point on this workspace. */
+function useWorkspaceDropEvent<D extends { readonly clientX: number; readonly clientY: number }>(
+  eventName: string,
+  accepts: (detail: unknown) => detail is D,
+  wsRef: RefObject<HTMLDivElement | null>,
+  onDrop: (detail: D, rect: DOMRect) => void,
+): void {
+  useEffect(() => {
+    const handle = (event: Event): void => {
+      if (!(event instanceof CustomEvent)) return;
+      const detail: unknown = event.detail;
+      if (!accepts(detail)) return;
+      const rect = wsRef.current?.getBoundingClientRect();
+      if (rect === undefined) return;
+      const { clientX, clientY } = detail;
+      if (clientX < rect.left || clientX > rect.right) return;
+      if (clientY < rect.top || clientY > rect.bottom) return;
+      onDrop(detail, rect);
+    };
+    window.addEventListener(eventName, handle);
+    return () => window.removeEventListener(eventName, handle);
+  }, [eventName, accepts, wsRef, onDrop]);
 }
 
 function topWindow(wins: readonly AppWindow[] | null): AppWindow | null {
@@ -1015,19 +1065,29 @@ export function Workspace({
     [api],
   );
 
-  // "Use in chat" places the pod in the left part of the visible canvas, beside the new chat.
+  // "Use in chat" places the pod in the left part of the visible canvas, beside the new chat; a
+  // docked pod goes beside the window it was dropped on.
   const placeKnowledgeNode = useCallback(
-    (payload: LocalKnowledgeConnectorDragPayload): string | null => {
+    (payload: LocalKnowledgeConnectorDragPayload, besideWindowId?: string): string | null => {
       const rect = wsRef.current?.getBoundingClientRect();
       if (rect === undefined) return null;
-      return addKnowledgeConnectorNode(
-        payload,
-        Math.round(rect.left + rect.width / 4),
-        Math.round(rect.top + rect.height / 2),
-        rect,
-      );
+      const point = podNodePoint(rect, besideWindowId, viewRef.current.zoom);
+      return addKnowledgeConnectorNode(payload, point.clientX, point.clientY, rect);
     },
     [addKnowledgeConnectorNode, wsRef],
+  );
+
+  const [podDockRequest, setPodDockRequest] = useState<PodDockRequest | null>(null);
+  // A pod let go on a window docks there; on free canvas, or placed by a button, it is just placed.
+  const dropKnowledgeConnector = useCallback(
+    (detail: LocalKnowledgeConnectorDropDetail, rect: DOMRect): void => {
+      const { payload, clientX, clientY } = detail;
+      const onWindow = detail.dragged === true ? workspaceWindowAt(clientX, clientY) : null;
+      const targetId = onWindow?.dataset["windowId"];
+      if (targetId === undefined) addKnowledgeConnectorNode(payload, clientX, clientY, rect);
+      else setPodDockRequest({ payload, targetId });
+    },
+    [addKnowledgeConnectorNode],
   );
 
   const addFigmaViewNode = useCallback(
@@ -1131,97 +1191,42 @@ export function Workspace({
     [api, qualityConnectionsForSource],
   );
 
-  useEffect(() => {
-    const handleConnectorDrop = (event: Event): void => {
-      if (!(event instanceof CustomEvent)) return;
-      if (!isLocalKnowledgeConnectorDropDetail(event.detail)) return;
-      const rect = wsRef.current?.getBoundingClientRect();
-      if (rect === undefined) return;
-      const { clientX, clientY, payload } = event.detail;
-      if (
-        clientX < rect.left ||
-        clientX > rect.right ||
-        clientY < rect.top ||
-        clientY > rect.bottom
-      ) {
-        return;
-      }
-      addKnowledgeConnectorNode(payload, clientX, clientY, rect);
-    };
-    window.addEventListener(LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT, handleConnectorDrop);
-    return () => {
-      window.removeEventListener(LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT, handleConnectorDrop);
-    };
-  }, [addKnowledgeConnectorNode, wsRef]);
-
-  useEffect(() => {
-    const handleFigmaViewDrop = (event: Event): void => {
-      if (!(event instanceof CustomEvent)) return;
-      if (!isFigmaViewDropDetail(event.detail)) return;
-      const rect = wsRef.current?.getBoundingClientRect();
-      if (rect === undefined) return;
-      const { clientX, clientY, payload } = event.detail;
-      if (
-        clientX < rect.left ||
-        clientX > rect.right ||
-        clientY < rect.top ||
-        clientY > rect.bottom
-      ) {
-        return;
-      }
-      addFigmaViewNode(payload, clientX, clientY, rect);
-    };
-    window.addEventListener(FIGMA_VIEW_DROP_EVENT, handleFigmaViewDrop);
-    return () => {
-      window.removeEventListener(FIGMA_VIEW_DROP_EVENT, handleFigmaViewDrop);
-    };
-  }, [addFigmaViewNode, wsRef]);
-
-  useEffect(() => {
-    const handleFigmaJsonDrop = (event: Event): void => {
-      if (!(event instanceof CustomEvent)) return;
-      if (!isFigmaJsonDropDetail(event.detail)) return;
-      const rect = wsRef.current?.getBoundingClientRect();
-      if (rect === undefined) return;
-      const { clientX, clientY, payload } = event.detail;
-      if (
-        clientX < rect.left ||
-        clientX > rect.right ||
-        clientY < rect.top ||
-        clientY > rect.bottom
-      ) {
-        return;
-      }
-      addFigmaJsonNode(payload, clientX, clientY, rect);
-    };
-    window.addEventListener(FIGMA_JSON_DROP_EVENT, handleFigmaJsonDrop);
-    return () => {
-      window.removeEventListener(FIGMA_JSON_DROP_EVENT, handleFigmaJsonDrop);
-    };
-  }, [addFigmaJsonNode, wsRef]);
-
-  useEffect(() => {
-    const handleFigmaImageDrop = (event: Event): void => {
-      if (!(event instanceof CustomEvent)) return;
-      if (!isFigmaImageDropDetail(event.detail)) return;
-      const rect = wsRef.current?.getBoundingClientRect();
-      if (rect === undefined) return;
-      const { clientX, clientY, payload } = event.detail;
-      if (
-        clientX < rect.left ||
-        clientX > rect.right ||
-        clientY < rect.top ||
-        clientY > rect.bottom
-      ) {
-        return;
-      }
-      addFigmaImageNode(payload, clientX, clientY, rect);
-    };
-    window.addEventListener(FIGMA_IMAGE_DROP_EVENT, handleFigmaImageDrop);
-    return () => {
-      window.removeEventListener(FIGMA_IMAGE_DROP_EVENT, handleFigmaImageDrop);
-    };
-  }, [addFigmaImageNode, wsRef]);
+  useWorkspaceDropEvent(
+    LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT,
+    isLocalKnowledgeConnectorDropDetail,
+    wsRef,
+    dropKnowledgeConnector,
+  );
+  useWorkspaceDropEvent(
+    FIGMA_VIEW_DROP_EVENT,
+    isFigmaViewDropDetail,
+    wsRef,
+    useCallback(
+      ({ payload, clientX, clientY }: FigmaViewDropDetail, rect: DOMRect) =>
+        addFigmaViewNode(payload, clientX, clientY, rect),
+      [addFigmaViewNode],
+    ),
+  );
+  useWorkspaceDropEvent(
+    FIGMA_JSON_DROP_EVENT,
+    isFigmaJsonDropDetail,
+    wsRef,
+    useCallback(
+      ({ payload, clientX, clientY }: FigmaJsonDropDetail, rect: DOMRect) =>
+        addFigmaJsonNode(payload, clientX, clientY, rect),
+      [addFigmaJsonNode],
+    ),
+  );
+  useWorkspaceDropEvent(
+    FIGMA_IMAGE_DROP_EVENT,
+    isFigmaImageDropDetail,
+    wsRef,
+    useCallback(
+      ({ payload, clientX, clientY }: FigmaImageDropDetail, rect: DOMRect) =>
+        addFigmaImageNode(payload, clientX, clientY, rect),
+      [addFigmaImageNode],
+    ),
+  );
 
   // GEN-PERF-WORKSPACE-002 — the pdf-citation registry only reads the fields it keys
   // on (window id+type, plus a chat window's chatId and minimized flag), yet keying
@@ -1273,7 +1278,8 @@ export function Workspace({
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
     if (connectorPayload !== null) {
-      addKnowledgeConnectorNode(connectorPayload, event.clientX, event.clientY, rect);
+      const { clientX, clientY } = event;
+      dropKnowledgeConnector({ payload: connectorPayload, clientX, clientY, dragged: true }, rect);
       return;
     }
     if (figmaPayload !== null) {
@@ -1336,6 +1342,8 @@ export function Workspace({
           connect={api.connect}
           openChat={onOpenChatForKnowledge}
           placeNode={placeKnowledgeNode}
+          restoreNode={api.restore}
+          dockRequest={podDockRequest}
         />
         <WorkspaceAnnouncements
           clipboardStatus={clipboardStatus}

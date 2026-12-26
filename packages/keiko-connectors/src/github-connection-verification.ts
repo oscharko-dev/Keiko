@@ -229,6 +229,8 @@ export function githubTargetFailure(result: GitHubProbeResult): GitHubTargetFail
   const refusal = githubResponseFailure(result);
   return refusal?.reason === "repository-unavailable" &&
     result.kind === "response" &&
+    // 451 withholds the whole repository for legal reasons: nothing inside it is merely missing.
+    result.status !== 451 &&
     result.insideRepository === true
     ? { status: "failed", reason: "github-target-not-found" }
     : refusal;

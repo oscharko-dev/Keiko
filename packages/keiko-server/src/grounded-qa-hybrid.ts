@@ -1,4 +1,5 @@
 import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
+import { knowledgeSourceRef, reportKnowledgeDelivery } from "./chat-source-delivery.js";
 import {
   deploymentContentPolicy,
   currentContentRedactor,
@@ -897,7 +898,7 @@ function defaultConnectorRetrieve(
     if ("status" in embeddingAdapter) {
       throw new EmbeddingAdapterError(embeddingAdapter);
     }
-    return await runLocalKnowledgeRetrieval(
+    const result = await runLocalKnowledgeRetrieval(
       {
         store,
         embeddingAdapter,
@@ -911,6 +912,8 @@ function defaultConnectorRetrieve(
       },
       connectorQuery(scope, ctx.retrievalContent ?? ctx.content, plan.scopes.length),
     );
+    reportKnowledgeDelivery(ctx.deps, knowledgeSourceRef(scope), result.references.length);
+    return result;
   };
 }
 

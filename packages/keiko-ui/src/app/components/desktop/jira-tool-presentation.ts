@@ -633,7 +633,8 @@ function serverQuestionUnconfirmed(exchange: ChatToolExchange): boolean {
     (approval.state === "rejected" || approval.state === "expired")
   );
 }
-// A write whose approval was refused, expired or revoked before the call started sent nothing.
+// An approval-gated write that did not complete and whose call never started sent nothing, whether
+// the approval was refused, expired or revoked or the call was stopped first.
 function mcpWriteNeverSent(exchange: ChatToolExchange): boolean {
   const { approval, result } = exchange;
   if (!exchange.call.name.startsWith("mcp_") || approval?.kind !== "mcp-chat-write") return false;

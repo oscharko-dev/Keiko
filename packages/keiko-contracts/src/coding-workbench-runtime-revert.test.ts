@@ -177,3 +177,20 @@ describe("turn Git outcome on the revert channel", () => {
     ).toBe(false);
   });
 });
+
+describe("revert channel payload where the system has no Undo", () => {
+  it("accepts the closed reason and refuses any other", () => {
+    expect(
+      validateCodingWorkbenchRuntimeRevertChannelPayload({
+        session: "active",
+        unavailable: "windows",
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateCodingWorkbenchRuntimeRevertChannelPayload({
+        session: "active",
+        unavailable: "C:/somewhere",
+      }).ok,
+    ).toBe(false);
+  });
+});

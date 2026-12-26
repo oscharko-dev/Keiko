@@ -393,7 +393,7 @@ describe("Coding Workbench translations", () => {
   it.each([
     "codingWorkbench.approval.native.help",
     "codingWorkbench.approval.native.help.shell",
-    "codingWorkbench.approval.native.help.edit",
+    "codingWorkbench.approval.native.help.worktreeRemove",
     "codingWorkbench.approval.native.help.execute",
     "codingWorkbench.approval.native.help.worktree",
   ] as const)("keeps the native approval help %s to one short sentence", (key) => {
@@ -478,6 +478,16 @@ describe("Coding Workbench translations", () => {
     expect(de).toMatch(/starte die Aufgabe/iu);
     expect(en).not.toMatch(/internal error/iu);
     expect(de).not.toMatch(/interne[nr]? Fehler/iu);
+    expect(de).not.toMatch(/\b(?:Sie|Ihre?[mnrs]?)\b/u);
+  });
+
+  // FU-1220-01.1: a run that only asked for more after its budget was used up names the limit.
+  it("explains a used-up budget as a limit with a next step", () => {
+    const key = "codingWorkbench.event.failure.authority-budget-exceeded";
+    const en = translateCodingWorkbench("en", key);
+    const de = translateCodingWorkbench("de", key);
+    expect(en).toMatch(/budget .* was used up.*limit, not an error.*start the task again/iu);
+    expect(de).toMatch(/Budget .* verbraucht.*Limit, kein Fehler.*Starte die Aufgabe/u);
     expect(de).not.toMatch(/\b(?:Sie|Ihre?[mnrs]?)\b/u);
   });
 
@@ -796,7 +806,7 @@ describe("Coding Workbench native profile copy", () => {
   const NATIVE_KEYS = [
     "codingWorkbench.approval.native.help",
     "codingWorkbench.approval.native.help.shell",
-    "codingWorkbench.approval.native.help.edit",
+    "codingWorkbench.approval.native.help.worktreeRemove",
     "codingWorkbench.approval.native.help.internet",
     "codingWorkbench.approval.native.noResources",
     "codingWorkbench.approval.native.nothingNamed",

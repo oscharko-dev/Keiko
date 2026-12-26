@@ -88,8 +88,10 @@ function ordinaryContinuityAccess(
   | "writeChatContinuityCheckpoint"
   | "chatHistoryRevision"
   | "searchGatewayMessageUnits"
+  | "listCutQuestions"
 > {
   return {
+    listCutQuestions: (id, beforeId) => (ordinary(id) ? store.listCutQuestions(id, beforeId) : []),
     searchGatewayMessageUnits: (id, terms, visit) =>
       ordinary(id)
         ? store.searchGatewayMessageUnits(id, terms, visit)

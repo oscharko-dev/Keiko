@@ -34,6 +34,7 @@ export interface AuxiliaryEventFacts {
   readonly startingMcpServerCount?: CodingWorkbenchRuntimeEvent["startingMcpServerCount"];
   readonly refusedAgentModelCount?: CodingWorkbenchRuntimeEvent["refusedAgentModelCount"];
   readonly refusedProjectAgents?: CodingWorkbenchRuntimeEvent["refusedProjectAgents"];
+  readonly replacedAgentModels?: CodingWorkbenchRuntimeEvent["replacedAgentModels"];
 }
 
 /** Keep the admission facts server-side. Only forwardedAuxiliaryEventFacts goes on the wire. */
@@ -59,6 +60,7 @@ const FORWARDED_AUXILIARY_FACTS: readonly (keyof AuxiliaryEventFacts)[] = [
   "startingMcpServerCount",
   "refusedAgentModelCount",
   "refusedProjectAgents",
+  "replacedAgentModels",
   "auxiliaryOutcome",
   "contentTrust",
   "verificationSummary",
@@ -132,6 +134,7 @@ export class CodingRuntimeOrchestratorState {
       ...endReasons(snapshot),
       ...admissionFacts(snapshot),
       ...contextUsageProjection(this.deps.contextUsage?.(snapshot.runId)),
+      ...this.deps.eventHub.agentFactsOf(snapshot.runId),
       ...this.stateBoundDetail(snapshot),
       ...snapshotDetail(snapshot),
     };
@@ -278,6 +281,7 @@ function endReasons(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
       ? { verificationGapDetail: snapshot.verificationGapDetail }
       : {}),
     ...(snapshot.stopCause ? { stopCause: snapshot.stopCause } : {}),
+    ...(snapshot.noToolsUsed ? { noToolsUsed: true as const } : {}),
   };
 }
 

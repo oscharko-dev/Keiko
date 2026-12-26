@@ -265,12 +265,10 @@ async function atCapacity(control, capacity) {
   }
   const before = await current(control, admitted);
   await bind(control, declined);
-  await expect(control.page.locator(".source-limit-alert")).toContainText(
-    "Source limit reached — this chat already has " +
-      capacity +
-      " of " +
-      capacity +
-      " connected sources.",
+  const notice = control.page.locator("[data-connection-notice]");
+  await expect(notice).toContainText("Source limit reached");
+  await expect(notice).toContainText(
+    "This chat already has " + capacity + " of " + capacity + " connected sources.",
   );
   assertRefusal(before, await canonical(control), declined);
   await rejectOverCapacityAtServer(control, before, declined, capacity);

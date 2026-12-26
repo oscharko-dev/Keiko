@@ -333,8 +333,9 @@ export const EN_MESSAGES = {
 
   "chat.error.supportId": "Support ID: {correlationId}",
 
+  "chat.grounding.sourceLimitTitle": "Source limit reached",
   "chat.grounding.sourceLimit":
-    "Source limit reached — this chat already has {connectedCount} of {cap} connected sources. Disconnect a source before connecting another.",
+    "This chat already has {connectedCount} of {cap} connected sources. Disconnect a source before connecting another.",
   "chat.grounding.readyChatRequired": "Open a ready chat window before connecting a source.",
   "chat.grounding.localFolderRequired": "Choose a local folder before connecting it to chat.",
   "chat.grounding.scopeOwnershipMissing":
@@ -383,6 +384,7 @@ export const EN_MESSAGES = {
   "select.optionCount.other": "{count} options",
   "workspace.empty.newChat": "Start a new chat",
   "workspace.notice.dismiss": "Dismiss workspace notice",
+  "workspace.windowLimitReachedTitle": "Window limit reached",
   "workspace.windowLimitReached":
     "The workspace already has {limit} open windows. Close a window and try again.",
   "workspace.empty.description": "Empty workspace. Open a window to start working.",

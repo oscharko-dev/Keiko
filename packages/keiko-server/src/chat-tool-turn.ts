@@ -70,7 +70,7 @@ import { createHarnessCatalogBudget, type ModelPort } from "@oscharko-dev/keiko-
 import type { HarnessLimits } from "@oscharko-dev/keiko-contracts/runtime/harness";
 import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { chatToolTurnLimits } from "./chat-tool-turn-budget.js";
-import { assertFinishedAssistantAnswer } from "./assistant-response.js";
+import { assistantAnswerCut } from "./assistant-response.js";
 import { chatTurnDeadlineSignal, isChatTurnDeadlineReason } from "./chat-tool-turn-deadline.js";
 import {
   chatToolTurnEnd,
@@ -129,6 +129,7 @@ import {
   type GatewayCallRequest,
   type NormalizedResponse,
   type GatewayStreamChunk,
+  ProviderOutputExhaustedError,
 } from "@oscharko-dev/keiko-model-gateway";
 import {
   isToolCallingVerificationFresh,
@@ -140,6 +141,7 @@ import {
   type ChatToolBatchProgress,
   type ChatToolExchange,
   type ChatToolTurnEnd,
+  type ChatCutAnswerReason,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ToolConsumerContext } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import {
@@ -2057,7 +2059,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     this.chargeUsage(response);
     if (response.toolCalls.length === 0) {
       // Check synthesis while the turn can still answer from its settled exchanges.
-      assertFinishedAssistantAnswer(response);
+      const cut = this.answerCut(response, request.modelId);
       const answer: NormalizedResponse = {
         ...response,
         usage: {
@@ -2066,7 +2068,9 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
           completionTokens: this.completionTokens,
         },
       };
-      if (this.correctAnswer(answer, request)) return undefined;
+      // A cut answer is kept as it is: a correction round cannot complete it.
+      if (cut !== undefined) this.detectClaims(answer, request);
+      else if (this.correctAnswer(answer, request)) return undefined;
       this.settleClaimNotice(answer);
       return this.knowledgeAnswer(answer);
     }
@@ -2083,6 +2087,24 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     await this.offerBatchDrafts(prepared.toolCalls);
     this.correctedSinceProgress = false;
     return undefined;
+  }
+
+  /**
+   * A cut answer is kept only where its text is all the turn has to show. After settled calls the
+   * turn answers from their receipts (#4355), and a cut correction leaves the finished answer
+   * standing; both are refused here with the true reason.
+   */
+  private answerCut(
+    response: NormalizedResponse,
+    modelId: string,
+  ): ChatCutAnswerReason | undefined {
+    const cut = assistantAnswerCut(response, modelId);
+    if (
+      cut !== undefined &&
+      (this.uncorrectedAnswer !== undefined || this.transcriptExchangeCount() > 0)
+    )
+      throw new ProviderOutputExhaustedError(modelId);
+    return cut;
   }
 
   /** What the turn's tools may read of it: the model it runs on and the sources `[n]` designates. */
@@ -2213,14 +2235,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     this.correction = { role: "system", content: correction.content };
     const kinds = correction.logs.map((log) => log.correctionKind);
     this.correctionWithoutTools = !correctionRoundOffersTools(kinds);
-    this.claimedKinds = correction.logs.flatMap((log) =>
-      log.correctionKind === "announced-create" ||
-      log.correctionKind === "tool-call-as-text" ||
-      log.correctionKind === "approval-not-requested" ||
-      log.correctionKind === "report-download-missing"
-        ? [log.correctionKind]
-        : [],
-    );
+    this.claimedKinds = claimKinds(correction.logs);
     for (const log of correction.logs)
       recordChatToolTurnCorrected(processServerLogSink(), {
         correlationId: this.options.correlationId,
@@ -2229,6 +2244,14 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
         ...log,
       });
     return true;
+  }
+
+  /** The same claim check for an answer no correction round follows: it is only marked. */
+  private detectClaims(answer: NormalizedResponse, request: GatewayCallRequest): void {
+    const correction = this.answerCorrection(answer, request);
+    if (correction === undefined) return;
+    this.claimContext = this.detectionContext(request);
+    this.claimedKinds = claimKinds(correction.logs);
   }
 
   /** What the person and the turn already said: a key named there is not a claimed creation. */
@@ -2546,5 +2569,20 @@ export function bindChatToolCatalog<Consumer extends CatalogConsumer>(options: {
   return createCatalogToolBinder(
     retained === undefined ? input : withoutWritesAfterGitHub(input, retained),
     runtime,
+  );
+}
+
+type ClaimKind =
+  "announced-create" | "tool-call-as-text" | "approval-not-requested" | "report-download-missing";
+
+/** The corrections that name an effect the answer claims; the Chat marks such a claim. */
+function claimKinds(logs: readonly AnswerCorrectionLog[]): readonly ClaimKind[] {
+  return logs.flatMap(({ correctionKind }) =>
+    correctionKind === "announced-create" ||
+    correctionKind === "tool-call-as-text" ||
+    correctionKind === "approval-not-requested" ||
+    correctionKind === "report-download-missing"
+      ? [correctionKind]
+      : [],
   );
 }

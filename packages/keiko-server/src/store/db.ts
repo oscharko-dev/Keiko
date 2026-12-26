@@ -83,6 +83,7 @@ import type {
   WorkspaceTrustRecordRow,
   WorkspaceTrustRecordRowInput,
   ChatMessagePage,
+  CutQuestion,
 } from "./types.js";
 import { newReferenceId } from "../reference-id.js";
 import { runMigrations, SCHEMA_VERSION } from "./schema.js";
@@ -125,6 +126,7 @@ import {
   visitGatewayMessageUnits as sqlVisitGatewayMessageUnits,
   chatHistoryRevision as sqlChatHistoryRevision,
   listMessagePage as sqlListMessagePage,
+  listCutQuestions as sqlListCutQuestions,
   listMessagesLimited as sqlListMessagesLimited,
   listMessagesPrefixLimited as sqlListMessagesPrefixLimited,
   linkAssistantToClientTurn as sqlLinkAssistantToClientTurn,
@@ -922,7 +924,12 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       return limit === undefined ? sqlListChats(db, path) : sqlListChatsLimited(db, path, limit);
     },
     listChatHistory: (projectPath, limit, cursor) =>
-      sqlListChatHistory(db, canonicalProjectPathKey(projectPath), limit, cursor),
+      sqlListChatHistory(
+        db,
+        projectPath === undefined ? undefined : canonicalProjectPathKey(projectPath),
+        limit,
+        cursor,
+      ),
     findChatById: (id: string): Chat | undefined => sqlFindChatById(db, id),
     replayChatCreation: (intent): Chat | undefined => {
       const canonical = { ...intent, projectPath: canonicalProjectPathKey(intent.projectPath) };
@@ -968,6 +975,8 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       limit: number,
       beforeId?: string,
     ): ChatMessagePage | undefined => sqlListMessagePage(db, chatId, limit, beforeId),
+    listCutQuestions: (chatId: string, beforeId: string): readonly CutQuestion[] =>
+      sqlListCutQuestions(db, chatId, beforeId),
     listMessagesPrefix: (chatId: string, limit: number): readonly ChatMessage[] =>
       sqlListMessagesPrefixLimited(db, chatId, limit),
     listGatewayMessages: (

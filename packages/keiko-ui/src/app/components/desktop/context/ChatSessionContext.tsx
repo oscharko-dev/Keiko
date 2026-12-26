@@ -9,6 +9,7 @@ type ChatSessionActionKeys =
   | "sayBrowserWait"
   | "clearNotice"
   | "setDraft"
+  | "noteDraft"
   | "setSelectedModel"
   | "openNewChat"
   | "openProject"
@@ -74,6 +75,7 @@ interface ChatSessionProviderProps {
 export function ChatSessionProvider({ value, children }: ChatSessionProviderProps): ReactNode {
   const actions = useMemo<ChatSessionActions>(
     () => ({
+      noteDraft: value.noteDraft,
       setDraft: value.setDraft,
       setSelectedModel: value.setSelectedModel,
       openNewChat: value.openNewChat,
@@ -116,6 +118,7 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       value.sayBrowserWait,
       value.clearNotice,
       value.setDraft,
+      value.noteDraft,
       value.setSelectedModel,
       value.openNewChat,
       value.openProject,
@@ -202,6 +205,7 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       loadEarlierMessages: value.loadEarlierMessages,
       error: value.error,
       notice: value.notice,
+      attachmentWarning: value.attachmentWarning,
       latestGrounded: value.latestGrounded,
       pendingAttachments: value.pendingAttachments,
       lastSentDocuments: value.lastSentDocuments,
@@ -234,6 +238,7 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       value.loadEarlierMessages,
       value.error,
       value.notice,
+      value.attachmentWarning,
       value.latestGrounded,
       value.pendingAttachments,
       value.lastSentDocuments,

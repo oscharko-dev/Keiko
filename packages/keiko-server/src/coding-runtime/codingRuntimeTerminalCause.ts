@@ -132,5 +132,6 @@ export function terminalFailureErrorKind(
   if (failure.failureCode === "envelope-duration-exhausted") return "timeout";
   if (failure.failureCode === "provider-unavailable") return "unavailable";
   if (failure.failureCode === "runtime-failed") return "internal";
-  return failure.modelCallFailure === "turn-rejected" ? "validation-failed" : "unavailable";
+  const refused = ["turn-rejected", "context-overflow"].includes(failure.modelCallFailure ?? "");
+  return refused ? "validation-failed" : "unavailable";
 }

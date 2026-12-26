@@ -1,46 +1,50 @@
 "use client";
 import type { ReactNode } from "react";
 import type { CodingWorkbenchRefusedProjectAgent } from "@oscharko-dev/keiko-contracts";
-import type { CodingWorkbenchRuntimeSseEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import { CodingRunContextNotice } from "./CodingRunContextNotice";
-import {
-  useCodingWorkbenchTranslate,
-  type CodingWorkbenchTranslate,
-} from "./coding-workbench-i18n";
+import { CodingRunAgentNotice, type CodingRunAgentNoticeProps } from "./CodingRunAgentNotice";
+import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 
 const REASONS = ["restriction", "reserved-name", "invalid-name", "limit", "unreadable"] as const;
 
-/** Names the project's agents the run does not offer, grouped by cause, each with its next step. */
+const UNSUPPORTED_KINDS = ["agent", "command", "skill"] as const;
+
+// Everything a run on this computer leaves out of the project, in one sentence per kind.
+function unsupportedText(
+  items: readonly CodingWorkbenchRefusedProjectAgent[],
+  t: CodingWorkbenchTranslate,
+): string {
+  const lists = UNSUPPORTED_KINDS.map((kind) => {
+    const names = items.filter((item) => (item.kind ?? "agent") === kind).map((item) => item.name);
+    if (names.length === 0) return "";
+    return t(`codingWorkbench.projectItems.${kind}`, { names: names.join(", ") });
+  }).filter((sentence) => sentence.length > 0);
+  if (lists.length === 0) return "";
+  return t("codingWorkbench.projectItems.unsupported", { items: lists.join(" ") });
+}
+
+/** Names what the run does not offer of the project, grouped by cause, each with its next step. */
 export function refusedProjectAgentsText(
   agents: readonly CodingWorkbenchRefusedProjectAgent[],
   t: CodingWorkbenchTranslate,
 ): string {
-  return REASONS.map((reason) => {
+  const sentences = REASONS.map((reason) => {
     const names = agents.filter((agent) => agent.reason === reason).map((agent) => agent.name);
     if (names.length === 0) return "";
     return t(`codingWorkbench.projectAgents.${reason}`, { names: names.join(", ") });
-  })
+  });
+  const unsupported = agents.filter((agent) => agent.reason === "unsupported");
+  return [unsupportedText(unsupported, t), ...sentences]
     .filter((sentence) => sentence.length > 0)
     .join(" ");
 }
 
 /** The one calm notice for the displayed run: nothing failed, the run goes on without them. */
-export function CodingRunProjectAgentsNotice({
-  runId,
-  events,
-}: {
-  readonly runId: string | undefined;
-  readonly events: readonly CodingWorkbenchRuntimeSseEvent[];
-}): ReactNode {
-  const t = useCodingWorkbenchTranslate();
-  const fact = events.findLast(
-    (event) =>
-      runId !== undefined &&
-      event.runId === runId &&
-      event.kind === "runtime-event" &&
-      event.eventKind === "native-project-agents-refused",
+export function CodingRunProjectAgentsNotice(props: CodingRunAgentNoticeProps): ReactNode {
+  return (
+    <CodingRunAgentNotice
+      {...props}
+      eventKind="native-project-agents-refused"
+      textOf={(facts, t) => refusedProjectAgentsText(facts.refusedProjectAgents ?? [], t)}
+    />
   );
-  const agents = fact?.kind === "runtime-event" ? (fact.refusedProjectAgents ?? []) : [];
-  const text = agents.length === 0 ? undefined : refusedProjectAgentsText(agents, t);
-  return <CodingRunContextNotice text={text} />;
 }

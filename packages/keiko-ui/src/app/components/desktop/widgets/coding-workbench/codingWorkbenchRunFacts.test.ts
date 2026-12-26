@@ -355,91 +355,23 @@ describe("native physical retry facts", () => {
 // A Build run that settled successfully without one tool call answered in words only. Plan answers
 // without edits by design, a run with any tool did its work, and a feed that lost turns or belongs
 // to another run proves nothing.
+// FU-1221-08.1: the server proves and stores the fact; the window only says what is stored.
 describe("answeredWithoutTools", () => {
-  // The picker is the agent of the next turn and is free once a run settles; only the run's own
-  // agent says what the settled run was.
-  function stateOf(
-    run: CodingWorkbenchRuntimeSnapshot,
-    picker: CodingWorkbenchRuntimeState["agent"] = "build",
-  ): CodingWorkbenchRuntimeState {
+  function stateOf(run: CodingWorkbenchRuntimeSnapshot): CodingWorkbenchRuntimeState {
     return {
       ...createInitialCodingWorkbenchRuntimeState(),
-      agent: picker,
       run: { status: "ready", value: run, error: null },
     };
   }
 
-  const succeeded = snapshot({ state: "succeeded", agent: "build" });
-  // The feed is read after the run settled unless a test says otherwise.
-  const settledNoTools = (
-    state: CodingWorkbenchRuntimeState,
-    activity: Parameters<typeof answeredWithoutTools>[1],
-  ): boolean => answeredWithoutTools(state, activity, true);
-
-  it("is false while the feed was not read after the run settled, however empty it is", () => {
-    expect(answeredWithoutTools(stateOf(succeeded), feed([[]]), false)).toBe(false);
-    expect(answeredWithoutTools(stateOf(succeeded), feed([[]]), true)).toBe(true);
+  it("is true for a succeeded run the server stored as having used no tool", () => {
+    const run = snapshot({ state: "succeeded", noToolsUsed: true });
+    expect(answeredWithoutTools(stateOf(run))).toBe(true);
   });
 
-  it("is true for a succeeded Build run whose whole feed holds no tool", () => {
-    expect(settledNoTools(stateOf(succeeded), feed([[], []]))).toBe(true);
-  });
-
-  it("follows the run's agent, not the picker, in both directions", () => {
-    expect(settledNoTools(stateOf(succeeded, "plan"), feed([[]]))).toBe(true);
-    const planRun = snapshot({ state: "succeeded", agent: "plan" });
-    expect(settledNoTools(stateOf(planRun, "build"), feed([[]]))).toBe(false);
-  });
-
-  it("is false for a custom agent and for a run that reports no agent", () => {
-    expect(
-      settledNoTools(stateOf(snapshot({ state: "succeeded", agent: "reviewer" })), feed([[]])),
-    ).toBe(false);
-    expect(settledNoTools(stateOf(snapshot({ state: "succeeded" })), feed([[]]))).toBe(false);
-  });
-
-  it("is false once any turn used a tool, whatever the tool did", () => {
-    expect(settledNoTools(stateOf(succeeded), feed([[], [tool("keiko_read", "failed")]]))).toBe(
-      false,
-    );
-  });
-
-  it("is false when signals were dropped, whose tools would be missing from the feed", () => {
-    expect(settledNoTools(stateOf(succeeded), { ...feed([[]]), droppedEventCount: 2 })).toBe(false);
-  });
-
-  it("is false when the run planned, because a plan tool becomes a plan and not a tool", () => {
-    const planned = {
-      ...feed([[]]),
-      plan: {
-        revision: 1,
-        anchorMessageId: "msg",
-        updatedAt: STARTED,
-        steps: [],
-        truncated: false,
-      },
-    } as AvailableCodingSafeActivityFeed;
-    expect(settledNoTools(stateOf(succeeded), planned)).toBe(false);
-  });
-
-  it.each(["running", "failed", "cancelled", "paused"] as const)(
-    "is false for a run in state %s",
-    (state) => {
-      expect(settledNoTools(stateOf(snapshot({ state, agent: "build" })), feed([[]]))).toBe(false);
-    },
-  );
-
-  it("is false without a feed of this run, without a turn, or with a feed that lost turns", () => {
-    expect(settledNoTools(stateOf(succeeded), null)).toBe(false);
-    expect(settledNoTools(stateOf(succeeded), feed([[]], "run-other"))).toBe(false);
-    expect(settledNoTools(stateOf(succeeded), feed([]))).toBe(false);
-    expect(settledNoTools(stateOf(succeeded), { ...feed([[]]), truncated: true })).toBe(false);
-    expect(
-      settledNoTools(stateOf(succeeded), {
-        schemaVersion: "1",
-        availability: "unavailable",
-      } as never),
-    ).toBe(false);
+  it("is false for a succeeded run without that fact, and for no run", () => {
+    expect(answeredWithoutTools(stateOf(snapshot({ state: "succeeded" })))).toBe(false);
+    expect(answeredWithoutTools(createInitialCodingWorkbenchRuntimeState())).toBe(false);
   });
 });
 

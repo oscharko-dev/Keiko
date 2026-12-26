@@ -561,12 +561,21 @@ failed turn, its runtime stopped and its changes kept in the task workspace, and
 `refusalReasonCode`. The bounds are fixed: every refused attempt resends the run's growing context,
 so a loop spends tokens and time on nothing.
 
+**A used-up budget ends a run that goes on asking** (#4905). A budget does not refill within a run.
+Fifteen refusals in a row for a used-up tool-call, patch or CI repair budget, with no admitted call
+between, settle the run `failed` with `authority-budget-exceeded`; the escalation line carries
+`refusalClass: budget-exhausted`. A repair refusal for another cause does not count.
+
 **A pause holds a run's calls; it never fails them** (#4698 R10). A model call or a governed tool
 call that reaches a paused run waits at one place, the run authority's pause hold, and books
 nothing while it waits. Resume lets it through the ordinary admission; Stop or any other exit from
 the pause makes that admission refuse it; a caller that leaves ends its wait. A pause is the
-person's choice, so it is never counted as a failed turn. The hold ends when the run's own time
-limit runs out: a pause never extends the authority the person accepted. Every runtime-side bound
+person's choice, so it is never counted as a failed turn. A pause does not use up the run's working
+time: every limit of the run's duration moves by the time it was paused, at most 24 hours in all, and
+grants no further action or budget. A tool's wait for a person's decision, such as script trust, stops
+the same clock; work of the run that goes on beside it is not counted for that time either, within
+the same upper limit and the same call budgets. The runtime limit of a CI repair, which follow-up
+runs share, still counts wall time. The hold ends when the run's time limit, moved so, runs out. Every runtime-side bound
 on a call the pause may hold (the generated tool clients, the policy and approval asks, OpenCode's
 provider header wait) outlasts the longest hold through one rule, `outlastingPauseHold`, so the
 server and never the client ends a held call.
@@ -2157,7 +2166,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   Markdown items and the `opencode.json` agents and commands below, and plugins only through the
   operator's digest-pinned registry (below), never through repository text.
 - **Markdown-only repository items are admitted one by one as sanitized copies (#3903).** The
-  native profile (only; the mapped profiles keep their behaviour) reads the workspace's custom
+  native profile (only; a mapped run learns no more than which items it cannot offer) reads the workspace's custom
   agents (`.opencode/agents/*.md`, `.opencode/agent/*.md`), custom commands
   (`.opencode/commands/*.md`, `.opencode/command/*.md`) and skills
   (`.opencode/skills/<name>/SKILL.md`, `.opencode/skill/<name>/SKILL.md`,
@@ -2256,7 +2265,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     indexes stay out; MCP servers come from the operator's registry (below).
   - **Operator switch and evidence.** `KEIKO_CODING_REPOSITORY_ITEMS_ENABLED` is on by default;
     `true` keeps it, and `false` or any other value disables it (an unrecognised value fails
-    closed to off). Each native launch records one body-free
+    closed to off). Each launch records one body-free
     `coding-runtime.repository-items.admitted` line under the run's correlation id: `disabled`,
     `unavailable` (no secure read, no listing, a workspace switch), `empty`, `completed` or
     `failed` (cancelled, deadline, write failure, exception, at `warn` with the closed error kind
@@ -2288,7 +2297,13 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     an agent is passed to the runtime only for one of its built-in agents or an agent this run
     admitted: an override alone would define a bare agent, and would bring a refused one back without
     its restrictions. The person is told once per run which agents it does not offer, by name and one
-    of five closed causes (`native-project-agents-refused`); the Activity Log keeps counts. A
+    of six closed causes (`native-project-agents-refused`); the Activity Log keeps counts. The
+    mapped profiles (Windows and Linux) take no agent, command or skill of the project: there Keiko
+    only reads which ones it defines, copies nothing, and the same notice names up to 32 of each kind
+    as `unsupported`. The Windows reader lists no folder, and it may be absent or refused, so there
+    the server lists the few item folders itself, for these names alone (ADR-0163 D5). The run's
+    snapshot repeats both once-per-run facts about agents, so that a reload during or after the run
+    still finds them until Keiko itself is restarted. A
     Markdown item wins over a configuration entry of the same name; the configuration entry is
     refused as a duplicate. The real-binary suite proves the configuration's agents and commands
     list and run while none of its plugins, providers or MCP servers load.
@@ -2398,12 +2413,16 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   serves: the one gateway-bound provider declares the gateway's coding-capable models beside the
   run's alias (`opencodeNativeAgentModels.ts`), the server-owned `agents` setting carries the
   `agents`/`agent` overrides of the user's global and the project's configuration that name one
-  of them, an agent file keeps a `model` that names one, and every other model is refused and
-  counted (the agent keeps the run's model). The gateway resolves such a request against that
+  of them, an agent file keeps a `model` that names one, and every other model is refused
+  and counted. The agent then keeps the run's model, or the served one another setting gives it, never silently: the run's one
+  `native-agent-models-refused` event names each such agent, the model it asks for (left out when
+  the text is no plain model name or looks like a credential) and the model it runs on, and the
+  Workbench shows it as one calm notice with the next step. A setting for an agent the run does not
+  have is only counted. Standalone OpenCode 2.5.1 fails such a subagent instead (`Model unavailable`, measured 2026-12-24). The gateway resolves such a request against that
   model's own profile (bounds, accounting, provider) under the run's capability and prompt budget;
   the run's own upstream id and any model it does not serve stay refused on the runtime lane.
-  `coding-runtime.agent-models.bound` records the offered model and configured/refused override
-  counts. The browser learns what it may
+  `coding-runtime.agent-models.bound` records the offered model, configured/refused override
+  and replaced-model agent counts, never a name. The browser learns what it may
   offer from the readiness read it already performs before a start: `selectableAgents` (always
   carrying `build`) is computed from the composed tool profile through `openCodeSelectableAgents`,
   and the contract validator refuses an absent, duplicated, unknown or `build`-less list. The
@@ -2650,8 +2669,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   with the same guidance as a declined governed ask (ADR-0124 D6). A missing, failed or oversized
   policy answer denies the action. Reads and planning are allowed in every mode (ADR-0124 D1).
 - **What the human sees.** A native ask carries a closed label (`native-shell`, `native-edit`,
-  `native-egress`, `native-execute`) on the permission request and the agent's own command line,
-  paths or address on the authenticated approval-review channel (`nativeAction`), never on the
+  `native-egress`, `native-execute`) on the permission request and the agent's own command line, the
+  exact change of its files, the paths or the address on the authenticated approval-review channel (`nativeAction`), never on the
   runtime snapshot, the SSE projection or the Activity Log.
 - **The shell sees no Keiko secret.** The same plugin registers `shell.create.before` and removes
   the server password and every `KEIKO_*` binding from the environment of every shell the agent
@@ -3189,7 +3208,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   carry a closed `native-*` command label. The run pauses for the human like any ask, and approve
   or deny settle through the permission port alone, with no Keiko authority minted or declined.
   The Workbench enables Approve only once the authenticated review channel shows the action's own
-  command, paths or address. An ask the orchestrator cannot challenge is recorded as
+  command, address or, for an edit, the exact change of every file. An ask the orchestrator cannot challenge is recorded as
   `coding-runtime.event.dropped` with `challenge-invalid` instead of vanishing.
 - **The policy hook never clips authority input.** A permission request whose resource list
   exceeds the bounds (64 resources, 2,048 characters each) or holds a non-string is denied in the
@@ -3215,8 +3234,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   names no tool invocation cannot be recognised again and is charged on its own, so such checks can
   only spend the budget faster. A proposed edit also reserves patch bytes on the same reservation
   (PR #4064 audit: native writes were charged no patch bytes at all): the producer attaches its own
-  unified diff of the edit to the permission check (`files[].patch` for `edit` and `write`, `diff`
-  for `patch`), the plugin forwards only its UTF-8 size (`patchBytes`), and a budget it would exceed
+  unified diff of the edit to the permission check (`files[].patch`; an older `patch` tool named it
+  `diff`), the plugin forwards its UTF-8 size (`patchBytes`), and a budget it would exceed
   refuses the edit before the runtime writes. That is the measure the mapped path charges for a
   materialized patch. An edit the producer attached no diff to cannot apply (no match, or an
   ambiguous one) and spends only its call; a diff the plugin cannot measure is a malformed ask and
@@ -3224,6 +3243,38 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   tool-call budget and the command policy, and the files it changes are not counted in patch
   bytes. A refused, revoked, expired, exhausted or aborted action is denied and
   recorded as `authority-refused` or `cancelled`; a wiring without the owner refuses every action.
+- **An edit is approved as the change it is, not as a file name.** Beside the size the plugin
+  forwards the producer's diff itself (`changes`: file, kind of change and text) and the digest of
+  every named file, or its absence, at that moment (`base`). The policy accepts the diff only when
+  its bytes are the measured ones, and the approval review shows it file by file, complete, on the
+  authenticated channel; the Activity Log keeps the counts and sizes only. Every line of the diff
+  stays in its place: a credential is replaced inside its line (`masked` says so), invisible and
+  reordering characters and spaces that only look like one are written out as code points, and only
+  the producer's file header is dropped, which can hold an absolute path. The diff of `write` leaves
+  out a byte order mark at the start of the content, so the plugin notes it from the call
+  (`byteOrderMark`): a new file shows it on its first line, an existing file without one is not
+  asked about. A digest of the raw change belongs to the ask, so two
+  different changes never share one question. An edit that would have to be asked but cannot be
+  shown as a whole (it does not apply, or it is larger than the governed patch, or it names more
+  files than one review holds) is refused at once as `nothing-to-review`, with a message that tells
+  the model how to go on. The one edit asked about without a change is the removal of a worktree:
+  it names a directory, which no file tool can edit, and its card says that a folder is deleted.
+- **A session that moved names its files from its own directory.** OpenCode names a file relative to
+  the directory the asking session works in, and `session_move` can change that directory inside the
+  workspace. The plugin sends it with the ask (`directory`), and the server rewrites the names of an
+  edit or a read and the place of a search once, on arrival (`opencodeNativeSessionDirectory.ts`),
+  before the policy judges, the card shows and the disk check compares them. A name that leaves the
+  workspace stays outside and is refused as before.
+- **The approved change is compared with its files twice.** OpenCode computes the new content before
+  it asks and does not read the file again before it writes. Before the question the server
+  therefore compares the named files with the digests the plugin sent and the old side of every hunk
+  with the file on disk; a file that is to be created, or the target of a move, must not exist yet.
+  A file that changed or can no longer be read is refused as `file-changed`. A place that is already
+  taken, a change that does not fit its file, a file that is no UTF-8 text and every change of the
+  `patch` tool, whose diff leaves out the common indentation, are refused as `nothing-to-review`;
+  the decision line names which it was (`editRefusal`). After the approval the digests are compared again, and
+  an edit whose file differs is refused as `file-changed` and nothing is written. The mapped profile
+  keeps its governed changeset approval unchanged.
 - **A selected private skill reaches every productive dispatch.** The Markdown skill pinned on a
   Coding conversation (#4025) is bound to the run's task turn when the run begins, through the
   conversation store's existing immutable turn binding. The coding gateway route resolves that
@@ -3391,7 +3442,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
 - **A live native run's newest turn can be undone and restored by the human (B3, S04).** The
   Changes panel offers _Undo last request_ and _Restore changes_, each behind a confirmation, through
   `POST /api/coding-workbench/runtime/runs/:runId/revert` (`action` `undo` or `restore`; `GET` on
-  the same route reads counts only). The coordinator admits it like a follow-up (app session,
+  the same route reads counts only; on Windows, whose runs record no snapshots, its answer states
+  `unavailable: "windows"`, and the Workbench says after a turn that Git reports as changed that
+  there is no Undo). The coordinator admits it like a follow-up (app session,
   observed revision, one-use request id, a running or paused run) and the dispatcher revalidates
   the live authority as an operator admission, which a paused run passes; the click is the approval
   in every mode, and only the runtime's own snapshots write files, inside the task workspace. An

@@ -18,6 +18,7 @@ import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchRevertRefusalReason,
   CodingWorkbenchRetryWidenedField,
   CodingWorkbenchRuntimeStartFailureCode,
   CodingWorkbenchRuntimeQuestionsChannelPayload,
@@ -46,6 +47,7 @@ import {
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { codingUndoUnavailable } from "./codingRuntimeRevert.js";
 import { unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { unpairedCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import { unpairedCodingWorkbenchRuntimeMcpChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
@@ -449,15 +451,28 @@ function failureStatus(failureCode: CodingWorkbenchRuntimeStartFailureCode): num
   return CONFLICT_START_FAILURES.has(failureCode) ? 409 : 400;
 }
 
+interface FailureDetails {
+  readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure | undefined;
+  readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason | undefined;
+  readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField | undefined;
+  readonly slotHold?: CodingWorkbenchSlotHold | undefined;
+  readonly unprotectedReason?: CodingWorkbenchUnprotectedReason | undefined;
+  readonly revertRefusalReason?: CodingWorkbenchRevertRefusalReason | undefined;
+}
+
 function failureResult(
   failureCode: CodingWorkbenchRuntimeStartFailureCode,
   correlationId?: string,
-  issueBindingFailure?: CodingWorkbenchIssueBindingFailure,
-  modelRefusalReason?: CodingWorkbenchModelRefusalReason,
-  widenedSelectionField?: CodingWorkbenchRetryWidenedField,
-  slotHold?: CodingWorkbenchSlotHold,
-  unprotectedReason?: CodingWorkbenchUnprotectedReason,
+  details: FailureDetails = {},
 ): RouteResult {
+  const {
+    issueBindingFailure,
+    modelRefusalReason,
+    widenedSelectionField,
+    slotHold,
+    unprotectedReason,
+    revertRefusalReason,
+  } = details;
   const status = failureStatus(failureCode);
   return {
     status,
@@ -475,6 +490,7 @@ function failureResult(
       ...(slotHold === undefined ? {} : { slotHold }),
       ...(unprotectedReason === undefined ? {} : { unprotectedReason }),
       ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
+      ...(revertRefusalReason === undefined ? {} : { revertRefusalReason }),
     },
   };
 }
@@ -709,17 +725,17 @@ function runtimeMutationResult(
   // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
   const hold = result.failureCode === "active-run-conflict" ? result.slotHold : undefined;
   logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result), hold);
-  return failureResult(
-    result.failureCode,
-    ctx.correlationId,
-    result.issueBindingFailure,
-    result.modelRefusalReason,
-    result.widenedSelectionField,
-    hold,
-    result.failureCode === "unprotected-choice-required"
-      ? unguardedStartReason(result.runId ?? ctx.correlationId)
-      : undefined,
-  );
+  return failureResult(result.failureCode, ctx.correlationId, {
+    issueBindingFailure: result.issueBindingFailure,
+    modelRefusalReason: result.modelRefusalReason,
+    widenedSelectionField: result.widenedSelectionField,
+    slotHold: hold,
+    unprotectedReason:
+      result.failureCode === "unprotected-choice-required"
+        ? unguardedStartReason(result.runId ?? ctx.correlationId)
+        : undefined,
+    revertRefusalReason: result.revertRefusalReason,
+  });
 }
 
 function refuseMutationBody(
@@ -1173,6 +1189,7 @@ export const handleCodingRuntimeRevertState = runChannelProjection(
   async ({ operations, runId }, _ctx, deps) => ({
     revert: await operations.revertState(runId),
     git: await settledTurnGit(operations, deps, runId),
+    unavailable: codingUndoUnavailable(),
   }),
 );
 
@@ -1381,7 +1398,8 @@ export const handleCodingRuntimeMemories = runChannelProjection(
  * they are not shown (ADR-0129 D1) — and the paths are model-selected, so like the research ask
  * they may not ride the general runtime snapshot or the SSE projection (#2644). An unpaired caller
  * receives the one constant content-free payload BEFORE any run resolution, so this route is never
- * an existence oracle (ADR-0141 D6). Patch bytes, file bodies and model prose are not carried.
+ * an existence oracle (ADR-0141 D6). A native edit carries its exact change here, and only here; a
+ * governed one carries paths and counts. Model prose is not carried.
  */
 export const handleCodingRuntimeApprovalReview = runChannelProjection(
   unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload,

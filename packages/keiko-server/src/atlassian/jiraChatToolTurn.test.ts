@@ -429,6 +429,8 @@ const scriptedFinalAnswer = vi.hoisted(() => ({
   callInToollessRound: false,
   /** Runs once, just before the turn's final answer, e.g. to leave a marker an earlier leg stored. */
   beforeAnswer: undefined as (() => void) | undefined,
+  /** Cuts the nth final answer at the model's length limit (#4885); 0 cuts none. */
+  cutAnswer: 0,
 }));
 function finalAnswer(response: NormalizedResponse): NormalizedResponse {
   const before = scriptedFinalAnswer.beforeAnswer;
@@ -437,7 +439,10 @@ function finalAnswer(response: NormalizedResponse): NormalizedResponse {
   const content = scriptedFinalAnswer.next;
   scriptedFinalAnswer.next = scriptedFinalAnswer.after;
   scriptedFinalAnswer.after = undefined;
-  return content === undefined ? response : { ...response, content };
+  const cut = scriptedFinalAnswer.cutAnswer === 1;
+  if (scriptedFinalAnswer.cutAnswer > 0) scriptedFinalAnswer.cutAnswer -= 1;
+  const scripted = content === undefined ? response : { ...response, content };
+  return cut ? { ...scripted, finishReason: "length" } : scripted;
 }
 /** The round that carries a claimed-action correction offers no tool; a hostile model calls one anyway. */
 function answerWithoutCatalog(
@@ -2356,6 +2361,55 @@ describe.each([false, true])(
     );
   },
 );
+
+/** One turn whose model claims a creation and is cut on the nth final answer. */
+async function sendCutClaim(
+  stream: boolean,
+  cutAnswer: number,
+  readFirst = cutAnswer > 1,
+): Promise<ReturnType<typeof fixture>> {
+  scriptedFinalAnswer.next = "I created the Epic REQ-1 for you.";
+  scriptedFinalAnswer.after = "Nothing was";
+  scriptedFinalAnswer.cutAnswer = cutAnswer;
+  try {
+    // Without a settled call the cut text is all the turn has; after one, its correction is cut.
+    const f = fixture(false, undefined, true, readFirst ? false : 0);
+    const send = stream ? handleSendDesktopChatStream : handleSendDesktopChat;
+    const pending = send(
+      sendContext(f, `cut-claim-${String(stream)}-${String(cutAnswer)}`),
+      f.deps,
+    );
+    void pending.catch(() => undefined);
+    if (readFirst) await awaitReadGrantedForWrite(f);
+    await pending;
+    return f;
+  } finally {
+    scriptedFinalAnswer.next = undefined;
+    scriptedFinalAnswer.after = undefined;
+    scriptedFinalAnswer.cutAnswer = 0;
+  }
+}
+
+describe.each([false, true])("a claim in a turn cut at the length limit (stream=%s)", (stream) => {
+  it.each([
+    // The cut answer itself claims: it is kept, marked, and gets no correction round.
+    ["answer", 1, false, 1, 0],
+    // The cut CORRECTION dispatched nothing: it is refused and the finished answer stands.
+    ["correction", 2, true, 0, 1],
+    ["correction of a turn without a call", 2, false, 0, 1],
+  ] as const)(
+    "marks the claim when the %s is cut",
+    async (_cut, nth, readFirst, records, corrections) => {
+      vi.mocked(recordChatToolTurnCorrected).mockClear();
+      const f = await sendCutClaim(stream, nth, readFirst);
+      const [user, assistant] = f.deps.store.listMessages(f.chatId);
+      expect(assistant?.content).toBe("I created the Epic REQ-1 for you.");
+      expect(user?.toolTranscript?.claimNotice).toBe("no-jira-create");
+      expect(user?.toolTranscript?.cutAnswers ?? []).toHaveLength(records);
+      expect(vi.mocked(recordChatToolTurnCorrected)).toHaveBeenCalledTimes(corrections);
+    },
+  );
+});
 
 // #4355 AC4: the marker describes the turn's FINAL answer. A marker an earlier leg of the same turn
 // stored never outlives a final answer that no longer claims the effect, the claim check reads the
@@ -5594,14 +5648,14 @@ it.each([false, true])(
     expect(f.requests()).toBe(1);
     const [user, assistant] = f.deps.store.listMessages(f.chatId);
     expect(user?.toolTranscript?.turnEnd).toMatchObject({
-      reason: "model-failure",
+      reason: "output-exhausted",
       readCount: 1,
       answer: chatTurnEndAnswerFingerprint(assistant?.content ?? ""),
     });
     expect(assistant?.content).toContain("Reads completed: 1.");
     expect(assistant?.content).not.toContain("Incomplete synthesis");
     expect(vi.mocked(recordChatToolTurnEnded).mock.calls.map(([, input]) => input.reason)).toEqual([
-      "model-failure",
+      "output-exhausted",
     ]);
     if (stream) expect(response.body()).toContain("event: done");
     else expect(result).toMatchObject({ status: 200 });

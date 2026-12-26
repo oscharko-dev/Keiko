@@ -1,3 +1,4 @@
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { conversationForGatewayWithCompaction } from "./conversation-compaction.js";
 import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
@@ -1126,3 +1127,154 @@ function sourceBoundary(source: readonly ChatMessage[]): string {
   if (last === undefined) throw new TypeError("Missing source boundary");
   return last.id;
 }
+
+// The messages rebuilt from a record's source spans carry the cut record of their question.
+it.each([
+  ["with its question", 0],
+  ["without its question", 1],
+])("sends the cut note for a turn rebuilt from durable coverage %s (#4885)", async (_c, from) => {
+  const history = createInMemoryUiStore();
+  const path = mkdtempSync(join(tmpdir(), "keiko-summary-cut-"));
+  history.createProject(path, "Summary fixture");
+  const chatId = history.createChat(path, "Summary fixture", MODEL_ID).id;
+  const said = "Decision: drop table Q7-42.";
+  const rows = [
+    ["user", "What now?"],
+    ["assistant", said],
+  ] as const;
+  const source = rows.map(([role, content], index) =>
+    history.createMessage({
+      chatId,
+      role,
+      content,
+      timestamp: index + 1,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    }),
+  );
+  history.updateChatToolTranscript(
+    source[0]?.id ?? "",
+    { kind: "answer-cut", cut: { reason: "length", answer: chatTurnEndAnswerFingerprint(said) } },
+    "cut",
+  );
+  const calls: GatewayRequest[] = [];
+  try {
+    await enrichChatCompactionWithModelSummary(
+      { ...deps(createInMemoryEvidenceStore(), structuredSummaryModel(calls)), store: history },
+      {
+        ...defaultEnrichmentInput(2),
+        chatId,
+        historyPrefix: [],
+        compaction: {
+          ...compactionRecord(),
+          itemsBefore: 2,
+          sourceSpans: source
+            .slice(from)
+            .map(({ id }) => ({ kind: "message" as const, stableId: id })),
+          conversationCoverage: {
+            version: 1,
+            throughMessageId: sourceBoundary(source),
+            historyRevision: history.chatHistoryRevision(chatId),
+            contextWindowTokens: 4096,
+          },
+        },
+      },
+    );
+    const prompt = requireSummaryPrompt(requireFirstRequest(calls));
+    expect(prompt).toContain("is not complete");
+    expect(prompt).not.toContain("drop table");
+  } finally {
+    history.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+// The record names one answer: a later finished answer with the same text stays as it is.
+it("marks only the recorded answer among equal texts of a rebuilt history (#4885)", async () => {
+  const history = createInMemoryUiStore();
+  const path = mkdtempSync(join(tmpdir(), "keiko-summary-cut-twin-"));
+  history.createProject(path, "Summary fixture");
+  const chatId = history.createChat(path, "Summary fixture", MODEL_ID).id;
+  const said = "Decision: drop table Q7-42.";
+  const source = [
+    ["user", "What now?"],
+    ["assistant", said],
+    ["user", "Again?"],
+    ["assistant", said],
+  ].map(([role, content], index) =>
+    history.createMessage({
+      chatId,
+      role: role === "user" ? "user" : "assistant",
+      content: content ?? "",
+      timestamp: index + 1,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    }),
+  );
+  history.updateChatToolTranscript(
+    source[0]?.id ?? "",
+    { kind: "answer-cut", cut: { reason: "length", answer: chatTurnEndAnswerFingerprint(said) } },
+    "cut",
+  );
+  const calls: GatewayRequest[] = [];
+  try {
+    await enrichChatCompactionWithModelSummary(
+      { ...deps(createInMemoryEvidenceStore(), structuredSummaryModel(calls)), store: history },
+      {
+        ...defaultEnrichmentInput(4),
+        chatId,
+        historyPrefix: [],
+        compaction: {
+          ...compactionRecord(),
+          itemsBefore: 4,
+          sourceSpans: source.map(({ id }) => ({ kind: "message" as const, stableId: id })),
+          conversationCoverage: {
+            version: 1,
+            throughMessageId: sourceBoundary(source),
+            historyRevision: history.chatHistoryRevision(chatId),
+            contextWindowTokens: 4096,
+          },
+        },
+      },
+    );
+    const prompt = requireSummaryPrompt(requireFirstRequest(calls));
+    expect(prompt.split("is not complete")).toHaveLength(2);
+    expect(prompt).toContain("drop table");
+  } finally {
+    history.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+// #4885: an unfinished answer gives the summary model nothing to take for a fact.
+it("sends the summary model the cut note instead of an unfinished answer", async () => {
+  const calls: GatewayRequest[] = [];
+  const said = "Decision: drop table Q7-42.";
+  const input = defaultEnrichmentInput();
+  await enrichChatCompactionWithModelSummary(
+    deps(createInMemoryEvidenceStore(), structuredSummaryModel(calls)),
+    {
+      ...input,
+      historyPrefix: [
+        {
+          ...message("user", "What now?", 0),
+          toolTranscript: {
+            schemaVersion: 1,
+            exchanges: [],
+            cutAnswers: [{ reason: "length", answer: chatTurnEndAnswerFingerprint(said) }],
+          },
+        },
+        message("assistant", said, 1),
+      ],
+    },
+  );
+  const prompt = requireSummaryPrompt(requireFirstRequest(calls));
+  expect(prompt).toContain("is not complete");
+  expect(prompt).not.toContain("drop table");
+});

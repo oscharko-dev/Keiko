@@ -1214,11 +1214,12 @@ describe("a hung or crashing server (finding 4)", () => {
     f: ReturnType<typeof fixture>,
     connect: NonNullable<Parameters<typeof createConfiguredMcpConnections>[0]["connect"]>,
     now: () => number = Date.now,
+    log: Parameters<typeof createConfiguredMcpConnections>[0]["log"] = { write: () => undefined },
   ): ConfiguredMcpConnections {
     const manager = createConfiguredMcpConnections({
       settings: f.store,
       stateDir: f.root,
-      log: { write: () => undefined },
+      log,
       egress: () => undefined,
       connect,
       now,
@@ -1343,6 +1344,40 @@ describe("a hung or crashing server (finding 4)", () => {
     clock += 2;
     await manager.connect("notes", "test");
     expect(connect).toHaveBeenCalledTimes(3);
+  });
+
+  it("writes a retry loop's equal backoff refusals once, then their count (#4905)", async () => {
+    const f = fixture();
+    let clock = 2_000_000;
+    const lives: ReturnType<typeof mortal>[] = [];
+    const connect = vi.fn(() => {
+      const life = mortal(() => Promise.resolve({ content: [] }));
+      lives.push(life);
+      return Promise.resolve(life.connection);
+    });
+    const written: Parameters<
+      Parameters<typeof createConfiguredMcpConnections>[0]["log"]["write"]
+    >[0][] = [];
+    const manager = managerFor(f, connect, () => clock, {
+      write: (event) => void written.push(event),
+    });
+    await manager.connect("notes", "test");
+    lives[0]?.lifetime.abort();
+    await manager.connect("notes", "test");
+    lives[1]?.lifetime.abort();
+    for (let call = 0; call < 500; call += 1)
+      await manager.connect("notes", `call-${String(call)}`).catch(() => undefined);
+    const refusals = (): typeof written =>
+      written.filter((event) => event.extra?.reason === "reconnect-backoff");
+    expect(refusals()).toHaveLength(1);
+    clock += 60_000;
+    await manager.connect("notes", "test");
+    lives[2]?.lifetime.abort();
+    await manager.connect("notes", "test").catch(() => undefined);
+    const summary = refusals().filter((event) => event.extra?.refusedCallCount !== undefined);
+    expect(summary).toHaveLength(1);
+    expect(summary[0]?.extra).toMatchObject({ refusedCallCount: 500, failureCount: 2 });
+    expect(refusals()).toHaveLength(3);
   });
 
   it("doubles the wait per consecutive failure up to 60 seconds, and a success resets it", async () => {

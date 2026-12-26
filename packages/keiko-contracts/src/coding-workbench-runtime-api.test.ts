@@ -2038,6 +2038,35 @@ describe("body-free Workbench verifier metadata", () => {
       expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, ...invalid }).ok).toBe(false);
   });
 
+  it("carries the facts about the project's agents in any state of a run, validated as in the stream", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      updatedAt: AT,
+      runId: "run-1",
+      revision: 3,
+      refusedProjectAgents: [{ name: "bench", reason: "unsupported" }],
+      replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone" }],
+    };
+    for (const state of ["running", "succeeded", "failed", "recovery-required"])
+      expect(
+        validateCodingWorkbenchRuntimeSnapshot({
+          ...snapshot,
+          state,
+          ...(state === "failed" ? { failureCode: "model-turn-failed" } : {}),
+        }),
+      ).toMatchObject({ ok: true });
+    for (const invalid of [
+      { runId: undefined },
+      { refusedProjectAgents: [] },
+      { refusedProjectAgents: [{ name: "a b", reason: "unsupported" }] },
+      { refusedProjectAgents: [{ name: "bench", reason: "unsupported", text: "private" }] },
+      { replacedAgentModels: [{ agent: "reviewer", wanted: "a model\nwith text" }] },
+    ])
+      expect(
+        validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, state: "succeeded", ...invalid }).ok,
+      ).toBe(false);
+  });
+
   it("accepts measured verifier metadata and preserves old frames without invented values", () => {
     expect(validateCodingWorkbenchRuntimeSseEvent(event)).toEqual({ ok: true, value: event });
     const enriched = { ...event, verificationSummary };
@@ -2928,6 +2957,7 @@ describe("the refused agent model count fact (U-53)", () => {
     revision: 4,
     eventKind: "native-agent-models-refused",
     refusedAgentModelCount: 2,
+    replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
   };
 
   it("admits a positive count on its own kind only", () => {
@@ -2943,6 +2973,42 @@ describe("the refused agent model count fact (U-53)", () => {
     expect(
       validateCodingWorkbenchRuntimeSseEvent({ ...fact, eventKind: "runtime-health" }).ok,
     ).toBe(false);
+  });
+});
+
+describe("the replaced agent models fact", () => {
+  const fact = {
+    schemaVersion: "1",
+    cursor: "run-1:3",
+    sequence: 3,
+    occurredAt: "2026-12-24T05:00:00.000Z",
+    kind: "runtime-event",
+    runId: "run-1",
+    state: "running",
+    revision: 4,
+    eventKind: "native-agent-models-refused",
+    refusedAgentModelCount: 0,
+  };
+  const ok = (replacedAgentModels: unknown): boolean =>
+    validateCodingWorkbenchRuntimeSseEvent({ ...fact, replacedAgentModels }).ok;
+
+  it("admits named agents with an optional wish and used model, and an empty list", () => {
+    expect(ok([])).toBe(true);
+    expect(ok([{ agent: "reviewer" }, { agent: "bench", wanted: "a/b:c", used: "d" }])).toBe(true);
+  });
+
+  it.each([
+    [undefined],
+    ["reviewer"],
+    [[null]],
+    [[{ wanted: "a" }]],
+    [[{ agent: "two words" }]],
+    [[{ agent: "x", wanted: "line\nbreak" }]],
+    [[{ agent: "x", used: "a".repeat(129) }]],
+    [[{ agent: "x", note: "more" }]],
+    [Array.from({ length: 33 }, () => ({ agent: "x" }))],
+  ])("refuses %j", (value) => {
+    expect(ok(value)).toBe(false);
   });
 });
 
@@ -3198,6 +3264,14 @@ describe("the refused project agents fact", () => {
 
   it("admits names with a closed cause on its own kind only", () => {
     expect(check({})).toBe(true);
+    const unsupported = [undefined, "command", "skill"].flatMap((kind) =>
+      Array.from({ length: 32 }, (_, index) => ({
+        name: `n${String(index)}`,
+        reason: "unsupported",
+        ...(kind === undefined ? {} : { kind }),
+      })),
+    );
+    expect(check({ refusedProjectAgents: unsupported })).toBe(true);
     expect(check({ eventKind: "runtime-health" })).toBe(false);
     expect(check({ refusedProjectAgents: undefined })).toBe(false);
   });
@@ -3206,6 +3280,9 @@ describe("the refused project agents fact", () => {
     [[]],
     [[{ name: "guarded", reason: "because" }]],
     [[{ name: "two words", reason: "restriction" }]],
+    [[{ name: "ship", reason: "restriction", kind: "command" }]],
+    [[{ name: "ship", reason: "unsupported", kind: "plugin" }]],
+    [Array.from({ length: 33 }, () => ({ name: "a", reason: "unsupported", kind: "skill" }))],
     [[{ name: "a".repeat(81), reason: "restriction" }]],
     [[{ name: "guarded", reason: "restriction", prompt: "text of the file" }]],
     [Array.from({ length: 33 }, () => ({ name: "a", reason: "restriction" }))],

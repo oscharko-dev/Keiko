@@ -235,6 +235,7 @@ it.each([
   ["tls-untrusted", "unsafe-target"],
   ["invalid-or-expired-token", "permission-denied"],
   ["repository-unavailable", "unavailable"],
+  ["github-target-not-found", "unavailable"],
   ["unexpected-provider-text", "internal"],
 ])("classifies the technical failure %s without propagating provider text", (reason, kind) => {
   const write = vi.fn<(event: object) => void>();

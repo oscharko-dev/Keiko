@@ -1459,6 +1459,30 @@ describe("verified Code-task commit service", () => {
       expect(git(["rev-list", "--count", "dev..HEAD"])).toBe("0");
     });
 
+    it("says in the proposal which checks of which packages it covers", async () => {
+      await verify(lint(), { packageDir: "packages/api" });
+      await verify(lint(), { packageDir: "packages/web" });
+      await verify(lint(), { packageDir: "packages/web" });
+
+      expect(await service.propose("feat: x")).toMatchObject({
+        reason: "approval-required",
+        coveredChecks: [
+          { kind: "lint", packageDir: "packages/api" },
+          { kind: "lint", packageDir: "packages/web" },
+        ],
+      });
+    });
+
+    // A shell line names no folder and may run only a part of a check.
+    it("lists no check without a folder, and takes a kind off that failed since", async () => {
+      await verify(lint());
+      await verify(lint(), { packageDir: "packages/web" });
+      await verify(redReport({ kind: "lint" }), { targetOf: () => "lint-api" });
+      await verify(lint(), { targetOf: () => "lint-api" });
+
+      expect(await service.propose("feat: x")).not.toHaveProperty("coveredChecks");
+    });
+
     // A list of some folders would read as if no other check of that kind were red.
     it("names no folder for a kind of which one red check ran in an unknown one", async () => {
       await verify(redReport({ kind: "test" }), {

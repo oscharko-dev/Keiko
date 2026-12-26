@@ -1,4 +1,8 @@
-import type { RepositoryItemRefusalReason } from "./codingRuntimeRepositoryItemSanitizer.js";
+import type { CodingRuntimeProjectItemNamesPort } from "./codingRuntimeProjectItemNames.js";
+import {
+  REPOSITORY_ITEM_KINDS,
+  type RepositoryItemRefusalReason,
+} from "./codingRuntimeRepositoryItemSanitizer.js";
 import { CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
@@ -39,6 +43,7 @@ import {
   openCodeAgentModelBinding,
   type OpenCodeAgentModelBinding,
   type OpenCodeAgentModelCatalog,
+  type OpenCodeRefusedAgentModels,
 } from "./opencodeNativeAgentModels.js";
 import {
   DEFAULT_SANDBOX_POLICY,
@@ -287,6 +292,7 @@ import {
   recordOpenCodeNativePolicyDecision,
   type OpenCodeNativeActionClassification,
   type OpenCodeNativeAuthorityEvidence,
+  type OpenCodeNativeEditRefusal,
   type OpenCodeExternalTargetApproval,
   type OpenCodeNativePolicyDecision,
   type OpenCodeNativePolicyInput,
@@ -295,6 +301,12 @@ import {
   type OpenCodeNativePolicyRequest,
   type OpenCodeNativeMcpGrants,
 } from "./opencodeNativePolicy.js";
+import {
+  nativeEditFilesChanged,
+  verifyNativeEditArrival,
+  type OpenCodeNativeEditMismatch,
+} from "./opencodeNativeEditBase.js";
+import { withWorkspaceNames } from "./opencodeNativeSessionDirectory.js";
 import {
   mcpServersNeedingIssuerValidation,
   openCodeNativeMcpAdmission,
@@ -372,6 +384,7 @@ import type {
 } from "./opencodeLaunchProfile.js";
 import type {
   CodingRuntimeRepositoryItemsAdmission,
+  RefusedRepositoryAgent,
   CodingRuntimeRepositoryItemsPort,
 } from "./codingRuntimeRepositoryItems.js";
 import type { OperatorPluginsPort } from "./opencodeOperatorPlugins.js";
@@ -686,6 +699,8 @@ export interface OpenCodeRuntimeCompositionInput {
    * absent leaves the discovery directory exactly as Keiko generated it.
    */
   readonly repositoryItems?: CodingRuntimeRepositoryItemsPort | undefined;
+  /** Mapped profiles only: names the project's items such a run cannot offer; it admits nothing. */
+  readonly projectItemNames?: CodingRuntimeProjectItemNamesPort | undefined;
   /**
    * Admits the operator's digest-pinned plugins for a run launched in Full access (#3903 AC2).
    * Native profile only; absent loads none of them.
@@ -864,8 +879,8 @@ export interface OpenCodeRuntimeCompositionInput {
         readonly clear: () => void;
         /** The run's active subagent count while its own session is idle (U-52). */
         readonly observeSubagents?: ((count: number) => void) | undefined;
-        /** How many repository agent model settings the run refused, told once armed (U-53). */
-        readonly observeAgentModels?: ((refusedCount: number) => void) | undefined;
+        /** The agent model settings the run did not use, told once armed (U-53). */
+        readonly observeAgentModels?: ((refused: OpenCodeRefusedAgentModels) => void) | undefined;
         /** The project's agents the run does not offer, told once armed. */
         readonly observeProjectAgents?:
           ((refused: readonly CodingWorkbenchRefusedProjectAgent[]) => void) | undefined;
@@ -911,6 +926,7 @@ export interface OpenCodeRuntimeCompositionInput {
    * loop in the adapter (#3873); absent keeps the adapter's default backstop.
    */
   readonly maxTurnWaitMs?: number | undefined;
+  readonly turnPausedMs?: (() => number) | undefined;
   /** The run correlation every governed tool result's model-facing rendering is recorded under. */
   readonly toolResultCorrelationId?: string | undefined;
   readonly onRuntimeEvent?: ((event: CodingWorkbenchRuntimeEvent) => void) | undefined;
@@ -1101,7 +1117,7 @@ interface PreparedRun {
   readonly runRoot: string;
   readonly workspaceRoot: string;
   /** How many per-agent model settings of the repository this run did not use (U-53). */
-  refusedAgentModels?: number | undefined;
+  refusedAgentModels?: OpenCodeRefusedAgentModels | undefined;
   refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
   /**
    * The run's effective autonomy mode: the launch environment's, narrowed when the operator resumes
@@ -2827,7 +2843,7 @@ async function materializePrepare(
       ? await input.configDocuments?.({ runId: request.runId, signal: request.signal })
       : undefined;
   // First the project's own items: only an agent that was admitted may get a model of its own.
-  const items = await admitRepositoryItems(input, request, runRoot);
+  const { items, leftOut } = await repositoryItemsOfRun(input, request, runRoot);
   const agentModels = nativeAgentModels(input, documents, items);
   const { profile, mcp } = runLaunchProfile(input, request, runRoot, mcpChecks, {
     documents,
@@ -2849,7 +2865,7 @@ async function materializePrepare(
     continuation,
     mcp,
     mappedMcp: input.mappedMcp,
-    ...preparedFacts(input, agentModels, items),
+    ...preparedFacts(input, agentModels, leftOut),
   });
   recordNativeFormatterBound(
     input.activityLog,
@@ -2866,20 +2882,20 @@ async function materializePrepare(
 function preparedFacts(
   input: OpenCodeRuntimeCompositionInput,
   agentModels: OpenCodeAgentModelBinding | undefined,
-  items: CodingRuntimeRepositoryItemsAdmission | undefined,
+  refusedProjectAgents: readonly CodingWorkbenchRefusedProjectAgent[],
 ): {
   readonly media: PromptMediaInputs | undefined;
-  readonly refusedAgentModels?: number;
+  readonly refusedAgentModels?: OpenCodeRefusedAgentModels;
   readonly refusedProjectAgents: readonly CodingWorkbenchRefusedProjectAgent[];
   readonly windowsMapped: boolean;
   readonly windowsShell: boolean;
 } {
   return {
-    refusedProjectAgents: noticeableAgents(items),
+    refusedProjectAgents,
     windowsMapped: isWindowsMappedWorkbench(input.toolProfile ?? "direct", input.portable.target),
     windowsShell: windowsShellBinding(input) !== undefined,
     media: promptMedia(input),
-    ...(agentModels === undefined ? {} : { refusedAgentModels: agentModels.refusedCount }),
+    ...(agentModels === undefined ? {} : { refusedAgentModels: agentModels.refused }),
   };
 }
 
@@ -3233,6 +3249,43 @@ async function admitRepositoryItems(
   });
 }
 
+// What the run takes of the project's own items, and what the person is told it leaves out.
+async function repositoryItemsOfRun(
+  input: OpenCodeRuntimeCompositionInput,
+  request: OpenCodeLifecyclePrepareRequest,
+  runRoot: string,
+): Promise<{
+  readonly items: CodingRuntimeRepositoryItemsAdmission | undefined;
+  readonly leftOut: readonly CodingWorkbenchRefusedProjectAgent[];
+}> {
+  const items = await admitRepositoryItems(input, request, runRoot);
+  if (items !== undefined) return { items, leftOut: noticeableAgents(items.refusedAgents) };
+  return { items, leftOut: await unsupportedItems(input, request) };
+}
+
+// A mapped profile has only Keiko's own tools and takes no item of the project: nothing of the
+// repository joins such a run, but the person who wrote the items is told once what it leaves out.
+async function unsupportedItems(
+  input: OpenCodeRuntimeCompositionInput,
+  request: OpenCodeLifecyclePrepareRequest,
+): Promise<readonly CodingWorkbenchRefusedProjectAgent[]> {
+  if (input.toolProfile === "native") return [];
+  const items = await input.projectItemNames?.namesForRun({
+    runId: request.runId,
+    ...(request.signal === undefined ? {} : { signal: request.signal }),
+  });
+  return REPOSITORY_ITEM_KINDS.flatMap((kind) =>
+    (items ?? [])
+      .filter((item) => item.kind === kind)
+      .slice(0, CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS)
+      .map(({ name }) => ({
+        name,
+        reason: "unsupported" as const,
+        ...(kind === "agent" ? {} : { kind }),
+      })),
+  );
+}
+
 // After the repository's items, so a repository skill keeps its name (#3903 AC3).
 async function admitRemoteSkills(
   input: OpenCodeRuntimeCompositionInput,
@@ -3311,12 +3364,7 @@ function nativeAgentModels(
   const catalog = input.agentModelCatalog?.();
   return catalog === undefined
     ? undefined
-    : openCodeAgentModelBinding(
-        documents ?? [],
-        catalog,
-        items?.agents ?? new Set(),
-        items?.withheldAgents,
-      );
+    : openCodeAgentModelBinding(documents ?? [], catalog, items);
 }
 
 const AGENT_MODELS_BOUND_OPERATION = defineActivityLogOperation({
@@ -3332,6 +3380,8 @@ const AGENT_MODELS_BOUND_OPERATION = defineActivityLogOperation({
     offeredModelCount: { type: "integer", dataClass: "count", required: true },
     configuredAgentCount: { type: "integer", dataClass: "count", required: true },
     refusedAgentCount: { type: "integer", dataClass: "count", required: true },
+    // The run's agents that work on another model than the one they ask for, files included.
+    replacedAgentCount: { type: "integer", dataClass: "count", required: true },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -3357,6 +3407,7 @@ function recordAgentModelsBound(
         offeredModelCount: Object.keys(binding.models).length,
         configuredAgentCount: binding.admittedCount,
         refusedAgentCount: binding.refusedCount,
+        replacedAgentCount: binding.refused.replaced.length,
       },
     ),
   );
@@ -3451,7 +3502,7 @@ function persistPreparedRun(
     readonly windowsMapped?: boolean | undefined;
     readonly windowsShell?: boolean | undefined;
     readonly media?: PromptMediaInputs | undefined;
-    readonly refusedAgentModels?: number | undefined;
+    readonly refusedAgentModels?: OpenCodeRefusedAgentModels | undefined;
     readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
   } = {},
 ): void {
@@ -3740,6 +3791,7 @@ function createHandshakeRuntimeAdapter(
   return createOpenCodeRuntimeAdapter({
     correlationId: request.runId,
     maxTurnWaitMs: input.maxTurnWaitMs,
+    turnPausedMs: input.turnPausedMs,
     contextGeometry: input.contextGeometry,
     ...(input.activityLog === undefined ? {} : { activityLog: input.activityLog }),
     ...(input.diagnostics === undefined ? {} : { diagnostics: input.diagnostics }),
@@ -3956,13 +4008,15 @@ async function closeFailedHandshakeAdapter(
   }
 }
 
-// The person is told, once the run is armed, how many repository agent models it did not use (U-53).
+// The person is told, once the run is armed, which agents run on another model (U-53).
 function announceRefusedAgentModels(
   input: OpenCodeRuntimeCompositionInput,
   run: PreparedRun,
 ): void {
-  const refused = run.refusedAgentModels ?? 0;
-  if (refused > 0) input.safeActivity?.observeAgentModels?.(refused);
+  const refused = run.refusedAgentModels;
+  if (refused === undefined) return;
+  if (refused.replaced.length > 0 || refused.unusedCount > 0)
+    input.safeActivity?.observeAgentModels?.(refused);
 }
 
 const NOTICE_REASONS: Readonly<
@@ -3976,9 +4030,9 @@ const NOTICE_REASONS: Readonly<
 
 // What a person can act on: the agent's name and one closed cause.
 function noticeableAgents(
-  items: CodingRuntimeRepositoryItemsAdmission | undefined,
+  refusedAgents: readonly RefusedRepositoryAgent[],
 ): readonly CodingWorkbenchRefusedProjectAgent[] {
-  return (items?.refusedAgents ?? [])
+  return refusedAgents
     .slice(0, CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS)
     .map(({ name, reason }) => ({ name, reason: NOTICE_REASONS[reason] ?? "unreadable" }));
 }
@@ -5540,20 +5594,21 @@ function parseNativePolicyBody(
  * leaves a body-free line; an unready run, a foreign session or a malformed ask is refused.
  */
 async function handleNativePolicyRequest(
-  request: OpenCodeNativePolicyRequest,
+  received: OpenCodeNativePolicyRequest,
   signal: AbortSignal | undefined,
   deps: ToolBridgeExecutionDeps,
   approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>,
   runs: ReadonlyMap<string, PreparedRun>,
 ): Promise<OpenCodeToolBridgeResponse> {
-  const run = runs.get(request.runId);
+  const run = runs.get(received.runId);
   const sessionRelation =
     run?.ready === true
-      ? await nativeSessionRelation(run, request.sessionID, signal, deps.diagnostics)
+      ? await nativeSessionRelation(run, received.sessionID, signal, deps.diagnostics)
       : undefined;
   if (run?.ready !== true || sessionRelation === undefined) {
     return { status: 403, body: "", rejection: "approval-unavailable" };
   }
+  const request = withWorkspaceNames(received, run.workspaceRoot);
   if (mappedActionUnavailable(run, request.permission)) {
     return answerNativePolicy(
       run,
@@ -5650,6 +5705,7 @@ async function answerNativePolicy(
     sessionRelation: settled.sessionRelation,
     ...(settled.authority === undefined ? {} : { authority: settled.authority }),
     ...(worktree === undefined ? {} : { worktree: worktree.disposition }),
+    ...(settled.editRefusal === undefined ? {} : { editRefusal: settled.editRefusal }),
     ...(settled.approvalCarried === true ? { approvalCarried: true } : {}),
   });
   return worktree === undefined
@@ -6152,22 +6208,76 @@ export async function humanDecidedOutcome(
     return { outcome: "template-refused", refusal: templateRefusal };
   const carried = carriedExternalApproval(run, request, decision);
   if (carried !== undefined) return carriedOutcome(carried, decision, context.recheck);
-  let outcome: OpenCodeNativePolicyOutcome = "allowed";
-  let githubReviewProof: CodingGitHubReviewProof | undefined;
   if (decision.effect === "ask") {
-    const ask = await githubWriteAsk(decision, run, request, deps, signal);
-    if ("reason" in ask)
-      return {
-        outcome: "authority-refused",
-        refusal: gitHubReviewRefusalMessage(ask.reason, ask.headDelta),
-      };
-    githubReviewProof = ask.proof;
-    outcome = await nativePolicyHumanDecision(run, ask.decision, signal, deps, context.approvals);
+    const settled = await askedOutcome(run, decision, request, signal, deps, context);
+    noteDeniedVerification(run, deps, request, settled.outcome);
+    return settled;
   }
-  noteDeniedVerification(run, deps, request, outcome);
-  if (outcome !== "allowed" && outcome !== "approved") return { outcome };
-  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome, githubReviewProof };
+  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome: "allowed" };
 }
+
+/**
+ * The person's answer to one ask. For an edit it only counts for the files its shown change was
+ * computed from: they are compared before the question is put and again once it is answered.
+ */
+async function askedOutcome(
+  run: PreparedRun,
+  decision: Extract<OpenCodeNativePolicyDecision, { effect: "ask" }>,
+  request: OpenCodeNativePolicyRequest,
+  signal: AbortSignal | undefined,
+  deps: ToolBridgeExecutionDeps,
+  context: {
+    readonly approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>;
+    readonly recheck: () => OpenCodeNativePolicyDecision;
+  },
+): Promise<NativePolicySettlement> {
+  const ask = await githubWriteAsk(decision, run, request, deps, signal);
+  if ("reason" in ask)
+    return {
+      outcome: "authority-refused",
+      refusal: gitHubReviewRefusalMessage(ask.reason, ask.headDelta),
+    };
+  const log = { diagnostics: deps.diagnostics, correlationId: run.runId };
+  const arrival = await verifyNativeEditArrival(request, run.workspaceRoot, log);
+  if (!arrival.ok) return nativeEditRefusal(arrival.reason);
+  const outcome = await nativePolicyHumanDecision(
+    run,
+    ask.decision,
+    signal,
+    deps,
+    context.approvals,
+  );
+  if (outcome !== "allowed" && outcome !== "approved") return { outcome };
+  const changed = await nativeEditFilesChanged(arrival.digests, log);
+  return (
+    staleAfterHumanDecision(decision, context.recheck) ??
+    (changed ? nativeEditRefusal("changed") : { outcome, githubReviewProof: ask.proof })
+  );
+}
+
+function nativeEditRefusal(reason: OpenCodeNativeEditMismatch): NativePolicySettlement {
+  return {
+    outcome: reason === "changed" ? "file-changed" : "nothing-to-review",
+    refusal: NATIVE_EDIT_REFUSALS[reason],
+    editRefusal: reason,
+  };
+}
+
+/** Why an edit is not asked, or no longer counts, because of the files it names. */
+const NATIVE_EDIT_REFUSALS: Readonly<Record<OpenCodeNativeEditMismatch, string>> = {
+  changed:
+    "Keiko refused this action: the file is not the one this edit was computed from any more, or it can no longer be read, so nothing was written. Read the file again and repeat the edit on its current content.",
+  occupied:
+    "Keiko refused this action: it would create or move a file where one already exists, and replace that file without showing it. Read the existing file and edit it, or choose another name.",
+  unfaithful:
+    "Keiko refused this action: the change it describes does not match the current file line by line, so nobody can review it. Read the file again and use the edit tool.",
+  unreadable:
+    "Keiko refused this action: the file is not UTF-8 text or is larger than 64 MiB, so its change cannot be shown to the person as it is. Tell the person, and change it only with a command that keeps the rest of the file as it is.",
+  reindented:
+    "Keiko refused this action: the patch tool describes its change without the common indentation, so the person would not see exactly what is written. Use the edit or write tool, and a command to move or delete a file.",
+  "byte-order-mark":
+    "Keiko refused this action: the content begins with a byte order mark (U+FEFF) that the shown change does not contain. Repeat the write without it; a file that has one keeps it.",
+};
 
 /**
  * A read the person approved on its call's external directory card: the policy runs once more, as
@@ -6200,7 +6310,9 @@ function staleAfterHumanDecision(
 ): NativePolicySettlement | undefined {
   if (decision.effect !== "ask") return undefined;
   const again = recheck();
-  return again.effect === "deny" ? { outcome: again.reason, refusal: again.message } : undefined;
+  return again.effect === "deny"
+    ? { outcome: again.reason, refusal: again.message, editRefusal: again.editRefusal }
+    : undefined;
 }
 
 /** A human refused a project check: the run's verification is blocked, as for the governed one. */
@@ -6435,6 +6547,8 @@ interface NativePolicySettlement {
   readonly githubReviewProof?: CodingGitHubReviewProof | undefined;
   readonly outcome: OpenCodeNativePolicyOutcome;
   readonly authority?: OpenCodeNativeAuthorityEvidence;
+  /** Why an edit was not asked, or its answer no longer counts. */
+  readonly editRefusal?: OpenCodeNativeEditRefusal | undefined;
   /** The model-facing reason of a refusal found after the human's decision (a re-check). */
   readonly refusal?: string;
   /** Approved by the call's approved external directory, with no card of its own (C08). */

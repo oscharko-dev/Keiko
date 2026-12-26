@@ -75,6 +75,7 @@ import {
 import {
   appendVerificationCheck,
   EMPTY_VERIFICATION_CHECK_HISTORY,
+  CoveredChecks,
   verificationCheckRecord,
   type VerificationCheckHistory,
 } from "./verificationChecks.js";
@@ -711,7 +712,12 @@ interface VerifiedCommitRecordExtras {
   readonly headSha?: string | undefined;
   readonly details?: Pick<
     VerifiedCommitResult,
-    "blockReason" | "preflightFindings" | "violations" | "failedChecks" | "failedCheckPackages"
+    | "blockReason"
+    | "preflightFindings"
+    | "violations"
+    | "failedChecks"
+    | "failedCheckPackages"
+    | "coveredChecks"
   >;
   readonly activity?: Pick<
     VerifiedCommitActivityFields,
@@ -807,6 +813,7 @@ class VerifiedCommitController implements VerifiedCommitService {
   private tickets = new WeakMap<object, VerificationTicket>();
   private proof: VerificationProof | undefined;
   // Kept across invalidate(): the files are what was red.
+  private readonly covered = new CoveredChecks();
   private readonly openFailures: OpenFailedChecks;
   // The run's verification history for the pull request's check list (F57). Keyed by run so a new
   // run starts empty, and kept across invalidate(), which every new verification calls.
@@ -926,6 +933,7 @@ class VerifiedCommitController implements VerifiedCommitService {
   ): boolean {
     const arrivedAtMs = scope.arrivedAtMs?.() ?? this.now();
     const red = this.openFailures.recordRed(report, scope, state, arrivedAtMs);
+    this.covered.fail(report);
     // The check list keeps every red result of the run, and the green ones of a live run.
     if (this.options.context()?.runId === state.runId && (red || this.context() !== undefined))
       this.recordCheck(state.runId, report, stagedTreeDigest, scope.packageDir);
@@ -992,7 +1000,11 @@ class VerifiedCommitController implements VerifiedCommitService {
     const { editRevision } = scope;
     const state = { runId: context.runId, candidate: before.facts, editRevision };
     // Only a run that passed on an unchanged candidate answers a red result.
-    if (measured.passed) this.openFailures.recordPassed(report, scope, state);
+    if (measured.passed) {
+      this.openFailures.recordPassed(report, scope, state);
+      const tree = before.facts.stagedTreeDigest;
+      this.covered.pass(context.runId, tree, report, scope.packageDir);
+    }
     const { rejection, passed, failed, unproven } = measured;
     const history = this.historyOf(context.runId);
     this.proof = { ...before, editRevision, report, passed, failed, unproven };
@@ -1302,8 +1314,10 @@ class VerifiedCommitController implements VerifiedCommitService {
     signal: AbortSignal | undefined,
   ): VerifiedCommitResult | undefined {
     const { context, binding, review } = proposal;
+    const covered = this.covered.list(context.runId, binding.stagedTreeDigest);
     const recorded = this.record(context, binding, "approval-required", "approval-required", {
       activity: reviewActivity(review, renameCount),
+      ...(covered.length === 0 ? {} : { details: { coveredChecks: covered } }),
     });
     if (signal?.aborted !== true) return recorded;
     this.proposals.delete(binding.proposalId);

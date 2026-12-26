@@ -2715,7 +2715,8 @@ describe("the generated client timeout of a tool that waits for an approval", ()
     expect(openCodeToolClientTimeoutMs(DEFAULT_SANDBOX_POLICY.defaultTimeoutMs)).toBe(
       OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS + 5_000 + CODING_RUN_PAUSE_HOLD_MAX_MS,
     );
-    expect(CODING_RUN_PAUSE_HOLD_MAX_MS).toBe(480 * 60_000);
+    // The longest admitted run plus the longest credited pause (FU-1214-13.1).
+    expect(CODING_RUN_PAUSE_HOLD_MAX_MS).toBe((480 + 24 * 60) * 60_000);
     for (const budgetMs of [GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS]) {
       expect(openCodeToolClientTimeoutMs(budgetMs)).toBeGreaterThan(
         budgetMs + CODING_RUN_PAUSE_HOLD_MAX_MS,

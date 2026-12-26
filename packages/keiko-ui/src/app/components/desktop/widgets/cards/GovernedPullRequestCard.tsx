@@ -44,7 +44,7 @@ import {
 // Sourced from the contract's own runtime subpath directly (never re-exported through `./api`,
 // which is first-load-reachable from the desktop shell) so this small enum-of-languages value never
 // drags `pr-description`'s validator module into the eager chunk (epic #3384 final-audit F18) —
-// this card is already behind the `next/dynamic({ ssr: false })` boundary in widgets/index.tsx.
+// this card is already behind the `next/dynamic({ ssr: false })` boundary in widgets/repositoryHosts.tsx.
 import { PR_DESCRIPTION_LANGUAGES } from "@oscharko-dev/keiko-contracts/runtime/pr-description";
 
 import { Icons } from "../../Icons";

@@ -975,6 +975,7 @@ export type {
   CodingWorkbenchRuntimeHealth,
   CodingWorkbenchProjectAgentRefusal,
   CodingWorkbenchRefusedProjectAgent,
+  CodingWorkbenchReplacedAgentModel,
   CodingWorkbenchRuntimeSource,
   CodingWorkbenchSidecarGatewayProjection,
   CodingWorkbenchSidecarGatewayResult,
@@ -1498,6 +1499,7 @@ export type {
   CodingWorkbenchMcpServerSelection,
   CodingWorkbenchRunSelectionField,
   CodingWorkbenchRetryWidenedField,
+  CodingWorkbenchRevertRefusalReason,
   CodingWorkbenchRuntimeRetryResolution,
   CodingWorkbenchRuntimeStatus,
   CodingWorkbenchRuntimeStopRequest,
@@ -1540,6 +1542,7 @@ export type {
   codingWorkbenchRunSelectionFields,
   CODING_WORKBENCH_RUN_SELECTION_FIELDS,
   CODING_WORKBENCH_RETRY_WIDENED_FIELDS,
+  CODING_WORKBENCH_REVERT_REFUSAL_REASONS,
   resolveCodingWorkbenchRuntimeRetryRequest,
   lastAllowedCodingRunMode,
   codingWorkbenchKnowledgeScopeKey,
@@ -1602,6 +1605,7 @@ export type {
   validateCodingWorkbenchRuntimeQuestionsResponse,
 } from "./coding-workbench-runtime-questions.js";
 export type {
+  CodingWorkbenchNativeActionChange,
   CodingWorkbenchNativeActionReview,
   CodingWorkbenchNativeGitHubThread,
   CodingWorkbenchReviewRename,
@@ -2822,6 +2826,8 @@ export type {
 export type {
   computeLineStarts,
   lineContentEnd,
+  newlineCursor,
+  NewlineCursor,
   offsetToPosition,
   positionToOffset,
   spanToRange,

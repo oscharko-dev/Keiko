@@ -43,6 +43,8 @@ The canvas study omits multi-session limits, restore, zoom, clipboard and unavai
 - [ManagedTaskWorkspaceUnavailable.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/ManagedTaskWorkspaceUnavailable.module.css)
 - [ManagedTaskWorkspaceUnavailable.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/ManagedTaskWorkspaceUnavailable.tsx)
 - [index.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/index.tsx)
+- [repositoryHosts.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/repositoryHosts.tsx)
+- [windowChunks.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/windowChunks.tsx)
 - [ConnectionsLayer.tsx](../../packages/keiko-ui/src/app/components/desktop/windows/ConnectionsLayer.tsx)
 - [WindowFrame.tsx](../../packages/keiko-ui/src/app/components/desktop/windows/WindowFrame.tsx)
 - [WindowsRegistry.ts](../../packages/keiko-ui/src/app/components/desktop/windows/WindowsRegistry.ts)
