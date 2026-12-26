@@ -27,8 +27,9 @@ import {
   useState,
   type Dispatch,
   type SetStateAction,
+  type ReactNode,
+  type SyntheticEvent,
 } from "react";
-import type { ReactNode, SyntheticEvent } from "react";
 // Installs the browser transport for reportClientDiagnostic at module scope, so a diagnostic
 // raised during hydration or an early boot crash is delivered rather than only buffered.
 import "@/lib/install-client-diagnostics";
