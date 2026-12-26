@@ -270,6 +270,12 @@
   color: var(--input-text);
   font: 13px var(--font-ui);
 }
+/* The frame shows the focus of the input inside it, so the input gets no second ring. */
+@media (forced-colors: active) {
+  .c-combo-input input:focus-visible {
+    outline: none !important;
+  }
+}
 .c-combo-input .chev {
   color: var(--text-faint);
   flex: none;

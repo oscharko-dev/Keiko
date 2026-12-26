@@ -47,6 +47,7 @@ import {
   MANAGED_LSP_SEMANTIC_TOKEN_TYPES,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-lsp-capabilities";
 import {
+  EditorStatusBar,
   applyTextEditsToText,
   buildRenamePreview,
   configureEditorModelRegistry,
@@ -59,7 +60,6 @@ import {
   disposeEditorModelRegistryRoot,
   EDITOR_HOT_EXIT_SCHEMA_VERSION,
   editorFileModelReducer,
-  EditorStatusBar,
   EMPTY_LANGUAGE_INTELLIGENCE_STATE,
   formattingApplyDecision,
   inferMonacoLanguageId,
@@ -233,6 +233,7 @@ import {
 import { useEditorSourceControlTranslate } from "./editor-source-control-i18n";
 import { useEditorGitRetry } from "./useEditorGitRetry";
 import { GitRetryButton } from "./git-client/git-client-ui";
+import { statusRunAction } from "./EditorStatusStrip";
 import { EditorBreadcrumbBar } from "./EditorBreadcrumbBar";
 import EditorDiffSurface from "./EditorDiffSurface";
 import {
@@ -5383,7 +5384,7 @@ function EditorRuntimeWidget({
         ) : null}
       </div>
       {showUnifiedStatusBar && statusBarViewModel !== null ? (
-        <EditorStatusBar viewModel={statusBarViewModel} />
+        <EditorStatusBar viewModel={statusBarViewModel} runAction={statusRunAction(verification)} />
       ) : null}
     </div>
   );

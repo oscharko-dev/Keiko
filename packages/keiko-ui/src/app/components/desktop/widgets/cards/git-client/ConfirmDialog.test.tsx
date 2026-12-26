@@ -1,0 +1,27 @@
+// @vitest-environment jsdom
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { ConfirmDialog } from "./ConfirmDialog";
+
+describe("ConfirmDialog in a small window", () => {
+  // jsdom lays nothing out: these are the three declarations that keep the actions reachable at
+  // 320 x 256 (400 % zoom).
+  it("scrolls its panel and wraps its actions rather than cutting them off", () => {
+    render(
+      <ConfirmDialog
+        title="Create a Git repository?"
+        body="A new repository is created in this folder."
+        cancelLabel="Cancel"
+        confirmLabel="Create Git repository"
+        onCancel={(): void => undefined}
+        onConfirm={(): void => undefined}
+      />,
+    );
+    const actions = screen.getByRole("button", { name: "Cancel" }).parentElement;
+    expect(actions).toHaveStyle({ flexWrap: "wrap" });
+    const panel = actions?.parentElement;
+    expect(panel?.style.maxHeight).toContain("100vh");
+    expect(panel?.style.maxHeight).toContain("32px");
+    expect(panel?.style.overflowY).toBe("auto");
+  });
+});

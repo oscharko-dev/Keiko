@@ -279,6 +279,7 @@
       .ff-stage {
         display: grid;
         place-items: center;
+        gap: 18px;
         padding: 28px 18px;
         border-radius: var(--radius);
         background: var(--inset);
@@ -292,6 +293,17 @@
         background: var(--card);
         box-shadow: var(--shadow-card);
         overflow: hidden;
+      }
+      .ff-vb.ff-vb-gone {
+        display: grid;
+        place-items: center;
+        gap: 10px;
+        padding: 28px 12px;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .ff-vb.ff-vb-gone p {
+        margin: 0;
       }
       .ff-vh {
         display: flex;
@@ -960,6 +972,21 @@
                     </div>
                   </div>
                 </div>
+                <div class="c-msg c-msg--warn">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="16" aria-hidden="true"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tx">
+                      <strong data-de="image.png wurde nicht angehängt."
+                        >image.png was not attached.</strong
+                      >
+                      <span data-de="Diese Eingabe nimmt gerade keine Dateien an."
+                        >This input takes no files at the moment.</span
+                      >
+                    </div>
+                  </div>
+                </div>
                 <div class="ff-drop">
                   <span class="ico" data-licon="upload" data-size="20" aria-hidden="true"></span
                   ><span data-de="Dateien hier ablegen">Drop files here</span>
@@ -1011,7 +1038,9 @@
               <td>no card</td>
               <td>
                 A warning under the input (messages.html#mapping) that names the refused files, from
-                the fifth on by their number
+                the fifth on by their number. In the Coding Workbench, a file pasted where the input
+                takes none (a held draft, a temporary request, a run that takes no files) is refused
+                the same way; it is not dropped without a word
               </td>
             </tr>
           </tbody>
@@ -1183,7 +1212,8 @@
             the original size the arrow keys scroll the picture. The arrow keys work wherever the
             focus stands in the view, also right after a click on one of its buttons. In a window
             whose content is enlarged, &ldquo;Original size&rdquo; still shows one pixel as one
-            pixel.
+            pixel. A picture that is gone or could not be read says so in the middle of the view,
+            with the picture icon in its format colour, never grey.
           </p>
         </div>
         <div class="ff-stage ff-mock" lang="en">
@@ -1276,6 +1306,27 @@
                 />
                 <rect x="24" y="22" width="46" height="6" rx="3" fill="#9fb0bb" />
               </svg>
+            </div>
+          </div>
+          <div class="ff-view">
+            <div class="ff-vh">
+              <span data-file="Umsatz.png" data-size="20"></span>
+              <div>
+                <b>Umsatz.png</b><small><span data-de="Bild">Image</span></small>
+              </div>
+              <button
+                class="ff-act"
+                type="button"
+                aria-label="Close"
+                data-de-label="Schließen"
+                title="Close"
+              >
+                <span class="ico" data-licon="close" data-size="18" aria-hidden="true"></span>
+              </button>
+            </div>
+            <div class="ff-vb ff-vb-gone">
+              <span data-file="Umsatz.png" data-size="40"></span>
+              <p data-de="Vorschau nicht mehr verfügbar">Preview no longer available</p>
             </div>
           </div>
         </div>

@@ -96,16 +96,6 @@
       "This file diff is incomplete because the bounded diff was truncated.",
       "This hunk is incomplete because the bounded diff was truncated."
     ],
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/useEditorVerificationRun.ts": [
-      "Verification: ${event.stepKind} ${event.status}",
-      "Verification: ${event.stepKind}…",
-      "Verification: cancel failed",
-      "Verification: cancelled",
-      "Verification: cancelling…",
-      "Verification: failed",
-      "Verification: starting…",
-      "Verification: status unknown"
-    ],
     "packages/keiko-ui/src/app/components/desktop/widgets/figma/FigmaJsonSourceWindow.tsx": [
       "· · captured",
       "Figma export JSON",

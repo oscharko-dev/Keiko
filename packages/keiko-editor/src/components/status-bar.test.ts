@@ -358,4 +358,22 @@ describe("language-intelligence field", () => {
     expect(ids.indexOf("language-intelligence")).toBe(ids.indexOf("language-service") + 1);
     expect(ids.indexOf("formatting")).toBe(ids.indexOf("language-intelligence") + 1);
   });
+
+  it("colours a check outcome by its level and leaves a running check in the accent", () => {
+    const tone = (run: { busy: boolean; tone?: "warn" | "error" }): string | undefined =>
+      field(deriveEditorStatusBar(input({ run: { label: "Verification", ...run } })), "run")?.tone;
+    expect(tone({ busy: false, tone: "error" })).toBe("error");
+    expect(tone({ busy: false, tone: "warn" })).toBe("warn");
+    expect(tone({ busy: true })).toBe("accent");
+    expect(tone({ busy: false })).toBe("default");
+  });
+
+  it("leaves an announced outcome on the bar and out of the live summary", () => {
+    const run = { label: "Verification: failed", busy: false, tone: "error" as const };
+    const fresh = deriveEditorStatusBar(input({ run }));
+    const announced = deriveEditorStatusBar(input({ run: { ...run, announced: true } }));
+    expect(fresh.liveSummary).toContain("Verification: failed");
+    expect(field(announced, "run")?.label).toBe("Verification: failed");
+    expect(announced.liveSummary).not.toContain("Verification: failed");
+  });
 });

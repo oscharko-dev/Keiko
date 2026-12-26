@@ -817,6 +817,7 @@ function useComposerAttachments(input: TaskStartSectionProps): {
       referencesOffered(input.runState),
     model,
     owner: input.draftOwner,
+    shown: input.temporaryDraft === true,
   });
   // Reported whether the files are shown or not: they are the draft's either way.
   const present = attachments.preparing || attachments.attachments.length > 0;
@@ -837,8 +838,9 @@ function withoutSavedFiles(saved: WorkbenchAttachments): WorkbenchAttachments {
   return {
     ...saved,
     attachments: [],
-    rejection: undefined,
-    refused: [],
+    // A file refused just now is named here as well; the draft's own refusals wait with its files.
+    rejection: saved.rejection === "off" ? "off" : undefined,
+    refused: saved.rejection === "off" ? saved.refused : [],
     reading: [],
     preparing: false,
     sendable: () => ({ ids: [], references: [], acceptedByModel: true }),
@@ -962,7 +964,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
           controller.onTextChange(event.currentTarget.value, event.currentTarget.selectionStart)
         }
         onKeyDown={controller.onKeyDown}
-        onPasteFiles={controller.attachments.enabled ? controller.attachments.add : undefined}
+        onPasteFiles={controller.attachments.add}
         aboveInput={
           <ComposerPickers controller={controller} held={input.draftHeld === true} t={t} />
         }

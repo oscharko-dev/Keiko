@@ -914,3 +914,8 @@ The generated JSON and the 68 PNGs that differ were committed as produced. The o
 that was inspected is in the 18 empty-shell captures: they show Keiko's avatar, which the empty
 workspace has carried since 1.5.17 (#4783), and record 47 fewer text characters. The other captures
 were not inspected one by one; their proofs pass.
+
+The four producers ran again on 2026-12-26 (Linux x64, Node 26.15.1, preinstalled Chromium) for the
+editor status, dialog, focus ring and connect handle changes. All four exited with code 0, and the
+records and captures committed here come from that one run. Captures with the same pixels as
+before were left as they are.

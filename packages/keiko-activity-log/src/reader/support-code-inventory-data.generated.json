@@ -3606,6 +3606,7 @@
     "keiko-ui/app/components/desktop/widgets/cards/EditorGitHunkPeek",
     "keiko-ui/app/components/desktop/widgets/cards/EditorOutlinePanel",
     "keiko-ui/app/components/desktop/widgets/cards/EditorRuntimeWidget",
+    "keiko-ui/app/components/desktop/widgets/cards/EditorStatusStrip",
     "keiko-ui/app/components/desktop/widgets/cards/EditorSurface",
     "keiko-ui/app/components/desktop/widgets/cards/EditorSurfaceHost",
     "keiko-ui/app/components/desktop/widgets/cards/EditorSurfaceLoading",
