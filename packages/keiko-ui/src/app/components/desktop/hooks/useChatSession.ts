@@ -1048,9 +1048,9 @@ function supersedeNavigationIntoRemovedProject(
     refs.activeProjectPath.current === projectPath ? undefined : refs.renderedChatId.current;
 }
 
-// When the removed project was the one shown, the session opens another available one, so Chat
-// History does not read as wiped and a new chat has a project to start in. The session does this
-// itself, in every tab, not only the surface that removed it (#4667).
+// When the removed project was the one shown, the session opens another available one, so a new
+// chat has a project to start in. The session does this itself, in every tab, not only the surface
+// that removed it (#4667).
 function useRemovedProjectSync(
   setState: (update: (previous: SessionState) => SessionState) => void,
   refs: Parameters<typeof supersedeNavigationIntoRemovedProject>[1],

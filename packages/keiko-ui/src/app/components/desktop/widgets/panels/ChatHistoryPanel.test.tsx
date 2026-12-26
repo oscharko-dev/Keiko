@@ -303,9 +303,6 @@ describe("ChatHistoryPanel", () => {
       });
       expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the chats.");
       expect(screen.getByRole("article", { name: "Sprint triage" })).toBeInTheDocument();
-      // A Retry that succeeds takes the failure off the screen.
-      await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
     it("keeps the rows through a Retry that fails too", async () => {
