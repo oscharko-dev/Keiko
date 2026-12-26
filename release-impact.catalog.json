@@ -6831,12 +6831,12 @@
         "Fixed: General: After Keiko restarts, the workspace and relationship views reconnect together instead of each showing its own refusal. #4905"
       ],
       "review": {
-        "approvalReference": "pending",
-        "humanApproved": false,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4931#8085181523",
+        "humanApproved": true,
         "reviewer": "release-owner",
-        "status": "pending",
+        "status": "reviewed",
         "reviewedAt": "2026-12-26",
-        "rationale": "Awaiting the release owner. The release policy derives a minor: the changes since 1.10.1 hold feat commits."
+        "rationale": "On 2026-12-26 the repository owner chose on a decision card to record this 1.11.0 entry as approved by the release owner. The release policy derives a minor: the changes since 1.10.1 hold feat commits."
       }
     }
   ]
