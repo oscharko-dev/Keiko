@@ -1470,3 +1470,9 @@ records were regenerated against the integrated Update view and current Chat His
 the texts for a difference that is not available and for the merge strategies. No updater text or layout
 changed. All nine Chromium cases passed on Linux x64 with Node 26.13.1, and the three records bind the
 new sources. The captures were not kept; the committed captures stay.
+
+## Merged sources of the Git client reads and the release-note sections — 2026-12-26 (#5002)
+
+The evidence was produced again on the merged sources. The producing case passed on Linux x64 with
+Node 26 and Chromium, and the three records bind the merged sources. The captures it changed are the
+committed ones.

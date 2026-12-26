@@ -93,6 +93,7 @@ import {
   type RetainedNode,
   type RuntimeStateCategory,
   type RuntimeStateNode,
+  type RuntimeStateScan,
   type StateRootInspection,
   isInsidePath,
 } from "./state-paths.js";
@@ -521,6 +522,13 @@ function collectRuntimeStateFindings(
   }
 }
 
+// A key that stays with its database is still a secret on disk.
+function keptDatabaseKeys(scan: RuntimeStateScan): readonly RuntimeStateNode[] {
+  return scan.retained
+    .filter(({ reason }) => reason === "database-key")
+    .map(({ relPath, absPath }) => ({ relPath, absPath, category: "memory-vault" }));
+}
+
 function checkRuntimeStateArtifacts(
   stateDir: string,
   dryRun: boolean,
@@ -557,6 +565,7 @@ function checkRuntimeStateArtifacts(
   const findings: LoosePermFinding[] = [];
   tightenNodes(scan.directories, RUNTIME_STATE_DIR_MODE, dryRun, findings, unreadable);
   tightenNodes(scan.files, RUNTIME_STATE_FILE_MODE, dryRun, findings, unreadable);
+  tightenNodes(keptDatabaseKeys(scan), RUNTIME_STATE_FILE_MODE, dryRun, findings, unreadable);
 
   const results: CheckResult[] = [];
   for (const category of new Set(findings.map((f) => f.category))) {

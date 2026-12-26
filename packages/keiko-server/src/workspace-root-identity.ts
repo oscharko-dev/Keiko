@@ -126,13 +126,26 @@ type ProjectIdentityIndex = Pick<
   "listProjects" | "findWorkspaceManifestRecordByRoot" | "findWorkspaceManifestRecordByProject"
 >;
 
-function currentProjectRootReference(path: string): WorkspaceRootRef | undefined {
+function currentProjectRootReference(
+  path: string,
+  onUnreadable?: () => void,
+): WorkspaceRootRef | undefined {
   try {
     return deriveWorkspaceRootRef(realpathSync.native(path));
   } catch (error) {
+    if (onUnreadable !== undefined && isUnreadableFolder(error)) {
+      onUnreadable();
+      return undefined;
+    }
     if (!isExpectedWorkspaceRootFailure(error)) throw error;
     return undefined;
   }
+}
+
+// A folder that is gone is no finding; one the system refuses to resolve is.
+function isUnreadableFolder(error: unknown): boolean {
+  if (!(error instanceof Error && "code" in error)) return false;
+  return error.code !== "ENOENT" && error.code !== "ENOTDIR";
 }
 
 function manifestProjectPath(
@@ -151,12 +164,10 @@ function legacyProjectHasRoot(
   if (index.findWorkspaceManifestRecordByProject(project.path) !== undefined) return false;
   try {
     const path = validateProjectPath(project.path, { mustExist: false });
-    return currentProjectRootReference(path) === rootRef;
-  } catch (error) {
     // A stored folder that cannot be read is no match; it must not stop the start of another one.
-    if (error instanceof UiStoreError) return false;
-    if (!(error instanceof Error && "code" in error)) throw error;
-    onUnreadable();
+    return currentProjectRootReference(path, onUnreadable) === rootRef;
+  } catch (error) {
+    if (!(error instanceof UiStoreError)) throw error;
     return false;
   }
 }

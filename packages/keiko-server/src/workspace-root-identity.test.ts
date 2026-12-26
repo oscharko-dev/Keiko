@@ -15,16 +15,19 @@ vi.mock("node:fs", async (importOriginal) => {
     if (path.endsWith("unreadable")) {
       throw Object.assign(new Error("unknown error"), { code: "UNKNOWN" });
     }
+    if (path.endsWith("forbidden")) {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    }
     return fs.realpathSync.native(path);
   };
   return { ...fs, realpathSync: Object.assign(fs.realpathSync.bind(fs), { native }) };
 });
 
 describe("findAmbientLaunchProject", () => {
-  it("passes over a stored folder it cannot read and counts it", () => {
+  it.each(["unreadable", "forbidden"])("passes over a stored %s folder and counts it", (name) => {
     const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
     try {
-      const project = { path: join(root, "unreadable"), lastOpenedAt: 1 };
+      const project = { path: join(root, name), lastOpenedAt: 1 };
       const index = {
         listProjects: () => [project],
         findWorkspaceManifestRecordByRoot: () => undefined,

@@ -1596,7 +1596,8 @@ export interface RuntimeStateNode {
 export interface RetainedNode {
   readonly relPath: string;
   readonly absPath: string;
-  readonly reason: "unknown" | "symlink" | "hardlink";
+  // "database-key" is Keiko's key for a memory database that stays; repair still narrows it.
+  readonly reason: "unknown" | "symlink" | "hardlink" | "database-key";
   readonly owned: boolean;
 }
 
@@ -1858,6 +1859,18 @@ function retainUnconfirmedNodes(
   });
 }
 
+function retainDatabaseKey(
+  files: readonly RuntimeStateNode[],
+  retained: RetainedNode[],
+  keyPath: string,
+): readonly RuntimeStateNode[] {
+  return files.filter(({ relPath, absPath }) => {
+    if (relPath !== keyPath) return true;
+    retained.push({ relPath, absPath, reason: "database-key", owned: true });
+    return false;
+  });
+}
+
 // The paths and serializations of these artifacts are also plausible personal files. A separate
 // runtime artifact must corroborate them before repair or uninstall claims them.
 function corroborateRuntimeArtifacts(acc: ScanAccumulator): RuntimeStateScanParts {
@@ -1874,11 +1887,11 @@ function corroborateRuntimeArtifacts(acc: ScanAccumulator): RuntimeStateScanPart
   const databaseRetained = acc.retained.some(({ relPath }) =>
     relPath.startsWith(`${MEMORY_SUBDIR}/${MEMORY_DB_FILENAME}`),
   );
-  const files = retainUnconfirmedNodes(acc.files, acc.retained, ({ relPath }) =>
-    isLaunchOrderArtifact(relPath)
-      ? !runtime
-      : relPath === `${MEMORY_SUBDIR}/${MEMORY_KEY_FILE}` && (!memory || databaseRetained),
+  const keyPath = `${MEMORY_SUBDIR}/${MEMORY_KEY_FILE}`;
+  const confirmed = retainUnconfirmedNodes(acc.files, acc.retained, ({ relPath }) =>
+    isLaunchOrderArtifact(relPath) ? !runtime : relPath === keyPath && !memory && !databaseRetained,
   );
+  const files = databaseRetained ? retainDatabaseKey(confirmed, acc.retained, keyPath) : confirmed;
   const codingRuntime = `${DEFAULT_UI_STATE_SUBDIR}/${CODING_RUNTIME_SUBDIR}`;
   const emptyUiPaths = new Set([
     `${DEFAULT_UI_STATE_SUBDIR}/${TASK_WORKSPACES_SUBDIR}`,

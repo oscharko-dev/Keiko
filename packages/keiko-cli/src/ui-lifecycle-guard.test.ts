@@ -1,12 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { isDenied } from "@oscharko-dev/keiko-workspace";
@@ -14,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
 import { runLifecycleCli } from "./lifecycle.js";
 import { resolveCliControlStateDir } from "./cli-control-state.js";
+import { plantSymlinkOrSkip } from "../../../tests/support/symlink-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -117,11 +110,11 @@ it("keeps the same exclusion across complete selected-state removal", async () =
   expect(existsSync(state)).toBe(false);
 });
 
-it("fails on a state folder it may not look at instead of calling it absent", async () => {
+it("fails on a state folder it may not look at instead of calling it absent", async (ctx) => {
   const root = mkdtempSync(join(tmpdir(), "keiko-ui-guard-"));
   roots.push(root);
   const loop = join(root, "loop");
-  symlinkSync(loop, loop);
+  plantSymlinkOrSkip(ctx, loop, loop);
 
   await expect(
     withUiLifecycleGuard(loop, false, (): Promise<number> => Promise.resolve(1), root),

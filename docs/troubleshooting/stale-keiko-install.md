@@ -65,8 +65,8 @@ step and error kind for read failures, such as a folder Keiko may not open or a 
 releases.
 For a registered portable install it runs the same check as `keiko repair`, which reads
 the installed files of that portable folder and can take a moment on Windows. The Activity Log line
-it writes holds counts per kind and status, the reason codes, and how many places could not be read
-with their closed step and error kind, never an install's location or version. It is written only
+it writes holds counts per kind and status, the reason codes, and how many reads failed, with their
+closed step and error kind, never an install's location or version. It is written only
 when the runtime state folder already exists.
 
 **Resolution**

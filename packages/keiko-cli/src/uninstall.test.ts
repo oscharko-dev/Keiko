@@ -725,7 +725,7 @@ describe("runUninstallCli — apply", () => {
     expect(existsSync(stateDir)).toBe(true);
     expect(existsSync(join(stateDir, "user-notes.txt"))).toBe(true);
     expect(existsSync(join(stateDir, "ui.pid"))).toBe(false);
-    expect(c.out()).toContain("non-Keiko entr");
+    expect(c.out()).toContain("Keiko left in place");
   });
 
   // #4673: an interrupted launch leaves its secret file and handoff pages in both state locations;
@@ -1074,7 +1074,7 @@ describe("runUninstallCli — what stays", () => {
       `kept: ${join(stateDir, "my-notes.txt")} (not a recognized Keiko artifact)`,
     );
     expect(lastLine(c.out())).toBe(
-      `keiko uninstall: kept 1 entries in ${stateDir} that are not Keiko's artifacts (my-notes.txt); and the activity log of this command in ${join(root, "control-state")}.`,
+      `keiko uninstall: kept 1 entries in ${stateDir} that Keiko left in place (my-notes.txt); and the activity log of this command in ${join(root, "control-state")}.`,
     );
   });
 
@@ -2455,7 +2455,7 @@ describe("runUninstallCli — runtime state manifest", () => {
     expect(existsSync(userFile)).toBe(true);
     expect(existsSync(join(stateDir, "keiko-ui.db"))).toBe(false);
     expect(existsSync(join(stateDir, "credentials", "provider-credentials.vault"))).toBe(false);
-    expect(c.out()).toContain("non-Keiko entr");
+    expect(c.out()).toContain("Keiko left in place");
     expect(events.at(-1)).toMatchObject({ op: "cli.uninstall.completed" });
     expect(extraOf(events.at(-1))).toMatchObject({
       stateDisposition: "retained",

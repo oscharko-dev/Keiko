@@ -2044,3 +2044,20 @@ describe("runRepairCli — a recorded setup failure", () => {
     expect(c.out()).not.toContain("\u001b");
   });
 });
+
+describe("runRepairCli — the key of a kept memory database", () => {
+  it.skipIf(process.platform === "win32")("narrows it", async () => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const memory = join(root, ".keiko", "memory");
+    mkdirSync(memory, { recursive: true, mode: 0o700 });
+    symlinkSync(join(root, "elsewhere.db"), join(memory, "keiko-memory.db"));
+    const key = join(memory, "vault.key");
+    writeFileSync(key, Buffer.alloc(32).toString("base64"));
+    chmodSync(key, 0o644);
+
+    await runRepairCli([], makeIo().io, {}, healthyDeps(root));
+
+    expect(statSync(key).mode & 0o777).toBe(0o600);
+  });
+});

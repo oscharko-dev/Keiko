@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a042a19b1a443079633ce6cc325a990da41c09ba868271cf4ff9b02493722782",
+    "catalogDigest": "0b46769bf008f5210fbf889342c9916a993628ba766a47c9f9dbaad11ce0f291",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -6847,8 +6847,8 @@
         "failureClasses": ["cli-repair-records"],
         "proofIds": ["cli.repair.records.verdict"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/repair.ts:149",
-        "emitterSites": ["packages/keiko-cli/src/repair.ts:209"]
+        "registrationSite": "packages/keiko-cli/src/repair.ts:150",
+        "emitterSites": ["packages/keiko-cli/src/repair.ts:210"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -6971,8 +6971,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.completed.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:878",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1255"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:879",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1256"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -7035,10 +7035,10 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.failed.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:785",
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:786",
         "emitterSites": [
-          "packages/keiko-cli/src/uninstall.ts:939",
-          "packages/keiko-cli/src/uninstall.ts:1083"
+          "packages/keiko-cli/src/uninstall.ts:940",
+          "packages/keiko-cli/src/uninstall.ts:1084"
         ]
       },
       {
@@ -7130,8 +7130,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.handoff.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:838",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1155"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:839",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1156"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -7195,8 +7195,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.started.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:746",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:978"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:747",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:979"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -150542,7 +150542,7 @@
     {
       "op": "cli.repair.records",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/repair.ts:152",
+      "site": "packages/keiko-cli/src/repair.ts:153",
       "package": "keiko-cli"
     },
     {
@@ -150554,25 +150554,25 @@
     {
       "op": "cli.uninstall.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:881",
+      "site": "packages/keiko-cli/src/uninstall.ts:882",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:788",
+      "site": "packages/keiko-cli/src/uninstall.ts:789",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.handoff",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:841",
+      "site": "packages/keiko-cli/src/uninstall.ts:842",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.started",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:749",
+      "site": "packages/keiko-cli/src/uninstall.ts:750",
       "package": "keiko-cli"
     },
     {
