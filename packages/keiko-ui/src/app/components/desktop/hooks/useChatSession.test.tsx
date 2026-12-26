@@ -3082,8 +3082,9 @@ describe("useChatSession bootstrap", () => {
   });
 
   // 0.3.0 release audit — the chat list carries trashed (status "closed") conversations, and the
-  // resume path took `sorted[0]` with no status filter. A user who trashed their most recent conversation was dropped back into it:
-  // it is hidden from the list, and every send is refused by the server with CHAT_CLOSED.
+  // resume path took `sorted[0]` with no status filter. A user who trashed their most recent
+  // conversation was dropped back into it: Chat History's Active tab hides it, and every send is
+  // refused by the server with CHAT_CLOSED.
   it("resumes the newest OPEN conversation and never a trashed one", async () => {
     const trashed = chat({ id: "chat-trashed", selectedModel: "chat-live", updatedAt: 30 });
     vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
@@ -3101,7 +3102,7 @@ describe("useChatSession bootstrap", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.activeChat?.id).toBe("chat-open");
     expect(fetchChatMessages).toHaveBeenCalledWith("chat-open", "/repo");
-    // The trashed chat stays in the list; only resuming skips it.
+    // The trashed chat stays in the list; resuming skips it.
     expect(result.current.chats.map((item) => item.id)).toEqual(["chat-trashed", "chat-open"]);
   });
 

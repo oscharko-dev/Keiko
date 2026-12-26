@@ -588,9 +588,9 @@ function sortChats(chats: readonly Chat[]): Chat[] {
 
 // 0.3.0 release audit — the folder's chat list from the server includes trashed conversations
 // (status "closed"). The resume paths did not filter: taking `sorted[0]` could land the session on a
-// conversation the user had just trashed — invisible in Chat History, and refused by the server
-// on every send with 409 CHAT_CLOSED. One helper, used by every path that resumes a conversation,
-// so a future resume path cannot reintroduce the omission.
+// conversation the user had just trashed — hidden on Chat History's Active tab, and refused by the
+// server on every send with 409 CHAT_CLOSED. One helper, used by every path that resumes a
+// conversation, so a future resume path cannot reintroduce the omission.
 function pickResumableChat(sortedChats: readonly Chat[]): Chat | undefined {
   return sortedChats.find((chat) => chat.status !== "closed");
 }
