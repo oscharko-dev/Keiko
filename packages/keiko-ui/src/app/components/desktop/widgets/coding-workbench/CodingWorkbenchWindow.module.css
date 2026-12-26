@@ -1480,11 +1480,6 @@ output.helpText {
   margin: 0;
 }
 
-.cmp-approval-edit-open {
-  composes: cmpActivityRetry;
-  min-block-size: 1.5rem;
-}
-
 /* A long change scrolls in its own block, so the answers never leave the card. */
 .cmp-approval-edit-diff {
   max-block-size: 24rem;
@@ -2450,6 +2445,11 @@ details[open] > .cmpCmdSummary {
 .cmpActivityRetry:focus-visible {
   outline: var(--focus-w) solid var(--focus-ring);
   outline-offset: var(--space-1);
+}
+
+.cmp-approval-edit-open {
+  composes: cmpActivityRetry;
+  min-block-size: 1.5rem;
 }
 
 .questionInline {
