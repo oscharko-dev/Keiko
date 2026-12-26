@@ -482,18 +482,25 @@ function recordFor(
   if (record.phase !== phase) expect(record.phase, phaseEvidence(observation)).toBe(phase);
   return record;
 }
-// A wrong phase alone does not say why: show the record, what the product read from the provider
-// and what the controlled provider refused.
+// A wrong phase alone does not say why: show the record, this run's last branch reads and the
+// controlled provider's state, whose refusal counts span the whole suite.
 function phaseEvidence(observation: Observation): string {
   const { mode, headRef, rejectionReasons, lastLocalGitFailure } = provider();
-  const reads = activityLogLines()
-    .filter((line) => line.op === "git.draft-remote.observed")
-    .slice(-3);
   return JSON.stringify({
     observation,
-    reads,
+    reads: branchReadsOf(observation.runId),
     provider: { mode, headRef, rejectionReasons, lastLocalGitFailure },
   });
+}
+// The server may be writing the log's last line; that must not replace the failure being reported.
+function branchReadsOf(runId: string | undefined): unknown {
+  try {
+    return activityLogLines()
+      .filter((line) => line.op === "git.draft-remote.observed" && line.runId === runId)
+      .slice(-3);
+  } catch (error) {
+    return `activity log unreadable: ${String(error)}`;
+  }
 }
 function runFor(observation: Observation): string {
   if (observation.runId === undefined) throw new Error("Expected run observation");
