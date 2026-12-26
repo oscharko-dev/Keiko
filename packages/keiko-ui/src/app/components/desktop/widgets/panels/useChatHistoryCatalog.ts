@@ -107,7 +107,7 @@ function readHistory({ setState, refresh, noteRefusal, asked }: CatalogSink): ()
       if (left) return;
       reportLoadFailure(error, correlationId);
       noteRefusal(error);
-      // Rows already on screen stay; a first read or a retry has none.
+      // Rows already on screen stay; only the first read has none.
       setState((previous) => ({ chats: previous.chats, error }));
     },
   );
@@ -128,7 +128,7 @@ export function useChatHistoryCatalog(): ChatHistoryCatalog {
   // Reads the list again while the one on screen stays.
   const refresh = useCallback((): void => setAttempt((previous) => previous + 1), []);
   const reload = useCallback((): void => {
-    setState({ chats: undefined, error: undefined });
+    setState((previous) => ({ chats: previous.chats, error: undefined }));
     refresh();
   }, [refresh]);
   const noteRefusal = useAskAgainOnSessionReturn(reload);

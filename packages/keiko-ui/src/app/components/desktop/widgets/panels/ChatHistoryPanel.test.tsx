@@ -259,6 +259,8 @@ describe("ChatHistoryPanel", () => {
         await list.promise;
       });
       expect(await screen.findByRole("article", { name: "Just created" })).toBeInTheDocument();
+      await act(async () => notifyChatUpsert(created));
+      expect(fetchChatHistory).toHaveBeenCalledTimes(2);
     });
 
     it("keeps the rows while it reads again, and when that read fails", async () => {
@@ -275,6 +277,18 @@ describe("ChatHistoryPanel", () => {
       });
       expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the chats.");
       expect(screen.getByRole("article", { name: "Sprint triage" })).toBeInTheDocument();
+    });
+
+    it("keeps the rows through a Retry that fails too", async () => {
+      await renderPanel(makeSession({ chats: [makeChat()] }));
+      vi.mocked(fetchChatHistory).mockRejectedValue(
+        new ApiError("INTERNAL", "Private detail", 500),
+      );
+      await act(async () => notifyChatUpsert(makeChat({ id: "chat-3", title: "Just created" })));
+      await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the chats.");
+      expect(screen.getByRole("article", { name: "Sprint triage" })).toBeInTheDocument();
+      expect(fetchChatHistory).toHaveBeenCalledTimes(3);
     });
 
     it("reads again only once for a chat the server never lists", async () => {
