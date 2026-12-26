@@ -915,17 +915,19 @@ that was inspected is in the 18 empty-shell captures: they show Keiko's avatar, 
 workspace has carried since 1.5.17 (#4783), and record 47 fewer text characters. The other captures
 were not inspected one by one; their proofs pass.
 
+## Editor status, dialog, focus ring and connect handle — 2026-12-26
+
+The four producers ran again on 2026-12-26 (Linux x64, Node 26.15.1, preinstalled Chromium) for the
+editor status, dialog, focus ring and connect handle changes. All four exited with code 0, and the
+records and captures of that run came from it alone. Captures with the same pixels as
+before were left as they are.
+
 ## Unused update note section rules — 2026-12-26 (#5002)
 
 The Update window shows release-note sections as disclosures, so `globals.css` lost the unused
 `.upd-note-section` rules. All four original producers were run again on Linux x64 with Node 26 and
 passed: component fidelity, editor fidelity, the accessibility proof and the 108 browser captures.
 The captures and records that run wrote are the committed ones.
-
-The four producers ran again on 2026-12-26 (Linux x64, Node 26.15.1, preinstalled Chromium) for the
-editor status, dialog, focus ring and connect handle changes. All four exited with code 0, and the
-records and captures committed here come from that one run. Captures with the same pixels as
-before were left as they are.
 
 ## Merged sources of the failed-check and dialog changes and the release-note sections — 2026-12-26 (#5002)
 
