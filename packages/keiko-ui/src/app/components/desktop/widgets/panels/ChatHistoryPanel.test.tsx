@@ -220,6 +220,48 @@ describe("ChatHistoryPanel", () => {
       expect(screen.getByRole("article", { name: "Sprint triage" })).toBeInTheDocument();
     });
 
+    it("keeps a removed folder's chat gone when an older change is acknowledged late", async () => {
+      await renderPanel(makeSession({ chats: [makeChat(), elsewhere] }));
+      act(() => notifyProjectRemoved("/home/me/Notes"));
+      act(() => notifyChatUpsert({ ...elsewhere, title: "Renamed too late" }));
+      expect(screen.getAllByRole("article").map((row) => row.getAttribute("aria-label"))).toEqual([
+        "Sprint triage",
+      ]);
+    });
+
+    it("reads again for a chat it has not listed, and shows only what the server lists", async () => {
+      await renderPanel(makeSession({ chats: [makeChat()] }));
+      const created = makeChat({ id: "chat-3", title: "Just created" });
+      vi.mocked(fetchChatHistory).mockResolvedValue({ chats: [makeChat(), created] });
+      await act(async () => {
+        notifyChatUpsert(created);
+        // A chat of an internal working copy is acknowledged like any other, but never listed.
+        notifyChatUpsert(makeChat({ id: "chat-4", title: "Internal copy" }));
+      });
+      expect(await screen.findByRole("article", { name: "Just created" })).toBeInTheDocument();
+      expect(screen.queryByRole("article", { name: "Internal copy" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+    });
+
+    it("reads again for a chat acknowledged while loading that the read did not hold", async () => {
+      const list = deferred<{ readonly chats: readonly Chat[] }>();
+      const created = makeChat({ id: "chat-3", title: "Just created" });
+      vi.mocked(fetchChatHistory)
+        .mockReturnValueOnce(list.promise)
+        .mockResolvedValue({ chats: [makeChat(), created] });
+      render(
+        <ChatSessionProvider value={makeSession()}>
+          <ChatHistoryPanel openChatWindow={vi.fn()} />
+        </ChatSessionProvider>,
+      );
+      act(() => notifyChatUpsert(created));
+      await act(async () => {
+        list.resolve({ chats: [makeChat()] });
+        await list.promise;
+      });
+      expect(await screen.findByRole("article", { name: "Just created" })).toBeInTheDocument();
+    });
+
     it("says that the list failed instead of calling it empty, records it and reads it again", async () => {
       const reports: ClientDiagnosticMeta[] = [];
       setClientDiagnosticWriter((_message, meta): void => {

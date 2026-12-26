@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { fetchChatHistory } from "@/lib/api";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -24,10 +24,20 @@ export interface ChatHistoryCatalog extends CatalogState {
 
 type Change = (chats: readonly Chat[]) => readonly Chat[];
 
+/**
+ * An acknowledged change only alters or removes a row the server listed. It never adds one: the
+ * server alone decides which chats belong to the history.
+ */
 function chatChange(mutation: ChatMutation): Change {
-  const id = mutation.type === "delete" ? mutation.chatId : mutation.chat.id;
-  const added = mutation.type === "delete" ? [] : [mutation.chat];
-  return (chats) => [...added, ...chats.filter((chat) => chat.id !== id)];
+  if (mutation.type === "delete")
+    return (chats) => chats.filter((chat) => chat.id !== mutation.chatId);
+  const next = mutation.chat;
+  return (chats) => chats.map((chat) => (chat.id === next.id ? next : chat));
+}
+
+/** The chat an acknowledged change names that no read has listed yet. */
+function unlisted(mutation: ChatMutation, listed: ReadonlySet<string>): boolean {
+  return mutation.type !== "delete" && !listed.has(mutation.chat.id);
 }
 
 function reportLoadFailure(error: unknown, correlationId: string): void {
@@ -39,6 +49,57 @@ function reportLoadFailure(error: unknown, correlationId: string): void {
   });
 }
 
+interface CatalogSink {
+  readonly setState: Dispatch<SetStateAction<CatalogState>>;
+  readonly refresh: () => void;
+  readonly noteRefusal: (error: unknown) => void;
+}
+
+/** Reads the history once and keeps it current until the returned function is called. */
+function readHistory({ setState, refresh, noteRefusal }: CatalogSink): () => void {
+  let left = false;
+  // A change acknowledged while the list loads may be missing from what the server read.
+  const changes: Change[] = [];
+  const early: ChatMutation[] = [];
+  let listed: ReadonlySet<string> | undefined;
+  const apply = (change: Change): void => {
+    if (listed === undefined) changes.push(change);
+    setState((previous) =>
+      previous.chats === undefined ? previous : { ...previous, chats: change(previous.chats) },
+    );
+  };
+  const stopChats = subscribeChatMutations((mutation) => {
+    apply(chatChange(mutation));
+    if (listed === undefined) early.push(mutation);
+    else if (unlisted(mutation, listed)) refresh();
+  });
+  const stopProjects = subscribeProjectRemoved((path) =>
+    apply((chats) => chats.filter((chat) => chat.projectPath !== path)),
+  );
+  const correlationId = newClientCorrelationId();
+  fetchChatHistory(correlationId).then(
+    ({ chats }) => {
+      if (left) return;
+      const ids: ReadonlySet<string> = new Set(chats.map((chat) => chat.id));
+      listed = ids;
+      const current = changes.reduce<readonly Chat[]>((list, change) => change(list), chats);
+      setState({ chats: current, error: undefined });
+      if (early.some((mutation) => unlisted(mutation, ids))) refresh();
+    },
+    (error: unknown) => {
+      if (left) return;
+      reportLoadFailure(error, correlationId);
+      noteRefusal(error);
+      setState({ chats: undefined, error });
+    },
+  );
+  return (): void => {
+    left = true;
+    stopChats();
+    stopProjects();
+  };
+}
+
 /**
  * The chats of every folder the person has. The chat session holds the chats of one folder only, the
  * one opened last, so a list built from it hides every other chat.
@@ -46,48 +107,15 @@ function reportLoadFailure(error: unknown, correlationId: string): void {
 export function useChatHistoryCatalog(): ChatHistoryCatalog {
   const [state, setState] = useState<CatalogState>({ chats: undefined, error: undefined });
   const [attempt, setAttempt] = useState(0);
+  // Reads the list again while the one on screen stays.
+  const refresh = useCallback((): void => setAttempt((previous) => previous + 1), []);
   const reload = useCallback((): void => {
     setState({ chats: undefined, error: undefined });
-    setAttempt((previous) => previous + 1);
-  }, []);
+    refresh();
+  }, [refresh]);
   const noteRefusal = useAskAgainOnSessionReturn(reload);
 
-  useEffect(() => {
-    let left = false;
-    // A change acknowledged while the list loads may be missing from what the server read.
-    const changes: Change[] = [];
-    let read = false;
-    const apply = (change: Change): void => {
-      if (!read) changes.push(change);
-      setState((previous) =>
-        previous.chats === undefined ? previous : { ...previous, chats: change(previous.chats) },
-      );
-    };
-    const stopChats = subscribeChatMutations((mutation) => apply(chatChange(mutation)));
-    const stopProjects = subscribeProjectRemoved((path) =>
-      apply((chats) => chats.filter((chat) => chat.projectPath !== path)),
-    );
-    const correlationId = newClientCorrelationId();
-    fetchChatHistory(correlationId).then(
-      ({ chats }) => {
-        if (left) return;
-        read = true;
-        const current = changes.reduce<readonly Chat[]>((list, change) => change(list), chats);
-        setState({ chats: current, error: undefined });
-      },
-      (error: unknown) => {
-        if (left) return;
-        reportLoadFailure(error, correlationId);
-        noteRefusal(error);
-        setState({ chats: undefined, error });
-      },
-    );
-    return (): void => {
-      left = true;
-      stopChats();
-      stopProjects();
-    };
-  }, [attempt, noteRefusal]);
+  useEffect(() => readHistory({ setState, refresh, noteRefusal }), [attempt, noteRefusal, refresh]);
 
   return { ...state, reload };
 }
