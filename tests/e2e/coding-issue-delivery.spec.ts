@@ -5,7 +5,7 @@ import { buildPrReadBranchHeadArgv } from "../support/github-cli-regression/pr/_
 import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readActivityLogText } from "../../scripts/lib/activity-log-files.mjs";
 import type {
   CodingWorkbenchMode,
@@ -36,6 +36,7 @@ import {
   DELIVERY_TEMPLATE,
   DELIVERY_TITLE,
   deliveryDescriptionModelState,
+  deliveryLocalGitFailurePath,
   deliveryModeFile,
   deliveryRemote,
   deliveryRepository,
@@ -485,12 +486,17 @@ function recordFor(
 // A wrong phase alone does not say why: show the record, this run's last branch reads and the
 // controlled provider's state, whose refusal counts span the whole suite.
 function phaseEvidence(observation: Observation): string {
-  const { mode, headRef, rejectionReasons, lastLocalGitFailure } = provider();
+  const { mode, headRef, rejectionReasons } = provider();
   return JSON.stringify({
     observation,
     reads: branchReadsOf(observation.runId),
-    provider: { mode, headRef, rejectionReasons, lastLocalGitFailure },
+    provider: { mode, headRef, rejectionReasons },
+    lastLocalGitFailure: lastLocalGitFailure(),
   });
+}
+function lastLocalGitFailure(): unknown {
+  const path = deliveryLocalGitFailurePath(stateDir);
+  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
 }
 // The server may be writing the log's last line; that must not replace the failure being reported.
 function branchReadsOf(runId: string | undefined): unknown {
