@@ -39,6 +39,7 @@ import {
   deriveChatGroundingScopeIdentity,
   parseExpectedGroundingScopeIdentity,
 } from "./store/chat-grounding-scope-identity.js";
+import { logChatHistoryRead } from "./chat-history-log.js";
 import { logChatScopeUpdate } from "./chat-scope-update-log.js";
 import { refuseUnavailableKnowledgeScopes } from "./chat-knowledge-scope-availability.js";
 import { jiraChatPatchFields, jiraChatUpdateOptions } from "./atlassian/jiraChatBindingPatch.js";
@@ -1182,7 +1183,7 @@ function runHandlerSync(worker: () => RouteResult): RouteResult {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// Route 17 — GET /api/chats?projectPath=...
+// Route 17 — GET /api/chats?projectPath=..., or ?history=1 for the chats of every folder
 // ──────────────────────────────────────────────────────────────────────────
 
 function validateChatPagination(params: URLSearchParams): void {
@@ -1200,9 +1201,39 @@ function validateChatPagination(params: URLSearchParams): void {
   }
 }
 
+function historyCursor(ctx: RouteContext): number | undefined {
+  return ctx.url.searchParams.has("cursor")
+    ? boundedQueryInteger(requireQuery(ctx, "cursor"), "cursor", Number.MAX_SAFE_INTEGER)
+    : undefined;
+}
+
+// Chat History belongs to the person, not to the folder opened last: a chat of any other folder
+// would be out of reach. A managed worktree is no folder the person chose, so its chats stay out.
+function readWholeChatHistory(ctx: RouteContext, deps: UiHandlerDeps, limit: number): RouteResult {
+  const page = deps.store.listChatHistory(undefined, limit, historyCursor(ctx));
+  const folders = new Set(
+    userFacingProjects(deps.store.listProjects(), deps.managedTaskWorkspaceRoot).map(
+      (project) => project.path,
+    ),
+  );
+  const chats = page.chats.filter((chat) => folders.has(chat.projectPath));
+  logChatHistoryRead(
+    {
+      chatCount: chats.length,
+      folderCount: new Set(chats.map((chat) => chat.projectPath)).size,
+      withheldChatCount: page.chats.length - chats.length,
+      morePages: page.nextCursor !== undefined,
+    },
+    ctx.correlationId,
+  );
+  return {
+    status: 200,
+    body: { ...page, chats: chats.map((chat) => chatWithToolModePolicy(chat, deps)) },
+  };
+}
+
 export function handleListChats(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
-    const projectPath = requireProjectPathQuery(ctx);
     const params = ctx.url.searchParams;
     validateChatPagination(params);
     const limit = optionalBoundedQueryInteger(
@@ -1211,17 +1242,18 @@ export function handleListChats(ctx: RouteContext, deps: UiHandlerDeps): RouteRe
       DEFAULT_CHAT_LIST_LIMIT,
       MAX_CHAT_LIST_LIMIT,
     );
+    if (params.has("history") && !params.has("projectPath")) {
+      return readWholeChatHistory(ctx, deps, limit);
+    }
+    const projectPath = requireProjectPathQuery(ctx);
     if (params.has("id")) {
       const selected = findChatById(deps, requireQuery(ctx, "id"));
       const chats =
         selected?.projectPath === projectPath ? [chatWithToolModePolicy(selected, deps)] : [];
       return { status: 200, body: { chats } };
     }
-    const cursor = params.has("cursor")
-      ? boundedQueryInteger(requireQuery(ctx, "cursor"), "cursor", Number.MAX_SAFE_INTEGER)
-      : undefined;
     const page = params.has("history")
-      ? deps.store.listChatHistory(projectPath, limit, cursor)
+      ? deps.store.listChatHistory(projectPath, limit, historyCursor(ctx))
       : { chats: deps.store.listChats(projectPath, limit) };
     const chats = page.chats.map((chat) => chatWithToolModePolicy(chat, deps));
     return { status: 200, body: { ...page, chats } };

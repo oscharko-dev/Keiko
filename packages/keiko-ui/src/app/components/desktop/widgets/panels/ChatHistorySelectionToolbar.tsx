@@ -1,6 +1,7 @@
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import { useEffect, type ReactNode, type RefObject } from "react";
 
+import { Button } from "../shared/Button";
 import styles from "./ChatHistorySelection.module.css";
 
 interface SelectAllChatsProps {
@@ -53,9 +54,9 @@ function DeleteSelectedChats(props: DeleteSelectedChatsProps): ReactNode {
   const t = useTranslate();
   const { busy, selectedCount, permanent, removeSelected } = props;
   return (
-    <button
-      type="button"
-      className="lk-btn lk-btn-danger"
+    <Button
+      size="sm"
+      variant="quiet-destructive"
       disabled={busy || selectedCount === 0}
       title={t(
         permanent ? "chat.history.selection.permanent" : "chat.history.selection.recoverable",
@@ -68,7 +69,7 @@ function DeleteSelectedChats(props: DeleteSelectedChatsProps): ReactNode {
       {busy
         ? t("chat.history.selection.deleting")
         : t("chat.history.selection.delete", { count: selectedCount })}
-    </button>
+    </Button>
   );
 }
 

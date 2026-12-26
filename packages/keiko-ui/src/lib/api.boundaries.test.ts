@@ -12,6 +12,7 @@ import {
   createDesktopChat,
   createProject,
   fetchChatMessages,
+  fetchChatHistory,
   fetchChats,
   fetchConfig,
   fetchEvidenceList,
@@ -154,6 +155,26 @@ describe("API BFF boundary helpers", () => {
     expect(request.mock.calls[1]?.[0]).toBe(
       "/api/chats?projectPath=%2Frepo&history=1&limit=100&cursor=5",
     );
+  });
+
+  it("walks the chats of every folder without naming one", async () => {
+    const row = okBody().chat as object;
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({ chats: [{ ...row, id: "older", updatedAt: 10 }], nextCursor: "5" }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ chats: [{ ...row, id: "newer", updatedAt: 20 }] }));
+    vi.stubGlobal("fetch", request);
+    const result = await fetchChatHistory("history-1");
+    expect(result.chats.map(({ id }) => id)).toEqual(["newer", "older"]);
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      "/api/chats?history=1&limit=100",
+      "/api/chats?history=1&limit=100&cursor=5",
+    ]);
+    for (const [, init] of request.mock.calls) {
+      expect(new Headers(init?.headers).get("x-keiko-correlation-id")).toBe("history-1");
+    }
   });
 
   it.each(["5", "6", "0", "invalid"])("rejects a stalled or invalid cursor %s", async (cursor) => {

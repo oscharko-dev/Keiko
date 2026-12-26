@@ -2261,6 +2261,12 @@ a stale identity returns 409 `GROUNDING_SCOPE_CHANGED`. Git-change description a
 checked separately, and ordinary regeneration refuses connected folder, knowledge and Git-change
 scopes with 409 `NOT_APPLIABLE`. See ADR-0057 for the identity and admission boundaries.
 
+`chat.history.read` records one page of the Chat History over all folders: `chatCount`,
+`folderCount`, `withheldChatCount` (chats of managed worktrees, which the list leaves out) and
+`morePages`. When a person misses chats, these counts show how many the server returned, from how many
+folders, and how many it withheld. They cannot say whether one particular chat was among them; there
+is never a title, an id or a path. A list of one folder leaves only the HTTP line.
+
 A Chat connected to exactly one folder and to nothing else offers its model the read-only tool
 `folder.files` (list a directory, search, read a line window) for repeated use within one turn; the
 automatic first retrieval stays (owner proposal 2026-11-21, ADR-0181). `folder.files.turn-selected`

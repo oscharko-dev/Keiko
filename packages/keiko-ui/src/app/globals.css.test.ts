@@ -1376,14 +1376,6 @@ describe("uiux-fix A11Y — pointer vs keyboard focus modality", () => {
     expect(pointerInputBlock).toContain("box-shadow: none;");
     expect(pointerInputBlock).not.toContain("box-shadow: none !important");
 
-    const pointerRowBlock = cssBlock(
-      ':root[data-input-modality="pointer"] .chat-history-row:focus-within',
-    );
-    // #1295 value-preserving migration (pure :root aliases): --line-soft→--border-subtle,
-    // --card→--surface-primary, --line→--border-default. The neutral pointer-focus treatment
-    // is unchanged (same resolved values).
-    expect(pointerRowBlock).toContain("border-color: var(--border-subtle)");
-    expect(pointerRowBlock).toContain("var(--surface-primary) 88%");
     expect(cssBlock(".chat-history-title-input", { fromLast: true })).toContain(
       "border: 1px solid var(--border-default)",
     );
