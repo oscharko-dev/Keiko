@@ -21,17 +21,20 @@ vi.mock("node:fs", async (importOriginal) => {
     if (path.endsWith("gone")) {
       throw Object.assign(new Error("missing"), { code: "ENOENT" });
     }
+    if (path.endsWith("beneath-a-file")) {
+      throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
+    }
     return fs.realpathSync.native(path);
   };
   return { ...fs, realpathSync: Object.assign(fs.realpathSync.bind(fs), { native }) };
 });
 
 describe("findAmbientLaunchProject", () => {
-  it("does not count a stored folder that is gone", () => {
+  it.each(["gone", "beneath-a-file"])("does not count a stored folder that is %s", (name) => {
     const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
     try {
       const index = {
-        listProjects: () => [{ path: join(root, "gone"), lastOpenedAt: 1 }],
+        listProjects: () => [{ path: join(root, name), lastOpenedAt: 1 }],
         findWorkspaceManifestRecordByRoot: () => undefined,
         findWorkspaceManifestRecordByProject: () => undefined,
       } as unknown as Parameters<typeof findAmbientLaunchProject>[0];

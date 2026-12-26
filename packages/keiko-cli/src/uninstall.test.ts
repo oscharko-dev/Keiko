@@ -740,7 +740,7 @@ describe("runUninstallCli — apply", () => {
 
       await runUninstallCli(["--state"], c.io, {}, { cwd: root, homedir: () => root });
 
-      expect(c.out()).toContain("(the key for what stays under the memory database's name)");
+      expect(c.out()).toContain("(the key for what stays in the memory folder)");
       expect(existsSync(join(stateDir, "memory", "vault.key"))).toBe(true);
     },
   );

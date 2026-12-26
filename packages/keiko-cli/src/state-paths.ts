@@ -1596,7 +1596,7 @@ export interface RuntimeStateNode {
 export interface RetainedNode {
   readonly relPath: string;
   readonly absPath: string;
-  // "database-key" is Keiko's key kept for what stays under the database's name; repair narrows it.
+  // "database-key" is Keiko's key kept for what stays in the memory folder; repair narrows it.
   readonly reason: "unknown" | "symlink" | "hardlink" | "database-key";
   readonly owned: boolean;
 }
@@ -1884,11 +1884,11 @@ function corroborateRuntimeArtifacts(acc: ScanAccumulator): RuntimeStateScanPart
     );
   const memory = runtime || paths.has(`${MEMORY_SUBDIR}/${MEMORY_DB_FILENAME}`);
   // A database that stays behind (a link, a second name) keeps the key that decrypts it.
-  // Whatever stays under the database's name, a person's copy too, may need the key that was
-  // there. Without proof that the folder is Keiko's, only the database itself claims the key.
+  // In a folder proven to be Keiko's, anything that stays beside the database may be a person's copy
+  // of it, under any name, and need this key. Without that proof, only the database itself claims it.
   const databaseRetained = acc.retained.some(
     ({ relPath, owned }) =>
-      relPath.startsWith(`${MEMORY_SUBDIR}/${MEMORY_DB_FILENAME}`) &&
+      relPath.startsWith(`${MEMORY_SUBDIR}/`) &&
       (memory || (owned && isSqliteFamily(MEMORY_DB_FILENAME, basename(relPath)))),
   );
   const keyPath = `${MEMORY_SUBDIR}/${MEMORY_KEY_FILE}`;

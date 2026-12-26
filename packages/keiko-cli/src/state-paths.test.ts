@@ -1128,19 +1128,22 @@ describe("scanRuntimeState memory key beside a look-alike file", () => {
 });
 
 describe("scanRuntimeState memory key beside a copy of the database", () => {
-  it("keeps the key with a person's copy that stays", () => {
-    const stateDir = seedRuntimeState(makeRoot());
-    mkdirSync(join(stateDir, "memory"), { recursive: true });
-    writeFileSync(join(stateDir, "memory", "keiko-memory.db.bak"), "x", "utf8");
-    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+  it.each(["keiko-memory.db.bak", "keiko-memory copy.db", "notes.txt"])(
+    "keeps the key with %s that stays",
+    (name) => {
+      const stateDir = seedRuntimeState(makeRoot());
+      mkdirSync(join(stateDir, "memory"), { recursive: true });
+      writeFileSync(join(stateDir, "memory", name), "x", "utf8");
+      writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
 
-    const scan = scanRuntimeState(stateDir);
+      const scan = scanRuntimeState(stateDir);
 
-    expect(scan.files.map(({ relPath }) => relPath)).not.toContain("memory/vault.key");
-    expect(scan.retained).toContainEqual(
-      expect.objectContaining({ relPath: "memory/vault.key", reason: "database-key" }),
-    );
-  });
+      expect(scan.files.map(({ relPath }) => relPath)).not.toContain("memory/vault.key");
+      expect(scan.retained).toContainEqual(
+        expect.objectContaining({ relPath: "memory/vault.key", reason: "database-key" }),
+      );
+    },
+  );
 
   it("claims no key when a folder of the database's name stays without it being Keiko's", () => {
     const stateDir = join(makeRoot(), ".keiko");
