@@ -96,7 +96,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "796f01839acfb3bf9e0c93c0f31a03592ed40f2c865f40021d20b4e3342a4777"
+      "sha256": "776a0ed678288cf46d8e73859993c79b84ba5747079d14a1db93c7de34304cf6"
     },
     {
       "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
@@ -131,7 +131,7 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "d84b3be26d9a5dc0ce392899f596547dae9465762ef4e4078ba566cc02363e73",
+  "postCssSha256": "fe8dd2d6f2546bd132e845fe972d7f88e3ab44288ad9ab23f24d36ac8fd8a257",
   "referenceFiles": [
     "keiko-tokens.css",
     "keiko-semantic-tokens.css",
@@ -151,9 +151,9 @@
     "keiko-nav.css": "00d067ece7d3b8707f920d18954b6851ea4d69ab1098e6bd70dd45349c8e99c4"
   },
   "run": {
-    "startedAt": "2026-12-26T03:52:32.216Z",
-    "generatedAt": "2026-12-26T03:52:39.370Z",
-    "repoHeadSha": "412f154d2807e42e91cafe4b51974ef42a46330b"
+    "startedAt": "2026-12-26T20:34:27.496Z",
+    "generatedAt": "2026-12-26T20:34:34.788Z",
+    "repoHeadSha": "b5e2cf4878af0ae161778e84e0d287a38c8c472c"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {
@@ -407,7 +407,7 @@
   "boundedRowSmoke": {
     "ok": true,
     "rowCount": 250,
-    "durationMs": 0.7000000011175871,
+    "durationMs": 2,
     "afterScrollTop": 8613,
     "scrollHeight": 9033,
     "clientHeight": 420,

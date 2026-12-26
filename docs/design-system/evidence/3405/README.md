@@ -1480,3 +1480,7 @@ committed ones.
 The records were produced once more after the evidence path helper accepted Windows separators. All
 nine Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced (04, 11 and
 13) are the committed ones.
+
+The records were produced again after `globals.css` lost the unused `.upd-note-section` rules. All nine
+Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced are the committed
+ones.

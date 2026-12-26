@@ -1,5 +1,5 @@
 // The one Activity Log line `keiko doctor` leaves (#3618): counts per kind and status, the number of
-// places not checked, shadowed PATH installs and unreadable places, and the distinct reason codes,
+// places not checked, shadowed PATH installs and failed reads, and the distinct reason codes,
 // read steps and closed error kinds. Never an install's location or version, a user name or a PATH
 // entry: the terminal shows those, the log does not.
 //

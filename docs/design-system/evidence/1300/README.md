@@ -914,3 +914,10 @@ The generated JSON and the 68 PNGs that differ were committed as produced. The o
 that was inspected is in the 18 empty-shell captures: they show Keiko's avatar, which the empty
 workspace has carried since 1.5.17 (#4783), and record 47 fewer text characters. The other captures
 were not inspected one by one; their proofs pass.
+
+## Unused update note section rules — 2026-12-26 (#5002)
+
+The Update window shows release-note sections as disclosures, so `globals.css` lost the unused
+`.upd-note-section` rules. All four original producers were run again on Linux x64 with Node 26 and
+passed: component fidelity, editor fidelity, the accessibility proof and the 108 browser captures.
+The captures and records that run wrote are the committed ones.

@@ -352,7 +352,7 @@ describe("text for people", () => {
     expect(text).not.toContain("location:");
   });
 
-  it("says how many places could not be read, by step and kind, and nothing when all were read", () => {
+  it("says how many reads failed, by step and kind, and nothing when all were read", () => {
     const base = inventory([entry({})]);
     expect(renderInstallInventory(base, { home: "/home/dev", platform: "linux" })).not.toContain(
       "failed (",

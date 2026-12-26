@@ -250,7 +250,7 @@ function classifyFolder(folder: string, context: InstallInventoryScope): Classif
   );
 }
 
-// The folder's entry with the layout's label and next step, and the places that could not be read.
+// The folder's entry with the layout's label and next step, and the reads that failed.
 export type InstallFolderClassification = InstallInventoryEntry & {
   readonly layout: InstallFolderLayout;
   readonly readFailures: readonly InstallReadFailure[];
