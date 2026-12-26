@@ -6,6 +6,7 @@
 // evidence verify on GitHub. These decisions live here, not in the spawned publisher, so in-process
 // tests can prove every branch.
 
+import { publishedReleaseBodyFailure } from "./changelog-release.mjs";
 import { PORTABLE_MANIFEST_MAX_BYTES } from "./portable-download-bounds.mjs";
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
@@ -194,18 +195,16 @@ export function openPortableRelease(
     "--repo",
     repo,
     "--json",
-    "isDraft,assets,databaseId,name",
+    "isDraft,assets,body,databaseId,name",
   ]);
   if (existing?.status === 0) {
-    const view = parsedStdout(existing);
-    // Only a draft under this publisher's own title is resumed; the evaluation lane names its draft
-    // "Keiko <version> (<tag>)" and owns resuming or deleting it (#3054).
-    if (view?.isDraft === true && view.name === title) {
-      return resumeDraft(publisher, view, { latestArgs, repo, tag });
-    }
-    publisher.refuseEvaluationOwnedRelease(existing, tag);
-    publisher.log(`GitHub release ${tag} is already published; verifying it.`);
-    return { published: true, repo, tag };
+    return openExistingPortableRelease(publisher, existing, {
+      latestArgs,
+      notes,
+      repo,
+      tag,
+      title,
+    });
   }
   publisher.log(`creating draft GitHub release ${tag}.`);
   // The tag was just proven to point at head; target_commitish names the same commit, so even a tag
@@ -230,16 +229,29 @@ export function openPortableRelease(
   ]);
   const draft = createdDraftId(parsedStdout(created), tag);
   if (draft.failure !== undefined) publisher.fail(draft.failure);
-  return { draft: true, id: draft.id, latestArgs, repo, tag };
+  return { draft: true, id: draft.id, latestArgs, notes, repo, tag };
 }
 
-function resumeDraft(publisher, view, { latestArgs, repo, tag }) {
+function openExistingPortableRelease(publisher, existing, { latestArgs, notes, repo, tag, title }) {
+  const view = parsedStdout(existing);
+  // Only resume a draft under this publisher's title. Evaluation drafts use "Keiko <version> (<tag>)".
+  if (view?.isDraft === true && view.name === title) {
+    return resumeDraft(publisher, view, { latestArgs, notes, repo, tag });
+  }
+  publisher.refuseEvaluationOwnedRelease(existing, tag);
+  const failure = publishedReleaseBodyFailure(tag, view?.body, notes);
+  if (failure !== undefined) publisher.fail(failure);
+  publisher.log(`GitHub release ${tag} is already published; verifying it.`);
+  return { notes, published: true, repo, tag };
+}
+
+function resumeDraft(publisher, view, { latestArgs, notes, repo, tag }) {
   const failure = resumableDraftFailure(view, tag, publisher.evaluationManifestAssetName);
   if (failure !== undefined) publisher.fail(failure);
   publisher.log(
     `resuming draft GitHub release ${tag} (id ${String(view.databaseId)}) left by an interrupted publish.`,
   );
-  return { draft: true, id: view.databaseId, latestArgs, repo, tag };
+  return { draft: true, id: view.databaseId, latestArgs, notes, repo, tag };
 }
 
 function parsedStdout(result) {
@@ -353,6 +365,9 @@ export function publishVerifiedPortableRelease(publisher, releaseInfo, remoteAss
     releaseInfo.repo,
     "--verify-tag",
     "--draft=false",
+    // The edit makes the draft public and sets its canonical text in the same request.
+    "--notes",
+    releaseInfo.notes,
     ...releaseInfo.latestArgs,
   ]);
   publisher.log(`published GitHub release ${releaseInfo.tag}.`);

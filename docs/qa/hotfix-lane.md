@@ -13,6 +13,9 @@ A pull request gets the lane when all of these hold:
 - it changes only the fix and the version cut. `scripts/check-hotfix-lane.mjs` decides that from the
   **base** revision, so the pull request cannot edit the rule that admits it.
 
+A committed search-quality record under `docs/release/search-quality/` is not admitted: a hotfix
+that commits one is an ordinary pull request.
+
 Admitted changes:
 
 - `packages/<workspace>/src/**`, root `src/**` and root `tests/**/*.test.ts` (not `tests/e2e/`,

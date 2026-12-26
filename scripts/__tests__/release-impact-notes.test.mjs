@@ -4,11 +4,15 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { PORTABLE_RELEASE_IMPACT_CONTRACT, PORTABLE_TARGET_NAMES } from "../portable-runtime.mjs";
-import {
-  renderReleaseImpactNotes,
-  renderReleaseImpactNotesFromRoot,
-} from "../release-impact-notes.mjs";
+import { changelogSection } from "../lib/changelog-release.mjs";
+import { renderReleaseImpactNotes } from "../release-impact-notes.mjs";
 import { codingRuntimeReleasesEnvForPublishTest } from "./support/coding-runtime-releases-fixture.mjs";
+
+function currentChangelogNotes() {
+  const changelog = readFileSync("CHANGELOG.md", "utf8");
+  const section = changelogSection(changelog, currentRepoVersion());
+  return `-----BEGIN KEIKO RELEASE NOTES-----\n${section}\n-----END KEIKO RELEASE NOTES-----`;
+}
 
 function currentRepoVersion() {
   return JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")).version;
@@ -236,22 +240,6 @@ describe("release-impact release notes", () => {
     expect(result.notes).toContain("observable-internal-release-gate");
   });
 
-  it("describes existing portable installation without claiming a new feature", () => {
-    const result = renderReleaseImpactNotes(catalog([entry()]), rootManifest(), {
-      portableReleasePromotion: true,
-    });
-
-    expect(result.ok).toBe(true);
-    expect(result.notes).toContain("### Normal · Update Notes");
-    expect(result.notes).not.toContain("Keiko now ships");
-    expect(result.notes).toContain(
-      "Download Keiko for Windows x64, macOS arm64, or macOS x64 and start from the bundled launcher",
-    );
-    expect(result.notes).toContain(
-      "npm remains available for developer and compatibility workflows",
-    );
-  });
-
   it("fails closed when metadata does not match the package version", () => {
     const result = renderReleaseImpactNotes(
       catalog([entry({ packageVersion: "0.2.10", releaseTag: "v0.2.10" })]),
@@ -364,19 +352,14 @@ describe("release-impact release notes", () => {
     expect(result.notes).not.toContain(" ,");
   });
 
-  it("prints generated notes during plan-only release proof without publishing", () => {
-    // Version-agnostic repo-state proof: the plan-only run must render the notes for the
-    // CURRENT package version from its committed catalog entry, whatever that version is.
-    const version = currentRepoVersion();
+  it("prints the changelog entry during plan-only release proof without publishing", () => {
+    // Version-agnostic repo-state proof: the plan-only run prints CHANGELOG.md's entry of the
+    // CURRENT package version, whatever that version is (#4871).
     const result = releasePublish(["--plan-only", "--tag", "beta"]);
     const output = `${result.stdout}\n${result.stderr}`;
-    const expected = renderReleaseImpactNotesFromRoot(process.cwd(), { tag: "beta" });
 
-    expect(expected.ok, expected.failures.join("\n")).toBe(true);
     expect(result.status).toBe(0);
-    expect(output).toContain("-----BEGIN KEIKO RELEASE NOTES-----");
-    expect(output).toContain(`## Keiko ${version} Release Notes`);
-    expect(output).toContain(expected.notes.trim());
+    expect(output).toContain(currentChangelogNotes());
     expect(output).toContain("release-publish: PLAN-ONLY complete.");
   }, 60_000);
 
@@ -394,10 +377,7 @@ describe("release-impact release notes", () => {
       return;
     }
     expect(result.status).toBe(0);
-    expect(output).toContain(
-      "Download Keiko for Windows x64, macOS arm64, or macOS x64 and start from the bundled launcher",
-    );
-    expect(output).toContain("npm remains available for developer and compatibility workflows");
+    expect(output).toContain(currentChangelogNotes());
     expect(output).toContain("release-publish: PLAN-ONLY complete.");
   }, 60_000);
 });

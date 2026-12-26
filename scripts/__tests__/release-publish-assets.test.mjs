@@ -5,9 +5,10 @@
 
 import { Buffer } from "node:buffer";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
+import { changelogSection } from "../lib/changelog-release.mjs";
 import { PORTABLE_TARGETS, WINDOWS_PORTABLE_SETUP_ASSET_NAME } from "../portable-runtime.mjs";
 import {
   FOLDER_RELEASE_TARGETS,
@@ -301,7 +302,12 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
     it("refuses to upload into a release that is already published without its downloads", () => {
       lastRun = runPublish({
         npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
-        initState: { immutableReleases: true, published: false, releasePublished: true },
+        initState: {
+          immutableReleases: true,
+          published: false,
+          releasePublished: true,
+          releaseBody: PUBLISHED_BODY,
+        },
       });
 
       expect(lastRun.status).toBe(1);
@@ -329,6 +335,7 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
           immutableReleases: true,
           published: false,
           releasePublished: true,
+          releaseBody: PUBLISHED_BODY,
           uploadedAssets: archivesOnly,
         },
       });
@@ -344,6 +351,12 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.calls.some((l) => l.startsWith('gh ["release","upload"'))).toBe(false);
       expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
     });
+
+    // The body a published release of this version carries, so that only its downloads are at fault.
+    const PUBLISHED_BODY = changelogSection(
+      readFileSync(join(import.meta.dirname, "../../CHANGELOG.md"), "utf8"),
+      RELEASE_VERSION,
+    );
 
     describe("a rerun over a published release (PR #4464)", () => {
       // Review finding on PR #4464 (P2): the first run published the release and then failed its

@@ -715,12 +715,12 @@ function ghReleaseApiStubLines() {
     // GitHub immutable releases (2026-09-14): the publisher creates its draft through the REST API and
     // takes the id from that answer, then reads the draft by id; the by-tag endpoint cannot see it.
     '  if (argv.includes("--method") && argv.includes("POST") && argv.some((a) => typeof a === "string" && /^repos\\/[^/]+\\/[^/]+\\/releases$/.test(a))) {',
-    "    setState({ publisherDraft: true });",
+    "    setState({ publisherDraft: true, releaseBody: argv.find((arg) => arg.startsWith('body=')).slice(5) });",
     `    writeFileSync(1, JSON.stringify({ id: 987654321, tag_name: \`v\${VERSION}\`, draft: true, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, assets: [] }));`,
     "    process.exit(0);",
     "  }",
     '  if (argv[1] && argv[1].endsWith("/releases/987654321")) {',
-    `    writeFileSync(1, JSON.stringify({ id: 987654321, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, draft: state().publisherDraft === true, prerelease: false, assets: state().uploadedAssets || [] }));`,
+    `    writeFileSync(1, JSON.stringify({ id: 987654321, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, draft: state().publisherDraft === true, body: state().snapshotBody ?? state().releaseBody, prerelease: false, assets: state().uploadedAssets || [] }));`,
     "    process.exit(0);",
     "  }",
     '  if (argv[1] && argv[1].includes("/git/ref/tags/")) {',
@@ -781,7 +781,7 @@ function ghDeploymentApiStubLines() {
     "    if (state().publisherDraft === true) { process.stderr.write('gh: Not Found (HTTP 404)\\n'); process.exit(1); }",
     // The release-by-tag endpoint always reports both flags; the prepublished gate requires the
     // published stable shape, so the double states it the way the real API does.
-    `    writeFileSync(1, JSON.stringify({ id: 987654321, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, draft: state().releaseDraft === true, prerelease: state().releasePrerelease === true, assets: state().uploadedAssets || [] }));`,
+    `    writeFileSync(1, JSON.stringify({ id: 987654321, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, draft: state().releaseDraft === true, body: state().snapshotBody ?? state().releaseBody, prerelease: state().releasePrerelease === true, assets: state().uploadedAssets || [] }));`,
     "    process.exit(0);",
     "  }",
     '  process.stdout.write(JSON.stringify({ state: "APPROVED", user: { login: "release-owner" } }));',
@@ -797,19 +797,21 @@ function ghReleaseViewStubLines() {
     // leaves a resumable stable-tag DRAFT; a completed one leaves a published release carrying
     // the evidence manifest — the qualified upload path must refuse to edit over either.
     'if (sub === "release" && argv[1] === "view") {',
+    "  if (state().releaseViewUnreadable) { process.stderr.write('HTTP 502'); process.exit(1); }",
     "  if (state().existingReleaseIsDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, assets: [] })); process.exit(0); }",
     "  if (state().existingEvaluationRelease) { writeFileSync(1, JSON.stringify({ isDraft: false, assets: [{ name: 'keiko-portable-evaluation-manifest.json' }] })); process.exit(0); }",
-    "  if (state().releasePublished) { writeFileSync(1, JSON.stringify({ isDraft: false, assets: state().uploadedAssets || [] })); process.exit(0); }",
+    "  if (state().releasePublished) { writeFileSync(1, JSON.stringify({ isDraft: false, body: state().releaseBody, assets: state().uploadedAssets || [] })); process.exit(0); }",
     // A draft an interrupted run of this publisher left behind: resumed under its own title and id.
     "  if (state().resumableDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, name: 'Keiko ' + VERSION, databaseId: 987654321, assets: state().uploadedAssets || [] })); process.exit(0); }",
     "  if (state().publisherDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, assets: state().uploadedAssets || [] })); process.exit(0); }",
-    "  process.exit(1);",
+    "  process.stderr.write('release not found'); process.exit(1);",
     "}",
     'if (sub === "release" && argv[1] === "create") {',
-    "  setState(argv.includes('--draft') ? { publisherDraft: true } : { releasePublished: true });",
+    "  setState({ publisherDraft: argv.includes('--draft'), releasePublished: !argv.includes('--draft'), releaseBody: argv[argv.indexOf('--notes') + 1] });",
     "  process.exit(0);",
     "}",
     'if (sub === "release" && argv[1] === "edit") {',
+    "  if (argv.includes('--notes')) setState({ releaseBody: argv[argv.indexOf('--notes') + 1] });",
     "  if (argv.includes('--draft=false')) setState({ publisherDraft: false, releasePublished: true });",
     "  process.exit(0);",
     "}",
@@ -892,6 +894,7 @@ function gitStubBody() {
   return [
     'log("git");',
     "const sub = argv[0];",
+    'if (sub === "show" && argv[1] === "HEAD:CHANGELOG.md") { process.stdout.write(state().changelog ?? readFileSync("CHANGELOG.md", "utf8")); process.exit(0); }',
     'if (sub === "diff") { process.exit(0); }',
     'if (sub === "rev-parse") { process.stdout.write(' +
       JSON.stringify(HEAD_SHA) +
