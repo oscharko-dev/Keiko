@@ -74,10 +74,22 @@ async function attested(): Promise<AttestedWindowsStepSupervisor> {
   });
 }
 
-async function preparation(): Promise<(signal: AbortSignal) => Promise<unknown>> {
+type Preparation = NonNullable<NonNullable<AttestedWindowsStepSupervisor["supervisor"]>["prepare"]>;
+
+async function preparation(): Promise<Preparation> {
   const prepare = (await attested()).supervisor?.prepare;
   if (prepare === undefined) throw new Error("missing supervisor preparation");
   return prepare;
+}
+
+// Hands the prepared private copy back, so that no temporary folder outlives the test.
+async function expectGuardedStep(prepare: Preparation): Promise<void> {
+  const prepared = await prepare(new AbortController().signal);
+  try {
+    expect(prepared).toHaveProperty("acquire");
+  } finally {
+    await prepared.discard();
+  }
 }
 
 // A real process that starts and never says a word, as application control's message program does.
@@ -150,15 +162,14 @@ describe("Windows step supervisor start check", () => {
     async (outcome) => {
       probe.mockResolvedValue(outcome);
       const prepare = await preparation();
-      await expect(prepare(new AbortController().signal)).resolves.toHaveProperty("acquire");
+      await expectGuardedStep(prepare);
       expect(probe).toHaveBeenCalledOnce();
     },
   );
 
   it("goes on to the guarded step when the check itself could not run", async () => {
     probe.mockRejectedValue(new Error("no system directory"));
-    const prepare = await preparation();
-    await expect(prepare(new AbortController().signal)).resolves.toHaveProperty("acquire");
+    await expectGuardedStep(await preparation());
   });
 
   it("keeps the copy while the program it watches is still there", async () => {
