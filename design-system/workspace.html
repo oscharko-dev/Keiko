@@ -47,8 +47,8 @@
 
       <nav class="row jump" aria-label="Examples">
         <a href="#compose">Compose</a><a href="#review">Review a change</a
-        ><a href="#read-back">Read back</a><a href="#terminal">Inspect output</a
-        ><a href="#waiting">Long-running work</a>
+        ><a href="#read-back">Read back</a><a href="#chat-history">Find a chat again</a
+        ><a href="#terminal">Inspect output</a><a href="#waiting">Long-running work</a>
       </nav>
       <section id="compose" class="stack">
         <h2>Compose a request</h2>
@@ -241,6 +241,117 @@
           The note under the newest answer separates the documents the model was given from those it
           was not, and leaves with the next question. Name a missing document and the next step.
           This is a hint, never an error color.
+        </p>
+      </section>
+      <section class="stack" id="chat-history">
+        <h2>Find a chat again</h2>
+        <div class="box stack">
+          <div class="row apart">
+            <h3>Chat history</h3>
+            <button class="c-btn c-btn--primary c-btn--sm" type="button">New</button>
+          </div>
+          <div class="c-search">
+            <span class="ico" data-licon="search" data-size="16" aria-hidden="true"></span>
+            <input type="search" aria-label="Search chat history" placeholder="Search" />
+          </div>
+          <div class="c-seg" role="tablist" aria-label="Conversation state">
+            <button role="tab" aria-selected="true">Active 3</button>
+            <button role="tab" aria-selected="false">Deleted 0</button>
+          </div>
+          <div class="row apart">
+            <label class="row"><input type="checkbox" />Select all</label>
+            <button class="c-btn c-btn--danger c-btn--sm" type="button" disabled>
+              Delete selected (0)
+            </button>
+          </div>
+          <div class="ruled stack">
+            <label class="row"
+              ><input type="checkbox" aria-label="Select Quarterly figures" /><strong
+                >Quarterly figures</strong
+              ></label
+            >
+            <p>Dec 26, 09:14 AM / Notes / Local model</p>
+            <div class="row">
+              <button
+                class="c-btn c-btn--ghost c-btn--sm"
+                type="button"
+                aria-label="Rename Quarterly figures"
+              >
+                Rename
+              </button>
+              <button
+                class="c-btn c-btn--ghost c-btn--sm"
+                type="button"
+                aria-label="Delete Quarterly figures"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+          <div class="ruled stack">
+            <label class="row"
+              ><input type="checkbox" aria-label="Select Why does the check fail?" /><strong
+                >Why does the check fail?</strong
+              ></label
+            >
+            <p>Dec 25, 04:02 PM / work/shop / Local model</p>
+            <div class="row">
+              <button
+                class="c-btn c-btn--ghost c-btn--sm"
+                type="button"
+                aria-label="Rename Why does the check fail?"
+              >
+                Rename
+              </button>
+              <button
+                class="c-btn c-btn--ghost c-btn--sm"
+                type="button"
+                aria-label="Delete Why does the check fail?"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+          <div class="ruled stack">
+            <label class="row"
+              ><input type="checkbox" aria-label="Select Name the release" /><strong
+                >Name the release</strong
+              ></label
+            >
+            <p>Dec 23, 11:30 AM / private/shop / Local model</p>
+            <div class="row">
+              <button
+                class="c-btn c-btn--ghost c-btn--sm"
+                type="button"
+                aria-label="Rename Name the release"
+              >
+                Rename
+              </button>
+              <button
+                class="c-btn c-btn--ghost c-btn--sm"
+                type="button"
+                aria-label="Delete Name the release"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+        <p>
+          The history belongs to the person, not to the folder opened last. It lists the chats of
+          every folder, newest first, and each row names its folder between the date and the model.
+          Two folders of the same name also show the folder that holds them. The whole path is in
+          the tooltip. Search finds the folder name as well. Opening a chat works in its own folder,
+          and New starts in the folder in use. Chats of the same title carry their folder and time
+          in the question before deletion and for screen readers.
+        </p>
+        <p>
+          Say “No conversations” only once every folder was read, and show the counts of the tabs
+          from then on. While the list loads it says “Loading...”, never a part of the chats. A list
+          that could not be read is a failure with Retry, never an empty list. Without a connected
+          browser the calm hint to connect one stands there, and the list loads by itself
+          afterwards. German: „Keine Konversationen“, „Lädt…“, „Die Chats konnten nicht geladen
+          werden.“ and „Erneut versuchen“.
         </p>
       </section>
       <section class="stack" id="review">

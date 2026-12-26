@@ -4288,6 +4288,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.history.renameFailed": "Rename failed.",
   "chat.history.bulkDeleteFailed": "Could not delete {count} selected chats: {detail}",
   "chat.history.deleteFailed": "Delete failed: {detail}",
+  "chat.history.loadFailed": "Couldn't load the chats.",
   "chat.history.restoreFailed": "Restore failed: {detail}",
   "chat.regenerate.versionSelector": "Response version",
   "chat.regenerate.version": "Version {version}",

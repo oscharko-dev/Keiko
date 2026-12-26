@@ -224,8 +224,9 @@ export interface UiStore {
   ) => void;
 
   readonly listChats: (projectPath: string, limit?: number) => readonly Chat[];
+  /** One page of a project's chats, or of the chats of every project when `projectPath` is absent. */
   readonly listChatHistory: (
-    projectPath: string,
+    projectPath: string | undefined,
     limit: number,
     cursor?: number,
   ) => ChatHistoryPage;

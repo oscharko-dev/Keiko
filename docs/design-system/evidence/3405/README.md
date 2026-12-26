@@ -1447,3 +1447,10 @@ committed captures stay.
 The message for a task workspace that a coding run still uses no longer asks to confirm a recovery. No
 updater text or layout changed. All nine Chromium cases passed on Linux x64 with Node 26.15.1, and the
 three records bind the new sources. The captures were not kept; the committed captures stay.
+
+## Chat History of every folder — 2026-12-26 (#4931)
+
+`api.ts` reads the chats of every folder for the Chat History, and the optional message catalogs gained
+one text for a list that could not be read. No updater text or layout changed. All nine Chromium cases
+passed on Linux x64 with Node 26.15.1, and the three records bind the new sources. The captures were not
+kept; the committed captures stay.

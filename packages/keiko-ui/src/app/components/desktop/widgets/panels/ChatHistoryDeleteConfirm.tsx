@@ -10,6 +10,8 @@ const FOCUSABLE = "button:not([disabled])";
 interface ChatHistoryDeleteConfirmProps {
   /** Snapshot taken when the dialog opened: the list may shift while it is shown. */
   readonly targets: readonly Chat[];
+  /** Tells chats of the same title apart. */
+  readonly nameOf: (chat: Chat) => string;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }
@@ -59,6 +61,7 @@ function useConfirmDialogBehaviour(
  */
 export function ChatHistoryDeleteConfirm({
   targets,
+  nameOf,
   onConfirm,
   onCancel,
 }: ChatHistoryDeleteConfirmProps): ReactNode {
@@ -71,7 +74,7 @@ export function ChatHistoryDeleteConfirm({
 
   const body =
     targets.length === 1 && first !== undefined
-      ? t("chat.history.confirm.bodyOne", { title: first.title })
+      ? t("chat.history.confirm.bodyOne", { title: nameOf(first) })
       : t("chat.history.confirm.bodyMany", { count: targets.length });
 
   return (

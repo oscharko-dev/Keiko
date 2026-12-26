@@ -14,22 +14,29 @@ import {
 } from "react";
 import type { Chat } from "@/lib/types";
 import { updateChat } from "@/lib/api";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 
 import {
   useOptionalWidgetTranslate,
   useOptionalWidgetTranslate as useTranslate,
 } from "@/lib/optional-widget-i18n";
+import { BrowserSessionWait } from "../../BrowserSessionWait";
 import { Icons } from "../../Icons";
 import { useChatSessionActions, useChatSessionCatalog } from "../../context/ChatSessionContext";
 import { availableProjectPath, notifyChatUpsert } from "../../hooks/useChatSession";
 import { effectiveLocalKnowledgeScopes, effectiveScopes } from "../../hooks/workspaceActions";
+import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
 import { ChatHistoryDeleteConfirm } from "./ChatHistoryDeleteConfirm";
 import { moveHistoryChatsToDeleted } from "./chatHistoryDeletion";
 import { ChatHistorySelectionToolbar } from "./ChatHistorySelectionToolbar";
+import { chatFolderNames, chatNames } from "./chatHistoryFolders";
+import { useChatHistoryCatalog, type ChatHistoryCatalog } from "./useChatHistoryCatalog";
 import { useChatHistoryDeletion, useChatHistorySelection } from "./useChatHistorySelection";
 import styles from "./ChatHistorySelection.module.css";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
+const ErrorIcon = Icons.error;
 const RestoreIcon = Icons.restore;
 const NewChatIcon = Icons.newChat;
 const SearchIcon = Icons.search;
@@ -53,11 +60,12 @@ export function initialTabIndex(view: HistoryView, current: number): number {
   return 1;
 }
 
-function chatMatches(chat: Chat, query: string): boolean {
+function chatMatches(chat: Chat, folder: string, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (q.length === 0) return true;
   return (
     chat.title.toLowerCase().includes(q) ||
+    folder.toLowerCase().includes(q) ||
     chat.selectedModel.toLowerCase().includes(q) ||
     (chat.branchLabel?.toLowerCase().includes(q) ?? false)
   );
@@ -80,12 +88,59 @@ function createdChatMatchesCurrentProject(
   );
 }
 
+const NO_CHATS: readonly Chat[] = [];
+
+// A count before the list was read would say that the person has no chats.
+function ChatCount(props: {
+  readonly history: ChatHistoryCatalog;
+  readonly count: number;
+}): ReactNode {
+  return props.history.chats === undefined ? null : <span>{props.count}</span>;
+}
+
+// An empty list is only "no conversations" once every folder was read.
+function ChatHistoryEmpty({ history }: { readonly history: ChatHistoryCatalog }): ReactNode {
+  const t = useTranslate();
+  if (history.error !== undefined) return null;
+  return (
+    <div className="lk-empty">
+      {history.chats === undefined ? (
+        <output>{t("common.loading")}</output>
+      ) : (
+        <p className="lk-empty-title">{t("chatHistoryPanel.ui.noConversations")}</p>
+      )}
+    </div>
+  );
+}
+
+function ChatHistoryLoadFailure({ history }: { readonly history: ChatHistoryCatalog }): ReactNode {
+  const t = useTranslate();
+  if (history.error === undefined) return null;
+  // Waiting for a connected browser is no failure, and the list is read again once there is one.
+  if (isBrowserSessionWait(history.error)) return <BrowserSessionWait />;
+  return (
+    <InlineMessage
+      compact
+      announce="now"
+      tone="danger"
+      icon={<ErrorIcon size={16} />}
+      title={t("chat.history.loadFailed")}
+      actions={
+        <Button size="sm" onClick={history.reload}>
+          {t("common.retry")}
+        </Button>
+      }
+    />
+  );
+}
+
 export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): ReactNode {
   const locale = useLocale();
   const tUi = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   const t = useTranslate();
   const session = useChatSessionCatalog();
+  const history = useChatHistoryCatalog();
   const actions = useChatSessionActions();
   const [query, setQuery] = useState("");
   const [view, setView] = useState<HistoryView>("active");
@@ -109,27 +164,42 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
   const panelId = useId();
   const renameErrorId = useId();
 
+  const listed = history.chats ?? NO_CHATS;
   const activeCount = useMemo(
-    () => session.chats.filter((chat) => chat.status !== "closed").length,
-    [session.chats],
+    () => listed.filter((chat) => chat.status !== "closed").length,
+    [listed],
   );
-  const deletedCount = session.chats.length - activeCount;
+  const deletedCount = listed.length - activeCount;
+  const folders = useMemo(
+    () => chatFolderNames(listed, session.projects),
+    [listed, session.projects],
+  );
+  const names = useMemo(
+    () =>
+      chatNames(
+        listed,
+        (chat) =>
+          `${folders.get(chat.projectPath) ?? ""}, ${formatShortDateTime(chat.updatedAt, locale)}`,
+      ),
+    [folders, listed, locale],
+  );
+  const nameOf = (chat: Chat): string => names.get(chat.id) ?? chat.title;
   const chats = useMemo(
     () =>
-      [...session.chats]
+      [...listed]
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .filter((chat) =>
           view === "deleted" ? chat.status === "closed" : chat.status !== "closed",
         )
-        .filter((chat) => chatMatches(chat, query)),
-    [query, session.chats, view],
+        .filter((chat) => chatMatches(chat, folders.get(chat.projectPath) ?? "", query)),
+    [folders, listed, query, view],
   );
 
   useEffect(() => {
     if (editingId !== null) renameInputRef.current?.focus({ preventScroll: true });
   }, [editingId]);
 
-  const scope = JSON.stringify([session.activeProject?.path, view, query]);
+  const scope = JSON.stringify([view, query]);
   const selection = useChatHistorySelection(scope, chats);
   const deletion = useChatHistoryDeletion(scope);
   const busy = deletion.busy || busyId !== null;
@@ -290,18 +360,18 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
     }
   };
 
-  // KEIKO-0452: every row-scoped action button carries an accessible name that includes the
-  // chat title, so no two rows' Rename/Delete/Save/Cancel/Restore/purge buttons share an
-  // accessible name (which would leave a screen-reader user unable to distinguish which
-  // Delete they're about to trigger — worst-case, the irreversible purge Delete). aria-label
-  // wins over visible text; visible copy stays terse.
+  // KEIKO-0452: every row-scoped action button carries an accessible name with the name of its
+  // chat (`chatNames`: the title, with folder and time where a title repeats), so that a
+  // screen-reader user can tell which Rename/Delete/Save/Cancel/Restore/purge they are about to
+  // trigger, worst-case the irreversible purge. aria-label wins over visible text; visible copy
+  // stays terse.
   const renderEditingRowActions = (chat: Chat, busy: boolean): ReactNode => (
     <>
       <button
         type="button"
         className="lk-btn lk-btn-primary"
         disabled={busy}
-        aria-label={t("chat.history.action.save", { title: chat.title })}
+        aria-label={t("chat.history.action.save", { title: nameOf(chat) })}
         onClick={() => void commitRename(chat)}
       >
         {t("common.save")}
@@ -310,7 +380,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         type="button"
         className="lk-btn lk-btn-ghost"
         disabled={busy}
-        aria-label={t("chat.history.action.cancel", { title: chat.title })}
+        aria-label={t("chat.history.action.cancel", { title: nameOf(chat) })}
         onClick={() => {
           setEditingId(null);
           setRenameError(null);
@@ -327,7 +397,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         type="button"
         className="lk-btn lk-btn-primary"
         disabled={busy}
-        aria-label={t("chat.history.action.restore", { title: chat.title })}
+        aria-label={t("chat.history.action.restore", { title: nameOf(chat) })}
         onClick={() => void restoreChat(chat)}
       >
         <RestoreIcon size={14} />
@@ -337,7 +407,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         type="button"
         className="lk-btn lk-btn-ghost"
         disabled={busy}
-        aria-label={t("chat.history.action.rename", { title: chat.title })}
+        aria-label={t("chat.history.action.rename", { title: nameOf(chat) })}
         onClick={() => startRename(chat)}
       >
         {t("chat.history.action.renameLabel")}
@@ -346,7 +416,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         type="button"
         className="lk-btn lk-btn-danger"
         disabled={busy}
-        aria-label={t("chat.history.action.deletePermanent", { title: chat.title })}
+        aria-label={t("chat.history.action.deletePermanent", { title: nameOf(chat) })}
         title={t("chat.history.selection.permanent")}
         onClick={() => setConfirmTargets([chat])}
       >
@@ -361,7 +431,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         type="button"
         className="lk-btn lk-btn-ghost"
         disabled={rowBusy}
-        aria-label={t("chat.history.action.rename", { title: chat.title })}
+        aria-label={t("chat.history.action.rename", { title: nameOf(chat) })}
         onClick={() => startRename(chat)}
       >
         {t("chat.history.action.renameLabel")}
@@ -370,7 +440,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         type="button"
         className="lk-btn lk-btn-ghost"
         disabled={rowBusy}
-        aria-label={t("chat.history.action.delete", { title: chat.title })}
+        aria-label={t("chat.history.action.delete", { title: nameOf(chat) })}
         title={t("chat.history.selection.recoverable")}
         onClick={() => void moveToDeleted([chat])}
       >
@@ -453,7 +523,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
             selection.clear();
           }}
         >
-          {t("chat.history.tab.active")} <span>{activeCount}</span>
+          {t("chat.history.tab.active")} <ChatCount history={history} count={activeCount} />
         </button>
         <button
           type="button"
@@ -469,14 +539,14 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
             selection.clear();
           }}
         >
-          {t("chat.history.tab.deleted")} <span>{deletedCount}</span>
+          {t("chat.history.tab.deleted")} <ChatCount history={history} count={deletedCount} />
         </button>
       </div>
       <ChatHistorySelectionToolbar
         checkboxRef={selectionRef}
         visibleCount={chats.length}
         selectedCount={selection.selectedChats.length}
-        busy={busy || session.loading}
+        busy={busy}
         toggleAll={selection.toggleAll}
         clear={selection.clear}
         permanent={view === "deleted"}
@@ -491,6 +561,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
           {error ?? deletionError}
         </div>
       ) : null}
+      <ChatHistoryLoadFailure history={history} />
       <div
         id={panelId}
         className="chat-history-list"
@@ -498,9 +569,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         aria-labelledby={view === "active" ? tabActiveId : tabDeletedId}
       >
         {chats.length === 0 ? (
-          <div className="lk-empty">
-            <p className="lk-empty-title">{tUi("chatHistoryPanel.ui.noConversations")}</p>
-          </div>
+          <ChatHistoryEmpty history={history} />
         ) : (
           chats.map((chat) => {
             const sources = sourceCount(chat);
@@ -512,14 +581,14 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
                 className={`chat-history-row ${styles.cmpRow} ${selectedIds.has(chat.id) ? styles.cmpSelected : ""}`}
                 data-chat-id={chat.id}
                 data-state={deleted ? "deleted" : "active"}
-                aria-label={chat.title}
+                aria-label={nameOf(chat)}
               >
                 <input
                   type="checkbox"
                   className={styles.cmpCheckbox}
                   checked={selectedIds.has(chat.id)}
-                  disabled={busy || session.loading}
-                  aria-label={t("chat.history.selection.chat", { title: chat.title })}
+                  disabled={busy}
+                  aria-label={t("chat.history.selection.chat", { title: nameOf(chat) })}
                   onChange={() => selection.toggleChat(chat.id)}
                   onKeyDown={(event): void => {
                     if (event.key === "Escape" && !busy) selection.clear();
@@ -560,8 +629,9 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
                       onClick={() => openChatWindow(chat)}
                     >
                       <span className="chat-history-title">{chat.title}</span>
-                      <span className="chat-history-meta">
-                        {formatShortDateTime(chat.updatedAt, locale)} / {chat.selectedModel}
+                      <span className="chat-history-meta" title={chat.projectPath}>
+                        {formatShortDateTime(chat.updatedAt, locale)} /{" "}
+                        {folders.get(chat.projectPath)} / {chat.selectedModel}
                         {sources > 0 ? ` / ${String(sources)} sources` : ""}
                       </span>
                     </button>
@@ -578,6 +648,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
       {confirmTargets === null ? null : (
         <ChatHistoryDeleteConfirm
           targets={confirmTargets}
+          nameOf={nameOf}
           onConfirm={confirmPurge}
           onCancel={cancelConfirm}
         />

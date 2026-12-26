@@ -4517,6 +4517,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.history.bulkDeleteFailed":
     "{count} ausgewählte Chats konnten nicht gelöscht werden: {detail}",
   "chat.history.deleteFailed": "Löschen fehlgeschlagen: {detail}",
+  "chat.history.loadFailed": "Die Chats konnten nicht geladen werden.",
   "chat.history.restoreFailed": "Wiederherstellen fehlgeschlagen: {detail}",
   "chat.regenerate.versionSelector": "Antwortversion",
   "chat.regenerate.version": "Version {version}",
