@@ -12,7 +12,8 @@ import { I18nProvider } from "@/lib/i18n";
 import { SendAttachmentWarning } from "./AttachmentStrip";
 import { SourceConnectionNotice } from "./SourceConnectionNotice";
 
-const DESKTOP = join(process.cwd(), "src", "app", "components", "desktop");
+const DESKTOP = import.meta.dirname;
+const APP = join(DESKTOP, "..", "..");
 
 function productSources(directory: string): readonly string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -95,17 +96,15 @@ describe("a notice", () => {
       /setTimeout\(\s*(?:\(\)\s*(?::\s*void\s*)?=>\s*)\{?\s*set\w*(?:Notice|Warning|Error|Hint|Banner)\w*\(\s*(?:null|undefined|""|false)/u;
 
     expect("window.setTimeout(() => setSourceConnectionNotice(null), 10_000)").toMatch(timed);
-    expect(
-      productSources(join(process.cwd(), "src", "app")).filter((path) =>
-        timed.test(readFileSync(path, "utf8")),
-      ),
-    ).toEqual([]);
+    expect(productSources(APP).filter((path) => timed.test(readFileSync(path, "utf8")))).toEqual(
+      [],
+    );
   });
 });
 
 describe("chat actions", () => {
   it("never carry the red stop style", () => {
-    const dressedAsStop = productSources(join(process.cwd(), "src", "app")).filter((path) =>
+    const dressedAsStop = productSources(APP).filter((path) =>
       /className=[^\n]*\bai-stop\b/u.test(readFileSync(path, "utf8")),
     );
 
