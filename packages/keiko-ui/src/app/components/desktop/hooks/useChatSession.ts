@@ -586,9 +586,8 @@ function sortChats(chats: readonly Chat[]): Chat[] {
   return [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-// 0.3.0 release audit — the chat list deliberately carries trashed conversations (status
-// "closed") so Chat History's Deleted tab can restore them, and the panel filters them out of the
-// visible list. The resume paths did not filter: taking `sorted[0]` could land the session on a
+// 0.3.0 release audit — the folder's chat list from the server includes trashed conversations
+// (status "closed"). The resume paths did not filter: taking `sorted[0]` could land the session on a
 // conversation the user had just trashed — invisible in Chat History, and refused by the server
 // on every send with 409 CHAT_CLOSED. One helper, used by every path that resumes a conversation,
 // so a future resume path cannot reintroduce the omission.
@@ -2959,7 +2958,7 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
   // downstream surfaces show a clear error instead of a placeholder id.
   //
   // 0.3.0 release audit — the trashed conversations stay in `chats` even though none of them may
-  // be resumed: Chat History's Deleted tab is the surface that restores them.
+  // be resumed.
   if (defaultModel === undefined || !autoCreate) {
     return {
       ...catalog,

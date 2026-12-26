@@ -266,6 +266,29 @@ describe("ChatHistoryPanel", () => {
       expect(fetchChatHistory).toHaveBeenCalledTimes(2);
     });
 
+    it("notes every chat acknowledged while loading, so that none reads again later", async () => {
+      const list = deferred<{ readonly chats: readonly Chat[] }>();
+      vi.mocked(fetchChatHistory)
+        .mockReturnValueOnce(list.promise)
+        .mockResolvedValue({ chats: [makeChat()] });
+      render(
+        <ChatSessionProvider value={makeSession()}>
+          <ChatHistoryPanel openChatWindow={vi.fn()} />
+        </ChatSessionProvider>,
+      );
+      const second = makeChat({ id: "chat-4", title: "Internal copy" });
+      act(() => {
+        notifyChatUpsert(makeChat({ id: "chat-3", title: "Just created" }));
+        notifyChatUpsert(second);
+      });
+      await act(async () => {
+        list.resolve({ chats: [makeChat()] });
+        await list.promise;
+      });
+      await act(async () => notifyChatUpsert(second));
+      expect(fetchChatHistory).toHaveBeenCalledTimes(2);
+    });
+
     it("keeps the rows while it reads again, and when that read fails", async () => {
       await renderPanel(makeSession({ chats: [makeChat()] }));
       const again = deferred<{ readonly chats: readonly Chat[] }>();
@@ -280,6 +303,9 @@ describe("ChatHistoryPanel", () => {
       });
       expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the chats.");
       expect(screen.getByRole("article", { name: "Sprint triage" })).toBeInTheDocument();
+      // A Retry that succeeds takes the failure off the screen.
+      await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
     it("keeps the rows through a Retry that fails too", async () => {
