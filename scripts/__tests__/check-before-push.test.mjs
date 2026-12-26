@@ -346,17 +346,24 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   it("lists each other step once, with its reason or as unlisted, and says so under NOT RUN", async () => {
     checkout();
     const step = { name: "Scan", run: "scanner ." };
-    const jobs = { b: { "runs-on": "ubuntu-latest", steps: [step, step] } };
+    const listed = { "runs-on": "ubuntu-latest", steps: [{ run: "true" }] };
+    const jobs = {
+      b: { "runs-on": "ubuntu-latest", steps: [step, step] },
+      "coverage-first": listed,
+    };
     const added = JSON.stringify({ on: { pull_request: {} }, jobs });
     writeFileSync(join(root, ".github", "workflows", "more.yml"), added);
     git("add", ".");
     commitSigned();
     await main(["--list"], root);
     expect(printed.match(/^step {6}b\/Scan: not listed in scripts/gmu)).toHaveLength(1);
+    expect(printed).toMatch(
+      /^step {6}coverage-first\/true: prepares the runner or fetches its tools; it judges nothing$/mu,
+    );
     printed = "";
     await main([], root);
     expect(printed).toContain(
-      "the run steps without an npm or node command except the secret scan",
+      "the run steps in which no npm or node command was found, except the secret scan",
     );
   }, 30_000);
 
@@ -977,7 +984,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(ended).toBeGreaterThan(0);
   }, 60_000);
 
-  it("is red for a step that is neither npm nor node and not listed", async () => {
+  it("is red for a step with no npm or node command that is not listed", async () => {
     checkout();
     const added =
       "on: [pull_request]\njobs:\n  scan:\n    runs-on: windows-2025\n    steps: [{ name: New, run: newscanner . }]\n";
@@ -1173,7 +1180,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   });
 });
 
-describe("the workflow steps that are neither npm nor node", () => {
+describe("the workflow steps with no npm or node command", () => {
   it("lists exactly those of this repository", () => {
     const folder = join(process.cwd(), ".github", "workflows");
     const files = readdirSync(folder).map((name) => readFileSync(join(folder, name), "utf8"));

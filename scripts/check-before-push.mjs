@@ -15,7 +15,7 @@
 // The commands are read from the `run` steps of the Linux jobs in the pull_request workflows. A check
 // added there runs here as well when its command has one of the forms in CHECKS. LEFT_OUT names the
 // ones that are too long or need something a checkout does not have. OTHER_STEPS names every `run`
-// step that holds no npm or node command. This is not
+// step in which this check finds no npm or node command. This is not
 // the pull request's CI: lint, browsers and the tests under tests/ outside its guard folders run only
 // in `npm run ci:local` and on GitHub, and the result names them as not run.
 
@@ -49,8 +49,8 @@ const PREFIX = /^(?:[!{]|if|then|elif|else|do|while|until|time|[A-Za-z_]\w*=.*)$
 const WRAPPER = /^(?:command|env|exec|nice|sudo|timeout|xargs)$/u;
 const QUOTED = /"[^"\n]*"|'[^'\n]*'/gu;
 /**
- * The `run` steps of the pull_request workflows that start neither npm nor node, as `job/step`, by
- * what happens to them. A step that is not listed turns the check red.
+ * The `run` steps of the pull_request workflows in which this check finds no npm or node command, as
+ * `job/step`, by what happens to them. A step that is not listed turns the check red.
  */
 export const OTHER_STEPS = Object.freeze({
   "run here: the pull request's secret scan": [
@@ -104,11 +104,13 @@ export const OTHER_STEPS = Object.freeze({
     "coverage-sonar/Verify every script coverage shard delivered its evidence",
     "portable-secure-read/Proven for this exact tree",
     "ci/Aggregate required CI results fail closed",
-    "build-scan-sbom-smoke/Fail on drifted updater UI evidence",
     "ui/Require verified-tree resolution",
     "ui-journeys/Require verified-tree resolution",
     "only-dev-may-merge-to-main/Confirm promotion source",
     "rehearsal-readiness/Fail a re-run that no longer owns a build",
+  ],
+  "not run here: it only fails on what an earlier step of its own job found": [
+    "build-scan-sbom-smoke/Fail on drifted updater UI evidence",
   ],
   "not run here: it needs Docker; npm run gates:sonar runs it": [
     "sonar-early/Report Sonar findings on new lines",
@@ -543,7 +545,7 @@ function notRun({ leftOut, affected, untested }) {
     "SonarSource's analyzer (npm run gates:sonar, needs Docker): check:sonar-rules holds only a " +
       "part of its rules",
     `${String(leftOut.length)} other commands of the Linux jobs (--list)`,
-    "the run steps without an npm or node command except the secret scan, each with its reason " +
+    "the run steps in which no npm or node command was found, except the secret scan, each with its reason " +
       "(--list); steps that use an action and the npm and node steps of the macOS and Windows jobs " +
       "are not listed",
   ].filter(Boolean);
