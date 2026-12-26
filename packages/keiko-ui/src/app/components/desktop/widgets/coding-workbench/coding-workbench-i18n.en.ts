@@ -32,6 +32,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "A prompt carries at most 16 files. Remove a file to add another.",
   "codingWorkbench.attach.rejected.damaged":
     "This file is damaged, so no text could be read from it. Repair or export it again, then attach it.",
+  "codingWorkbench.attach.rejected.off": "This input takes no files at the moment.",
   "codingWorkbench.attach.rejected.unreadable": "The file could not be read. Add it again.",
   "codingWorkbench.schedules.title": "Scheduled continuations",
   "codingWorkbench.schedules.loading": "Reading scheduled continuations…",

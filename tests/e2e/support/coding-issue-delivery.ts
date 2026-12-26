@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { fixtureModeFile } from "./atomic-json-file.js";
 import { e2eStateDir } from "./e2e-state-dir.js";
 
 export const DELIVERY_PORT = 32587;
@@ -28,6 +29,17 @@ export function deliveryManagedRoot(stateDir: string): string {
 }
 export function deliveryRemote(stateDir: string): string {
   return join(stateDir, "remote.git");
+}
+// The spec alone writes the provider's mode and the e2e server alone the selected branch, each into
+// its own file. In one file with the counters, a wrapped git process put an old copy of both back.
+export type DeliveryProviderMode =
+  "normal" | "push-response-loss" | "create-response-loss" | "read-failure";
+export const deliveryModeFile = fixtureModeFile<DeliveryProviderMode>("provider-mode.json");
+export function deliveryHeadRefPath(stateDir: string): string {
+  return join(stateDir, "provider-head-ref.json");
+}
+export function deliveryLocalGitFailurePath(stateDir: string): string {
+  return join(stateDir, "last-local-git-failure.json");
 }
 export function deliveryProviderState(stateDir: string): string {
   return join(stateDir, "provider-state.json");

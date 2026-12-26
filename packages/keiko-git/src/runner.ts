@@ -1224,6 +1224,11 @@ async function runWithEffectiveLineEndings(
   return await runFilterNeutralized(args, { ...options, timeoutMs }, lineEndings);
 }
 
+// With a line-ending conversion in effect, Git names every file it would convert on stderr. Those
+// notices share the caller's byte limit with the answer, so a change to many files returned no diff
+// at all. A read converts nothing, so it does not ask for them; staging reads the person's own value.
+const NO_LINE_ENDING_NOTICE_ARGS: readonly string[] = ["-c", "core.safecrlf=false"];
+
 async function runFilterNeutralized(
   args: readonly string[],
   options: Parameters<GitProcessRunner>[1],
@@ -1250,6 +1255,7 @@ async function runFilterNeutralized(
   if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
   return await createGitProcessRunnerWithFixedArgs(gitEnv, [
     ...LOCAL_READ_CONFIG_ARGS,
+    ...NO_LINE_ENDING_NOTICE_ARGS,
     ...lineEndings,
     ...filterNeutralizingArgs(names),
   ])(args, read);

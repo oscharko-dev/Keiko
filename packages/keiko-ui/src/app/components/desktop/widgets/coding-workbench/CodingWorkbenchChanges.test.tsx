@@ -733,7 +733,10 @@ describe("CodingWorkbenchChanges", () => {
       fireEvent.click(control);
 
       await waitFor(() => expect(getStatus).toHaveBeenCalledTimes(2));
-      expect(await screen.findByRole("alert")).toHaveTextContent("Changes are unavailable");
+      const note = (await screen.findByText(/Changes are unavailable/u)).closest("section");
+      // A hint is never an alert (design-system/messages.html, live regions).
+      expect(note).toHaveAttribute("data-tone", "info");
+      expect(screen.queryByRole("alert")).toBeNull();
       expect(screen.getByRole("button", { name: "Retry: Check Git status" })).toHaveFocus();
     });
 
@@ -858,8 +861,10 @@ describe("CodingWorkbenchChanges", () => {
       getHistory: vi.fn(async () => history(false)),
     });
     renderChanges(changesClient);
+    await expandChanges();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("This browser may not be connected");
+    expect(await screen.findByText(/This browser may not be connected/u)).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(changesClient.getDiff).not.toHaveBeenCalled();
     expect(screen.queryByText("src/file-000.ts")).not.toBeInTheDocument();
   });

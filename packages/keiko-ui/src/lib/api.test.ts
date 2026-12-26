@@ -2060,6 +2060,19 @@ describe("files API helpers", () => {
           maxBytes: GIT_EDITOR_DIFF_MAX_BYTES,
           maxFiles: GIT_EDITOR_DIFF_MAX_FILES,
         }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: "1",
+          path: "src/app.ts",
+          startLine: 1,
+          lines: [],
+          truncated: false,
+          totalLines: 0,
+          totalBytes: 0,
+          maxBytes: 262_144,
+          maxLines: 2_000,
+        }),
       );
     vi.stubGlobal("fetch", fetchMock);
 
@@ -2069,12 +2082,17 @@ describe("files API helpers", () => {
       undefined,
       "ui_retry-diff-0001",
     );
+    await fetchGitBlame(
+      { root: "/repo", path: "src/app.ts", startLine: 1, maxLines: 10 },
+      undefined,
+      "ui_retry-blame-0001",
+    );
 
     const sent = fetchMock.mock.calls.map(
       (call) =>
         (call[1] as { readonly headers: Record<string, string> }).headers[CORRELATION_HEADER],
     );
-    expect(sent).toEqual(["ui_retry-history-0001", "ui_retry-diff-0001"]);
+    expect(sent).toEqual(["ui_retry-history-0001", "ui_retry-diff-0001", "ui_retry-blame-0001"]);
   });
 
   it("encodes Git summary, history, and remotes requests", async () => {

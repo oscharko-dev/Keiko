@@ -6,6 +6,7 @@
 
 import { trackSourceWrite } from "./pending-source-writes";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
+import type { GitEditorParseResult } from "@oscharko-dev/keiko-contracts/git-editor";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import type { GitSyncExecuteRequest } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
@@ -348,14 +349,13 @@ function fetchJsonHeaders(
   };
 }
 
-async function fetchJson<T>(
+async function fetchJsonResponse(
   path: string,
-  init?: RequestInit,
-  validator?: ResponseValidator,
+  init: RequestInit | undefined,
   correlationId?: string,
   readTimeoutMs?: number,
   shareInflight = false,
-): Promise<T> {
+): Promise<Response> {
   const method = (init?.method ?? "GET").toUpperCase();
   const isStateChanging = method !== "GET" && method !== "HEAD";
   const res = await coalescedFetch(
@@ -369,17 +369,30 @@ async function fetchJson<T>(
   );
 
   if (!res.ok) throw await bffFailure(res, method, path);
+  return res;
+}
 
-  if (res.status === 204) {
-    return undefined as T;
-  }
+async function readJsonResponse(res: Response): Promise<unknown> {
+  if (res.status === 204) return undefined;
+  const value: unknown = await res.json();
+  recordResponseCorrelationId(value, res.headers.get(CORRELATION_HEADER));
+  return value;
+}
 
-  const value = (await res.json()) as unknown;
-  const responseCorrelationId = res.headers.get(CORRELATION_HEADER);
-  recordResponseCorrelationId(value, responseCorrelationId);
+async function fetchJson<T>(
+  path: string,
+  init?: RequestInit,
+  validator?: ResponseValidator,
+  correlationId?: string,
+  readTimeoutMs?: number,
+  shareInflight = false,
+): Promise<T> {
+  const res = await fetchJsonResponse(path, init, correlationId, readTimeoutMs, shareInflight);
+  const value = await readJsonResponse(res);
+  if (res.status === 204) return value as T;
   return validator === undefined
     ? (value as T)
-    : validateBffResponse<T>(path, value, validator, responseCorrelationId);
+    : validateBffResponse<T>(path, value, validator, res.headers.get(CORRELATION_HEADER));
 }
 
 // The `ApiError` for a non-2xx BFF response: code and message from the `{ error }` envelope when it
@@ -2129,6 +2142,38 @@ export async function fetchGitStatus(
   return api.fetchGitStatus(fetchJson, root, options);
 }
 
+type GitEditorRead = GitEditorDiffResponse | GitEditorBlameResponse;
+type GitEditorContracts = typeof import("@oscharko-dev/keiko-contracts/git-editor");
+const unavailableGitEditorReads = new WeakSet<GitEditorRead>();
+
+export function isGitEditorReadAvailable(response: GitEditorRead): boolean {
+  return !unavailableGitEditorReads.has(response);
+}
+
+async function fetchGitEditorRead<T extends GitEditorRead>(
+  path: string,
+  signal: AbortSignal | undefined,
+  correlationId: string | undefined,
+  parse: (contracts: GitEditorContracts, value: unknown) => GitEditorParseResult<T>,
+): Promise<T> {
+  const [res, contracts] = await Promise.all([
+    fetchJsonResponse(path, signal === undefined ? undefined : { signal }, correlationId),
+    import("@oscharko-dev/keiko-contracts/git-editor"),
+  ]);
+  const value = await readJsonResponse(res);
+  const result = parse(contracts, value);
+  const checked = validateBffResponse<T>(
+    path,
+    value,
+    () => (result.ok ? { ok: true } : { ok: false, reasons: result.errors }),
+    res.headers.get(CORRELATION_HEADER),
+  );
+  if (res.headers.get(contracts.GIT_EDITOR_UNAVAILABLE_HEADER) === "1") {
+    unavailableGitEditorReads.add(checked);
+  }
+  return checked;
+}
+
 // #2906 review (comment 3865167732): KEIKO-0897 threaded an AbortSignal through
 // EditorGitGutterResolver so a superseded/disposed gutter refresh can stop its host call early
 // instead of merely having its stale result ignored on arrival, but this helper had no `signal`
@@ -2136,7 +2181,7 @@ export async function fetchGitStatus(
 // refresh/dispose left both the staged and unstaged fetches running to completion underneath the
 // discarded result. The optional second `signal` param matches every other two-arg API helper in
 // this file (e.g. requestEditorHover, requestEditorSymbols) and is forwarded straight into
-// fetchJson's RequestInit, which already combines a caller signal with its own read deadline.
+// fetchJsonResponse's RequestInit, which already combines a caller signal with its own read deadline.
 export async function fetchGitStructuredDiff(
   input: {
     readonly root: string;
@@ -2151,18 +2196,8 @@ export async function fetchGitStructuredDiff(
   params.set("scope", input.scope);
   if (input.path !== undefined) params.set("path", input.path);
   const path = `/api/git/diff/structured?${params.toString()}`;
-  const [value, contracts] = await Promise.all([
-    fetchJson<unknown>(
-      path,
-      signal === undefined ? undefined : { signal },
-      undefined,
-      correlationId,
-    ),
-    import("@oscharko-dev/keiko-contracts/git-editor"),
-  ]);
-  const result = contracts.parseGitEditorDiffResponse(value);
-  return validateBffResponse<GitEditorDiffResponse>(path, value, () =>
-    result.ok ? { ok: true } : { ok: false, reasons: result.errors },
+  return fetchGitEditorRead(path, signal, correlationId, (contracts, value) =>
+    contracts.parseGitEditorDiffResponse(value),
   );
 }
 
@@ -2174,6 +2209,7 @@ export async function fetchGitBlame(
     readonly maxLines: number;
   },
   signal?: AbortSignal,
+  correlationId?: string,
 ): Promise<GitEditorBlameResponse> {
   const params = new URLSearchParams();
   params.set("root", input.root);
@@ -2181,13 +2217,8 @@ export async function fetchGitBlame(
   params.set("startLine", input.startLine.toString());
   params.set("maxLines", input.maxLines.toString());
   const path = `/api/git/blame?${params.toString()}`;
-  const [value, contracts] = await Promise.all([
-    fetchJson<unknown>(path, signal === undefined ? undefined : { signal }),
-    import("@oscharko-dev/keiko-contracts/git-editor"),
-  ]);
-  const result = contracts.parseGitEditorBlameResponse(value);
-  return validateBffResponse<GitEditorBlameResponse>(path, value, () =>
-    result.ok ? { ok: true } : { ok: false, reasons: result.errors },
+  return fetchGitEditorRead(path, signal, correlationId, (contracts, value) =>
+    contracts.parseGitEditorBlameResponse(value),
   );
 }
 

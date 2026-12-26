@@ -1,0 +1,124 @@
+.cmpForm {
+  container-type: inline-size;
+}
+
+.cmpSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-surface);
+  background: var(--card);
+}
+
+.cmpHeading,
+.cmpTitle {
+  margin: 0;
+  color: var(--text-heading);
+}
+
+.cmpHeading {
+  font-size: var(--text-label);
+}
+
+.cmpTitle {
+  font-size: var(--text-title);
+}
+
+.cmpLabel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--fg-muted);
+}
+
+.cmpFact,
+.cmpWarningFact {
+  margin: 0;
+  font-size: var(--text-caption);
+}
+
+.cmpFact {
+  color: var(--fg-muted);
+}
+
+.cmpWarningFact {
+  color: var(--feedback-warning);
+}
+
+.cmpActionRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.cmpFieldRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.cmpFieldRow > label {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.cmpFieldRow input[aria-invalid="true"] {
+  border-color: var(--feedback-warning);
+}
+
+.cmpSelect {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.cmpSelect select {
+  padding-inline-end: var(--space-10);
+  text-overflow: ellipsis;
+  font-family: var(--font-ui);
+}
+
+.cmpChevron {
+  position: absolute;
+  inset-inline-end: var(--space-3);
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.cmpCheckbox {
+  min-block-size: var(--control-height);
+  max-inline-size: 100%;
+  align-self: flex-start;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 40rem) {
+  .cmpFieldRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (forced-colors: active) {
+  .cmpFieldRow input:focus-visible,
+  .cmpSelect select:focus-visible {
+    outline: var(--focus-w) solid Highlight;
+    outline-offset: var(--space-1);
+  }
+
+  .cmpCheckbox input:checked + span[aria-hidden="true"] {
+    border-color: Highlight;
+  }
+
+  .cmpCheckbox input:focus-visible + span[aria-hidden="true"] {
+    outline-color: Highlight;
+    outline-offset: var(--space-1);
+  }
+
+  .cmpCheckbox input:disabled + span[aria-hidden="true"] {
+    border-color: GrayText;
+    color: GrayText;
+  }
+}

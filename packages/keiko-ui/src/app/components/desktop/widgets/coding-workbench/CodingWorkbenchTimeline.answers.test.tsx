@@ -102,6 +102,19 @@ function servePages(answer: string, truncated = false): void {
   });
 }
 
+// Waits for the page reads themselves rather than for a time budget: a hundred kilobytes of list
+// items take longer than any fixed wait to render on a loaded machine. Each act also renders what a
+// page brought and lets the next read start.
+async function allPagesRead(): Promise<void> {
+  let read = 0;
+  while (read < pageRequest.mock.results.length) {
+    read = pageRequest.mock.results.length;
+    await act(async () => {
+      await Promise.all(pageRequest.mock.results.map((result) => result.value as unknown));
+    });
+  }
+}
+
 // The Workbench's own wiring: the safe-activity hook reads the answers its feed names.
 function LiveTimeline({
   feed,
@@ -186,9 +199,8 @@ describe("CodingWorkbenchTimeline complete answers", () => {
       <LiveTimeline feed={feedOf(namedMessage(LONG_ANSWER, 16_000))} generating />,
     );
 
-    await waitFor(() => {
-      expect(answerText(container)).toContain("final-line-of-the-answer");
-    });
+    await allPagesRead();
+    expect(answerText(container)).toContain("final-line-of-the-answer");
     expect(container.querySelector(`.${styles.truncationMark}`)).toBeNull();
     expect(screen.queryByText("Loading the rest…")).not.toBeInTheDocument();
     // Reading starts where the feed's part ends and goes on page by page, never twice.
@@ -241,16 +253,14 @@ describe("CodingWorkbenchTimeline complete answers", () => {
     const { container, rerender } = render(
       <LiveTimeline feed={feedOf(namedMessage(first, 16_000))} generating />,
     );
-    await waitFor(() => {
-      expect(answerText(container)).toContain("first-stream-boundary");
-    });
+    await allPagesRead();
+    expect(answerText(container)).toContain("first-stream-boundary");
 
     const complete = first + LONG_ANSWER.slice(prefix.length);
     servePages(complete);
     rerender(<LiveTimeline feed={feedOf(namedMessage(complete, 16_000))} generating />);
-    await waitFor(() => {
-      expect(answerText(container)).toContain("final-line-of-the-answer");
-    });
+    await allPagesRead();
+    expect(answerText(container)).toContain("final-line-of-the-answer");
     const offsets = pageRequest.mock.calls.map(([request]) => request.offset);
     expect(offsets).toContain(first.length);
   });

@@ -4,6 +4,7 @@ import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
 import { AttachedFiles, SentFiles } from "./FileCard";
+import { FileTypeIcon } from "./FileTypeIcon";
 import type { ReadPicture, ShownFile } from "./file-model";
 
 const REPORT = "Quarterly report.pdf";
@@ -24,6 +25,19 @@ function opener(id: string): HTMLElement {
 afterEach(() => {
   window.localStorage.removeItem(I18N_STORAGE_KEY);
 });
+
+// The colour of a file type's drawing, as the icon component paints an image that nothing mutes.
+function paint(root: ParentNode): string | null | undefined {
+  return root.querySelector("svg[data-file-type] use")?.getAttribute("class");
+}
+
+function imagePaint(): string {
+  const { container, unmount } = render(<FileTypeIcon name="image.png" />);
+  const painted = paint(container) ?? "";
+  unmount();
+  expect(painted).not.toBe("");
+  return painted;
+}
 
 describe("AttachedFiles", () => {
   it("names a document's type and size, keeps its ending in view, and removes it", async () => {
@@ -115,6 +129,10 @@ describe("SentFiles", () => {
     expect(await screen.findByText("Preview no longer available")).toBeInTheDocument();
     expect(read).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button")).toBeNull();
+    // A missing picture is still a picture: its icon keeps the format colour (files.html#history).
+    expect(paint(screen.getByRole("listitem"))).toBe(imagePaint());
+    const tileIcon = screen.getByRole("listitem").querySelector("svg[data-file-type]");
+    expect(tileIcon).toHaveAttribute("width", "28");
   });
 
   it("offers a picture that could not be read again, and keeps the focus in its tile", async () => {
@@ -126,6 +144,7 @@ describe("SentFiles", () => {
       name: "lost.png: Image could not be loaded. Try again",
     });
     expect(await axe(container)).toHaveNoViolations();
+    expect(paint(again)).toBe(imagePaint());
     await userEvent.click(again);
     await waitFor(() => {
       expect(opener("lost").querySelector("img")).toHaveAttribute("src", "blob:found");
@@ -358,6 +377,9 @@ describe("the large view", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("Preview no longer available");
     expect(within(dialog).queryByRole("link", { name: "Download" })).toBeNull();
+    expect(paint(within(dialog).getByText("Preview no longer available").parentElement!)).toBe(
+      imagePaint(),
+    );
   });
 
   it("closes when its file leaves the list", async () => {

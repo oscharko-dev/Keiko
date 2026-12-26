@@ -1,7 +1,12 @@
 "use client";
 
+import { isGitEditorReadAvailable } from "@/lib/api";
 import { isGitReadTimeout } from "@/lib/http";
-import { beginGitReadRetry, type GitReadRetryReport } from "./git-client-operation-diagnostics";
+import {
+  beginGitReadRetry,
+  settleGitReadRetry,
+  type GitReadRetryReport,
+} from "./git-client-operation-diagnostics";
 import { GitReadNotice } from "./git-client-ui";
 import { formatMediumDateTime } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
@@ -36,6 +41,7 @@ import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
 
 interface DiffState {
   readonly timedOut?: boolean;
+  readonly unavailable?: boolean;
   readonly loading: boolean;
   readonly response: GitEditorDiffResponse | null;
   readonly error: string | null;
@@ -91,6 +97,13 @@ function failedDiff(error: unknown): DiffState {
   return isGitReadTimeout(error)
     ? { ...EMPTY_DIFF, timedOut: true }
     : { ...EMPTY_DIFF, error: formatGitError(error) };
+}
+
+// The body of an unavailable read holds no files, which is not a change without content.
+function answeredDiff(response: GitEditorDiffResponse): DiffState {
+  return isGitEditorReadAvailable(response)
+    ? { ...EMPTY_DIFF, response }
+    : { ...EMPTY_DIFF, unavailable: true };
 }
 
 // A manual retry's id goes with its request, so the server's lines join its attempt.
@@ -149,9 +162,9 @@ export function DiffPane({
     void readStructuredDiff(client, input, retried).then(
       (res) => {
         if (cancelled) return retried?.superseded();
-        retried?.recovered();
-        failedTargetRef.current = null;
-        setState({ loading: false, response: res, error: null });
+        settleGitReadRetry(retried, { available: isGitEditorReadAvailable(res) });
+        failedTargetRef.current = isGitEditorReadAvailable(res) ? null : target;
+        setState(answeredDiff(res));
         const file = res.files.find((entry) => entry.path === selectedChangePath) ?? res.files[0];
         if (
           file !== undefined &&
@@ -295,11 +308,14 @@ function DiffReadFailure({
   readonly state: DiffState;
   readonly onRetry: () => void;
 }): ReactNode {
+  const t = useTranslate();
+  const unavailable = state.unavailable === true;
   return (
     <div style={{ padding: 14 }}>
       <GitReadNotice
         read="gitDiff"
-        message={state.error ?? undefined}
+        message={unavailable ? t("gitClientWindow.diff.unavailable") : (state.error ?? undefined)}
+        note={unavailable ? t("gitClientWindow.diff.unavailableLine") : undefined}
         timedOut={state.timedOut === true}
         busy={state.loading}
         onRetry={onRetry}
@@ -329,7 +345,7 @@ function DiffBody({
       </div>
     );
   }
-  if (state.timedOut === true || state.error !== null) {
+  if (state.timedOut === true || state.unavailable === true || state.error !== null) {
     return <DiffReadFailure state={state} onRetry={onRetry} />;
   }
   if (state.loading) {

@@ -8,19 +8,22 @@ import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runti
 import {
   DELIVERY_REPOSITORY,
   DELIVERY_URL,
+  deliveryHeadRefPath,
+  deliveryLocalGitFailurePath,
+  deliveryModeFile,
+  type DeliveryProviderMode,
   deliveryProviderState,
   deliveryRemote,
   deliveryRepository,
 } from "../support/coding-issue-delivery.js";
 import { writeJsonFileAtomically } from "../support/atomic-json-file.js";
 
-export interface DeliveryProviderState {
-  readonly headRef: string;
+/** What the provider counted and stored. The journeys run its writers one after the other. */
+export interface DeliveryProviderRecords {
   readonly pushes: number;
   readonly creates: number;
   readonly rejections: number;
   readonly rejectionReasons?: Readonly<Record<string, number>>;
-  readonly mode: "normal" | "push-response-loss" | "create-response-loss" | "read-failure";
   readonly pullRequests: readonly GitPullRequestIdentity[];
   /** Exact transient provider state; delivery evidence records only its digest below. */
   readonly pullRequestBodies: Readonly<
@@ -34,32 +37,59 @@ export interface DeliveryProviderState {
     readonly privateView: boolean;
     readonly pinnedCredentialHost: boolean;
   };
-  readonly lastLocalGitFailure?: {
-    readonly command: string;
-    readonly exitCode: number;
-  };
+}
+export interface DeliveryProviderState extends DeliveryProviderRecords {
+  readonly headRef: string;
+  readonly mode: DeliveryProviderMode;
 }
 
 // Exported so a lane-specific shim layered on top of this transport (e.g. the #3389 handoff shim,
 // which answers its own journey/mark-ready GraphQL shapes and falls through to this fixture for
 // everything else) can read and persist the SAME provider state rather than re-deriving its own
 // copy — one fixture state, one set of accessors.
-export function readState(stateDir: string): DeliveryProviderState {
-  return JSON.parse(readFileSync(deliveryProviderState(stateDir), "utf8")) as DeliveryProviderState;
+function readRecords(stateDir: string): DeliveryProviderRecords {
+  return JSON.parse(
+    readFileSync(deliveryProviderState(stateDir), "utf8"),
+  ) as DeliveryProviderRecords;
 }
-export function writeState(stateDir: string, state: DeliveryProviderState): void {
-  writeJsonFileAtomically(deliveryProviderState(stateDir), state);
+export function readState(stateDir: string): DeliveryProviderState {
+  const { headRef } = JSON.parse(readFileSync(deliveryHeadRefPath(stateDir), "utf8")) as {
+    readonly headRef: string;
+  };
+  return { ...readRecords(stateDir), headRef, mode: deliveryModeFile.read(stateDir) };
+}
+export function updateRecords(
+  stateDir: string,
+  change: (records: DeliveryProviderRecords) => Partial<DeliveryProviderRecords>,
+): void {
+  const records = readRecords(stateDir);
+  writeJsonFileAtomically(deliveryProviderState(stateDir), { ...records, ...change(records) });
+}
+/** The e2e server is its only writer. */
+export function writeHeadRef(stateDir: string, headRef: string): void {
+  writeJsonFileAtomically(deliveryHeadRefPath(stateDir), { headRef });
+}
+export function initializeProviderState(stateDir: string): void {
+  const records: DeliveryProviderRecords = {
+    pushes: 0,
+    creates: 0,
+    rejections: 0,
+    rejectionReasons: {},
+    pullRequests: [],
+    pullRequestBodies: {},
+  };
+  writeJsonFileAtomically(deliveryProviderState(stateDir), records);
+  writeHeadRef(stateDir, "unselected");
+  deliveryModeFile.write(stateDir, "normal");
 }
 export function denyDeliveryTransport(stateDir: string, reason: string): never {
-  const state = readState(stateDir);
-  writeState(stateDir, {
-    ...state,
-    rejections: state.rejections + 1,
+  updateRecords(stateDir, (records) => ({
+    rejections: records.rejections + 1,
     rejectionReasons: {
-      ...state.rejectionReasons,
-      [reason]: (state.rejectionReasons?.[reason] ?? 0) + 1,
+      ...records.rejectionReasons,
+      [reason]: (records.rejectionReasons?.[reason] ?? 0) + 1,
     },
-  });
+  }));
   process.stderr.write(`fixture-provider-boundary-denied:${reason}\n`);
   process.exit(73);
 }
@@ -95,16 +125,7 @@ export function initializeDeliveryRemote(stateDir: string, realGit: string): voi
     ["clone", "--bare", "--quiet", deliveryRepository(stateDir), deliveryRemote(stateDir)],
     { timeout: 30_000 },
   );
-  writeState(stateDir, {
-    headRef: "unselected",
-    pushes: 0,
-    creates: 0,
-    rejections: 0,
-    rejectionReasons: {},
-    mode: "normal",
-    pullRequests: [],
-    pullRequestBodies: {},
-  });
+  initializeProviderState(stateDir);
 }
 
 export interface DeliveryTransportInvocation {
@@ -170,9 +191,15 @@ function isDeniedRemoteInvocation(
   return command === "remote" && !ALLOWED_REMOTE_SUBCOMMANDS.has(args[index + 1] ?? "");
 }
 
-function recordLocalGitFailure(stateDir: string, command: string, status: number | null): void {
-  const state = readState(stateDir);
-  writeState(stateDir, { ...state, lastLocalGitFailure: { command, exitCode: status ?? 74 } });
+// A diagnosis nobody reads during the run. Local git fails in many processes at once, so it stays
+// out of the provider's records.
+export function recordLocalGitFailure(
+  stateDir: string,
+  command: string,
+  status: number | null,
+): void {
+  const failure = { command, exitCode: status ?? 74 };
+  writeJsonFileAtomically(deliveryLocalGitFailurePath(stateDir), failure);
 }
 
 function gitInvocation(input: DeliveryTransportInvocation, args: readonly string[]): void {
@@ -204,14 +231,13 @@ function push(input: DeliveryTransportInvocation, args: readonly string[], index
     { stdio: "inherit", timeout: 30_000 },
   );
   if (result.status !== 0) process.exit(result.status ?? 74);
-  writeState(input.stateDir, {
-    ...state,
-    pushes: state.pushes + 1,
-    pullRequests: state.pullRequests.map((pr) =>
+  updateRecords(input.stateDir, (records) => ({
+    pushes: records.pushes + 1,
+    pullRequests: records.pullRequests.map((pr) =>
       pr.headRef === state.headRef ? { ...pr, headSha: match[1] ?? "" } : pr,
     ),
     lastPush: evidence,
-  });
+  }));
   if (state.mode === "push-response-loss") {
     process.stderr.write("remote connection failed\n");
     process.exit(1);
@@ -359,12 +385,11 @@ export function recordDraftPullRequest(
     state: "open",
     isDraft: true,
   };
-  writeState(stateDir, {
-    ...state,
+  updateRecords(stateDir, (records) => ({
     creates: number,
-    pullRequests: [...state.pullRequests, identity],
+    pullRequests: [...records.pullRequests, identity],
     pullRequestBodies: {
-      ...state.pullRequestBodies,
+      ...records.pullRequestBodies,
       [String(number)]: {
         body: fields.body,
         updatedAt: "2026-09-05T00:00:00.000Z",
@@ -372,7 +397,7 @@ export function recordDraftPullRequest(
     },
     lastTitleDigest: digest(fields.title),
     lastBodyDigest: digest(fields.body),
-  });
+  }));
   return identity;
 }
 export function digest(value: string): string {
