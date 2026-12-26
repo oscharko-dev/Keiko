@@ -703,8 +703,8 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   // First: they take seconds, and need no build.
   const failed = runReviewRecord(base, context);
   const unlisted = planned.steps.filter(({ reason }) => reason === undefined);
-  failed.push(...unlisted.map(({ step }) => `${step}: ${UNLISTED}`));
   failed.push(
+    ...unlisted.map(({ step }) => `${step}: ${UNLISTED}`),
     ...runSecretScan(base, context),
     ...(await runAll([...PREPARATION, ...early], context, 1)),
   );
