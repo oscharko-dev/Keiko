@@ -37,6 +37,7 @@ function statusFixture(options: FixtureOptions = {}): {
   readonly errors: string[];
   readonly fetchImpl: ReturnType<typeof vi.fn<HealthFetch>>;
   readonly activity: SecurityLogEvent[];
+  readonly root: string;
 } {
   const root = mkdtempSync(join(tmpdir(), "keiko-status-endpoint-"));
   roots.push(root);
@@ -52,6 +53,7 @@ function statusFixture(options: FixtureOptions = {}): {
     errors,
     fetchImpl,
     activity,
+    root,
     run: (command, args) =>
       runLifecycleCli(
         command,
@@ -142,6 +144,30 @@ describe("the running Keiko's lifecycle address", () => {
     expect(typeof event?.correlationId).toBe("string");
     expect(event?.errorKind).toBe("conflict");
     expect(event?.extra).toMatchObject({ outcome: "identity-unverified" });
+  });
+
+  it("reports no address when another launch answers on the tracked one", async () => {
+    const { run, output } = statusFixture({
+      commandLine: `Keiko app.js ui --port ${OWN_PORT} --host localhost ${UI_LAUNCH_ID_FLAG} ${LAUNCH_ID}`,
+      fetchImpl: () => Promise.resolve(healthResponse("cd".repeat(16))),
+    });
+    expect(await run("status", [])).toBe(0);
+    expect(output.join("")).toContain("Keiko UI address could not be confirmed");
+    expect(output.join("")).not.toContain("Diagnostic evidence: degraded");
+  });
+
+  it("reports no address when the launch is replaced while its health is read", async () => {
+    let pidFile = "";
+    const fixture = statusFixture({
+      fetchImpl: () => {
+        rmSync(pidFile);
+        writeExclusivePidFile(pidFile, 12346, "cd".repeat(16), true);
+        return Promise.resolve(healthResponse(LAUNCH_ID));
+      },
+    });
+    pidFile = join(fixture.root, ".keiko", "ui.pid");
+    expect(await fixture.run("status", ["--port", OWN_PORT])).toBe(0);
+    expect(fixture.output.join("")).toContain("Keiko UI address could not be confirmed");
   });
 
   it("keeps the tracked address when its health endpoint is temporarily unavailable", async () => {

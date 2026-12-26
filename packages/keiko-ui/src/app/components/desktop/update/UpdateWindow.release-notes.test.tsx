@@ -60,6 +60,43 @@ function showReleaseNotes(report: UpdatePreflightReport): void {
   render(<UpdateWindow />);
 }
 
+const RELEASE = {
+  source: "github-release",
+  tag: "v1.10.0",
+  title: "Keiko 1.10.0",
+  summary: "Release notes",
+  notes: ["An update"],
+} as const;
+
+describe("patch note groups", () => {
+  it("shows the entries outside a section in their own group", async () => {
+    showReleaseNotes({
+      ...REPORT,
+      releaseMetadataStatus: "live",
+      release: {
+        ...RELEASE,
+        notes: ["A preface entry", "A sectioned entry"],
+        noteSections: [{ title: "Fixed", bullets: ["A sectioned entry"] }],
+      },
+      patchNotes: { ...REPORT.patchNotes, bullets: ["A preface entry", "A sectioned entry"] },
+    });
+    fireEvent.click(await screen.findByText("Patch notes"));
+    fireEvent.click(screen.getByRole("button", { name: /Other changes/u }));
+    expect(screen.getByText("A preface entry")).toBeVisible();
+  });
+
+  it("offers no version link for a tag that is no product version", async () => {
+    showReleaseNotes({
+      ...REPORT,
+      releaseMetadataStatus: "live",
+      targetVersion: "not-a-version",
+      release: { ...RELEASE, notesTruncated: true },
+    });
+    fireEvent.click(await screen.findByText("Patch notes"));
+    expect(screen.queryByRole("link", { name: "Open full release notes" })).toBeNull();
+  });
+});
+
 describe("overflow in update release notes", () => {
   it("offers release history when the omitted changes can include earlier versions", async () => {
     showReleaseNotes(REPORT);
