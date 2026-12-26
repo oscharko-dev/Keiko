@@ -4,7 +4,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "0-9",
   "0.1.7",
   "1",
-  "1.10.1",
+  "1.11.0",
   "10-19",
   "10s-plus",
   "11",
