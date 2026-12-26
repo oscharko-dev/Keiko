@@ -32,7 +32,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 
-const KEY = "status-0000000000000001";
+const STREAM_ID = `status-${"0".repeat(15)}1`;
 const POD = { kind: "capsule", id: "capsule-1" } as const;
 
 function pack(excerpts: number): ConnectedContextPack {
@@ -56,16 +56,16 @@ describe("source deliveries of a buffered grounded request", () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
     const owner = {};
-    recordSourceDelivery(owner, KEY, "correlation-delivery-0001", POD, 3);
+    recordSourceDelivery(owner, STREAM_ID, "correlation-delivery-0001", POD, 3);
     recordSourceDelivery(
       owner,
-      KEY,
+      STREAM_ID,
       "correlation-delivery-0001",
       { kind: "capsule-set", id: "set-1" },
       5,
     );
 
-    expect(readSourceDeliveries(owner, KEY).map((d) => [d.sequence, d.passages])).toEqual([
+    expect(readSourceDeliveries(owner, STREAM_ID).map((d) => [d.sequence, d.passages])).toEqual([
       [1, 3],
       [2, 5],
     ]);
@@ -84,15 +84,15 @@ describe("source deliveries of a buffered grounded request", () => {
 
   it("bounds the deliveries of one request and the requests of one store", () => {
     const owner = {};
-    for (let i = 0; i < 70; i += 1) recordSourceDelivery(owner, KEY, undefined, POD, 1);
-    const deliveries = readSourceDeliveries(owner, KEY);
+    for (let i = 0; i < 70; i += 1) recordSourceDelivery(owner, STREAM_ID, undefined, POD, 1);
+    const deliveries = readSourceDeliveries(owner, STREAM_ID);
     expect(deliveries).toHaveLength(64);
     expect(deliveries.at(-1)?.sequence).toBe(70);
 
     for (let i = 0; i < 64; i += 1) {
       recordSourceDelivery(owner, `status-other-${String(i).padStart(10, "0")}`, undefined, POD, 1);
     }
-    expect(readSourceDeliveries(owner, KEY)).toEqual([]);
+    expect(readSourceDeliveries(owner, STREAM_ID)).toEqual([]);
   });
 
   it("reports only what a search returned", () => {
@@ -127,8 +127,8 @@ describe("source deliveries of a buffered grounded request", () => {
       correlationId: "corr-2",
     });
     expect(withSourceDeliveryRequest(deps, request())).toBe(deps);
-    withSourceDeliveryRequest(deps, request(KEY)).sourceDelivery?.(POD, 2);
-    expect(readSourceDeliveries(deps.store, KEY)).toHaveLength(1);
+    withSourceDeliveryRequest(deps, request(STREAM_ID)).sourceDelivery?.(POD, 2);
+    expect(readSourceDeliveries(deps.store, STREAM_ID)).toHaveLength(1);
   });
 });
 
@@ -144,7 +144,7 @@ describe("the status read of an open request", () => {
     const session = channel.pair(fakePairingRequestBody());
     if (!session.paired) throw new TypeError("pairing fixture failed");
     const store = {} as UiHandlerDeps["store"];
-    recordSourceDelivery(store, KEY, undefined, POD, 2);
+    recordSourceDelivery(store, STREAM_ID, undefined, POD, 2);
     const cookie = paired ? `${APP_SESSION_COOKIE_NAME}=${session.cookieToken}` : "";
     return handleReadDesktopChatModelStatus(
       {
@@ -156,12 +156,12 @@ describe("the status read of an open request", () => {
   };
 
   it("adds the deliveries to the model status for the app session only", () => {
-    expect(ask(KEY, true)).toMatchObject({
+    expect(ask(STREAM_ID, true)).toMatchObject({
       status: 200,
       body: { state: "waiting", deliveries: [{ sequence: 1, passages: 2 }] },
     });
     expect(ask("status-0000000000000009", true).body).toEqual({ state: "waiting" });
-    expect(ask(KEY, false).status).toBe(404);
+    expect(ask(STREAM_ID, false).status).toBe(404);
     expect(ask("short", true).status).toBe(400);
   });
 });

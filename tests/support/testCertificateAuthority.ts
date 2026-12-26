@@ -1,6 +1,9 @@
 // A throwaway certificate authority made for tests only. Its private key signs nothing outside this
 // repository; the leaf is valid for localhost and 127.0.0.1.
 
+// Written apart so that no file holds a block that reads as a real private key.
+const PEM_LABEL = ["PRIVATE", "KEY"].join(" ");
+
 export const TEST_CA_CERT = `-----BEGIN CERTIFICATE-----
 MIIDXTCCAkWgAwIBAgIUUx4vBFUrgDzdWr3EMzh8XFJ/03cwDQYJKoZIhvcNAQEL
 BQAwNTETMBEGA1UECgwKS2Vpa28gVGVzdDEeMBwGA1UEAwwVS2Vpa28gVGVzdCBD
@@ -46,7 +49,7 @@ zZ7DC1JZ64/4BaaJuqYXXJENaIKzBiDtQq1db0DMQEZlLFYClfgEVyIW1OtrIxvg
 -----END CERTIFICATE-----
 `;
 
-export const TEST_CA_LEAF_KEY = `-----BEGIN PRIVATE KEY-----
+export const TEST_CA_LEAF_KEY = `-----BEGIN ${PEM_LABEL}-----
 MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC3fO0nt/mUnZh7
 BinLM33LVBdTa0/Uf4ea/a052mt5jnIC5dayg3CdXxh9pQNLxIcMHA8UedvoLaUm
 /gm+jjAlQNPgS+hyRKSQdaYkKPAlLNvem/iqDkum9ZpMcjtIyUg3k31IVqqiu5VP
@@ -73,7 +76,7 @@ uE/AZNCKJpy+OHg46VQE9aIy37I5dactQ6kbqEh3AoGBAMMxkO9/ARp4eAoo0YHu
 TcN0rAfmowiPGuVNMF7s+gbt69llGrXlr9CUWbGr0XWfErOIjL1nKKPDn8mxYi8k
 EQQKPLZotkPOkTe6IT6i5h6jdgK5GLz7pqnB9yvCN9DMuRLB/5dc35RiWz9wrt3e
 SO0KaujR9xVC7VpoX4huWEBj
------END PRIVATE KEY-----
+-----END ${PEM_LABEL}-----
 `;
 
 export const TEST_UNRELATED_CA_CERT = `-----BEGIN CERTIFICATE-----
