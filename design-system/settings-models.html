@@ -416,6 +416,11 @@
         margin: 0 var(--space-5) var(--space-5) auto;
         max-inline-size: calc(100% - 2 * var(--space-5));
       }
+      .sm-menu .c-menu-item small {
+        display: block;
+        color: var(--fg-muted);
+        font-size: 11.5px;
+      }
       @container (max-width: 44rem) {
         .sm-row {
           grid-template-columns: 28px minmax(0, 1fr);
@@ -881,12 +886,108 @@
                   <div class="c-msg-tx">
                     <span data-copy="su.cert.x"
                       >It isn't signed by an authority this computer knows. Add your company's
-                      certificate. Keiko then connects again by itself.</span
+                      certificate. Keiko then connects again.</span
                     >
                   </div>
                   <div class="c-msg-act">
                     <button type="button" class="c-btn c-btn--sm c-btn--primary">
                       <span data-copy="su.cert.a">Add certificate</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn">
+                  <span data-copy="act.cancel">Cancel</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-cert-confirm">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t-cert-confirm">
+              <h4 id="setup-t-cert-confirm"><span data-copy="su.t">Connect your models</span></h4>
+              <div class="c-msg c-msg--info">
+                <div class="c-msg-ico">
+                  <span class="ico" data-licon="info" data-size="18"></span>
+                </div>
+                <div class="c-msg-bd">
+                  <div class="c-msg-tt">
+                    <span data-copy="su.ca.t">Trust this certificate?</span>
+                  </div>
+                  <div class="c-msg-tx">
+                    <span data-copy="su.ca.by">Issued by</span>: Example Company CA<br /><span
+                      data-copy="su.ca.until"
+                      >Valid until</span
+                    >: 30.06.2031<br /><span data-copy="su.ca.for">Trusted only for</span>:
+                    llm.example.com:443<br /><span data-copy="su.ca.x"
+                      >Keiko uses it for model calls to this address and nothing else.</span
+                    >
+                  </div>
+                  <div class="c-msg-act">
+                    <button type="button" class="c-btn c-btn--sm c-btn--primary">
+                      <span data-copy="su.ca.go">Trust and connect</span>
+                    </button>
+                    <button type="button" class="c-btn c-btn--sm">
+                      <span data-copy="su.ca.other">Choose another file</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn">
+                  <span data-copy="act.cancel">Cancel</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-cert-misfit">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t-cert-misfit">
+              <h4 id="setup-t-cert-misfit"><span data-copy="su.t">Connect your models</span></h4>
+              <div class="c-msg c-msg--warn">
+                <div class="c-msg-ico">
+                  <span class="ico" data-licon="alert" data-size="18"></span>
+                </div>
+                <div class="c-msg-bd">
+                  <div class="c-msg-tt">
+                    <span data-copy="su.ca.no.t">This certificate doesn't fit</span>
+                  </div>
+                  <div class="c-msg-tx">
+                    <span data-copy="su.ca.no.x"
+                      >The gateway's certificate comes from a different authority. Ask your
+                      administrator for the right file.</span
+                    >
+                  </div>
+                  <div class="c-msg-act">
+                    <button type="button" class="c-btn c-btn--sm c-btn--primary">
+                      <span data-copy="su.ca.other">Choose another file</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn">
+                  <span data-copy="act.cancel">Cancel</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-cert-added">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t-cert-added">
+              <h4 id="setup-t-cert-added"><span data-copy="su.ca.edit">Edit connection</span></h4>
+              <div class="c-msg c-msg--ok">
+                <div class="c-msg-ico">
+                  <span class="ico" data-licon="success" data-size="18"></span>
+                </div>
+                <div class="c-msg-bd">
+                  <div class="c-msg-tt">
+                    <span data-copy="su.ca.added">Company certificate added</span>
+                  </div>
+                  <div class="c-msg-tx">
+                    <span data-copy="su.ca.addedx">Trusted for your gateway's address.</span>
+                  </div>
+                  <div class="c-msg-act">
+                    <button type="button" class="c-btn c-btn--sm">
+                      <span data-copy="su.ca.rm">Remove certificate</span>
                     </button>
                   </div>
                 </div>
@@ -1080,6 +1181,90 @@
                 <td>Add certificate.</td>
               </tr>
               <tr>
+                <td>Certificate chosen</td>
+                <td>Info</td>
+                <td>Trust this certificate?</td>
+                <td>Shows issuer, end date and address. Trust and connect.</td>
+              </tr>
+              <tr>
+                <td>Certificate does not fit</td>
+                <td>Warning</td>
+                <td>This certificate doesn't fit</td>
+                <td>Choose another file.</td>
+              </tr>
+              <tr>
+                <td>Certificate is for another host</td>
+                <td>Warning</td>
+                <td>The gateway's certificate is for another address</td>
+                <td>Check the address.</td>
+              </tr>
+              <tr>
+                <td>Certificate expired</td>
+                <td>Warning</td>
+                <td>This certificate has expired</td>
+                <td>Ask your administrator for a current one.</td>
+              </tr>
+              <tr>
+                <td>Certificate not needed</td>
+                <td>Info</td>
+                <td>This computer already trusts the gateway</td>
+                <td>Connect.</td>
+              </tr>
+              <tr>
+                <td>File holds a private key</td>
+                <td>Warning</td>
+                <td>This file holds a private key</td>
+                <td>Ask for the certificate alone.</td>
+              </tr>
+              <tr>
+                <td>File is no certificate</td>
+                <td>Warning</td>
+                <td>This file is not a certificate</td>
+                <td>Choose a .pem, .crt or .cer file.</td>
+              </tr>
+              <tr>
+                <td>Gateway silent during the check</td>
+                <td>Warning</td>
+                <td>Keiko couldn't check the certificate</td>
+                <td>Check the address and proxy, then try again.</td>
+              </tr>
+              <tr>
+                <td>Certificate added</td>
+                <td>Success</td>
+                <td>Company certificate added</td>
+                <td>Remove certificate, under Edit connection.</td>
+              </tr>
+              <tr>
+                <td>Certificate being checked</td>
+                <td>Info</td>
+                <td>Checking the certificate…</td>
+                <td>Wait.</td>
+              </tr>
+              <tr>
+                <td>Certificate file too large</td>
+                <td>Warning</td>
+                <td>This file is too large to be a certificate</td>
+                <td>Choose a .pem, .crt, .cer or .der file.</td>
+              </tr>
+              <tr>
+                <td>Check failed</td>
+                <td>Warning</td>
+                <td>Keiko couldn't check the certificate</td>
+                <td>Choose the file again.</td>
+              </tr>
+              <tr>
+                <td>Certificate removed</td>
+                <td>Success</td>
+                <td>Company certificate removed</td>
+                <td>Nothing.</td>
+              </tr>
+              <tr>
+                <td>Removal failed</td>
+                <td>Warning</td>
+                <td>Keiko couldn't remove the certificate</td>
+                <td>Remove certificate, again.</td>
+              </tr>
+              <tr>
                 <td>Gateway lists no models</td>
                 <td>Hint</td>
                 <td>Name your deployments</td>
@@ -1187,7 +1372,7 @@
                       New chats start with the model you used last. Every chat can switch.
                     </div>
                   </div>
-                  <span class="sm-val" data-copy="role.chat.v">Last used chat model</span>
+                  <span class="sm-val">qwen3-32b</span>
                 </div>
                 <div class="sm-row sm-row--role">
                   <span class="sm-ico"
@@ -1312,7 +1497,7 @@
                     </button>
                   </div>
                 </div>
-                <div class="sm-group" data-copy="grp.emb">Search model</div>
+                <div class="sm-group" data-copy="grp.emb">Embedding</div>
                 <div class="sm-row">
                   <span class="sm-ico"
                     ><span class="ico" data-licon="embedding" data-size="16"></span
@@ -1437,7 +1622,9 @@
           <p>
             Selecting a row opens its details below it: every check with its result, when it ran,
             and the context Keiko tested. The row menu holds the rarer actions, in this order: Run a
-            deep check, Copy check report, Deactivate.
+            deep check, Copy check report, Deactivate. Deactivate says on a second line what stops
+            working. The names Chat, Embedding and Other are headings over their own lists, never
+            rows of one list. The Reranker button is named by its role and the model it shows.
           </p>
           <p>
             A failed Deactivate keeps the model Active and says so in a calm note on its row: it is
@@ -1491,7 +1678,12 @@
                 <div class="c-menu-sep"></div>
                 <button class="c-menu-item" role="menuitem">
                   <span class="ico" data-licon="stop" data-size="15"></span
-                  ><span data-copy="menu.deact">Deactivate</span>
+                  ><span
+                    ><span data-copy="menu.deact">Deactivate</span
+                    ><small data-copy="menu.deact.d"
+                      >Chat and coding runs stop using it until you activate it again.</small
+                    ></span
+                  >
                 </button>
               </div>
               <div class="sm-detail">
@@ -1616,7 +1808,12 @@
             <tbody>
               <tr>
                 <td>Default for new chats</td>
-                <td>The last used chat model is shown here. Each chat can switch models.</td>
+                <td>
+                  The model a new chat starts with is shown by name. Until a chat model is
+                  activated, or while the stored choice cannot be read, it reads Last used chat
+                  model, and Not loaded while the models or roles cannot be read. Each chat can
+                  switch models.
+                </td>
                 <td>New chats already follow this rule.</td>
               </tr>
               <tr>
@@ -1933,7 +2130,21 @@
             "su.cert.a": "Zertifikat hinzufügen",
             "su.cert.t": "Keiko kann dem Zertifikat dieses Gateways nicht vertrauen",
             "su.cert.x":
-              "Keine diesem Computer bekannte Stelle hat es ausgestellt. Füge das Firmenzertifikat hinzu. Danach verbindet Keiko von selbst neu.",
+              "Keine diesem Computer bekannte Stelle hat es ausgestellt. Füge das Firmenzertifikat hinzu. Danach verbindet Keiko erneut.",
+            "su.ca.t": "Diesem Zertifikat vertrauen?",
+            "su.ca.by": "Ausgestellt von",
+            "su.ca.until": "Gültig bis",
+            "su.ca.for": "Gilt nur für",
+            "su.ca.x": "Keiko nutzt es für Modellaufrufe an diese Adresse und für nichts sonst.",
+            "su.ca.go": "Vertrauen und verbinden",
+            "su.ca.other": "Andere Datei wählen",
+            "su.ca.no.t": "Dieses Zertifikat passt nicht",
+            "su.ca.no.x":
+              "Das Zertifikat des Gateways stammt von einer anderen Stelle. Bitte die Administration um die richtige Datei.",
+            "su.ca.added": "Firmenzertifikat hinzugefügt",
+            "su.ca.rm": "Zertifikat entfernen",
+            "su.ca.addedx": "Gilt für die Adresse deines Gateways.",
+            "su.ca.edit": "Verbindung bearbeiten",
             "su.key.t": "Das Gateway hat den Schlüssel abgelehnt",
             "su.key.x": "Prüfe den Schlüssel oder bitte die Administration um einen neuen.",
             "su.names.t": "Nenne deine Deployments",
@@ -1958,7 +2169,6 @@
             "role.chat": "Standard für neue Chats",
             "role.chat.d":
               "Neue Chats starten mit dem Modell, das du zuletzt benutzt hast. Jeder Chat kann wechseln.",
-            "role.chat.v": "Zuletzt verwendetes Chat-Modell",
             "role.emb": "Suchmodell",
             "role.emb.d": "Liest Dokumente für die Suche in allen Knowledge Pods ein.",
             "role.rr": "Reranker",
@@ -1967,7 +2177,7 @@
             "sec.models.d":
               "Aktiviere ein Chat-Modell einmal. Keiko prüft es, merkt es sich und fragt erst nach einem Update oder einer geänderten Verbindung wieder.",
             "grp.chat": "Chat",
-            "grp.emb": "Suchmodell",
+            "grp.emb": "Embedding",
             "grp.other": "Weitere",
             "m1.meta": "Nutzt Tools · Strukturierte Ausgabe · 131k Kontext",
             "m2.meta": "Nutzt Tools · Strukturierte Ausgabe · 131k Kontext",
@@ -1992,6 +2202,7 @@
             "menu.deep": "Gründlich prüfen (dauert länger)",
             "menu.copy": "Prüfbericht kopieren",
             "menu.deact": "Deaktivieren",
+            "menu.deact.d": "Chat und Coding-Läufe nutzen es nicht, bis du es wieder aktivierst.",
             "chk.chat": "Antwortet im Chat",
             "chk.tools": "Ruft Tools auf",
             "chk.json": "Strukturierte Ausgabe",

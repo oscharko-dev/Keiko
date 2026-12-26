@@ -116,6 +116,118 @@ async function createBasePod(
 }
 
 describe("refreshHtmlManualPod", () => {
+  it.each(["failed", "cancelled", "partial", "succeeded"] as const)(
+    "records only indexed pages as current after a %s first pass",
+    async (outcome) => {
+      const controller = new AbortController();
+      const deps = createDeps(baseManual());
+      await createHtmlManualPod(
+        {
+          ...deps,
+          signal: controller.signal,
+          onIndexEvent: (event): void => {
+            if (event.kind === "document-chunked" && outcome === "cancelled") controller.abort();
+          },
+          embeddingAdapter: {
+            ...deps.embeddingAdapter,
+            request: async (req): ReturnType<typeof deps.embeddingAdapter.request> =>
+              outcome === "failed" || (outcome === "partial" && req.input.includes("Guide content"))
+                ? { ok: false, kind: "invalid-response" }
+                : deps.embeddingAdapter.request(req),
+          },
+        },
+        source(),
+      );
+      const current = [...readManualPageFingerprints(store, CAPSULE_ID, SOURCE_ID).keys()];
+      const expected = { failed: 0, cancelled: 0, partial: 2, succeeded: 3 };
+      expect(current).toHaveLength(expected[outcome]);
+      expect(current.includes("guide.html")).toBe(outcome === "succeeded");
+    },
+  );
+
+  it("starts a refresh only after the pod's first pass has recorded its pages", async () => {
+    const changed = baseManual();
+    changed.set(GUIDE, manualPage("Guide revised", ["/"]));
+    let pending: ReturnType<typeof refreshHtmlManualPod> | undefined;
+    await createHtmlManualPod(
+      {
+        ...createDeps(baseManual()),
+        onIndexEvent: (event): void => {
+          if (event.kind === "job-started") pending = refreshHtmlManualPod(refreshDeps(changed));
+        },
+      },
+      source(),
+    );
+    const refreshed = await pending;
+    expect(refreshed?.changeSummary.counts).toMatchObject({ addedPages: 0, changedPages: 1 });
+  });
+
+  it("logs a refresh's wait under the caller's id", async () => {
+    await createBasePod();
+    const ids: (string | undefined)[] = [];
+    await Promise.all([
+      refreshHtmlManualPod(refreshDeps(baseManual())),
+      refreshHtmlManualPod(
+        refreshDeps(baseManual(), {
+          correlationId: "manual-job-1",
+          logSink: {
+            write: (event): void => {
+              if (event.op === "indexing.source.refresh-turn") ids.push(event.correlationId);
+            },
+          },
+        }),
+      ),
+    ]);
+
+    expect(ids).toStrictEqual(["manual-job-1", "manual-job-1"]);
+  });
+
+  it("keeps the newer crawl when an older refresh was still crawling", async () => {
+    await createBasePod();
+    const stale = baseManual();
+    stale.set(GUIDE, manualPage("Stale guide", ["/"]));
+    const current = baseManual();
+    current.set(GUIDE, manualPage("Current guide", ["/"]));
+    let report = (): void => undefined;
+    const waiting = new Promise<void>((resolve) => {
+      report = resolve;
+    });
+    const staleFetcher = createInMemoryManualFetcher(stale);
+    let newer: ReturnType<typeof refreshHtmlManualPod> | undefined;
+
+    await refreshHtmlManualPod(
+      refreshDeps(stale, {
+        idSource: () => "older-crawl",
+        fetcher: {
+          ...staleFetcher,
+          fetchManualPage: async (...args): ReturnType<typeof staleFetcher.fetchManualPage> => {
+            if (newer === undefined) {
+              newer = refreshHtmlManualPod(
+                refreshDeps(current, {
+                  idSource: () => "newer-crawl",
+                  logSink: {
+                    write: (event): void => {
+                      if (event.op === "indexing.source.refresh-turn") report();
+                    },
+                  },
+                }),
+              );
+              await Promise.race([newer, waiting]);
+            }
+            return staleFetcher.fetchManualPage(...args);
+          },
+        },
+      }),
+    );
+    await newer;
+
+    expect(readHtmlManualSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.lastCrawlRunId).toBe(
+      "newer-crawl",
+    );
+    const again = await refreshHtmlManualPod(refreshDeps(current));
+    expect(again.changeSummary.outcome).toBe("unchanged");
+  });
+
   it("reports an unchanged manual as unchanged and preserves the ready pod", async () => {
     await createBasePod();
     const result = await refreshHtmlManualPod(refreshDeps(baseManual()));

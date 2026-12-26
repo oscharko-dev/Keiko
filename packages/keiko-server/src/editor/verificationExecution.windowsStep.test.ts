@@ -1,9 +1,11 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import type { VerificationPlan } from "@oscharko-dev/keiko-contracts";
+import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { planDirectTargetedTests } from "@oscharko-dev/keiko-verification";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 
 const notExercised = vi.hoisted(() => (): never => {
@@ -77,6 +79,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -84,11 +87,115 @@ function emptyPlan(): VerificationPlan {
   return { workspaceRoot: root, steps: [] };
 }
 
+function buildStep(): VerificationPlan["steps"][number] {
+  writeFileSync(join(root, "a.test.js"), "");
+  const [step] = planDirectTargetedTests({ root, testFramework: "node-test" } as WorkspaceInfo, [
+    "a.test.js",
+  ]);
+  if (step === undefined) throw new Error("no step was planned");
+  return step;
+}
+
 function workspace(): WorkspaceInfo {
   return { root } as WorkspaceInfo;
 }
 
+function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+/** Occupies the workspace as a running check does, until `free` is called. */
+async function heldWorkspace(): Promise<{ readonly free: () => Promise<void> }> {
+  const gate = deferred();
+  const entered = deferred();
+  const holder = withGovernedWindowsStep({ workspace: workspace() }, async () => {
+    entered.resolve();
+    await gate.promise;
+  });
+  await entered.promise;
+  return {
+    free: async (): Promise<void> => {
+      gate.resolve();
+      await holder;
+    },
+  };
+}
+
+describe("a caller cancelled while another check holds the workspace", () => {
+  it("settles a check as cancelled without waiting for the holder or asking the host", async () => {
+    const held = await heldWorkspace();
+    resolution.calls = [];
+    const controller = new AbortController();
+    const lines: ServerLogEvent[] = [];
+    const step = buildStep();
+    const onPlanStart = vi.fn();
+    const waiting = executeVerificationEnforced({
+      plan: { workspaceRoot: root, steps: [step] },
+      workspace: workspace(),
+      signal: controller.signal,
+      correlationId: "queued-check",
+      onPlanStart,
+      activityLog: { write: (line): void => void lines.push(line) },
+    });
+    controller.abort();
+    const { report } = await waiting;
+    expect(report.overallStatus).toBe("cancelled");
+    expect(report.results.map(({ status }) => status)).toEqual(["cancelled"]);
+    expect(onPlanStart).not.toHaveBeenCalled();
+    expect(resolution.calls).toEqual([]);
+    expect(lines.map(({ correlationId, extra }) => [correlationId, extra?.state])).toEqual([
+      ["queued-check", "waiting"],
+      ["queued-check", "abandoned"],
+    ]);
+    await held.free();
+  });
+
+  it("ends a governed command's wait and starts nothing", async () => {
+    const held = await heldWorkspace();
+    const controller = new AbortController();
+    const run = vi.fn(() => Promise.resolve());
+    const waiting = withGovernedWindowsStep(
+      { workspace: workspace(), signal: controller.signal },
+      run,
+    );
+    controller.abort(new Error("stopped"));
+    await expect(waiting).rejects.toThrow("stopped");
+    expect(run).not.toHaveBeenCalled();
+    await held.free();
+  });
+
+  it("ends the wait of a workflow's verify stage and starts nothing", async () => {
+    const held = await heldWorkspace();
+    const controller = new AbortController();
+    const run = vi.fn(() => Promise.resolve());
+    const scope = workflowVerificationStepScope("queued-stage", controller.signal);
+    const waiting = scope(workspace(), run);
+    controller.abort(new Error("stopped"));
+    await expect(waiting).rejects.toThrow("stopped");
+    expect(run).not.toHaveBeenCalled();
+    await held.free();
+  });
+});
+
 describe("the Windows step supervisor of one verification execution (#4491)", () => {
+  it("tells the caller once, after the probe, that its plan starts", async () => {
+    const onPlanStart = vi.fn(() => {
+      expect(resolution.calls).toEqual(["run-0"]);
+    });
+    await executeVerificationEnforced({
+      plan: emptyPlan(),
+      workspace: workspace(),
+      signal: new AbortController().signal,
+      correlationId: "run-0",
+      onPlanStart,
+    });
+    expect(onPlanStart).toHaveBeenCalledOnce();
+  });
+
   it("is resolved once when the run probes for itself", async () => {
     await executeVerificationEnforced({
       plan: emptyPlan(),
@@ -223,6 +330,24 @@ describe("the Windows step scope of a governed command (#4878)", () => {
       withGovernedWindowsStep({ workspace: workspace() }, () => Promise.reject(failure)),
     ).rejects.toBe(failure);
     expect(cleanup.events).toEqual(["cleanup-started", "cleanup-settled"]);
+  });
+
+  it.each([
+    ["a container runtime serves", "container-podman"],
+    ["the step stands in", "windows-appcontainer"],
+  ])("hands on the engine that did not answer where %s", async (_, backend) => {
+    const named = await withGovernedWindowsStep(
+      {
+        workspace: workspace(),
+        isolation: {
+          probe: { available: true, backend },
+          durationMs: 1,
+          passedOverEngines: ["docker"],
+        },
+      },
+      (step, host) => Promise.resolve((step ?? host)?.passedOverEngines),
+    );
+    expect(named).toEqual(["docker"]);
   });
 
   it("leaves a host with a served container runtime on its container path", async () => {
@@ -362,7 +487,10 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     );
     expect(seen.step).toBeUndefined();
     // Always named, so the planner does not scan and ask a second time.
-    expect(seen.host).toEqual({ sandboxAvailability: DOCKER_INSTALLED });
+    expect(seen.host).toEqual({
+      sandboxAvailability: DOCKER_INSTALLED,
+      enforcedNetworkAvailable: true,
+    });
     expect(resolution.calls).toEqual([]);
   });
 
@@ -390,6 +518,7 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     expect(seen.host).toEqual({
       sandboxAvailability: { ...isolation.installed, docker: false },
       stepsShareHostTree: true,
+      enforcedNetworkAvailable: true,
     });
   });
 
@@ -410,5 +539,59 @@ describe("the Windows step scope of a governed command (#4878)", () => {
       appContainer: true,
     });
     expect(resolution.calls).toEqual(["wf-1"]);
+  });
+
+  // A Docker running Windows containers was passed over without a word as soon as the helper served.
+  it("says that the step stands in for an installed engine that is not served (#4947)", async () => {
+    const isolation = {
+      probe: { available: true, backend: "windows-appcontainer" },
+      durationMs: 1,
+      installed: { ...DOCKER_INSTALLED, windowsAppContainer: true },
+    };
+    const seen = await withGovernedWindowsStep({ workspace: workspace(), isolation }, (step) =>
+      Promise.resolve(step),
+    );
+    expect(seen?.containerEngineStopped).toBe(true);
+  });
+
+  it("hands that to a workflow's verify stage, which is what keiko verify reads (#4947)", async () => {
+    vi.mocked(sandbox.probeBackends).mockReturnValue(DOCKER_INSTALLED);
+    // An engine on another computer is never asked and never used, so no socket is touched.
+    vi.stubEnv("DOCKER_HOST", "tcp://192.0.2.1:2375");
+    vi.stubEnv("DOCKER_CONTEXT", "");
+    const stopped = await workflowVerificationStepScope("wf-3")(workspace(), (deps) =>
+      Promise.resolve(deps?.containerEngineStopped),
+    );
+    expect(stopped).toBe(true);
+  });
+
+  it("says nothing about an engine on a host that has none installed (#4947)", async () => {
+    const plain = await workflowVerificationStepScope("wf-4")(workspace(), (deps) =>
+      Promise.resolve(deps?.containerEngineStopped),
+    );
+    expect(plain).toBeUndefined();
+  });
+
+  // FU-1218-04.3: a verify stage took its network availability from a second, synchronous probe,
+  // which can disagree with the served one that chose the backend.
+  it("states the network availability of the backend it chose", async () => {
+    const scope = workflowVerificationStepScope("wf-2");
+    const step = await scope(workspace(), (deps) =>
+      Promise.resolve(deps?.enforcedNetworkAvailable),
+    );
+    expect(step).toBe(true);
+
+    const refused = await withGovernedWindowsStep(
+      {
+        workspace: workspace(),
+        isolation: {
+          probe: { available: false, backend: "container-docker" },
+          durationMs: 1,
+          installed: DOCKER_INSTALLED,
+        },
+      },
+      (_step, host) => Promise.resolve(host?.enforcedNetworkAvailable),
+    );
+    expect(refused).toBe(false);
   });
 });

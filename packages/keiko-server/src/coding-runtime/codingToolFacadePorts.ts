@@ -152,7 +152,21 @@ export type CodingToolEditOutcome =
       readonly prepareCause?: EditPrepareCause | undefined;
       readonly readReason?: EditReadReason | undefined;
       readonly confirmedSharingLock?: true | undefined;
-    };
+    }
+  | CodingToolBudgetOutcome;
+
+/** Who counts a budget: the run's Authority Envelope, or the budget of its CI repair. */
+export type CodingToolBudgetSource = "authority" | "ci-repair";
+
+/**
+ * One governed call asked a budget of the run for room: `refused` when the budget is used up. Reported
+ * beside the edit outcomes so the run's orchestration can end a run that only goes on asking.
+ */
+export interface CodingToolBudgetOutcome {
+  readonly kind: "budget";
+  readonly source: CodingToolBudgetSource;
+  readonly refused: boolean;
+}
 
 /** Actual reasons a governed verifier could not execute, never inferred from model prose. */
 export const CODING_VERIFICATION_BLOCKED_REASONS = [
@@ -485,6 +499,9 @@ export interface CodingToolNativeVerificationResult {
   /** The run's edit revision when the command was admitted: a pass proves no later edit. */
   readonly editRevision: number | undefined;
   readonly durationMs: number;
+  /** When the command was admitted and when its result arrived, on the order of `checkOrderNowMs`. */
+  readonly admittedAtMs: number;
+  readonly arrivedAtMs: number;
   /** The run's admission observer captured with the command; told only after it executed. */
   readonly executed: CodingVerificationExecutedObserver | undefined;
   /**
@@ -532,6 +549,7 @@ export interface CodingToolNativeCommitProofOutcome {
   readonly kinds: readonly VerificationKind[];
   readonly exitCode: number;
   readonly durationMs: number;
+  readonly arrivedAtMs: number;
 }
 
 /**

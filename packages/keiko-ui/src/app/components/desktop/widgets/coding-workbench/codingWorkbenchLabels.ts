@@ -1,4 +1,6 @@
+import { replacedAgentModelsText } from "./CodingRunAgentModelsNotice";
 import { refusedProjectAgentsText } from "./CodingRunProjectAgentsNotice";
+import { openUnprotectedQuestion } from "@/lib/unprotected-choice";
 import { gatewayVerificationContradictsReadiness } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import {
   CODING_SESSION_READ_FAILURE_CODES,
@@ -95,13 +97,21 @@ const SOURCE_UNAVAILABLE_REASON_KEYS: Readonly<Record<string, CodingWorkbenchMes
   "conversation-not-ready": "codingWorkbench.source.unavailableReason.conversation-not-ready",
 };
 
-function sourceUnavailableReasonKey(
-  source: CodingWorkbenchRuntimeState["source"]["value"],
-): CodingWorkbenchMessageKey | undefined {
-  if (source === null || source.available || source.unavailableReason === undefined) {
+function sourceUnavailableReasonKey({
+  source,
+  selectedModelId,
+}: Pick<CodingWorkbenchRuntimeState, "source" | "selectedModelId">):
+  CodingWorkbenchMessageKey | undefined {
+  const value = source.value;
+  if (value === null || value.available || value.unavailableReason === undefined) {
     return undefined;
   }
-  return SOURCE_UNAVAILABLE_REASON_KEYS[source.unavailableReason];
+  // "Check tool calling" is offered beside a selected model only (`toolCheckOffered`): without one
+  // the sentence names what the person can do instead.
+  if (value.unavailableReason === "tool-calling-unverified" && selectedModelId === null) {
+    return "codingWorkbench.source.unavailableReason.tool-calling-unverified-unselected";
+  }
+  return SOURCE_UNAVAILABLE_REASON_KEYS[value.unavailableReason];
 }
 
 // #3907 AC3: a check the server is running is not a failure. It is narrated as "checking", never
@@ -119,10 +129,10 @@ function sourceVerificationPending(
 
 /** The operator-facing sentence for an unavailable source's reason, or null when it has none. */
 function sourceUnavailableReasonText(
-  source: CodingWorkbenchRuntimeState["source"]["value"],
+  state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
 ): string | null {
-  const key = sourceUnavailableReasonKey(source);
+  const key = sourceUnavailableReasonKey(state);
   return key === undefined ? null : t(key);
 }
 
@@ -225,6 +235,8 @@ function pendingStateLabel(
   awaits: CodingWorkbenchAwaitedDecision,
   t: CodingWorkbenchTranslate,
 ): string | undefined {
+  if (openUnprotectedQuestion(state) !== undefined)
+    return t("codingWorkbench.announcement.answerNeeded");
   const runState = state.run.value?.state;
   const starting = state.mutation.kind === "start" && state.mutation.status === "pending";
   if (starting && !activeRunState(runState)) return runStateLabel("starting", t);
@@ -400,7 +412,7 @@ function readinessKeys(state: CodingWorkbenchRuntimeState): readonly CodingWorkb
     sourceVerificationPending(state.source.value)
       ? "codingWorkbench.announcement.modelSource.checking"
       : readinessKey("modelSource", state.source.status, sourceAvailable),
-    sourceUnavailableReasonKey(state.source.value),
+    sourceUnavailableReasonKey(state),
     authenticationKey(state),
     readinessKey("workspace", state.workspace.status, workspaceAvailable),
     runtimeAssuranceKey(state, runtimeAvailable),
@@ -584,14 +596,21 @@ export function eventTitle(
     : runStateLabel(event.state, t);
 }
 
-// U-53: how many repository agent models the run did not use, as a count with the reason.
+// U-53: the agents that run on another model, by name, and how many settings name no agent of the run.
 function eventAgentModelsDetail(
   event: CodingWorkbenchRuntimeSseEvent,
   t: CodingWorkbenchTranslate,
 ): string {
   if (event.kind !== "runtime-event" || event.eventKind !== "native-agent-models-refused")
     return "";
-  const count = event.refusedAgentModelCount ?? 0;
+  const replaced = replacedAgentModelsText(event.replacedAgentModels ?? [], t);
+  return [replaced, unusedAgentModelsText(event.refusedAgentModelCount ?? 0, t)]
+    .filter((part) => part.length > 0)
+    .join(" ");
+}
+
+function unusedAgentModelsText(count: number, t: CodingWorkbenchTranslate): string {
+  if (count === 0) return "";
   return count === 1
     ? t("codingWorkbench.event.agentModelsRefused.one")
     : t("codingWorkbench.event.agentModelsRefused", { count });
@@ -646,6 +665,7 @@ const NAMED_RUN_FAILURES = [
   "verification-not-evidenced",
   "edits-blocked",
   "edit-retries-exhausted",
+  "authority-budget-exceeded",
   "invalid-intent",
   "workspace-unqualified",
   "runtime-supervisor-grants-acl",
@@ -757,6 +777,7 @@ const MODEL_STEP_FAILURES = [
   "output-exhausted",
   "empty-answer",
   "invalid-tool-call",
+  "context-overflow",
 ] as const;
 
 /** Why a model step failed and what helps, for the codes that have a sentence of their own. */
@@ -991,10 +1012,12 @@ function namedStartBlockerKey(
   state: CodingWorkbenchRuntimeState,
   blocker: CodingWorkbenchStartBlocker,
 ): CodingWorkbenchMessageKey | undefined {
-  if (blocker === "source-checking" || blocker === "source-unavailable")
-    return state.source.status === "ready"
-      ? sourceUnavailableReasonKey(state.source.value)
-      : undefined;
+  if (
+    blocker === "source-checking" ||
+    blocker === "source-unverified" ||
+    blocker === "source-unavailable"
+  )
+    return state.source.status === "ready" ? sourceUnavailableReasonKey(state) : undefined;
   if (blocker === "runtime-unavailable")
     return runtimeUnavailableMessageKey(state.runtime.value?.runtimeUnavailableReason);
   const hold = state.workspace.value?.runHold;
@@ -1024,7 +1047,7 @@ const MODEL_READINESS_KEYS: Readonly<
 };
 
 function sourceStandingAlert(
-  source: CodingWorkbenchRuntimeState["source"]["value"],
+  state: CodingWorkbenchRuntimeState,
   readiness: WorkbenchModelReadiness | null,
   t: CodingWorkbenchTranslate,
 ): WorkbenchAlertNotice | null {
@@ -1036,7 +1059,8 @@ function sourceStandingAlert(
       tone: readiness.kind === "not-activated" ? "hint" : "error",
     };
   }
-  const message = sourceUnavailableReasonText(source, t);
+  const source = state.source.value;
+  const message = sourceUnavailableReasonText(state, t);
   if (message === null) return null;
   if (source?.unavailableReason === "deployment-policy-disabled") return { message, tone: "info" };
   // An unanswered tool-calling check reports "tool-calling-unverified". A settled
@@ -1068,7 +1092,7 @@ function standingConditionAlert(
   const sourceAlert =
     sourceVerificationPending(state.source.value) || modelSetup || toolCheckOffered(state)
       ? null
-      : sourceStandingAlert(state.source.value, modelReadiness, t);
+      : sourceStandingAlert(state, modelReadiness, t);
   return sourceAlert ?? runtimeStandingAlert(state, t, setupVisible, modelSetup);
 }
 
@@ -1170,6 +1194,7 @@ const START_REFUSAL_SUMMARY_KEYS: ReadonlyMap<string, CodingWorkbenchMessageKey>
     "CODING_RUNTIME_WORKSPACE_VOLUME_UNSUPPORTED",
     "codingWorkbench.alert.startRefusedWorkspaceVolume",
   ],
+  ["CODING_RUNTIME_UNPROTECTED_CHOICE_REQUIRED", "codingWorkbench.alert.startHeldUnprotected"],
   // #4351: a Start belongs to the model it was pressed for.
   ["CODING_RUNTIME_MODEL_CHANGED_DURING_CHECK", "codingWorkbench.alert.startEndedModelChanged"],
   // #4491: the run failed before Keiko could record its task, so nothing of it can be opened.
@@ -1307,6 +1332,25 @@ function startRefusalSummaryKey(
   );
 }
 
+// A refused undo or restore is not a refused start: it says why no file changed.
+function revertRefusalKey(
+  mutationError: CodingWorkbenchClientError,
+  operation: CodingWorkbenchMutationKind | null,
+): CodingWorkbenchMessageKey | undefined {
+  if (operation !== "revert" || mutationError.code !== "CODING_RUNTIME_INVALID_INTENT")
+    return undefined;
+  return `codingWorkbench.revert.refused.${mutationError.revertRefusalReason ?? "other"}`;
+}
+
+// messages.html: an undo that can't work is a calm hint; nothing failed and nothing waits.
+function mutationTone(
+  mutationError: CodingWorkbenchClientError,
+  operation: CodingWorkbenchMutationKind | null,
+): WorkbenchNoticeTone {
+  if (revertRefusalKey(mutationError, operation) !== undefined) return "hint";
+  return workbenchRunRefusalTone(mutationError.code) ?? "error";
+}
+
 function mutationFailureAlert(
   mutationError: CodingWorkbenchClientError,
   operation: CodingWorkbenchMutationKind | null,
@@ -1324,6 +1368,8 @@ function mutationFailureAlert(
   if (mutationError.widenedSelectionField !== undefined) {
     return actionFailureAlert("codingWorkbench.alert.startRefusedRetryWidened", mutationError, t);
   }
+  const revertKey = revertRefusalKey(mutationError, operation);
+  if (revertKey !== undefined) return actionFailureAlert(revertKey, mutationError, t);
   return actionFailureAlert(
     startRefusalSummaryKey(mutationError.code, operation, mutationError.modelRefusalReason),
     mutationError,
@@ -1350,7 +1396,7 @@ export function visibleWorkbenchNotice(
   if (mutationError) {
     return {
       message: mutationFailureAlert(mutationError, state.mutation.kind, t, checkoutBranchChangedTo),
-      tone: workbenchRunRefusalTone(mutationError.code) ?? "error",
+      tone: mutationTone(mutationError, state.mutation.kind),
       failure: mutationError,
     };
   }

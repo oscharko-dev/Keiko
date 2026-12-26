@@ -25,6 +25,68 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe("createWorkspaceMutexRegistry", () => {
+  // FU-1218-04.2: a cancelled caller waited out the whole command ahead of it.
+  it("lets an aborted caller leave the wait without running and keeps the queue's order", async () => {
+    const mutex = createWorkspaceMutexRegistry();
+    const first = deferred();
+    const order: string[] = [];
+    const holder = mutex.runExclusive(["ws:x"], async () => {
+      await first.promise;
+      order.push("holder");
+    });
+    const controller = new AbortController();
+    const cancelled = mutex.runExclusive(
+      ["ws:x"],
+      () => {
+        order.push("cancelled");
+      },
+      controller.signal,
+    );
+    const next = mutex.runExclusive(["ws:x"], () => {
+      order.push("next");
+    });
+    controller.abort(new Error("stop"));
+    await expect(cancelled).rejects.toThrow("stop");
+    expect(order).toEqual([]);
+    first.resolve();
+    await Promise.all([holder, next]);
+    expect(order).toEqual(["holder", "next"]);
+  });
+
+  it("runs nothing for a signal that was aborted before the call", async () => {
+    const mutex = createWorkspaceMutexRegistry();
+    const controller = new AbortController();
+    controller.abort(new Error("stop"));
+    let ran = false;
+    await expect(
+      mutex.runExclusive(
+        ["ws:x"],
+        () => {
+          ran = true;
+        },
+        controller.signal,
+      ),
+    ).rejects.toThrow("stop");
+    expect(ran).toBe(false);
+    await mutex.runExclusive(["ws:x"], () => undefined);
+  });
+
+  it("runs nothing when the caller aborts at once, although the key is free", async () => {
+    const mutex = createWorkspaceMutexRegistry();
+    const controller = new AbortController();
+    let ran = false;
+    const waiting = mutex.runExclusive(
+      ["file:a"],
+      () => {
+        ran = true;
+      },
+      controller.signal,
+    );
+    controller.abort(new Error("stop"));
+    await expect(waiting).rejects.toThrow("stop");
+    expect(ran).toBe(false);
+  });
+
   it("serializes two runExclusive calls on the same key (no interleaving)", async () => {
     const mutex = createWorkspaceMutexRegistry();
     const order: string[] = [];

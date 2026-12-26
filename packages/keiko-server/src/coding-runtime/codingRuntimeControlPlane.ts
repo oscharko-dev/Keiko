@@ -1,4 +1,6 @@
 import type { McpRelayPauseEntry } from "../mcp/mcpCredentialRelay.js";
+import { withTurnGitOutcome, type TurnGitOutcomeLedger } from "./codingRuntimeTurnGitOutcome.js";
+import type { ConfirmRunProtection } from "./unguardedRunChoice.js";
 import type { CodingRunPauseEnter } from "./codingRunPauseHold.js";
 import type { CodingRunLivenessWatch } from "./codingRunLiveness.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
@@ -98,6 +100,8 @@ export interface CodingRuntimeHost {
    * finding 8). The control plane answers which runs those are; the host owns the directory.
    */
   readonly sweepOrphanedRunState?: ((isRetained: (runId: string) => boolean) => void) | undefined;
+  /** Asks the person before a start would work without the Windows sandbox (ADR-0043 D21). */
+  readonly confirmRunProtection?: ConfirmRunProtection | undefined;
   // The one secure workspace read the governed `keiko_workspace_read` tool answers through, exposed
   // so `deps.ts` can compose the repository-instructions loader (ADR-0137 D1) over the SAME helper
   // instead of a second filesystem path. Present once a qualified runtime host is composed.
@@ -236,6 +240,8 @@ export interface CodingRuntimeControlPlaneInput {
   readonly issueIntake?: CodingRuntimeIssueIntake | undefined;
   readonly deploymentCeiling?: CodingWorkbenchMode | undefined;
   readonly snapshots: CodingRuntimeSnapshotStore;
+  /** Notes Git's state before each turn, so the Workbench states what the turn really left. */
+  readonly turnGit?: TurnGitOutcomeLedger | undefined;
   readonly claimContinuingTask?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["claimContinuingTask"];
@@ -426,7 +432,12 @@ function runContinuityDependencies(
   input: CodingRuntimeControlPlaneInput,
 ): Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
-  "history" | "sessionContinuity" | "verificationDebt" | "settledFacts" | "retireRunControl"
+  | "history"
+  | "sessionContinuity"
+  | "verificationDebt"
+  | "settledFacts"
+  | "retireRunControl"
+  | "runSettled"
 > {
   return {
     history:
@@ -437,6 +448,7 @@ function runContinuityDependencies(
     verificationDebt: input.verificationDebt,
     settledFacts: input.settledFacts,
     retireRunControl: input.retireRunControl,
+    runSettled: (runId): void => input.turnGit?.settled(runId),
   };
 }
 
@@ -446,12 +458,13 @@ function hostRunFacts(
   runtimeHost: CodingRuntimeHost | undefined,
 ): Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
-  "runEffort" | "taskHasShellTool" | "toolBudgetExhausted"
+  "runEffort" | "taskHasShellTool" | "toolBudgetExhausted" | "confirmRunProtection"
 > {
   return {
     runEffort: runtimeHost?.runEffort?.read,
     taskHasShellTool: runtimeHost?.taskHasShellTool,
     toolBudgetExhausted: runtimeHost?.toolBudgetExhausted,
+    confirmRunProtection: runtimeHost?.confirmRunProtection,
   };
 }
 
@@ -474,7 +487,7 @@ function createControlPlaneOrchestrator(
     evidence: input.evidence,
     workspaceLifecycle: input.workspaceLifecycle,
     launchResolver,
-    taskDispatcher: input.runtimeHost?.taskDispatcher ?? unavailableTaskDispatcher(),
+    taskDispatcher: observedTaskDispatcher(input),
     permissionPort: input.runtimeHost?.permissionPort ?? unavailablePermissionPort(),
     questionPort: input.runtimeHost?.questionPort ?? unavailableQuestionPort(),
     safeActivityProjection: input.runtimeHost?.safeActivityProjection,
@@ -502,6 +515,14 @@ function createControlPlaneOrchestrator(
     ...(input.activityLog ? { activityLog: input.activityLog } : {}),
     ...parallelWorkbenchGuards(input),
   });
+}
+
+// Git's state around each of the person's turns, so the Workbench states what really happened.
+function observedTaskDispatcher(
+  input: CodingRuntimeControlPlaneInput,
+): CodingRuntimeTaskDispatcher {
+  const dispatcher = input.runtimeHost?.taskDispatcher ?? unavailableTaskDispatcher();
+  return input.turnGit === undefined ? dispatcher : withTurnGitOutcome(dispatcher, input.turnGit);
 }
 
 // What keeps parallel Workbenches apart: one task in one Workbench, no start during a branch switch.
@@ -676,6 +697,7 @@ function unavailableManager(): CodingRuntimeManager {
     health: () => ({ status: "stopped" }),
     // No qualified runtime host means no run and therefore nothing to review; fail closed.
     pendingApprovalReview: () => undefined,
+    releaseApprovalReview: () => undefined,
     result: () => undefined,
   };
 }

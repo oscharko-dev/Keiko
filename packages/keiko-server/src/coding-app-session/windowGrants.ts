@@ -20,6 +20,9 @@ import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 export const WINDOW_GRANT_QUIET_LIMIT_MS = 12 * 60 * 60 * 1_000;
 /** How often running work is observed; far below the quiet limit. */
 export const WINDOW_GRANT_WORK_SAMPLE_MS = 60 * 1_000;
+// A longer gap between two observations is no quiet time: the computer slept, the process stood still
+// or the clock was set forward.
+const WINDOW_GRANT_LONGEST_COUNTED_GAP_MS = 2 * WINDOW_GRANT_WORK_SAMPLE_MS;
 /** How long a browser keeps the renewal cookie; the grant itself decides whether it still counts. */
 export const WINDOW_RENEWAL_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 
@@ -46,6 +49,7 @@ const GRANT_OPERATION = defineActivityLogOperation({
         "granted",
         "quiet-limit",
         "invalid-clock",
+        "sleep-not-counted",
         "capacity",
         "revoked",
         "signed-out",
@@ -54,6 +58,7 @@ const GRANT_OPERATION = defineActivityLogOperation({
     },
     grantCount: { type: "integer", dataClass: "count", required: true },
     quietMs: { type: "integer", dataClass: "duration", required: false },
+    uncountedMs: { type: "integer", dataClass: "duration", required: false },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -64,7 +69,14 @@ const GRANT_OPERATION = defineActivityLogOperation({
 });
 
 type GrantState =
-  "granted" | "quiet-limit" | "invalid-clock" | "capacity" | "revoked" | "signed-out" | "replaced";
+  | "granted"
+  | "quiet-limit"
+  | "invalid-clock"
+  | "sleep-not-counted"
+  | "capacity"
+  | "revoked"
+  | "signed-out"
+  | "replaced";
 
 export interface WindowGrant {
   readonly approvalId: string;
@@ -120,7 +132,11 @@ interface GrantsState {
   sampler?: ReturnType<typeof setInterval> | undefined;
 }
 
-function record(state: GrantsState, grantState: GrantState, quietMs?: number): void {
+function record(
+  state: GrantsState,
+  grantState: GrantState,
+  durations: { readonly quietMs?: number; readonly uncountedMs?: number } = {},
+): void {
   state.deps.activityLog?.write(
     activityLogEvent(
       GRANT_OPERATION,
@@ -128,20 +144,24 @@ function record(state: GrantsState, grantState: GrantState, quietMs?: number): v
       {
         state: grantState,
         grantCount: state.grants.size,
-        ...(quietMs === undefined ? {} : { quietMs }),
+        ...durations,
       },
     ),
   );
 }
 
 function end(state: GrantsState, id: string, grantState: GrantState, quietMs?: number): void {
-  if (state.grants.delete(id)) record(state, grantState, quietMs);
+  if (state.grants.delete(id)) record(state, grantState, quietMs === undefined ? {} : { quietMs });
 }
 
 function sweep(state: GrantsState): void {
   const now = state.deps.now();
-  // Only time that visibly passed counts, so a corrected clock cannot start the quiet time again.
-  const elapsedMs = Math.max(0, now - state.lastSweepAtMs);
+  // Only time the process saw pass counts: a clock set back adds nothing, and a sleeping computer
+  // or a clock set forward adds no more than the longest gap between two observations.
+  const gapMs = Math.max(0, now - state.lastSweepAtMs);
+  const elapsedMs = Math.min(gapMs, WINDOW_GRANT_LONGEST_COUNTED_GAP_MS);
+  if (gapMs > elapsedMs && state.grants.size > 0)
+    record(state, "sleep-not-counted", { uncountedMs: gapMs - elapsedMs });
   state.lastSweepAtMs = now;
   const working = state.deps.isWorking();
   for (const [id, grant] of state.grants) {

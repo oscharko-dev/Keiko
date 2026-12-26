@@ -1,3 +1,4 @@
+import { markAppSessionChanged } from "@/lib/app-session-state";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchSchedule } from "@oscharko-dev/keiko-contracts";
@@ -343,5 +344,40 @@ describe("a schedule change while a run holds the task", () => {
     await flush();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByRole("button", { name: /Pause/ })).toBeEnabled();
+  });
+});
+
+describe("a schedule change while the browser is not connected", () => {
+  it("waits for the connection instead of reporting a failure", async () => {
+    lists([schedule(600_000, 0)]);
+    const lost = new ApiError("BROWSER_SESSION_REQUIRED", "connect again", 401);
+    vi.mocked(controlCodingSchedule).mockRejectedValue(lost);
+    render(<CodingWorkbenchSchedules taskId="task-9" runActive={false} />);
+    await flush();
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(lost);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(screen.getByRole("status")).toHaveTextContent("This browser is not connected.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("goes on saying so while the list is still refused although the session was confirmed", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(
+      new ApiError("BROWSER_SESSION_REQUIRED", "connect again", 401),
+    );
+    const panel = { open: true, onClose: (): void => undefined };
+    const { rerender } = render(
+      <CodingWorkbenchSchedules taskId="task-9" runActive={false} panel={panel} />,
+    );
+    await flush();
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
+    // Another read's repair confirms the session and tells nobody; the window draws itself again.
+    act(() => markAppSessionChanged());
+    rerender(<CodingWorkbenchSchedules taskId="task-9" runActive={false} panel={{ ...panel }} />);
+
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
   });
 });

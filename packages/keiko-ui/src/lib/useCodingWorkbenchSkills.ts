@@ -10,6 +10,7 @@ import {
   codingAppSessionPairingSettled,
   useCodingAppSessionRedemptions,
 } from "./coding-app-session-client";
+import { isBrowserSessionWait } from "./browser-session-wait";
 import { getCodingWorkbenchRuntimeSkills } from "./coding-workbench-runtime-api";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
@@ -37,6 +38,8 @@ const LOADING: CodingWorkbenchSkillsState = { status: "loading", skills: null };
 const UNAVAILABLE: CodingWorkbenchSkillsState = { status: "unavailable", skills: null };
 
 interface ScopedSkillsState extends UseCodingWorkbenchSkillsInput {
+  /** The pairing the value was read under. */
+  readonly redemptions: number;
   readonly value: CodingWorkbenchSkillsState;
 }
 
@@ -65,15 +68,27 @@ export function useCodingWorkbenchSkills(
 
   useEffect(() => {
     if (runId === undefined) {
-      setScoped(scopeSkillsState(runId, revision, IDLE));
+      setScoped(scopeSkillsState(runId, revision, IDLE, redemptions));
       return;
     }
-    setScoped(scopeSkillsState(runId, revision, LOADING));
-    return startSkillsRead({ runId, revision }, setScoped);
+    // A re-read of a run whose last read failed keeps saying so until it has an answer, so the
+    // notice and its Retry stay where they are. A new pairing starts over.
+    setScoped((current) => {
+      const kept = current.redemptions === redemptions && failedFor(current, runId);
+      return scopeSkillsState(runId, revision, kept ? UNAVAILABLE : LOADING, redemptions);
+    });
+    return startSkillsRead({ runId, revision }, (state) => setScoped({ ...state, redemptions }));
   }, [runId, revision, epoch, redemptions]);
 
-  const value = sameSkillsInput(scoped, input) ? scoped.value : inputState(input);
+  const held =
+    sameSkillsInput(scoped, input) ||
+    (scoped.redemptions === redemptions && failedFor(scoped, runId));
+  const value = held ? scoped.value : inputState(input);
   return { ...value, retry };
+}
+
+function failedFor(state: ScopedSkillsState, runId: string | undefined): boolean {
+  return runId !== undefined && state.runId === runId && state.value.status === "unavailable";
 }
 
 function startSkillsRead(
@@ -97,7 +112,10 @@ function startSkillsRead(
       reportClientDiagnostic(`[keiko] skills channel read failed: ${clientErrorSummary(error)}`, {
         correlationId: correlationIdOf(error),
       });
-      publish(scopeSkillsState(input.runId, input.revision, UNAVAILABLE));
+      // A browser that has to connect again is no failure: the header says so, and the connection
+      // reads the channel anew.
+      const state = isBrowserSessionWait(error) ? LOADING : UNAVAILABLE;
+      publish(scopeSkillsState(input.runId, input.revision, state));
     }
   }
 
@@ -123,8 +141,9 @@ function scopeSkillsState(
   runId: string | undefined,
   revision: number | undefined,
   value: CodingWorkbenchSkillsState,
+  redemptions = 0,
 ): ScopedSkillsState {
-  return { runId, revision, value };
+  return { runId, revision, value, redemptions };
 }
 
 function sameSkillsInput(

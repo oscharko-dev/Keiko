@@ -246,6 +246,12 @@ private-draft and run-control routes; per-run Coding runtime mutations use
 `CODING_RUNTIME_RUN_NOT_FOUND`. An ordinary missing Chat or Pod does not invalidate the held session
 inspection. A 404 alone never proves missing session authority or a missing resource.
 
+The sign-in announces its new session to the reading windows. The notice and the read recovery, which
+find the same session active afterwards, announce it only when nothing was announced in between: for
+the notice since its last read that found no session or got no answer, for the recovery since its
+last refused attempt or the return it follows. A second announcement would make every window read
+again and hold back its controls while a person already uses them.
+
 Requests join one inspection notification in flight and publish at most once every five seconds,
 including its diagnostic. The banner follows a fresh authoritative inventory read. The original
 refusal is preserved and no mutation is replayed. Follow-up GET/HEAD reads never publish another
@@ -463,8 +469,12 @@ challenge with that key and receives a new session under the same session identi
   or container run, or a coding run that is not waiting for the person; the lease that keeps a
   session for a run is not work of its own. A run that waits for an approval, a pause or an answer
   to its question is waiting for the person. Pod indexing, downloads and updates are not yet counted.
-  Quiet time is added up from what visibly passed, so a clock that is set back neither extends a
-  grant nor starts its count again.
+  Quiet time is added up from what the running process saw pass, so a clock that is set back neither
+  extends a grant nor starts its count again. Of a gap longer than two observations (two minutes)
+  only two minutes count, and the rest is recorded as `sleep-not-counted`: the computer slept, the
+  process was suspended or stalled, or the clock was set forward. A long sleep therefore adds almost
+  nothing to the quiet time; a short wake-up adds the time awake and at most two minutes of the sleep
+  before it.
 - **A second absolute limit is deliberately not applied to the grant.** Work may go on for days.
 - **Sign-out, revocation and a restart end it at once.** Grants live in process memory and are listed
   under Settings → Security → Browser approvals, where they can be revoked. A browser that signs
@@ -472,7 +482,11 @@ challenge with that key and receives a new session under the same session identi
   cookie it presents, also when its old session cookie is already gone.
 - **Accepted consequence:** a person at an unlocked machine with an open Keiko window can act in it
   for as long as the grant lives, where the idle limit used to ask for a new connection after 30
-  minutes. The device lock is the control for that case.
+  minutes. The device lock is the control for that case. Because sleep is not quiet time, a grant
+  has no wall-clock limit: a laptop that stays asleep for days, with Keiko still running, renews the
+  window when it is opened again. It ends without sleep after 12 quiet hours, at once on sign-out,
+  revocation or restart, and when the browser drops the renewal cookie after 30 days without a
+  renewal.
 
 Without key storage in the browser the window behaves as before and connects again by hand. Each
 grant and its end are recorded as `coding-app-session.window-grant.state` with counts and a closed
@@ -533,6 +547,14 @@ refused read is sent once more. Otherwise the server's own refusal answers furth
 request until the next attempt is due: after 5 to 60 seconds, when the person clicks in the window
 ("Try again") or returns to it, or at once when the window receives a session. This only withholds requests; it grants nothing, and
 writes still reach the server and are never replayed.
+
+A window that was answered with a refusal also asks for its session when the person returns to it,
+because a sign-in in another tab gives it nothing to read. A return during the shared repair of these reads
+waits for its end, and every refusal handed to a reader counts, also one given to a read that was
+sent again. A window that receives a session tells its readers. So does the end of a loss that the server confirmed as a live session, unless they were told
+since that loss. A read that merely succeeds tells nobody.
+Readers that do not already follow that signal (the Chat's first load, the Files tree, the starting
+folder and the file preview) note a refused read and ask it again then.
 
 An admitted Chat send uses the existing paired session to refresh the inactivity window during
 active conversation. The ingress check grants only entry to the route. Passive SSE, polling and

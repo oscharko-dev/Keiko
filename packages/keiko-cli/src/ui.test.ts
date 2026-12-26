@@ -1,7 +1,7 @@
 import { observedFailureQuery } from "../../../tests/support/observed-failure-query.js";
 import { ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // The memory-vault path guard refuses any ancestor symlink, so macOS `os.tmpdir()`
@@ -19,7 +19,7 @@ import {
   endLingeringUiProcess,
   parseUiArgs,
   ProcessExitLatch,
-  runUiCli,
+  runUiCli as runUiCliProduct,
   startProcessHeartbeat,
   waitForShutdown,
   type UiCliArgs,
@@ -49,6 +49,33 @@ function captureIo(): { io: CliIo; out: string[]; err: string[] } {
     out,
     err,
   };
+}
+
+// `keiko ui` ends what it built once its server has closed, but not beside a stand-in server, which a
+// test may still look at. Windows removes no folder whose database is open, so the test ends it.
+const builtForStandIn: UiHandlerDeps[] = [];
+
+function runUiCli(
+  args: readonly string[],
+  io: CliIo,
+  env: Parameters<typeof runUiCliProduct>[2],
+  deps: UiCliDeps = {},
+): Promise<number> {
+  if (deps.createServer === undefined) return runUiCliProduct(args, io, env, deps);
+  const build = deps.buildHandlerDeps ?? buildUiHandlerDeps;
+  return runUiCliProduct(args, io, env, {
+    ...deps,
+    buildHandlerDeps: (options) => {
+      const built = build(options);
+      builtForStandIn.push(built);
+      return built;
+    },
+  });
+}
+
+async function removeFolder(folder: string): Promise<void> {
+  for (const built of builtForStandIn.splice(0)) await built.dispose?.();
+  await rm(folder, { recursive: true, force: true });
 }
 
 function expectParsed(args: readonly string[]): UiCliArgs {
@@ -207,7 +234,7 @@ describe("runUiCli", () => {
   });
 
   afterEach(async () => {
-    await rm(staticRoot, { recursive: true, force: true });
+    await removeFolder(staticRoot);
   });
 
   it("returns 2 and prints usage on a bad flag", async () => {
@@ -248,6 +275,29 @@ describe("runUiCli", () => {
     expect(err.join("")).toContain("UI database path must be absolute");
   });
 
+  it("names a logs folder that is a link and stops before anything opens the Activity Log", async () => {
+    const { io, err } = captureIo();
+    const target = join(staticRoot, "target");
+    await mkdir(target);
+    await mkdir(join(staticRoot, ".keiko"));
+    await symlink(target, join(staticRoot, ".keiko", "logs"), "junction");
+    const activityLogSinkFactory = vi.fn(() => {
+      throw new Error("must not open");
+    });
+    const code = await runUiCli(
+      [],
+      io,
+      {},
+      { staticRoot, cwd: staticRoot, activityLogSinkFactory },
+    );
+    expect(code).toBe(1);
+    expect(err).toHaveLength(1);
+    expect(err[0]).toContain(`its logs folder ${join(staticRoot, ".keiko", "logs")} is a link`);
+    expect(err[0]).toContain("Remove or rename the link");
+    expect(activityLogSinkFactory).not.toHaveBeenCalled();
+    expect(await readdir(target)).toEqual([]);
+  });
+
   // process-guards.ts's fatal-crash handler reads `process.env.KEIKO_STATE_DIR` directly (it has
   // no other seam into a real, non-injected launch). This drives the REAL (non-injected) launch
   // path — `deps.createServer` is left undefined — but stops before any socket binds by forcing
@@ -264,7 +314,7 @@ describe("runUiCli", () => {
       expect(process.env.KEIKO_STATE_DIR).toBe(join(cwd, ".keiko"));
     } finally {
       vi.unstubAllEnvs();
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -363,7 +413,7 @@ describe("runUiCli", () => {
       expect(out.join("")).toContain("http://127.0.0.1:1983");
     } finally {
       closeHandlerDeps(captured.handlerDeps);
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -400,7 +450,7 @@ describe("runUiCli", () => {
       expect(spawned).toHaveLength(1);
       expect(spawned[0]?.args).toContain(localCliEntry);
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -526,7 +576,7 @@ describe("runUiCli", () => {
         expect(served?.env.KEIKO_UI_LAUNCH_ID).toBe(expected);
       } finally {
         closeHandlerDeps(built);
-        await rm(cwd, { recursive: true, force: true });
+        await removeFolder(cwd);
       }
     },
   );
@@ -536,6 +586,7 @@ describe("runUiCli", () => {
     const launchId = "a".repeat(32);
     const phases: string[] = [];
     const readinessDuringListen: boolean[] = [];
+    let open: (() => boolean) | undefined;
     let handlerDeps: UiHandlerDeps | undefined;
     const code = await runUiCli(
       ["--port", "4399"],
@@ -545,6 +596,7 @@ describe("runUiCli", () => {
         staticRoot,
         hashesFile: join(staticRoot, "csp-hashes.json"),
         cwd: staticRoot,
+        onServing: () => phases.push(`serving, open: ${String(open?.())}`),
         updateStartupRecovery: {
           reconcile: ({ phase, current }) => {
             phases.push(phase);
@@ -563,6 +615,7 @@ describe("runUiCli", () => {
           Object.assign(createdHandlerDeps.updateSession ?? {}, {
             settleAfterRestart: (): void => void phases.push("npm update settled"),
           });
+          open = readiness;
           return {
             once(): Server {
               return this as unknown as Server;
@@ -582,7 +635,12 @@ describe("runUiCli", () => {
     );
     try {
       expect(code).toBe(0);
-      expect(phases).toEqual(["pre-listen", "post-listen", "npm update settled"]);
+      expect(phases).toEqual([
+        "pre-listen",
+        "post-listen",
+        "serving, open: false",
+        "npm update settled",
+      ]);
       expect(readinessDuringListen).toEqual([false]);
       expect(out.join("")).toContain("http://127.0.0.1:4399");
     } finally {
@@ -978,10 +1036,39 @@ describe("runUiCli", () => {
     expect(importer).not.toHaveBeenCalled();
   });
 
+  it("says that it serves inside the listener's callback, before a request can be handled", async () => {
+    const { io } = captureIo();
+    const order: string[] = [];
+    const server = {
+      once: (): Server => server as unknown as Server,
+      removeListener: (): Server => server as unknown as Server,
+      listen: (_port: number, _host: string, callback: () => void): Server => {
+        order.push("bound");
+        callback();
+        order.push("first request");
+        return server as unknown as Server;
+      },
+    };
+    await runUiCli(
+      ["--port", "4399"],
+      io,
+      {},
+      {
+        staticRoot,
+        hashesFile: join(staticRoot, "csp-hashes.json"),
+        cwd: staticRoot,
+        onServing: () => order.push("serving"),
+        createServer: () => server as unknown as Server,
+      },
+    );
+    expect(order).toEqual(["bound", "serving", "first request"]);
+  });
+
   it("closes the listener when post-listen recovery rejects", async () => {
     const { io } = captureIo();
     const launchId = "a".repeat(32);
     const readinessStates: boolean[] = [];
+    const onServing = vi.fn();
     const close = vi.fn((done: () => void) => {
       done();
     });
@@ -994,6 +1081,7 @@ describe("runUiCli", () => {
           staticRoot,
           hashesFile: join(staticRoot, "csp-hashes.json"),
           cwd: staticRoot,
+          onServing,
           updateStartupRecovery: {
             reconcile: ({ phase }) =>
               phase === "pre-listen"
@@ -1020,6 +1108,7 @@ describe("runUiCli", () => {
       ),
     ).rejects.toThrow("attestation failed");
     expect(close).toHaveBeenCalledOnce();
+    expect(onServing).not.toHaveBeenCalled();
     expect(readinessStates).toEqual([false]);
   });
 
@@ -1050,7 +1139,7 @@ describe("runUiCli", () => {
       });
       expect(peekShutdownRequest(stateDir, 4242, launchId)).toBe(true);
     } finally {
-      await rm(stateDir, { recursive: true, force: true });
+      await removeFolder(stateDir);
     }
   });
 
@@ -1120,7 +1209,7 @@ describe("runUiCli", () => {
       captured[0]?.store.close();
       captured[0]?.memoryVault?.close();
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1144,7 +1233,7 @@ describe("runUiCli", () => {
       expect(captured[0]?.env.HOME).toBe("/host/home");
     } finally {
       closeHandlerDeps(captured[0]);
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1194,8 +1283,8 @@ describe("runUiCli", () => {
       captured[0]?.memoryVault?.close();
     } finally {
       vi.unstubAllEnvs();
-      await rm(cwd, { recursive: true, force: true });
-      await rm(processStateDir, { recursive: true, force: true });
+      await removeFolder(cwd);
+      await removeFolder(processStateDir);
     }
   });
 
@@ -1224,7 +1313,7 @@ describe("runUiCli", () => {
     } finally {
       vi.unstubAllEnvs();
       vi.restoreAllMocks();
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1251,8 +1340,8 @@ describe("runUiCli", () => {
       captured[0]?.store.close();
       captured[0]?.memoryVault?.close();
     } finally {
-      await rm(cwd, { recursive: true, force: true });
-      await rm(stateDir, { recursive: true, force: true });
+      await removeFolder(cwd);
+      await removeFolder(stateDir);
     }
   });
 
@@ -1282,7 +1371,7 @@ describe("runUiCli", () => {
       captured[0]?.store.close();
       captured[0]?.memoryVault?.close();
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1313,7 +1402,7 @@ describe("runUiCli", () => {
       handlerDeps.store.close();
       handlerDeps.memoryVault?.close();
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1338,7 +1427,7 @@ describe("runUiCli", () => {
       handlerDeps.store.close();
       handlerDeps.memoryVault?.close();
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1366,8 +1455,8 @@ describe("runUiCli", () => {
       handlerDeps.store.close();
       handlerDeps.memoryVault?.close();
     } finally {
-      await rm(cwd, { recursive: true, force: true });
-      await rm(presetEvidenceDir, { recursive: true, force: true });
+      await removeFolder(cwd);
+      await removeFolder(presetEvidenceDir);
     }
   });
 
@@ -1423,7 +1512,7 @@ describe("runUiCli", () => {
       handlerDeps.store.close();
       handlerDeps.memoryVault?.close();
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1498,7 +1587,7 @@ describe("runUiCli", () => {
       expect(sink.closeCallCount).toBe(0);
       closeHandlerDeps(captured[0]);
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1534,7 +1623,7 @@ describe("runUiCli", () => {
       expect(JSON.stringify(started)).not.toContain("install-mode probe boom");
       closeHandlerDeps(captured[0]);
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1568,7 +1657,7 @@ describe("runUiCli", () => {
       expect(JSON.stringify(started)).not.toContain("install-mode probe boom");
       closeHandlerDeps(captured[0]);
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1599,7 +1688,7 @@ describe("runUiCli", () => {
       expectObservedLifecycleFailure(sink, "process.started", 1);
       closeHandlerDeps(captured[0]);
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1641,7 +1730,7 @@ describe("runUiCli", () => {
       expect(extraOf(started).gatewayProviderCount).toBe(1);
       closeHandlerDeps(captured[0]);
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeFolder(cwd);
     }
   });
 
@@ -1671,8 +1760,8 @@ describe("runUiCli", () => {
       expect(extraOf(started).stateDirSource).toBe("env-override");
       closeHandlerDeps(captured[0]);
     } finally {
-      await rm(cwd, { recursive: true, force: true });
-      await rm(stateDir, { recursive: true, force: true });
+      await removeFolder(cwd);
+      await removeFolder(stateDir);
     }
   });
 });
@@ -1892,7 +1981,7 @@ describe("createLiveCspSource", () => {
       expect(runtime.csp()).not.toContain(initialHash);
       runtime.dispose();
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await removeFolder(dir);
     }
   });
 });
@@ -2050,7 +2139,7 @@ describe("runUiCli — node:sqlite re-exec guard (ADR-0013 D2)", () => {
       expect(spawned).toBe(0);
     } finally {
       closeHandlerDeps(handlerDeps);
-      await rm(dir, { recursive: true, force: true });
+      await removeFolder(dir);
     }
   });
 
@@ -2086,7 +2175,7 @@ describe("runUiCli — node:sqlite re-exec guard (ADR-0013 D2)", () => {
       expect(spawned).toBe(0);
     } finally {
       closeHandlerDeps(handlerDeps);
-      await rm(dir, { recursive: true, force: true });
+      await removeFolder(dir);
     }
   });
 
@@ -2123,7 +2212,7 @@ describe("runUiCli — node:sqlite re-exec guard (ADR-0013 D2)", () => {
       expect(spawned).toBe(0);
     } finally {
       closeHandlerDeps(handlerDeps);
-      await rm(dir, { recursive: true, force: true });
+      await removeFolder(dir);
     }
   });
 
@@ -2163,7 +2252,7 @@ describe("runUiCli — node:sqlite re-exec guard (ADR-0013 D2)", () => {
       expect(spawned).toBe(0);
     } finally {
       closeHandlerDeps(handlerDeps);
-      await rm(dir, { recursive: true, force: true });
+      await removeFolder(dir);
     }
   });
 });

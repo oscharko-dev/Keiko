@@ -126,7 +126,7 @@ export interface VerificationDeps {
   // Only for the Workbench's positively probed Windows supervisor, before any step effect.
   readonly windowsWorkbenchFallback?:
     | {
-        readonly admit: () => boolean;
+        readonly admit: (reason?: WindowsStepUnavailableError["reason"]) => boolean;
         readonly select: (reason: WindowsStepUnavailableError["reason"]) => void;
       }
     | undefined;
@@ -1345,12 +1345,12 @@ function selectWorkbenchHost(host: StepHost, error: unknown, abortReason?: Abort
     ...deps,
     windowsStepSupervisor: undefined,
     windowsWorkbenchFallback: undefined,
-    windowsWorkbenchHost: fallback.admit,
+    windowsWorkbenchHost: (): boolean => fallback.admit(error.reason),
     networkEnforcement: "inherit",
     enforcedNetworkAvailable: false,
     sandboxAvailability: { ...deps.sandboxAvailability, windowsAppContainer: false },
   };
-  if (!validWorkbenchHost(next) || !fallback.admit()) return false;
+  if (!validWorkbenchHost(next) || !fallback.admit(error.reason)) return false;
   host.deps = next;
   fallback.select(error.reason);
   return true;

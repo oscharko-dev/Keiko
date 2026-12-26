@@ -1,4 +1,7 @@
-import { isCodingWorkbenchRefusedProjectAgents } from "./coding-workbench.js";
+import {
+  isCodingWorkbenchRefusedProjectAgents,
+  isCodingWorkbenchReplacedAgentModels,
+} from "./coding-workbench.js";
 import { exactKeys, isRecord } from "./contract-validation-primitives.js";
 export { exactKeys, isRecord } from "./contract-validation-primitives.js";
 import {
@@ -95,6 +98,7 @@ export function sseEventKeys(kind: unknown): readonly string[] {
         "startingMcpServerCount",
         "refusedAgentModelCount",
         "refusedProjectAgents",
+        "replacedAgentModels",
       ]
     : [...common, "verificationGap"];
 }
@@ -124,6 +128,7 @@ export function validateSseEventFields(
   validateSseCountFact(value, errors, "native-mcp-starting-changed", "startingMcpServerCount");
   validateSseCountFact(value, errors, "native-agent-models-refused", "refusedAgentModelCount");
   validateSseProjectAgents(value, errors);
+  validateSseReplacedAgentModels(value, errors);
 }
 
 function validateSseProjectAgents(value: Record<string, unknown>, errors: string[]): void {
@@ -131,6 +136,14 @@ function validateSseProjectAgents(value: Record<string, unknown>, errors: string
   const agents = value.refusedProjectAgents;
   if (own ? !isCodingWorkbenchRefusedProjectAgents(agents) : agents !== undefined) {
     errors.push("refusedProjectAgents is invalid");
+  }
+}
+
+function validateSseReplacedAgentModels(value: Record<string, unknown>, errors: string[]): void {
+  const own = value.kind === "runtime-event" && value.eventKind === "native-agent-models-refused";
+  const models = value.replacedAgentModels;
+  if (own ? !isCodingWorkbenchReplacedAgentModels(models) : models !== undefined) {
+    errors.push("replacedAgentModels is invalid");
   }
 }
 
@@ -234,6 +247,7 @@ const TURN_FAILURE_CODES: Readonly<Record<CodingWorkbenchTurnFailureCode, true>>
   "output-exhausted": true,
   "empty-answer": true,
   "invalid-tool-call": true,
+  "context-overflow": true,
 };
 
 function isTurnFailureCode(value: unknown): boolean {
@@ -296,4 +310,44 @@ function validateNonNegativeSafeInteger(value: unknown, path: string, errors: st
   if (!Number.isSafeInteger(value) || Number(value) < 0) {
     errors.push(`${path} must be a non-negative safe integer`);
   }
+}
+
+/**
+ * The envelope every session-scoped channel payload shares: exact keys, a known session facet, and
+ * no content field at all for an unpaired caller.
+ */
+export function channelEnvelopeErrors(
+  value: Readonly<Record<string, unknown>>,
+  label: string,
+  sessionStates: readonly string[],
+  contentKeys: readonly string[],
+): string[] {
+  const errors = exactKeys(value, ["session", ...contentKeys], label);
+  if (!isOneOf(value.session, sessionStates)) errors.push(`${label}.session is invalid`);
+  if (value.session !== "unpaired") return errors;
+  for (const key of contentKeys.filter((key) => value[key] !== undefined)) {
+    errors.push(`${label}.${key} must be absent when the session is unpaired`);
+  }
+  return errors;
+}
+
+/** A bounded, duplicate-free channel listing; each entry is judged against the ids seen so far. */
+export function boundedListErrors(
+  list: unknown,
+  path: string,
+  max: number,
+  entryErrors: (entry: unknown, index: number, seen: Set<string>) => string[],
+): string[] {
+  if (!Array.isArray(list)) return [`${path} must be an array`];
+  const errors: string[] = [];
+  if (list.length > max) {
+    errors.push(
+      `${path.slice(path.lastIndexOf(".") + 1)} must hold at most ${String(max)} entries`,
+    );
+  }
+  const seen = new Set<string>();
+  list.forEach((entry: unknown, index) => {
+    errors.push(...entryErrors(entry, index, seen));
+  });
+  return errors;
 }

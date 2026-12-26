@@ -37,6 +37,7 @@ import {
   lstatSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   readdirSync,
   readSync,
   renameSync,
@@ -64,7 +65,12 @@ import {
 } from "@oscharko-dev/keiko-security";
 import { isLauncherSecretFileName } from "./launcher-secret-file.js";
 import { isSafeArtifactStageFileName } from "@oscharko-dev/keiko-security/fs-hardening";
-import { assertRealpathContained, resolveWithExistingAncestor } from "./launcher-paths.js";
+import {
+  assertRealpathContained,
+  entryAt,
+  linksStayWithin,
+  resolveWithExistingAncestor,
+} from "./launcher-paths.js";
 import {
   ACTIVITY_LOG_MANIFEST_DIRECTORY_NAME,
   isSegmentManifestFileName,
@@ -107,7 +113,20 @@ const UI_OPEN_PROGRAMS_FILE = "ui.open-programs";
 // D9): a fenced stop leaves Keiko open when a start came after it.
 export const UI_LAUNCH_ORDER_FILE = "ui.launch-order";
 
+// The random id that, listed in the person's profile, marks a state folder as one Keiko made
+// (state-folder-trust.ts), and the file that keeps the folder out of a repository.
+export const STATE_ID_FILE = "state-id";
+export const STATE_IGNORE_FILE = ".gitignore";
+export const STATE_IGNORE_TEXT =
+  "# Written by Keiko: nothing in this folder belongs in a repository.\n*\n";
+export const STATE_ID_PATTERN = /^[0-9a-f]{64}$/u;
+// The profile's list of the folders Keiko remembers.
+export const TRUSTED_FOLDERS_FILE = "trusted-folders";
+
 export const KEIKO_STATE_FILES = [
+  STATE_ID_FILE,
+  STATE_IGNORE_FILE,
+  TRUSTED_FOLDERS_FILE,
   "ui.pid",
   "ui.log",
   UI_SHUTDOWN_REQUEST_FILE,
@@ -129,14 +148,18 @@ const LAUNCHER_STATE_TMP_PREFIX = ".launcher-state-";
 const PORTABLE_REGISTRATION_TMP_PREFIX = ".portable-registration-";
 
 // Resolves the state directory the same way `keiko start` does. An explicit
-// `--state-dir` argument wins, then `KEIKO_STATE_DIR`, then `<cwd>/.keiko`. Relative
-// values resolve against `cwd`.
+// `--state-dir` argument wins, then `KEIKO_STATE_DIR`, then `<cwd>/.keiko`; an empty value of either
+// names no folder. Relative
+// values resolve against `cwd`. The result is one spelling, so that what is judged (a link, a
+// folder below it) and what is then read or written are the same path: a trailing separator would
+// make `lstat` follow the link it is asked about.
 export function resolveStateDir(cwd: string, env: EnvSource, stateDirArg?: string): string {
+  const named = env.KEIKO_STATE_DIR === "" ? undefined : env.KEIKO_STATE_DIR;
   const value =
     stateDirArg !== undefined && stateDirArg.length > 0
       ? stateDirArg
-      : (env.KEIKO_STATE_DIR ?? DEFAULT_STATE_DIR_NAME);
-  return isAbsolute(value) ? value : resolve(cwd, value);
+      : (named ?? DEFAULT_STATE_DIR_NAME);
+  return resolve(cwd, value);
 }
 
 // Keiko keeps no data on the drive whose top folder (`/`, `C:\`) it starts from: every folder there is
@@ -175,10 +198,9 @@ export function resolveContainedStateDir(
   const explicit = explicitStateDirSource(env, stateDirArg);
   const selected = explicit ?? { source: "default state directory", value: DEFAULT_STATE_DIR_NAME };
   const resolved = resolve(cwd, selected.value);
-  const workspaceState = resolved === resolve(cwd, DEFAULT_STATE_DIR_NAME);
-  const workspaceBound = explicit === undefined || workspaceState;
+  const workspaceBound = resolved === resolve(cwd, DEFAULT_STATE_DIR_NAME);
   try {
-    assertRealpathContained(workspaceBound ? cwd : home, resolved);
+    assertStateDirContained(cwd, home, resolved);
   } catch (e) {
     if (e instanceof LauncherError && e.code === "PATH_ESCAPE") {
       throw new LauncherError(
@@ -190,6 +212,16 @@ export function resolveContainedStateDir(
     throw e;
   }
   return resolved;
+}
+
+// A cloned folder or an unpacked archive can carry a `.keiko` that is a link. Its text is judged
+// before anything resolves it. A folder the person named is their own choice and may be a link.
+function assertStateDirContained(cwd: string, home: string, stateDir: string): void {
+  const workspaceBound = stateDir === resolve(cwd, DEFAULT_STATE_DIR_NAME);
+  if (workspaceBound && !linksStayWithin(cwd, stateDir)) {
+    throw new LauncherError("PATH_ESCAPE", "keiko: the state directory leads out of its folder.");
+  }
+  assertRealpathContained(workspaceBound ? cwd : home, stateDir);
 }
 
 function foldedForPlatform(value: string, platform: NodeJS.Platform): string {
@@ -286,12 +318,32 @@ export function assertStateDirOutsideStartFolder(
   );
 }
 
+/**
+ * The Activity Log is never written through a link: following one can contact a network share. The
+ * UI process does not run without its log, so a linked `logs` folder is refused before it starts,
+ * by its own entry, with the step that helps.
+ */
+export function assertLogsFolderIsNoLink(stateDir: string): void {
+  const logs = join(stateDir, "logs");
+  if (entryAt(logs)?.isSymbolicLink() !== true) return;
+  throw new LauncherError(
+    "LOGS_FOLDER_LINKED",
+    `keiko: Keiko was not started: its logs folder ${logs} is a link, and Keiko writes its log only into a real folder. Remove or rename the link and start Keiko again. Keiko then creates the folder itself; the place the link leads to stays as it is.`,
+  );
+}
+
+/** Everything a start checks about its folders before it launches the UI process. */
+export function assertStartFolders(cwd: string, stateDir: string, env: EnvSource): void {
+  assertStateDirOutsideStartFolder(cwd, stateDir, env);
+  assertLogsFolderIsNoLink(stateDir);
+}
+
 /** The closed launch failure reason of a placement refusal, or undefined for any other error. */
 export function placementRefusalReason(
   code: string,
 ): "state-dir-in-start-folder" | "state-dir" | undefined {
   if (code === "STATE_DIR_IN_START_FOLDER") return "state-dir-in-start-folder";
-  if (code === "UI_DATA_DIR_INVALID") return "state-dir";
+  if (code === "UI_DATA_DIR_INVALID" || code === "LOGS_FOLDER_LINKED") return "state-dir";
   return undefined;
 }
 
@@ -1398,6 +1450,9 @@ const LIFECYCLE_STATE_FILES: ReadonlySet<string> = new Set([
   UI_BROWSER_OPEN_REQUEST_FILE,
   UI_STARTUP_PROGRESS_STATE_FILE,
   UI_OPEN_PROGRAMS_FILE,
+  STATE_ID_FILE,
+  STATE_IGNORE_FILE,
+  TRUSTED_FOLDERS_FILE,
 ]);
 
 function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {
@@ -1586,6 +1641,27 @@ function lstatOrRaceSkip(absPath: string): ReturnType<typeof lstatSync> | undefi
   }
 }
 
+// Keiko's marks carry names a person's own files can have, in a folder they named: only the content
+// says whose they are.
+const MARK_CONTENT: ReadonlyMap<string, (text: string) => boolean> = new Map([
+  [STATE_ID_FILE, (text: string): boolean => STATE_ID_PATTERN.test(text.trim())],
+  [STATE_IGNORE_FILE, (text: string): boolean => text === STATE_IGNORE_TEXT],
+  [TRUSTED_FOLDERS_FILE, (text: string): boolean => /^(?:[0-9a-f]{64}\t".*"\n)*\n?$/u.test(text)],
+]);
+const MAX_MARK_BYTES = 1024 * 1024;
+
+/** Whether the file under one of the mark names is not Keiko's. One that cannot be read is not. */
+export function isForeignMark(name: string, absPath: string): boolean {
+  const writtenByKeiko = MARK_CONTENT.get(name);
+  if (writtenByKeiko === undefined) return false;
+  try {
+    if (lstatSync(absPath).size > MAX_MARK_BYTES) return true;
+    return !writtenByKeiko(readFileSync(absPath, "utf8"));
+  } catch {
+    return true;
+  }
+}
+
 function classifyFileEntry(
   relPath: string,
   absPath: string,
@@ -1594,7 +1670,8 @@ function classifyFileEntry(
   nlink: number,
   acc: ScanAccumulator,
 ): void {
-  const category = ownedFileCategory(scope, name);
+  const foreign = scope === "root" && isForeignMark(name, absPath);
+  const category = foreign ? undefined : ownedFileCategory(scope, name);
   if (category === undefined) {
     acc.retained.push({ relPath, absPath, reason: "unknown", owned: false });
   } else if (nlink > 1) {

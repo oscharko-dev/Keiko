@@ -5,6 +5,7 @@ import {
   CODING_TOOL_MAX_BODY_BYTES,
   CODING_TOOL_MAX_REQUEST_BODY_BYTES,
   codingToolRequiredActionClasses,
+  declaredCodingToolActionId,
   parseCodingToolRequest,
 } from "./codingToolIpc.js";
 
@@ -12,6 +13,23 @@ const changeset = {
   patch: "--- a/src/a.ts\n+++ b/src/a.ts\n@@\n-old\n+new\n",
   files: [{ file: "src/a.ts", expectedContentHash: "a".repeat(64) }],
 };
+
+describe("the action id a refused request declares", () => {
+  it.each([
+    ["{}", undefined],
+    ['{"actionId":""}', undefined],
+    ['{"actionId":7}', undefined],
+    ['["edit-1"]', undefined],
+    ["not json", undefined],
+    ['{"actionId":"edit-1","unknown":true}', "edit-1"],
+  ])("reads %s as %s", (body, expected) => {
+    expect(declaredCodingToolActionId(body, 262_144)).toBe(expected);
+  });
+
+  it("reads none of a body that is too large", () => {
+    expect(declaredCodingToolActionId('{"actionId":"edit-1"}', 8)).toBeUndefined();
+  });
+});
 
 describe("coding tool IPC exact changesets", () => {
   it("rejects unknown nested changeset keys before an edit reaches a producer", () => {

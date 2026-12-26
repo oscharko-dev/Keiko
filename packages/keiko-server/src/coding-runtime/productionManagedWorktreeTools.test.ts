@@ -1,8 +1,15 @@
 import {
+  answerUnguardedChoice,
+  openUnguardedCheckReason,
+  resetUnguardedChoice,
+  unguardedAllowed,
+} from "./unguardedRunChoice.js";
+import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
+import {
   WINDOWS_SCRIPT_REFUSAL,
   windowsStepRefusal,
 } from "@oscharko-dev/keiko-tools/internal/exec";
-import { beginTurnAtWork, dropTurnAtWork } from "./nativeWriteGate.js";
+import { beginTurnAtWork, dropTurnAtWork, settleTurnAtWork } from "./nativeWriteGate.js";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
@@ -30,7 +37,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Script } from "node:vm";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as agents from "./opencodeAgents.js";
 
 import type {
@@ -38,7 +45,7 @@ import type {
   CommandTaskRunResult,
   CodingWorkbenchAuxiliaryStatus,
   CodingWorkbenchMode,
-  CodingWorkbenchOperatorDecision,
+  CodingWorkbenchEventDecision,
   CodingWorkbenchRuntimeAuthorityFacts,
   VerificationReport,
   VerificationStatus,
@@ -89,6 +96,7 @@ import {
   type CodingToolResult,
 } from "./codingToolIpc.js";
 import {
+  UnguardedCheckChoiceError,
   PackageSelectionRequiredError,
   VerificationPlanChangedError,
   VerificationRunnerError,
@@ -157,6 +165,7 @@ import { readySnapshot } from "../gitDelivery/ciObservationTest/_support.js";
 import { createResearchGrantRegistry } from "./researchGrantRegistry.js";
 import type { WorkspaceRootAccess } from "../task-workspace/workspace-root-access.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import type { DraftDeliveryService } from "../gitDelivery/draftDeliveryTypes.js";
 import type { RuntimeGitService } from "../gitDelivery/runtimeGitService.js";
 import {
   createVerificationRunnerManager,
@@ -173,6 +182,11 @@ import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { WINDOWS_HOST } from "../../../../tests/support/symlink-fixture.js";
+
+// The person allowed checks without the Windows sandbox, unless a test asks first.
+beforeEach(() => {
+  allowUnguardedForTest("check");
+});
 
 const WINDOWS_PRE_EPOCH_MTIME_SKIP =
   "Windows utimes cannot plant a pre-epoch mtime on this host; the case runs on POSIX hosts";
@@ -277,7 +291,7 @@ describe("production managed worktree tools", () => {
   // the decline first and never asks the review or the approval store again.
   it("settles a proposal wait as denied once the proposal was declined", async () => {
     const probe = {
-      review: vi.fn(() => ({})),
+      review: vi.fn(() => ({ expiresAtMs: Number.POSITIVE_INFINITY })),
       matchesApproval: vi.fn(() => false),
       declined: vi.fn(() => true),
     };
@@ -290,7 +304,7 @@ describe("production managed worktree tools", () => {
 
   it("settles a proposal wait as unavailable, never denied, when the system refused it", async () => {
     const probe = {
-      review: vi.fn(() => ({})),
+      review: vi.fn(() => ({ expiresAtMs: Number.POSITIVE_INFINITY })),
       matchesApproval: vi.fn(() => false),
       declined: vi.fn(() => false),
       refused: vi.fn(() => true),
@@ -299,6 +313,122 @@ describe("production managed worktree tools", () => {
     await expect(waitForRuntimeProposalApproval(probe, "commit-full")).resolves.toBe("unavailable");
     expect(probe.review).not.toHaveBeenCalled();
   });
+
+  // The proposal is made before the wait with the same lifetime, so it ends first, by the time Keiko
+  // needed to show it. However long that was, a look may fall between its end and the wait's.
+  it.each([
+    ["nobody answered", 2, undefined, "expired"],
+    ["nobody answered", 30, undefined, "expired"],
+    ["nobody answered", 5_000, undefined, "expired"],
+    ["the person said no just before", 2, "denied", "denied"],
+  ] as const)(
+    "settles the wait for a proposal that ran out before it (%s, %i ms)",
+    async (_case, gapMs, answer, outcome) => {
+      vi.useFakeTimers();
+      try {
+        const expiresAtMs = Date.now() + MAX_APPROVAL_CHALLENGE_TTL_MS;
+        await vi.advanceTimersByTimeAsync(gapMs);
+        let declined = false;
+        const probe = {
+          review: (): { expiresAtMs: number } | undefined =>
+            Date.now() < expiresAtMs ? { expiresAtMs } : undefined,
+          matchesApproval: (): boolean => false,
+          declined: (): boolean => declined,
+        };
+        const pending = waitForRuntimeProposalApproval(probe, "stage-ran-out");
+        await vi.advanceTimersByTimeAsync(MAX_APPROVAL_CHALLENGE_TTL_MS - 1);
+        declined = answer !== undefined;
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(pending).resolves.toBe(outcome);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("settles the wait as unavailable when the proposal is taken away before its end", async () => {
+    vi.useFakeTimers();
+    try {
+      const expiresAtMs = Date.now() + MAX_APPROVAL_CHALLENGE_TTL_MS;
+      let live = true;
+      const pending = waitForRuntimeProposalApproval(
+        { review: () => (live ? { expiresAtMs } : undefined), matchesApproval: () => false },
+        "stage-revoked",
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      live = false;
+      await vi.advanceTimersByTimeAsync(25);
+      await expect(pending).resolves.toBe("unavailable");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Every proposal of a run waits here, and each kind maps the end of its wait by itself.
+  it.each([
+    ["git-stage", { action: "git", operation: "stage", paths: ["src/index.ts"] }],
+    ["git-unstage", { action: "git", operation: "unstage", paths: ["src/index.ts"] }],
+    ["commit", { action: "delivery", intent: "commit", message: "feat: unanswered" }],
+    ["push", { action: "delivery", intent: "push" }],
+    ["pull-request", { action: "delivery", intent: "pull-request", title: "feat: unanswered" }],
+  ] as const)(
+    "answers a %s proposal nobody decided with the expired decision",
+    async (kind, ask) => {
+      vi.useFakeTimers();
+      try {
+        const proposalId = `unanswered-${kind}`;
+        const expiresAtMs = Date.now() + MAX_APPROVAL_CHALLENGE_TTL_MS;
+        const waiting = { proposalId, status: "approval-required", reason: "approval-required" };
+        // Building the proposal's review takes time that its life already counts.
+        const proposed = (result: object): Promise<object> => {
+          vi.setSystemTime(Date.now() + 40);
+          return Promise.resolve(result);
+        };
+        const draft = (phase: string) => (): Promise<object> =>
+          proposed({ status: "recorded", record: { phase, proposalId } });
+        const binding = {};
+        const service = {
+          ...verificationService(),
+          execute: (): Promise<object> =>
+            proposed({ ...waiting, kind: kind.replace("git-", ""), pathCount: 1 }),
+          propose: (): Promise<object> => proposed(waiting),
+          proposePush: draft("push-proposed"),
+          proposePullRequest: draft("pr-proposed"),
+          review: (): object | undefined =>
+            Date.now() < expiresAtMs
+              ? { expiresAtMs, binding, approvalBinding: binding }
+              : undefined,
+          matchesApproval: (): boolean => false,
+        };
+        const activityLog: ServerLogEvent[] = [];
+        const facade = governedCommitFacade({
+          service: service as unknown as VerifiedCommitService,
+          runtimeGitService: service as unknown as RuntimeGitService,
+          draftDeliveryService: service as unknown as DraftDeliveryService,
+          approvals: createCodingToolApprovalBridge(undefined),
+          requestCommitApproval: vi.fn(),
+          activityLog,
+        });
+        const pending = facade.execute({
+          capability: "opaque-capability",
+          body: JSON.stringify({
+            ...ask,
+            phase: "propose",
+            actionId: "ask-1",
+            idempotencyKey: "k",
+          }),
+        });
+        await vi.advanceTimersByTimeAsync(MAX_APPROVAL_CHALLENGE_TTL_MS + 1_000);
+
+        await expect(pending).resolves.toEqual(humanDecisionToolResult("expired"));
+        expect(
+          activityLog.find((event) => event.extra?.state === "approval-wait-settled")?.extra,
+        ).toMatchObject({ actionKind: kind, proposalId, reason: "expired" });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   // PR #3625: a commit proposal's ask is raised by the server itself, so a denial had nothing to
   // reply to. Before ADR-0124 D6 the denial ended the whole run and its abort released the wait; with
@@ -666,6 +796,131 @@ describe("production managed worktree tools", () => {
     } finally {
       dropTurnAtWork(turn);
     }
+  });
+
+  // Undo of a turn may take back what a check wrote only when that turn asked for the check.
+  describe("a check that outlives the turn that asked for it", () => {
+    const root = process.cwd();
+    const deferred = <Value>(): {
+      readonly promise: Promise<Value>;
+      readonly resolve: (value: Value) => void;
+    } => {
+      let resolve: (value: Value) => void = () => undefined;
+      const promise = new Promise<Value>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    const runCheck = (
+      facade: ReturnType<typeof verificationFacade>,
+      actionId: string,
+    ): ReturnType<typeof facade.execute> =>
+      facade.execute({
+        capability: "runtime-capability",
+        body: JSON.stringify({
+          action: "verification",
+          verifierId: "test",
+          actionId,
+          idempotencyKey: actionId,
+        }),
+      });
+
+    it("counts for its own turn while its commit proof is still open", async () => {
+      const proof = deferred<boolean>();
+      const completeVerification = vi.fn(() => proof.promise);
+      const facade = verificationFacade({
+        records: [],
+        workspaceRoot: root,
+        verifiedCommitService: { ...verificationService(), completeVerification },
+        runToReport: () => Promise.resolve(verificationReport("passed")),
+      });
+      const first = beginTurnAtWork(root);
+      const check = runCheck(facade, "proof");
+      await vi.waitFor(() => {
+        expect(completeVerification).toHaveBeenCalledOnce();
+      });
+      settleTurnAtWork(first);
+      const next = beginTurnAtWork(root);
+      try {
+        proof.resolve(true);
+        await check;
+        expect(first.unnamed).toBe(true);
+        expect(next).toMatchObject({ unnamed: false, shared: false });
+      } finally {
+        dropTurnAtWork(first);
+        dropTurnAtWork(next);
+      }
+    });
+
+    it("makes the folder shared for the next turn while its scripts still run", async () => {
+      const scripts = deferred<VerificationReport>();
+      const runToReport = vi.fn(() => scripts.promise);
+      const facade = verificationFacade({ records: [], workspaceRoot: root, runToReport });
+      const first = beginTurnAtWork(root);
+      const check = runCheck(facade, "running");
+      await vi.waitFor(() => {
+        expect(runToReport).toHaveBeenCalledOnce();
+      });
+      settleTurnAtWork(first);
+      const next = beginTurnAtWork(root);
+      try {
+        expect(next.shared).toBe(true);
+        scripts.resolve(verificationReport("passed"));
+        await check;
+        expect(first.unnamed).toBe(true);
+        expect(next.unnamed).toBe(false);
+      } finally {
+        dropTurnAtWork(first);
+        dropTurnAtWork(next);
+      }
+    });
+
+    it("counts a queued check for the turn that asked, not for the one it starts in", async () => {
+      const scripts = deferred<VerificationReport>();
+      const runToReport = vi
+        .fn<ReportRunner>(() => Promise.resolve(verificationReport("passed")))
+        .mockImplementationOnce(() => Promise.reject(new Error("runner-lost")))
+        .mockImplementationOnce((input) => {
+          input.onPlanStart?.();
+          return scripts.promise;
+        });
+      const opened = deferred<undefined>();
+      const beginVerification = vi.fn(async () => {
+        await opened.promise;
+        return { kind: "ticket" as const, ticket: {} };
+      });
+      const facade = verificationFacade({
+        records: [],
+        workspaceRoot: root,
+        verifiedCommitService: { ...verificationService(), beginVerification },
+        runToReport,
+        ran: { startsNothing: true },
+      });
+      const first = beginTurnAtWork(root);
+      const checks = [runCheck(facade, "ahead"), runCheck(facade, "queued")];
+      await vi.waitFor(() => {
+        expect(beginVerification).toHaveBeenCalledOnce();
+      });
+      settleTurnAtWork(first);
+      const next = beginTurnAtWork(root);
+      try {
+        expect(next.shared).toBe(false);
+        opened.resolve(undefined);
+        await vi.waitFor(() => {
+          expect(runToReport).toHaveBeenCalledTimes(2);
+        });
+        // The first check failed before its plan started, so it is no write of its turn.
+        expect(first.unnamed).toBe(false);
+        expect(next.shared).toBe(true);
+        scripts.resolve(verificationReport("passed"));
+        await Promise.all(checks);
+        expect(first.unnamed).toBe(true);
+        expect(next.unnamed).toBe(false);
+      } finally {
+        dropTurnAtWork(first);
+        dropTurnAtWork(next);
+      }
+    });
   });
 
   it("does not publish or complete verification after its repair lease expires in the runner", async () => {
@@ -1474,6 +1729,43 @@ describe("production managed worktree tools", () => {
       expect(admitRunManifest).toHaveBeenCalledTimes(admissions);
     },
   );
+
+  // FU-1214-13.1: the context this facade is given already carries the run's expiry as a pause moved
+  // it. Crediting the pause a second time made reads and edits disagree about the run's expiry.
+  it("applies an edit of a resumed run, whose expiry already counts the pause", async () => {
+    const input = baseEditAdmissionInput();
+    const current = "export const value = 1;\n";
+    // What the real authority offers beside the two methods the facade is typed to use.
+    const resumed = Object.assign({}, input.authority, {
+      activeExpiresAt: (_runId: string, issuedAt: string): string =>
+        new Date(Date.parse(issuedAt) + 3 * 3_600_000).toISOString(),
+    });
+    const facade = createProductionManagedWorktreeToolFacade({
+      ...input,
+      authority: resumed,
+      secureWorkspaceTextRead: { readText: () => Promise.resolve({ ok: true, text: current }) },
+      onRuntimeEvent: vi.fn(),
+    });
+
+    const result = await facade.execute({
+      capability: "opaque-capability",
+      body: JSON.stringify({
+        action: "edit",
+        actionId: "edit-1",
+        idempotencyKey: "edit-key-1",
+        changeset: {
+          edits: [
+            { file: "src/a.ts", oldString: "value = 1", newString: "value = 2", replaceAll: false },
+          ],
+          deletions: [],
+          renames: [],
+          files: [{ file: "src/a.ts", expectedContentHash: secureWorkspaceTextDigest(current) }],
+        },
+      }),
+    });
+
+    expect(result).toMatchObject({ status: "completed" });
+  });
 
   // F5 (#3873, live Gemma qualification): the run's orchestration bounds consecutive refused edits,
   // so the production facade reports every applied or refused edit — through the real edit port and
@@ -2926,7 +3218,215 @@ describe("production managed worktree tools", () => {
     expect(observeVerification).toHaveBeenCalledExactlyOnceWith(notRun, {
       targetOf: expect.any(Function) as unknown,
       editRevision: undefined,
+      admittedAtMs: expect.any(Number) as unknown,
+      arrivedAtMs: expect.any(Function) as unknown,
     });
+  });
+
+  // The runner may resolve a call without a folder to a nested package: a refusal must name that one.
+  // The clock is set back between the two runs: a repeat that passes still answers the red result.
+  it("hands the proof the folder and the order in which a red check and its repeat ran", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    onTestFinished(() => {
+      now.mockRestore();
+    });
+    const scopes: Parameters<VerifiedCommitService["completeVerification"]>[3][] = [];
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const reports = [failedVerificationReport(), verificationReport("passed")];
+    const arrivals: number[] = [];
+    const readAgain: number[] = [];
+    const facade = verificationFacade({
+      runToReport: () => {
+        const report = reports.shift();
+        if (report === undefined) throw new Error("one run too many");
+        return Promise.resolve({ ...report, startedAtMs: Date.now() });
+      },
+      ran: { packageDir: "packages/web" },
+      records: [],
+      events,
+      verifiedCommitService: {
+        ...verificationService(),
+        completeVerification: (_ticket, _report, _guard, scope) => {
+          scopes.push(scope);
+          arrivals.push(scope?.arrivedAtMs?.() ?? 0);
+          readAgain.push(scope?.arrivedAtMs?.() ?? 0);
+          return Promise.resolve(true);
+        },
+      },
+    });
+    await executeVerification(facade, "red-check");
+    now.mockReturnValue(1_799_996_400_000);
+    await executeVerification(facade, "repeated-check");
+
+    expect(scopes.map((scope) => scope?.packageDir)).toEqual(["packages/web", "packages/web"]);
+    expect(scopes[1]?.admittedAtMs).toBeGreaterThan(arrivals[0] ?? Infinity);
+    // One instant, however often it is read: the display holds the same one.
+    expect(readAgain).toEqual(arrivals);
+    const shown = events.flatMap((event) => event.verificationSummary ?? []);
+    expect(shown.map(({ status }) => status)).toEqual(["failed", "passed"]);
+  });
+
+  // A refusal names the folder a red check ran in. Repeating the check with exactly that folder has to
+  // answer it, although the red call named none.
+  it("gives the commit proof one check for a folder, however the call named it", async () => {
+    const targets: (string | undefined)[] = [];
+    const facade = verificationFacade({
+      runToReport: () => Promise.resolve(verificationReport("passed")),
+      ran: { packageDir: "packages/web" },
+      records: [],
+      verifiedCommitService: {
+        ...verificationService(),
+        completeVerification: (_ticket, _report, _guard, scope) => {
+          targets.push(scope?.targetOf?.("test"));
+          return Promise.resolve(true);
+        },
+      },
+    });
+    for (const packageDir of [undefined, "packages/web"])
+      await facade.execute({
+        capability: "opaque-capability",
+        body: JSON.stringify({
+          action: "verification",
+          actionId: `folder-${String(packageDir)}`,
+          idempotencyKey: `folder-${String(packageDir)}`,
+          verifierId: "test",
+          packageDir,
+        }),
+      });
+    const target = codingVerificationTargetDigest("test", undefined, "packages/web");
+    expect(targets).toEqual([target, target]);
+  });
+
+  // The run's own ledger decides on that name too whether the model is sent to repair again.
+  it("releases a red check in the run's ledger once it passed in the folder it ran in", async () => {
+    const run = "run-folders";
+    const effort = new CodingRuntimeRunEffortLedger();
+    effort.begin(run);
+    effort.edit(run, ["packages/web/src/index.ts"]);
+    const reports = [failedVerificationReport(), verificationReport("passed")];
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const facade = verificationFacade({
+      runToReport: () => {
+        const report = reports.shift();
+        return report === undefined
+          ? Promise.reject(new VerificationRunnerError("NO_RUNNABLE_STEPS", "No runnable step."))
+          : Promise.resolve(report);
+      },
+      ran: { packageDir: "packages/web" },
+      records: [],
+      events,
+      verificationRevision: () => effort.verificationRevision(run),
+      verificationAdmitted: () => effort.verificationAdmitted(run),
+      verificationBlocked: (reason, target, scope) => {
+        effort.verificationBlocked(run, reason, target, scope);
+      },
+    });
+    const check = async (id: string, packageDir?: string): Promise<void> => {
+      await facade.execute({
+        capability: "opaque-capability",
+        body: JSON.stringify({
+          action: "verification",
+          actionId: id,
+          idempotencyKey: id,
+          verifierId: "test",
+          packageDir,
+        }),
+      });
+      const event = events.splice(0).at(-1);
+      if (event === undefined) return;
+      const passed = event.verificationStatus === "passed";
+      effort.verification(
+        run,
+        passed,
+        event.verificationTargetDigest,
+        event.verificationEditRevision,
+        passed ? undefined : { check: "test", failedCount: 1 },
+      );
+    };
+    await check("red-unnamed");
+    expect(effort.failedCheckTarget(run)?.target).toBe(
+      codingVerificationTargetDigest("test", undefined, "packages/web"),
+    );
+    await check("green-named", "packages/web");
+    expect(effort.failedCheckTarget(run)).toBeUndefined();
+    expect(effort.needsVerification(run)).toBe(false);
+
+    // A later call without the folder that cannot start still blocks the check it stands for.
+    effort.edit(run, ["packages/web/src/index.ts"]);
+    await check("refused-unnamed");
+    expect(effort.verificationBlockedReason(run)).toBe("NO_RUNNABLE_STEPS");
+  });
+
+  // A run settles as succeeded unless its ledger owes a check (`needsVerification`): one that ran red
+  // is owed, also when the runner could only refuse because its evidence was not written.
+  it("keeps a run unverified after a red check whose report was withheld", async () => {
+    const run = "run-withheld";
+    const effort = new CodingRuntimeRunEffortLedger();
+    effort.begin(run);
+    effort.edit(run, ["src/index.ts"]);
+    const facade = verificationFacade({
+      runToReport: (input) => {
+        if (input.kinds.includes("lint")) return Promise.resolve(verificationReport("passed"));
+        input.onWithheldReport?.({
+          report: failedVerificationReport(),
+          failureOutput: [],
+          packageDir: ".",
+        });
+        return Promise.reject(
+          new VerificationRunnerError("EVIDENCE_WRITE_FAILED", "The evidence was not written."),
+        );
+      },
+      records: [],
+      verificationRevision: () => effort.verificationRevision(run),
+      verificationAdmitted: () => effort.verificationAdmitted(run),
+      verificationBlocked: (reason, target, scope) => {
+        effort.verificationBlocked(run, reason, target, scope);
+      },
+      onRuntimeEvent: (event) => {
+        const { verificationSummary: summary } = event;
+        if (summary === undefined) return;
+        effort.verification(
+          run,
+          summary.status === "passed",
+          event.verificationTargetDigest,
+          event.verificationEditRevision,
+          { check: summary.verifierId, failedCount: summary.failedCount },
+        );
+      },
+    });
+    for (const verifierId of ["lint", "test"])
+      await facade.execute({
+        capability: "opaque-capability",
+        body: JSON.stringify({
+          action: "verification",
+          actionId: verifierId,
+          idempotencyKey: verifierId,
+          verifierId,
+        }),
+      });
+
+    expect(effort.needsVerification(run)).toBe(true);
+    expect(effort.failedCheckTarget(run)).toMatchObject({
+      target: codingVerificationTargetDigest("test"),
+      failure: { check: "test" },
+    });
+  });
+
+  it("marks no other turn for a check the runner refused before it started a step", async () => {
+    const facade = verificationFacade({
+      runToReport: () => Promise.reject(new WorkspaceTrustRequiredError("worktree-manifest-drift")),
+      ran: { startsNothing: true },
+      records: [],
+      workspaceRoot: process.cwd(),
+    });
+    const settled = beginTurnAtWork(process.cwd());
+    settleTurnAtWork(settled);
+    try {
+      await executeVerification(facade, "refused-check");
+      expect(settled).toMatchObject({ unnamed: false, shared: false, interrupted: false });
+    } finally {
+      dropTurnAtWork(settled);
+    }
   });
 
   // Owner decision (2026-11-02): script trust is a mode-dependent disposition. The tool hands the
@@ -3941,6 +4441,166 @@ describe("production managed worktree tools", () => {
       expect(observeVerification).toHaveBeenCalledTimes(ticket.kind === "ticket" ? 0 : 1);
     },
   );
+
+  // FU-1220-27.1: a native shell line can finish red while a governed run of the same check is
+  // still under way. That run was admitted before the red result, so its pass is not shown.
+  it("does not show a governed pass that a native red result overtook", async () => {
+    const log: ServerLogEvent[] = [];
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    let overtake = (): void => undefined;
+    // The project's own script makes the shell line and the governed check one check.
+    const root = mkdtempSync(join(tmpdir(), "keiko-check-order-"));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+    onTestFinished(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+    const facade = verificationFacade({
+      workspaceRoot: root,
+      toolProfile: "native",
+      records: [],
+      events,
+      log,
+      runToReport: () => {
+        overtake();
+        return Promise.resolve(verificationReport("passed"));
+      },
+    });
+    overtake = (): void => {
+      facade.nativeSettlement?.verificationAdmitted?.(
+        { messageId: "msg_assistant", callId: "call_shell_1" },
+        "test",
+        ["npm test"],
+      );
+      facade.nativeSettlement?.settled(completedShell("call_shell_1", "npm test", 1));
+    };
+
+    await facade.execute({
+      capability: "opaque-capability",
+      body: JSON.stringify({
+        action: "verification",
+        actionId: "verification-test",
+        idempotencyKey: "verification-test-key",
+        verifierId: "test",
+      }),
+    });
+
+    const shown = events.flatMap((event) => event.verificationSummary ?? []);
+    expect(shown.map(({ status }) => status)).toEqual(["failed"]);
+    expect(log).toContainEqual(
+      expect.objectContaining({
+        op: "coding-runtime.verification",
+        correlationId: "run-verification-3",
+        extra: expect.objectContaining({ state: "superseded" }) as unknown,
+      }),
+    );
+  });
+
+  // The commit proof holds the red result of a refused run too, so the display order must.
+  it("holds a red result of a refused run against a line admitted before it", async () => {
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const log: ServerLogEvent[] = [];
+    const recordRefusedRun = vi.fn<NonNullable<VerifiedCommitService["recordRefusedRun"]>>();
+    let repairLive = true;
+    let admit = (): void => undefined;
+    const root = mkdtempSync(join(tmpdir(), "keiko-check-order-"));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+    onTestFinished(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+    const facade = verificationFacade({
+      workspaceRoot: root,
+      toolProfile: "native",
+      records: [],
+      events,
+      log,
+      ran: { packageDir: "." },
+      verifiedCommitService: { ...verificationService(), recordRefusedRun },
+      ciRepairBudget: {
+        admitTool: () => ({ check: (): boolean => repairLive, settle: vi.fn() }),
+        admitModelCall: () => ({ accepted: true }),
+        observed: vi.fn(),
+      },
+      runToReport: () => {
+        admit();
+        repairLive = false;
+        return Promise.resolve(failedVerificationReport());
+      },
+    });
+    admit = (): void => {
+      facade.nativeSettlement?.verificationAdmitted?.(
+        { messageId: "msg_assistant", callId: "call_shell_1" },
+        "test",
+        ["npm test"],
+      );
+    };
+
+    await facade.execute({
+      capability: "opaque-capability",
+      body: JSON.stringify({
+        action: "verification",
+        actionId: "verification-test",
+        idempotencyKey: "verification-test-key",
+        verifierId: "test",
+      }),
+    });
+    repairLive = true;
+    facade.nativeSettlement?.settled(completedShell("call_shell_1", "npm test", 0));
+
+    expect(events).toEqual([]);
+    expect(recordRefusedRun.mock.calls[0]?.[2]).toMatchObject({ packageDir: "." });
+    expect(log.filter((event) => event.extra?.state === "superseded")).toHaveLength(1);
+  });
+
+  // The same for a red result the runner withheld, because its evidence could not be written.
+  it("holds a withheld red result against a line admitted before it, and shows it", async () => {
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const log: ServerLogEvent[] = [];
+    let admit = (): void => undefined;
+    const root = mkdtempSync(join(tmpdir(), "keiko-check-order-"));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+    onTestFinished(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+    const facade = verificationFacade({
+      workspaceRoot: root,
+      toolProfile: "native",
+      records: [],
+      events,
+      log,
+      runToReport: (input) => {
+        admit();
+        input.onWithheldReport?.({
+          report: failedVerificationReport(),
+          failureOutput: [],
+          packageDir: ".",
+        });
+        return Promise.reject(
+          new VerificationRunnerError("EVIDENCE_WRITE_FAILED", "The evidence was not written."),
+        );
+      },
+    });
+    admit = (): void => {
+      facade.nativeSettlement?.verificationAdmitted?.(
+        { messageId: "msg_assistant", callId: "call_shell_1" },
+        "test",
+        ["npm test"],
+      );
+    };
+
+    await facade.execute({
+      capability: "opaque-capability",
+      body: JSON.stringify({
+        action: "verification",
+        actionId: "verification-test",
+        idempotencyKey: "verification-test-key",
+        verifierId: "test",
+      }),
+    });
+    facade.nativeSettlement?.settled(completedShell("call_shell_1", "npm test", 0));
+
+    expect(events.map((event) => event.verificationStatus)).toEqual(["failed"]);
+    expect(log.filter((event) => event.extra?.state === "superseded")).toHaveLength(1);
+  });
 
   // #3907 AC3 (lab lane T6, 2026-10-31): Gemma ran typecheck, lint and test as three parallel
   // calls. Each one's ticket voided the others' (a new ticket invalidates every older one), so all
@@ -5605,10 +6265,14 @@ function completedShell(
   return { ...signal, messageId: signal.messageId, state: signal.state };
 }
 
-function nativeCheckSequence(windows = false): {
+function nativeCheckSequence(
+  windows = false,
+  log: ServerLogEvent[] = [],
+): {
   readonly ledger: CodingRuntimeRunEffortLedger;
   readonly runId: string;
-  readonly start: (command: string, workdir?: string) => (exit: number) => void;
+  /** Settles the check. Only a run that a red result overtook may publish nothing. */
+  readonly start: (command: string, workdir?: string) => (exit: number, shown?: boolean) => void;
 } {
   const runId = "run-verification-3";
   const ledger = new CodingRuntimeRunEffortLedger();
@@ -5623,22 +6287,23 @@ function nativeCheckSequence(windows = false): {
     verificationRevision: () => ledger.verificationRevision(runId),
     verificationAdmitted: () => ledger.verificationAdmitted(runId),
     runToReport: () => Promise.resolve(verificationReport("passed")),
+    log,
   });
   const admitted = nativeSettlement?.verificationAdmitted;
   if (nativeSettlement === undefined || admitted === undefined) throw new Error("No settlement");
   let next = 0;
-  const start = (command: string, workdir?: string): ((exit: number) => void) => {
+  const start = (command: string, workdir?: string): ((exit: number, shown?: boolean) => void) => {
     const callId = "call_shell_" + String(++next);
     const kind = openCodeNativeVerificationKind([command], windows);
     if (kind === undefined) throw new Error("Expected an admitted check");
     admitted({ messageId: "msg_assistant", callId }, kind, [command]);
-    return (exit) => {
+    return (exit, shown = true) => {
       const cursor = events.length;
       const result = nativeSettlement.settled(
         completedShell(callId, command, exit, workdir, windows),
       );
       expect(result).toBe("counted");
-      expect(events.length).toBeGreaterThan(cursor);
+      expect(events.length > cursor).toBe(shown);
       for (const event of events.slice(cursor)) {
         const summary = event.verificationSummary;
         if (summary === undefined || event.verificationTargetDigest === undefined)
@@ -5658,6 +6323,26 @@ function nativeCheckSequence(windows = false): {
 }
 
 describe("native check scope through history, settlement and the run ledger", () => {
+  // One order for the display and the commit proof (FU-1220-27.1): a passing run that was admitted
+  // before a red result of the same check arrived may have read other files, so it answers nothing.
+  it("keeps a red check red when an earlier admitted run of it passes late", () => {
+    const log: ServerLogEvent[] = [];
+    const { ledger, runId, start } = nativeCheckSequence(false, log);
+    const early = start("npm test");
+    start("npm test")(1);
+    early(0, false);
+    expect(ledger.failedCheck(runId)).toBeDefined();
+    expect(log).toContainEqual(
+      expect.objectContaining({
+        op: "coding-runtime.verification",
+        correlationId: runId,
+        extra: expect.objectContaining({ state: "superseded", verifierId: "test" }) as unknown,
+      }),
+    );
+    start("npm test")(0);
+    expect(ledger.failedCheck(runId)).toBeUndefined();
+  });
+
   it.each([
     ["npm.cmd run test", true],
     ["NPM.CMD run-script test", true],
@@ -6539,7 +7224,7 @@ describe("verification waiting on the operator's package-script trust decision",
       const asked = deferred<"asked">();
       const requestOperatorDecision = vi.fn(
         (
-          _decision: CodingWorkbenchOperatorDecision,
+          _decision: CodingWorkbenchEventDecision,
           outcome?: CodingWorkbenchAuxiliaryStatus,
         ): void => {
           if (outcome === undefined) asked.resolve("asked");
@@ -6661,6 +7346,332 @@ describe("verification waiting on the operator's package-script trust decision",
       state: "settled",
       reason: "granted",
     });
+  });
+
+  describe("checks that could only run without the Windows sandbox", () => {
+    beforeEach(resetUnguardedChoice);
+    const RUN = "run-verification-3";
+
+    function waitingCheck(answer: "allow" | "decline" | undefined): {
+      readonly announced: { decision: string; outcome?: string }[];
+      readonly log: ServerLogEvent[];
+      readonly runToReport: ReturnType<typeof vi.fn>;
+      readonly facade: ReturnType<typeof verificationFacade>;
+    } {
+      vi.useFakeTimers();
+      const announced: { decision: string; outcome?: string }[] = [];
+      const log: ServerLogEvent[] = [];
+      const runToReport = vi.fn(() =>
+        unguardedAllowed("check")
+          ? Promise.resolve(verificationReport("passed"))
+          : Promise.reject(new UnguardedCheckChoiceError("spawn-refused")),
+      );
+      const facade = verificationFacade({
+        runToReport,
+        requestOperatorDecision: (decision, outcome): void => {
+          announced.push({ decision, ...(outcome === undefined ? {} : { outcome }) });
+          if (outcome !== undefined || answer === undefined) return;
+          expect(openUnguardedCheckReason(RUN)).toBe("blocked");
+          answerUnguardedChoice({ subject: "check", decision: answer, runId: RUN });
+        },
+        records: [],
+        log,
+      });
+      return { announced, log, runToReport, facade };
+    }
+
+    it("asks, waits and runs the check after a yes", async () => {
+      const f = waitingCheck("allow");
+      const pending = f.facade.execute(verificationCall("unguarded-allowed"));
+      await vi.advanceTimersByTimeAsync(600);
+      await expect(pending).resolves.toMatchObject({ status: "completed" });
+      expect(f.runToReport).toHaveBeenCalledTimes(2);
+      expect(f.announced).toEqual([
+        { decision: "run-without-sandbox" },
+        { decision: "run-without-sandbox", outcome: "accepted" },
+      ]);
+      expect(openUnguardedCheckReason(RUN)).toBeUndefined();
+      expect(f.log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
+        level: "info",
+        correlationId: RUN,
+        extra: { decision: "run-without-sandbox", reason: "granted" },
+      });
+    });
+
+    it("runs nothing after a no and does not ask the same run again", async () => {
+      const f = waitingCheck("decline");
+      const first = f.facade.execute(verificationCall("unguarded-declined"));
+      await vi.advanceTimersByTimeAsync(600);
+      await expect(first).resolves.toMatchObject({ status: "failed" });
+      await expect(
+        f.facade.execute(verificationCall("unguarded-declined-again")),
+      ).resolves.toMatchObject({ status: "failed" });
+      // One attempt each: a declined check is never tried again behind the person's back.
+      expect(f.runToReport).toHaveBeenCalledTimes(2);
+      expect(f.announced).toEqual([
+        { decision: "run-without-sandbox" },
+        { decision: "run-without-sandbox", outcome: "denied" },
+      ]);
+      expect(f.log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
+        level: "warn",
+        errorKind: "permission-denied",
+        correlationId: RUN,
+        extra: { decision: "run-without-sandbox", reason: "declined" },
+      });
+    });
+
+    // The runner hands the report over and throws: a step waits for the person, or the evidence of
+    // the check could not be written. What ran red before that is owed in both cases.
+    it.each([
+      ["a held step", new UnguardedCheckChoiceError("spawn-refused", true), 1],
+      [
+        "lost evidence",
+        new VerificationRunnerError("EVIDENCE_WRITE_FAILED", "The evidence was not written."),
+        0,
+      ],
+    ] as const)("holds a red step before anybody is asked (%s)", async (_case, error, asks) => {
+      const order: string[] = [];
+      const recordRefusedRun = vi.fn<NonNullable<VerifiedCommitService["recordRefusedRun"]>>(
+        () => void order.push("held"),
+      );
+      const completeVerification = vi.fn(() => Promise.resolve(true));
+      const service = { ...verificationService(), recordRefusedRun, completeVerification };
+      const events: CodingWorkbenchRuntimeEvent[] = [];
+      const facade = verificationFacade({
+        runToReport: (input) => {
+          input.onWithheldReport?.({
+            report: failedVerificationReport(),
+            failureOutput: [],
+            packageDir: ".",
+          });
+          return Promise.reject(error);
+        },
+        requestOperatorDecision: (_decision, outcome): void => {
+          if (outcome !== undefined) return;
+          order.push("asked");
+          answerUnguardedChoice({ subject: "check", decision: "decline", runId: RUN });
+        },
+        verifiedCommitService: service,
+        records: [],
+        events,
+      });
+      await expect(facade.execute(verificationCall("unguarded-red"))).resolves.toMatchObject({
+        status: "failed",
+      });
+      expect(order).toEqual(["held", "asked"].slice(0, 1 + asks));
+      expect(recordRefusedRun).toHaveBeenCalledExactlyOnceWith(
+        {},
+        failedVerificationReport(),
+        expect.objectContaining({ packageDir: "." }),
+      );
+      expect(completeVerification).not.toHaveBeenCalled();
+    });
+
+    it("holds nothing of a held check in which no step ran red", async () => {
+      const recordRefusedRun = vi.fn();
+      const facade = verificationFacade({
+        runToReport: (input) => {
+          input.onWithheldReport?.({ report: verificationReport("passed"), failureOutput: [] });
+          return Promise.reject(new UnguardedCheckChoiceError("spawn-refused", true));
+        },
+        verifiedCommitService: { ...verificationService(), recordRefusedRun },
+        records: [],
+      });
+      await facade.execute(verificationCall("unguarded-green-step"));
+      expect(recordRefusedRun).not.toHaveBeenCalled();
+    });
+
+    it("runs nothing without an answer and takes the question away", async () => {
+      const f = waitingCheck(undefined);
+      const pending = f.facade.execute(verificationCall("unguarded-unanswered"));
+      await vi.advanceTimersByTimeAsync(SCRIPT_TRUST_WAIT_CEILING_MS + 600);
+      await expect(pending).resolves.toMatchObject({ status: "failed" });
+      expect(f.runToReport).toHaveBeenCalledOnce();
+      expect(f.announced.at(-1)).toEqual({
+        decision: "run-without-sandbox",
+        outcome: "limit-reached",
+      });
+      expect(f.log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
+        correlationId: RUN,
+        extra: { decision: "run-without-sandbox", reason: "expired" },
+      });
+      expect(openUnguardedCheckReason(RUN)).toBeUndefined();
+    });
+
+    it("waits only what a slow first attempt left of the one wait", async () => {
+      vi.useFakeTimers();
+      const log: ServerLogEvent[] = [];
+      const attempt = deferred<undefined>();
+      const facade = verificationFacade({
+        runToReport: async () => {
+          await attempt.promise;
+          throw new UnguardedCheckChoiceError("spawn-refused");
+        },
+        requestOperatorDecision: (): void => undefined,
+        records: [],
+        log,
+      });
+      const pending = facade.execute(verificationCall("unguarded-slow"));
+      await vi.advanceTimersByTimeAsync(10_000);
+      attempt.resolve(undefined);
+      await vi.advanceTimersByTimeAsync(SCRIPT_TRUST_WAIT_CEILING_MS + 600);
+      await expect(pending).resolves.toMatchObject({ status: "failed" });
+      expect(log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
+        extra: { waitCeilingMs: SCRIPT_TRUST_WAIT_CEILING_MS - 10_000 },
+      });
+    });
+
+    it("refuses the check at once where nobody can be asked", async () => {
+      const runToReport = vi.fn(() =>
+        Promise.reject(new UnguardedCheckChoiceError("spawn-refused")),
+      );
+      const facade = verificationFacade({ runToReport, records: [] });
+      await expect(facade.execute(verificationCall("unguarded-no-sink"))).resolves.toMatchObject({
+        status: "failed",
+      });
+      expect(runToReport).toHaveBeenCalledOnce();
+      expect(openUnguardedCheckReason(RUN)).toBeUndefined();
+    });
+
+    it("stops after three decisions when the runner keeps refusing", async () => {
+      vi.useFakeTimers();
+      const runToReport = vi.fn(() =>
+        // The bound of the test itself: without the one under test it would never end.
+        runToReport.mock.calls.length > 6
+          ? Promise.resolve(verificationReport("passed"))
+          : Promise.reject(new WorkspaceTrustRequiredError("worktree-manifest-drift")),
+      );
+      const facade = verificationFacade({
+        runToReport,
+        scriptTrustFor: trustRefusedThenGranted(() => true),
+        requestOperatorDecision: (): void => undefined,
+        records: [],
+      });
+      const pending = facade.execute(verificationCall("unguarded-bound"));
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(pending).resolves.toMatchObject({ status: "failed" });
+      expect(runToReport).toHaveBeenCalledTimes(4);
+    });
+
+    it("takes an answer given just before the wait ends", async () => {
+      const f = waitingCheck(undefined);
+      const pending = f.facade.execute(verificationCall("unguarded-last-look"));
+      await vi.advanceTimersByTimeAsync(SCRIPT_TRUST_WAIT_CEILING_MS - 1);
+      answerUnguardedChoice({ subject: "check", decision: "allow", runId: RUN });
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toMatchObject({ status: "completed" });
+      expect(f.announced.at(-1)).toMatchObject({ outcome: "accepted" });
+    });
+
+    it("takes the question away when the run stops while it is open", async () => {
+      const f = waitingCheck(undefined);
+      const stop = new AbortController();
+      const pending = f.facade.execute({
+        ...verificationCall("unguarded-stopped"),
+        signal: stop.signal,
+      });
+      await vi.advanceTimersByTimeAsync(600);
+      stop.abort();
+      await vi.advanceTimersByTimeAsync(600);
+      await expect(pending).resolves.not.toMatchObject({ status: "completed" });
+      expect(f.runToReport).toHaveBeenCalledOnce();
+      expect(f.announced.at(-1)).toMatchObject({ outcome: "stopped" });
+      expect(f.log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
+        correlationId: RUN,
+        extra: { reason: "cancelled" },
+      });
+      expect(openUnguardedCheckReason(RUN)).toBeUndefined();
+    });
+
+    it("does not ask when another run's yes arrived meanwhile", async () => {
+      vi.useFakeTimers();
+      const asked = vi.fn();
+      const runToReport = vi
+        .fn(() => Promise.resolve(verificationReport("passed")))
+        .mockImplementationOnce(() => {
+          allowUnguardedForTest("check");
+          return Promise.reject(new UnguardedCheckChoiceError("spawn-refused"));
+        });
+      const facade = verificationFacade({
+        runToReport,
+        requestOperatorDecision: asked,
+        records: [],
+      });
+      await expect(
+        facade.execute(verificationCall("unguarded-answered-elsewhere")),
+      ).resolves.toMatchObject({ status: "completed" });
+      expect(asked).not.toHaveBeenCalled();
+    });
+
+    it("can ask for script trust, the sandbox and script trust on the host in one check", async () => {
+      vi.useFakeTimers();
+      let granted = false;
+      let worktreeTrusted = false;
+      const asked: string[] = [];
+      const runToReport = vi.fn(() => {
+        if (!worktreeTrusted)
+          return Promise.reject(new WorkspaceTrustRequiredError("worktree-manifest-drift"));
+        if (!unguardedAllowed("check"))
+          return Promise.reject(new UnguardedCheckChoiceError("spawn-refused"));
+        return granted
+          ? Promise.resolve(verificationReport("passed"))
+          : Promise.reject(new WorkspaceTrustRequiredError("root-not-trusted", "host"));
+      });
+      const facade = verificationFacade({
+        runToReport,
+        scriptTrustFor: trustRefusedThenGranted(
+          () => granted || (worktreeTrusted && asked.length < 3),
+        ),
+        requestOperatorDecision: (decision, outcome): void => {
+          if (outcome !== undefined) return;
+          asked.push(decision);
+          if (decision === "run-without-sandbox")
+            answerUnguardedChoice({ subject: "check", decision: "allow", runId: RUN });
+          else if (worktreeTrusted) granted = true;
+          else worktreeTrusted = true;
+        },
+        records: [],
+      });
+      const pending = facade.execute(verificationCall("unguarded-then-trust"));
+      await vi.advanceTimersByTimeAsync(1_200);
+      await expect(pending).resolves.toMatchObject({ status: "completed" });
+      expect(asked).toEqual([
+        "workspace-script-trust",
+        "run-without-sandbox",
+        "workspace-script-trust",
+      ]);
+      expect(runToReport).toHaveBeenCalledTimes(4);
+    });
+  });
+
+  // The wait's own settled line says only `unavailable`. What broke the look has to be readable too.
+  it("records why the script trust could not be read, once for the whole wait", async () => {
+    vi.useFakeTimers();
+    let looks = 0;
+    const records: ServerDiagnosticRecord[] = [];
+    const facade = verificationFacade({
+      runToReport: () => Promise.reject(new WorkspaceTrustRequiredError("worktree-manifest-drift")),
+      scriptTrustFor: (): ScriptTrustDecision => {
+        looks += 1;
+        if (looks < 3) return { trusted: false, refusal: "worktree-manifest-drift" };
+        throw new TypeError("PRIVATE_WORKSPACE_PATH_SENTINEL");
+      },
+      requestOperatorDecision: () => undefined,
+      records,
+    });
+    const pending = facade.execute(verificationCall("verification-trust-unreadable"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(pending).resolves.toMatchObject({ status: "failed" });
+    expect(looks).toBe(3);
+    expect(records.filter(({ code }) => code === "operator-decision-unreadable")).toEqual([
+      expect.objectContaining({
+        correlationId: "run-verification-3",
+        operation: "coding-runtime.verification",
+        errorClass: "TypeError",
+        frames: expect.any(Array) as unknown,
+      }),
+    ]);
+    expect(JSON.stringify(records)).not.toContain("PRIVATE_WORKSPACE_PATH_SENTINEL");
   });
 
   // Owner review, PR #3452: the invocation's ceilings run from admission, the wait's clock used to
@@ -6852,7 +7863,7 @@ describe("verification waiting on the operator's package-script trust decision",
   // so waiting on it would hold the run for the full ceiling with nothing to decide.
   it("settles unavailable rather than waiting when the decision cannot be read", async () => {
     vi.useFakeTimers();
-    const outcome = waitForWorkspaceScriptTrust(() => undefined);
+    const outcome = waitForWorkspaceScriptTrust(() => undefined, vi.fn());
     await vi.advanceTimersByTimeAsync(600);
     await expect(outcome).resolves.toBe("unavailable");
   });
@@ -6863,13 +7874,15 @@ describe("verification waiting on the operator's package-script trust decision",
   it("settles unavailable and releases its timers when the probe throws", async () => {
     vi.useFakeTimers();
     let probes = 0;
+    const failures = vi.fn();
     const outcome = waitForWorkspaceScriptTrust((): { readonly trusted: boolean } => {
       probes += 1;
       throw new Error("workspace resolver failed closed");
-    });
+    }, failures);
     await expect(outcome).resolves.toBe("unavailable");
     await vi.advanceTimersByTimeAsync(5_000);
     expect(probes).toBe(1);
+    expect(failures).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -6880,17 +7893,19 @@ describe("verification waiting on the operator's package-script trust decision",
   it("settles unavailable when a probe fired by the interval throws", async () => {
     vi.useFakeTimers();
     let probes = 0;
+    const failures = vi.fn();
     const outcome = waitForWorkspaceScriptTrust((): { readonly trusted: boolean } => {
       probes += 1;
       if (probes === 1) return { trusted: false };
       throw new Error("workspace resolver failed closed");
-    });
+    }, failures);
     expect(probes).toBe(1);
 
     await vi.advanceTimersToNextTimerAsync();
 
     await expect(outcome).resolves.toBe("unavailable");
     expect(probes).toBe(2);
+    expect(failures).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -6900,6 +7915,7 @@ describe("verification waiting on the operator's package-script trust decision",
     const controller = new AbortController();
     const outcome = waitForWorkspaceScriptTrust(
       () => ({ trusted: false, refusal: "worktree-manifest-drift" }),
+      vi.fn(),
       controller.signal,
     );
     controller.abort();
@@ -6912,6 +7928,7 @@ describe("verification waiting on the operator's package-script trust decision",
 // The runner returns its report beside the orchestrator's failure output (ADR-0126 D3); these
 // doubles produce the report and the helper wraps it in the outcome the port actually consumes, so
 // a fixture that only cares about the report keeps saying exactly that.
+// Like the runner, it tells when the plan starts, unless the fixture ends before that.
 type ReportRunner = (
   input: VerificationRunInput,
   signal: AbortSignal,
@@ -6920,30 +7937,33 @@ type ReportRunner = (
 function outcomeRunner(
   runToReport: ReportRunner,
   failureOutput: readonly VerificationStepOutput[] = [],
+  ran: { readonly packageDir?: string; readonly startsNothing?: true } = {},
 ): VerificationRunnerManager["runToReport"] {
-  return async (input, signal) => ({
-    report: await runToReport(input, signal),
-    failureOutput,
-  });
+  const { startsNothing, ...resolved } = ran;
+  return async (input, signal) => {
+    if (startsNothing === undefined) input.onPlanStart?.();
+    return { report: await runToReport(input, signal), failureOutput, ...resolved };
+  };
 }
 
 function verificationRunnerOptions(options: {
   readonly runToReport: ReportRunner;
   readonly scriptTrustFor?: VerificationRunnerManager["scriptTrustFor"];
   readonly requestOperatorDecision?: (
-    decision: CodingWorkbenchOperatorDecision,
+    decision: CodingWorkbenchEventDecision,
     outcome?: CodingWorkbenchAuxiliaryStatus,
   ) => void;
   // #3452: the orchestrator's redacted output tail(s) the port hands back beside the report
   // (ADR-0126 D3). Defaulted to none, exactly as before, so only a test that cares provides one.
   readonly failureOutput?: readonly VerificationStepOutput[];
+  readonly ran?: Parameters<typeof outcomeRunner>[2];
 }): Pick<
   Parameters<typeof createProductionManagedWorktreeToolFacade>[0],
   "verificationRunner" | "requestOperatorDecision"
 > {
   return {
     verificationRunner: {
-      runToReport: outcomeRunner(options.runToReport, options.failureOutput),
+      runToReport: outcomeRunner(options.runToReport, options.failureOutput, options.ran),
       scriptTrustFor:
         options.scriptTrustFor ??
         ((): ScriptTrustDecision => ({ trusted: true, basis: "repository" })),
@@ -6990,14 +8010,16 @@ function verificationFacade(options: {
   readonly requestStageApproval?: (proposalId: string) => void;
   readonly log?: ServerLogEvent[];
   readonly events?: CodingWorkbenchRuntimeEvent[];
+  readonly onRuntimeEvent?: (event: CodingWorkbenchRuntimeEvent) => void;
   readonly ciObservationService?: CiObservationService;
   readonly runToReport: ReportRunner;
   readonly scriptTrustFor?: VerificationRunnerManager["scriptTrustFor"];
   readonly requestOperatorDecision?: (
-    decision: CodingWorkbenchOperatorDecision,
+    decision: CodingWorkbenchEventDecision,
     outcome?: CodingWorkbenchAuxiliaryStatus,
   ) => void;
   readonly failureOutput?: readonly VerificationStepOutput[];
+  readonly ran?: Parameters<typeof outcomeRunner>[2];
   readonly workspaceRoot?: string;
   readonly toolProfile?: ProductionManagedWorktreeToolInput["toolProfile"];
   readonly effectiveMode?: ProductionManagedWorktreeToolInput["effectiveMode"];
@@ -7071,6 +8093,7 @@ function verificationFacade(options: {
       : { activityLog: { write: (event): void => void options.log?.push(event) } }),
     onRuntimeEvent: (event): void => {
       options.events?.push(event);
+      options.onRuntimeEvent?.(event);
     },
   });
 }
@@ -7177,6 +8200,8 @@ const GOVERNED_RUN_ID = "run-governed-3625";
 // released by full-access policy.
 function governedCommitFacade(options: {
   readonly service: VerifiedCommitService;
+  readonly runtimeGitService?: RuntimeGitService;
+  readonly draftDeliveryService?: DraftDeliveryService;
   readonly approvals: ReturnType<typeof createCodingToolApprovalBridge>;
   readonly requestCommitApproval: (proposalId: string) => void;
   readonly activityLog: ServerLogEvent[];
@@ -7184,6 +8209,12 @@ function governedCommitFacade(options: {
   const envelope = governedEnvelope();
   return createProductionManagedWorktreeToolFacade({
     verifiedCommitService: options.service,
+    ...(options.runtimeGitService === undefined
+      ? {}
+      : { runtimeGitService: options.runtimeGitService }),
+    ...(options.draftDeliveryService === undefined
+      ? {}
+      : { draftDeliveryService: options.draftDeliveryService }),
     requestCommitApproval: options.requestCommitApproval,
     approvalProofVerifier: options.approvals,
     authority: {

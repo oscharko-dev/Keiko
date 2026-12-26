@@ -12,7 +12,7 @@
 // routing invariant is preserved.
 
 export { KEIKO_MODEL_GATEWAY_VERSION } from "./version.js";
-export { ReasoningHistoryUnavailableError } from "./reasoning-history.js";
+export type { ReasoningDemandStore } from "./reasoning-history.js";
 // The one projection every tool definition passes on its way to an OpenAI-compatible provider.
 
 export type {
@@ -41,6 +41,7 @@ export type {
   RealtimeAuthMode,
   NormalizedResponse,
   NormalizedToolCall,
+  HostCertificate,
   OutboundHttpEgressConfig,
   ProviderAdapter,
   ResponseFormat,
@@ -137,6 +138,7 @@ export {
   normalizeApiKeyHeaderName,
   parseGatewayConfig,
   resolveOutboundHttpEgressConfig,
+  withHostCertificates,
   resolvePrDescriptionBrandingFromConfig,
   toolCallingConfigurationFingerprint,
   toSafeObject,
@@ -316,6 +318,7 @@ export {
   MalformedToolCallError,
   ModelRefusalError,
   ProviderError,
+  ProviderOutputExhaustedError,
   RateLimitError,
   TimeoutError,
   CallerDeadlineError,

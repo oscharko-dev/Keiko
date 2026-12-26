@@ -1,3 +1,5 @@
+import type { CodingHistoryStore } from "./codingHistory.js";
+import { isolateCodingHistory } from "./codingHistoryIsolation.js";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -297,6 +299,18 @@ describe("Coding History on the existing conversation store", () => {
     expect(page?.truncated).toBe(false);
   });
 
+  it("reads no recorded question of a coding task through the chat store (#4885)", () => {
+    const listCutQuestions = vi.fn(() => []);
+    const isolated = isolateCodingHistory(
+      { listCutQuestions } as unknown as UiStore,
+      { get: (id: string) => (id === "coding" ? {} : undefined) } as unknown as CodingHistoryStore,
+    );
+    expect(isolated.listCutQuestions("coding", "row")).toEqual([]);
+    expect(listCutQuestions).not.toHaveBeenCalled();
+    isolated.listCutQuestions("chat", "row");
+    expect(listCutQuestions).toHaveBeenCalledWith("chat", "row");
+  });
+
   it("retains messages across completion and reopening without duplicating captured output", () => {
     const history = codingHistory();
     const task = history.create({
@@ -361,6 +375,9 @@ describe("Coding History on the existing conversation store", () => {
     history.append(task.id, "run-first", "msg_native_user", "user", "Fix the failing test");
     history.append(task.id, "run-first", "msg_native_answer", "assistant", "Fixed.");
     history.bindRun(task.id, "run-second");
+    expect(history.runBefore("run-second")).toBe("run-first");
+    expect(history.runBefore("run-first")).toBeUndefined();
+    expect(history.runBefore("run-unknown")).toBeUndefined();
     history.append(task.id, "run-second", "intent", "user", "Now add a test");
     history.append(task.id, "run-second", "msg_second_user", "user", "Now add a test");
     // The words of ANOTHER run's intent, sent in this run, are the operator's own message.

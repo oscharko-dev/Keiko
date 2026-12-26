@@ -59,3 +59,12 @@ describe("ApiError for a browser that is no longer connected", () => {
     expect(isBrowserSessionWait(undefined)).toBe(false);
   });
 });
+
+describe("isBrowserSessionWait", () => {
+  it("looks behind a read that wraps its failure", () => {
+    expect(isBrowserSessionWait(new Error("read failed", { cause: refused() }))).toBe(true);
+    expect(isBrowserSessionWait(new Error("read failed", { cause: new Error("disk") }))).toBe(
+      false,
+    );
+  });
+});

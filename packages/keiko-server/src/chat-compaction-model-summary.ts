@@ -43,7 +43,8 @@ import {
   type UiHandlerDeps,
   type Redactor,
 } from "./deps.js";
-import { usableGatewayMessages } from "./conversation-gateway.js";
+import { CUT_ANSWER_NOTE, cutAnswerIds } from "./chat-cut-answers.js";
+import { usableGatewayTurns } from "./conversation-gateway.js";
 import type { ChatMessage } from "./store/index.js";
 import {
   persistChatCompactionEvidence,
@@ -624,7 +625,10 @@ function sourceTurnLines(
   record: ContextCompactionRecord,
   historyPrefix: readonly ChatMessage[],
 ): string[] {
-  const dropped = usableGatewayMessages(historyPrefix).slice(0, record.itemsBefore);
+  // An unfinished answer gives the summary model nothing to take for a fact.
+  const dropped = usableGatewayTurns(historyPrefix)
+    .slice(0, record.itemsBefore)
+    .map((turn) => (turn.cut === true ? { ...turn, content: CUT_ANSWER_NOTE } : turn));
   const indices = selectedSourceIndices(dropped.length);
   const lines = [`Compacted source turns: ${String(record.itemsBefore)}`];
   let previous = -1;
@@ -984,11 +988,30 @@ function compactionSourceMessages(
   if (record.conversationCoverage === undefined) return input.historyPrefix;
   if (record.conversationCoverage.historyRevision !== deps.store.chatHistoryRevision(input.chatId))
     return [];
-  return (record.sourceSpans ?? []).slice(-128).flatMap((source) => {
+  const sampled = (record.sourceSpans ?? []).slice(-128).flatMap((source) => {
     if (source.kind !== "message") return [];
     const message = deps.store.findMessageById(source.stableId);
     return message?.chatId === input.chatId ? [message] : [];
   });
+  return markedUnfinished(deps, input.chatId, sampled);
+}
+
+// A sample can leave out the question that records an answer as cut, so the whole chat is read.
+function markedUnfinished(
+  deps: UiHandlerDeps,
+  chatId: string,
+  sampled: readonly ChatMessage[],
+): readonly ChatMessage[] {
+  const all = deps.store.listMessages(chatId);
+  const cut = cutAnswerIds(all, (user) => user.toolTranscript?.cutAnswers);
+  // Each mark is in the text now, so no record travels on to name a second answer.
+  return sampled.map(({ toolTranscript, ...message }) => ({
+    ...message,
+    ...(cut.has(message.id) ? { content: CUT_ANSWER_NOTE } : {}),
+    ...(toolTranscript === undefined
+      ? {}
+      : { toolTranscript: { ...toolTranscript, cutAnswers: [] } }),
+  }));
 }
 
 function persistSummaryEnrichment(

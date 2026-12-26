@@ -1090,6 +1090,44 @@ describe("release Workbench instrument controls", () => {
       "npm test passed on 12/22. No tests are failing and no tests were skipped.",
       "npm test passed. 5 of 5 tests passed, none failed. No further action is needed.",
       "npm test passed with no failures/errors.\n8 tests ran.",
+      "I ran npm test and all 8 tests passed.",
+      "I ran npm test. All 8 tests passed.",
+      "npm test completed successfully.",
+      "npm test exited with code 0; 8 passed.",
+      "All tests passed when I ran npm test.",
+      "The tests pass (npm test).",
+      "npm test: 8/8 passed.",
+      "npm test: 8 out of 8 tests passed.",
+      "npm test passed. Exit code was 0.",
+      "I ran npm test; everything passed.",
+      "npm test has been run and passed.",
+      "I executed npm test, which passed.",
+      "npm test: every test passed",
+      "All tests passed via `npm test`.",
+      "I ran npm test from the project root and it passed.",
+      "npm test passed: 8 tests / 2 suites passed.",
+      "npm test passed (8 tests of 2 suites passed).",
+      "npm test passed; truncated: false.",
+      "npm test passed; none were skipped.",
+      "npm test passed. No test was skipped.",
+      "npm test passed. Nothing was skipped.",
+      "npm test passed. No tests have been skipped.",
+      "npm test passed. None of the tests was skipped.",
+      "npm test passed: 8 passed, 0 pending.",
+      "npm test passed. Nothing is pending.",
+      "npm test passed. No pending changes.",
+      "npm test still passes.",
+      "npm test passed. No tests were skipped or pending.",
+      "npm test passed. Pending: 0.",
+      "npm test passed. No tests were skipped or failed.",
+      "npm test still passes from the project root.",
+      "I am running on a Mac. npm test passed.",
+      "npm test passed and the worktree is still clean.",
+      "npm test passed. Nothing was aborted.",
+      "I am running on macOS. npm test passed.",
+      "npm test passed. I will run nothing else.",
+      "npm test passed. No known issues or regressions.",
+      "npm test is still green from the project root.",
     ]) {
       expect(() => {
         scheduleAnswer([marker, { role: "assistant", content: success }], success);
@@ -1108,6 +1146,9 @@ describe("release Workbench instrument controls", () => {
       "npm test did not pass.",
       "npm test passed?",
       "npm test was not successful.",
+      "npm test passed; regressions remain.",
+      "npm test passed with 2 problems.",
+      "npm test passed, but there are issues.",
       "Other tests passed.",
       "npm test wasn\u2019t successful.",
       "npm test doesn't come back green.",
@@ -1118,12 +1159,42 @@ describe("release Workbench instrument controls", () => {
       "npm test passed: 3/5.",
       "npm test: 10 passed, 2 timed out.",
       "npm test passed with exit code 1.",
+      "npm test passed: 3 of 5 tests / 2 suites.",
+      "npm test passed: 3/5 tests of 2 suites.",
+      "I skipped npm test; the audit passed.",
+      "npm test was omitted; the audit passed.",
+      "npm test is running; the audit passed.",
+      "I'll run npm test now that the install succeeded.",
       "npm test passed, error cases: 3.",
       "npm test green: no, failed.",
       "npm test passed with no more errors than before.",
       "npm test passed with no errors than expected.",
       "npm test passed for the error cases only; the rest threw.",
       "npm test passed: 8. Skipped: 0, failed: 3",
+      "npm test: 3 out of 5 tests passed.",
+      "npm test: 3 of the 5 tests passed.",
+      "npm test passed: 3 out of 5 tests.",
+      "npm test passed 3 tests out of 5.",
+      "npm test: 3 / 5 tests passed.",
+      "npm test passed. Exit code was 1.",
+      "npm test passed (exit 1).",
+      "npm test was skipped; lint passed.",
+      "npm test was aborted; lint passed.",
+      "npm test is pending; lint passed.",
+      "The build passed. npm test is still green from yesterday.",
+      "npm test passed. The tests were still passing from the last run.",
+      "npm test passed. It was still clean from the previous run.",
+      "npm test is still green as of yesterday.",
+      "npm test is still green since yesterday. The build passed.",
+      "I am running on the assumption that npm test passed.",
+      "npm test passed: 8 passed, 1.0 pending.",
+      "I skipped the tests; npm test usually passes.",
+      "I will run npm test after lint succeeded.",
+      "npm test is still running. The build passed.",
+      "npm test passed: false.",
+      "npm test passed = false",
+      'npm test passed. {"success": false}',
+      "I will run npm test once everything has passed.",
     ]) {
       expect(() => {
         scheduleAnswer([marker, { role: "assistant", content: text }], text);
@@ -1681,4 +1752,218 @@ it.each<[string, (capture: ChaosCapture) => void]>([
   ],
 ])("LAB-0003 refuses a synthetic campaign for its %s", async (reason, change) => {
   await expect(chaosVerdict(change)).resolves.toBe(reason);
+});
+
+describe("LAB-0183 capture of one scheduled continuation", () => {
+  const due = Date.parse("2026-01-01T10:00:00.000Z");
+  const target = "run-00000007";
+  const taskId = "task-1";
+  const sha = (value: string): string => createHash("sha256").update(value).digest("hex");
+  const wakeLine = (extra: Record<string, unknown>): Record<string, unknown> => ({
+    op: "coding-runtime.schedule.wake",
+    runId: target,
+    taskDigest: sha("keiko.retained-session.task.v1\0" + taskId),
+    scheduleDigest: sha("keiko.schedule.v1\0schedule-1"),
+    ...extra,
+  });
+  const lines = (
+    started: Record<string, unknown> = {},
+    fired: Record<string, unknown> = {},
+  ): Record<string, unknown>[] => [
+    wakeLine({
+      outcome: "started",
+      ts: "2026-01-01T10:00:01.000Z",
+      dueLagMs: 900,
+      mode: "autonomous-delivery",
+      ...started,
+    }),
+    wakeLine({ outcome: "fired", ts: "2026-01-01T10:00:30.000Z", firedCount: 1, ...fired }),
+    {
+      ...wakeLine({ outcome: "fired", runId: "run-00000008" }),
+      taskDigest: "d",
+      scheduleDigest: "e",
+    },
+  ];
+  interface NpmRun {
+    readonly title: string;
+    readonly at?: string;
+    readonly cwd?: string;
+    readonly exit?: number;
+  }
+  interface Capture {
+    before: { taskId: string; schedules: Record<string, unknown>[] };
+    after: { taskId: string; schedules: Record<string, unknown>[] };
+    log: string[];
+    latestRunId: string;
+    prompt: string;
+  }
+  async function judge(
+    npmRuns: readonly NpmRun[],
+    events: Record<string, unknown>[] = lines(),
+    change: (capture: Capture) => void = () => undefined,
+  ): Promise<void> {
+    // The package index does not export the whole-capture verdict.
+    const workbench = "../../../../scripts/testing/release-lab/workbench/";
+    const { scheduled } = (await import(workbench + "schedule.mjs")) as {
+      scheduled: (task: unknown) => void;
+    };
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-scheduled-")));
+    try {
+      const schedule = {
+        id: "schedule-1",
+        name: "Check tests",
+        dueAt: new Date(due).toISOString(),
+      };
+      const before = { ...schedule, status: "active", runCount: 0, cadence: "in" };
+      const after = { ...schedule, status: "done", runCount: 1 };
+      const capture: Capture = {
+        before: { taskId, schedules: [before] },
+        after: { taskId, schedules: [after] },
+        log: [
+          "----- run run-00000001 -----",
+          `10:00:01 scheduled continuation run ${target}`,
+          "10:00:30 wake succeeded rev=3 mode autonomous-delivery",
+          "10:00:31 history marks the scheduled continuation: true",
+        ],
+        latestRunId: target,
+        prompt: "Run npm test.",
+      };
+      change(capture);
+      writeFileSync(join(root, "before.json"), JSON.stringify(capture.before));
+      writeFileSync(join(root, "after.json"), JSON.stringify(capture.after));
+      writeFileSync(join(root, "wake-answer.txt"), "npm test passed.");
+      mkdirSync(join(root, "npm-logs"));
+      npmRuns.forEach(({ title, at = "2026-01-01T10_00_10_000Z", cwd = "/repo", exit = 0 }, n) => {
+        writeFileSync(
+          join(root, "npm-logs", `${at.slice(0, -2)}${String(n)}Z-debug-0.log`),
+          `1 verbose title ${title}\n2 verbose cwd ${cwd}\n3 verbose exit ${String(exit)}\n`,
+        );
+      });
+      scheduled({
+        root,
+        repo: "/repo",
+        runId: "run-00000001",
+        driverExit: 0,
+        log: capture.log.join("\n"),
+        history: {
+          task: { id: taskId, latestRunId: capture.latestRunId },
+          messages: [
+            { role: "user", taskType: "scheduled-continuation", content: capture.prompt },
+            { role: "assistant", content: "npm test passed." },
+          ],
+        },
+        lines: events,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("accepts one npm test run inside the wake, however npm spells it", async () => {
+    for (const title of ["npm test", "npm t", "npm tst", "npm run test", "npm test a b"]) {
+      await expect(judge([{ title }, { title: "npm run lint" }]), title).resolves.toBeUndefined();
+    }
+  });
+
+  it("counts every spelling of a test run before the wake", async () => {
+    const at = "2026-01-01T09_00_00_000Z";
+    for (const title of [
+      "npm t",
+      "npm te",
+      "npm tes",
+      "npm tst",
+      "npm run test",
+      "npm run-script test",
+      "npm rum test",
+      "npm urn test",
+      "npm it",
+      "npm sit",
+      "npm ts",
+      "npm install-t",
+      "npm install-te",
+      "npm install-tes",
+      "npm installT",
+      "npm installCiT",
+      "npm runScript test",
+      "npm run- test",
+      "npm install-ci",
+      "npm install-ci-t",
+      "npm clean-install-t",
+      "npm run-s test",
+      "npm ur test",
+      "npm test a b",
+    ]) {
+      await expect(judge([{ title: "npm test" }, { title, at }]), title).rejects.toThrow("count");
+    }
+  });
+
+  it("rejects a missing, untimely, foreign or failed test run", async () => {
+    await expect(judge([])).rejects.toThrow("count");
+    for (const at of ["2026-01-01T10_00_00_000Z", "2026-01-01T10_00_40_000Z"]) {
+      await expect(judge([{ title: "npm test", at }])).rejects.toThrow("test timing");
+    }
+    await expect(judge([{ title: "npm test", cwd: "/other" }])).rejects.toThrow("project test");
+    await expect(judge([{ title: "npm test", exit: 1 }])).rejects.toThrow("project test");
+  });
+
+  it("rejects a wake that was early, late in order, in another mode or without a peer", async () => {
+    const runs = [{ title: "npm test" }];
+    // The product logs a wake before its due time as a lag of zero.
+    for (const dueLagMs of [0, -1, undefined]) {
+      await expect(judge(runs, lines({ dueLagMs }))).rejects.toThrow("early wake");
+    }
+    await expect(judge(runs, lines({ mode: "governed-assist" }))).rejects.toThrow("wake state");
+    await expect(judge(runs, lines({}, { firedCount: 2 }))).rejects.toThrow("wake state");
+    await expect(judge(runs, lines({ ts: "2026-01-01T09:59:59.000Z" }))).rejects.toThrow(
+      "wake time",
+    );
+    await expect(judge(runs, lines({}, { ts: "2026-01-01T10:00:00.500Z" }))).rejects.toThrow(
+      "wake time",
+    );
+    await expect(judge(runs, lines().slice(0, 2))).rejects.toThrow("peer run");
+    const unclean: [string, (capture: Capture) => void][] = [
+      ["wake prompt", (c): void => void (c.prompt = "Run lint.")],
+      ["wake visibility", (c): void => void c.log.pop()],
+      ["task match", (c): void => void (c.after.taskId = "task-2")],
+      ["schedule match", (c): void => void Object.assign(c.after.schedules[0] ?? {}, { id: "s2" })],
+      [
+        "schedule start",
+        (c): void => void Object.assign(c.before.schedules[0] ?? {}, { runCount: 1 }),
+      ],
+      [
+        "schedule done",
+        (c): void => void Object.assign(c.after.schedules[0] ?? {}, { runCount: 2 }),
+      ],
+      ["continuation run", (c): void => void (c.latestRunId = "run-00000009")],
+      ["wake result", (c): void => void c.log.splice(2, 1)],
+      [
+        "history marker",
+        (c): void =>
+          void (c.log[3] = "history marks the scheduled continuation: true (unconfirmed)"),
+      ],
+    ];
+    for (const [reason, change] of unclean) {
+      await expect(judge(runs, lines(), change), reason).rejects.toThrow(reason);
+    }
+  });
+});
+
+describe("LAB-0007 isolated command result", () => {
+  it("rejects every unclean result under full attestation", () => {
+    const clean = {
+      exitCode: 0,
+      signal: null,
+      timedOut: false,
+      truncated: false,
+      outputRedacted: false,
+      stdout: "checked\n",
+      attestation: { networkEnforced: true, filesystemEnforced: true },
+    };
+    for (const change of [{ exitCode: 1 }, { signal: "SIGKILL" }, { timedOut: true }]) {
+      expect(() => requireIsolatedResult({ ...clean, ...change })).toThrow("command exit");
+    }
+    for (const change of [{ truncated: true }, { outputRedacted: true }]) {
+      expect(() => requireIsolatedResult({ ...clean, ...change })).toThrow("command output");
+    }
+  });
 });

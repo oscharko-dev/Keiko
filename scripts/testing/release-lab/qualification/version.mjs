@@ -66,6 +66,8 @@ function addBuiltFiles(hash, root, dir) {
     a.name < b.name ? -1 : a.name === b.name ? 0 : 1,
   )) {
     const file = dir + "/" + entry.name;
+    // A linked directory would otherwise be left out of the digest without a word.
+    if (entry.isSymbolicLink()) throw new Error("non-file release lab source");
     if (entry.isDirectory()) addBuiltFiles(hash, root, file);
     else if (/\.(?:js|json)$/u.test(entry.name)) addFile(hash, root, file);
   }

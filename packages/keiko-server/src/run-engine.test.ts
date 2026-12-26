@@ -629,6 +629,47 @@ describe("applyRun — verification egress probe threading", () => {
     expect(typeof capturedDeps?.verificationStepScope).toBe("function");
   });
 
+  it.each(["unit-test-generation", "bug-investigation"])(
+    "hands a dispatched %s run's cancellation to the wait for its workspace",
+    async (kind) => {
+      vi.resetModules();
+      const scopeSignals: (AbortSignal | undefined)[] = [];
+      const actual = await vi.importActual<typeof import("./editor/verificationExecution.js")>(
+        "./editor/verificationExecution.js",
+      );
+      vi.doMock("./editor/verificationExecution.js", () => ({
+        ...actual,
+        workflowVerificationStepScope: (
+          ...args: Parameters<typeof actual.workflowVerificationStepScope>
+        ): ReturnType<typeof actual.workflowVerificationStepScope> => {
+          scopeSignals.push(args[1]);
+          return actual.workflowVerificationStepScope(...args);
+        },
+      }));
+      try {
+        const { startRun: start } = await import("./run-engine.js");
+        const request = ok(
+          parseRunRequest(
+            JSON.stringify({
+              workflowId: kind,
+              modelId: "m",
+              input:
+                kind === "unit-test-generation"
+                  ? { workspaceRoot, target: { kind: "file", filePath: "src/a.ts" } }
+                  : { workspaceRoot, report: { description: "it breaks" } },
+            }),
+          ),
+        );
+        const { runId } = start({ request, model: REJECT_MODEL, registry }, (value) => value);
+        registry.get(runId)?.cancel();
+        expect(scopeSignals.map((signal) => signal?.aborted)).toEqual([true]);
+        await waitForTerminal(runId);
+      } finally {
+        vi.doUnmock("./editor/verificationExecution.js");
+      }
+    },
+  );
+
   it("threads the replayed run's own runId into a probe failure during apply", async () => {
     // ADR-0173 D5 / g12: run-handlers.ts's gated apply path always has the run's own runId in
     // scope (RunRecord.runId); a probe failure during the replayed verify stage must carry it

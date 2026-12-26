@@ -381,3 +381,30 @@ paths = ['''^(packages/keiko-contracts/src/issuer-token-shapes(\.test)?\.ts|scri
 targetRules = ["gitlab-pat"]
 regexTarget = "line"
 regexes = ['''gl[p]at-[a-z]+([-_][a-z]+)+["`]''']
+
+[[allowlists]]
+description = "PR #5007: a synthetic correlation id passed after the constant KEY in the source-delivery test, in one immutable history commit. It is test metadata, not a credential; the generic-api-key rule reads the constant name and the id as a key. The current test names the constant STREAM_ID. Only this exact line in this one commit is exempt."
+condition = "AND"
+commits = ["bfc534e8b02435d81e123bb9cababab8f2c6a6cc"]
+paths = ['''^packages/keiko-server/src/chat-source-delivery\.test\.ts$''']
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?[ \t]*recordSourceDelivery\(owner, KEY, "correlation-delivery-0{3}1", POD, 3\);[ \t]*$''']
+
+[[allowlists]]
+description = "PR #5007: a made-up first line of a PKCS#8 block in the masking test of the edit text, in one immutable history commit. It is no usable key; the current test joins it from two parts. Only this line in this one commit is exempt."
+condition = "AND"
+commits = ["f386b8a3ca4f07dcd09b1fa01853c44d0974f235"]
+paths = ['''^packages/keiko-server/src/coding-runtime/opencodeNativeEditText\.test\.ts$''']
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?const KEY_LINE = "MIIEvQIBADANBgkqhkiG9w0BAQ[A-Za-z0-9+/]+";[ \t]*$''']
+
+[[allowlists]]
+description = "PR #5007: the throwaway leaf key of the test certificate authority, generated for the certificate tests and valid for localhost only, in one immutable history commit. It protects no service; the file has moved to tests/support and writes the PEM label apart. Only this block in this file and commit is exempt."
+condition = "AND"
+commits = ["f6a8f3baf750d0c3c4922b279350ef4cf5cd4b78"]
+paths = ['''^packages/keiko-model-gateway/src/__fixtures__/testCertificateAuthority\.ts$''']
+targetRules = ["private-key"]
+regexTarget = "line"
+regexes = ['''export const TEST_CA_LEAF_KEY = .-{5}BEGIN PRIVATE KEY-{5}''']

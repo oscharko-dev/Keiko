@@ -2459,7 +2459,7 @@ async function chooseReranker(
   settings: Locator,
   request: APIRequestContext,
 ): Promise<void> {
-  const opener = settings.getByRole("button", { name: "Choose reranker" });
+  const opener = settings.getByRole("button", { name: /^Reranker: / });
   const dialog = page.getByRole("dialog", { name: "Choose reranker" });
   await opener.press("Enter");
   await expect(dialog).toBeVisible();
@@ -2504,7 +2504,7 @@ async function verifyTemporaryConnection(page: Page, settings: Locator): Promise
       settings.getByRole("status").filter({ hasText: /Choose “Edit connection” to save/iu }),
     ).toBeVisible();
     await expect(search).toHaveValue(selected);
-    await settings.getByRole("button", { name: "Choose reranker" }).click();
+    await settings.getByRole("button", { name: /^Reranker: / }).click();
     const dialog = page.getByRole("dialog", { name: "Choose reranker" });
     const ranker = dialog.getByRole("combobox", { name: "Reranker" });
     const save = dialog.getByRole("button", { name: "Save reranker" });
@@ -2531,7 +2531,7 @@ async function verifyChangedModelFile(page: Page, settings: Locator): Promise<vo
   const edited = Buffer.concat([original, Buffer.from("\n")]);
   const search = settings.getByRole("combobox", { name: "Search model" });
   const selected = await search.inputValue();
-  const opener = settings.getByRole("button", { name: "Choose reranker" });
+  const opener = settings.getByRole("button", { name: /^Reranker: / });
   const dialog = page.getByRole("dialog", { name: "Choose reranker" });
   writeFileSync(path, edited);
   try {

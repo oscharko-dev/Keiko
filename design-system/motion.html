@@ -69,31 +69,95 @@
           transform: none;
         }
       }
-      .flowline {
-        width: 100%;
-        height: 60px;
-        overflow: visible;
+      /* The connection flow. One row per state; points run from the source to the chat. */
+      .flow-row {
+        display: grid;
+        grid-template-columns: 190px 420px;
+        gap: 18px;
+        align-items: center;
+        padding: 8px 0;
       }
-      .flowline path {
-        fill: none;
-        stroke: var(--accent-text);
-        stroke-width: 2.5;
-        stroke-linecap: round;
+      .flow-track {
+        position: relative;
+        width: 420px;
+        height: 24px;
+      }
+      .flow-track::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 11px;
+        height: 2px;
+        border-radius: 2px;
+        background: var(--accent-text);
+        opacity: 0.9;
+      }
+      /* While points travel, the line steps back so the direction reads. */
+      .flow-track.is-delivering::before {
+        opacity: 0.35;
+      }
+      .flow-track.is-still::before {
+        opacity: 1;
+        height: 3px;
+        top: 10.5px;
+        background: repeating-linear-gradient(
+          90deg,
+          var(--accent-text) 0 4px,
+          transparent 4px 10px
+        );
+      }
+      .flow-point {
+        position: absolute;
+        top: 9.5px;
+        left: 0;
+        width: 26px;
+        height: 5px;
+        border-radius: 4px;
+        background: linear-gradient(
+          90deg,
+          transparent,
+          color-mix(in oklch, var(--accent-text) 75%, var(--fg))
+        );
+        opacity: 0;
+      }
+      .flow-point::after {
+        content: "";
+        position: absolute;
+        right: 0;
+        top: -1px;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: color-mix(in oklch, var(--accent-text) 75%, var(--fg));
+        box-shadow: 0 0 6px var(--accent-glow);
+      }
+      .flow-chevron {
+        position: absolute;
+        top: 7px;
+        width: 8px;
+        height: 8px;
+        border-top: 2.5px solid var(--accent-text);
+        border-right: 2.5px solid var(--accent-text);
+        transform: rotate(45deg);
       }
       @media (prefers-reduced-motion: no-preference) {
-        .flowline .f {
-          stroke-dasharray: 10 8;
-          animation: mflow 0.9s linear infinite;
+        .flow-point {
+          animation: flow-point var(--travel) linear var(--delay) infinite;
         }
       }
-      @media (prefers-reduced-motion: reduce) {
-        .flowline .f {
-          stroke-dasharray: 3 6;
+      @keyframes flow-point {
+        0% {
+          transform: translateX(0);
+          opacity: 0;
         }
-      }
-      @keyframes mflow {
-        to {
-          stroke-dashoffset: -18;
+        8%,
+        92% {
+          opacity: 1;
+        }
+        100% {
+          transform: translateX(394px);
+          opacity: 0;
         }
       }
       .timing-bar {
@@ -163,8 +227,8 @@
           <h2>Durations</h2>
           <p>
             A short scale. Hover/colour shifts are near-instant; entrances are a touch slower; only
-            the data flow loops, and the one dot that says a run is working breathes, 2.4 s a
-            breath.
+            the data flow moves while data arrives, and the one dot that says a run is working
+            breathes, 2.4 s a breath.
           </p>
         </div>
         <div class="card" style="padding: 8px 24px">
@@ -198,7 +262,7 @@
               </tr>
               <tr>
                 <td class="fgw">flow</td>
-                <td class="mono">0.9s · loop</td>
+                <td class="mono">by amount</td>
                 <td><div class="timing-bar" style="width: 64px"></div></td>
                 <td>connection data-flow only</td>
               </tr>
@@ -254,27 +318,62 @@
           <div class="num">04 — THE CONNECTION FLOW</div>
           <h2>Data flow</h2>
           <p>
-            When a connected source is being read, its edge carries a flowing dash. Heavier exchange
-            flows faster and denser. Reduced-motion users get a distinct static dash instead of
-            movement.
+            The line between a source and the chat moves only while that source delivers. Points
+            always travel from the source to the chat, from whichever end the person drew the line.
+            More passages send more points, closer together and faster. Writing the answer is not
+            delivery: the line is calm then. No delivery, no movement.
+          </p>
+          <p lang="de">
+            Die Linie zwischen einer Quelle und dem Chat bewegt sich nur, solange diese Quelle
+            liefert. Die Punkte laufen immer von der Quelle zum Chat, egal von welchem Ende die
+            Linie gezogen wurde. Mehr Fundstellen: mehr Punkte, dichter und schneller. Schreibt
+            Keiko die Antwort, ist die Linie ruhig. Ohne Lieferung keine Bewegung.
           </p>
         </div>
-        <div class="card" style="padding: 26px 28px">
-          <svg
-            role="img"
-            aria-label="Data-flow connector example"
-            class="flowline"
-            viewBox="0 0 600 60"
-            preserveAspectRatio="none"
-          >
-            <path class="f" d="M10 30 H590" />
-          </svg>
-          <p class="muted-cap" style="margin-top: 14px">
-            <span class="cls">.conn-path[data-active]</span> — flowing dash + particles when active;
-            <span class="cls">[data-intensity="heavy"]</span> speeds it up. Always paired with a
-            flow tag, so it never relies on motion or colour alone.
-          </p>
-        </div>
+        <div class="card" style="padding: 18px 28px" id="flow-demo"></div>
+        <p class="muted-cap" style="margin-top: 12px">
+          Several lines move independently. A moved window drops its points. A source that could not
+          be read sends nothing; the message about it follows
+          <a href="messages.html#mapping">messages, from state to level</a>, the line itself takes
+          no warning colour. The Coding Workbench has no line.
+        </p>
+        <script>
+          (function () {
+            var rows = [
+              ["Calm · Ruhig", 0, 0, false],
+              ["Few passages · Wenig", 6, 2.4, false],
+              ["Many passages · Viel", 14, 1.3, false],
+              ["Reduced motion · Bewegung reduziert", 0, 0, true],
+            ];
+            var demo = document.getElementById("flow-demo");
+            rows.forEach(function (row) {
+              var el = document.createElement("div");
+              el.className = "flow-row";
+              var label = document.createElement("span");
+              label.className = "muted-cap";
+              label.textContent = row[0];
+              var track = document.createElement("div");
+              var state = row[3] ? " is-still" : "";
+              track.className = "flow-track" + (row[1] ? " is-delivering" : state);
+              for (var i = 0; i < row[1]; i += 1) {
+                var point = document.createElement("span");
+                point.className = "flow-point";
+                point.style.setProperty("--travel", row[2] + "s");
+                point.style.setProperty("--delay", (i * row[2]) / row[1] + "s");
+                track.appendChild(point);
+              }
+              for (var c = 0; row[3] && c < 3; c += 1) {
+                var chevron = document.createElement("span");
+                chevron.className = "flow-chevron";
+                chevron.style.left = [8, 17, 89][c] + "%";
+                track.appendChild(chevron);
+              }
+              el.appendChild(label);
+              el.appendChild(track);
+              demo.appendChild(el);
+            });
+          })();
+        </script>
       </section>
 
       <section class="sec" id="reduced">
@@ -287,8 +386,8 @@
           <div>
             When the OS requests reduced motion, the design system sets all transitions/animations
             to ~0ms and swaps looping effects for a clear static state (e.g. the flow becomes a
-            distinct dashed line). Nothing essential is conveyed by motion alone — try it via your
-            OS setting and these demos go still.
+            dashed line with three still chevrons towards the chat). Nothing essential is conveyed
+            by motion alone — try it via your OS setting and these demos go still.
           </div>
         </div>
       </section>

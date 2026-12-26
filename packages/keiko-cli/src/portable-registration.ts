@@ -27,6 +27,9 @@ import {
   type SetupStatus,
   type WindowsGenerationBinding,
 } from "./portable-shared.js";
+import { firstLinkOn, isNetworkPath } from "./launcher-paths.js";
+import { emitStatePathRefusal } from "./security-log.js";
+import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import { STAGING_OWNERSHIP_MARKER } from "./state-paths.js";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 
@@ -176,21 +179,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// Looked at without following: `existsSync` would follow a link to its target before refusing it.
+function isLink(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+}
+
 function assertRegistrationFileSafe(path: string): void {
-  if (existsSync(path) && lstatSync(path).isSymbolicLink()) {
-    throw new Error("portable install record refuses symlinked state file");
-  }
+  if (isLink(path)) throw new Error("portable install record refuses symlinked state file");
 }
 
 function assertStateDirSafe(stateDir: string): void {
-  let cursor = resolve(stateDir);
-  for (;;) {
-    if (existsSync(cursor) && lstatSync(cursor).isSymbolicLink()) {
-      throw new Error("portable install record refuses symlinked state directory");
-    }
-    const parent = dirname(cursor);
-    if (parent === cursor) return;
-    cursor = parent;
+  if (firstLinkOn(stateDir) !== undefined) {
+    throw new Error("portable install record refuses symlinked state directory");
   }
 }
 
@@ -406,8 +406,16 @@ export function writeFailedRegistration(
   });
 }
 
+// The parser below refuses a network root silently; the refusal is logged here, without the path.
+function namesNetworkRoot(raw: unknown): boolean {
+  if (!isRecord(raw) || !isRecord(raw.managedRootLocator)) return false;
+  const { path } = raw.managedRootLocator;
+  return typeof path === "string" && isNetworkPath(path);
+}
+
 export function readPortableInstallRegistration(
   stateDir: string,
+  securityLogSink?: SecurityLogSink,
 ): PortableInstallRegistration | undefined {
   if (!hasPortableInstallRegistration(stateDir)) return undefined;
   const path = join(stateDir, REGISTRATION_FILE);
@@ -417,6 +425,7 @@ export function readPortableInstallRegistration(
   // for the sibling state file.
   const raw = readJson(path);
   if (raw === undefined) return undefined;
+  if (namesNetworkRoot(raw)) emitStatePathRefusal(securityLogSink, "portable-registration", 1);
   if (isManagedRegistrationRecord(raw)) return managedRegistrationFromRecord(raw);
   if (isFailedRegistrationRecord(raw)) return failedRegistrationFromRecord(raw);
   return undefined;
@@ -439,12 +448,20 @@ export function readPortableInstallRegistration(
 // before retrying. The adoption gate downstream ("existing same-path managed install root is
 // not attested") only fires when a managed root is discoverable, which schema-invalid
 // records may not carry — so this guard is the load-bearing check for that class.
-export function isPortableInstallRegistrationCorrupt(stateDir: string): boolean {
+//
+// A refusal ends the caller's run before anything else reads the record, so a network root in it
+// leaves its line here.
+export function isPortableInstallRegistrationCorrupt(
+  stateDir: string,
+  securityLogSink?: SecurityLogSink,
+): boolean {
   if (!hasPortableInstallRegistration(stateDir)) return false;
   const path = join(stateDir, REGISTRATION_FILE);
   const raw = readJson(path);
   if (raw === undefined) return true;
-  return !isManagedRegistrationRecord(raw) && !isFailedRegistrationRecord(raw);
+  if (isManagedRegistrationRecord(raw) || isFailedRegistrationRecord(raw)) return false;
+  if (namesNetworkRoot(raw)) emitStatePathRefusal(securityLogSink, "portable-registration", 1);
+  return true;
 }
 
 export function readManagedRegistration(stateDir: string): ManagedSetupRegistration | undefined {
@@ -581,14 +598,15 @@ function parseManagedRootLocatorPath(value: unknown): string | undefined {
 }
 
 function isSafeHomeRelativeLocatorPath(value: string): boolean {
-  if (isSafeAbsoluteLocalLocatorPath(value)) return false;
+  // `C:name` is relative to the current folder of drive C, not to the home folder.
+  if (isSafeAbsoluteLocalLocatorPath(value) || /^[A-Za-z]:/u.test(value)) return false;
   return value
     .split(/[\\/]+/)
     .every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
 }
 
 function isSafeAbsoluteLocalLocatorPath(value: string): boolean {
-  return isAbsolute(value) || WINDOWS_DRIVE_ABSOLUTE_PATH.test(value);
+  return !isNetworkPath(value) && (isAbsolute(value) || WINDOWS_DRIVE_ABSOLUTE_PATH.test(value));
 }
 
 function isFailedRegistrationRecord(value: unknown): value is Record<string, unknown> {

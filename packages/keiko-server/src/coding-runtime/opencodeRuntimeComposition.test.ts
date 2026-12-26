@@ -136,6 +136,7 @@ import type { CodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepository
 import type { OperatorPluginsPort } from "./opencodeOperatorPlugins.js";
 import type { RemoteSkillsPort } from "./opencodeRemoteSkills.js";
 import { withJiraWriteReview } from "./opencodeRuntimeComposition.js";
+import { producedEditAsk } from "../test-support/native-edit-producer.js";
 import type {
   McpOAuthIssuerPort,
   OpenCodeRuntimeCompositionInput,
@@ -167,7 +168,10 @@ const OAUTH_SERVER: McpServerDefinition = {
 import { NATIVE_SESSION_LOCATION_MAX } from "./opencodeNativeSessionTree.js";
 import type { NativeWorktreeProvisionPort } from "./opencodeNativeWorktree.js";
 import type { NativeRepositoryRelayInput } from "./nativeRepositoryRelayBinding.js";
-import type { OpenCodeAgentModelCatalog } from "./opencodeNativeAgentModels.js";
+import type {
+  OpenCodeAgentModelCatalog,
+  OpenCodeRefusedAgentModels,
+} from "./opencodeNativeAgentModels.js";
 import { createProductionAcceptedInitializationAuthority } from "./productionCodingRuntimeResolver.js";
 import {
   catalogRuntimeFixture,
@@ -520,7 +524,7 @@ interface OpenCodeRuntimeCompositionModule {
         readonly occurredAt: string;
       }) => void;
       readonly clear: () => void;
-      readonly observeAgentModels?: (refusedCount: number) => void;
+      readonly observeAgentModels?: (refused: OpenCodeRefusedAgentModels) => void;
       readonly observeProjectAgents?: NonNullable<
         OpenCodeRuntimeCompositionInput["safeActivity"]
       >["observeProjectAgents"];
@@ -886,7 +890,8 @@ interface StartBridgeControl {
   };
   readonly activityLog?: ServerLogSink;
   /** The repository items admission the composition is handed (#3903). */
-  readonly repositoryItems?: CodingRuntimeRepositoryItemsPort;
+  readonly repositoryItems?: OpenCodeRuntimeCompositionInput["repositoryItems"];
+  readonly projectItemNames?: OpenCodeRuntimeCompositionInput["projectItemNames"];
   /** The operator plugin admission the composition is handed (#3903 AC2). */
   readonly operatorPlugins?: OperatorPluginsPort;
   /** The operator's remote skill sources the composition pulls (#3903 AC3). */
@@ -1276,9 +1281,15 @@ interface InstructionsCopyPort {
 }
 
 function optionalRepositoryItems(control: StartBridgeControl | undefined): {
-  readonly repositoryItems?: CodingRuntimeRepositoryItemsPort;
+  readonly repositoryItems?: OpenCodeRuntimeCompositionInput["repositoryItems"];
+  readonly projectItemNames?: OpenCodeRuntimeCompositionInput["projectItemNames"];
 } {
-  return control?.repositoryItems === undefined ? {} : { repositoryItems: control.repositoryItems };
+  return {
+    ...(control?.repositoryItems === undefined ? {} : { repositoryItems: control.repositoryItems }),
+    ...(control?.projectItemNames === undefined
+      ? {}
+      : { projectItemNames: control.projectItemNames }),
+  };
 }
 
 function optionalJiraPreflight(control: StartBridgeControl | undefined): {
@@ -4203,7 +4214,9 @@ describe("private OpenCode run control", () => {
       const text = (path: string): string =>
         readFileSync(new URL(`../../../../${path}`, import.meta.url), "utf8").replace(/\s+/gu, " ");
       const trust = text("docs/trust/what-leaves-your-machine.md");
-      expect(trust).toContain("Approved project checks can also run under your account");
+      expect(trust).toContain(
+        "Keiko asks you before a run or its project checks work under your account",
+      );
       expect(trust).not.toMatch(/Windows Workbench offers no general shell/iu);
       expect(text("docs/security-and-audit-boundaries.md")).toContain(
         "Switch to Build to edit files or request project checks",
@@ -6172,6 +6185,250 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     }
   });
 
+  it.each([
+    ["keeps", "approved", "allow"],
+    ["changes", "file-changed", "deny"],
+  ] as const)(
+    "answers an approved edit for a file that %s while the question is open with %s",
+    async (_what, outcome, effect) => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const admit = admitWith(CHARGED);
+      const fixture = await startBridgeFixture(facadeWith(admit), undefined, {
+        mode: "governed-assist",
+        runtimeEvents,
+        activityLog,
+      });
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      const file = join(workspaceRoot, "reviewed.md");
+      writeFileSync(file, "one\n");
+      try {
+        const ask = JSON.parse(
+          nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+        ) as Record<string, unknown>;
+        const answer = fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({
+            ...ask,
+            ...producedEditAsk(workspaceRoot, [
+              { file: "reviewed.md", after: "PRIVATE_CONTENT\n" },
+            ]),
+          }),
+        });
+        await vi.waitFor(() => {
+          expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(true);
+        });
+        const permission = runtimeEvents.find(
+          (event) => event.kind === "permission-requested",
+        )?.permissionRequest;
+        if (permission === undefined || Array.isArray(permission)) throw new Error("expected ask");
+        if (outcome === "file-changed") writeFileSync(file, "edited by the person\n");
+        await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, permission.requestId, "once");
+        const response = JSON.parse((await answer).body) as Record<string, unknown>;
+        expect(response).toMatchObject({ effect });
+        expect(admit).toHaveBeenCalledTimes(effect === "allow" ? 1 : 0);
+        if (effect === "deny")
+          expect(response.message).toContain("is not the one this edit was computed from");
+        const decided = activityLog.events.find(
+          (event) => event.op === "coding-runtime.native-policy.decided",
+        );
+        expect(decided).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          extra: { effect: "ask", outcome, permission: "edit" },
+        });
+        expect(JSON.stringify([runtimeEvents, activityLog.events])).not.toContain(
+          "PRIVATE_CONTENT",
+        );
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
+  it("does not ask about an edit whose file changed before the ask was handled, as after a pause", async () => {
+    const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+    const activityLog = createBufferedServerLogSink();
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "governed-assist",
+      runtimeEvents,
+      activityLog,
+    });
+    const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+    const file = join(workspaceRoot, "reviewed.md");
+    writeFileSync(file, "one\n");
+    try {
+      const ask = JSON.parse(
+        nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+      ) as Record<string, unknown>;
+      const edit = producedEditAsk(workspaceRoot, [{ file: "reviewed.md", after: "two\n" }]);
+      writeFileSync(file, "one\nedited by the person\n");
+      const response = await fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({ ...ask, ...edit }),
+      });
+      expect(JSON.parse(response.body)).toMatchObject({
+        effect: "deny",
+        message: expect.stringContaining("Read the file again") as string,
+      });
+      expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(false);
+      expect(
+        activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+      ).toMatchObject({ correlationId: FIXTURE_RUN_ID, extra: { outcome: "file-changed" } });
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("asks about the file of a session that moved, not about the one of the same name at the root", async () => {
+    const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+    const activityLog = createBufferedServerLogSink();
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "governed-assist",
+      runtimeEvents,
+      activityLog,
+    });
+    const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+    const moved = join(workspaceRoot, "packages");
+    mkdirSync(moved);
+    writeFileSync(join(workspaceRoot, "reviewed.md"), "one\n");
+    writeFileSync(join(moved, "reviewed.md"), "one\n");
+    try {
+      const ask = JSON.parse(
+        nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+      ) as Record<string, unknown>;
+      const edit = producedEditAsk(moved, [{ file: "reviewed.md", after: "two\n" }]);
+      const answer = fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({ ...ask, ...edit, directory: moved }),
+      });
+      await vi.waitFor(() => {
+        expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(true);
+      });
+      const permission = runtimeEvents.find(
+        (event) => event.kind === "permission-requested",
+      )?.permissionRequest;
+      if (permission === undefined || Array.isArray(permission)) throw new Error("expected ask");
+      // Only the file of the moved session counts for the answer.
+      writeFileSync(join(moved, "reviewed.md"), "edited by the person\n");
+      await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, permission.requestId, "once");
+      expect(JSON.parse((await answer).body)).toMatchObject({ effect: "deny" });
+      expect(
+        activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+      ).toMatchObject({ extra: { outcome: "file-changed", editRefusal: "changed" } });
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it.each([
+    ["byte-order-mark", "byte order mark"],
+    ["reindented", "Use the edit or write tool"],
+    ["unfaithful", "line by line"],
+    ["unreadable", "UTF-8"],
+    ["occupied", "one already exists"],
+  ] as const)(
+    "refuses an edit that is %s before anyone is asked, says why and logs it body-free",
+    async (editRefusal, words) => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "governed-assist",
+        runtimeEvents,
+        activityLog,
+      });
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      const bytes = editRefusal === "unreadable" ? Buffer.from([0x61, 0xff, 0x0a]) : "one\n";
+      writeFileSync(join(workspaceRoot, "reviewed.md"), bytes);
+      try {
+        const ask = JSON.parse(
+          nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+        ) as Record<string, unknown>;
+        const edit = producedEditAsk(workspaceRoot, [{ file: "reviewed.md", after: "two\n" }]);
+        const refused = {
+          "byte-order-mark": { byteOrderMark: true },
+          reindented: { reindented: true },
+          unfaithful: { patch: "@@ -1,1 +1,1 @@\n-eno\n+two\n" },
+          unreadable: {},
+          occupied: { status: "added", patch: "@@ -0,0 +1,1 @@\n+two\n" },
+        }[editRefusal];
+        const changes = edit.changes.map((change) => ({ ...change, ...refused }));
+        const patchBytes = Buffer.byteLength(changes[0]?.patch ?? "", "utf8");
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({ ...ask, ...edit, changes, patchBytes }),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({
+          effect: "deny",
+          message: expect.stringContaining(words) as string,
+        });
+        expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(false);
+        expect(
+          activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+        ).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          extra: { outcome: "nothing-to-review", editRefusal },
+        });
+        expect(JSON.stringify(activityLog.events)).not.toContain("reviewed.md");
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
+  it.each([
+    ["no-change", "reviewed.md", undefined, "does not apply"],
+    ["no-file", "missing.md", undefined, "no file to change"],
+    ["not-showable", "reviewed.md", "@@ no line numbers @@\n", "cannot be read line by line"],
+  ] as const)(
+    "refuses an edit without a readable change as %s, says why and logs it body-free",
+    async (editRefusal, file, patch, words) => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "governed-assist",
+        runtimeEvents,
+        activityLog,
+      });
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      writeFileSync(join(workspaceRoot, "reviewed.md"), "one\n");
+      try {
+        const ask = JSON.parse(
+          nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+        ) as Record<string, unknown>;
+        const change =
+          patch === undefined
+            ? {}
+            : {
+                changes: [{ file, status: "modified", patch }],
+                patchBytes: Buffer.byteLength(patch, "utf8"),
+              };
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({ ...ask, resources: [file], ...change }),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({
+          effect: "deny",
+          message: expect.stringContaining(words) as string,
+        });
+        expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(false);
+        expect(
+          activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+        ).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          extra: { outcome: "nothing-to-review", editRefusal },
+        });
+        expect(JSON.stringify(activityLog.events)).not.toContain(file);
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
   // #4271 A2: the human may take minutes; a link swapped in meanwhile must not ride the approval.
   it("re-checks the paths after the human approved, so a link swapped in while waiting is refused", async (testContext) => {
     const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
@@ -6191,7 +6448,10 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       const answer = fixture.runtime.toolBridge.handle({
         method: "POST",
         headers: new Headers(authorized),
-        body: JSON.stringify({ ...ask, resources: ["swapped.md"] }),
+        body: JSON.stringify({
+          ...ask,
+          ...producedEditAsk(workspaceRoot, [{ file: "swapped.md", after: "one\n" }]),
+        }),
       });
       await vi.waitFor(() => {
         expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(true);
@@ -6511,6 +6771,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
               agents: new Set<string>(),
               refusedAgents: [],
               withheldAgents: new Set<string>(),
+              agentModels: new Map(),
             });
           },
         },
@@ -6549,6 +6810,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
               { name: "odd", reason: "value-invalid" },
             ],
             withheldAgents: new Set<string>(),
+            agentModels: new Map(),
           }),
       };
       const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
@@ -6574,6 +6836,53 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         await fixture.stop();
       }
     });
+
+    // Windows runs on the mapped profile: before, such a run left the project's items out in silence.
+    it.each(["direct", "code-mode"] as const)(
+      "tells the armed run of the mapped %s profile what it leaves out of the project",
+      async (profile) => {
+        const observeProjectAgents = vi.fn();
+        const { port, calls } = recordingPort([]);
+        const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+          readToolProfile: () => profile,
+          repositoryItems: port,
+          projectItemNames: {
+            namesForRun: () =>
+              Promise.resolve([
+                { kind: "skill", name: "demo" },
+                ...Array.from({ length: 40 }, (_, index) => ({
+                  kind: "command" as const,
+                  name: `c${String(index)}`,
+                })),
+                { kind: "agent", name: "reviewer" },
+              ]),
+          },
+          safeActivity: {
+            arm: vi.fn(),
+            clear: vi.fn(),
+            ingest: () => true,
+            recordDrops: vi.fn(),
+            settleTool: vi.fn(),
+            observeProjectAgents,
+          },
+        });
+        try {
+          expect(calls).toHaveLength(0);
+          // One notice for all three kinds; many of one kind never push another one out.
+          expect(observeProjectAgents).toHaveBeenCalledExactlyOnceWith([
+            { name: "reviewer", reason: "unsupported" },
+            ...Array.from({ length: 32 }, (_, index) => ({
+              name: `c${String(index)}`,
+              reason: "unsupported",
+              kind: "command",
+            })),
+            { name: "demo", reason: "unsupported", kind: "skill" },
+          ]);
+        } finally {
+          await fixture.stop();
+        }
+      },
+    );
 
     it.each(["direct", "code-mode"] as const)(
       "never reaches the admission on the mapped %s profile",
@@ -7229,7 +7538,13 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       },
       configDocuments: () =>
         Promise.resolve([
-          { agents: { explore: { model: "gemma-small" }, general: { model: "openai/gpt-x" } } },
+          {
+            agents: {
+              explore: { model: "gemma-small" },
+              general: { model: "openai/gpt-x" },
+              absent: { model: "gemma-small" },
+            },
+          },
         ]),
       agentModelCatalog: () => ({
         runModelId: "gemma-large",
@@ -7264,11 +7579,15 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         correlationId: FIXTURE_RUN_ID,
         offeredModelCount: 1,
         configuredAgentCount: 1,
-        refusedAgentCount: 1,
+        refusedAgentCount: 2,
+        replacedAgentCount: 1,
       });
-      expect(JSON.stringify(bound)).not.toContain("gemma-small");
-      // U-53: the one refused override reaches the run's observer as a count, once.
-      expect(observeAgentModels).toHaveBeenCalledExactlyOnceWith(1);
+      expect(JSON.stringify(bound)).not.toMatch(/gemma|gpt-x|general/u);
+      // U-53: the run's observer learns once which agent runs on another model than it asks for.
+      expect(observeAgentModels).toHaveBeenCalledExactlyOnceWith({
+        replaced: [{ agent: "general", wanted: "openai/gpt-x", used: "gemma-large" }],
+        unusedCount: 1,
+      });
     } finally {
       await fixture.stop();
     }
@@ -10210,6 +10529,113 @@ describe("production OpenCode pending-spawn guard wiring", () => {
     expect(spawned).not.toHaveBeenCalled();
     await bridge.stop();
   });
+});
+
+it("settles an unreadable call the bridge gave up on under the id it named", async () => {
+  const settleTool = vi.fn();
+  const execute: CodingToolFacade["execute"] = () => new Promise(() => undefined);
+  const fixture = await startBridgeFixture(
+    { execute },
+    { requestDeadlineMs: 20, maxInFlight: 2 },
+    {
+      safeActivity: {
+        arm: vi.fn(),
+        clear: vi.fn(),
+        ingest: () => true,
+        recordDrops: vi.fn(),
+        beginTool: vi.fn(),
+        settleTool,
+      },
+    },
+  );
+  try {
+    await fixture.runtime.toolBridge.handle({
+      method: "POST",
+      headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+      body: JSON.stringify({ action: "edit", actionId: "ses_tool:call_slow" }),
+    });
+
+    expect(settleTool.mock.calls.map((call: readonly unknown[]) => call[0])).toMatchObject([
+      { actionId: "ses_tool:call_slow", state: "cancelled" },
+    ]);
+  } finally {
+    await fixture.stop();
+  }
+});
+
+it("settles an unreadable call whose facade failed under the id it named", async () => {
+  const settleTool = vi.fn();
+  const execute: CodingToolFacade["execute"] = () => Promise.reject(new Error("facade-down"));
+  const fixture = await startBridgeFixture(
+    { execute },
+    { requestDeadlineMs: 1_000, maxInFlight: 2 },
+    {
+      safeActivity: {
+        arm: vi.fn(),
+        clear: vi.fn(),
+        ingest: () => true,
+        recordDrops: vi.fn(),
+        beginTool: vi.fn(),
+        settleTool,
+      },
+    },
+  );
+  try {
+    await fixture.runtime.toolBridge.handle({
+      method: "POST",
+      headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+      body: JSON.stringify({ action: "edit", actionId: "ses_tool:call_thrown" }),
+    });
+
+    expect(settleTool.mock.calls.map((call: readonly unknown[]) => call[0])).toMatchObject([
+      { actionId: "ses_tool:call_thrown", state: "failed" },
+    ]);
+  } finally {
+    await fixture.stop();
+  }
+});
+
+it("settles a call whose arguments Keiko cannot take as failed, never as done", async () => {
+  const settleTool = vi.fn();
+  const execute: CodingToolFacade["execute"] = () =>
+    Promise.resolve({ status: "invalid", evidence: [] });
+  const fixture = await startBridgeFixture(
+    { execute },
+    { requestDeadlineMs: 1_000, maxInFlight: 2 },
+    {
+      safeActivity: {
+        arm: vi.fn(),
+        clear: vi.fn(),
+        ingest: () => true,
+        recordDrops: vi.fn(),
+        beginTool: vi.fn(),
+        settleTool,
+      },
+    },
+  );
+  try {
+    // The file is named without the digest the edit tool requires: nothing may be written.
+    await fixture.runtime.toolBridge.handle({
+      method: "POST",
+      headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+      body: JSON.stringify({
+        action: "edit",
+        actionId: "ses_tool:call_unparsed",
+        idempotencyKey: "unparsed-edit",
+        changeset: { patch: "", files: [{ file: "a.ts" }] },
+      }),
+    });
+
+    expect(settleTool.mock.calls.map((call: readonly unknown[]) => call[0])).toEqual([
+      expect.objectContaining({
+        actionId: "ses_tool:call_unparsed",
+        state: "failed",
+        presentation: expect.objectContaining({ failureOrigin: "invalid-arguments" }) as unknown,
+      }),
+    ]);
+  } finally {
+    await fixture.stop();
+  }
 });
 
 it("keeps real delegate admission private for duplicate and replay bridge responses", async () => {

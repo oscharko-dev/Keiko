@@ -515,7 +515,12 @@ describe("repository item admission", () => {
 
       await expect(
         port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() }),
-      ).resolves.toEqual({ agents: new Set(), refusedAgents: [], withheldAgents: new Set() });
+      ).resolves.toEqual({
+        agents: new Set(),
+        refusedAgents: [],
+        withheldAgents: new Set(),
+        agentModels: new Map(),
+      });
 
       const { event, persisted } = expectAdmissionLine(records);
       expect(event.level).toBe("warn");
@@ -708,7 +713,12 @@ describe("repository item admission", () => {
       const workspace = fakeWorkspace({
         ".opencode/agents/by-config.md": AGENT,
         ".opencode/agents/by-file.md": "---\ndisable: true\n---\nbody",
-        "opencode.json": JSON.stringify({ agent: { "by-config": { disable: true } } }),
+        "opencode.json": JSON.stringify({
+          agent: {
+            "by-config": { disable: true },
+            "off-and-restricted": { disable: true, permission: { edit: "deny" } },
+          },
+        }),
       });
       const { port } = portFor(workspace);
 
@@ -811,6 +821,50 @@ describe("repository item admission", () => {
       const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
 
       expect([...admission.withheldAgents]).toEqual(["general"]);
+    });
+
+    it("says of each admitted agent which model it names and whether it got it", async () => {
+      const agent = (model: string): string =>
+        `---\ndescription: Works\nmode: subagent\nmodel: ${model}\n---\nWork.\n`;
+      const workspace = fakeWorkspace({
+        ".opencode/agents/own.md": agent("lab/small"),
+        ".opencode/agents/gone.md": agent("lab/gone"),
+        ".opencode/agents/odd.md": agent("[a, b]"),
+        ".opencode/agents/plain.md": AGENT,
+        // No value is no wish: these keep the run's model without a notice.
+        ".opencode/agents/none-a.md": agent("null"),
+        ".opencode/agents/none-b.md": agent("~ # unset"),
+        ".opencode/agents/none-c.md": agent('""'),
+        ".opencode/agents/none-d.md": agent("\n  # model: lab/x"),
+        ".opencode/agents/none-e.md": agent("\n  null"),
+        ".opencode/agents/none-f.md": agent(">- # none"),
+        "opencode.json": JSON.stringify({ agent: { bench: { mode: "subagent", model: "x/y" } } }),
+      });
+      const { port } = portFor(workspace, {
+        agentModel: (value) => (value === "lab/small" ? "keiko-runtime/small" : undefined),
+      });
+
+      const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: discoveryRoot() });
+
+      expect([...admission.agents].sort()).toEqual([
+        "bench",
+        "gone",
+        "none-a",
+        "none-b",
+        "none-c",
+        "none-d",
+        "none-e",
+        "none-f",
+        "odd",
+        "own",
+        "plain",
+      ]);
+      expect(Object.fromEntries(admission.agentModels)).toEqual({
+        own: { routed: "keiko-runtime/small" },
+        gone: { wanted: "lab/gone" },
+        odd: {},
+        bench: { wanted: "x/y" },
+      });
     });
 
     it("names the agents over the limit", async () => {
@@ -1058,7 +1112,12 @@ describe("repository item admission", () => {
 
       await expect(
         port.admitForRun({ runId: RUN_ID, discoveryRoot: join(root, "occupied", "discovery") }),
-      ).resolves.toEqual({ agents: new Set(), refusedAgents: [], withheldAgents: new Set() });
+      ).resolves.toEqual({
+        agents: new Set(),
+        refusedAgents: [],
+        withheldAgents: new Set(),
+        agentModels: new Map(),
+      });
 
       const { event, persisted } = expectAdmissionLine(records);
       expect(event.errorKind).toBe("write-failed");

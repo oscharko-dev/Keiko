@@ -300,7 +300,7 @@ function notingSpawn(spawn: SpawnFn, notes: StepScopeNotes): SpawnFn {
 }
 
 const CONTAINER_ENGINE_STOPPED_TEXT =
-  "The command was not started: this computer isolates commands with Docker or Podman, and the installed one does not answer on this computer. Start it here (an engine on another computer is not used) and run the command again.\n";
+  "The command was not started: this computer isolates commands with Docker or Podman, and the installed one does not answer on this computer or does not run Linux containers. Start it here with Linux containers (an engine on another computer is not used) and run the command again.\n";
 
 /** The outcome with what its step scope found out; exported for its own test. */
 export function withStepScopeNotes(outcome: SettledOutcome, notes: StepScopeNotes): SettledOutcome {
@@ -713,6 +713,7 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
         diagnostics: this.diagnostics,
         platform: this.runDeps.platform,
         keepsFileChanges: task.kind === "run",
+        signal,
       },
       async (step, host) => {
         notes.containerEngineStopped = host?.containerEngineStopped === true;
@@ -884,7 +885,9 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
       outcome = await this.runInStepScope(task, context, timeoutMs, correlationId, notes);
     } catch (error) {
       this.recordSpawnRefusal(correlationId, error);
-      outcome = outcomeFromError(error, entry.cancelledByUser, this.now() - startedAt);
+      // A caller that left, also while the command still waited for the workspace, is a cancel.
+      const cancelled = entry.cancelledByUser || context.signal.aborted;
+      outcome = outcomeFromError(error, cancelled, this.now() - startedAt);
     }
     return this.finalize(runId, task, input, withStepScopeNotes(outcome, notes), startedAt);
   }

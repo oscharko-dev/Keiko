@@ -10,6 +10,7 @@ import { Icons } from "../../Icons";
 import { InlineMessage } from "../shared/InlineMessage";
 import { CodingWorkbenchCommitBinding } from "./CodingWorkbenchCommitReview";
 import styles from "./CodingWorkbenchWindow.module.css";
+import { checkName } from "./codingWorkbenchCheckName";
 
 const WarningIcon = Icons.warning;
 
@@ -91,7 +92,10 @@ function CommitReason({ result }: { readonly result: VerifiedCommitResult }): Re
       <p className={styles.helpText}>{t(`codingWorkbench.commitResult.reason.${result.reason}`)}</p>
     );
   const checks = (result.failedChecks ?? [])
-    .map((kind) => t(`codingWorkbench.verification.verifier.${kind}`))
+    .flatMap((kind) => {
+      const ran = (result.failedCheckPackages ?? []).filter((entry) => entry.kind === kind);
+      return (ran.length === 0 ? [{ kind }] : ran).map((entry) => checkName(t, entry));
+    })
     .join(", ");
   return (
     <InlineMessage

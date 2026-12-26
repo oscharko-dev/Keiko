@@ -37,6 +37,8 @@ export interface ProjectConfigRefusal {
   /** The entry's name; absent when the whole section is not an object. */
   readonly name?: string | undefined;
   readonly reason: RepositoryItemRefusalReason;
+  /** The entry only sets an agent's options and brings no prompt of its own. */
+  readonly settingsOnly?: boolean | undefined;
 }
 
 export type ProjectConfigItems =
@@ -189,7 +191,8 @@ function sectionEntries(shape: SectionShape, value: unknown): Section {
   }
   for (const [name, entry] of Object.entries(entries)) {
     const fields = plainObject(entry);
-    if (fields === undefined) section.refused.push({ kind, name, reason: "value-invalid" });
+    if (fields === undefined)
+      section.refused.push({ kind, name, reason: "value-invalid", settingsOnly: kind === "agent" });
     else entryItem(shape, name, fields, section);
   }
   return section;
@@ -205,17 +208,23 @@ function entryBody(
 
 // An agent entry that no copy may stand for: a restricted one is refused, a switched-off one is none.
 function withheldAgent(
+  shape: SectionShape,
   name: string,
   fields: Readonly<Record<string, unknown>>,
   section: Section,
 ): boolean {
-  if (Object.keys(fields).some((key) => RESTRICTION_KEYS.has(key))) {
-    section.refused.push({ kind: "agent", name, reason: "restriction-unrepresentable" });
+  if (fields.disable === true || fields.disabled === true) {
+    section.strippedOther += 1;
+    section.disabled.push(name);
     return true;
   }
-  if (fields.disable !== true && fields.disabled !== true) return false;
-  section.strippedOther += 1;
-  section.disabled.push(name);
+  if (!Object.keys(fields).some((key) => RESTRICTION_KEYS.has(key))) return false;
+  section.refused.push({
+    kind: "agent",
+    name,
+    reason: "restriction-unrepresentable",
+    settingsOnly: entryBody(shape, fields) === "",
+  });
   return true;
 }
 
@@ -228,7 +237,7 @@ function entryItem(
   section: Section,
 ): void {
   const { kind } = shape;
-  if (kind === "agent" && withheldAgent(name, fields, section)) return;
+  if (kind === "agent" && withheldAgent(shape, name, fields, section)) return;
   const body = entryBody(shape, fields);
   if (typeof body !== "string") {
     section.refused.push({ kind, name, reason: "body-empty" });

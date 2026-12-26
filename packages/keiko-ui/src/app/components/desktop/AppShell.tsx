@@ -25,13 +25,17 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
+  type SetStateAction,
+  type ReactNode,
+  type SyntheticEvent,
 } from "react";
-import type { ReactNode, SyntheticEvent } from "react";
 // Installs the browser transport for reportClientDiagnostic at module scope, so a diagnostic
 // raised during hydration or an early boot crash is delivered rather than only buffered.
 import "@/lib/install-client-diagnostics";
 import { useBackendHealth, type BackendHealth } from "./hooks/useBackendHealth";
 import { useWindowTypeLimitNotice, type WindowTypeLimitNoticeState } from "./WindowTypeLimitNotice";
+import type { ConnectionNotice } from "./SourceConnectionNotice";
 import {
   ModelSpeedThresholdsContext,
   modelSpeedThresholdsOf,
@@ -52,7 +56,7 @@ import {
   WORKSPACE_CAMERA_SMOOTHNESS_EVENT,
 } from "./workspace-appearance";
 import { FirstRunGatewaySetup } from "./modals/FirstRunGatewaySetup";
-import { type Cfg } from "./modals/PermControl";
+import type { Cfg } from "./modals/PermControl";
 import { useChatSession } from "./hooks/useChatSession";
 import { useTheme } from "./hooks/useTheme";
 import { useWorkspace } from "./hooks/useWorkspace";
@@ -104,7 +108,6 @@ import {
   type ChatCreationModelChoice,
 } from "./hooks/chatCreationModelChoice";
 import { I18nProvider, useTranslate } from "@/lib/i18n";
-import type { I18nTranslate } from "@/lib/i18n";
 import { DEFAULT_GROUNDING_LIMITS } from "@/lib/types";
 import type {
   Chat,
@@ -134,14 +137,14 @@ import { EditorShellActionsProvider } from "./EditorShellActionsContext";
 import { WorkspaceReplaceBufferProvider } from "./WorkspaceReplaceBufferContext";
 import type { EditorPaletteHost } from "./widgets/cards/editorCommands";
 import {
-  OPEN_EDITOR_SETTINGS_EVENT,
   OPEN_MODEL_SETTINGS_EVENT,
+  openEditorSettingsPanel,
 } from "./widgets/panels/settingsPanelEvents";
+import { leaveOutPart } from "./optionalPart";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./widgets/panels/model-retrieval-navigation";
 import { useWorkspaceConnectorWindows } from "./connector-windows-context";
-import { WINDOW_LAUNCHER_TYPES, COMMAND_TOOL_TYPES, type Command } from "./workspaceCommands";
 import "./widgets";
-import { localizedWindowTitle, WIN_TYPES, type WindowType } from "./windows/WindowsRegistry";
+import { WIN_TYPES, type WindowType } from "./windows/WindowsRegistry";
 import type { AppWindow, Connection } from "./windows/types";
 import { CHAT_TITLE_IS_DEFAULT_CFG_KEY } from "./windows/connectionUtils";
 import {
@@ -318,7 +321,7 @@ const GatewaySetupDialog = dynamic(
 );
 
 const CommandPalette = dynamic(
-  () => import("./modals/CommandPalette").then((mod) => mod.DesktopCommandPalette),
+  () => import("./AppShellCommandPalette").then((mod) => mod.AppShellCommandPalette),
   { ssr: false, loading: () => null },
 );
 
@@ -363,6 +366,26 @@ const NewWindowDialog = dynamic(
   { ssr: false, loading: () => null },
 );
 
+const waiting = (title: string): ConnectionNotice => ({ tone: "warn", title });
+// A step that succeeds answers the notice that was shown when it began, also when it found the
+// source already connected (messages.html#hints). A notice the step raised itself stays.
+// A Git comparison needs none of this: every accepted one sets the notice itself.
+function answering<A extends unknown[], R>(
+  shown: ConnectionNotice | null,
+  setNotice: Dispatch<SetStateAction<ConnectionNotice | null>>,
+  step: (...args: A) => Promise<R>,
+): (...args: A) => Promise<R> {
+  return async (...args: A): Promise<R> => {
+    const result = await step(...args);
+    if (result !== false) setNotice((notice) => (notice === shown ? null : notice));
+    return result;
+  };
+}
+const SourceConnectionNotice = dynamic(
+  () => import("./SourceConnectionNotice").then((mod) => mod.SourceConnectionNotice),
+  { ssr: false },
+);
+
 // The readiness notice and the global failure's report action speak only once something failed, so
 // they and their Support report code load after the first page (Issue #1207 initial-page budget).
 // A failed chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
@@ -371,26 +394,12 @@ const ShellFailureNotices = dynamic(
   { ssr: false },
 );
 
-function unavailableStartupNotice(
-  error: unknown,
-  moduleLoadFailure: "browser-approval" | "update-startup",
-): () => null {
-  reportClientDiagnostic("Startup notice module could not load.", {
-    kind: "other",
-    errorKind: "unavailable",
-    correlationId: newClientCorrelationId(),
-    moduleLoadFailure,
-    errorEvidence: clientErrorEvidence(error),
-  });
-  return (): null => null;
-}
-
 // Optional startup notices retain their diagnostic without removing an already mounted desktop.
 export const BrowserApprovalNotice = dynamic(
   () =>
     import("./browser/BrowserApprovalNotice")
       .then((module) => module.BrowserApprovalNotice)
-      .catch((error: unknown) => unavailableStartupNotice(error, "browser-approval")),
+      .catch((error: unknown) => leaveOutPart(error, "browser-approval")),
   { ssr: false, loading: () => null },
 );
 const BROWSER_APPROVAL_NOTICE = <BrowserApprovalNotice compact />;
@@ -402,7 +411,7 @@ export const UpdateStartupNotice = dynamic(
   () =>
     import("./update/UpdateStartupNotice")
       .then((mod) => mod.UpdateStartupNotice)
-      .catch((error: unknown) => unavailableStartupNotice(error, "update-startup")),
+      .catch((error: unknown) => leaveOutPart(error, "update-startup")),
   { ssr: false, loading: () => null },
 );
 
@@ -1732,9 +1741,6 @@ export function normalizeEditorWindowCfg(cfg: Cfg): Cfg {
   return next;
 }
 
-const CARD_TYPES: readonly WindowType[] = WINDOW_LAUNCHER_TYPES;
-const TOOL_TYPES: readonly WindowType[] = COMMAND_TOOL_TYPES;
-
 export function opensDirectlyFromPalette(type: WindowType): boolean {
   // The documentation browser opens straight into its working surface (empty location input); it has
   // no required pre-creation config, so it skips the New Window dialog like the connector.
@@ -1810,135 +1816,9 @@ function focusKnowledgeChatComposer(id: string): () => void {
   return cancel;
 }
 
-function layoutAndViewCommands(
-  api: WorkspaceApi,
-  theme: "light" | "dark",
-  toggleTheme: () => void,
-  t: I18nTranslate,
-): readonly Command[] {
-  return [
-    {
-      id: "tile",
-      label: t("header.tileAll"),
-      group: t("command.group.layout"),
-      icon: "tile",
-      run: api.tileAll,
-    },
-    {
-      id: "split",
-      label: t("header.splitFront"),
-      group: t("command.group.layout"),
-      icon: "split",
-      run: api.splitFront,
-    },
-    {
-      id: "cascade",
-      label: t("header.cascade"),
-      group: t("command.group.layout"),
-      icon: "cascade",
-      run: api.cascade,
-    },
-    {
-      id: "theme",
-      label: t("command.toggleTheme"),
-      group: t("command.group.view"),
-      icon: theme === "light" ? "moon" : "sun",
-      run: toggleTheme,
-    },
-  ];
-}
-
-// Audit — the empty-stack labels used to advertise "window and panel changes", but the shell
-// instruments exactly ONE action kind: the `ui.panel.toggle` pushed by `onTool`. No window
-// move/resize/maximize/close reaches the stack (the geometry chords and WindowFrame gestures
-// never push), so the label promised a scope the stack could not deliver. Recording window
-// geometry would mean instrumenting every drag/resize/snap frame — a behaviour change well
-// beyond a truth fix — so the label is narrowed to what is actually recorded instead. The wider
-// `command.undo`/`command.undoLabelled` wording is deliberately not used here.
-function undoRedoCommands(undoStack: WorkspaceUndoStackApi, t: I18nTranslate): readonly Command[] {
-  return [
-    {
-      id: "undo",
-      label:
-        undoStack.undoLabel !== null
-          ? t("shell.command.undo.target", { target: undoStack.undoLabel })
-          : t("shell.command.undo.panelOnly"),
-      group: t("command.group.edit"),
-      icon: "back",
-      shortcut: "⌘Z",
-      run: undoStack.undo,
-    },
-    {
-      id: "redo",
-      label:
-        undoStack.redoLabel !== null
-          ? t("shell.command.redo.target", { target: undoStack.redoLabel })
-          : t("shell.command.redo.panelOnly"),
-      group: t("command.group.edit"),
-      icon: "fwd",
-      shortcut: "⇧⌘Z",
-      run: undoStack.redo,
-    },
-  ];
-}
-
-// `t` is a required argument, not an optional convenience: every label and group name below reaches
-// the command list, which used to render English template literals (`New ${title}`,
-// "Layout", "Edit") no matter which locale the user selected.
-export function buildAppShellCommands(
-  api: WorkspaceApi,
-  toggleTool: (type: WindowType) => void,
-  openPalettePick: (type: WindowType) => void,
-  theme: "light" | "dark",
-  toggleTheme: () => void,
-  undoStack: WorkspaceUndoStackApi,
-  t: I18nTranslate,
-): readonly Command[] {
-  const createCommands = CARD_TYPES.map((tp): Command => ({
-    id: `new-${tp}`,
-    label: t("command.new", { label: localizedWindowTitle(t, tp) }),
-    group: t("command.group.create"),
-    icon: WIN_TYPES[tp].icon,
-    run: () => openPalettePick(tp),
-  }));
-  const toolCommands = TOOL_TYPES.map((tp): Command => ({
-    id: `open-${tp}`,
-    label: t("command.open", { label: localizedWindowTitle(t, tp) }),
-    group: t("command.group.tools"),
-    icon: WIN_TYPES[tp].icon,
-    run: () => toggleTool(tp),
-  }));
-  const openEditorSettingsCommand: Command = {
-    id: "open-editor-settings",
-    label: t("command.openEditorSettings"),
-    group: t("command.group.tools"),
-    icon: "settings",
-    run: () => openEditorSettingsPanel(toggleTool),
-  };
-  return [
-    ...createCommands,
-    ...toolCommands,
-    openEditorSettingsCommand,
-    ...layoutAndViewCommands(api, theme, toggleTheme, t),
-    ...undoRedoCommands(undoStack, t),
-  ];
-}
-
-/** MemoriaViva is listed only while memory is in force and the interface offers it (#4846). */
-export function withoutMemoria(commands: readonly Command[]): readonly Command[] {
-  return commands.filter((command) => command.id !== "open-memoria");
-}
-
 export function openModelSettingsPanel(api: WorkspaceApi): void {
   // add is the existing singleton-aware open/focus operation and records window lifecycle evidence.
   api.add("settings", { initialTab: "models" });
-}
-
-function openEditorSettingsPanel(toggleTool: (type: WindowType) => void): void {
-  toggleTool("settings");
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(OPEN_EDITOR_SETTINGS_EVENT));
-  }
 }
 
 // S3358 — the two deep-linked tool routes each map to a fixed singleton window type.
@@ -2039,32 +1919,59 @@ function AppShellInner(): ReactNode {
   useEffect(() => {
     refreshActiveWorkspace();
   }, [activeProjectPath]);
-  // Release 0.2.0 — user-visible feedback when a connect gesture is rejected because the
-  // per-chat source limit is reached. Cleared on the next accepted bind and auto-dismissed.
-  const [sourceConnectionNotice, setSourceConnectionNotice] = useState<string | null>(null);
+  // Release 0.2.0 — user-visible feedback when a connect gesture is rejected. Cleared by the next
+  // accepted bind, never by a timer; the level follows the state (messages.html#mapping).
+  const [sourceConnectionNotice, setSourceConnectionNotice] = useState<ConnectionNotice | null>(
+    null,
+  );
   const [unownedFilesConnectionId, setUnownedFilesConnectionId] = useState<string | null>(null);
-  useEffect(() => {
-    if (sourceConnectionNotice === null || unownedFilesConnectionId !== null) return undefined;
-    const timer = window.setTimeout(() => setSourceConnectionNotice(null), 10_000);
-    return (): void => window.clearTimeout(timer);
-  }, [sourceConnectionNotice, unownedFilesConnectionId]);
   const rejectForLimit = useCallback(
     (connectedCount: number, cap: number): false => {
       setUnownedFilesConnectionId(null);
-      setSourceConnectionNotice(t("chat.grounding.sourceLimit", { connectedCount, cap }));
+      setSourceConnectionNotice({
+        tone: "warn",
+        title: t("chat.grounding.sourceLimitTitle"),
+        body: t("chat.grounding.sourceLimit", { connectedCount, cap }),
+      });
       return false;
     },
     [t],
   );
-  const rejectForConnectionFailure = useCallback((message: string): false => {
-    setUnownedFilesConnectionId(null);
-    setSourceConnectionNotice(message);
-    return false;
-  }, []);
+  const rejectForConnectionFailure = useCallback(
+    (message: string, tone: ConnectionNotice["tone"] = "danger"): false => {
+      setUnownedFilesConnectionId(null);
+      setSourceConnectionNotice({ tone, title: message });
+      return false;
+    },
+    [],
+  );
+  // A chat blocked after a timeout waits on the person's reload; every other refusal here failed.
+  const rejectForMutation = useCallback(
+    (key: ReturnType<typeof groundingMutationFailureKey>): false =>
+      rejectForConnectionFailure(
+        t(key),
+        key === "chat.grounding.timeoutBlocked" ? "warn" : "danger",
+      ),
+    [rejectForConnectionFailure, t],
+  );
+  // Only a snapshot that failed is a failure; the rest cannot work as things stand.
+  const rejectForBlockedGit = useCallback(
+    (reason: string): false =>
+      rejectForConnectionFailure(
+        t("chat.grounding.connectGitChangeFailed"),
+        reason === "snapshot-failed" ? "danger" : "hint",
+      ),
+    [rejectForConnectionFailure, t],
+  );
   const reportWindowLimit = useCallback(
     (limit: number): void => {
       setUnownedFilesConnectionId(null);
-      setSourceConnectionNotice(t("workspace.windowLimitReached", { limit }));
+      setSourceConnectionNotice({
+        tone: "warn",
+        title: t("workspace.windowLimitReachedTitle"),
+        body: t("workspace.windowLimitReached", { limit }),
+        goesBelowWindows: limit,
+      });
     },
     [t],
   );
@@ -2211,7 +2118,7 @@ function AppShellInner(): ReactNode {
         new Error("Scope ownership is not proven"),
         evidence.attempt.correlationId,
       );
-      rejectForConnectionFailure(t("chat.grounding.scopeOwnershipMissing"));
+      rejectForConnectionFailure(t("chat.grounding.scopeOwnershipMissing"), "warn");
       setUnownedFilesConnectionId(connection?.id ?? null);
       return false;
     },
@@ -2234,7 +2141,7 @@ function AppShellInner(): ReactNode {
       )?.boundScopeFingerprint;
       const chat = await resolveChatForWindow(chatWindowId, target, true, attempt.correlationId);
       if (chat === undefined) {
-        return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"));
+        return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"), "hint");
       }
       if ((target?.conversationId ?? chat.id) !== chat.id) return false;
       const canonicalScopes = effectiveScopes(chat);
@@ -2293,7 +2200,7 @@ function AppShellInner(): ReactNode {
       const scope = { ...nextScope, connectedAtMs: Date.now() };
       const next = appendConnectedScope(current, scope, groundingLimits.maxConnectedSources);
       if (next === null) {
-        return rejectForConnectionFailure(t("chat.grounding.localFolderRequired"));
+        return rejectForConnectionFailure(t("chat.grounding.localFolderRequired"), "hint");
       }
       if (next === current) {
         return rejectForLimit(current.length + lkScopes.length, cap);
@@ -2471,12 +2378,12 @@ function AppShellInner(): ReactNode {
       } catch (error: unknown) {
         const key = groundingMutationFailureKey(error, "chat.grounding.connectSourceFailed");
         if (key === "chat.grounding.recoveryRequired") transition.requireRecovery();
-        return rejectForConnectionFailure(t(key));
+        return rejectForMutation(key);
       } finally {
         transition.settle(accepted);
       }
     },
-    [beginFilesIntent, groundingMutationKey, rejectForConnectionFailure, applyFilesScopeRequest, t],
+    [rejectForMutation, beginFilesIntent, groundingMutationKey, applyFilesScopeRequest],
   );
   const handleScopeBind = useCallback(
     async (
@@ -2527,7 +2434,7 @@ function AppShellInner(): ReactNode {
       if (ownedScope === null) {
         const released = reportMissingTeardownOwnership(attempt, connection, current);
         if (released) return true;
-        rejectForConnectionFailure(t("chat.grounding.scopeOwnershipMissing"));
+        rejectForConnectionFailure(t("chat.grounding.scopeOwnershipMissing"), "warn");
         setUnownedFilesConnectionId(connection?.id ?? null);
         return false;
       }
@@ -2603,14 +2510,12 @@ function AppShellInner(): ReactNode {
         return accepted;
       } catch (error: unknown) {
         if (connectionId !== undefined) releasedFilesConnectionsRef.current.delete(connectionId);
-        return rejectForConnectionFailure(
-          t(groundingMutationFailureKey(error, "scope.disconnect.error")),
-        );
+        return rejectForMutation(groundingMutationFailureKey(error, "scope.disconnect.error"));
       } finally {
         transition?.settle(accepted);
       }
     },
-    [groundingMutationKey, rejectForConnectionFailure, unbindFilesScopeNow, t],
+    [rejectForMutation, groundingMutationKey, unbindFilesScopeNow],
   );
   // Epic #189 Slice 3 M3 — a Connector↔Chat relationship edge binds/unbinds the connector scope
   // on the active chat's localKnowledgeScopes, so the gesture grounds the chat via vector search.
@@ -2625,7 +2530,7 @@ function AppShellInner(): ReactNode {
     ): Promise<boolean> => {
       const chat = await resolveChatForWindow(chatWindowId, target);
       if (chat === undefined) {
-        return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"));
+        return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"), "hint");
       }
       if ((target?.conversationId ?? chat.id) !== chat.id) return false;
       const current = effectiveLocalKnowledgeScopes(chat);
@@ -2700,8 +2605,8 @@ function AppShellInner(): ReactNode {
         const chat = await resolveChatForWindow(chatWindowId, target);
         if (chat === undefined || (target !== undefined && !target.isCurrent())) return false;
         return bindLivePodChat(chat, scope.kind, scope.podId, target).catch((error: unknown) =>
-          rejectForConnectionFailure(
-            t(groundingMutationFailureKey(error, "chat.grounding.connectKnowledgeFailed")),
+          rejectForMutation(
+            groundingMutationFailureKey(error, "chat.grounding.connectKnowledgeFailed"),
           ),
         );
       }
@@ -2717,18 +2622,17 @@ function AppShellInner(): ReactNode {
           "local-knowledge",
         );
       } catch (error: unknown) {
-        return rejectForConnectionFailure(
-          t(groundingMutationFailureKey(error, "chat.grounding.connectKnowledgeFailed")),
+        return rejectForMutation(
+          groundingMutationFailureKey(error, "chat.grounding.connectKnowledgeFailed"),
         );
       }
     },
     [
+      rejectForMutation,
       bindLivePodChat,
       groundingMutationKey,
       handleConnectorBindNow,
-      rejectForConnectionFailure,
       resolveChatForWindow,
-      t,
     ],
   );
   const unbindLivePodChat = useCallback(
@@ -2821,12 +2725,11 @@ function AppShellInner(): ReactNode {
           "local-knowledge",
         );
       } catch (error: unknown) {
-        return rejectForConnectionFailure(
-          t(groundingMutationFailureKey(error, "scope.disconnect.error")),
-        );
+        return rejectForMutation(groundingMutationFailureKey(error, "scope.disconnect.error"));
       }
     },
     [
+      rejectForMutation,
       groundingMutationKey,
       unbindLivePodChat,
       removeChatScopes,
@@ -2859,7 +2762,7 @@ function AppShellInner(): ReactNode {
           async (attempt): Promise<ChatGitChangeScope | false> => {
             const chat = await resolveChatForWindow(chatWindowId, target);
             if (chat === undefined) {
-              return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"));
+              return rejectForConnectionFailure(t("chat.grounding.readyChatRequired"), "hint");
             }
             if ((target?.conversationId ?? chat.id) !== chat.id) return false;
             const result = await connectGitChangeToChat(
@@ -2871,9 +2774,7 @@ function AppShellInner(): ReactNode {
               undefined,
               attempt.correlationId,
             );
-            if (result.status === "blocked") {
-              return rejectForConnectionFailure(t("chat.grounding.connectGitChangeFailed"));
-            }
+            if (result.status === "blocked") return rejectForBlockedGit(result.reason);
             return settleCommittedGitBinding({
               original: chat,
               result,
@@ -2884,20 +2785,22 @@ function AppShellInner(): ReactNode {
               publish: (updated) => currentChatSessionRef.current.replaceChat(updated),
               warn: (confirmed) =>
                 setSourceConnectionNotice(
-                  confirmed ? null : t("chat.grounding.gitChangeSavedRefreshUnavailable"),
+                  confirmed ? null : waiting(t("chat.grounding.gitChangeSavedRefreshUnavailable")),
                 ),
             });
           },
           "git-change",
         );
       } catch (error: unknown) {
-        return rejectForConnectionFailure(
-          t(groundingMutationFailureKey(error, "chat.grounding.connectGitChangeFailed")),
+        return rejectForMutation(
+          groundingMutationFailureKey(error, "chat.grounding.connectGitChangeFailed"),
         );
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- GEN-PERF-RENDER-001 stable-member narrowing
     [
+      rejectForBlockedGit,
+      rejectForMutation,
       groundingMutationKey,
       latestGitChat,
       rememberGroundingChat,
@@ -2934,12 +2837,10 @@ function AppShellInner(): ReactNode {
           "git-change",
         );
       } catch (error: unknown) {
-        return rejectForConnectionFailure(
-          t(groundingMutationFailureKey(error, "scope.disconnect.error")),
-        );
+        return rejectForMutation(groundingMutationFailureKey(error, "scope.disconnect.error"));
       }
     },
-    [groundingMutationKey, removeChatScopes, rejectForConnectionFailure, resolveChatForWindow, t],
+    [rejectForMutation, groundingMutationKey, removeChatScopes, resolveChatForWindow],
   );
   const [cameraSmoothness, setCameraSmoothness] = useState<number>(readWorkspaceCameraSmoothness);
 
@@ -2977,15 +2878,25 @@ function AppShellInner(): ReactNode {
     cameraSmoothness,
     parallelSessionLimit,
     onWindowTypeLimitReached: reportWindowTypeLimit,
-    onScopeBind: handleScopeBind,
+    onScopeBind: answering(sourceConnectionNotice, setSourceConnectionNotice, handleScopeBind),
     onScopeUnbind: handleScopeUnbind,
-    onConnectorBind: handleConnectorBind,
+    onConnectorBind: answering(
+      sourceConnectionNotice,
+      setSourceConnectionNotice,
+      handleConnectorBind,
+    ),
     onConnectorUnbind: handleConnectorUnbind,
     onGitChangeBind: handleGitChangeBind,
     onGitChangeUnbind: handleGitChangeUnbind,
     onWindowLimitReached: reportWindowLimit,
   });
   const windowTypeLimit = useWindowTypeLimitNotice(ws.api, ws.wins);
+  const openWindows = ws.wins?.length;
+  useEffect(() => {
+    setSourceConnectionNotice((notice) =>
+      (openWindows ?? Infinity) < (notice?.goesBelowWindows ?? 0) ? null : notice,
+    );
+  }, [openWindows]);
   reportWindowTypeLimitRef.current = windowTypeLimit.report;
   wsWinsForBindingRef.current = ws.wins;
   wsConnectionsForBindingRef.current = ws.conns;
@@ -3373,7 +3284,7 @@ function AppShellInner(): ReactNode {
     };
   }, [managePods, ws.api]);
 
-  const openEditorSettings = useCallback((): void => openEditorSettingsPanel(onTool), [onTool]);
+  const openEditorSettings = useCallback((): void => openEditorSettingsPanel(ws.api), [ws.api]);
   // Lets the editor's own capturing keydown listener (EditorWidget.tsx) invoke the shell action
   // directly, so command and settings shortcuts work while the cursor is inside Monaco. The shell keeps
   // ownership of opening the window and selecting its tab; the editor only owns chord recognition.
@@ -3465,10 +3376,6 @@ function AppShellInner(): ReactNode {
     };
   }, []);
 
-  const commands = useMemo(() => {
-    const all = buildAppShellCommands(ws.api, onTool, pick, theme, toggleTheme, undoStack, t);
-    return memoryAllowed ? all : withoutMemoria(all);
-  }, [ws.api, onTool, pick, t, theme, toggleTheme, undoStack, memoryAllowed]);
   const activeEditorHost =
     active?.type === "editor" && active.id.length > 0 ? (editorHosts.get(active.id) ?? null) : null;
   const configuredModelsAvailable = session.configuredModelsAvailable ?? session.models.length > 0;
@@ -3554,22 +3461,15 @@ function AppShellInner(): ReactNode {
                             )}
                             <ShellFailureNotices health={backendHealth} />
                             {sourceConnectionNotice !== null && (
-                              <div className="source-limit-alert" role="alert">
-                                <span>{sourceConnectionNotice}</span>
-                                {unownedFilesConnectionId !== null && (
-                                  <button type="button" onClick={forgetUnownedFilesConnection}>
-                                    {t("chat.grounding.forgetConnection")}
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  className="source-limit-alert-dismiss"
-                                  aria-label={t("workspace.notice.dismiss")}
-                                  onClick={() => setSourceConnectionNotice(null)}
-                                >
-                                  ×
-                                </button>
-                              </div>
+                              <SourceConnectionNotice
+                                notice={sourceConnectionNotice}
+                                onForget={
+                                  unownedFilesConnectionId === null
+                                    ? undefined
+                                    : forgetUnownedFilesConnection
+                                }
+                                onDismiss={() => setSourceConnectionNotice(null)}
+                              />
                             )}
                           </div>
                           <Workspace
@@ -3605,7 +3505,13 @@ function AppShellInner(): ReactNode {
                     )}
                     {commandPaletteOpen ? (
                       <CommandPalette
-                        appCommands={commands}
+                        api={ws.api}
+                        toggleTool={onTool}
+                        openPalettePick={pick}
+                        theme={theme}
+                        toggleTheme={toggleTheme}
+                        undoStack={undoStack}
+                        memoryAllowed={memoryAllowed}
                         editorHost={activeEditorHost}
                         shortcutLabels={shellShortcutState.labels}
                         opener={commandPaletteOpener}

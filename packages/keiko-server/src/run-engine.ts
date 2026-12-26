@@ -342,13 +342,14 @@ export function probeNetworkIsolationSafely(cwd: string, runId?: string): boolea
 function workflowVerificationDeps(
   root: string,
   runId: string | undefined,
+  signal?: AbortSignal,
 ): {
   readonly verificationEnforcedNetworkAvailable: boolean;
   readonly verificationStepScope: ReturnType<typeof workflowVerificationStepScope>;
 } {
   return {
     verificationEnforcedNetworkAvailable: probeNetworkIsolationSafely(root, runId),
-    verificationStepScope: workflowVerificationStepScope(runId),
+    verificationStepScope: workflowVerificationStepScope(runId, signal),
   };
 }
 
@@ -388,7 +389,7 @@ function dispatchWorkflow(ctx: EngineContext, sink: QueueEventSink, runId: strin
   const commonDeps = {
     model: ports.model,
     ...(ports.spawn === undefined ? {} : { spawn: ports.spawn }),
-    ...workflowVerificationDeps(workspaceRoot(ctx.request), runId),
+    ...workflowVerificationDeps(workspaceRoot(ctx.request), runId, controller.signal),
     sink,
     signal: controller.signal,
     idSource: (): string => runId,

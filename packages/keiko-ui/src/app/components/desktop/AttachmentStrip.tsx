@@ -33,6 +33,7 @@ import {
   type OptionalWidgetTranslate as I18nTranslate,
 } from "@/lib/optional-widget-i18n";
 import type {
+  AttachmentWarning,
   AttachmentRejectionReason,
   PendingAttachment,
   SentDocumentDisclosure,
@@ -331,6 +332,23 @@ export function AttachRejectionNotice({
       {others.length === 0 ? null : ` ${also}`}
     </ComposerNotice>
   );
+}
+
+/**
+ * Files the last send left out: a warning at the composer, never a failure (design-system
+ * messages.html, "from state to level"). The next send or another chat takes it away.
+ */
+export function SendAttachmentWarning({
+  warning,
+}: {
+  readonly warning: AttachmentWarning | undefined;
+}): ReactNode {
+  const t = useFileText();
+  if (warning === undefined) return null;
+  if (warning.kind === "text")
+    return <ComposerNotice tone="warning">{warning.text}</ComposerNotice>;
+  const key = warning.kind === "grounded-refused" ? "grounded.refused" : "grounded.dropped";
+  return <ComposerNotice tone="warning">{t(key)}</ComposerNotice>;
 }
 
 // ─── OmittedDocumentsNote (Issue #148) ────────────────────────────────────────

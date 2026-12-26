@@ -21,6 +21,7 @@ import type {
 import {
   codingRunExecutes,
   codingRunWorks,
+  latestSettledRun,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
@@ -101,8 +102,7 @@ function readViewStatus(
   if (current?.workspaceSelectionBlock() !== undefined) return current.status();
   const recent = activeRow(input);
   if (recent === undefined && current !== undefined) return current.status();
-  const displayed =
-    recent ?? input.snapshots.listAll(1).find((row) => row.terminalAt !== undefined);
+  const displayed = recent ?? latestSettledRun(input.snapshots);
   const snapshot =
     displayed === undefined ? undefined : input.fallback.getSnapshot(displayed.runId);
   return snapshot ?? codingRuntimeIdleSnapshot(new Date());
@@ -137,14 +137,20 @@ type WindowOperation =
   | "retry"
   | "status";
 
+function startLeft(
+  abandoned: AbortSignal | undefined,
+  authority: CodingRuntimeAdmissionAuthority | undefined,
+): AbortSignal | undefined {
+  return authority === undefined || abandoned === undefined
+    ? (abandoned ?? authority?.signal)
+    : AbortSignal.any([abandoned, authority.signal]);
+}
+
 function queuedAdmissionCancellation(
   abandoned: AbortSignal | undefined,
   authority: CodingRuntimeAdmissionAuthority | undefined,
 ): QueuedCodingRunCancellation<CodingRuntimeStartResult> | undefined {
-  const signal =
-    authority === undefined || abandoned === undefined
-      ? (abandoned ?? authority?.signal)
-      : AbortSignal.any([abandoned, authority.signal]);
+  const signal = startLeft(abandoned, authority);
   return signal === undefined
     ? undefined
     : {
@@ -164,8 +170,17 @@ function interactiveWindowStarts(
       window.admit<CodingRuntimeStartResult>(
         CLOSED_START,
         async (actor, previous) => {
-          if (abandoned?.aborted === true || authority?.isCurrent() === false)
-            return actor.start(body, correlationId, abandoned, authority);
+          const gone = (): boolean =>
+            abandoned?.aborted === true || authority?.isCurrent() === false;
+          if (gone()) return actor.start(body, correlationId, abandoned, authority);
+          const unprotected = await actor.unprotectedBeforeUndoEnds(
+            correlationId,
+            previous,
+            startLeft(abandoned, authority),
+          );
+          // Given up while the question was checked: the actor answers so and Undo stays open.
+          if (gone()) return actor.start(body, correlationId, abandoned, authority);
+          if (unprotected !== undefined) return unprotected;
           if (!(await preparePrecedingActor(previous)))
             return {
               ...CONFLICTING_START,

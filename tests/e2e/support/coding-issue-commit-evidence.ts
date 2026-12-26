@@ -231,7 +231,7 @@ async function proveDeliveryKeyboardReview(page: Page): Promise<void> {
   await body.focus();
   await expect(body).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toBeFocused();
 }
 
 function writeCommitVisualReceipt(captures: readonly unknown[], issue: 3386 | 3387): void {

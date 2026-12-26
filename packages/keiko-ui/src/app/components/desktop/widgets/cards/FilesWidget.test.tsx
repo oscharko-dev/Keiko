@@ -35,6 +35,8 @@ import { notifyGitRepositoryStateInvalidated } from "./git-repository-state-even
 import { resetSharedEventSourcesForTests } from "./sharedEventSource";
 import { notifyWorkspaceFileMutated } from "./workspace-file-events";
 import selectableTextStyles from "./shared/selectableText.module.css";
+import { markAppSessionChanged } from "@/lib/app-session-state";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 
 function selectableTextClass(name: keyof typeof selectableTextStyles): string {
   const value = selectableTextStyles[name];
@@ -4296,5 +4298,106 @@ describe("FilesWidget context-menu and git-decoration helpers", () => {
     expect(gitDirectoryLabelKey({ count: 1, conflicted: true, deleted: true })).toBe(
       "git.folder.conflicted",
     );
+  });
+});
+
+describe("Files reads refused while the session was gone", () => {
+  const refused = new ApiError("BROWSER_SESSION_REQUIRED", "x", 401);
+  const returnSession = async (): Promise<void> => {
+    // The refusal is in hand before the session comes back.
+    await act(async () => undefined);
+    await act(async () => {
+      notifyCodingAppSessionActive();
+    });
+  };
+
+  it("lists the folder once the window has its session", async () => {
+    vi.mocked(fetchFilesTree)
+      .mockRejectedValueOnce(refused)
+      .mockResolvedValue({ root: "/repo", path: "", entries: [], truncated: false });
+    vi.mocked(fetchGitStatus).mockRejectedValue(refused);
+    render(<FilesWidget root="/repo" />);
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(1));
+    // The wait is no failure of the folder: one calm notice, without Retry or a report.
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(fetchGitStatus).toHaveBeenCalledTimes(1);
+
+    await returnSession();
+
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/not connected/u)).not.toBeInTheDocument();
+  });
+
+  it("goes on saying it while the folder is still refused although the session was confirmed", async () => {
+    vi.mocked(fetchFilesTree).mockReset().mockRejectedValue(refused);
+    const { rerender } = render(<FilesWidget root="/repo" />);
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    // Another read's repair confirms the session and tells nobody; the window draws itself again.
+    act(() => {
+      markAppSessionChanged();
+    });
+    rerender(<FilesWidget root="/repo" />);
+
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
+  });
+
+  it("says the wait once, however many open folders were refused", async () => {
+    const folder = (path: string): FilesTreeEntry => ({
+      name: path,
+      path,
+      kind: "directory",
+      extension: null,
+      readable: true,
+    });
+    vi.mocked(fetchFilesTree)
+      .mockReset()
+      .mockImplementation((_root, path = "") =>
+        path === ""
+          ? Promise.resolve({
+              root: "/repo",
+              path,
+              entries: [folder("docs"), folder("src")],
+              truncated: false,
+            })
+          : Promise.reject(refused),
+      );
+    render(<FilesWidget root="/repo" />);
+    await screen.findByRole("treeitem", { name: /^src$/u });
+    await userEvent.click(caretButton("docs"));
+    await userEvent.click(caretButton("src"));
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(3));
+
+    expect(await screen.findAllByText(/not connected/u)).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Connect browser" })).toHaveLength(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("forgets the refused folders of a root it left", async () => {
+    vi.mocked(fetchFilesTree)
+      .mockReset()
+      .mockRejectedValueOnce(refused)
+      .mockResolvedValue({ root: "/other", path: "", entries: [], truncated: false });
+    const { rerender } = render(<FilesWidget root="/repo" />);
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    rerender(<FilesWidget root="/other" />);
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(2));
+
+    await returnSession();
+
+    expect(fetchFilesTree).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for its starting folder again", async () => {
+    vi.mocked(fetchProjects).mockReset().mockRejectedValueOnce(refused).mockResolvedValue({
+      projects: [],
+    });
+    render(<FilesWidget />);
+    await waitFor(() => expect(fetchProjects).toHaveBeenCalledTimes(1));
+
+    await returnSession();
+
+    await waitFor(() => expect(fetchProjects).toHaveBeenCalledTimes(2));
   });
 });

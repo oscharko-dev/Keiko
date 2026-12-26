@@ -1,8 +1,12 @@
-import type { CodingWorkbenchRuntimeFailureCode } from "@oscharko-dev/keiko-contracts";
+import type {
+  CodingWorkbenchRevertRefusalReason,
+  CodingWorkbenchRuntimeFailureCode,
+} from "@oscharko-dev/keiko-contracts";
 import {
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES,
   isCodingWorkbenchTurnFilePath,
   type CodingWorkbenchRuntimeRevertIndexOutcome,
+  type CodingWorkbenchRuntimeRevertUnavailable,
   type CodingWorkbenchRuntimeTurnFile,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
@@ -123,4 +127,40 @@ const REVERT_REFUSAL_FAILURE_CODES = {
 
 export function revertRefusalFailureCode(reason: CodingRuntimeRevertRefusal): RevertFailureCode {
   return REVERT_REFUSAL_FAILURE_CODES[reason];
+}
+
+/** What the person is told for each refusal answered with `invalid-intent`; `null` for the rest. */
+const REVERT_REFUSAL_REASONS = {
+  "already-staged": "nothing-left",
+  "interrupt-failed": null,
+  "not-admitted": null,
+  "nothing-staged": "nothing-left",
+  "nothing-to-undo": "nothing-left",
+  "outcome-uncertain": null,
+  "revert-failed": null,
+  "run-unavailable": null,
+  "turn-blocked": null,
+  "turn-boundary-missing": "not-possible",
+  unsupported: "not-possible",
+  "workspace-changed": "files-changed",
+  "index-changed": "index-changed",
+  "write-gate-busy": null,
+  "write-gate-timeout": null,
+} as const satisfies Record<CodingRuntimeRevertRefusal, CodingWorkbenchRevertRefusalReason | null>;
+
+export function revertRefusalReason(
+  reason: CodingRuntimeRevertRefusal,
+): CodingWorkbenchRevertRefusalReason | undefined {
+  return REVERT_REFUSAL_REASONS[reason] ?? undefined;
+}
+
+/**
+ * Why no run on this delivered system offers Undo. Windows runs have the direct tool set, which
+ * records no snapshots (#74); a test pins this to `productionOpenCodeToolProfile`. Linux, the
+ * community tier, has the same tool set and is left out: nothing is delivered for it (ADR-0183).
+ */
+export function codingUndoUnavailable(
+  platform: NodeJS.Platform = process.platform,
+): CodingWorkbenchRuntimeRevertUnavailable | undefined {
+  return platform === "win32" ? "windows" : undefined;
 }

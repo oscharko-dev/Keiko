@@ -121,7 +121,7 @@ async function readyCommitProposal(
     if (proposalId === undefined) throw new Error("Expected ready commit proposal");
     expect(proposed.result).toHaveProperty("approvalDisposition", "ready");
     expect((await snapshot(page)).pendingPermission).toBeUndefined();
-    await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
     return { proposed, proposalId };
   }
   const pending = await startPendingCommit(page);
@@ -130,8 +130,8 @@ async function readyCommitProposal(
   await expect(message.locator("pre")).toHaveText(COMMIT_MESSAGE, { useInnerText: false });
   await expect(message.locator("script")).toHaveCount(0);
   await beforeApproval?.();
-  await page.getByRole("button", { name: "Approve once", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Allow once", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   const proposed = await waitControl(pending.controlId);
   expect(proposed.result).toHaveProperty("approvalDisposition", "ready");
   return { proposed, proposalId: pending.proposalId };
@@ -253,7 +253,7 @@ async function startVerified(
           current.pendingPermission !== undefined &&
           current.pendingPermission.actionKind !== "commit"
         ) {
-          const approve = page.getByRole("button", { name: "Approve once", exact: true });
+          const approve = page.getByRole("button", { name: "Allow once", exact: true });
           await expect(approve).toBeEnabled();
           await approve.click();
           approvedKinds.add(current.pendingPermission.actionKind ?? "missing");
@@ -404,7 +404,7 @@ test("#3386 @coding-issue-commit dirty worktree cannot become an approvable prop
   await expect(page.getByRole("region", { name: "Commit result" })).toContainText(
     "Commit proposal changed",
   );
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   expect(git(root, ["rev-parse", "HEAD"])).toBe(before);
   await finishUndelivered(page);
   completedCases.push("dirty-worktree-refused");
@@ -420,7 +420,7 @@ test("#3386 @coding-issue-commit staged drift after review cannot execute", asyn
   const proposalId = proposed.result?.verifiedCommit?.proposalId;
   if (proposalId === undefined) throw new Error("Expected ready commit proposal");
   expect((await snapshot(page)).pendingPermission).toBeUndefined();
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   writeFileSync(join(root, COMMIT_TARGET), "export const value = 'DRIFTED_COMMIT_3386';\n");
   git(root, ["add", "--", COMMIT_TARGET]);
   const executed = await control("execute", proposalId);
@@ -433,7 +433,7 @@ test("#3386 @coding-issue-commit staged drift after review cannot execute", asyn
   await expect(page.getByRole("region", { name: "Commit result" })).toContainText(
     "Commit proposal changed",
   );
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   await finishUndelivered(page);
   completedCases.push("staged-drift-refused");
 });

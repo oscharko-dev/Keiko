@@ -9,6 +9,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  readdirSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -720,6 +721,88 @@ describe("runRepairCli — credential storage", () => {
     expect(c.out()).toContain("plaintext credentials present");
   });
 
+  it.skipIf(process.platform === "win32").each([
+    ["a preview", ["--dry-run"]],
+    ["a repair", []],
+  ])("reads nothing below a linked state folder during %s", async (_case, flags) => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const target = join(makeRoot(), "outside");
+    mkdirSync(join(target, "ui"), { recursive: true });
+    writeFileSync(
+      join(target, "ui", "keiko.config.json"),
+      JSON.stringify({ providers: [{ modelId: "gpt-4o", apiKey: "sk-live-verysecret" }] }),
+    );
+    symlinkSync(target, join(root, ".keiko"));
+    const home = makeRoot();
+    const c = makeIo();
+
+    const code = await runRepairCli(
+      [...flags],
+      c.io,
+      {},
+      {
+        ...healthyDeps(root),
+        homedir: () => home,
+      },
+    );
+
+    expect(code).toBe(1);
+    expect(c.out()).toContain("refusing to inspect symlinked state directory");
+    expect(c.out()).not.toContain("plaintext credentials present");
+    expect(readdirSync(target)).toEqual(["ui"]);
+  });
+
+  it.skipIf(process.platform === "win32").each(["/", "/.", "//"])(
+    "reads nothing through a linked state folder spelled with %s behind it",
+    async (ending) => {
+      const root = makeRoot();
+      seedInstalledLayout(root);
+      const target = join(makeRoot(), "outside");
+      mkdirSync(join(target, "ui"), { recursive: true });
+      writeFileSync(
+        join(target, "ui", "keiko.config.json"),
+        JSON.stringify({ providers: [{ modelId: "gpt-4o", apiKey: "sk-live-verysecret" }] }),
+      );
+      writeFileSync(join(target, "ui.pid"), "2147483646\n");
+      symlinkSync(target, join(root, ".keiko"));
+      const home = makeRoot();
+      const c = makeIo();
+
+      await runRepairCli(
+        ["--state-dir", `${root}/.keiko${ending}`],
+        c.io,
+        {},
+        {
+          ...healthyDeps(root),
+          homedir: () => home,
+        },
+      );
+
+      expect(c.out()).toContain("refusing to inspect symlinked state directory");
+      expect(c.out()).not.toContain("plaintext credentials present");
+      expect(readdirSync(target).sort()).toEqual(["ui", "ui.pid"]);
+    },
+  );
+
+  it("still reads the profile's configuration beside a linked state folder", async (ctx) => {
+    if (process.platform === "win32") ctx.skip();
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const home = makeRoot();
+    mkdirSync(join(home, ".keiko"));
+    writeFileSync(
+      join(home, ".keiko", "keiko.config.json"),
+      JSON.stringify({ providers: [{ modelId: "gpt-4o", apiKey: "sk-live-verysecret" }] }),
+    );
+    symlinkSync(makeRoot(), join(root, ".keiko"));
+    const c = makeIo();
+
+    await runRepairCli(["--dry-run"], c.io, {}, { ...healthyDeps(root), homedir: () => home });
+
+    expect(c.out()).toContain("plaintext credentials present");
+  });
+
   it("reports action-required when figma.accessToken is a non-empty string", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
@@ -1388,6 +1471,26 @@ describe("runRepairCli — runtime state artifacts", () => {
     expect(await runRepairCli([], c.io, {}, healthyDeps(root))).toBe(0);
     expect(modeOf(evidence)).toBe(0o600);
     expect(modeOf(userFile)).toBe(0o644); // untouched
+  });
+
+  it("escapes control characters in the names it found", async (ctx) => {
+    if (process.platform === "win32") ctx.skip();
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const updates = join(root, ".keiko", "updates");
+    mkdirSync(updates, { recursive: true, mode: 0o700 });
+    chmodSync(updates, 0o700);
+    const forged = join(updates, "a\u001b[2Kfixed.json");
+    writeFileSync(forged, "{}");
+    chmodSync(forged, 0o644);
+    symlinkSync(forged, join(updates, "d\u001b[2Klink"));
+    const c = makeIo();
+
+    await runRepairCli(["--dry-run"], c.io, {}, healthyDeps(root));
+
+    expect(c.out()).toContain(String.raw`a\x1b[2Kfixed.json`);
+    expect(c.out()).toContain(String.raw`d\x1b[2Klink`);
+    expect(c.out()).not.toContain("\u001b");
   });
 
   it("refuses a symlinked state root without chmodding the target tree", async (ctx) => {

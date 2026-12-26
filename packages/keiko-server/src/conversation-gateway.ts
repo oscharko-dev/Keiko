@@ -1,4 +1,5 @@
 import { chatMessagePromptContent, conversationSystemPrompt } from "./conversation-prompt.js";
+import { CUT_ANSWER_NOTE, cutAnswerIds } from "./chat-cut-answers.js";
 import { isLegacyEmptyAssistantPlaceholder } from "./assistant-response.js";
 import { jiraDraftModelData, jiraDraftRowsForModel } from "./atlassian/jiraDraftModelData.js";
 import type { ChatMessage } from "./store/index.js";
@@ -11,6 +12,8 @@ export interface GatewayConversationTurn {
   readonly content: string;
   readonly stableId: string;
   readonly verbatim?: readonly GatewayConversationMessage[] | undefined;
+  /** An answer the model did not finish: no summary takes facts or decisions from it. */
+  readonly cut?: true;
 }
 
 /** A stored human turn is the indivisible selection unit, including every call/result pair. */
@@ -124,17 +127,22 @@ export function gatewayConversationImageAccounting(
   );
 }
 
-function messageForGateway(message: ChatMessage): GatewayConversationTurn | null {
+function messageForGateway(
+  message: ChatMessage,
+  cut: ReadonlySet<string>,
+): GatewayConversationTurn | null {
   if (isLegacyEmptyAssistantPlaceholder(message)) {
     return null;
   }
   if (message.role !== "user" && message.role !== "assistant") {
     return null;
   }
-  const content = chatMessagePromptContent(message);
+  const stated = chatMessagePromptContent(message);
+  const content = cut.has(message.id) ? `${stated}\n\n${CUT_ANSWER_NOTE}` : stated;
   const verbatim = transcriptMessages(message, content);
   return {
     role: message.role,
+    ...(cut.has(message.id) ? { cut: true as const } : {}),
     stableId: message.id,
     content:
       verbatim === undefined
@@ -145,8 +153,9 @@ function messageForGateway(message: ChatMessage): GatewayConversationTurn | null
 }
 
 export function usableGatewayTurns(messages: readonly ChatMessage[]): GatewayConversationTurn[] {
+  const cut = cutAnswerIds(messages, (user) => user.toolTranscript?.cutAnswers);
   return messages
-    .map(messageForGateway)
+    .map((message) => messageForGateway(message, cut))
     .filter(
       (message): message is NonNullable<ReturnType<typeof messageForGateway>> => message !== null,
     );

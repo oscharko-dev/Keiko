@@ -37,6 +37,7 @@ import {
 } from "./codingRuntimeInbox.js";
 import {
   revertRefusalFailureCode,
+  revertRefusalReason,
   type CodingRuntimeRevertResult,
   type CodingRuntimeRevertState,
 } from "./codingRuntimeRevert.js";
@@ -99,6 +100,8 @@ interface RuntimeOperationCoordinatorDeps {
    * undo and restore, and the counts behind them, are admitted for it.
    */
   readonly held?: (() => CodingRuntimeSnapshot | undefined) | undefined;
+  /** The run whose start has not finished yet: its first turn has nothing to undo so far. */
+  readonly startingRunId?: (() => string | undefined) | undefined;
   readonly questionPort: CodingRuntimeQuestionPort;
   readonly manager: CodingRuntimeManager;
   readonly activityLog?: ServerLogSink | undefined;
@@ -623,7 +626,11 @@ export class CodingRuntimeOperationCoordinator {
     settleGenerationReservation(generation, result.ok);
     if (!result.ok) {
       operation.reservation.release();
-      return failure(revertRefusalFailureCode(result.reason));
+      const revertReason = revertRefusalReason(result.reason);
+      return {
+        ...failure(revertRefusalFailureCode(result.reason)),
+        ...(revertReason === undefined ? {} : { revertRefusalReason: revertReason }),
+      };
     }
     operation.reservation.commit();
     return this.deps.advanceRevision(operation.current);
@@ -820,7 +827,9 @@ export class CodingRuntimeOperationCoordinator {
 
   /** The counts the Workbench shows beside the undo control; absent when no undo is available. */
   public revertState(runId: string): Promise<CodingRuntimeRevertState | undefined> {
-    if (this.revertTarget(runId) === undefined) return Promise.resolve(undefined);
+    if (this.deps.startingRunId?.() === runId || this.revertTarget(runId) === undefined) {
+      return Promise.resolve(undefined);
+    }
     return (
       this.deps.taskDispatcher.revertState?.(runId, () => this.runEnded(runId)) ??
       Promise.resolve(undefined)

@@ -19,6 +19,12 @@ vi.mock("./BoundRootTarget", async (importOriginal) => {
   return await importOriginal<typeof import("./BoundRootTarget")>();
 });
 
+const repositoryHostsModuleLoaded = vi.hoisted(() => vi.fn());
+vi.mock("./repositoryHosts", async (importOriginal) => {
+  repositoryHostsModuleLoaded();
+  return await importOriginal<typeof import("./repositoryHosts")>();
+});
+
 const connectedSourcesModuleLoaded = vi.hoisted(() => vi.fn());
 vi.mock("./quality-intelligence/connectedSources", async (importOriginal) => {
   connectedSourcesModuleLoaded();
@@ -235,13 +241,20 @@ vi.mock("./panels/InspectorPanel", () => ({ InspectorPanel: () => <div>Inspector
 vi.mock("./panels/TimelinePanel", () => ({ TimelinePanel: () => <div>TimelinePanel</div> }));
 vi.mock("./panels/SettingsPanel", () => ({
   SettingsPanel: ({
+    initialTab,
     openUpdatesWindow,
     root,
   }: {
+    readonly initialTab?: string;
     readonly openUpdatesWindow?: () => void;
     readonly root?: string;
   }) => (
-    <button type="button" data-testid="settings-panel" onClick={openUpdatesWindow}>
+    <button
+      type="button"
+      data-testid="settings-panel"
+      data-tab={initialTab}
+      onClick={openUpdatesWindow}
+    >
       SettingsPanel:{root ?? "unbound"}
     </button>
   ),
@@ -648,6 +661,7 @@ vi.mock("../../../local-knowledge/connector-graph", () => ({
 
 import "./index";
 const boundRootModuleLoadsAtRegistryImport = boundRootModuleLoaded.mock.calls.length;
+const repositoryHostsLoadsAtRegistryImport = repositoryHostsModuleLoaded.mock.calls.length;
 const connectedSourcesModuleLoadsAtRegistryImport = connectedSourcesModuleLoaded.mock.calls.length;
 import {
   assertWindowRenderRegistryComplete,
@@ -741,6 +755,8 @@ describe("workspace widget renderer registry", () => {
 
   it("defers the real root picker until its window opens and keeps children unmounted while loading", async () => {
     expect(boundRootModuleLoadsAtRegistryImport).toBe(0);
+    // The first load stays free of the repository-root windows and their helpers.
+    expect(repositoryHostsLoadsAtRegistryImport).toBe(0);
     render(<>{WIN_TYPES.governedPullRequest.render({ projectPath: "/repo" }, makeCtx())}</>);
     await waitFor(() => expect(boundRootModuleLoaded).toHaveBeenCalledTimes(1));
   });
@@ -996,6 +1012,11 @@ describe("workspace widget renderer registry", () => {
 
     view.rerender(<>{WIN_TYPES.settings.render({}, ctx)}</>);
     expect(await screen.findByTestId("settings-panel")).toHaveTextContent("SettingsPanel:/repo");
+    // The tab waits in the window's own state, so a panel that loads late still opens on it.
+    view.rerender(<>{WIN_TYPES.settings.render({ initialTab: "editor" }, ctx)}</>);
+    expect(screen.getByTestId("settings-panel")).toHaveAttribute("data-tab", "editor");
+    view.rerender(<>{WIN_TYPES.settings.render({ initialTab: "unknown" }, ctx)}</>);
+    expect(screen.getByTestId("settings-panel")).not.toHaveAttribute("data-tab");
     fireEvent.click(await screen.findByTestId("settings-panel"));
     expect(ctx.openWindow).toHaveBeenCalledWith("updates", { entrypoint: "settings" });
 

@@ -65,7 +65,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "answer api app-session apply apply-description approval-review approvals approve " +
     "approve-description atlassian-connectors attachments attempt audit authorization " +
     "authorize autonomy-policy bind blame bootstrap branches breakpoints browser build cancel " +
-    "capabilities capability capsule-sets capsules capture-from-conversation catalog " +
+    "capabilities capability capsule-sets capsules capture-from-conversation catalog certificate " +
     "challenge channel chat chats check citation-preview cleanup client clone code " +
     "codex-subscription coding-sidecar coding-workbench commands commit compact completion " +
     "completions config connect connection connections containers content " +
@@ -93,7 +93,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "settings setup sign-out skill skills snapshot snapshots snippets sources speak stack " +
     "stage staging state status stop stream streams structured summary switch sync-jobs takeover " +
     "task-workspaces telemetry terminal test-generation text token tombstones tool tool-detail " +
-    "traceability transcribe tree trust turn turns unpin unstage update validate variables verification verify " +
+    "traceability transcribe tree trust turn turns unpin unprotected-choice unstage update validate variables verification verify " +
     "verify-restart voice watches workflows workspace workspace-search workspace-symbols " +
     "workspace-watch workspaces write"
   ).split(" "),

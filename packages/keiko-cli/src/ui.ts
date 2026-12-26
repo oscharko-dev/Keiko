@@ -74,7 +74,9 @@ import {
 import type { CliIo } from "./runner.js";
 import type { CliSecurityLogSinkFactory } from "./security-log.js";
 import { createBrowserHandoffPoll } from "./ui-browser-handoff.js";
+import { LauncherError } from "./launcher-platforms.js";
 import {
+  assertLogsFolderIsNoLink,
   defaultUiDataDir,
   isKeikoUiLaunchId,
   KEIKO_UI_LAUNCH_ID_ENV,
@@ -315,6 +317,8 @@ interface RawUiOptions {
 // Test seam: inject a server factory and the resolved asset paths so unit tests never bind a real
 // socket or require a built dist/. Defaults resolve the packaged assets relative to this module.
 export interface UiCliDeps {
+  /** Runs once, before this server accepts its first request; a start that never does skips it. */
+  readonly onServing?: (() => void) | undefined;
   // Process-local harness seam. Production callers leave this undefined and retain the default
   // buildUiHandlerDeps composition; E2E callers may replace dependency construction without
   // replacing the real listener, readiness gate, CSP/static serving, or shutdown lifecycle.
@@ -638,7 +642,11 @@ function withDefaultLocalRuntimeStateEnv(
   return next;
 }
 
-async function listen(server: Server, port: number): Promise<void> {
+/**
+ * `onListening` runs inside the listener's own callback, so it is over before the first request is
+ * handled.
+ */
+async function listen(server: Server, port: number, onListening?: () => void): Promise<void> {
   await new Promise<void>((res, rej) => {
     // KEIKO-0858: the one-shot rejection listener must be removed once listen succeeds,
     // otherwise it stays wired as the server's ONLY 'error' listener — a settled
@@ -652,6 +660,7 @@ async function listen(server: Server, port: number): Promise<void> {
       if (typeof server.removeListener === "function") {
         server.removeListener("error", onError);
       }
+      onListening?.();
       res();
     });
   });
@@ -1874,12 +1883,16 @@ async function startUiServer(options: StartUiServerOptions): Promise<void> {
   // The ingress budgets (10 s headers, 30 s receive deadline) are the server's own, applied by
   // `createUiServer` in one place (`applyRequestReceiveDeadline`, #4698 review).
   advanceStartupProgress();
-  await listen(server, parsed.port);
+  // With a recovery to finish, every request is refused until it is ready.
+  await listen(server, parsed.port, readiness.open ? deps.onServing : undefined);
   advanceStartupProgress();
   launch.loadedServer?.prewarmJavaParserWorker();
   const exit = armExitEvidence(server, io, launch, stateDir);
   await reconcileAfterListen({ ...recoveryContext, current: recoveryCurrent, server });
-  if (recoveryCurrent !== undefined) readiness.open = true;
+  if (recoveryCurrent !== undefined) {
+    deps.onServing?.();
+    readiness.open = true;
+  }
   recoveryContext.handlerDeps.updateSession?.settleAfterRestart?.(parsed.port);
   await importLegacyAuditAfterRecovery(options, isRealLaunch, activityLog);
   // Printed before the (possibly filesystem-probing, on the real launch path) `process.started`
@@ -2107,8 +2120,8 @@ export async function runUiCli(
   const cwd = deps.cwd ?? process.cwd();
   const parsed = parseUiArgsOrExit(args, io);
   if (typeof parsed === "number") return parsed;
-  if (!prepareUiProcessScope(parsed, io)) return 1;
-  const localEnv = loadLocalKeikoEnv(cwd, env);
+  const localEnv = admittedLocalEnv(parsed, cwd, env, io);
+  if (localEnv === undefined) return 1;
   const reExec = await maybeReExecForSqlite(localEnv, deps, cwd, parsed.runtimeOwner === true);
   if (reExec !== undefined) {
     if (parsed.runtimeOwner === true) io.err("Native runtime requires built-in SQLite support.\n");
@@ -2214,6 +2227,31 @@ function prepareUiProcessScope(parsed: UiCliArgs, io: CliIo): boolean {
   } catch {
     io.err("Native runtime process identity could not be verified.\n");
     return false;
+  }
+}
+
+/** The environment this process starts with; undefined when it may not start, after saying why. */
+function admittedLocalEnv(
+  parsed: UiCliArgs,
+  cwd: string,
+  env: EnvSource,
+  io: CliIo,
+): EnvSource | undefined {
+  if (!prepareUiProcessScope(parsed, io)) return undefined;
+  const localEnv = loadLocalKeikoEnv(cwd, env);
+  return logsFolderRefused(resolveRuntimeStateDir(cwd, localEnv), io) ? undefined : localEnv;
+}
+
+// `keiko start` refuses this before it launches anything; a direct `keiko ui` meets it here, before
+// the first thing that opens the Activity Log.
+function logsFolderRefused(stateDir: string, io: CliIo): boolean {
+  try {
+    assertLogsFolderIsNoLink(stateDir);
+    return false;
+  } catch (error) {
+    if (!(error instanceof LauncherError)) throw error;
+    io.err(`${error.message}\n`);
+    return true;
   }
 }
 

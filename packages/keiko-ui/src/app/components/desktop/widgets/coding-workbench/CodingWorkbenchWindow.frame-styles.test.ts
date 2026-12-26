@@ -35,6 +35,24 @@ describe("Coding Workbench window frame styles", () => {
     }
   });
 
+  // design-system/coding-workbench-frame.html: a command that ended with an error is no failed
+  // check. Its "exit 1" stays neutral; a timeout or a tool error stays red.
+  it("keeps a command's non-zero exit neutral", () => {
+    expect(css).not.toMatch(
+      /\.cmpCmdCard\[data-(?:failure-origin="command-failed"|tool-state="exited")\][^{]*\{[^}]*--feedback-danger/u,
+    );
+    expect(cssBlock('.cmpCmdExit[data-exit="non-zero"]')).not.toContain("--feedback-danger");
+    for (const failed of [
+      'data-tool-state="failed"',
+      'data-failure-origin="timed-out"',
+      'data-failure-origin="tool-error"',
+    ]) {
+      expect(css).toMatch(
+        new RegExp(`\\.cmpCmdCard\\[${failed}\\][^{}]*\\{[^}]*--feedback-danger`, "u"),
+      );
+    }
+  });
+
   it("warns on a refused step the person can free by moving a leftover file", () => {
     for (const selector of [
       '.toolCard[data-failure-origin="keiko-refused"][data-held-up] .toolIcon',
@@ -91,6 +109,41 @@ describe("Coding Workbench body notice flow", () => {
     expect(columns).toContain("flex: 1 1 0;");
     expect(columns).toContain("min-height: 0;");
     expect(`${body}${notices}${columns}`).not.toMatch(/position:\s*absolute|z-index/u);
+  });
+
+  // #4947: a tall head notice scrolls in itself instead of pushing the input out of a short window.
+  it("lets the head notices shrink and scroll before the conversation loses its rest", () => {
+    const notices = cssBlock("\n.cmpHeadNotices");
+
+    expect(notices).toContain("flex: 0 1 auto;");
+    expect(notices).toContain("min-height: 0;");
+    expect(notices).toContain("overflow-y: auto;");
+    expect(cssBlock(".cmpHeadNotices:empty")).toContain("display: none;");
+    expect(cssBlock("\n.cmpHeadNotices:not(:empty) ~ .sessionStream")).toContain(
+      "min-height: var(--workbench-stream-floor, 3rem);",
+    );
+  });
+
+  // The notice's button stays within reach, but a waiting decision comes first.
+  it("keeps the room of a button for the head notices while no decision waits", () => {
+    const calm =
+      '\n.session:has(.cmpDockNotices[data-decision="false"]) .cmpHeadNotices:not(:empty)';
+
+    expect(cssBlock(calm)).toContain(
+      "min-height: min(100%, calc(var(--control-height) + var(--space-1)));",
+    );
+    expect(cssBlock(`${calm} ~ .sessionStream`).replace(/\s+/gu, " ")).toContain(
+      "min-height: min( var(--workbench-stream-floor, 3rem), calc(100% - var(--control-height) - var(--space-1)) );",
+    );
+  });
+
+  // The transcript holds the request too, so its line makes room, but never under the keyboard focus.
+  it("hides the request line beside a head notice in a short window unless the focus is in it", () => {
+    const line = cssBlock(".cmpHeadNotices:not(:empty) ~ details:not(:focus-within)");
+
+    expect(line).toContain("display: none;");
+    const query = css.lastIndexOf("@container", css.indexOf(line));
+    expect(css.slice(query)).toMatch(/^@container \(max-height: 30rem\) \{/u);
   });
 
   it("insets the in-place model activation like the alert above it", () => {

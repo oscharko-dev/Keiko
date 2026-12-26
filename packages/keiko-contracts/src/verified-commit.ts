@@ -85,6 +85,15 @@ export interface VerifiedCommitResult extends VerifiedCommitBinding {
   readonly violations?: readonly GitCommitMessageViolationCode[];
   // Present only when reason === "earlier-check-failed": the closed kinds of the checks still red.
   readonly failedChecks?: readonly VerificationKind[];
+  // Beside `failedChecks`: the package folders the red checks ran in, "." for the project root.
+  readonly failedCheckPackages?: readonly VerifiedCommitCheckPackage[];
+  // On a proposal: the checks Keiko ran itself that passed on this staged tree, with their folders.
+  readonly coveredChecks?: readonly VerifiedCommitCheckPackage[];
+}
+
+export interface VerifiedCommitCheckPackage {
+  readonly kind: VerificationKind;
+  readonly packageDir: string;
 }
 
 const DIGEST = /^[a-f0-9]{64}$/u;
@@ -113,6 +122,8 @@ const KEYS = new Set([
   "preflightFindings",
   "violations",
   "failedChecks",
+  "failedCheckPackages",
+  "coveredChecks",
 ]);
 const STATUSES = new Set<string>(VERIFIED_COMMIT_STATUSES);
 const REASONS = new Set<string>(VERIFIED_COMMIT_REASONS);
@@ -261,6 +272,41 @@ const CHECK_KINDS: ReadonlySet<unknown> = new Set<VerificationKind>([
   "build",
 ]);
 
+/** A folder name a receipt can carry: bounded, and without control or line characters. */
+export function isVerifiedCommitCheckFolder(value: unknown): value is string {
+  return typeof value === "string" && /^[^\p{C}\p{Zl}\p{Zp}]{1,120}$/u.test(value);
+}
+
+function validCheckPackage(value: unknown, checks: readonly unknown[]): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const { kind, packageDir } = value as Partial<Record<"kind" | "packageDir", unknown>>;
+  return (
+    Object.keys(value).length === 2 &&
+    checks.includes(kind) &&
+    isVerifiedCommitCheckFolder(packageDir)
+  );
+}
+
+function validFailedCheckPackages(value: Record<string, unknown>): boolean {
+  const { failedChecks, failedCheckPackages } = value;
+  if (failedCheckPackages === undefined) return true;
+  return (
+    Array.isArray(failedChecks) &&
+    Array.isArray(failedCheckPackages) &&
+    failedCheckPackages.length > 0 &&
+    failedCheckPackages.every((entry) => validCheckPackage(entry, failedChecks))
+  );
+}
+
+function validCoveredChecks(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.length > 0 &&
+      value.every((entry) => validCheckPackage(entry, [...CHECK_KINDS])))
+  );
+}
+
 // Named exactly for the one reason that holds a commit on them: closed kinds, each once.
 function validFailedChecks(value: Record<string, unknown>): boolean {
   const checks = value.failedChecks;
@@ -302,6 +348,8 @@ export function isVerifiedCommitResult(value: unknown): value is VerifiedCommitR
     validResultState(record),
     validBlockedDetails(record),
     validFailedChecks(record),
+    validFailedCheckPackages(record),
+    validCoveredChecks(record.coveredChecks),
   ];
   return conditions.every(Boolean);
 }

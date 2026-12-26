@@ -1,4 +1,5 @@
 import type { CodingAppSessionModelProgress } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
+import { CODING_RUN_PAUSE_CREDIT_MAX_MS } from "./codingRunActiveClock.js";
 import type { ModelProgressStep } from "../chat-model-progress.js";
 import { createHash } from "node:crypto";
 import type {
@@ -454,6 +455,8 @@ export type CodingSafeActivitySignal =
       readonly tool?: string | undefined;
       readonly state: CodingSafeActivityToolState;
       readonly presentation?: CodingSafeActivityToolPresentation;
+      /** Keiko's own verdict on the call, also where it goes in with a runtime read of it. */
+      readonly keikoVerdict?: true;
       /**
        * A finished native `shell` call's exit status for run evidence; the composition removes it
        * here and the timeline receives the number alone as `presentation.exitCode`.
@@ -568,6 +571,9 @@ export interface CodingSafeActivityProjection {
   // `correlationId` is the calling operation (a server shutdown); see the implementation.
   readonly purgeAll: (reason: CodingSafeActivityPurgeReason, correlationId?: string) => void;
   readonly markUnavailable: (runId: string) => void;
+  /** Retention stands still while the run is paused. */
+  readonly pauseExpiry: (runId: string) => void;
+  readonly resumeExpiry: (runId: string) => void;
   readonly interrupt: (runId: string, reason: "stop" | "takeover" | "run-ended") => void;
   readonly currentContent: (runId?: string) => CodingSafeActivityContent | null;
   /** A listed assistant answer's complete text, for Coding History; undefined when there is none. */
@@ -685,7 +691,9 @@ interface ProjectionEntry {
   readonly runId: string;
   readonly workspaceId: string;
   readonly workspaceIsCurrent: () => boolean;
-  readonly expiresAtMs: number;
+  expiresAtMs: number;
+  /** While the run is paused: when the pause began and what the expiry was then. */
+  pause?: { readonly atMs: number; readonly expiresAtMs: number } | undefined;
   readonly signalIds: Set<string>;
   readonly messageTurns: Map<string, string>;
   /** The message each tool row belongs to (callId to messageId), so a message leaves with its calls. */
@@ -1197,6 +1205,24 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
         if (this.subscribers.size === 0) this.subscriberRunId = undefined;
       },
     };
+  }
+
+  /** A pause is not part of the feed's retention, up to the run clock's own upper limit. */
+  public pauseExpiry(runId: string): void {
+    const entry = this.liveEntry(runId);
+    if (entry === undefined || entry.pause !== undefined) return;
+    entry.pause = { atMs: this.now(), expiresAtMs: entry.expiresAtMs };
+    entry.expiresAtMs += CODING_RUN_PAUSE_CREDIT_MAX_MS;
+    this.scheduleExpiry(entry);
+  }
+
+  public resumeExpiry(runId: string): void {
+    const entry = this.liveEntry(runId);
+    if (entry?.pause === undefined) return;
+    const pausedMs = Math.min(CODING_RUN_PAUSE_CREDIT_MAX_MS, this.now() - entry.pause.atMs);
+    entry.expiresAtMs = entry.pause.expiresAtMs + pausedMs;
+    entry.pause = undefined;
+    this.scheduleExpiry(entry);
   }
 
   private liveEntry(runId?: string): ProjectionEntry | undefined {
@@ -1860,13 +1886,20 @@ interface NativeToolDenial {
   readonly callIdSha256: string;
 }
 
+// Keiko's own signals name no message, or carry its verdict where they were put on one.
+function keikoSignal(
+  signal: Extract<CodingSafeActivitySignal, { readonly kind: "tool" }>,
+): boolean {
+  return signal.messageId === undefined || signal.keikoVerdict === true;
+}
+
 function isOpenCodeDenial(
   signal: CodingSafeActivitySignal,
 ): signal is Extract<CodingSafeActivitySignal, { readonly kind: "tool" }> {
-  return signal.kind === "tool" && signal.state === "denied" && signal.messageId !== undefined;
+  return signal.kind === "tool" && signal.state === "denied" && !keikoSignal(signal);
 }
 
-// An update from OpenCode itself (it names a message; Keiko's facade settlements do not) that
+// An update from OpenCode itself (it names a message and carries no verdict of Keiko's) that
 // settles a call as denied reports a permission rejection, whatever its origin.
 function newNativeToolDenial(
   entry: ProjectionEntry,
@@ -2258,7 +2291,7 @@ function refusedTransition(
     callIdSha256: callIdDigest(signal.callId),
     refusedFromState: existing ?? "absent",
     refusedToState: signal.state,
-    refusedSignalSource: signal.messageId === undefined ? "keiko" : "opencode",
+    refusedSignalSource: keikoSignal(signal) ? "keiko" : "opencode",
   };
 }
 
@@ -2829,7 +2862,7 @@ const SIGNAL_KIND_KEYS: Readonly<Record<CodingSafeActivitySignal["kind"], readon
   reasoning: ["messageId", "text"],
   "text-cut": ["messageId", "part"],
   plan: ["anchorMessageId", "steps"],
-  tool: ["messageId", "callId", "tool", "state", "presentation", "placedAt"],
+  tool: ["messageId", "callId", "tool", "state", "presentation", "placedAt", "keikoVerdict"],
 };
 
 function exactSignalKeys(signal: CodingSafeActivitySignal): boolean {

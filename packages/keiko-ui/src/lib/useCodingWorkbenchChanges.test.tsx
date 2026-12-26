@@ -461,14 +461,39 @@ describe("useCodingWorkbenchChanges", () => {
     await flush();
     expect(view.result.current.status).toBe("ready");
     expect(view.result.current.diffStatus).toBe("error");
+    expect(view.result.current.diffTimedOut).toBe(true);
     act(() => view.result.current.retryDiff());
     await flush();
     expect(view.result.current.diffStatus).toBe("ready");
+    // A diff that arrived did not time out, and the next file chosen must not inherit that it did.
+    expect(view.result.current.diffTimedOut).toBe(false);
     // The same read again, with the correlation id of the person's retry.
     expect(stub.getDiff.mock.calls[1]).toEqual([
       ...(stub.getDiff.mock.calls[0] ?? []),
       { correlationId: expect.any(String) },
     ]);
+  });
+
+  it("does not carry a timed-out diff to the next file chosen", async () => {
+    const stub = client();
+    stub.getDiff.mockResolvedValueOnce({
+      ...diffFixture(),
+      available: false,
+      state: "unavailable",
+      reason: "timeout",
+      diff: "",
+    });
+    const view = renderHook(() => useCodingWorkbenchChanges({ ...baseInput(), client: stub }));
+    await flush();
+    expect(view.result.current.diffTimedOut).toBe(true);
+
+    // The next file's read is still on its way.
+    stub.getDiff.mockReturnValueOnce(new Promise(() => undefined));
+    const next = view.result.current.files[1]?.path ?? "";
+    act(() => view.result.current.selectPath(next));
+
+    expect(view.result.current.selectedPath).toBe(next);
+    expect(view.result.current.diffTimedOut).toBe(false);
   });
 
   // #3635: a transient diff-read failure left the panel `status` "ready" (files and history both

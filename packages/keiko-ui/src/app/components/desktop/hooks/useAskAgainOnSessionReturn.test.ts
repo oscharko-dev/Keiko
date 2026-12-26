@@ -1,0 +1,60 @@
+import { act, renderHook } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api-shared-primitives";
+import {
+  notifyCodingAppSessionActive,
+  notifyCodingAppSessionChanged,
+} from "@/lib/coding-app-session-client";
+import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
+
+const refused = new ApiError("BROWSER_SESSION_REQUIRED", "x", 401);
+
+describe("useAskAgainOnSessionReturn", () => {
+  it("asks a refused read again once, when the window has a session", () => {
+    const askAgain = vi.fn();
+    const { result } = renderHook(() => useAskAgainOnSessionReturn(askAgain));
+
+    act(() => {
+      result.current(refused);
+    });
+    expect(askAgain).not.toHaveBeenCalled();
+
+    act(() => {
+      notifyCodingAppSessionActive();
+    });
+    act(() => {
+      notifyCodingAppSessionActive();
+    });
+    expect(askAgain).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask again for a reported loss, only for a session", () => {
+    const askAgain = vi.fn();
+    const { result } = renderHook(() => useAskAgainOnSessionReturn(askAgain));
+
+    act(() => {
+      result.current(refused);
+    });
+    act(() => {
+      notifyCodingAppSessionChanged();
+    });
+    expect(askAgain).not.toHaveBeenCalled();
+
+    act(() => {
+      notifyCodingAppSessionActive();
+    });
+    expect(askAgain).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a read that failed for another reason", () => {
+    const askAgain = vi.fn();
+    const { result } = renderHook(() => useAskAgainOnSessionReturn(askAgain));
+
+    act(() => {
+      result.current(new Error("disk"));
+      notifyCodingAppSessionActive();
+    });
+
+    expect(askAgain).not.toHaveBeenCalled();
+  });
+});

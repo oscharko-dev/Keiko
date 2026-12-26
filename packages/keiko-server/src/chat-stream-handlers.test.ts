@@ -1,3 +1,8 @@
+import type { ChatMessage } from "./store/index.js";
+import {
+  chatCutAnswerReason,
+  chatTurnEndAnswerFingerprint,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import * as promptBudget from "./chat-prompt-budget.js";
 import {
   DEFAULT_PARALLEL_SESSION_LIMIT,
@@ -5157,7 +5162,12 @@ describe("desktop chat SSE streaming handler", () => {
         regenerated: handleRegenerateDesktopChat,
       }[mode];
 
-      function turnInput(chatId: string): IncomingMessage {
+      function turnInput(
+        chatId: string,
+        clientTurn: { readonly clientTurnId?: string } = {
+          clientTurnId: "plain-completion-check",
+        },
+      ): IncomingMessage {
         seedMessage(chatId, "user", "original question");
         seedMessage(chatId, "assistant", "original answer");
         return makeReq({
@@ -5166,11 +5176,271 @@ describe("desktop chat SSE streaming handler", () => {
           content: "compute the total",
           assistantMessageId: store.listMessages(chatId).at(-1)?.id,
           modelId: CHAT_MODEL,
-          clientTurnId: "plain-completion-check",
+          ...clientTurn,
         });
       }
 
-      it.each(["length", "error", "cancelled"] as const)(
+      it("keeps an answer cut at the length limit and names it as unfinished (#4885)", async () => {
+        const chatId = seedChat();
+        const response: NormalizedResponse = {
+          ...normalizedResponse("The total is 12"),
+          finishReason: "length",
+        };
+        const model: ModelPort = {
+          call: () => Promise.resolve(response),
+          async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+            yield { type: "delta", token: response.content };
+            yield await Promise.resolve({ type: "done", response });
+          },
+        };
+        const captured = captureRes();
+        const outcome = await handler(routeContext(turnInput(chatId), captured.res), deps(model));
+        const messages = store.listMessages(chatId);
+        const answer = messages.filter(({ role }) => role === "assistant").at(-1);
+        expect(answer?.content).toBe(response.content);
+        const records = messages.flatMap((message) => message.toolTranscript?.cutAnswers ?? []);
+        expect(records).toEqual([
+          { reason: "length", answer: chatTurnEndAnswerFingerprint(response.content) },
+        ]);
+        // The reply carries the user turn with its record: the Chat reads it from there.
+        if (mode === "streamed") expect(captured.writes.join("")).toContain('"cutAnswers"');
+        else {
+          const { body } = outcome as { body: { messages: readonly ChatMessage[] } };
+          expect(body.messages.flatMap((m) => m.toolTranscript?.cutAnswers ?? [])).toEqual(records);
+        }
+      });
+
+      // A cut can split an emoji; the store keeps the lone half as U+FFFD.
+      it("still names an answer cut in the middle of a character", async () => {
+        const chatId = seedChat();
+        const response: NormalizedResponse = {
+          ...normalizedResponse("The total is \uD83D"),
+          finishReason: "length",
+        };
+        const model: ModelPort = {
+          call: () => Promise.resolve(response),
+          async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+            yield await Promise.resolve({ type: "done", response });
+          },
+        };
+        await handler(routeContext(turnInput(chatId), captureRes().res), deps(model));
+        const messages = store.listMessages(chatId);
+        const answer = messages.filter(({ role }) => role === "assistant").at(-1);
+        const records = messages.flatMap((message) => message.toolTranscript?.cutAnswers ?? []);
+        expect(answer?.content).toBe("The total is \uFFFD");
+        expect(chatCutAnswerReason(records, answer?.content ?? "")).toBe("length");
+      });
+
+      it("commits no cut answer whose record could not be written", async () => {
+        const chatId = seedChat();
+        const response: NormalizedResponse = {
+          ...normalizedResponse("The total is 12"),
+          finishReason: "length",
+        };
+        const model: ModelPort = {
+          call: () => Promise.resolve(response),
+          async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+            yield await Promise.resolve({ type: "done", response });
+          },
+        };
+        // Without a client turn id the answer row is written on its own: the record must be first.
+        const input = turnInput(chatId, mode === "regenerated" ? undefined : {});
+        vi.spyOn(store, "updateChatToolTranscript").mockImplementation(() => {
+          throw new Error("disk full");
+        });
+        await Promise.resolve(handler(routeContext(input, captureRes().res), deps(model))).catch(
+          () => undefined,
+        );
+        expect(store.listMessages(chatId).map(({ content }) => content)).not.toContain(
+          response.content,
+        );
+      });
+
+      // A regeneration may finish the very text an earlier version was cut at.
+      it.runIf(mode === "regenerated")(
+        "withdraws the record of a text finished later",
+        async () => {
+          const chatId = seedChat();
+          // The reply returns the person's turn too; its attached text must not travel with it.
+          const row = { chatId, runId: undefined, workflowId: undefined, taskType: undefined };
+          const rest = { ...row, workflowStatus: undefined, shortResult: undefined };
+          const user = store.createMessage({
+            ...rest,
+            role: "user",
+            content: "sum the file",
+            timestamp: 1,
+            documentContext: [
+              {
+                id: "d1",
+                displayName: "a.txt",
+                mimeType: "text/plain",
+                sizeBytes: 1,
+                extractedBytes: 1,
+                text: "x",
+                truncated: false,
+                truncationMarker: undefined,
+              },
+            ],
+          });
+          const earlier = store.createMessage({
+            ...rest,
+            role: "assistant",
+            content: "original answer",
+            timestamp: 2,
+          });
+          const input = makeReq({
+            chatId,
+            projectPath: projectDir,
+            content: "compute the total",
+            assistantMessageId: earlier.id,
+            modelId: CHAT_MODEL,
+            clientTurnId: "plain-completion-check",
+          });
+          const answer = chatTurnEndAnswerFingerprint("The total is 12");
+          store.updateChatToolTranscript(
+            user.id,
+            { kind: "answer-cut", cut: { reason: "length", answer } },
+            "earlier",
+          );
+          const response = normalizedResponse("The total is 12");
+          const model: ModelPort = {
+            call: () => Promise.resolve(response),
+            async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+              yield await Promise.resolve({ type: "done", response });
+            },
+          };
+          const outcome = await handler(routeContext(input, captureRes().res), deps(model));
+          expect(store.findMessageById(user.id)?.toolTranscript?.cutAnswers).toBeUndefined();
+          const { body } = outcome as { body: { messages: readonly ChatMessage[] } };
+          expect(body.messages.some((m) => m.documentContext !== undefined)).toBe(false);
+          expect(body.messages.map(({ id }) => id)).toContain(user.id);
+          expect(body.messages.some((m) => m.documentContext !== undefined)).toBe(false);
+        },
+      );
+
+      // The version limit refuses the write: the text already stored was cut and stays marked.
+      it.runIf(mode === "regenerated")(
+        "keeps the record when the finished version cannot be written",
+        async () => {
+          const chatId = seedChat();
+          const row = { chatId, runId: undefined, workflowId: undefined, taskType: undefined };
+          const rest = { ...row, workflowStatus: undefined, shortResult: undefined };
+          const user = store.createMessage({ ...rest, role: "user", content: "q", timestamp: 1 });
+          const earlier = store.createMessage({
+            ...rest,
+            role: "assistant",
+            content: "The total is 12",
+            timestamp: 2,
+          });
+          const cut = {
+            reason: "length",
+            answer: chatTurnEndAnswerFingerprint("The total is 12"),
+          } as const;
+          store.updateChatToolTranscript(user.id, { kind: "answer-cut", cut }, "earlier");
+          vi.spyOn(store, "createAssistantResponseVersion").mockImplementation(() => {
+            throw new Error("too many versions");
+          });
+          const input = makeReq({
+            chatId,
+            projectPath: projectDir,
+            content: "q",
+            assistantMessageId: earlier.id,
+            modelId: CHAT_MODEL,
+            clientTurnId: "refused-version",
+          });
+          const response = normalizedResponse("The total is 12");
+          const model: ModelPort = {
+            call: () => Promise.resolve(response),
+            async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+              yield await Promise.resolve({ type: "done", response });
+            },
+          };
+          await expect(handler(routeContext(input, captureRes().res), deps(model))).rejects.toThrow(
+            "too many versions",
+          );
+          expect(store.findMessageById(user.id)?.toolTranscript?.cutAnswers).toEqual([cut]);
+        },
+      );
+
+      it.runIf(mode === "regenerated")(
+        "keeps the finished version when its old record cannot be withdrawn",
+        async () => {
+          const chatId = seedChat();
+          const row = { chatId, runId: undefined, workflowId: undefined, taskType: undefined };
+          const rest = { ...row, workflowStatus: undefined, shortResult: undefined };
+          const user = store.createMessage({ ...rest, role: "user", content: "q", timestamp: 1 });
+          const earlier = store.createMessage({
+            ...rest,
+            role: "assistant",
+            content: "original answer",
+            timestamp: 2,
+          });
+          const answer = chatTurnEndAnswerFingerprint("The total is 12");
+          const cut = { reason: "length", answer } as const;
+          store.updateChatToolTranscript(user.id, { kind: "answer-cut", cut }, "earlier");
+          vi.spyOn(store, "updateChatToolTranscript").mockImplementation(() => {
+            throw new Error("database is busy");
+          });
+          const input = makeReq({
+            chatId,
+            projectPath: projectDir,
+            content: "q",
+            assistantMessageId: earlier.id,
+            modelId: CHAT_MODEL,
+            clientTurnId: "refused-withdrawal",
+          });
+          const response = normalizedResponse("The total is 12");
+          const model: ModelPort = {
+            call: () => Promise.resolve(response),
+            async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+              yield await Promise.resolve({ type: "done", response });
+            },
+          };
+          const records: import("./diagnostics-log.js").ServerDiagnosticRecord[] = [];
+          const diagnostics = {
+            record: (entry: (typeof records)[number]): void => void records.push(entry),
+          };
+          const context = {
+            ...routeContext(input, captureRes().res),
+            correlationId: "cut-withdraw-1",
+          };
+          await handler(context, deps(model, { diagnostics }));
+          expect(store.findMessageById(earlier.id)?.content).toBe("The total is 12");
+          expect(store.findMessageById(user.id)?.toolTranscript?.cutAnswers).toEqual([cut]);
+          expect(records).toContainEqual(
+            expect.objectContaining({
+              operation: "chat.regeneration.cut-record",
+              source: "chat.regeneration.post-commit",
+              correlationId: "cut-withdraw-1",
+              errorClass: "Error",
+            }),
+          );
+        },
+      );
+
+      // Only blank text arrived before the limit: nothing to keep, and the true reason is named.
+      it("names the output limit when the model cut before any text", async () => {
+        const chatId = seedChat();
+        const response: NormalizedResponse = {
+          ...normalizedResponse(" \n "),
+          finishReason: "length",
+        };
+        const model: ModelPort = {
+          call: () => Promise.resolve(response),
+          async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+            yield await Promise.resolve({ type: "done", response });
+          },
+        };
+        const captured = captureRes();
+        const outcome = await handler(routeContext(turnInput(chatId), captured.res), deps(model));
+        const code =
+          mode === "streamed"
+            ? (eventFrames(parseSse(captured.writes))[0] as { data: { code: string } }).data.code
+            : (outcome as { body: { error: { code: string } } }).body.error.code;
+        expect(code).toBe("GATEWAY_OUTPUT_EXHAUSTED");
+      });
+
+      it.each(["error", "cancelled"] as const)(
         "keeps a nonempty prefix ending in %s out of responses and history",
         async (finishReason) => {
           const chatId = seedChat();

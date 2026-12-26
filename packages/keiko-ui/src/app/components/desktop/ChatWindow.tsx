@@ -25,6 +25,12 @@ import {
   useContextElisionText,
 } from "./ClaimNoticeLine";
 import { useTurnEndText } from "./turnEndText";
+import {
+  ContinueAnswerProvider,
+  CutAnswerNotice,
+  joinAnswerNotes,
+  useCutAnswerText,
+} from "./CutAnswerNotice";
 import { ChatJiraNames } from "./jiraNames";
 import { ChatDraftStatus } from "./ChatDraftStatus";
 import { MissingEvidenceActions } from "./MissingEvidenceActions";
@@ -75,6 +81,8 @@ import {
   MAX_DESKTOP_CHAT_INPUT_CHARS,
   type ChatClaimNotice,
   type ChatToolContextElision,
+  chatCutAnswerReason,
+  type ChatCutAnswer,
   type ChatToolTranscript,
   type ChatToolTurnEnd,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -161,6 +169,7 @@ import {
   AttachmentStrip,
   AttachRejectionAlert,
   OmittedDocumentsNote,
+  SendAttachmentWarning,
 } from "./AttachmentStrip";
 import { ChatSentFiles } from "./files/ChatSentFiles";
 import { exceedsAttachmentLimit } from "./hooks/attachment-limits";
@@ -623,6 +632,7 @@ export function turnEndOfAnswer(
 function turnClosingProps(
   userMessage: ChatMessage | null | undefined,
   closing: boolean,
+  answer: ChatMessage,
 ): {
   readonly claimNotice?: ChatClaimNotice;
   readonly turnUserMessageId?: string;
@@ -634,12 +644,113 @@ function turnClosingProps(
   if (transcript === undefined) return {};
   const { claimNotice, turnEnd, contextElision } = transcript;
   return {
-    ...(claimNotice === undefined && turnEnd === undefined
-      ? {}
-      : { turnUserMessageId: userMessage.id }),
+    ...(namesUserTurn(transcript, userMessage, answer)
+      ? { turnUserMessageId: userMessage.id }
+      : {}),
     ...(claimNotice === undefined ? {} : { claimNotice }),
     ...(turnEnd === undefined ? {} : { turnEnd }),
     ...(contextElision === undefined ? {} : { contextElision }),
+  };
+}
+
+/**
+ * Whether a note under the answer needs the user turn it belongs to. Another turn's question is
+ * never named: the handoff read refuses it.
+ */
+function namesUserTurn(
+  transcript: ChatToolTranscript,
+  question: ChatMessage,
+  answer: ChatMessage,
+): boolean {
+  const { claimNotice, turnEnd, cutAnswers } = transcript;
+  if (question.canonicalTurnRef !== answer.canonicalTurnRef) return false;
+  return claimNotice !== undefined || turnEnd !== undefined || cutAnswers !== undefined;
+}
+
+// A run summary may follow the answer; the turn's facts belong to the answer itself.
+function closingAnswerIndex(responses: readonly ChatMessage[]): number {
+  for (let index = responses.length - 1; index >= 0; index -= 1)
+    if (responses[index]?.role === "assistant") return index;
+  return responses.length - 1;
+}
+
+interface CutFacts {
+  /** The records of every earlier question: two turns of one chat can overlap. */
+  readonly records: readonly ChatCutAnswer[];
+  /** The answer's own question when it holds a record; the handoff read accepts no other. */
+  readonly ownTurnId: string | undefined;
+}
+
+/** The answer's own question: the same canonical turn, for a legacy row the one before it. */
+function ownQuestionOf(
+  before: readonly ChatMessage[],
+  answer: ChatMessage,
+): ChatMessage | undefined {
+  const ref = answer.canonicalTurnRef;
+  return before.findLast(
+    (message) => message.role === "user" && (ref === undefined || message.canonicalTurnRef === ref),
+  );
+}
+
+const NO_MESSAGES: readonly ChatMessage[] = [];
+
+/** The records that name the answer or one of its versions; they are used up by it. */
+function takeCutRecords(records: ChatCutAnswer[], answer: ChatMessage): readonly ChatCutAnswer[] {
+  // A regenerated answer's current text is also its latest version.
+  const texts = new Set([answer.content, ...(answer.responseVersions ?? []).map((v) => v.content)]);
+  const taken: ChatCutAnswer[] = [];
+  for (const text of texts) {
+    const index = records.findIndex((record) => chatCutAnswerReason([record], text) !== undefined);
+    if (index >= 0) taken.push(...records.splice(index, 1));
+  }
+  return taken;
+}
+
+function cutFactsOf(
+  before: readonly ChatMessage[],
+  answer: ChatMessage,
+  records: readonly ChatCutAnswer[],
+): CutFacts {
+  const own = ownQuestionOf(before, answer);
+  return {
+    records,
+    ownTurnId: own?.toolTranscript?.cutAnswers === undefined ? undefined : own.id,
+  };
+}
+
+/**
+ * Once per message list, so a streamed token neither hashes nor re-renders the settled answers. A
+ * record marks one answer only, so a later finished answer with the same text stays finished.
+ */
+function useCutFacts(messages: readonly ChatMessage[]): ReadonlyMap<string, CutFacts> {
+  return useMemo(() => {
+    const found = new Map<string, CutFacts>();
+    if (!messages.some((message) => message.toolTranscript?.cutAnswers !== undefined)) return found;
+    const records: ChatCutAnswer[] = [];
+    messages.forEach((message, index) => {
+      records.push(...(message.toolTranscript?.cutAnswers ?? []));
+      if (message.role !== "assistant") return;
+      const taken = takeCutRecords(records, message);
+      if (taken.length > 0)
+        found.set(message.id, cutFactsOf(messages.slice(0, index), message, taken));
+    });
+    return found;
+  }, [messages]);
+}
+
+/** The unfinished-answer records, and whether the model can be asked to go on. */
+function unfinishedAnswerProps(
+  facts: CutFacts | undefined,
+  turn: { readonly closing: boolean; readonly latest: boolean },
+): {
+  readonly cutAnswers?: readonly ChatCutAnswer[];
+  readonly canContinueAnswer?: boolean;
+  readonly turnUserMessageId?: string;
+} {
+  return {
+    canContinueAnswer: turn.closing && turn.latest,
+    ...(facts === undefined ? {} : { cutAnswers: facts.records }),
+    ...(facts?.ownTurnId === undefined ? {} : { turnUserMessageId: facts.ownTurnId }),
   };
 }
 
@@ -796,7 +907,8 @@ function MessageRegenerateButton({
       <div className="ai-controls" data-live={regenerating ? "true" : "false"}>
         <button
           type="button"
-          className="ai-stop"
+          // A normal action, never the red stop style: red is for failures (messages.html).
+          className="chat-msg-collapse"
           aria-label={regenerating ? t("chat.regenerate.cancel") : t("chat.regenerate.action")}
           aria-busy={regenerating ? "true" : undefined}
           onClick={handleClick}
@@ -1120,8 +1232,12 @@ function chatHandoffSource(
     messageId: message.id,
     projectPath: chat.projectPath,
     version,
-    ...(version === 1 && turnUserMessageId !== undefined ? { turnUserMessageId } : {}),
+    ...(turnUserMessageId === undefined ? {} : { turnUserMessageId }),
   };
+}
+
+function showsCurrentVersion(message: ChatMessage, selected: number | undefined): boolean {
+  return selected === undefined || selected === (message.responseVersion ?? 1);
 }
 
 function currentGitHubPodId(chat: Chat | undefined, chatId: string): string | undefined {
@@ -1182,8 +1298,13 @@ function ChatBubbleImpl({
   turnUserMessageId,
   turnEnd,
   contextElision,
+  cutAnswers,
+  canContinueAnswer = false,
 }: {
   readonly message: ChatMessage;
+  /** The turn's records of unfinished answers; each is bound to the exact text it describes. */
+  readonly cutAnswers?: readonly ChatCutAnswer[] | undefined;
+  readonly canContinueAnswer?: boolean;
   /** The stored turn's marker; only the first answer of the turn carries it, never a regeneration. */
   readonly claimNotice?: ChatClaimNotice | undefined;
   readonly turnUserMessageId?: string | undefined;
@@ -1239,6 +1360,9 @@ function ChatBubbleImpl({
   const firstAnswer = !isUser && (displayedMessage.responseVersion ?? 1) === 1;
   const claimNoticeText = useClaimNoticeText(firstAnswer ? claimNotice : undefined);
   const contextElisionText = useContextElisionText(firstAnswer ? contextElision : undefined);
+  const cutText = useCutAnswerText(cutAnswers, displayedMessage.content);
+  // A copy and a handoff carry both notes, so the answer never travels as more than it is.
+  const answerNoteText = joinAnswerNotes(claimNoticeText, cutText?.note);
   const citationPreview = usePdfCitationPreviewController({
     answer: displayedMessage.groundedAnswer,
     chatId: activeChat?.id,
@@ -1301,6 +1425,11 @@ function ChatBubbleImpl({
         {isUser ? <ChatSentFiles message={message} /> : null}
         <ClaimNoticeLine text={claimNoticeText} />
         <ContextElisionLine text={contextElisionText} />
+        <CutAnswerNotice
+          text={cutText}
+          // The model continues the stored answer, so only the current version offers it.
+          canContinue={canContinueAnswer && showsCurrentVersion(message, selectedResponseVersion)}
+        />
         {separateTools ? null : tools}
         <ResponseVersionSelector
           message={message}
@@ -1321,7 +1450,7 @@ function ChatBubbleImpl({
           <ChatBubbleFooterActions
             isUser={isUser}
             message={displayedMessage}
-            claimNoticeText={claimNoticeText}
+            claimNoticeText={answerNoteText}
             handoffSource={chatHandoffSource(
               activeChat,
               displayedMessage,
@@ -1450,6 +1579,7 @@ function ConversationThreadImpl({
       : undefined;
   const lastTurnId = turns.at(-1)?.id;
   const latestAssistantId = useMemo(() => latestRegenerableAssistantId(messages), [messages]);
+  const cutFacts = useCutFacts(messages);
   return (
     <div
       ref={threadRef}
@@ -1474,6 +1604,7 @@ function ConversationThreadImpl({
       {turnWindow.turns.map((turn) => {
         const userMessage = turn.user;
         const isLastTurn = turn.id === lastTurnId;
+        const closing = closingAnswerIndex(turn.responses);
         return (
           <div className="chat-turn" key={turn.id} style={CHAT_TURN_CONTENT_VISIBILITY_STYLE}>
             <div
@@ -1509,7 +1640,11 @@ function ConversationThreadImpl({
                   previewWindows={previewWindows}
                   windowId={windowId}
                   layout="turn"
-                  {...turnClosingProps(userMessage, index === turn.responses.length - 1)}
+                  {...turnClosingProps(userMessage, index === closing, response)}
+                  {...unfinishedAnswerProps(cutFacts.get(response.id), {
+                    closing: index === closing,
+                    latest: isLastTurn && !sending,
+                  })}
                   onRegenerate={onRegenerate}
                   onCancelRegenerate={onCancelRegenerate}
                   showRegenerate={showRegenerateControls && latestAssistantId === response.id}
@@ -3033,7 +3168,9 @@ function NoModelAlert({
 }): ReactNode {
   const t = useTranslate();
   const { modelCatalogRead } = useChatSessionCatalog();
-  const step = modelSetupStep(chatModelSetup(modelCatalogRead?.capabilities));
+  const setup = modelSetupStep(chatModelSetup(modelCatalogRead?.capabilities));
+  // A removed choice is the composer's own sentence in Chat, so only two steps are left here.
+  const step = setup === null || setup === "activate-model" ? setup : "choose-model";
   useEffect(() => {
     // Body-free: the closed step name only.
     if (step !== null) reportClientDiagnostic(`[keiko] chat setup hint: ${step}`);
@@ -3703,6 +3840,15 @@ function voiceTurnModelId(
   return selected?.kind === "chat" ? selected.id : chat?.selectedModel;
 }
 
+// The cut note of the answer being spoken; the transcript is read only while there is one.
+function useSpokenCutNote(
+  messages: readonly ChatMessage[],
+  answer: ChatMessage | undefined,
+): string | undefined {
+  const facts = useCutFacts(answer === undefined ? NO_MESSAGES : messages);
+  return useCutAnswerText(facts.get(answer?.id ?? "")?.records, answer?.content ?? "")?.note;
+}
+
 function ComposerCoreImpl({
   ready,
   reading,
@@ -3863,6 +4009,7 @@ function ComposerCoreImpl({
     turnEndOfAnswer(messages, voiceAnswer),
     voiceAnswer?.content ?? "",
   );
+  const voiceCutNote = useSpokenCutNote(messages, voiceAnswer);
   const playback = useAssistantSpeech({
     profile: voiceCapability?.profile ?? "none",
     // Only the canonical assistant answer produced after a spoken user turn is eligible. Typed chat and
@@ -3874,7 +4021,7 @@ function ComposerCoreImpl({
         ? undefined
         : speechTextWithNote(
             voiceTurnEndText ?? speakableAnswerText(voiceAnswer),
-            voiceClaimNoticeText,
+            joinAnswerNotes(voiceClaimNoticeText, voiceCutNote),
           ),
     preparation: voiceAnswer === undefined ? undefined : speechPreparationEvidence(voiceAnswer),
     messageId: voiceAnswer?.id,
@@ -4579,6 +4726,17 @@ function hasGroundingScope(chat: Chat | undefined): boolean {
     hasConnectorGroundingScope(chat) ||
     hasGitChangeGroundingScope(chat)
   );
+}
+
+// A refusal holds only while a file is staged on a grounded chat; then it goes by itself
+// (design-system/messages.html).
+function heldAttachmentWarning(
+  warning: ChatSessionApi["attachmentWarning"],
+  stagedCount: number,
+  chat: Chat | undefined,
+): ChatSessionApi["attachmentWarning"] {
+  if (warning?.kind !== "grounded-refused") return warning;
+  return stagedCount > 0 && hasGroundingScope(chat) ? warning : undefined;
 }
 
 function isKnowledgePodUnavailable(error: unknown): boolean {
@@ -6459,6 +6617,7 @@ function ChatWindowComposerFooter({
   clearError,
   notice,
   clearNotice,
+  attachmentWarning,
   canonicalVoiceTurnRequiresRetry,
   retryPendingCanonicalVoiceTurn,
   discardPendingCanonicalVoiceTurn,
@@ -6481,6 +6640,7 @@ function ChatWindowComposerFooter({
   readonly clearError: (() => void) | undefined;
   readonly notice: string | undefined;
   readonly clearNotice: (() => void) | undefined;
+  readonly attachmentWarning: ChatSessionApi["attachmentWarning"];
   readonly canonicalVoiceTurnRequiresRetry: boolean;
   readonly retryPendingCanonicalVoiceTurn: (() => void) | undefined;
   readonly discardPendingCanonicalVoiceTurn: (() => void) | undefined;
@@ -6511,6 +6671,7 @@ function ChatWindowComposerFooter({
               barCompact={effectiveBarCompact}
             />
             <FilesBeingReadNotice shown={files.held} />
+            <SendAttachmentWarning warning={attachmentWarning} />
             <ComposerSkillNotice />
             <ChatSourceTransitionStatus transition={sourceTransition} />
             <ComposerStateNotices
@@ -6575,6 +6736,7 @@ export function ChatWindow({
     regeneratingMessageId,
     error,
     notice,
+    attachmentWarning,
     noEligibleModels,
     sendMessage,
     regenerateMessage,
@@ -6758,35 +6920,44 @@ export function ChatWindow({
           scrollable-region-focusable); role="log" keeps the implicit polite
           live-region semantics the previous aria-live="polite" provided.
           C090 — onScroll tracks whether the reader is near the bottom. */}
-          <ChatWindowLog
-            regionRef={logRegionRef}
-            stickRef={stickRef}
-            onLogScroll={onLogScroll}
-            pendingQuestionScrollRef={pendingQuestionScrollRef}
-            focusedQuestionId={focusedQuestionId}
-            setFocusedQuestionId={setFocusedQuestionId}
-            visible={visible}
-            hasLiveStreamingAssistant={hasLiveStreamingAssistant}
-            activeChat={activeChat}
-            effectiveMinimal={effectiveMinimal}
-            showQuestionMap={showQuestionMap}
-            questionMapItems={questionMapItems}
-            scrollToQuestion={scrollToQuestion}
-            streamingAssistantMessage={streamingAssistantMessage}
-            onOpenRunResult={onOpenRunResult}
-            repositoryRoots={repositoryRoots}
-            openRepositoryReference={openRepositoryReference}
-            previewWindows={previewWindows}
-            windowId={windowId}
-            sending={sending}
-            sendStatus={sendStatus}
-            regeneratingMessageId={regeneratingMessageId}
-            cancelGrounded={cancelGrounded}
-            regenerateMessage={regenerateMessage}
-            cancelSend={cancelSend}
-            registerQuestionAnchor={registerQuestionAnchor}
-            lastSentDocuments={lastSentDocuments}
-          />
+          <ContinueAnswerProvider
+            send={
+              hasGroundingScope(activeChat) || (linkedGitChangeComparisons?.length ?? 0) > 0
+                ? undefined
+                : sendMessage
+            }
+            composerRef={composerInputRef}
+          >
+            <ChatWindowLog
+              regionRef={logRegionRef}
+              stickRef={stickRef}
+              onLogScroll={onLogScroll}
+              pendingQuestionScrollRef={pendingQuestionScrollRef}
+              focusedQuestionId={focusedQuestionId}
+              setFocusedQuestionId={setFocusedQuestionId}
+              visible={visible}
+              hasLiveStreamingAssistant={hasLiveStreamingAssistant}
+              activeChat={activeChat}
+              effectiveMinimal={effectiveMinimal}
+              showQuestionMap={showQuestionMap}
+              questionMapItems={questionMapItems}
+              scrollToQuestion={scrollToQuestion}
+              streamingAssistantMessage={streamingAssistantMessage}
+              onOpenRunResult={onOpenRunResult}
+              repositoryRoots={repositoryRoots}
+              openRepositoryReference={openRepositoryReference}
+              previewWindows={previewWindows}
+              windowId={windowId}
+              sending={sending}
+              sendStatus={sendStatus}
+              regeneratingMessageId={regeneratingMessageId}
+              cancelGrounded={cancelGrounded}
+              regenerateMessage={regenerateMessage}
+              cancelSend={cancelSend}
+              registerQuestionAnchor={registerQuestionAnchor}
+              lastSentDocuments={lastSentDocuments}
+            />
+          </ContinueAnswerProvider>
 
           {/* Issue #1560 — ONE composer render site across the empty→populated transition. The composer was
           previously rendered in two separate conditional slots (one for visible.length === 0, one for
@@ -6830,6 +7001,11 @@ export function ChatWindow({
             clearError={session.clearError}
             notice={notice}
             clearNotice={session.clearNotice}
+            attachmentWarning={heldAttachmentWarning(
+              attachmentWarning,
+              session.pendingAttachments.length,
+              activeChat,
+            )}
             canonicalVoiceTurnRequiresRetry={canonicalVoiceTurnRequiresRetry === true}
             retryPendingCanonicalVoiceTurn={retryPendingCanonicalVoiceTurn}
             discardPendingCanonicalVoiceTurn={discardPendingCanonicalVoiceTurn}

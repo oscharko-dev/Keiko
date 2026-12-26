@@ -10,7 +10,12 @@ import {
   serverDiagnosticFromError,
   type ServerDiagnosticSink,
 } from "./diagnostics-log.js";
-import { readOwnerPrivateFile } from "./ownerPrivateStateFile.js";
+import {
+  ModelMemoryFileUnread,
+  OWNER_CHECK_GAPS,
+  readModelMemoryFile,
+  type OwnerCheckGap,
+} from "./ownerPrivateStateFile.js";
 import { savePrivateJson } from "./private-json.js";
 
 /**
@@ -22,8 +27,9 @@ import { savePrivateJson } from "./private-json.js";
  * pick at all. Each surface's choice now lives in a private file beside `keiko.config.json`. Like
  * the record of activated models, a file names no model: it holds a digest of the model id salted
  * with the installation identity and the surface, and a read gives back the configured model whose
- * digest matches. A model that left the configuration therefore resolves to nothing, and the
- * surface's default stands.
+ * digest matches. A model that left the configuration therefore has no name here; the read says that
+ * a choice exists (`removed`), so that "gone" is never taken for "none". The record of another
+ * installation (the UI database was created again beside it) is no choice of this one: `none`.
  */
 
 export const MODEL_CHOICE_SURFACES = ["coding-workbench", "chat"] as const;
@@ -41,7 +47,11 @@ export const MODEL_CHOICE_OUTCOMES = [
   "restored",
   "none",
   "not-configured",
+  // Read without an answer of the owner check, where only an activated model counts.
+  "not-activated",
   "unreadable",
+  // Held by another program just now: the file stays as it is.
+  "unread",
   "failed",
 ] as const;
 export type ModelChoiceOutcome = (typeof MODEL_CHOICE_OUTCOMES)[number];
@@ -75,6 +85,13 @@ const MODEL_CHOICE_OPERATION = defineActivityLogOperation({
       required: true,
       values: MODEL_CHOICE_OUTCOMES,
     },
+    // Only when the file was read although the owner check of Windows had no answer.
+    ownerCheck: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: OWNER_CHECK_GAPS,
+    },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -96,9 +113,45 @@ export interface ModelChoiceOptions {
   readonly diagnostics?: ServerDiagnosticSink | undefined;
 }
 
+export interface RememberedChoice {
+  readonly modelId: string | null;
+  /** The file could not be read just now: the choice is not known, and only a model the person picked may replace it. */
+  readonly unread: boolean;
+  /**
+   * A choice is stored, but it counts only once its model is activated: the owner check had no
+   * answer. It is not "none", so nothing older may be written over it.
+   */
+  readonly heldBack: boolean;
+  /** A choice is stored, but none of the configured models is the chosen one. */
+  readonly removed: boolean;
+  /** Tells one stored choice from another without naming its model. */
+  readonly choiceId?: string | undefined;
+}
+
+/** The answer while it cannot be found out what is stored. */
+const CHOICE_UNREAD: RememberedChoice = {
+  modelId: null,
+  unread: true,
+  heldBack: false,
+  removed: false,
+};
+
+/** Stands in while the installation identity cannot be read: not known is not "none". */
+export const UNREAD_MODEL_CHOICE: ModelChoice = {
+  read: () => CHOICE_UNREAD,
+  write: () => "failed",
+};
+
 export interface ModelChoice {
-  /** The configured model the person chose last, or null when none was saved or it left. */
-  read(configuredModelIds: readonly string[], correlationId: string): string | null;
+  /**
+   * The configured model the person chose last, or null when none was saved or it left (`removed`). When the
+   * owner check had no answer (ADR-0171 D2), the model must also be activated.
+   */
+  read(
+    configuredModelIds: readonly string[],
+    activated: (modelId: string) => boolean,
+    correlationId: string,
+  ): RememberedChoice;
   /** Saves an explicit choice of a configured model and says whether it was saved. */
   write(
     modelId: string,
@@ -118,17 +171,29 @@ function choiceDigest(options: ModelChoiceOptions, modelId: string): string {
   );
 }
 
+function installationDigest(installationId: string): string {
+  return sha256Hex(canonicalise({ purpose: "model-choice-installation", installationId }));
+}
+
 function logChoice(
   options: ModelChoiceOptions,
   action: ModelChoiceAction,
   outcome: ModelChoiceOutcome,
   correlationId: string,
+  ownerCheck?: OwnerCheckGap,
 ): void {
   options.log.write(
     activityLogEvent(
       MODEL_CHOICE_OPERATION,
       { correlationId },
-      { surface: options.surface, action, outcome, completeness: "complete", loss: "none" },
+      {
+        surface: options.surface,
+        action,
+        outcome,
+        ...(ownerCheck === undefined ? {} : { ownerCheck }),
+        completeness: "complete",
+        loss: "none",
+      },
     ),
   );
 }
@@ -151,31 +216,49 @@ function reportChoiceFailure(
   );
 }
 
-function storedDigest(raw: Buffer): string | undefined {
+function storedRecord(raw: Buffer): Record<string, unknown> | undefined {
   // A malformed file throws here; the reader reports it and treats the choice as unreadable.
   const parsed: unknown = JSON.parse(raw.toString("utf8"));
   if (typeof parsed !== "object" || parsed === null) return undefined;
   const record = parsed as Record<string, unknown>;
-  if (record.schemaVersion !== SCHEMA_VERSION) return undefined;
-  const digest = record.modelDigest;
+  return record.schemaVersion === SCHEMA_VERSION ? record : undefined;
+}
+
+// A record written before the installation was kept names none; its choice counts as it did.
+function ofAnotherInstallation(
+  options: ModelChoiceOptions,
+  record: Record<string, unknown> | undefined,
+): boolean {
+  const digest = record?.installationDigest;
+  return digest !== undefined && digest !== installationDigest(options.installationId);
+}
+
+function storedDigest(record: Record<string, unknown> | undefined): string | undefined {
+  const digest = record?.modelDigest;
   return typeof digest === "string" && /^[0-9a-f]{64}$/u.test(digest) ? digest : undefined;
 }
 
 type ReadResult =
-  | { readonly kind: "none" }
-  | { readonly kind: "unreadable" }
-  | { readonly kind: "digest"; readonly digest: string };
+  | { readonly kind: "none" | "unreadable" | "unread" }
+  | {
+      readonly kind: "digest";
+      readonly digest: string;
+      readonly ownerCheck?: OwnerCheckGap | undefined;
+    };
 
 function readDigest(options: ModelChoiceOptions, correlationId: string): ReadResult {
   if (!existsSync(options.path)) return { kind: "none" };
   try {
-    const raw = readOwnerPrivateFile(options.path, MAX_FILE_BYTES);
-    if (raw === undefined) return { kind: "none" };
-    const digest = storedDigest(raw);
-    return digest === undefined ? { kind: "unreadable" } : { kind: "digest", digest };
+    const record = readModelMemoryFile(options.path, MAX_FILE_BYTES, "request");
+    if (record === undefined) return { kind: "none" };
+    const stored = storedRecord(record.bytes);
+    if (ofAnotherInstallation(options, stored)) return { kind: "none" };
+    const digest = storedDigest(stored);
+    if (digest === undefined) return { kind: "unreadable" };
+    return { kind: "digest", digest, ownerCheck: record.ownerCheck };
   } catch (error) {
     reportChoiceFailure(options, "gateway.model-choice.read", error, correlationId);
-    return { kind: "unreadable" };
+    return { kind: error instanceof ModelMemoryFileUnread ? "unread" : "unreadable" };
   }
 }
 
@@ -189,6 +272,7 @@ function saveChoice(
   try {
     savePrivateJson(options.path, {
       schemaVersion: SCHEMA_VERSION,
+      installationDigest: installationDigest(options.installationId),
       modelDigest: choiceDigest(options, modelId),
     });
     return "saved";
@@ -198,24 +282,35 @@ function saveChoice(
   }
 }
 
+function choiceOutcome(
+  chosen: string | undefined,
+  ownerCheck: OwnerCheckGap | undefined,
+  activated: (modelId: string) => boolean,
+): "restored" | "not-configured" | "not-activated" {
+  if (chosen === undefined) return "not-configured";
+  return ownerCheck === undefined || activated(chosen) ? "restored" : "not-activated";
+}
+
 export function createModelChoice(options: ModelChoiceOptions): ModelChoice {
   return {
-    read(configuredModelIds, correlationId): string | null {
+    read(configuredModelIds, activated, correlationId): RememberedChoice {
       const stored = readDigest(options, correlationId);
       if (stored.kind !== "digest") {
         logChoice(options, "read", stored.kind, correlationId);
-        return null;
+        return { ...CHOICE_UNREAD, unread: stored.kind === "unread" };
       }
       const chosen = configuredModelIds.find(
         (modelId) => choiceDigest(options, modelId) === stored.digest,
       );
-      logChoice(
-        options,
-        "read",
-        chosen === undefined ? "not-configured" : "restored",
-        correlationId,
-      );
-      return chosen ?? null;
+      const outcome = choiceOutcome(chosen, stored.ownerCheck, activated);
+      logChoice(options, "read", outcome, correlationId, stored.ownerCheck);
+      return {
+        modelId: outcome === "restored" ? (chosen ?? null) : null,
+        unread: false,
+        heldBack: outcome === "not-activated",
+        removed: outcome === "not-configured",
+        choiceId: stored.digest,
+      };
     },
     write(modelId, configuredModelIds, correlationId): ModelChoiceOutcome {
       const outcome = saveChoice(options, modelId, configuredModelIds, correlationId);

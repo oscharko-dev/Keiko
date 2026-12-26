@@ -95,6 +95,10 @@ export function assertRepositorySearchRoot(reply, root) {
   );
 }
 
+export function assertRepositoryReferenceRoot(title, root) {
+  check(title === repositoryMarker + " - " + root, "editor-chat-repository-reference-root");
+}
+
 async function switchRepository(chat, root) {
   await chat.region.getByRole("combobox", { name: "Repository", exact: true }).click();
   await chat.page.getByRole("option", { name: basename(root), exact: true }).click();
@@ -131,6 +135,12 @@ export async function selectChatRepositoryFile(chat, first, second) {
     }),
   ).toBeVisible();
   await expect(picker).toHaveCount(0);
+  // Both repositories hold the same marker: only the reference's title names the root it is bound to.
+  const title = await chat.region.locator("li.repo-token").getAttribute("title");
+  assertRepositoryReferenceRoot(title, first);
+  await mustReject("editor-chat-repository-reference-root", () =>
+    assertRepositoryReferenceRoot(title, second),
+  );
 }
 
 async function inspectChatRepositorySearch(desktop, options) {
@@ -589,7 +599,7 @@ async function openInitialRepository({ page, baseURL }, root) {
   return window;
 }
 
-function holdRepositoryRegistration({ page, baseURL }, attempts) {
+export function holdRepositoryRegistration({ page, baseURL }, attempts) {
   const address = baseURL + projectRegistrationPath;
   let unexpected = false;
   let closing = false;
@@ -611,7 +621,9 @@ function holdRepositoryRegistration({ page, baseURL }, attempts) {
       else await route.fulfill({ response });
     } catch (error) {
       attempt.error = error;
-      await route.abort().catch(() => undefined);
+      await withCaseCleanup(Promise.reject(error), () => route.abort()).catch((failure) => {
+        attempt.error = failure;
+      });
     } finally {
       attempt.finished = true;
     }
@@ -756,15 +768,8 @@ async function observeRepositoryRefusal({ window, stateDir, roots }, missing) {
   ).toBeVisible();
 }
 
-function assertRepositoryDialogBodyFree(rows, correlations, roots) {
-  const evidence = JSON.stringify(
-    rows.filter(
-      (row) =>
-        correlations.has(row.correlationId) &&
-        ([registerAttemptOp, registerSettlementOp].includes(row.op) ||
-          row.gitClientOperation === "repository-register"),
-    ),
-  );
+export function assertRepositoryDialogBodyFree(rows, correlations, roots) {
+  const evidence = JSON.stringify(rows.filter((row) => correlations.has(row.correlationId)));
   check(
     Object.values(roots).every((root) => !evidence.includes(basename(root))),
     "repository-dialog-path-in-evidence",
@@ -793,6 +798,10 @@ async function verifyRepositoryDialog(
     assertRepositoryDialogSettlement(rows, replacement.id, "discarded-succeeded"),
   );
   assertRepositoryDialogBodyFree(rows, correlations, roots);
+  const leaked = { correlationId: missing.id, op: "http.request.failed", path: roots.missing };
+  await mustReject("repository-dialog-path-in-evidence", () =>
+    assertRepositoryDialogBodyFree([...rows, leaked], correlations, roots),
+  );
 }
 
 async function inspectRepositoryDialog(desktop, stateDir, roots, theme) {

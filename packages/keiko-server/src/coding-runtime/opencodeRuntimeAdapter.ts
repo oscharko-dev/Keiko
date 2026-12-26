@@ -315,6 +315,31 @@ export const OPEN_CODE_MAX_TURN_WAIT_MS = runtimeMaxDurationMs(
   DEFAULT_RUNTIME_MAX_DURATION_MINUTES,
 );
 
+/** Ends a turn's wait after `waitMs` of active time; the returned function disarms it. */
+function armTurnDeadline(
+  waitMs: number,
+  pausedMs: (() => number) | undefined,
+  expire: () => void,
+): () => void {
+  const startedMs = performance.now();
+  const pausedAtStartMs = pausedMs?.() ?? 0;
+  let timer: ReturnType<typeof setTimeout>;
+  const arm = (delayMs: number): void => {
+    timer = setTimeout(() => {
+      const creditMs = (pausedMs?.() ?? 0) - pausedAtStartMs;
+      const remainingMs = waitMs + creditMs - (performance.now() - startedMs);
+      // A pause since the timer was armed leaves a rest to wait for.
+      if (creditMs > 0 && remainingMs > 0) arm(remainingMs);
+      else expire();
+    }, delayMs);
+    timer.unref();
+  };
+  arm(waitMs);
+  return () => {
+    clearTimeout(timer);
+  };
+}
+
 function boundedTurnWaitMs(value: number | undefined): number {
   return value !== undefined && Number.isSafeInteger(value) && value > 0
     ? value
@@ -375,6 +400,8 @@ export interface OpenCodeRuntimeAdapterPorts {
   readonly correlationId?: string | undefined;
   /** The run's envelope duration (`budget.maxRuntimeMs`); absent keeps the default backstop. */
   readonly maxTurnWaitMs?: number | undefined;
+  /** The time the run has been paused so far; that time is not part of a turn's wait. */
+  readonly turnPausedMs?: (() => number) | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   /** Test seams for the monitor's reconnect backoff; production uses real timers and `Math.random`. */
   readonly reconnect?: OpenCodeReconnectPorts | undefined;
@@ -732,10 +759,9 @@ export function createOpenCodeRuntimeAdapter(
     sessionId: string,
   ): Promise<OpenCodeTurnOutcome> {
     const deadline = new AbortController();
-    const timer = setTimeout(() => {
+    const stopTimer = armTurnDeadline(maxTurnWaitMs, ports.turnPausedMs, () => {
       deadline.abort();
-    }, maxTurnWaitMs);
-    timer.unref();
+    });
     const signal = AbortSignal.any([callerSignal, deadline.signal]);
     try {
       const outcome = await awaitTurnTerminal(generation, signal, sessionId);
@@ -744,7 +770,7 @@ export function createOpenCodeRuntimeAdapter(
       }
       return outcome;
     } finally {
-      clearTimeout(timer);
+      stopTimer();
     }
   }
 

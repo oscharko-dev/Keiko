@@ -37,6 +37,9 @@ If the workspace opens on **Connect browser**, see
 and if no window appears at all, see
 [Open Keiko when no browser window appears](browser-does-not-open.md).
 
+A command that stops at a `.keiko` folder is covered in
+[A command stops at a `.keiko` folder Keiko does not recognise yet](state-folder-not-created-by-keiko.md).
+
 A window that shows “Part of Keiko could not be loaded” in a tab that stayed open across an update
 is covered in [Reload a tab that still runs the previous Keiko version](window-not-loaded-after-update.md).
 
@@ -359,7 +362,7 @@ Node.js TLS error codes:
 - `UNABLE_TO_VERIFY_LEAF_SIGNATURE`
 
 The browser UI shows a Gateway Setup error and the loopback BFF returns
-`GATEWAY_SETUP_FAILED`. The base URL is correct and the API token has
+`GATEWAY_CERTIFICATE_UNTRUSTED`. The base URL is correct and the API token has
 not been rejected.
 
 **Root Cause**
@@ -389,10 +392,14 @@ same base URL, the host trust store is missing the chain.
 
 **Resolution**
 
-- Obtain the gateway's certificate authority bundle from the team that
-  operates the gateway. Concatenate the required intermediates and the
-  root into a single PEM file.
-- Export the path before starting Keiko, then restart the UI:
+- Obtain the gateway's certificate authority from the team that operates the
+  gateway: one `.pem`, `.crt` or `.cer` file with the certificate, never a key.
+- In model setup choose **Add certificate**. Keiko shows who issued it, how
+  long it is valid and for which address it will be trusted. It applies to
+  model calls to exactly that host and port, and it can be removed again under
+  Edit connection.
+- To trust an authority for every outbound tool instead, export its path before
+  starting Keiko, then restart:
 
   ```bash
   export NODE_EXTRA_CA_CERTS=/absolute/path/to/corporate-ca.pem
@@ -589,13 +596,17 @@ drive path consistently for the duration of the session.
 
 ---
 
-### 7. Verification or terminal command is denied or times out
+### 7. Verification command is denied or times out
 
 | Field             | Value                                                                             |
 | ----------------- | --------------------------------------------------------------------------------- |
 | Severity          | Medium                                                                            |
 | Surface           | Coding Workbench checks, `keiko verify`, run engine                               |
 | Stable identifier | `COMMAND_DENIED` / `CWD_OUTSIDE_PROJECT` / `TIMEOUT` / `EXECUTION_LIMIT_EXCEEDED` |
+
+`keiko verify` exits 3 when a check was refused before it could run (the report reads "not
+verified") or, on Windows, the run was interrupted; 1 means a check ran and did not pass, also when
+another one was refused, or the project folder or its plan could not be used.
 
 **Symptom**
 
@@ -612,7 +623,7 @@ one of:
 
 **Root Cause**
 
-Keiko runs verification and terminal commands through an allowlist
+Keiko runs verification commands through an allowlist
 without invoking a shell. The allowlist exists so the workspace boundary
 and audited transport posture cannot be subverted by piping or by
 launching arbitrary binaries. `CWD_OUTSIDE_PROJECT` enforces that all
@@ -982,7 +993,7 @@ where Authenticated Users have Modify by default, or a profile directory to whic
 accounts were added — makes every file inside it fail this check.
 
 The phase `resolve`, and the phase `inspect` with the level `error`, mean that the check itself gave no
-answer, and then every such file is refused (the record of activated models is still read). Mostly Windows PowerShell or `whoami.exe` is missing or
+answer, and then every such file is refused (only the activated models and the model chosen last are still read). Mostly Windows PowerShell or `whoami.exe` is missing or
 blocked by application control; the check may also have needed too long. The phase `inspect` with the
 level `warn` concerns single files that Keiko or Windows could not read or judge. In both cases
 `failureKind` names the cause, for example `EPERM` or `work-timeout`; for `account-unknown`, where `whoami.exe`

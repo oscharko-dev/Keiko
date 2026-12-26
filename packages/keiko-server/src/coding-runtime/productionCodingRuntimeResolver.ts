@@ -1,3 +1,4 @@
+import { armRunExpiry } from "./codingRunActiveClock.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import {
   checkoutReservation,
@@ -12,6 +13,7 @@ import {
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeRetryBindingChangedError,
 } from "./launchFailure.js";
+import type { ConfirmRunProtection } from "./unguardedRunChoice.js";
 import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
 import { type CodingKnowledgePods, withKnowledgeSearchTurns } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
@@ -64,7 +66,7 @@ import { isAbsolute } from "node:path";
 import type {
   CodingWorkbenchAgent,
   CodingWorkbenchAuxiliaryStatus,
-  CodingWorkbenchOperatorDecision,
+  CodingWorkbenchEventDecision,
   CodingWorkbenchRuntimeEvent,
   CodingWorkbenchRuntimeIntent,
   CodingWorkbenchRuntimeReadiness,
@@ -234,6 +236,8 @@ export interface ProductionRuntimeBackendInput {
   readonly canSpawnRuntime?: CodingRuntimeManagerDeps["canSpawnRuntime"];
   readonly resolveWorkspaceRootAccess: () => WorkspaceRootAccess | undefined;
   readonly contextUsage?: CodingRuntimeContextUsageRegistry | undefined;
+  /** The time this run has been paused so far (FU-1214-13.1). */
+  readonly pausedMs?: (() => number) | undefined;
 }
 
 export interface QualifiedProductionRuntimeRun {
@@ -253,6 +257,8 @@ export interface QualifiedProductionRuntimeRun {
 
 export interface ProductionRuntimeBackendResolver {
   readonly warmWindowsSupervisor?: ((correlationId: string | undefined) => void) | undefined;
+  /** Refuses a start that would work without the Windows sandbox before the person allowed it. */
+  readonly confirmRunProtection?: ConfirmRunProtection | undefined;
   /** Startup headroom shared by all runs of the native host. */
   readonly startupMemoryAdmission?: RuntimeStartupMemoryAdmission | undefined;
   /** Captured by the server backend; never selected by task or tool input. */
@@ -628,10 +634,14 @@ function backendOptionalPorts(
   backend: ProductionRuntimeBackendResolver,
 ): Pick<
   QualifiedProductionCodingRuntime,
-  "safeActivityProjection" | "scopeSafeActivityProjection" | "sweepOrphanedRunState"
+  | "safeActivityProjection"
+  | "scopeSafeActivityProjection"
+  | "sweepOrphanedRunState"
+  | "confirmRunProtection"
 > {
   return {
     scopeSafeActivityProjection: backend.scopeSafeActivityProjection,
+    confirmRunProtection: backend.confirmRunProtection,
     ...(backend.safeActivityProjection
       ? { safeActivityProjection: backend.safeActivityProjection }
       : {}),
@@ -1520,12 +1530,33 @@ function createRunToolSurface(args: RunToolSurfaceInput): RunToolSurface {
   };
 }
 
-function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRunRecord {
-  const { input, request, context, minted, authority, research, onRuntimeEvent } = args;
-  const deadlineMs = authority.runtimeDeadline(request.runId);
+function acceptedRunDeadline(authority: RunToolSurfaceInput["authority"], runId: string): number {
+  const deadlineMs = authority.runtimeDeadline(runId);
   if (deadlineMs === undefined || !Number.isSafeInteger(deadlineMs)) {
     throw new TypeError("Missing accepted runtime deadline");
   }
+  return deadlineMs;
+}
+
+// The accepted run owns this controller and deadline. Idle time must end its private resources
+// too; no tool call, authority re-query or Jira-specific TTL is required.
+function armAcceptedRunExpiry(
+  { input, request, authority }: Omit<RunToolSurfaceInput, "signal">,
+  controller: AbortController,
+  deadlineMs: number,
+  onAborted: Parameters<typeof armRunExpiry>[3],
+): void {
+  armRunExpiry(
+    controller,
+    (nowMs) => authority.runtimeDeadline(request.runId, nowMs) ?? deadlineMs,
+    () => runtimeNow(input).getTime(),
+    onAborted,
+  );
+}
+
+function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRunRecord {
+  const { input, request, context, minted, authority, research, onRuntimeEvent } = args;
+  const deadlineMs = acceptedRunDeadline(authority, request.runId);
   const controller = new AbortController();
   const surface = createRunToolSurface({ ...args, signal: controller.signal });
   const backend = createBackendRun({
@@ -1542,7 +1573,7 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
   });
   const detachLease = attachedRuntimeMutationLease(input, surface, backend, request.runId);
   const finishJira = runPrivateFinalizer(input, request.runId);
-  armRunExpiry(controller, deadlineMs, runtimeNow(input).getTime(), finishJira);
+  armAcceptedRunExpiry(args, controller, deadlineMs, finishJira);
   recordConfirmedPodBindings(input, request);
   return {
     manager: backend.manager,
@@ -1571,33 +1602,6 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
     ),
     unavailableOptionalTools: surface.unavailableOptionalTools,
   };
-}
-
-/** The accepted run already owns this controller and deadline. Idle time must end its
- * private resources too; no tool call, authority re-query or Jira-specific TTL is required. */
-function armRunExpiry(
-  controller: AbortController,
-  deadlineMs: number,
-  nowMs: number,
-  finishJira: () => Promise<void>,
-): void {
-  if (controller.signal.aborted) {
-    void finishJira();
-    return;
-  }
-  const delayMs = Number.isFinite(nowMs) ? Math.max(0, deadlineMs - nowMs) : 0;
-  const timeout = setTimeout(() => {
-    controller.abort();
-  }, delayMs);
-  timeout.unref();
-  controller.signal.addEventListener(
-    "abort",
-    () => {
-      clearTimeout(timeout);
-      void finishJira();
-    },
-    { once: true },
-  );
 }
 
 function recordConfirmedPodBindings(
@@ -1788,6 +1792,32 @@ function verificationPreviewFor(
   };
 }
 
+// The run's verification preview, and the time it has been paused (FU-1214-13.1).
+function runFacts(
+  input: Parameters<typeof verificationPreviewFor>[0],
+  context: CodingRuntimeTrustedContext,
+  authority: CodingRuntimeAuthorityService,
+  minted: MintedRuntime,
+): ReturnType<typeof verificationPreviewFor> & { readonly pausedMs: () => number } {
+  return {
+    ...verificationPreviewFor(input, context),
+    pausedMs: () => authority.pausedMs(minted.authorityRef.runId),
+  };
+}
+
+function modeOptions(
+  authority: CodingRuntimeAuthorityService,
+  minted: MintedRuntime,
+): {
+  readonly effectiveMode: MintedRuntime["effectiveMode"];
+  readonly effectiveModeNow: () => ReturnType<CodingRuntimeAuthorityService["effectiveMode"]>;
+} {
+  return {
+    effectiveMode: minted.effectiveMode,
+    effectiveModeNow: () => authority.effectiveMode(),
+  };
+}
+
 function createBackendRun({
   input,
   request,
@@ -1810,7 +1840,7 @@ function createBackendRun({
     minted,
     toolFacade,
     codingToolApprovals,
-    ...verificationPreviewFor(input, context),
+    ...runFacts(input, context, authority, minted),
     authorityLifecycle: authorityLifecycle({
       authority,
       controller,
@@ -2007,8 +2037,9 @@ function runtimeGitFacadeOptions({
 // The run's adapter and, for a plain folder, the workspace kind that makes repository tools refuse.
 function runIdentityOptions(
   context: CodingRuntimeTrustedContext,
-): Pick<ProductionManagedWorktreeToolInput, "adapterKind" | "workspaceKind"> {
+): Pick<ProductionManagedWorktreeToolInput, "adapterKind" | "workspaceKind" | "taskId"> {
   return {
+    taskId: context.taskId,
     adapterKind: adapterKind(context),
     ...(context.workspaceKind === "folder" ? { workspaceKind: "folder" as const } : {}),
   };
@@ -2026,6 +2057,31 @@ function runWorkspaceReadPort(
   };
 }
 
+function commandRunnerOption(
+  input: ProductionCodingRuntimeResolverInput,
+): Pick<ProductionManagedWorktreeToolInput, "commandRunner"> {
+  return input.commandRunner === undefined ? {} : { commandRunner: input.commandRunner };
+}
+
+function runEditOptions(
+  options: ManagedToolFacadeInput,
+): Pick<ProductionManagedWorktreeToolInput, "observeEditOutcome" | "approvalProofVerifier"> {
+  const runId = options.minted.authorityRef.runId;
+  return {
+    observeEditOutcome: runEditOutcomeObserver(options.editOutcomes, runId),
+    approvalProofVerifier: options.codingToolApprovals,
+  };
+}
+
+// The run's expiry as it stands now: a pause moves it (#4883).
+function activeExpiryOf({
+  authority,
+  minted,
+  context,
+}: Pick<ManagedToolFacadeInput, "authority" | "minted" | "context">): () => string {
+  return (): string => authority.activeExpiresAt(minted.authorityRef.runId, context.expiresAt);
+}
+
 function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFacade {
   const {
     input,
@@ -2041,12 +2097,12 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     resolveWorkspaceRootAccess,
     childModel,
   } = options;
+  const activeExpiresAt = activeExpiryOf(options);
   return createProductionManagedWorktreeToolFacade({
     toolProfile: options.toolProfile,
     authority,
     ...(options.ciRepairBudget === undefined ? {} : { ciRepairBudget: options.ciRepairBudget }),
     authorityRef: minted.authorityRef,
-    taskId: context.taskId,
     // The child agent talks to the gateway directly, so it needs the resolved PROVIDER model id —
     // never the run's launch-profile identifier, which the gateway cannot resolve.
     ...childModel,
@@ -2055,9 +2111,10 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     resolveWorkspaceRootAccess,
     ...(options.researchOptions ??
       managedResearchOptions(input, context, minted, research, onRuntimeEvent)),
-    authorityExpiresAt: context.expiresAt,
-    effectiveMode: minted.effectiveMode,
-    effectiveModeNow: () => authority.effectiveMode(),
+    get authorityExpiresAt(): string {
+      return activeExpiresAt();
+    },
+    ...modeOptions(authority, minted),
     admitModelCall: managedModelCallAdmission(options),
     deploymentCeiling: context.deploymentCeiling,
     liveFacts: () => productionRuntimeAuthorityFacts(input.workspaceAuthority, context),
@@ -2066,14 +2123,13 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     ...mutationPortOptions(options),
     invocationRegistry,
     repositorySemanticSearch: options.semanticSearch,
-    observeEditOutcome: runEditOutcomeObserver(options.editOutcomes, minted.authorityRef.runId),
-    approvalProofVerifier: options.codingToolApprovals,
+    ...runEditOptions(options),
     ...runtimeGitFacadeOptions(options),
+    ...commandRunnerOption(input),
     skillCatalog,
     explicitSkillInvocations: explicitSkills,
-    ...(input.commandRunner === undefined ? {} : { commandRunner: input.commandRunner }),
-    ...managedVerificationOptions(input, minted, onRuntimeEvent),
-    ...runManifestAdmission(input, context, minted, request.correlationId),
+    ...managedVerificationOptions(input, minted, authority, onRuntimeEvent),
+    ...runManifestAdmission(input, context, minted, request.correlationId, activeExpiresAt),
     ...runObservers(options),
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
   });
@@ -2150,25 +2206,22 @@ export function runManifestAdmission(
   context: Pick<CodingRuntimeTrustedContext, "workspaceRoot" | "expiresAt">,
   minted: Pick<MintedRuntime, "authorityRef">,
   parentCorrelationId?: string,
+  expiresAt: () => string = (): string => context.expiresAt,
 ): Pick<ProductionManagedWorktreeToolInput, "admitRunManifest"> {
   const admit = input.workspaceScriptTrust?.admitRunManifest;
   if (admit === undefined) return {};
   return {
     admitRunManifest: (): void => {
-      admit(
-        context.workspaceRoot,
-        minted.authorityRef.runId,
-        context.expiresAt,
-        parentCorrelationId,
-      );
+      admit(context.workspaceRoot, minted.authorityRef.runId, expiresAt, parentCorrelationId);
     },
   };
 }
 
 /** The verification port plus the channel a refused verification uses to ask for a decision. */
-function managedVerificationOptions(
+export function managedVerificationOptions(
   input: ProductionCodingRuntimeResolverInput,
   minted: MintedRuntime,
+  authority: CodingRuntimeAuthorityService,
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
 ): Pick<
   import("./productionManagedWorktreeTools.js").ProductionManagedWorktreeToolInput,
@@ -2180,12 +2233,33 @@ function managedVerificationOptions(
     onWindowsWorkbenchHost: (): void => {
       input.onWindowsWorkbenchHost?.(minted.authorityRef.runId);
     },
-    requestOperatorDecision: operatorDecisionRequester(
+    requestOperatorDecision: clockedDecisionRequester(
+      authority,
       () => runtimeNow(input),
-      input.diagnostics,
       minted.authorityRef.runId,
-      onRuntimeEvent,
+      operatorDecisionRequester(
+        () => runtimeNow(input),
+        input.diagnostics,
+        minted.authorityRef.runId,
+        onRuntimeEvent,
+      ),
     ),
+  };
+}
+
+// The wait for the decision is reported to the run and left out of its working time (#4883).
+function clockedDecisionRequester(
+  authority: CodingRuntimeAuthorityService,
+  now: () => Date,
+  runId: string,
+  report: ReturnType<typeof operatorDecisionRequester>,
+): ReturnType<typeof operatorDecisionRequester> {
+  return (decision, outcome): void => {
+    const waiting = outcome === undefined;
+    // Counted after the report of a new wait, so a report that throws leaves no wait open.
+    if (waiting) report(decision, outcome);
+    authority.awaitDecision(runId, waiting, now().toISOString());
+    if (!waiting) report(decision, outcome);
   };
 }
 
@@ -2205,7 +2279,7 @@ export function operatorDecisionRequester(
   diagnostics: ServerDiagnosticSink | undefined,
   runId: string,
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
-): (decision: CodingWorkbenchOperatorDecision, outcome?: CodingWorkbenchAuxiliaryStatus) => void {
+): (decision: CodingWorkbenchEventDecision, outcome?: CodingWorkbenchAuxiliaryStatus) => void {
   let sequence = 0;
   return (decision, outcome): void => {
     sequence += 1;
@@ -2380,7 +2454,9 @@ function runtimeJiraInputAuthority(
     taskId: context.taskId,
     principalDigest: sha256Hex(context.operatorId),
     authority: Object.freeze({ ...minted.authorityRef }),
-    expiresAt: Date.parse(envelope.authority.expiresAt),
+    expiresAt: Date.parse(
+      authority.activeExpiresAt(envelope.authority.runId, envelope.authority.expiresAt),
+    ),
   });
 }
 

@@ -205,8 +205,12 @@ export type CodingWorkbenchRuntimeFailureCode =
  * `retry-binding-changed` refuses a Retry whose interrupted run's Jira Pod credential identity or
  * configured MCP server definition changed since that run admitted it, or whose run recorded no
  * identity to compare. No restore mends that, so the person starts a new task (#4698 review).
+ * `unprotected-choice-required` is no failure: Windows does not start Keiko's sandbox helper, and
+ * nobody has allowed a run without it since Keiko started. The refusal names the reason, the
+ * Workbench asks, and the same start is sent again after a yes (ADR-0043 D21).
  */
 export type CodingWorkbenchRuntimeStartRefusalCode =
+  | "unprotected-choice-required"
   | "workspace-location-unsupported"
   | "workspace-volume-unsupported"
   | "workspace-selection-mismatch"
@@ -221,6 +225,11 @@ export type CodingWorkbenchRuntimeStartRefusalCode =
   | "retry-selection-widened"
   | "retry-predecessor-unreadable"
   | "retry-binding-changed";
+
+/** Why a run would work without the Windows sandbox: its helper was refused, or gave no answer. */
+export const CODING_WORKBENCH_UNPROTECTED_REASONS = ["blocked", "unanswered"] as const;
+export type CodingWorkbenchUnprotectedReason =
+  (typeof CODING_WORKBENCH_UNPROTECTED_REASONS)[number];
 
 /** What a refused start answers with: a run failure code, or a start-only refusal (#4068). */
 export type CodingWorkbenchRuntimeStartFailureCode =
@@ -263,7 +272,9 @@ export type CodingWorkbenchTurnFailureCode =
   | "empty-answer"
   // The model's tool call did not parse or did not match the tool's schema, on every attempt the
   // gateway made — the model's result, not a provider rejection (1.1.8 lab run).
-  | "invalid-tool-call";
+  | "invalid-tool-call"
+  // keiko-lab #54: the conversation is longer than the model's context window; the runtime compacts.
+  | "context-overflow";
 
 /**
  * Why a run that changed code settled `verification-not-evidenced` (#4491): the concrete gap the

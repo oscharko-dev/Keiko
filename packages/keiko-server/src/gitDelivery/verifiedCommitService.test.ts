@@ -886,6 +886,16 @@ describe("verified Code-task commit service", () => {
   // F57 (runs 19–28): the pull request's check list comes from the run's verification history,
   // which the commit proof's evidence record carries. A verification of unstaged work cannot prove a
   // commit but is still a check the run ran, and beginVerification()'s own invalidate() must keep it.
+  it("carries the package a check ran in into the proof's evidence (#4931)", async () => {
+    service.observeVerification(report(), { packageDir: "packages/web" });
+    await verifiedProposal();
+    const verification = events.filter((event) => event.extra?.phase === "verification").at(-1);
+    const stored: unknown = JSON.parse(
+      evidence.get(String(verification?.extra?.verificationEvidenceId)) ?? "null",
+    );
+    expect(stored).toMatchObject({ checks: { records: [{ packageDir: "packages/web" }, {}] } });
+  });
+
   it("carries every verification of the run, unstaged ones included, in the proof's evidence", async () => {
     service.observeVerification(report());
     const proposalId = await verifiedProposal();
@@ -1206,6 +1216,13 @@ describe("verified Code-task commit service", () => {
       expect(await verify(lint())).toBe(false);
     });
 
+    // The caller stamps the arrival, so its display and the commit proof order results alike.
+    it("orders a red result by the arrival its caller stamped", async () => {
+      await verify(redReport({ kind: "test" }), { arrivedAtMs: () => now - 20 });
+
+      expect(await verify(passingTests(), { admittedAtMs: now - 10 })).toBe(true);
+    });
+
     it("keeps the candidate of a check overtaken while its facts were still read", async () => {
       const openFailures = new OpenFailedChecks();
       service = createVerifiedCommitService({ ...options, openFailures });
@@ -1374,6 +1391,129 @@ describe("verified Code-task commit service", () => {
         failedChecks: ["test"],
       });
     });
+
+    // FU-1221-37.1: the same kind of check of two packages: the refusal says which one is red.
+    it("names the package whose red check holds the commit", async () => {
+      await verify(redReport({ kind: "test" }), {
+        targetOf: () => "tests-package-web",
+        packageDir: "packages/web",
+      });
+      await verify(lint(), { packageDir: "packages/api" });
+
+      expect(await service.propose("feat: x")).toMatchObject({
+        reason: "earlier-check-failed",
+        failedChecks: ["test"],
+        failedCheckPackages: [{ kind: "test", packageDir: "packages/web" }],
+      });
+    });
+
+    it("names the package of a red check that arrives after the proposal", async () => {
+      const tests = await open();
+      await verify(lint());
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      await service.completeVerification(tests, redReport({ kind: "test" }), undefined, {
+        packageDir: "packages/web",
+      });
+
+      expect(
+        await service.execute(proposalId, await claim(proposalId), { check: () => true }),
+      ).toMatchObject({
+        reason: "earlier-check-failed",
+        failedCheckPackages: [{ kind: "test", packageDir: "packages/web" }],
+      });
+    });
+
+    it("names every package that was red when the ref update stopped", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      await verify(lint());
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      const approval = await claim(proposalId);
+      const scopes = ["packages/web", "packages/api"].map((packageDir) => ({
+        packageDir,
+        targetOf: (): string => packageDir,
+      }));
+      const read = openFailures.open.bind(openFailures);
+      const seen = vi.spyOn(openFailures, "open").mockImplementation((state) => {
+        // The first look is the gate before Git runs, the second the one at the ref update.
+        if (seen.mock.calls.length !== 2) return read(state);
+        for (const scope of scopes)
+          openFailures.recordRed(redReport({ kind: "test" }), scope, state, now);
+        queueMicrotask(() => {
+          const later = { ...passingTests(), startedAtMs: now + 1 };
+          for (const scope of scopes) openFailures.recordPassed(later, scope, state);
+        });
+        return read(state);
+      });
+
+      const refused = await service.execute(proposalId, approval, { check: () => true });
+
+      expect(refused).toMatchObject({
+        reason: "earlier-check-failed",
+        failedChecks: ["test"],
+        failedCheckPackages: [
+          { kind: "test", packageDir: "packages/web" },
+          { kind: "test", packageDir: "packages/api" },
+        ],
+      });
+      expect(git(["rev-list", "--count", "dev..HEAD"])).toBe("0");
+    });
+
+    it("says in the proposal which checks of which packages it covers", async () => {
+      await verify(lint(), { packageDir: "packages/api" });
+      await verify(lint(), { packageDir: "packages/web" });
+      await verify(lint(), { packageDir: "packages/web" });
+
+      expect(await service.propose("feat: x")).toMatchObject({
+        reason: "approval-required",
+        coveredChecks: [
+          { kind: "lint", packageDir: "packages/api" },
+          { kind: "lint", packageDir: "packages/web" },
+        ],
+      });
+    });
+
+    // A shell line names no folder and may run only a part of a check.
+    it("lists no check without a folder, and takes a kind off that failed since", async () => {
+      await verify(lint());
+      await verify(lint(), { packageDir: "packages/web" });
+      await verify(redReport({ kind: "lint" }), { targetOf: () => "lint-api" });
+      await verify(lint(), { targetOf: () => "lint-api" });
+
+      expect(await service.propose("feat: x")).not.toHaveProperty("coveredChecks");
+    });
+
+    // A list of some folders would read as if no other check of that kind were red.
+    it("names no folder for a kind of which one red check ran in an unknown one", async () => {
+      await verify(redReport({ kind: "test" }), {
+        targetOf: () => "tests-package-web",
+        packageDir: "packages/web",
+      });
+      await verify(redReport({ kind: "test" }), { targetOf: () => "tests-unknown" });
+      await verify(lint());
+
+      const refused = await service.propose("feat: x");
+
+      expect(refused).toMatchObject({ reason: "earlier-check-failed", failedChecks: ["test"] });
+      expect(refused).not.toHaveProperty("failedCheckPackages");
+    });
+
+    // A folder name the receipt cannot carry must not cost the person the refusal itself.
+    it.each([`packages/${"n".repeat(130)}`, "packages/a\tb"])(
+      "refuses for the red check also when its folder cannot be named (%#)",
+      async (packageDir) => {
+        await verify(redReport({ kind: "test" }), { targetOf: () => "tests-odd", packageDir });
+        await verify(lint());
+
+        const refused = await service.propose("feat: x");
+
+        expect(refused).toMatchObject({
+          reason: "earlier-check-failed",
+          failedChecks: ["test"],
+        });
+        expect(refused).not.toHaveProperty("failedCheckPackages");
+      },
+    );
 
     it("writes a line for a red result it holds for a caller that lost its authority", async () => {
       const tests = await open();

@@ -1364,7 +1364,7 @@ describe("executeGovernedMutation — verified-head restamp (#3382)", () => {
   });
 
   // CodeRabbit, PR #3381: the previous guard caught a REJECTION but not a promise that never
-  // settles. The port serializes on the workspace's `ws:` key and that wait cannot be cancelled, so
+  // settles. The port serializes on the workspace's `ws:` key and the port does not cancel that wait, so
   // a wedged holder left this `await` pending forever — and it runs AFTER the commit and its
   // lifecycle evidence are durable, so the client hung on a commit that had already succeeded. The
   // deadline is injected in milliseconds here; in production it is

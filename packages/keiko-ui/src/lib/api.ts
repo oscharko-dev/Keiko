@@ -4,6 +4,7 @@
  * Never logs response bodies.
  */
 
+import { trackSourceWrite } from "./pending-source-writes";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import type { GitSyncExecuteRequest } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
@@ -183,7 +184,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/pr-description-application";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { clientErrorEvidence } from "./client-error-evidence";
-import { coalescedFetch, mayJoinInflightRead } from "./inflight-reads";
+import { coalescedFetch, mayJoinInflightRead, sessionRead } from "./inflight-reads";
 import { readStoredLocale, translate } from "./i18n";
 import {
   buildBffHeaders,
@@ -194,6 +195,7 @@ import {
   responseCorrelationIdOf,
 } from "./bff-correlation";
 import {
+  type CodingModelChoiceWire,
   isGitCloneKept,
   isInconclusiveReadinessProbe,
   type GitCloneKept,
@@ -417,7 +419,7 @@ export async function bffFailure(res: Response, method = "GET", path?: string): 
 async function fetchBinary(path: string, init?: RequestInit): Promise<Uint8Array> {
   const method = (init?.method ?? "GET").toUpperCase();
   const isStateChanging = method !== "GET" && method !== "HEAD";
-  const res = await fetch(path, {
+  const res = await sessionRead(path, {
     ...init,
     cache: "no-store",
     signal: withReadDeadline(init, isStateChanging),
@@ -848,6 +850,8 @@ export async function streamAssistantSpeech(
 }
 
 export interface GatewaySetupInput {
+  /** The id of a checked company certificate to add, or `null` to remove the one in use. */
+  readonly gatewayCertificate?: string | null;
   readonly baseUrl?: string | undefined;
   readonly apiKey?: string | undefined;
   readonly apiKeyHeaderName?: string | undefined;
@@ -907,6 +911,43 @@ function isFetchNetworkError(error: unknown): boolean {
     error instanceof TypeError &&
     /(?:failed to fetch|fetch failed|load failed|networkerror)/iu.test(error.message)
   );
+}
+
+export type GatewayCertificateVerdict =
+  | "fits"
+  | "already-trusted"
+  | "does-not-fit"
+  | "wrong-name"
+  | "expired"
+  | "unreachable"
+  | "too-large"
+  | "private-key"
+  | "not-a-certificate";
+
+export interface GatewayCertificateCheck {
+  readonly verdict: GatewayCertificateVerdict;
+  readonly authority?: string;
+  readonly certificateId?: string;
+  readonly certificates?: readonly {
+    readonly subject: string;
+    readonly issuer: string;
+    readonly validTo: string;
+  }[];
+}
+
+/** Asks what a chosen company certificate would mean, before anything is trusted. */
+export function checkGatewayCertificate(body: {
+  readonly baseUrl?: string | undefined;
+  readonly certificate: string;
+}): Promise<GatewayCertificateCheck> {
+  return fetchJson<GatewayCertificateCheck>("/api/gateway/certificate", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function fetchGatewayCertificate(): Promise<{ readonly added: boolean }> {
+  return fetchJson<{ readonly added: boolean }>("/api/gateway/certificate");
 }
 
 export async function setupGateway(body: GatewaySetupInput): Promise<GatewaySetupResponse> {
@@ -976,9 +1017,13 @@ export async function deactivateChatModel(modelId: string): Promise<ChatModelDea
 }
 
 /** The coding model the person chose last, kept by the server for every browser (#4849). */
-export async function fetchCodingModelChoice(): Promise<string | null> {
-  const body = await fetchJson<{ readonly modelId: unknown }>("/api/coding-workbench/model-choice");
-  return typeof body.modelId === "string" ? body.modelId : null;
+export async function fetchCodingModelChoice(): Promise<CodingModelChoiceWire> {
+  const { modelId, removed, choiceId } = await fetchJson<
+    Readonly<Partial<Record<keyof CodingModelChoiceWire, unknown>>>
+  >("/api/coding-workbench/model-choice");
+  const identity = { choiceId: typeof choiceId === "string" ? choiceId : undefined };
+  if (removed === true) return { modelId: null, removed, ...identity };
+  return { modelId: typeof modelId === "string" ? modelId : null, ...identity };
 }
 
 /** Saves a person's explicit pick of a coding model on the server (#4849). */
@@ -986,6 +1031,8 @@ export async function saveCodingModelChoice(modelId: string): Promise<void> {
   await fetchJson<{ readonly modelId: string }>("/api/coding-workbench/model-choice", {
     method: "PUT",
     body: JSON.stringify({ modelId }),
+    // The next pick waits for this one's answer (`codingModelPreference.ts`), so it has an end.
+    signal: AbortSignal.timeout(15_000),
   });
 }
 
@@ -3629,24 +3676,30 @@ export type ConnectGitChangeInput =
  * selection — the server resolves the trusted repository, captures the immutable snapshot and
  * records the relationship; the response carries only server-issued facts.
  */
-export async function connectGitChangeToChat(
+export function connectGitChangeToChat(
   input: ConnectGitChangeInput,
   signal?: AbortSignal,
   correlationId?: string,
 ): Promise<GitChangeConnectResponse> {
-  const api = await loadGitWorkbenchApi("git-sync", correlationId);
-  return api.connectGitChangeToChat(fetchJson, input, signal, correlationId);
+  const write = loadGitWorkbenchApi("git-sync", correlationId).then((api) =>
+    api.connectGitChangeToChat(fetchJson, input, signal, correlationId),
+  );
+  trackSourceWrite(input.chatId, write);
+  return write;
 }
 
 /** Refreshes a connected comparison through the same validated Git request boundary. */
-export async function refreshGitChangeScope(
+export function refreshGitChangeScope(
   chatId: string,
   relationshipId: string,
   signal?: AbortSignal,
   correlationId?: string,
 ): Promise<GitChangeRefreshResponse> {
-  const api = await loadGitWorkbenchApi("git-sync", correlationId);
-  return api.refreshGitChangeScope(fetchJson, chatId, relationshipId, signal, correlationId);
+  const write = loadGitWorkbenchApi("git-sync", correlationId).then((api) =>
+    api.refreshGitChangeScope(fetchJson, chatId, relationshipId, signal, correlationId),
+  );
+  trackSourceWrite(chatId, write);
+  return write;
 }
 
 // ─── Governed PR mark-ready intent (#3389, epic #3384, ADR-0086) ──────────────────────────────────

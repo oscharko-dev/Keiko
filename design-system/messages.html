@@ -319,6 +319,7 @@
       }
       .lang-switch button {
         border: 0;
+        min-height: 24px;
         padding: 4px 11px;
         border-radius: 7px;
         background: transparent;
@@ -532,8 +533,9 @@
                 </td>
                 <td class="ex">
                   An approval to give, a change that may already have been made, a merge conflict, a
-                  check that could not start, the context almost full, a worktree that is gone and
-                  needs a new place to work.
+                  check that could not start, the context almost full, a conversation too long for
+                  the model, a worktree that is gone and needs a new place to work, a run that would
+                  have to start without the Windows sandbox.
                 </td>
               </tr>
               <tr>
@@ -595,6 +597,18 @@
                 </td>
               </tr>
               <tr>
+                <td>A usual action isn’t offered on this system</td>
+                <td>Info</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
+                </td>
+                <td class="ex">
+                  The Coding Workbench has no Undo on Windows. Shown where Undo would be, only after
+                  a turn that changed files, as one sentence: “Undo isn’t available on Windows.”
+                  <span lang="de">„Unter Windows gibt es kein Rückgängig.“</span>
+                </td>
+              </tr>
+              <tr>
                 <td>Works, with less protection than usual</td>
                 <td>Info</td>
                 <td>
@@ -604,6 +618,19 @@
                   A run without the Windows sandbox because the computer doesn't start Keiko's
                   helper. Nothing failed and work goes on — say what it means, what still holds and
                   who can change it. <a href="#notices">Closed once per start</a>.
+                </td>
+              </tr>
+              <tr>
+                <td>Works, but not with what the project's settings ask for</td>
+                <td>Info</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
+                </td>
+                <td class="ex">
+                  A project agent runs on another model because Keiko doesn't have the one it asks
+                  for, or an agent isn't offered in this run. Never replace it silently: name the
+                  agent, what it asks for, what it got, and the next step.
+                  <a href="coding-workbench-frame.html#agent-notices">Examples</a>.
                 </td>
               </tr>
               <tr>
@@ -636,8 +663,12 @@
                   <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
                 </td>
                 <td class="ex">
-                  A run that was interrupted, or whose programs Keiko could not confirm as ended.
-                  Nothing waits for the person — say what happened, what stays and what to check.
+                  A run that was interrupted, or whose programs Keiko could not confirm as ended. An
+                  answer the model cut at its length limit: the text stays, marked as not complete,
+                  and if no sources are connected and it is the current version of the Chat's last
+                  answer, it offers
+                  <i>Continue answer</i>. Nothing waits for the person — say what happened, what
+                  stays and what to check.
                 </td>
               </tr>
               <tr>
@@ -873,6 +904,15 @@
                 </td>
               </tr>
               <tr>
+                <th scope="row" class="fgw">Refused step</th>
+                <td>
+                  A notice that answers one step the person just tried, such as a connection that
+                  could not be made, has nothing left to watch: it keeps the close control, and it
+                  goes when such a step succeeds or what stood in the way is gone. It never times
+                  out.
+                </td>
+              </tr>
+              <tr>
                 <th scope="row" class="fgw">One at a time</th>
                 <td>
                   A window shows one hint: the first unmet step in the order model → a model that
@@ -1026,6 +1066,11 @@
             </tbody>
           </table>
         </div>
+        <p>
+          An outcome of the person's own action that stands where its control was, such as “The
+          change was discarded.”, is not a notice. Where the surface's page lets it be closed, the
+          close control is the same, and focus goes to what stays of that surface.
+        </p>
       </section>
 
       <section class="sec" id="in-product">
@@ -1078,6 +1123,40 @@
               </div>
             </div>
             <figcaption class="mock-cap"><b>Hint</b> · no model active.</figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-chat-cut">
+              <div class="mock-hd">
+                <span class="ico" data-licon="compose" data-size="15"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="mock-bd">
+                <div data-copy="cut.answer">The release has three steps. First, the version is</div>
+                <div class="c-msg c-msg--info c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="info" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="cut.tt">
+                      Answer stopped at the length limit
+                    </div>
+                    <div class="c-msg-tx" data-copy="cut.tx">
+                      The model reached its maximum length. The text is kept, but it is not
+                      complete.
+                    </div>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm" data-copy="act.continueAnswer">
+                        Continue answer
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Info</b> · the model cut its answer at its length limit.
+            </figcaption>
           </figure>
 
           <figure class="mock-fig">
@@ -1198,6 +1277,260 @@
               </div>
             </div>
             <figcaption class="mock-cap"><b>Info</b> · worth knowing, nothing required.</figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-choice">
+              <div class="mock-hd">
+                <span data-mark="workbench" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="warn.guard.tt"
+                        >Run without the Windows sandbox?</span
+                      >
+                      <span class="c-msg-tx" data-copy="warn.guard.tx"
+                        >keiko-runtime-supervisor.exe doesn’t start on this computer, so the run
+                        would have your account’s file and network access. Your mode still applies.
+                        A yes holds for every run in every window until Keiko is started again. If
+                        the file is blocked, your IT team can allow it.</span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
+                        Run without sandbox
+                      </button>
+                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="model" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Choice</b> · a warning before the first run without protection. A yes holds until
+              Keiko is started again; without an answer nothing runs.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-choice-unanswered">
+              <div class="mock-hd">
+                <span data-mark="workbench" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="warn.guard.tt"
+                        >Run without the Windows sandbox?</span
+                      >
+                      <span class="c-msg-tx" data-copy="warn.guard.wait.tx"
+                        >The check of keiko-runtime-supervisor.exe got no answer within a minute, so
+                        the run would have your account’s file and network access. Your mode still
+                        applies. A yes holds for every run in every window until Keiko is started
+                        again. If the program still answers correctly, later starts use the
+                        sandbox.</span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
+                        Run without sandbox
+                      </button>
+                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="model" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Choice, no answer</b> · no refusal was seen, the start check only got no answer.
+              The text says so and names no block.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-choice-checks">
+              <div class="mock-hd">
+                <span data-mark="workbench" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="warn.checks.tt"
+                        >Run project checks without the Windows sandbox?</span
+                      >
+                      <span class="c-msg-tx" data-copy="warn.checks.tx"
+                        >This computer doesn’t start the program that isolates project checks, so
+                        they would have your account’s file and network access. A yes holds for all
+                        project checks in every window until Keiko is started again. The run waits
+                        for your answer.</span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
+                        Run without sandbox
+                      </button>
+                      <button class="c-btn c-btn--sm" data-copy="act.norun">Don’t run</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="model" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Choice during a run</b> · the run has its sandbox, only its project checks would
+              not. “Don’t run” holds for this run. If another window’s yes had already started a
+              check, a blue, closable notice says that the no didn’t stop this one. If the no got
+              lost and the question has left, a warning, closable too, says so and offers “Send no
+              again” until the run ends.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-choice-checks-unanswered">
+              <div class="mock-hd">
+                <span data-mark="workbench" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="warn.checks.tt"
+                        >Run project checks without the Windows sandbox?</span
+                      >
+                      <span class="c-msg-tx" data-copy="warn.checks.wait.tx"
+                        >The start check of the program that isolates project checks got no answer
+                        within a minute, so they would have your account’s file and network access.
+                        A yes holds for all project checks in every window until Keiko is started
+                        again. The run waits for your answer.</span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
+                        Run without sandbox
+                      </button>
+                      <button class="c-btn c-btn--sm" data-copy="act.norun">Don’t run</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="model" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Choice during a run, no answer</b> · the start check got no answer, so the text
+              names no block.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-choice-lost">
+              <div class="mock-hd">
+                <span data-mark="workbench" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="warn.guard.tt"
+                        >Run without the Windows sandbox?</span
+                      >
+                      <span class="c-msg-tx"
+                        ><span data-copy="warn.guard.tx"
+                          >keiko-runtime-supervisor.exe doesn’t start on this computer, so the run
+                          would have your account’s file and network access. Your mode still
+                          applies. A yes holds for every run in every window until Keiko is started
+                          again. If the file is blocked, your IT team can allow it.</span
+                        >
+                        <span data-copy="warn.answer.lost"
+                          >Your answer didn’t reach Keiko. Please answer again.</span
+                        ></span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
+                        Run without sandbox
+                      </button>
+                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="model" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Answer not received</b> · the question stays, says so in one more sentence and can
+              be answered again.
+            </figcaption>
           </figure>
 
           <figure class="mock-fig">
@@ -1402,8 +1735,8 @@
           >). The same rule applies to the Coding Workbench composer. A state of the run itself,
           such as "the same check failed for the third time", stands in the
           <a href="coding-workbench-run.html#principle">headline of the run</a> with the icon of its
-          level, a second line with the fact, at most one action, two when it failed or was
-          interrupted, and nowhere else.
+          level, a second line with the fact, at most one action, two when it failed, was
+          interrupted or something may still be running, and nowhere else.
         </p>
         <div class="mock-grid">
           <figure class="mock-fig">
@@ -1763,7 +2096,8 @@
           </div>
           <p class="muted-cap" style="margin-top: 18px">
             <span class="cls">.c-toast--ok / --info / --warn / --danger</span> — the chip stays
-            neutral and the glyph carries the level; only an error tints its chip.
+            neutral and the glyph carries the level; only an error tints its chip. “Retry now” is a
+            shortcut, not a task: Keiko retries by itself, so nothing is asked of the person.
           </p>
         </div>
       </section>
@@ -1921,9 +2255,9 @@
                 <th scope="row" class="fgw">Dismiss</th>
                 <td>
                   Every close control has an <span class="cls">aria-label</span> and a ≥ 24px
-                  target; dismissing is never the only way to act on an error, and a hint has no
-                  dismiss. Closing a <a href="#notices">notice</a> hands the focus to the place that
-                  keeps its words.
+                  target; dismissing is never the only way to act on an error, and a standing hint
+                  has no dismiss. Closing a <a href="#notices">notice</a> hands the focus to the
+                  place that keeps its words.
                 </td>
               </tr>
               <tr>
@@ -1988,6 +2322,20 @@
             "info.guard.tx":
               "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
             "info.guard.link": "So schützt Keiko Läufe",
+            "warn.guard.tt": "Ohne Windows-Sandbox ausführen?",
+            "warn.guard.tx":
+              "keiko-runtime-supervisor.exe startet auf diesem Rechner nicht, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ein Ja gilt für jeden Lauf in jedem Fenster, bis Keiko neu gestartet wird. Ist die Datei blockiert, kann deine IT sie erlauben.",
+            "warn.guard.wait.tx":
+              "Die Prüfung von keiko-runtime-supervisor.exe bekam innerhalb einer Minute keine Antwort, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ein Ja gilt für jeden Lauf in jedem Fenster, bis Keiko neu gestartet wird. Antwortet das Programm noch richtig, nutzen spätere Starts die Sandbox.",
+            "warn.checks.tt": "Projektprüfungen ohne Windows-Sandbox ausführen?",
+            "warn.checks.tx":
+              "Dieser Rechner startet das Programm nicht, das Projektprüfungen abschirmt. Sie hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Ein Ja gilt für alle Projektprüfungen in jedem Fenster, bis Keiko neu gestartet wird. Der Lauf wartet auf deine Antwort.",
+            "warn.checks.wait.tx":
+              "Die Startprüfung des Programms, das Projektprüfungen abschirmt, bekam innerhalb einer Minute keine Antwort. Die Projektprüfungen hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Ein Ja gilt für alle Projektprüfungen in jedem Fenster, bis Keiko neu gestartet wird. Der Lauf wartet auf deine Antwort.",
+            "warn.answer.lost": "Deine Antwort kam nicht bei Keiko an. Bitte antworte noch einmal.",
+            "act.unguarded": "Ohne Sandbox ausführen",
+            "act.nostart": "Nicht starten",
+            "act.norun": "Nicht ausführen",
             "act.close": "Hinweis schließen",
             "warn.ctx.tt": "Kontext fast voll",
             "warn.ctx.tx":
@@ -1996,6 +2344,11 @@
             "err.run.tx":
               "Die Verbindung zum Modell ist abgebrochen. Was schon da ist, bleibt im Chat.",
             "act.retry": "Erneut versuchen",
+            "cut.answer": "Das Release hat drei Schritte. Zuerst wird die Version",
+            "cut.tt": "Antwort am Längenlimit abgeschnitten",
+            "cut.tx":
+              "Das Modell hat seine maximale Länge erreicht. Der Text bleibt erhalten, ist aber nicht vollständig.",
+            "act.continueAnswer": "Antwort fortsetzen",
             "act.details": "Details",
             "err.send.tt": "Das Modell hat nicht geantwortet",
             "err.send.tx": "Deine Nachricht steht noch hier. Sende sie gleich noch einmal.",
@@ -2054,6 +2407,9 @@
         buttons.forEach(function (b) {
           b.addEventListener("click", function () {
             apply(b.dataset.langSet);
+            var url = new URL(location.href);
+            url.searchParams.set("lang", b.dataset.langSet);
+            history.replaceState(null, "", url);
           });
         });
         apply(new URLSearchParams(location.search).get("lang") === "de" ? "de" : "en");

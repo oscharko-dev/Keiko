@@ -42,16 +42,17 @@ import {
   type ManualCrawlResult,
 } from "./crawl/index.js";
 import { KnowledgeStoreError } from "./errors.js";
+import { inPodRefreshTurn } from "./indexing/pod-refresh-turn.js";
 import type { SearchModelReader } from "./indexing/active-runs.js";
 import { runIndexingJob, type IndexingEvent, type IndexingResult } from "./indexing/index.js";
 import { givenRunPorts } from "./indexing/run-ports.js";
 import { buildKnowledgePodSummary } from "./knowledge-pods.js";
 import {
-  computeManualPageFingerprint,
   readManualPageFingerprints,
-  replaceManualPageFingerprints,
   type ManualPageFingerprint,
 } from "./manual-page-fingerprints.js";
+import { pagesToFingerprints, publishIndexedManualPages } from "./manual-pod.js";
+import { drainIndexingRun, type DrainedIndexing } from "./indexing/drain-indexing.js";
 import { computeManualRefreshChangeSummary } from "./manual-refresh-change-summary.js";
 import {
   buildHtmlManualIndexingProgress,
@@ -80,6 +81,8 @@ export interface RefreshHtmlManualPodDeps {
   readonly fetcher: ManualCrawlFetcher;
   readonly capsuleId: KnowledgeCapsuleId;
   readonly sourceId: KnowledgeSourceId;
+  /** The caller's id of this refresh, so that a wait for its turn can be read with its job. */
+  readonly correlationId?: string | undefined;
   /** Which model questions are asked with while the pod is written. */
   readonly searchModel?: SearchModelReader | undefined;
   readonly signal?: AbortSignal;
@@ -158,51 +161,11 @@ function reconstructHtmlManualSource(
   return result.value;
 }
 
-function pagesToFingerprints(crawl: ManualCrawlResult): readonly ManualPageFingerprint[] {
-  return crawl.pages.map((page) => ({
-    relativePath: page.relativePath,
-    contentFingerprint: computeManualPageFingerprint(page.bytes),
-    byteLength: page.bytes.byteLength,
-  }));
-}
-
-interface DrainedRefreshIndexing {
-  readonly result: IndexingResult | undefined;
-  // Relative paths of documents that hit a `document-failed` event during this run. Tracked
-  // separately from `result` because `IndexingResult.status` only reports "failed" when EVERY
-  // document in the run failed (see orchestrator.ts `resolveJobStatus`) — a run where some
-  // documents succeed and others fail is still reported "succeeded", which would otherwise hide
-  // the failed pages from the fingerprint-baseline bookkeeping below.
-  readonly failedRelativePaths: ReadonlySet<string>;
-}
-
-async function drainRefreshIndexing(
-  events: AsyncIterable<IndexingEvent>,
-  onEvent?: (event: IndexingEvent) => void,
-): Promise<DrainedRefreshIndexing> {
-  let result: IndexingResult | undefined;
-  const failedRelativePaths = new Set<string>();
-  for await (const event of events) {
-    onEvent?.(event);
-    if (event.kind === "document-failed" && event.relativePath !== undefined) {
-      failedRelativePaths.add(event.relativePath);
-    }
-    if (
-      event.kind === "job-completed" ||
-      event.kind === "job-failed" ||
-      event.kind === "job-cancelled"
-    ) {
-      result = event.result;
-    }
-  }
-  return { result, failedRelativePaths };
-}
-
 function runRefreshIndexing(
   deps: RefreshHtmlManualPodDeps,
   rootPath: string,
   crawl: ManualCrawlResult,
-): Promise<DrainedRefreshIndexing> {
+): Promise<DrainedIndexing> {
   const workspaceFs = createManualPageWorkspaceFs(rootPath, crawl.pages);
   const events = runIndexingJob({
     capsuleId: deps.capsuleId,
@@ -215,7 +178,7 @@ function runRefreshIndexing(
     searchModel: deps.searchModel,
     ...givenRunPorts(deps),
   });
-  return drainRefreshIndexing(events, deps.onIndexEvent);
+  return drainIndexingRun(events, deps.onIndexEvent);
 }
 
 interface ResolvedSource {
@@ -247,20 +210,6 @@ interface AppliedRefresh {
   readonly newPages: readonly ManualPageFingerprint[];
 }
 
-// A job only reports "failed" when EVERY document in the run failed (orchestrator.ts
-// `resolveJobStatus`); a run where some documents succeed and others fail is still reported
-// "succeeded". Exclude any page whose document hit a `document-failed` event from the pages we
-// commit to the fingerprint baseline, so that specific page keeps no verified baseline entry —
-// otherwise a later refresh would see its unindexed content as "unchanged" and never retry it,
-// silently hiding the failure behind an apparently caught-up pod.
-function pagesToCommitToBaseline(
-  newPages: readonly ManualPageFingerprint[],
-  failedRelativePaths: ReadonlySet<string>,
-): readonly ManualPageFingerprint[] {
-  if (failedRelativePaths.size === 0) return newPages;
-  return newPages.filter((page) => !failedRelativePaths.has(page.relativePath));
-}
-
 // Apply a completed crawl to the pod: update the source scope to the new page set (which prunes
 // removed pages and includes added ones), re-index incrementally, and — only on a clean success —
 // advance the persisted per-page fingerprint baseline. A failed or cancelled index keeps the prior
@@ -280,22 +229,9 @@ async function applyRefresh(
     throw new KnowledgeStoreError("refreshed manual produced an unsafe indexing scope");
   }
   updateSourceScopeInCapsule(deps.store, deps.capsuleId, deps.sourceId, newScope);
-  const { result: indexing, failedRelativePaths } = await runRefreshIndexing(deps, rootPath, crawl);
-  // Advance the persisted fingerprint baseline only on a clean success; a failed or cancelled index
-  // keeps the prior baseline so a retry re-diffs against the last good state. Within a "succeeded"
-  // run, still withhold the baseline entry for any page whose own document failed (see
-  // `pagesToCommitToBaseline`).
-  if (indexing?.status === "succeeded") {
-    const committedPages = pagesToCommitToBaseline(newPages, failedRelativePaths);
-    replaceManualPageFingerprints(
-      deps.store,
-      deps.capsuleId,
-      deps.sourceId,
-      committedPages,
-      crawlRunId,
-    );
-  }
-  return { indexing, newPages };
+  const indexed = await runRefreshIndexing(deps, rootPath, crawl);
+  publishIndexedManualPages(deps, newPages, indexed, crawlRunId);
+  return { indexing: indexed.result, newPages };
 }
 
 // A crawl that completed within budget and produced pages is the only case a refresh applies. A
@@ -305,6 +241,15 @@ function shouldApply(crawl: ManualCrawlResult): boolean {
 }
 
 export async function refreshHtmlManualPod(
+  deps: RefreshHtmlManualPodDeps,
+): Promise<RefreshHtmlManualPodResult> {
+  // The crawl runs before the index job exists, so the turn covers the crawl as well.
+  return inPodRefreshTurn({ ...deps, runId: deps.correlationId }, () =>
+    refreshHtmlManualPodInTurn(deps),
+  );
+}
+
+async function refreshHtmlManualPodInTurn(
   deps: RefreshHtmlManualPodDeps,
 ): Promise<RefreshHtmlManualPodResult> {
   const { store, capsuleId, sourceId } = deps;

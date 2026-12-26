@@ -30,6 +30,7 @@ import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import {
   bindExplicitSkillTurns,
   createProductionAcceptedInitializationAuthority,
+  managedVerificationOptions,
   operatorDecisionRequester,
   runManifestAdmission,
 } from "./productionCodingRuntimeResolver.js";
@@ -430,6 +431,20 @@ describe("production coding runtime resolver", () => {
     );
 
     expect(host?.secureWorkspaceTextRead).toBe(secureWorkspaceTextRead);
+  });
+
+  it("hands the backend's question before a start to the control plane unchanged", () => {
+    const confirmRunProtection = (): Promise<void> => Promise.resolve();
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(workspaceFixture(), createRun, confirmationFixture().consumer, undefined, {
+        backend: { createRun, confirmRunProtection },
+      }),
+    );
+
+    expect(host?.confirmRunProtection).toBe(confirmRunProtection);
   });
 
   it("starts an approved research grant lifetime at operator approval time", async () => {
@@ -2840,6 +2855,7 @@ function runtimeManager(runId: string) {
     takeover: () => Promise.resolve({ ok: true as const, status: "stopped" as const }),
     reconcile: () => Promise.resolve({ ok: true as const, status: "stopped" as const }),
     health: () => ({ status: "stopped" as const }),
+    releaseApprovalReview: () => undefined,
     pendingApprovalReview: () => undefined,
     result: () => undefined,
   };
@@ -3260,9 +3276,11 @@ describe("operatorDecisionRequester", () => {
     expect(admitRunManifest).toHaveBeenCalledExactlyOnceWith(
       "/managed/worktree",
       "run-7",
-      "2026-09-10T20:00:00.000Z",
+      expect.any(Function),
       "request-runtime-parent-0007",
     );
+    const handedExpiry = admitRunManifest.mock.calls[0]?.[2] as () => string;
+    expect(handedExpiry()).toBe("2026-09-10T20:00:00.000Z");
     expect(
       runManifestAdmission(
         {},
@@ -3291,6 +3309,27 @@ describe("operatorDecisionRequester", () => {
     });
     expect(emitted[0]?.auxiliaryOutcome).toBeUndefined();
     expect(emitted[1]).toMatchObject({ auxiliaryOutcome: "limit-reached" });
+  });
+
+  // The question about checks without the Windows sandbox reaches the windows only as this event.
+  it("emits the question about unprotected checks and its answer through the real validator", () => {
+    const emitted: CodingWorkbenchRuntimeEvent[] = [];
+    const record = vi.fn();
+    const request = operatorDecisionRequester(now, { record }, runId, (event) => {
+      emitted.push(event);
+    });
+    request("run-without-sandbox");
+    request("run-without-sandbox", "denied");
+
+    expect(record).not.toHaveBeenCalled();
+    expect(emitted).toEqual([
+      expect.objectContaining({ runId, operatorDecision: "run-without-sandbox" }),
+      expect.objectContaining({
+        operatorDecision: "run-without-sandbox",
+        auxiliaryOutcome: "denied",
+      }),
+    ]);
+    expect(emitted[0]?.auxiliaryOutcome).toBeUndefined();
   });
 
   // The run id is the one caller-supplied field the contract can refuse; every shape it refuses
@@ -3775,3 +3814,30 @@ function folderVerificationReport(workspaceRoot: string) {
     },
   };
 }
+
+describe("a wait for a person's decision stops the run's clock (#4883)", () => {
+  it("stops the clock when the governed tool asks and starts it at every outcome", () => {
+    const awaitDecision = vi.fn();
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const options = managedVerificationOptions(
+      {
+        backend: {},
+        workspaceAuthority: { now: () => new Date("2026-12-24T00:00:00.000Z") },
+      } as unknown as Parameters<typeof managedVerificationOptions>[0],
+      { authorityRef: { runId: "run-1" } } as unknown as Parameters<
+        typeof managedVerificationOptions
+      >[1],
+      { awaitDecision } as unknown as Parameters<typeof managedVerificationOptions>[2],
+      (event) => {
+        events.push(event);
+      },
+    );
+    options.requestOperatorDecision?.("workspace-script-trust");
+    options.requestOperatorDecision?.("workspace-script-trust", "limit-reached");
+    expect(awaitDecision.mock.calls).toEqual([
+      ["run-1", true, "2026-12-24T00:00:00.000Z"],
+      ["run-1", false, "2026-12-24T00:00:00.000Z"],
+    ]);
+    expect(events).toHaveLength(2);
+  });
+});

@@ -45,6 +45,8 @@ const PR_CARD_VISUAL_SOURCES = [
   "tests/e2e/support/pr-description-visual-evidence.ts",
   "packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedPullRequestCard.tsx",
   "packages/keiko-ui/src/app/components/desktop/widgets/index.tsx",
+  "packages/keiko-ui/src/app/components/desktop/widgets/repositoryHosts.tsx",
+  "packages/keiko-ui/src/app/components/desktop/widgets/windowCfg.ts",
   "packages/keiko-ui/src/lib/api.ts",
   "packages/keiko-ui/src/lib/coding-workbench-lazy-fetchers.ts",
 ] as const;

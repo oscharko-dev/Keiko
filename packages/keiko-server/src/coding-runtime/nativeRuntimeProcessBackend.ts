@@ -8,6 +8,7 @@ import {
   type HelperUnavailable,
 } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
+import { requireUnguardedRunChoice, UnguardedChoiceRequiredError } from "./unguardedRunChoice.js";
 import {
   noteWindowsStartCheckUnanswered,
   releaseAfterWindowsProbe,
@@ -74,6 +75,7 @@ import {
   RUNTIME_CONFINEMENT_UNAVAILABLE_OPERATION,
   RUNTIME_MACOS_SEATBELT_FALLBACK_OPERATION,
   RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION,
+  recordLaunchPhase,
 } from "./codingRuntimeActivityOperations.js";
 import {
   invalidRequest,
@@ -114,6 +116,7 @@ import {
 
 import {
   probeWindowsHelperLaunch,
+  forgetWindowsProgramStart,
   rememberWindowsProgramRefusal,
   isCreationRefusal,
   recordProcessGuardUnavailable,
@@ -147,6 +150,18 @@ export type NativeRuntimeHelperSpawn = (
 
 export const WINDOWS_SUPERVISOR_LAUNCH_MS = 120_000;
 
+/** Grants only one launch at a time carries, from the claim until `ended`. */
+export interface WindowsGrantClaim {
+  readonly grants: readonly WindowsFilesystemGrant[];
+  /**
+   * `applied` when the supervisor answered the launch, which it does only after it applied every
+   * grant; not when the launch ended before that. The first call counts.
+   */
+  readonly ended: (applied: boolean) => void;
+}
+
+const NO_GRANT_CLAIM: WindowsGrantClaim = { grants: [], ended: () => undefined };
+
 export interface NativeRuntimeProcessBackendOptions {
   readonly useWindowsRelayConfinement?: boolean;
   readonly helperPath: string | undefined;
@@ -163,6 +178,8 @@ export interface NativeRuntimeProcessBackendOptions {
   readonly gatewayConfinement?: RuntimeGatewayConfinement | undefined;
   /** The directories the confined Windows tree may reach (#4068); sent only with the gateway. */
   readonly windowsFilesystemGrants?: readonly WindowsFilesystemGrant[] | undefined;
+  /** Asked at each confined launch, not before: a start that never gets there claims nothing. */
+  readonly claimWindowsGrants?: (() => WindowsGrantClaim) | undefined;
   /** A restriction of the confirmed AppContainer launch only. */
   readonly windowsWorkspaceOnAnotherVolume?: boolean | undefined;
   /** Activity-log port for the closed gateway-confinement refusal below; defaults to the process sink. */
@@ -193,6 +210,7 @@ interface ValidatedBackendOptions {
   readonly spawnHelper: NativeRuntimeHelperSpawn;
   readonly gatewayConfinement?: RuntimeGatewayConfinement | undefined;
   readonly windowsFilesystemGrants: readonly WindowsFilesystemGrant[];
+  readonly claimWindowsGrants?: (() => WindowsGrantClaim) | undefined;
   readonly windowsWorkspaceOnAnotherVolume: boolean;
   readonly activityLog: ServerLogSink;
   readonly probeAvailability: () => BackendAvailability;
@@ -268,6 +286,8 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       return await this.launchProbedTree(request, sandbox, prepared, admission);
     } catch (error) {
       prepared?.discard();
+      // A question to the person, already logged where it was asked, is no failure of the sandbox.
+      if (error instanceof UnguardedChoiceRequiredError) throw error;
       const runtimeFailure = error instanceof WindowsRuntimeCreationFailure;
       const original = runtimeFailure ? error.cause : error;
       const cause = original instanceof HelperNotCreated ? await original.creationError : original;
@@ -295,6 +315,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       if (!(error instanceof HelperNotCreated)) throw error;
       const failure = await error.creationError;
       if (!windowsCreationUnavailable(failure, "no-pid")) throw failure;
+      if (prepared.copy !== undefined) forgetWindowsProgramStart(prepared.copy.source);
       return this.unguardedFallback(request, "spawn-refused", admission);
     }
     // Existing injected protocol fixtures drive the tree directly. The real Node spawn
@@ -318,6 +339,9 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   ): Promise<RuntimeProcessTree> {
     const verdict = await native.awaitWindowsLaunch(deadlineAtMs, admission.signal);
     if (verdict === "identified") return native;
+    // Stopped or out of time as well: the good answer kept from an earlier check is void, so the next
+    // start checks and asks instead of waiting for the same silent program again.
+    if (prepared.copy !== undefined) forgetWindowsProgramStart(prepared.copy.source);
     await native.terminateUnconfirmedWindowsStart(deadlineAtMs);
     if (verdict === "cancelled" || admission.signal.aborted) return native;
     recordWindowsStartupRefusal(this.options.activityLog, request.runId, verdict);
@@ -349,6 +373,8 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     admission: RuntimeSpawnAdmission,
   ): WindowsUnguardedRuntimeTree {
     admission.signal.throwIfAborted();
+    // Every path without the sandbox ends here, so nothing gets past the person's answer.
+    requireUnguardedRunChoice(outcome, request.runId, this.options.activityLog);
     assertNativeGatewaySupported(this.options.gatewayConfinement, request, this.options);
     const paths = validateLaunchPacketRequest(request, {
       ...this.options,
@@ -570,6 +596,29 @@ function preparedNativeHelper(
   };
 }
 
+function recordSpawnedTree(
+  options: ValidatedBackendOptions,
+  runId: string,
+  policy: RuntimeGatewayConfinement,
+  grants: readonly WindowsFilesystemGrant[],
+  paths: ValidatedLaunchPacketPaths,
+): void {
+  recordWindowsGatewayConfinementSpawned(options.activityLog, runId, policy, grants, paths.cwd);
+}
+
+function assertPlannedWindowsLaunch(
+  sandbox: PreparedRuntimeSandboxLaunch | undefined,
+  request: RuntimeSupervisorLaunchRequest,
+): void {
+  if (
+    sandbox?.attestation.backend !== "windows-wfp" ||
+    sandbox.command !== request.executable ||
+    sandbox.args.length !== request.args.length ||
+    sandbox.args.some((arg, index) => arg !== request.args[index])
+  )
+    invalidRequest();
+}
+
 function spawnWindowsGateway(
   options: ValidatedBackendOptions,
   policy: RuntimeGatewayConfinement,
@@ -578,16 +627,31 @@ function spawnWindowsGateway(
   sandbox?: PreparedRuntimeSandboxLaunch,
   prepared?: PreparedNativeHelper,
 ): NativeRuntimeTree {
-  if (
-    sandbox?.attestation.backend !== "windows-wfp" ||
-    sandbox.command !== request.executable ||
-    sandbox.args.length !== request.args.length ||
-    sandbox.args.some((arg, index) => arg !== request.args[index])
-  )
-    invalidRequest();
+  assertPlannedWindowsLaunch(sandbox, request);
   // The Workbench reaches the relay only after the verified supervisor answered its probe.
   // Never downgrade to a plain launch just because a workspace is on another volume.
   if (options.windowsWorkspaceOnAnotherVolume) throw new WindowsWorkspaceVolumeUnsupported();
+  const claim = options.claimWindowsGrants?.() ?? NO_GRANT_CLAIM;
+  try {
+    const tree = spawnClaimedWindowsGateway(options, policy, request, paths, claim, prepared);
+    tree.onTreeExit(() => {
+      claim.ended(false);
+    });
+    return tree;
+  } catch (error) {
+    claim.ended(false);
+    throw error;
+  }
+}
+
+function spawnClaimedWindowsGateway(
+  options: ValidatedBackendOptions,
+  policy: RuntimeGatewayConfinement,
+  request: RuntimeSupervisorLaunchRequest,
+  paths: ValidatedLaunchPacketPaths,
+  claim: WindowsGrantClaim,
+  prepared?: PreparedNativeHelper,
+): NativeRuntimeTree {
   // #4068 (ADR-0043 D21): the verified supervisor confines the tree itself, as the signed-in user,
   // in an AppContainer without any network capability; its only way out is the supervisor's
   // per-run pipe to the gateway port the open names. No installed broker and no elevation.
@@ -596,6 +660,7 @@ function spawnWindowsGateway(
     policy,
     request,
     paths,
+    claim.grants,
     prepared,
   );
   const { recoveryHandle, runId } = request;
@@ -605,8 +670,9 @@ function spawnWindowsGateway(
     ...(options.spawnHelper === spawnNativeHelper ? { expectedWindowsLaunchBytes: 16 } : {}),
     launched: (): void => {
       observation.launched();
+      claim.ended(true);
       if (options.spawnHelper === spawnNativeHelper)
-        recordWindowsGatewayConfinementSpawned(options.activityLog, runId, policy, grants);
+        recordSpawnedTree(options, runId, policy, grants, paths);
     },
     observeJob: (deadlineAtMs): Promise<NativeJobObservation> =>
       checkObservedJob(options, runId, observation, deadlineAtMs),
@@ -622,7 +688,7 @@ function spawnWindowsGateway(
   });
   child.controlInput.write(packet);
   if (options.spawnHelper !== spawnNativeHelper)
-    recordWindowsGatewayConfinementSpawned(options.activityLog, request.runId, policy, grants);
+    recordSpawnedTree(options, request.runId, policy, grants, paths);
   return tree;
 }
 
@@ -815,6 +881,7 @@ function launchWindowsRelaySupervisor(
   policy: RuntimeGatewayConfinement,
   request: RuntimeSupervisorLaunchRequest,
   paths: ValidatedLaunchPacketPaths,
+  claimed: readonly WindowsFilesystemGrant[],
   prepared?: PreparedNativeHelper,
 ): {
   readonly child: NativeRuntimeHelperProcess;
@@ -835,6 +902,7 @@ function launchWindowsRelaySupervisor(
     // execute access, confined to the fresh directory that contains the verified executable.
     grants = resolvedWindowsFilesystemGrants([
       ...options.windowsFilesystemGrants,
+      ...validWindowsFilesystemGrants(claimed),
       { path: dirname(copy.path), access: "read", principal: "tree" },
     ]);
     packet = Buffer.concat([
@@ -965,12 +1033,14 @@ async function prepareWindowsSupervisor(
   const { helperPath, expectedHelperSha256, windowsSupervisorUnavailable } = options;
   if (windowsSupervisorUnavailable) return { unavailable: windowsSupervisorUnavailable };
   if (!expectedHelperSha256) return { copy: undefined };
+  const startedAt = Date.now();
   try {
     const copy = await prepareVerifiedHelperExecutionCopy(
       helperPath ?? invalidRequest(),
       expectedHelperSha256,
       { signal, correlationId },
     );
+    recordLaunchPhase(options.activityLog, correlationId, "supervisor-preparation", startedAt);
     return { copy };
   } catch (error) {
     signal.throwIfAborted();
@@ -999,6 +1069,7 @@ function validateBackendOptions(
     workspaceRoot,
     runtimeRoots,
     windowsFilesystemGrants: validWindowsFilesystemGrants(options.windowsFilesystemGrants),
+    claimWindowsGrants: options.claimWindowsGrants,
     windowsWorkspaceOnAnotherVolume: options.windowsWorkspaceOnAnotherVolume === true,
     identity:
       options.identity ??
@@ -1019,8 +1090,8 @@ function validateBackendOptions(
 }
 
 /**
- * Write access only ever goes to the tree's own SID, and a capability names a managed worktree's
- * identity, nothing else (#4068). The directories may not exist yet: a run's private state is
+ * Write access only ever goes to the tree's own SID, and a capability names one directory's
+ * identity and grants read only (#4068). The directories may not exist yet: a run's private state is
  * created after its backend, so each path resolves to its real directory at spawn.
  */
 function validWindowsFilesystemGrants(
@@ -1341,12 +1412,14 @@ const NATIVE_HELPER_COPY_CLEANUP_FAILURE = {
  * Runs an action on its first call only. A helper reports its end through its exit, its error or
  * both; whatever follows that end must happen once.
  */
-export function onFirstCall(action: () => void): () => void {
+export function onFirstCall<Args extends readonly unknown[]>(
+  action: (...args: Args) => void,
+): (...args: Args) => void {
   let called = false;
-  return (): void => {
+  return (...args): void => {
     if (called) return;
     called = true;
-    action();
+    action(...args);
   };
 }
 

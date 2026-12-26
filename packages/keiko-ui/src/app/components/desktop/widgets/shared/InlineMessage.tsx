@@ -34,7 +34,10 @@ interface InlineMessageProps extends Omit<
   readonly announce?: boolean | "now";
   /** Only a notice the person may close has one (design-system/messages.html#notices). */
   readonly close?: InlineMessageClose | undefined;
-  /** The title heads a panel: a level-2 heading that can take the focus back. */
+  /**
+   * The title heads a panel: a level-2 heading that can take the focus back. Never with
+   * `announce={true}`: its <output> takes no heading.
+   */
   readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
 }
 

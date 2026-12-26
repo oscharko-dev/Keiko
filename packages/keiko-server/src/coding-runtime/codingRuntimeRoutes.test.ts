@@ -1,4 +1,11 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local test fixture callbacks are contextually typed. */
+import {
+  requireUnguardedRunChoice,
+  resetUnguardedChoice,
+  settleUnguardedRunQuestion,
+  UnguardedChoiceRequiredError,
+  type UnguardedOutcome,
+} from "./unguardedRunChoice.js";
 import { windowsPowerShellHost } from "@oscharko-dev/keiko-security";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -68,6 +75,8 @@ import {
   handleGetCodingRuntimeRun,
   openCodingRuntimeSse,
 } from "./codingRuntimeRoutes.js";
+import { codingUndoUnavailable } from "./codingRuntimeRevert.js";
+import { productionOpenCodeToolProfile } from "../deps.js";
 
 import { createOpenCodeMcpServerListing } from "./opencodeNativeMcpAuthorization.js";
 import { createOpenCodeV2HttpClient } from "./opencodeV2HttpClient.js";
@@ -301,6 +310,7 @@ function runtime(
     researchGrant: (runId: string) => (runId === "run-1" ? researchGrant : undefined),
     approvedSkills: (runId: string) => (runId === "run-1" ? approvedSkills : undefined),
     memoriesUsed: () => ({ memories: [], partial: false, unavailable: false }),
+    releaseApprovalReview: () => undefined,
     pendingApprovalReview: (runId: string) =>
       runId === "run-1"
         ? {
@@ -323,6 +333,7 @@ function runtime(
         : undefined,
   };
   const eventHub = {
+    agentFactsOf: () => ({}),
     subscribe: (
       _runId: string,
       _cursor: string | undefined,
@@ -726,6 +737,67 @@ describe("coding runtime routes", () => {
       "coding-runtime.operation.refused.emitted-line",
       formatActivityLogProofLine(line ?? {}),
     );
+  });
+
+  // The Workbench asks the person with the reason the refusal carries.
+  it.each([
+    ["spawn-refused", "blocked"],
+    ["probe-waiting", "unanswered"],
+    ["settled by another start", "unanswered"],
+    ["followed by another start's block", "unanswered"],
+    ["met by the launch itself", "unanswered"],
+  ] as const)("names why a held start needs the person (%s)", async (outcome, reason) => {
+    const session = pairedAppSession();
+    const records: { readonly op: string }[] = [];
+    const activityLog = { write: (event: { readonly op: string }) => void records.push(event) };
+    const deps = runtime({ codingAppSessionChannel: session.channel, activityLog });
+    const host = deps.codingRuntimeOrchestrator;
+    if (host === undefined) throw new Error("Missing runtime host");
+    resetUnguardedChoice();
+    vi.spyOn(host, "start").mockImplementationOnce(() => {
+      const refuse = (verdict: UnguardedOutcome, correlationId: string): void => {
+        expect(() => {
+          requireUnguardedRunChoice(verdict, correlationId, activityLog);
+        }).toThrow(UnguardedChoiceRequiredError);
+      };
+      // The launch asks under the id of the run it belongs to.
+      const launched = outcome === "met by the launch itself" ? { runId: "run-held" } : {};
+      refuse(
+        outcome === "spawn-refused" ? outcome : "probe-waiting",
+        launched.runId ?? "start-corr-1",
+      );
+      if (outcome === "settled by another start") settleUnguardedRunQuestion();
+      if (outcome === "followed by another start's block" || launched.runId !== undefined)
+        refuse("spawn-refused", "start-corr-2");
+      return Promise.resolve({
+        ok: false,
+        failureCode: "unprotected-choice-required",
+        ...launched,
+      });
+    });
+    const send = (): ReturnType<typeof handleCreateCodingRuntimeRun> =>
+      handleCreateCodingRuntimeRun(
+        context("{}", {}, "/api/coding-workbench/runtime/runs", session.cookie, "start-corr-1"),
+        deps,
+      );
+    const refused = await send();
+    // Any other refusal of the same request says nothing of the question.
+    vi.spyOn(host, "start").mockResolvedValueOnce({
+      ok: false,
+      failureCode: "active-run-conflict",
+    });
+    expect((await send()).body).not.toHaveProperty("unprotectedReason");
+    resetUnguardedChoice();
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      error: { code: "CODING_RUNTIME_UNPROTECTED_CHOICE_REQUIRED" },
+      unprotectedReason: reason,
+    });
+    expect(records.find((event) => event.op === "coding-runtime.operation.refused")).toMatchObject({
+      correlationId: "start-corr-1",
+      errorKind: "conflict",
+      extra: { operation: "start", reason: "unprotected-choice-required" },
+    });
   });
 
   // #3603: a start refused because of the chosen model's window names that reason in the body the
@@ -1231,14 +1303,22 @@ describe("coding runtime routes", () => {
         activityLog: { write: (event: unknown) => void records.push(event) },
       });
       (deps.codingRuntimeOrchestrator as unknown as { submitRevert: unknown }).submitRevert = () =>
-        Promise.resolve({ ok: false as const, failureCode: "invalid-intent" as const });
+        Promise.resolve({
+          ok: false as const,
+          failureCode: "invalid-intent" as const,
+          revertRefusalReason: "files-changed" as const,
+        });
 
       const refused = await handleCodingRuntimeRevert(
         context("{}", { runId: "run-1" }, runPath, session.cookie, "revert-correlation-id-2"),
         deps,
       );
 
-      expect(refused).toMatchObject({ status: 400 });
+      // The window learns why no file changed, so it says that instead of a refused start.
+      expect(refused).toMatchObject({
+        status: 400,
+        body: { revertRefusalReason: "files-changed" },
+      });
       expect(records).toMatchObject([
         {
           level: "warn",
@@ -1278,6 +1358,70 @@ describe("coding runtime routes", () => {
           revert: { staged: true, fileCount: 2, additions: 12, deletions: 4 },
         },
       });
+    });
+
+    it.each([
+      ["succeeded", 1],
+      ["failed", 1],
+      ["cancelled", 1],
+      ["taken-over", 1],
+      ["recovery-required", 1],
+      ["running", 0],
+      ["paused", 0],
+      ["stopping", 0],
+      ["awaiting-approval", 0],
+    ] as const)("asks Git about a %s run %i times", async (state, asked) => {
+      const session = pairedAppSession();
+      const git = {
+        state: "read",
+        changed: true,
+        uncommittedCount: 2,
+        uncommittedBeforeCount: 0,
+      } as const;
+      const outcome = vi.fn((_runId: string) => Promise.resolve(git));
+      const deps = runtime(
+        { codingAppSessionChannel: session.channel, codingTurnGit: { outcome } },
+        { ...snapshot, state },
+      );
+
+      const answer = await handleCodingRuntimeRevertState(
+        context("", { runId: "run-1" }, runPath, session.cookie),
+        deps,
+      );
+
+      expect(outcome.mock.calls).toEqual(asked === 1 ? [["run-1"]] : []);
+      expect((answer.body as { git?: unknown }).git).toEqual(asked === 1 ? git : undefined);
+    });
+
+    it("names Windows exactly while its tool set records no snapshots", () => {
+      expect(productionOpenCodeToolProfile("win32")).not.toBe("native");
+      expect(codingUndoUnavailable("win32")).toBe("windows");
+      expect(productionOpenCodeToolProfile("darwin")).toBe("native");
+      expect(codingUndoUnavailable("darwin")).toBeUndefined();
+    });
+
+    // Windows runs have the direct tool set, which records no snapshots (#74).
+    it.each([
+      ["win32", "windows"],
+      ["darwin", undefined],
+      ["linux", undefined],
+    ] as const)("says on %s why a paired operator gets no Undo: %s", async (platform, reason) => {
+      const session = pairedAppSession();
+      const deps = runtime({ codingAppSessionChannel: session.channel });
+      (deps.codingRuntimeOrchestrator as unknown as { revertState: unknown }).revertState = () =>
+        Promise.resolve(undefined);
+      const actual = process.platform;
+      Object.defineProperty(process, "platform", { value: platform });
+      try {
+        const answer = await handleCodingRuntimeRevertState(
+          context("", { runId: "run-1" }, runPath, session.cookie),
+          deps,
+        );
+
+        expect((answer.body as { unavailable?: unknown }).unavailable).toBe(reason);
+      } finally {
+        Object.defineProperty(process, "platform", { value: actual });
+      }
     });
 
     it("reports no undo for a run the runtime cannot revert", async () => {

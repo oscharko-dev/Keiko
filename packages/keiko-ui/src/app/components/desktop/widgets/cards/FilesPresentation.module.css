@@ -122,6 +122,15 @@
   min-inline-size: 0;
 }
 
+.cmpSessionWait {
+  flex: none;
+  padding: 6px 8px;
+}
+
+.cmpSessionWait:empty {
+  display: none;
+}
+
 .cmpDeleteDialog {
   position: static;
   margin: 0;

@@ -27,6 +27,8 @@ const CHAT_MESSAGES_PROJECTED = defineActivityLogOperation({
     capsuleCount: { type: "integer", dataClass: "count", required: false },
     // Set when a reader asked for the page before the rows they have: whether more lies before it.
     earlierRemaining: { type: "boolean", dataClass: "closed-enum", required: false },
+    // Set when the page was led further back to reach the question of an unfinished answer (#4885).
+    reachedBackRows: { type: "integer", dataClass: "count", required: false },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -49,7 +51,7 @@ export function browserChatMessages(
   messages: readonly ChatMessage[],
   correlationId?: string,
   refresh?: ChatLifecycleRefresh,
-  earlierPage?: { readonly earlierRemaining: boolean },
+  earlierPage?: { readonly earlierRemaining?: boolean; readonly reachedBackRows?: number },
 ): readonly ChatMessage[] {
   let omittedDocumentCount = 0;
   const projected = messages.map((message) => {

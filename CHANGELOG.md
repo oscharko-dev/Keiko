@@ -5,6 +5,192 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.11.0
+
+### Before you update
+
+- Stop Keiko and copy your data folder before you update. The first start of this version upgrades the database, and Keiko 1.10.x cannot open it afterwards. To go back, restore the copy. #4931
+
+### New
+
+- Chat: While an answer is written, the line from a connected source moves only when that source delivers something, so you can see where the answer draws from. #4931
+- Coding Workbench: On macOS, before you allow an edit you see the exact change, file by file, and can open it large; a change that cannot be shown can only be denied. #4931
+- Coding Workbench: On macOS, the approval also says when something is hidden or cannot be shown, names deletions, and asks about deleting a task workspace folder as its own question. #4931
+- Coding Workbench: A commit proposal lists the checks Keiko ran that passed on exactly these changes, with the package folder of each. #4931
+- Knowledge Pods: You can drop a Knowledge Pod on a chat or editor to connect it; where that does not work, Keiko says why. #4931
+- Settings and models: If your model gateway uses a company certificate, you can add it while you set up a model; Keiko trusts it only for that one address and you can remove it again. #4931
+
+### Improved
+
+- Chat: Long answers keep appearing while they are written, also after lines with a colon, a link or a bracket. #4885
+- Chat: Limits on connecting sources are shown as something to do, not as a failure, and the notice stays until you close it or the step succeeds. #4974
+- Chat: A file that was left out of a message is shown as a warning beside the message box instead of as an error. #4974
+- Chat: When a conversation is too long for the model, Keiko also suggests starting a new chat. #4931
+- Chat: The Regenerate button no longer looks like a Stop button, and error titles follow the language of the window. #4974
+- Coding Workbench: The list of repositories says what it is still reading and no longer calls your own project unavailable or closes by itself. #4931
+- Coding Workbench: A conversation that has grown too long is named as such; Keiko shortens its history and goes on, and if that is not enough it suggests a new coding task. #4931
+- Coding Workbench: On Windows, when a run does not use a project's agents, commands or skills, Keiko now names them and says what you can do. #4974
+- Coding Workbench: On macOS, when a project's agent runs on another model than it asks for, Keiko now says so and what you can do. #4974
+- Coding Workbench: The button that approves a request is now called "Allow once". #4931
+
+### Fixed
+
+- Chat: An answer cut off at the model's length limit is kept and marked as unfinished, and where no sources are connected you can continue it with one click. #4885
+- Chat: A question sent right after you changed the connected sources is no longer refused; it waits for the change and is then sent. #4931
+- Coding Workbench: Time a run is paused, or waits for you to trust project scripts or to allow a run without the sandbox, no longer counts against its time limit. #4883
+- Coding Workbench: A run that keeps asking after its budget is used up now ends and names the budget. #4905
+- Coding Workbench: A Build run that changed nothing and used no tool says so also in the history. #4931
+- Coding Workbench: On macOS, a refused undo says why no file changed. #4931
+- Coding Workbench: On Windows, where there is no Undo, Keiko now says so after a turn that changed files. #4931
+- Knowledge Pods: The re-index offered after an update now moves a pod to your current search model, so it can answer again. #4885
+- Knowledge Pods: A review of a very long document without line breaks no longer slows Keiko down. #4947
+- General: After Keiko restarts, the workspace and relationship views reconnect together instead of each showing its own refusal. #4905
+
+### Known limits
+
+- On Linux, Keiko from npm has no Coding Workbench; it runs on Windows (x64) and macOS. #4974
+- On Windows, the first Workbench task after Keiko starts takes about 5 seconds longer to begin than in 1.9.1: on average about 23 instead of 19 seconds, measured with five Workbenches starting at once, on the same five Windows 11 test computers with 1.9.1 and 1.10.0 (19 runs). The cause is not proven yet. #4931
+- In the Git window, pushing a branch and creating or changing a pull request work only while exactly one Coding Workbench task is running, and only in the folder of that task. After the task has ended, push with your usual Git program. #4931
+- On Windows without a container runtime, `keiko verify` checks a private copy of the project: files a build writes are not kept. #4842
+- When you change the model for new Chats in another browser window, Settings shows it only after you open or reload Settings again. #4842
+- Chat: The chat history lists the chats of one folder only, normally the folder you opened last. Chats of your other folders are missing from the list, but they are not deleted. #5002
+
+## 1.10.1
+
+### Before you update
+
+- If you used Keiko in a project folder before, it asks once whether to use that folder's `.keiko`. Answer yes if the folder is yours. Updating and restarting inside the app does not ask. #5003
+- Scripts and other unattended starts that use the `.keiko` of a project folder now stop with a message. If the folder is yours, run the command once there with `--trust-folder`; Keiko then remembers the folder on this computer. #5003
+- If `.keiko` in a project folder is a link, Keiko's commands now refuse it. Put a real folder in its place, or remove the link. #5003
+
+### Security
+
+- Several security gaps of earlier versions are closed. Update.
+
+### Fixed
+
+- An empty `KEIKO_STATE_DIR` now counts as not set: `keiko repair` and `keiko uninstall` no longer treat the current folder itself as Keiko's data folder. Found by HendrikD2005. #3620
+
+### Known limits
+
+- Chat: When an answer reaches the model's maximum answer length, Keiko can show an error instead of keeping the part already written. Ask for a shorter answer, or ask for it in several parts. #4974
+- Chat: The chat history lists the chats of one folder only, normally the folder you opened last. Chats of your other folders are missing from the list, but they are not deleted. #5002
+
+## 1.10.0
+
+### Before you update
+
+- If you start Keiko with `--ui-db`, keep that database file in a folder of its own. Keiko now treats this folder as its own data and opens no project inside it or around it, not even one you have opened before. This does not apply when the folder is your home folder or contains it. #4887
+- If the `logs` folder in Keiko's data folder is a link, remove or rename the link: `keiko start` and `keiko ui` now say so and do not start; before, Keiko started without logs. #4931
+- If a script of yours reads the exit code of `keiko verify`: a check that was refused before it could run now ends with 3 instead of 1. The code 1 still means that a check failed or that the project could not be used. #4842
+- On Windows, the checks of `keiko verify` now run without network access where a container runtime or the Windows sandbox runs them. A check that needs the network fails there. #4842
+- Scheduled continuations of the Coding Workbench on Windows: where the Windows sandbox does not start, they now wait until you have allowed runs without it. To allow it, start a run and answer its question, once after each start of Keiko. #4931
+
+### Security
+
+- Several security gaps of the earlier version are closed. Update.
+
+### New
+
+- Coding Workbench: On Windows, when the Windows sandbox does not start, the Coding Workbench now asks before a run works without it. Nothing starts before you answer, and a yes counts for all windows until Keiko is started again. #4931
+- Coding Workbench: On Windows, when only the project checks of a run would have to work without the Windows sandbox, the Coding Workbench asks about them separately. The run waits for your answer, and after a no it goes on without these checks. #4931
+- Coding Workbench: If another window has already allowed these checks and one of them has started, a notice after your no says that this one is not stopped. #4931
+- Coding Workbench: When a turn that changed something has finished, the summary now says from Git itself whether Keiko made a commit in this turn, with its number and branch. #3904
+- Coding Workbench: The summary also counts the files that are not committed, and says how many of them were not committed before the turn either. #3904
+- Knowledge Pods: A change of the search model that ended without finishing can now be discarded with "Discard this change". #4842 #4885 #4887
+- Project checks: A project check that waits for its turn can now be cancelled. Before, the cancellation took effect only when the check's turn came. #4842 #4905
+
+### Improved
+
+- Coding Workbench: The task menu now shows how many scheduled continuations are planned, without opening it. #4947
+- Coding Workbench: When the scheduled continuations cannot be read, the Coding Workbench says so in the window itself and offers Retry. #4947
+- Coding Workbench: When the approved skills cannot be read, the Coding Workbench says so in the window itself and offers Retry. #4947
+- Coding Workbench: When a failed check holds back a commit, the commit card names the package folder in which the check failed. #4931
+- Coding Workbench: A command that ended with an error code is no longer shown in red; the code itself says it. #4842
+- Coding Workbench: On a computer without a coding runtime, the message now says that the Coding Workbench runs on Windows (x64) and macOS, instead of asking for a package that does not exist. #4974
+- Coding Workbench: When the check of a model found that it cannot call tools, the message says so and suggests another model. #4951
+- Coding Workbench: When Keiko's worktrees are on a drive the Windows sandbox cannot use, the message now says that the new folder must be inside your user folder and that existing data is not moved. #4931
+- Git: The check list in a pull request now names the package folder each check ran in. #4931
+- Knowledge Pods: While the search model is changed, a bar shows the progress of the pod that is being processed. #4842 #4885 #4887
+- Knowledge Pods: Before a change of the search model starts, Keiko says that it is checking the new model. #4842 #4885 #4887
+- Knowledge Pods: When you try an unfinished change of the search model again, Keiko keeps what was already processed, as long as the model and its connection are the same. #4842 #4885 #4887
+- Knowledge Pods: A change of the search model that was interrupted, for example by a restart, is shown as not finished and no longer as a failure. #4842 #4885
+- Knowledge Pods: A pod that Keiko may not process during a change of the search model, because of its settings or a source it cannot read, is shown as not processed and no longer as failed. #4931
+- Knowledge Pods: A pod that changed while the search model was being changed is shown as not finished and no longer as failed. #4931
+- Knowledge Pods: The warning before you delete pods during a change of the search model now also says how many documents they hold. #4842 #4885 #4887
+- Knowledge Pods: When a pod could not be deleted during a change of the search model, Keiko names it. #4842 #4885
+- Knowledge Pods: When Keiko refuses to start a change of the search model, it says why in your language. #4842 #4885 #4887
+- Knowledge Pods: A pod whose settings keep its content on this computer can now be left as it is when other pods are repaired; before, deleting it was the only way. #4842 #4885
+- Knowledge Pods: Documents that the search model did not take are shown as not processed and no longer as failed files. #4885 #4887
+- Settings and models: Settings now names the model a new Chat starts with. #4842 #4931
+- Settings and models: "Deactivate" now says that Chat and coding runs stop using the model until you activate it again. #4842 #4931
+- Settings and models: Screen readers now read the model groups in Settings as headings with their own lists. #4842 #4931
+- Settings and models: Screen readers now read the chosen reranker with its button. #4842 #4931
+- Updates and installation: On Linux, Keiko installed from an archive now says that archives are no longer published and how to go on with npm. #4887
+- Project checks: On Windows, `keiko verify` can now check a project without a container runtime. It uses the same Windows sandbox as the other project checks. #4842
+- Project checks: On Windows, when `keiko verify` could not run a check, it now says "Not checked" and, where Windows blocks it, which program your IT has to allow. #4842
+- Project checks: On Windows, Ctrl+C during `keiko verify` now counts as not checked, and Keiko still removes its private copy of the project. #4842 #4947
+- Project checks: When Keiko cannot confirm the Node.js for isolated project checks on Windows, the message now also says what to do after your IT has allowed it. #4931
+- Project checks: The help of `keiko verify` now explains its exit codes. #4842
+- General: A window title that does not fit now shows its full text when you point at it. #4894
+- General: In a narrow window, the list and the details of Relationships now stand one above the other. #4894
+- General: Long paths and ids in Relationships now wrap instead of pushing the text out of view. #4894
+
+### Fixed
+
+- Chat: After you connect the browser again, a Chat window that could not load loads by itself. #4931
+- Chat: The model you choose in a Chat is remembered for new Chats at once, not only after the next answer. #4905
+- Chat: The model you chose for new Chats is no longer replaced while it is not available for a time. #4905
+- Chat: In a window without an open Chat, a model you choose while a new Chat is being created is kept for that Chat. #4849
+- Chat: With Keiko open in several browser tabs, an answer that has to wait for a free connection now starts sooner; before, it could wait for several seconds. #4951
+- Chat: The context bar stays visible with the high-contrast colours of the system. #4842
+- Coding Workbench: When the model you chose is no longer offered, the Coding Workbench asks you to choose another one; before, it changed to another model without a word. #4951
+- Coding Workbench: A model you chose stays selected also when it is not activated or its check failed, and its notice says what to do. #4951
+- Coding Workbench: When your saved model cannot be read for a moment, the Coding Workbench reads it again and no longer keeps another model until you reload. #4951
+- Coding Workbench: When no model is selected, the message asks you to choose one instead of naming a button that is not there. #4931
+- Coding Workbench: A task no longer ends after a wait of more than 30 minutes when its model needs its earlier thoughts back. #4931
+- Coding Workbench: With such a model, a task also goes on after a restart of Keiko and with your second message; Keiko passes on the earlier steps as text where the thoughts are gone. #4931
+- Coding Workbench: A tool call that Keiko could not read is shown as failed and no longer as done. #4931
+- Coding Workbench: A failed check stays shown as failed when an earlier start of the same check passes only afterwards. #4905
+- Coding Workbench: A failed check also counts when Keiko could not save its report; before, the task could end as successful. #4931
+- Coding Workbench: Undo no longer takes back files that a project check of an earlier turn wrote. #4931
+- Coding Workbench: The message that a comparison took too long goes away when you choose another file or the comparison arrives. #4931
+- Coding Workbench: Text you typed is no longer erased when your workspace could not be read. #4970
+- Coding Workbench: On Windows, a run no longer fails to start because another run is starting at the same time. #4931
+- Coding Workbench: When the browser has to be connected again, the scheduled continuations show this step instead of an error. #4931
+- Editor: Typing, deleting and typing the same text again quickly on a busy computer no longer loses letters. #4931
+- Files: After you connect the browser again, the folders and the file preview load by themselves. #4931
+- Files: While the browser is not connected, Files says so once, instead of showing an error at every folder. #4931
+- Knowledge Pods: Two refreshes of the same pod now run one after the other, so an older one no longer overwrites the result of a newer one. #4885
+- Knowledge Pods: A pod whose processing was broken off can be processed again without restarting Keiko. #4885
+- Knowledge Pods: A page of an online manual that could not be processed is tried again at the next refresh; before, it counted as unchanged. #4885
+- Knowledge Pods: When the new text of a document from a connected source could not be processed, the document keeps the title that belongs to its stored text. #4885
+- Knowledge Pods: A sync that you stopped before it found anything to process is now reported as cancelled. #4885
+- Knowledge Pods: A refresh that failed or was stopped no longer makes a pod count as moved to a new version of the search model while its content is still on the old one. #4885
+- Knowledge Pods: Refreshing unchanged documents during a change of the search model no longer throws away what the change has already processed. #4885
+- Knowledge Pods: When the search model cannot be reached, the pod names this as the reason and no longer blames its documents. #4885
+- Knowledge Pods: When a file is broken and the search model fails as well, the pod still shows the error of the file. #4885
+- Settings and models: On Windows, activated models and the last chosen model are kept also when their files cannot be read or checked for a moment. #4963
+- Settings and models: When the model settings could not be loaded, Keiko no longer asks you to set up a model gateway. #4887
+- Settings and models: When Keiko answered with an error, Settings no longer says that Keiko did not respond. #4887
+- Settings and models: The command for the Editor settings opens the Editor tab also when Settings was closed. #4931
+- Updates and installation: On macOS, updating from the app no longer fails because another program left an ended process behind. #4936
+- Project checks: On Windows, when Docker is set to Windows containers, project checks use the next way to run instead of failing at once. #4947
+- Start and stop: On macOS, stopping or quitting Keiko no longer fails because another program left an ended process behind. #4936
+- General: The time your computer sleeps no longer counts toward the 12 hours after which a Keiko window has to be connected again. #4905
+- General: The list of browser approvals in Settings stays readable, and approvals can be revoked, also when a window has been open for more than 30 days. #4931
+- General: The speed display now also measures models whose text arrives in larger pieces, as in long Coding Workbench tasks. #4936
+- General: Screen readers no longer read the value of the speed display twice. #4842
+- General: The heading of Workspace Trust no longer breaks inside a word in a narrow window. #4894
+
+### Known limits
+
+- On Linux, Keiko from npm has no Coding Workbench; it runs on Windows (x64) and macOS. #4974
+- On Windows, the first Workbench task after Keiko starts takes about 5 seconds longer to begin than in 1.9.1: on average about 23 instead of 19 seconds, measured with five Workbenches starting at once, on the same five Windows 11 test computers with both versions (19 runs). The cause is not proven yet. #4931
+- In the Git window, pushing a branch and creating or changing a pull request work only while exactly one Coding Workbench task is running, and only in the folder of that task. After the task has ended, push with your usual Git program. #4931
+- On Windows without a container runtime, `keiko verify` checks a private copy of the project: files a build writes are not kept. #4842
+- When you change the model for new Chats in another browser window, Settings shows it only after you open or reload Settings again. #4842
+
 ## 1.9.1
 
 ### Security

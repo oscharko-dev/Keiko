@@ -145,7 +145,7 @@
   },
   "src/app/components/desktop/Workspace.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 6
+      "count": 3
     },
     "complexity": {
       "count": 1

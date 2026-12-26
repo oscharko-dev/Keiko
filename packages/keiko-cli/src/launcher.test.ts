@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir, platform as osPlatform } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type SecurityLogEvent,
@@ -572,6 +572,81 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     expect(readFileSync(sensitive, "utf8")).toBe(sensitiveContent);
     expect(c.err()).toContain("refusing tampered state entry");
     expect(code).toBe(0);
+  });
+
+  // The text of `<home>/lnk/../.local/...` collapses to a path inside the approved folder, while
+  // the file system follows the link first and arrives somewhere else.
+  it("refuses a recorded path that climbs back through a link", (ctx) => {
+    if (osPlatform() === "win32") ctx.skip();
+    const h = makeHarness();
+    const other = join(makeRoot(), "other");
+    mkdirSync(join(other, "sub"), { recursive: true });
+    const reached = join(other, ".local", "share", "applications", "keiko.desktop");
+    mkdirSync(dirname(reached), { recursive: true });
+    writeFileSync(reached, "somebody else's shortcut\n");
+    symlinkSync(join(other, "sub"), join(h.home, "lnk"), "dir");
+    const recorded = `${h.home}/lnk/../.local/share/applications/keiko.desktop`;
+    plantTamperedStateFile(h.stateDir, "linux", recorded, "somebody else's shortcut\n");
+    const c = makeIo();
+
+    expect(runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
+
+    expect(readFileSync(reached, "utf8")).toBe("somebody else's shortcut\n");
+    expect(c.out()).not.toContain("removed:");
+    expect(c.err()).toContain("refusing tampered state entry");
+  });
+
+  // Off Windows, a Windows launcher folder is one relative name, so a link of that name in the
+  // start folder could lead anywhere.
+  it("refuses a Windows record on a host where its folder is not a full path", (ctx) => {
+    if (osPlatform() === "win32") ctx.skip();
+    const h = makeHarness();
+    const started = makeRoot();
+    const folder = win32.join(
+      h.home,
+      "AppData",
+      "Roaming",
+      "Microsoft",
+      "Windows",
+      "Start Menu",
+      "Programs",
+    );
+    symlinkSync(h.home, join(started, folder), "dir");
+    const notes = join(h.home, "my-notes.txt");
+    writeFileSync(notes, "my notes\n");
+    plantTamperedStateFile(h.stateDir, "win32", notes, "my notes\n");
+    vi.spyOn(process, "cwd").mockReturnValue(started);
+    const c = makeIo();
+
+    expect(runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
+
+    expect(readFileSync(notes, "utf8")).toBe("my notes\n");
+    expect(c.out()).not.toContain("removed:");
+    expect(c.err()).toContain("refusing tampered state entry");
+  });
+
+  // The refusal comes before anything is looked at: a link of that name may lead nowhere, or to a share.
+  it("refuses a Windows record without following a link of the folder's name", (ctx) => {
+    if (osPlatform() === "win32") ctx.skip();
+    const h = makeHarness();
+    const started = makeRoot();
+    const folder = win32.join(
+      h.home,
+      "AppData",
+      "Roaming",
+      "Microsoft",
+      "Windows",
+      "Start Menu",
+      "Programs",
+    );
+    symlinkSync(join(started, "nowhere"), join(started, folder), "dir");
+    plantTamperedStateFile(h.stateDir, "win32", join(h.home, "my-notes.txt"), "x");
+    vi.spyOn(process, "cwd").mockReturnValue(started);
+    const c = makeIo();
+
+    expect(runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
+
+    expect(c.err()).toContain("refusing tampered state entry");
   });
 
   it("F2 — status REFUSES to existsSync/readFileSync an out-of-bounds planted entry", (ctx) => {

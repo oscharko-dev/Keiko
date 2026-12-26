@@ -526,6 +526,11 @@ export class CodingRuntimeRunEffortLedger {
     return run !== undefined && targetDigest !== undefined && isOwed(run, targetDigest);
   }
 
+  /** Whether the run applied any edit. */
+  edited(runId: string): boolean {
+    return (this.runs.get(runId)?.appliedEditCount ?? 0) > 0;
+  }
+
   /** Whether the run applied edits and every one of them changed documentation alone. */
   documentationOnly(runId: string): boolean {
     const run = this.runs.get(runId);

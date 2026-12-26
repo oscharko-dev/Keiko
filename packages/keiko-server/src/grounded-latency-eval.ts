@@ -69,6 +69,13 @@ export interface GroundedLatencySample {
   /** Claims actually submitted to the judge; guards against a vacuous fixture. */
   readonly judgedClaims: number;
   readonly totalMs: number;
+  /** Additional phase attribution for semantic retrieval. Store opening is outside the budget. */
+  readonly retrievalPhases?: {
+    readonly storeOpenMs: number;
+    readonly fixtureSetupMs: number;
+    readonly requestRetrievalMs: number;
+    readonly finalizationMs: number;
+  };
   /** Actual bounded follow-up work; absent from the historical semantic-entailment scenario. */
   readonly followUp?: {
     readonly passCount: number;
@@ -319,10 +326,26 @@ export async function runGroundedRetrievalLatencyEval(
 ): Promise<GroundedLatencySample> {
   if (options.scenario === "bounded-follow-up")
     return measureBoundedFollowUp(options.injectedFollowUpDelayMs ?? 0);
+  const storeStarted = performance.now();
   const stores = openGroundedRetrievalEvalStores();
   const retrievalStarted = performance.now();
-  await runGroundedRetrievalQualityEval("baseline", stores);
-  const retrievalMs = performance.now() - retrievalStarted;
+  const timing = { fixtureReady: retrievalStarted, requestsComplete: retrievalStarted };
+  await runGroundedRetrievalQualityEval("baseline", stores, (boundary): void => {
+    timing[boundary] = performance.now();
+  });
+  const retrievalFinished = performance.now();
+  const retrievalMs = retrievalFinished - retrievalStarted;
   const { entailmentMs, judgedClaims } = await measureEntailment(options.injectedJudgeDelayMs ?? 0);
-  return { retrievalMs, entailmentMs, judgedClaims, totalMs: retrievalMs + entailmentMs };
+  return {
+    retrievalMs,
+    entailmentMs,
+    judgedClaims,
+    totalMs: retrievalMs + entailmentMs,
+    retrievalPhases: {
+      storeOpenMs: retrievalStarted - storeStarted,
+      fixtureSetupMs: timing.fixtureReady - retrievalStarted,
+      requestRetrievalMs: timing.requestsComplete - timing.fixtureReady,
+      finalizationMs: retrievalFinished - timing.requestsComplete,
+    },
+  };
 }

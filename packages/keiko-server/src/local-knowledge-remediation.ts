@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 export { normalizedEndpointFingerprint } from "./embedding-provider-identity.js";
 import { normalizedEndpointFingerprint } from "./embedding-provider-identity.js";
 import type {
@@ -14,12 +15,10 @@ import {
   listCapsules,
   readActiveCentralEmbeddingEpoch,
   runIndexingJob,
-  storedEmbeddingProviderMatches,
   type KnowledgeStore,
   type KnowledgeStoreKeyProvider,
 } from "@oscharko-dev/keiko-local-knowledge";
 import {
-  findConfiguredCapability,
   requestOpenAIEmbedding,
   requestOpenAIEmbeddingBatch,
   verifyEmbeddingCapability,
@@ -33,7 +32,12 @@ import {
 } from "@oscharko-dev/keiko-model-gateway";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
-import { latestRunningJobId, searchModelReader } from "./local-knowledge-handlers.js";
+import {
+  activeCentralEmbeddingProvider,
+  latestRunningJobId,
+  searchModelChangeOwnsPod,
+  searchModelReader,
+} from "./local-knowledge-handlers.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import {
   inspectRemediationStore,
@@ -41,6 +45,11 @@ import {
   type LocalKnowledgeRemediationScope,
 } from "./local-knowledge-remediation-store.js";
 import { sourceScopeDenial } from "./local-knowledge-source-access.js";
+import {
+  DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+  emitServerDiagnostic,
+  type ServerDiagnosticSink,
+} from "./diagnostics-log.js";
 
 export type { LocalKnowledgeRemediationScope } from "./local-knowledge-remediation-store.js";
 
@@ -57,6 +66,7 @@ export interface LocalKnowledgeRemediationPort {
 }
 
 export interface CreateLocalKnowledgeRemediationPortOptions {
+  readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly runtimeStateDir?: string | undefined;
   readonly currentConfig: () => GatewayConfig | undefined;
   readonly keyProvider?: KnowledgeStoreKeyProvider | undefined;
@@ -79,56 +89,46 @@ function embeddingProviderIdentity(provider: ModelProviderConfig): string {
   return `openai-compatible:${normalizedEndpointFingerprint(provider.baseUrl)}`;
 }
 
-function storedProviderMatchesConfiguredProvider(
-  storedProvider: string,
-  provider: ModelProviderConfig,
-): boolean {
-  return storedEmbeddingProviderMatches(storedProvider, embeddingProviderIdentity(provider));
-}
-
-function isEmbeddingProvider(config: GatewayConfig, provider: ModelProviderConfig): boolean {
-  return findConfiguredCapability(config, provider.modelId)?.kind === "embedding";
-}
-
-function configuredProviderForCapsule(
-  config: GatewayConfig | undefined,
-  capsule: KnowledgeCapsule,
-): ModelProviderConfig | undefined {
-  if (config === undefined) return undefined;
-  const provider = config.providers.find(
-    (entry) => entry.modelId === capsule.embeddingModelIdentity.modelId,
-  );
-  if (provider === undefined || !isEmbeddingProvider(config, provider)) return undefined;
-  return storedProviderMatchesConfiguredProvider(capsule.embeddingModelIdentity.provider, provider)
-    ? provider
-    : undefined;
-}
-
-// The verified identity is published by the run itself, together with a complete index.
+// A pod is re-indexed with the central search model: retrieval answers only from pods of that model,
+// so keeping an older one would leave the pod as unanswerable as before (#4885). The verified
+// identity is published by the run itself, together with a complete index.
 async function resolveProviderForCapsule(
   options: CreateLocalKnowledgeRemediationPortOptions,
+  store: KnowledgeStore,
   capsule: KnowledgeCapsule,
 ): Promise<
   { readonly identity: EmbeddingModelIdentity; readonly provider: ModelProviderConfig } | undefined
 > {
-  const config = options.currentConfig();
-  const exact = configuredProviderForCapsule(config, capsule);
-  if (exact !== undefined) {
-    const identity = await probeProvider(options, exact, capsule);
-    return identity === undefined ? undefined : { identity, provider: exact };
+  const provider = activeCentralEmbeddingProvider(options.currentConfig(), store);
+  const identity =
+    provider === undefined ? undefined : await probeProvider(options, provider, capsule);
+  if (provider === undefined || identity === undefined) {
+    recordPodLeftAlone(
+      options,
+      provider === undefined ? "NoSearchModelConfigured" : "SearchModelCheckFailed",
+    );
+    return undefined;
   }
-  if (config === undefined) return undefined;
-  for (const provider of config.providers) {
-    if (!isEmbeddingProvider(config, provider)) continue;
-    if (
-      !storedProviderMatchesConfiguredProvider(capsule.embeddingModelIdentity.provider, provider)
-    ) {
-      continue;
-    }
-    const identity = await probeProvider(options, provider, capsule);
-    if (identity !== undefined) return { identity, provider };
+  if (searchModelChangeOwnsPod(store, capsule, identity)) {
+    recordPodLeftAlone(options, "SearchModelChangeOpen");
+    return undefined;
   }
-  return undefined;
+  return { identity, provider };
+}
+
+// A pod the re-index cannot touch is on the record with its closed reason, not only counted.
+function recordPodLeftAlone(
+  options: CreateLocalKnowledgeRemediationPortOptions,
+  reason: string,
+): void {
+  emitServerDiagnostic(options.diagnostics, {
+    correlationId: randomUUID(),
+    timestamp: new Date().toISOString(),
+    operation: "local-knowledge.remediation.pod-skipped",
+    source: "local-knowledge-remediation",
+    errorClass: reason,
+    message: DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+  });
 }
 
 async function probeProvider(
@@ -204,7 +204,7 @@ async function reindexCapsule(
   if (capsule === undefined || capsule.sourceIds.length === 0) return true;
   if (latestRunningJobId(store, capsule.id) !== undefined) return false;
   const modelEpoch = readActiveCentralEmbeddingEpoch(store);
-  const resolved = await resolveProviderForCapsule(options, capsule);
+  const resolved = await resolveProviderForCapsule(options, store, capsule);
   if (resolved === undefined) return false;
   assertSourcesAllowed(store, capsule);
   const controller = localKnowledgeIndexingRegistry.start(String(capsule.id));
@@ -255,7 +255,7 @@ export function createLocalKnowledgeRemediationPort(
         const before = inspectRemediationStore(env.store);
         let failedCapsules = 0;
         for (const capsule of listCapsules(env.store)) {
-          const ok = await reindexCapsule(options, env.store, capsule.id);
+          const ok = await reindexCapsule(options, env.store, capsule.id); // NOSONAR typescript:S9382 -- one pod at a time, each run writes the same store
           failedCapsules += ok ? 0 : 1;
         }
         const scope = inspectRemediationStore(env.store);

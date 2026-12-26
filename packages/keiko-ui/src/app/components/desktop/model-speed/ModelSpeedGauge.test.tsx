@@ -173,6 +173,21 @@ describe("ModelSpeedGauge", () => {
     expect(face()).toHaveAccessibleName(/about 24 tokens per second/u);
   });
 
+  // The name says level, rate and first output; the description must not read them out again.
+  it("describes the gauge with what its name leaves out", () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    const { rerender } = renderWindow("en", { scope: "run-1", speed: view({}) });
+    rerender(windowWith({ scope: "run-1", speed: view({}) }));
+    expect(face()).toHaveAccessibleName(/about 24 tokens per second/u);
+    expect(face()).toHaveAccessibleDescription(/^Green from/u);
+    expect(face()).not.toHaveAccessibleDescription(/tokens\/s Green|24/u);
+  });
+
+  it("describes the resting gauge with its thresholds", () => {
+    renderWindow("en", {});
+    expect(face()).toHaveAccessibleDescription(/Green from/u);
+  });
+
   it("distinguishes an unrated output in German and forgets it on a model change", () => {
     const speed = view({ level: undefined, tokensPerSecond: undefined, firstTokenMs: undefined });
     const { rerender } = renderWindow("de", { scope: "run-1", speed });

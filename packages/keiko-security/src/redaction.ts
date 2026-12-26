@@ -19,6 +19,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/issuer-token-shapes";
 import {
   createStreamingRedactor as createBlockRedactor,
+  type StreamingRedactionOptions,
   type StreamingRedactor,
 } from "./redaction-stream.js";
 import {
@@ -30,7 +31,7 @@ import {
 } from "./redaction-code.js";
 
 import { REDACTION_PLACEHOLDER as REDACTED } from "./redaction-source-map.js";
-export const CODE_REDACTION_REVISION = 9;
+export const CODE_REDACTION_REVISION = 10;
 /** The exact text `redact` substitutes for a secret. Exported so a consumer that must recognise a
  * scrubbed value in otherwise structured output (a host path in a test runner's stack frame,
  * #3390) matches this one constant instead of restating it. */
@@ -107,8 +108,9 @@ const PENDING_CREDENTIAL_CONTEXT = new RegExp(
 export function createStreamingRedactor(
   redactText: (text: string) => string,
   literals: readonly string[] = [],
+  options: StreamingRedactionOptions = {},
 ): StreamingRedactor {
-  return createBlockRedactor(redactText, literals, (text, before) => {
+  const pendingContextStart: Parameters<typeof createBlockRedactor>[2] = (text, before) => {
     const prefix = text.slice(0, before);
     const match = PENDING_CREDENTIAL_CONTEXT.exec(prefix);
     const ambiguous = ambiguousCredentialStart(prefix);
@@ -116,7 +118,8 @@ export function createStreamingRedactor(
       start: Math.min(match?.index ?? before, ambiguous ?? before),
       retainUntilTerminal: ambiguous !== undefined,
     };
-  });
+  };
+  return createBlockRedactor(redactText, literals, pendingContextStart, options);
 }
 
 // scheme://user:password@host — strip the userinfo credentials from any URL or DSN. One linear

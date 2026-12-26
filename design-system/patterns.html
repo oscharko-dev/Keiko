@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="fold-page.css" />
     <link rel="stylesheet" href="file-types.css" />
     <style>
       .canvas-demo {
@@ -561,12 +562,20 @@
             models that nobody activated yet, and the capability reasons that only mean something
             after a check (no tool calling, not coding-capable, tool calling unverified, not ready),
             are the step <em>Activate a model</em> while no model was checked and one waits for its
-            check. A Workbench without a repository adds <em>Choose a repository</em>, which opens
-            the window's own picker. The <a href="messages.html#mapping">shared mapping</a> treats
-            an inactive runtime or a model that needs a larger context as setup. A policy denial is
-            information. Use amber for a pending decision. A check or catalogue read that actually
-            failed gets an error and a recovery action. Keep unknown readiness neutral while
-            checking.
+            check. A model the person chose for the Workbench and the gateway no longer lists is the
+            step <em>Choose a model</em>: Keiko never puts another one in its place, the hint opens
+            the composer's own model picker, and Start waits for the pick. While there is another
+            model to pick, the step stays until the person picks one or the chosen model is listed
+            again. A chosen model that is listed but not activated, or whose check failed, stays
+            selected, and its own notice says what to do. The step stays silent while a run works,
+            because its model is fixed, and before a repository is chosen, because there is no
+            composer yet. While the composer holds another task's draft its picker is locked, so the
+            step is named without the action. A Workbench without a repository adds
+            <em>Choose a repository</em>, which opens the window's own picker. The
+            <a href="messages.html#mapping">shared mapping</a> treats an inactive runtime or a model
+            that needs a larger context as setup. A policy denial is information. Use amber for a
+            pending decision. A check or catalogue read that actually failed gets an error and a
+            recovery action. Keep unknown readiness neutral while checking.
           </p>
           <p>
             The title and sentence are announced politely through the shell's always-mounted live
@@ -574,8 +583,9 @@
             is no live region, because one that mounts with its text may stay silent. The actions
             sit beside it and are reached by keyboard. While a model step is open, the Workbench
             status line says no "unavailable" (the readiness details keep every technical fact), the
-            model chip reads <em>Choose a model</em> or <em>Activate a model</em>, and a model
-            nobody activated keeps its in-place <em>Activate</em> button as the hint's action.
+            model chip names the selected model or, while none is selected, reads
+            <em>Choose a model</em> or <em>Activate a model</em>, and a model nobody activated keeps
+            its in-place <em>Activate</em> button as the hint's action.
           </p>
         </div>
         <div class="card" style="padding: 24px; display: grid; gap: 16px">
@@ -654,6 +664,17 @@
                 <td>activate-model</td>
                 <td>Activate a model to get started · Activate a model</td>
                 <td>Aktiviere ein Modell, um loszulegen · Modell aktivieren</td>
+              </tr>
+              <tr>
+                <td>choose-another-model</td>
+                <td>
+                  Choose another model to continue · The model you chose is no longer available.
+                  Pick another one for the next task. · Choose a model
+                </td>
+                <td>
+                  Wähle ein anderes Modell, um fortzufahren · Das Modell, das du gewählt hast, ist
+                  nicht mehr verfügbar. Wähle ein anderes für die nächste Aufgabe. · Modell wählen
+                </td>
               </tr>
               <tr>
                 <td>choose-repository</td>
@@ -839,8 +860,9 @@
           <h2>Changing the embedding model</h2>
           <p>
             Every Knowledge Pod answers with one central embedding model. When the configured model
-            differs from the one the pods were indexed with, the Knowledge Pods hub shows a quiet,
-            neutral notice above the pod list: <span class="cls">EmbeddingMigrationPanel</span> in
+            differs from the one the pods were indexed with, the Knowledge Pods hub shows a quiet
+            notice above the pod list, amber while it waits for the person:
+            <span class="cls">EmbeddingMigrationPanel</span> in
             <span class="cls">app/local-knowledge/</span>. It names both models and states the
             consequence in words. While the old model is still configured, the pods indexed with it
             keep answering. Once it is gone, they cannot answer until they are re-indexed.
@@ -857,10 +879,10 @@
             accent colour. A Back button returns to the first step. Start stays disabled until every
             pod has a choice, and a caption under the choices says why: how many are still open, or
             that the deletion still needs its confirmation; the disabled button is described by it.
-            A delete choice adds a neutral confirmation that names the pods, says they are deleted
-            as soon as the change starts and that stopping does not bring them back, and a checkbox
-            that must be ticked first. With a delete choice the start button names the number of
-            pods it deletes.
+            A delete choice adds a red confirmation, because the pods are lost, that names the pods,
+            says they are deleted as soon as the change starts and that stopping does not bring them
+            back, and a checkbox that must be ticked first. With a delete choice the start button
+            names the number of pods it deletes.
           </p>
           <p>
             While the change runs, the notice lists every pod with its state in words: waiting,
@@ -875,20 +897,215 @@
             gives the button back. When the run settles, the pod list reloads.
           </p>
           <p>
-            No state is a dead end. A run that settles with a failed pod adds an error icon to the
-            notice, counts the failed pods, and offers Retry: the dialog opens at the second step
-            with every earlier choice preselected, and every pod chosen for re-index is re-indexed
-            again, so no stale work reaches the cutover. A pod left as it is in an earlier change
-            keeps the notice after the change completed: it names those pods and offers to re-index
-            or delete them, with only those two choices and only those pods in the dialog; the
-            server refuses a repair that would touch any other pod. A failed repair offers Retry the
-            same way. A status that cannot be read hides the notice and is reported as a diagnostic,
-            because each pod's own row still shows whether its index matches.
+            No state is a dead end. A run that ends without publishing its change says why for every
+            open pod, and the states, levels and texts are those of the table in
+            <a href="knowledge-pods.html#search-model-panel">Knowledge Pods, search model panel</a>.
+            A retry opens the dialog at the second step with every earlier choice preselected and
+            checks the model first and keeps the passages already processed if they still fit. A pod
+            left as it is in an earlier change keeps the notice after the change completed: it names
+            the pods that can be processed and offers to re-index or delete them, with only the pods
+            left behind in the dialog. A pod whose content stays on this computer is offered to be
+            left as it is or deleted; the server refuses a repair that would touch any other pod. A
+            status that cannot be read is said in a calm notice with a new check.
           </p>
+        </div>
+      </section>
+
+      <section class="sec" id="depth">
+        <div class="sec-head">
+          <div class="num">07 — DEPTH ON DEMAND</div>
+          <h2>One line, then deeper</h2>
+          <p>
+            Everything Keiko can show about a thing is reachable, and nothing is shown before it is
+            asked for. Results from GitHub and Jira, the Overview and every new form are drawn the
+            same way at every depth: <span class="cls">.c-fold</span> in
+            <span class="cls">components.css</span>, opened by <span class="cls">fold.js</span>.
+          </p>
+          <p>
+            Owner decision 2026-12-25: every result card in Chat and the Workbench takes this form,
+            a step that asks the person included. The form is decided and not built yet: the product
+            code follows separately, and the Workbench's turn summary and run rows are older and not
+            redrawn yet.
+          </p>
+          <ul>
+            <li>
+              Closed, it is one line: a sign, what it is, its one most important state, and at most
+              one main button.
+            </li>
+            <li>
+              One click shows the list. Every item is a line of the same build, with one left edge
+              per level.
+            </li>
+            <li>One more click shows one item, with one plain sentence on what went wrong.</li>
+            <li>
+              The innermost level holds the original: log, diff, text written elsewhere, the link
+              out. Nowhere else, with one exception: a step that asks the person keeps what goes out
+              on its own level.
+            </li>
+            <li>
+              The most serious problem rises to the closed line by itself (<span class="cls"
+                >data-level</span
+              >: error, warning, info, run, ok, done, quiet); details never do. Nothing is said
+              twice. Red words stand only on the line that raises the alarm, the lines below keep
+              the red sign. When all is well the line is quiet.
+            </li>
+            <li>An action stands on the level it belongs to, never all of them on the first.</li>
+            <li>
+              A step that asks the person stands open with exactly what goes out, and its button
+              names the step (<span class="cls">data-ask</span>).
+            </li>
+            <li>
+              Where the place is narrow, the arrow stays where it is, a long state may wrap below
+              the name, and the button takes a line of its own.
+            </li>
+          </ul>
+        </div>
+        <div class="ds-fold-cols">
+          <div class="card ds-fold-panel">
+            <div class="c-fold" data-level="error">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="d1"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name">PR #412</span
+                  ><span class="c-fold-state">2 checks failed</span>
+                </button>
+                <button type="button" class="c-btn c-btn--sm">Fix it</button>
+                <span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="d1" hidden>
+                <div class="c-fold" data-level="error">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="d1a"
+                    >
+                      <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                      ><code class="c-fold-name">unit-tests (ubuntu)</code
+                      ><span class="c-fold-state">failed</span>
+                    </button>
+                    <span class="c-fold-arrow" aria-hidden="true"
+                      ><span class="ico" data-licon="chevronR" data-size="12"></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="d1a" hidden>
+                    <p class="c-fold-say">One test failed: duration.test.ts, line 41.</p>
+                    <figure class="c-fold-raw">
+                      <figcaption>Text from GitHub, log of unit-tests</figcaption>
+                      <pre>
+AssertionError: expected '0.42 s' to equal '0.4 s'
+  at src/format/duration.test.ts:41</pre>
+                    </figure>
+                  </div>
+                </div>
+                <div class="c-fold" data-level="error">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="d1b"
+                    >
+                      <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                      ><code class="c-fold-name">e2e (windows)</code
+                      ><span class="c-fold-state">timed out</span>
+                    </button>
+                    <span class="c-fold-arrow" aria-hidden="true"
+                      ><span class="ico" data-licon="chevronR" data-size="12"></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="d1b" hidden>
+                    <p class="c-fold-say">The job ran longer than allowed and was stopped.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card ds-fold-panel" lang="de">
+            <div class="c-fold" data-level="error">
+              <div class="c-fold-line">
+                <button
+                  type="button"
+                  class="c-fold-toggle"
+                  aria-expanded="false"
+                  aria-controls="d2"
+                >
+                  <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                  ><span data-mark="github" data-size="14" aria-hidden="true"></span
+                  ><span class="c-fold-name">PR #412</span
+                  ><span class="c-fold-state">2 Prüfungen fehlgeschlagen</span>
+                </button>
+                <button type="button" class="c-btn c-btn--sm">Beheben lassen</button>
+                <span class="c-fold-arrow" aria-hidden="true"
+                  ><span class="ico" data-licon="chevronR" data-size="12"></span
+                ></span>
+              </div>
+              <div class="c-fold-body" id="d2" hidden>
+                <div class="c-fold" data-level="error">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="d2a"
+                    >
+                      <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                      ><code class="c-fold-name">unit-tests (ubuntu)</code
+                      ><span class="c-fold-state">fehlgeschlagen</span>
+                    </button>
+                    <span class="c-fold-arrow" aria-hidden="true"
+                      ><span class="ico" data-licon="chevronR" data-size="12"></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="d2a" hidden>
+                    <p class="c-fold-say">
+                      Ein Test ist fehlgeschlagen: duration.test.ts, Zeile 41.
+                    </p>
+                    <figure class="c-fold-raw">
+                      <figcaption>Text von GitHub, Protokoll von unit-tests</figcaption>
+                      <pre>
+AssertionError: expected '0.42 s' to equal '0.4 s'
+  at src/format/duration.test.ts:41</pre>
+                    </figure>
+                  </div>
+                </div>
+                <div class="c-fold" data-level="error">
+                  <div class="c-fold-line">
+                    <button
+                      type="button"
+                      class="c-fold-toggle"
+                      aria-expanded="false"
+                      aria-controls="d2b"
+                    >
+                      <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
+                      ><code class="c-fold-name">e2e (windows)</code
+                      ><span class="c-fold-state">Zeit überschritten</span>
+                    </button>
+                    <span class="c-fold-arrow" aria-hidden="true"
+                      ><span class="ico" data-licon="chevronR" data-size="12"></span
+                    ></span>
+                  </div>
+                  <div class="c-fold-body" id="d2b" hidden>
+                    <p class="c-fold-say">Der Job lief länger als erlaubt und wurde abgebrochen.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
     </main>
 
+    <script src="fold.js"></script>
     <script src="theme-control.js"></script>
   </body>
 </html>

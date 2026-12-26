@@ -5,6 +5,8 @@ import {
   CODING_WORKBENCH_OPERATOR_DECISIONS,
   CODING_WORKBENCH_RUNTIME_SOURCES,
   isCodingWorkbenchModeWidening,
+  isCodingWorkbenchRefusedProjectAgents,
+  isCodingWorkbenchReplacedAgentModels,
   resolveEffectiveCodingWorkbenchMode,
   type CodingWorkbenchAuxiliaryStatus,
   type CodingWorkbenchContentTrust,
@@ -18,6 +20,7 @@ import {
   type CodingWorkbenchVerificationSummary,
   type CodingWorkbenchNativeRetry,
   type CodingWorkbenchRefusedProjectAgent,
+  type CodingWorkbenchReplacedAgentModel,
 } from "./coding-workbench.js";
 import { validateCodingWorkbenchPermissionRequest } from "./coding-workbench-validation.js";
 import {
@@ -32,6 +35,8 @@ import {
   validateSseEventFields,
   validateStrictUtcInstant,
   validateUntrustedDisplayText,
+  channelEnvelopeErrors,
+  boundedListErrors,
 } from "./coding-workbench-runtime-api-validation.js";
 import { EDITOR_VERIFICATION_KINDS } from "./editor-verification.js";
 import {
@@ -44,11 +49,13 @@ import {
 } from "./coding-workbench-runtime.js";
 import {
   CODING_WORKBENCH_STOP_CAUSES,
+  CODING_WORKBENCH_UNPROTECTED_REASONS,
   CODING_WORKBENCH_VERIFICATION_GAP_DETAILS,
   CODING_WORKBENCH_VERIFICATION_GAPS,
   type CodingWorkbenchGatewayEventKind,
   type CodingWorkbenchStopCause,
   type CodingWorkbenchTurnFailureCode,
+  type CodingWorkbenchUnprotectedReason,
   type CodingWorkbenchVerificationGap,
   type CodingWorkbenchVerificationGapDetail,
 } from "./coding-workbench-runtime-constants.js";
@@ -59,11 +66,13 @@ export {
   CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_GATEWAY_EVENT_KINDS,
   CODING_WORKBENCH_STOP_CAUSES,
+  CODING_WORKBENCH_UNPROTECTED_REASONS,
   CODING_WORKBENCH_VERIFICATION_GAP_DETAILS,
   CODING_WORKBENCH_VERIFICATION_GAPS,
   type CodingWorkbenchGatewayEventKind,
   type CodingWorkbenchStopCause,
   type CodingWorkbenchTurnFailureCode,
+  type CodingWorkbenchUnprotectedReason,
   type CodingWorkbenchVerificationGap,
   type CodingWorkbenchVerificationGapDetail,
 } from "./coding-workbench-runtime-constants.js";
@@ -642,16 +651,12 @@ export function validateCodingWorkbenchRuntimeCommandsChannelPayload(
 }
 
 function commandListErrors(commands: unknown): string[] {
-  if (!Array.isArray(commands)) return ["commandsChannelPayload.commands must be an array"];
-  const errors: string[] = [];
-  if (commands.length > CODING_WORKBENCH_COMMANDS_MAX) {
-    errors.push(`commands must hold at most ${String(CODING_WORKBENCH_COMMANDS_MAX)} entries`);
-  }
-  const seen = new Set<string>();
-  commands.forEach((entry: unknown, index) => {
-    errors.push(...commandEntryErrors(entry, index, seen));
-  });
-  return errors;
+  return boundedListErrors(
+    commands,
+    "commandsChannelPayload.commands",
+    CODING_WORKBENCH_COMMANDS_MAX,
+    commandEntryErrors,
+  );
 }
 
 export const CODING_WORKBENCH_RUNTIME_API_ID_MAX_CHARS = 128;
@@ -1264,6 +1269,12 @@ export const CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES = ["active", "unpair
 export type CodingWorkbenchRuntimeRevertSession =
   (typeof CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES)[number];
 
+/** Why a delivered system offers no Undo at all, so that the Workbench can say it (#74). Closed. */
+export const CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE = ["windows"] as const;
+
+export type CodingWorkbenchRuntimeRevertUnavailable =
+  (typeof CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)[number];
+
 /**
  * `GET /runs/:runId/revert`: absent `revert` means no undo is available for the run (a runtime
  * without snapshots, a run that is not live, or a session the runtime cannot read). An unpaired
@@ -1272,6 +1283,35 @@ export type CodingWorkbenchRuntimeRevertSession =
 export interface CodingWorkbenchRuntimeRevertChannelPayload {
   readonly session: CodingWorkbenchRuntimeRevertSession;
   readonly revert?: CodingWorkbenchRuntimeRevertState | undefined;
+  /** What Git holds after the newest turn; absent without Git or a turn Keiko saw begin. */
+  readonly git?: CodingWorkbenchRuntimeGitOutcome | undefined;
+  /** Set on a delivered system that offers no Undo for any run (Windows). */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
+}
+
+/**
+ * Git's own answer after a turn: the commit Keiko made in it, if any, and the files that are not
+ * committed, with those that already were so before the turn. `uncounted` states that there were
+ * too many of those files to list, before the turn or after it, or that the read at the end of the
+ * run failed, in Git or on a file, so that its files can no longer be told from later ones;
+ * `unreadable` that this read of Git or of a file failed, or the one before the turn, without which
+ * nothing can be stated about it. So the Workbench never guesses.
+ */
+export type CodingWorkbenchRuntimeGitOutcome =
+  | {
+      readonly state: "read";
+      /** Whether the turn committed or wrote anything; a turn that did neither gets no line. */
+      readonly changed: boolean;
+      readonly commit?: CodingWorkbenchRuntimeGitCommit | undefined;
+      readonly uncommittedCount: number;
+      readonly uncommittedBeforeCount: number;
+    }
+  | { readonly state: "uncounted"; readonly commit?: CodingWorkbenchRuntimeGitCommit | undefined }
+  | { readonly state: "unreadable" };
+
+export interface CodingWorkbenchRuntimeGitCommit {
+  readonly sha: string;
+  readonly branch?: string;
 }
 
 export function unpairedCodingWorkbenchRuntimeRevertChannelPayload(): CodingWorkbenchRuntimeRevertChannelPayload {
@@ -1370,19 +1410,61 @@ function validateRevertFlags(value: Readonly<Record<string, unknown>>, errors: s
   }
 }
 
+function isGitCommit(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).every((key) => key === "sha" || key === "branch") &&
+    typeof value.sha === "string" &&
+    /^[0-9a-f]{7,64}$/u.test(value.sha) &&
+    (value.branch === undefined ||
+      (typeof value.branch === "string" && value.branch.length > 0 && value.branch.length <= 255))
+  );
+}
+
+function isGitCount(value: unknown): boolean {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+const GIT_OUTCOME_KEYS: ReadonlyMap<unknown, readonly string[]> = new Map([
+  ["read", ["state", "changed", "commit", "uncommittedCount", "uncommittedBeforeCount"]],
+  ["uncounted", ["state", "commit"]],
+  ["unreadable", ["state"]],
+]);
+
+function isGitOutcome(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const keys = GIT_OUTCOME_KEYS.get(value.state);
+  if (keys === undefined || !Object.keys(value).every((key) => keys.includes(key))) return false;
+  if (value.commit !== undefined && !isGitCommit(value.commit)) return false;
+  return (
+    value.state !== "read" ||
+    (typeof value.changed === "boolean" &&
+      isGitCount(value.uncommittedCount) &&
+      isGitCount(value.uncommittedBeforeCount))
+  );
+}
+
 /** Exact keys, a valid session facet, bounded counts, and no revert state for an unpaired caller. */
 export function validateCodingWorkbenchRuntimeRevertChannelPayload(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeRevertChannelPayload> {
   if (!isRecord(value)) return invalid("revert channel payload must be an object");
-  const errors = exactKeys(value, ["session", "revert"], "revertChannelPayload");
-  if (!isOneOf(value.session, CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES)) {
-    errors.push("revertChannelPayload.session is invalid");
-  }
-  if (value.session === "unpaired" && value.revert !== undefined) {
-    errors.push("revertChannelPayload.revert must be absent when the session is unpaired");
+  const errors = channelEnvelopeErrors(
+    value,
+    "revertChannelPayload",
+    CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES,
+    ["revert", "git", "unavailable"],
+  );
+  if (
+    value.unavailable !== undefined &&
+    !isOneOf(value.unavailable, CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)
+  ) {
+    errors.push("revertChannelPayload.unavailable is invalid");
   }
   if (value.revert !== undefined) validateRevertState(value.revert, errors);
+  if (value.git !== undefined && !isGitOutcome(value.git)) {
+    errors.push("revertChannelPayload.git is invalid");
+  }
   return result(value, errors);
 }
 
@@ -1501,18 +1583,12 @@ function inboxItemErrors(entry: unknown, index: number, seen: Set<string>): stri
 }
 
 function inboxListErrors(items: unknown): string[] {
-  if (!Array.isArray(items)) return ["inboxChannelPayload.items must be an array"];
-  const errors: string[] = [];
-  if (items.length > CODING_WORKBENCH_RUNTIME_INBOX_ITEMS_MAX) {
-    errors.push(
-      `items must hold at most ${String(CODING_WORKBENCH_RUNTIME_INBOX_ITEMS_MAX)} entries`,
-    );
-  }
-  const seen = new Set<string>();
-  items.forEach((entry: unknown, index) => {
-    errors.push(...inboxItemErrors(entry, index, seen));
-  });
-  return errors;
+  return boundedListErrors(
+    items,
+    "inboxChannelPayload.items",
+    CODING_WORKBENCH_RUNTIME_INBOX_ITEMS_MAX,
+    inboxItemErrors,
+  );
 }
 
 /** Exact keys, a valid session facet, a bounded duplicate-free listing, none when unpaired. */
@@ -1520,13 +1596,12 @@ export function validateCodingWorkbenchRuntimeInboxChannelPayload(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeInboxChannelPayload> {
   if (!isRecord(value)) return invalid("inbox channel payload must be an object");
-  const errors = exactKeys(value, ["session", "items"], "inboxChannelPayload");
-  if (!isOneOf(value.session, CODING_WORKBENCH_RUNTIME_INBOX_SESSION_STATES)) {
-    errors.push("inboxChannelPayload.session is invalid");
-  }
-  if (value.session === "unpaired" && value.items !== undefined) {
-    errors.push("inboxChannelPayload.items must be absent when the session is unpaired");
-  }
+  const errors = channelEnvelopeErrors(
+    value,
+    "inboxChannelPayload",
+    CODING_WORKBENCH_RUNTIME_INBOX_SESSION_STATES,
+    ["items"],
+  );
   if (value.items !== undefined) errors.push(...inboxListErrors(value.items));
   return result(value, errors);
 }
@@ -1688,6 +1763,13 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly settledAt?: string | undefined;
   /** Latest measured attempts by verifier in this live server's completed run. No delivery authority. */
   readonly latestChecks?: readonly CodingWorkbenchVerificationSummary[] | undefined;
+  /**
+   * What this run does not offer of the project, and which agents run on another model than they ask
+   * for: the two facts the event stream tells once. The server process that started the run holds
+   * them, so that a page loaded again still tells the person, also after the run has ended.
+   */
+  readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
+  readonly replacedAgentModels?: readonly CodingWorkbenchReplacedAgentModel[] | undefined;
   /** Present only on the owning paired browser's status read for its pending admission. */
   readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
   /** The optional supervisor was unavailable. Existing macOS receipts use Seatbelt. */
@@ -1698,6 +1780,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly windowsProcessTracking?: true | undefined;
   /** The guard is missing because its start check gave no answer, not because a start was refused. */
   readonly processGuardUnanswered?: true | undefined;
+  /** The run's project checks wait for the person: they could only run without the sandbox. */
+  readonly unprotectedCheck?: CodingWorkbenchUnprotectedReason | undefined;
   /** Set when the run asked to continue its task's session and started a fresh one instead. */
   readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
   /** The native runtime acknowledged a prompt carrying an excerpt of the earlier conversation. */
@@ -1734,6 +1818,11 @@ export interface CodingWorkbenchRuntimeSnapshot {
    * person's own Stop and on a run settled by an older Keiko.
    */
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
+  /**
+   * A Build run that ended `succeeded` although the model never called a tool: no file was changed
+   * and no command ran (FU-1221-08.1). The server states it; the outcome stays what the turn was.
+   */
+  readonly noToolsUsed?: true | undefined;
   /**
    * Present only on a `recovery-required` run whose first cause is on record (#4944): what ended the
    * run before its process end could not be confirmed. `failureCode` keeps naming the open question.
@@ -1872,10 +1961,12 @@ export type CodingWorkbenchRuntimeSseEvent =
       readonly activeSubagentCount?: number | undefined;
       /** Required only on native-mcp-starting-changed: selected MCP servers still starting. */
       readonly startingMcpServerCount?: number | undefined;
-      /** Required only on native-agent-models-refused (U-53): repository agent models not used. */
+      /** Required only on native-agent-models-refused (U-53): settings for agents the run lacks. */
       readonly refusedAgentModelCount?: number | undefined;
-      /** Required only on native-project-agents-refused: project agents the run does not offer. */
+      /** Required only on native-project-agents-refused: what the run does not offer of the project. */
       readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
+      /** Required only on native-agent-models-refused: agents that run on another model. */
+      readonly replacedAgentModels?: readonly CodingWorkbenchReplacedAgentModel[] | undefined;
     };
 
 // The text of a request. A slash command takes its arguments from it, and a command such as
@@ -2182,6 +2273,23 @@ export const CODING_WORKBENCH_RETRY_WIDENED_FIELDS = ["requestedMode"] as const;
 export type CodingWorkbenchRetryWidenedField =
   (typeof CODING_WORKBENCH_RETRY_WIDENED_FIELDS)[number];
 
+/**
+ * Why an undo or restore changed no file, carried beside the `invalid-intent` failure code as
+ * `revertRefusalReason`, so the Workbench can say it instead of the sentence of a refused start:
+ * a file cannot be confirmed unchanged (changed since, written by a command, or in use by
+ * another run), the Git index changed, nothing is left to
+ * undo or restore, or this run's changes cannot be taken back.
+ */
+export const CODING_WORKBENCH_REVERT_REFUSAL_REASONS = [
+  "files-changed",
+  "index-changed",
+  "nothing-left",
+  "not-possible",
+] as const;
+
+export type CodingWorkbenchRevertRefusalReason =
+  (typeof CODING_WORKBENCH_REVERT_REFUSAL_REASONS)[number];
+
 /** Closed causes shared by admission, the Activity Log and the Workbench. */
 export const CODING_WORKBENCH_SLOT_HOLDS = [
   "runtime-slot-held",
@@ -2477,11 +2585,14 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "updatedAt",
   "settledAt",
   "latestChecks",
+  "refusedProjectAgents",
+  "replacedAgentModels",
   "startupMemoryWait",
   "processGuardUnavailable",
   "rollbackIncomplete",
   "windowsProcessTracking",
   "processGuardUnanswered",
+  "unprotectedCheck",
   "freshSessionReason",
   "freshSessionHistoryDispatched",
   "runId",
@@ -2495,6 +2606,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "verificationGap",
   "verificationGapDetail",
   "stopCause",
+  "noToolsUsed",
   "recoveryCause",
   "contextUsage",
   "processEnd",
@@ -2535,6 +2647,14 @@ function validateGuardStatus(value: Record<string, unknown>, errors: string[]): 
     errors.push("processGuardUnavailable must be true and bound to a run");
   validateGuardMarker(value, "windowsProcessTracking", errors);
   validateGuardMarker(value, "processGuardUnanswered", errors);
+  validateOptionalEnum(
+    value.unprotectedCheck,
+    CODING_WORKBENCH_UNPROTECTED_REASONS,
+    "unprotectedCheck",
+    errors,
+  );
+  if (value.unprotectedCheck !== undefined && value.runId === undefined)
+    errors.push("unprotectedCheck must be bound to a run");
 }
 
 /** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
@@ -2580,6 +2700,7 @@ export function validateCodingWorkbenchRuntimeSnapshot(
   validateSnapshotFields(value, errors);
   validateSnapshotReasons(value, errors);
   validateLatestChecks(value, errors);
+  validateAgentFacts(value, errors);
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
   if (value.workspaceId !== undefined)
@@ -2610,6 +2731,16 @@ function canShowLatestChecks(snapshot: Record<string, unknown>): boolean {
     snapshot.rollbackIncomplete !== true &&
     snapshot.runId !== undefined
   );
+}
+
+function validateAgentFacts(snapshot: Record<string, unknown>, errors: string[]): void {
+  const { runId, refusedProjectAgents: refused, replacedAgentModels: replaced } = snapshot;
+  if (refused === undefined && replaced === undefined) return;
+  if (runId === undefined) errors.push("agent facts require a run");
+  if (refused !== undefined && !isCodingWorkbenchRefusedProjectAgents(refused))
+    errors.push("refusedProjectAgents is invalid");
+  if (replaced !== undefined && !isCodingWorkbenchReplacedAgentModels(replaced))
+    errors.push("replacedAgentModels is invalid");
 }
 
 function validateLatestChecks(snapshot: Record<string, unknown>, errors: string[]): void {
@@ -3156,6 +3287,7 @@ function validateSnapshotFields(value: Record<string, unknown>, errors: string[]
   validateVerificationGap(value, errors);
   validateVerificationGapDetail(value, errors);
   validateStopCause(value, errors);
+  validateNoToolsUsed(value, errors);
   validateRecoveryCause(value, errors);
   validateProcessEnd(value, errors);
   validateNoteClosed(value, errors);
@@ -3289,6 +3421,13 @@ function validateStopCause(value: Record<string, unknown>, errors: string[]): vo
     return;
   }
   if (value.state !== "cancelled") errors.push("stopCause is only allowed on a cancelled run");
+}
+
+function validateNoToolsUsed(value: Record<string, unknown>, errors: string[]): void {
+  if (value.noToolsUsed === undefined) return;
+  if (value.noToolsUsed !== true) errors.push("noToolsUsed is invalid");
+  else if (value.state !== "succeeded")
+    errors.push("noToolsUsed is only allowed on a succeeded run");
 }
 
 // The first cause explains an open recovery; on any other state `failureCode` already is the cause.

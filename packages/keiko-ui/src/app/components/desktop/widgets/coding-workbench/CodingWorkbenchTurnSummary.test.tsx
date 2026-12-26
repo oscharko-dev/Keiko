@@ -2,7 +2,10 @@ import { fireEvent, render, renderHook, screen, within } from "@testing-library/
 import { axe } from "jest-axe";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import type { CodingWorkbenchRuntimeRevertState } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type {
+  CodingWorkbenchRuntimeGitOutcome,
+  CodingWorkbenchRuntimeRevertState,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
 import { turnFileList, useKeptUndo, type TurnChanges } from "./CodingWorkbenchTurnFiles";
 import { CodingWorkbenchTurnSummary, type TurnSummaryProps } from "./CodingWorkbenchTurnSummary";
@@ -551,5 +554,86 @@ describe("the result card", () => {
       expect(row("Typprüfung lief nicht")).toBeVisible();
       expect(row("Tests liefen nicht")).toBeVisible();
     });
+  });
+});
+
+describe("the Git line of a turn", () => {
+  const read = {
+    state: "read",
+    changed: true,
+    uncommittedCount: 3,
+    uncommittedBeforeCount: 1,
+  } as const;
+  const show = (git: CodingWorkbenchRuntimeGitOutcome): ReturnType<typeof render> =>
+    render(card({ git }));
+
+  it("states that there is no commit and how many files were already uncommitted", () => {
+    show(read);
+    expect(
+      screen.getByText("No commit from this turn · 3 files not committed, 1 of them from before"),
+    ).toBeVisible();
+  });
+
+  it("names the commit and its branch", () => {
+    show({
+      ...read,
+      commit: { sha: "04ba63e1c2a9", branch: "keiko/task/demo" },
+      uncommittedCount: 0,
+      uncommittedBeforeCount: 0,
+    });
+    expect(screen.getByText("Commit 04ba63e1c2a9 on keiko/task/demo")).toBeVisible();
+  });
+
+  it("names a commit on no branch by its id alone", () => {
+    show({
+      ...read,
+      commit: { sha: "04ba63e1c2a9" },
+      uncommittedCount: 0,
+      uncommittedBeforeCount: 0,
+    });
+    expect(screen.getByText("Commit 04ba63e1c2a9")).toBeVisible();
+  });
+
+  it("counts a single uncommitted file in the singular", () => {
+    show({ ...read, uncommittedCount: 1, uncommittedBeforeCount: 0 });
+    expect(screen.getByText("No commit from this turn · 1 file not committed")).toBeVisible();
+  });
+
+  it("says calmly that Git did not answer", () => {
+    show({ state: "unreadable" });
+    expect(screen.getByText("Git did not answer, so the commit state is unknown.")).toBeVisible();
+  });
+
+  it("names the commit also when the files could not be counted", () => {
+    show({ state: "uncounted", commit: { sha: "04ba63e1c2a9" } });
+    expect(
+      screen.getByText("Commit 04ba63e1c2a9 · uncommitted files could not be counted"),
+    ).toBeVisible();
+  });
+
+  it("adds no line to a turn that changed nothing", () => {
+    show({ state: "read", changed: false, uncommittedCount: 1, uncommittedBeforeCount: 1 });
+    expect(screen.queryByText(/not committed|No commit/u)).toBeNull();
+  });
+
+  it("leaves the missing commit to the line that gives its reason", () => {
+    render(card({ git: read, missed: [{ step: "commit", cause: "unconfirmed" }] }));
+    expect(screen.queryByText(/No commit from this turn/u)).toBeNull();
+    expect(screen.getByText("3 files not committed, 1 of them from before")).toBeVisible();
+  });
+
+  it("keeps the commit line of a turn that also missed a later commit step", () => {
+    render(
+      card({
+        git: { ...read, commit: { sha: "04ba63e1c2a9" } },
+        missed: [{ step: "commit", cause: "unconfirmed" }],
+      }),
+    );
+    expect(screen.getByText(/^Commit 04ba63e1c2a9 · 3 files not committed/u)).toBeVisible();
+  });
+
+  it("does not count the open changes a second time", () => {
+    render(card({ git: read, list: { kind: "open", files: [], count: 3 } }));
+    expect(screen.getByText("No commit from this turn")).toBeVisible();
   });
 });

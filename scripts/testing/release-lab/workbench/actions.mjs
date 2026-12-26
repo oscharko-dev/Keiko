@@ -2115,7 +2115,7 @@ async function observeRetryApprovalReview({ page }, successor, { baseURL, turn }
 async function retryApprovalControl(view, successor, { baseURL, file, turn, verifyOutput }) {
   const review = await observeRetryApprovalReview(view, successor, { baseURL, turn });
   const card = view.frame.locator('section[aria-labelledby="permission-title"]');
-  await expect(card.getByRole("button", { name: "Approve once", exact: true })).toBeEnabled();
+  await expect(card.getByRole("button", { name: "Allow once", exact: true })).toBeEnabled();
   const snapshot = await fixtureRunSnapshot(view.page, successor);
   const pending = snapshot.pendingPermission;
   check(
@@ -2153,7 +2153,7 @@ async function retryApprovalControl(view, successor, { baseURL, file, turn, veri
     .getByText(target.resource, { exact: true });
   const control = card
     .filter({ has: matchingResource })
-    .getByRole("button", { name: "Approve once", exact: true });
+    .getByRole("button", { name: "Allow once", exact: true });
   return {
     control,
     resourceDigest: target.resourceDigest,
@@ -3054,7 +3054,7 @@ async function deactivateBeforeWorkbenchAdmission(settings, modelId) {
         new URL(item.url()).pathname === "/api/gateway/readiness/deactivation" &&
         item.request().method() === "POST",
     ),
-    page.getByRole("menuitem", { name: "Deactivate", exact: true }).click(),
+    page.getByRole("menuitem", { name: /^Deactivate/u }).click(),
   ]);
   const result = await response.json();
   check(

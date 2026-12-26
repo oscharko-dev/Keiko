@@ -236,7 +236,10 @@ packages/keiko-ui/src/app/components/desktop/widgets/cards/ManagedTaskWorkspaceU
 components ManagedTaskWorkspaceUnavailable
 
 packages/keiko-ui/src/app/components/desktop/widgets/index.tsx
-components PersistRepositoryRootBinding BoundRootSurface SearchPanelSessionHost SettingsPanelSessionHost
+components SettingsPanelSessionHost
+
+packages/keiko-ui/src/app/components/desktop/widgets/repositoryHosts.tsx
+components PersistRepositoryRootBinding BoundRootSurface SearchPanelSessionHost RepositoryWindowHost
 
 packages/keiko-ui/src/app/components/desktop/windows/ConnectionsLayer.tsx
 components FlowParticles ConnectionsLayerImpl

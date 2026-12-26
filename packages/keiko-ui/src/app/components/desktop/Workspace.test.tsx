@@ -53,6 +53,13 @@ function appWindow(patch: Partial<AppWindow> & Pick<AppWindow, "id" | "type">): 
 
 const api = workspaceApiFixture;
 
+/** The announcements' words load beside the shell. */
+async function wordsLoaded(): Promise<void> {
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+}
+
 function workspace(partial: Partial<UseWorkspaceResult>): UseWorkspaceResult {
   const wins = partial.wins ?? [];
   return {
@@ -1014,7 +1021,7 @@ describe("Workspace card connections", () => {
     expect(startConnect).toHaveBeenCalledWith("agents-2", expect.any(Object));
   });
 
-  it("announces async connection acknowledgement without calling success a cancellation", () => {
+  it("announces async connection acknowledgement without calling success a cancellation", async () => {
     const wins = [
       appWindow({ id: "files-1", type: "files" }),
       appWindow({ id: "chat-1", type: "chat" }),
@@ -1026,13 +1033,16 @@ describe("Workspace card connections", () => {
         ws={workspace({ wins, connecting: { from: "files-1", x: 100, y: 100 } })}
       />,
     );
+    await wordsLoaded();
     rerender(
       <Workspace
         {...props}
         ws={workspace({ wins, connecting: null, connectionOutcome: { kind: "pending" } })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe("Connecting…");
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(
+      "Connecting…",
+    );
     rerender(
       <Workspace
         {...props}
@@ -1044,12 +1054,16 @@ describe("Workspace card connections", () => {
         })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toMatch(/^Connected/);
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).not.toContain("cancelled");
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toMatch(
+      /^Connected/,
+    );
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).not.toContain(
+      "cancelled",
+    );
     rerender(
       <Workspace {...props} ws={workspace({ wins, connectionOutcome: { kind: "rejected" } })} />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(
       "Unable to connect scope.",
     );
     rerender(
@@ -1058,16 +1072,18 @@ describe("Workspace card connections", () => {
         ws={workspace({ wins, connectionOutcome: { kind: "not-connected" } })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe("Could not connect.");
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(
+      "Could not connect.",
+    );
     rerender(
       <Workspace {...props} ws={workspace({ wins, connectionOutcome: { kind: "cancelled" } })} />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(
       "Connection cancelled",
     );
   });
 
-  it("announces an earlier acknowledgement while a different connection gesture is active", () => {
+  it("announces an earlier acknowledgement while a different connection gesture is active", async () => {
     const wins = [
       appWindow({ id: "files-1", type: "files" }),
       appWindow({ id: "chat-1", type: "chat" }),
@@ -1081,6 +1097,7 @@ describe("Workspace card connections", () => {
         ws={workspace({ wins, connecting, connectionOutcome: { kind: "pending" } })}
       />,
     );
+    await wordsLoaded();
     rerender(
       <Workspace
         {...props}
@@ -1092,10 +1109,12 @@ describe("Workspace card connections", () => {
         })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toMatch(/^Connected/);
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toMatch(
+      /^Connected/,
+    );
   });
 
-  it("retains an acknowledgement arriving in the same render as a newer gesture starts", () => {
+  it("retains an acknowledgement arriving in the same render as a newer gesture starts", async () => {
     const wins = [
       appWindow({ id: "files-1", type: "files" }),
       appWindow({ id: "chat-1", type: "chat" }),
@@ -1104,6 +1123,7 @@ describe("Workspace card connections", () => {
     const { container, rerender } = render(
       <Workspace {...props} ws={workspace({ wins, connectionOutcome: { kind: "pending" } })} />,
     );
+    await wordsLoaded();
     rerender(
       <Workspace
         {...props}
@@ -1115,10 +1135,12 @@ describe("Workspace card connections", () => {
         })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toMatch(/^Connected/);
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toMatch(
+      /^Connected/,
+    );
   });
 
-  it("announces a later gesture cancellation when its previous acknowledgement is unchanged", () => {
+  it("announces a later gesture cancellation when its previous acknowledgement is unchanged", async () => {
     const wins = [
       appWindow({ id: "files-1", type: "files" }),
       appWindow({ id: "chat-1", type: "chat" }),
@@ -1129,6 +1151,7 @@ describe("Workspace card connections", () => {
     const { container, rerender } = render(
       <Workspace {...props} ws={workspace({ wins, conns, connectionOutcome })} />,
     );
+    await wordsLoaded();
     rerender(
       <Workspace
         {...props}
@@ -1143,12 +1166,12 @@ describe("Workspace card connections", () => {
     rerender(
       <Workspace {...props} ws={workspace({ wins, conns, connectionOutcome, connecting: null })} />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(
       "Connection cancelled",
     );
   });
 
-  it("keeps the acknowledged endpoint announcement when another edge changes", () => {
+  it("keeps the acknowledged endpoint announcement when another edge changes", async () => {
     const wins = [
       appWindow({ id: "files-1", type: "files" }),
       appWindow({ id: "chat-1", type: "chat" }),
@@ -1160,7 +1183,8 @@ describe("Workspace card connections", () => {
     const { container, rerender } = render(
       <Workspace {...props} ws={workspace({ wins, conns, connectionOutcome })} />,
     );
-    const acknowledged = container.querySelector('[aria-live="polite"]')?.textContent;
+    await wordsLoaded();
+    const acknowledged = container.querySelector('.sr-only[aria-live="polite"]')?.textContent;
     expect(acknowledged).toMatch(/^Connected/);
     rerender(
       <Workspace
@@ -1172,10 +1196,10 @@ describe("Workspace card connections", () => {
         })}
       />,
     );
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(acknowledged);
+    expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe(acknowledged);
   });
 
-  it("announces the connect flow in a polite live region", () => {
+  it("announces the connect flow in a polite live region", async () => {
     const wins = [
       appWindow({ id: "agents-1", type: "agents", z: 1 }),
       appWindow({ id: "files-1", type: "files", x: 420, z: 2 }),
@@ -1187,8 +1211,9 @@ describe("Workspace card connections", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
 
-    const live = container.querySelector('[aria-live="polite"]');
+    const live = container.querySelector('.sr-only[aria-live="polite"]');
     expect(live).not.toBeNull();
     expect(live?.textContent).toMatch(/connecting from/i);
     expect(live?.textContent).toMatch(/escape to cancel/i);
@@ -1843,7 +1868,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     }
   });
 
-  it("issue #2150 — reports over-cap windows as not fitting, never as 'not duplicable'", () => {
+  it("issue #2150 — reports over-cap windows as not fitting, never as 'not duplicable'", async () => {
     // The clipboard's per-copy cap and genuine ineligibility are different
     // reasons. Announcing a duplicable window as "not duplicable" because it
     // exceeded the cap tells the user something false about their workspace.
@@ -1855,6 +1880,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
 
     fireEvent.keyDown(surface, { key: "c", ctrlKey: true });
@@ -1925,6 +1951,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
     const status = (): HTMLElement => screen.getByTestId("workspace-clipboard-status");
 
@@ -1935,7 +1962,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     await waitFor(() => expect(status()).toHaveTextContent("Nothing to paste"));
   });
 
-  it("issue #2150 — says the workspace is full when a paste hits the window limit", () => {
+  it("issue #2150 — says the workspace is full when a paste hits the window limit", async () => {
     const pasteCopiedWindows = vi.fn(() => ({ pasted: 0, limitReached: true }));
     render(
       <Workspace
@@ -1944,6 +1971,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
 
     fireEvent.keyDown(screen.getByRole("main", { name: "Workspace surface" }), {
       key: "v",
@@ -1955,7 +1983,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     );
   });
 
-  it("issue #2150 — announces both remainder reasons when a capture hits the cap AND skips windows", () => {
+  it("issue #2150 — announces both remainder reasons when a capture hits the cap AND skips windows", async () => {
     // ADR-0123 D8 requires the two reasons to be counted AND announced
     // separately. Reporting only the overflow silently drops the fact that some
     // selected windows can never be duplicated at all.
@@ -1967,6 +1995,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
 
     fireEvent.keyDown(surface, { key: "c", ctrlKey: true });
@@ -2072,6 +2101,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
     const cut = createEvent.keyDown(surface, { key: "x", ctrlKey: true });
 
@@ -2090,7 +2120,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     expect(status).toHaveAttribute("data-visible", "true");
   });
 
-  it("issue #2150 — announces why a copy captured nothing instead of silently no-oping", () => {
+  it("issue #2150 — announces why a copy captured nothing instead of silently no-oping", async () => {
     const copySelectedWindows = vi.fn(() => ({ captured: 0, skipped: 2, overflow: 0 }));
     render(
       <Workspace
@@ -2099,6 +2129,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
     const copy = createEvent.keyDown(surface, { key: "c", ctrlKey: true });
 
@@ -2112,7 +2143,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     );
   });
 
-  it("issue #2150 — announces a partial copy together with the skipped count", () => {
+  it("issue #2150 — announces a partial copy together with the skipped count", async () => {
     const copySelectedWindows = vi.fn(() => ({ captured: 1, skipped: 1, overflow: 0 }));
     render(
       <Workspace
@@ -2121,6 +2152,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
 
     fireEvent.keyDown(surface, { key: "c", ctrlKey: true });
@@ -2130,7 +2162,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     );
   });
 
-  it("issue #2710 audit — re-announces two consecutive, identical clipboard outcomes", () => {
+  it("issue #2710 audit — re-announces two consecutive, identical clipboard outcomes", async () => {
     // A screen reader only re-announces a role="status" aria-live region on an
     // actual DOM mutation. Two Ctrl+C presses that both capture exactly one
     // window produce byte-identical announcement text; without something that
@@ -2146,6 +2178,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
 
     fireEvent.keyDown(surface, { key: "c", ctrlKey: true });
@@ -2163,7 +2196,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     expect(secondNode).not.toBe(firstNode);
   });
 
-  it("issue #2150 — tells the user to select something when there was no selection", () => {
+  it("issue #2150 — tells the user to select something when there was no selection", async () => {
     // captured: 0, skipped: 0 — an empty selection, not a failed duplication.
     // ADR-0123 D6 requires an outcome for THIS case too: staying silent is the
     // "I pressed the shortcut and nothing happened" report the pill exists to
@@ -2176,6 +2209,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
 
     fireEvent.keyDown(surface, { key: "c", ctrlKey: true });
@@ -2194,6 +2228,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
     const cut = createEvent.keyDown(surface, { key: "x", ctrlKey: true });
 
@@ -2218,6 +2253,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
 
     fireEvent.keyDown(surface, { key: "x", ctrlKey: true });
@@ -2229,7 +2265,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     );
   });
 
-  it("issue #2150 — announces the pasted count as singular and plural", () => {
+  it("issue #2150 — announces the pasted count as singular and plural", async () => {
     const pasteCopiedWindows = vi.fn(() => ({ pasted: 1, limitReached: false }));
     render(
       <Workspace
@@ -2238,6 +2274,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
 
     fireEvent.keyDown(surface, { key: "v", ctrlKey: true });
@@ -2250,7 +2287,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     expect(screen.getByTestId("workspace-clipboard-status")).toHaveTextContent("3 windows pasted");
   });
 
-  it("issue #2150 — says there is nothing to paste rather than staying silent", () => {
+  it("issue #2150 — says there is nothing to paste rather than staying silent", async () => {
     // pasted: 0 (empty/expired clipboard) still owes the user a reason (D6).
     const pasteCopiedWindows = vi.fn(() => ({ pasted: 0, limitReached: false }));
     render(
@@ -2260,6 +2297,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         onNewChat={() => undefined}
       />,
     );
+    await wordsLoaded();
     const surface = screen.getByRole("main", { name: "Workspace surface" });
     const paste = createEvent.keyDown(surface, { key: "v", ctrlKey: true });
 
@@ -2273,7 +2311,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     expect(status).toHaveTextContent("Nothing to paste — copy or cut windows first");
   });
 
-  it("issue #2150 — auto-hides the clipboard status pill after its visible window elapses", () => {
+  it("issue #2150 — auto-hides the clipboard status pill after its visible window elapses", async () => {
     vi.useFakeTimers();
     try {
       const copySelectedWindows = vi.fn(() => ({ captured: 1, skipped: 0, overflow: 0 }));
@@ -2284,6 +2322,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
           onNewChat={() => undefined}
         />,
       );
+      await wordsLoaded();
       const surface = screen.getByRole("main", { name: "Workspace surface" });
 
       fireEvent.keyDown(surface, { key: "c", ctrlKey: true });
@@ -2293,7 +2332,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       );
       expect(screen.getByTestId("workspace-clipboard-status")).toHaveTextContent("1 window copied");
 
-      // Workspace.tsx CLIPBOARD_STATUS_VISIBLE_MS is 6000ms — just under it, still visible.
+      // WorkspaceWords.tsx CLIPBOARD_STATUS_VISIBLE_MS is 6000ms — just under it, still visible.
       act(() => {
         vi.advanceTimersByTime(5999);
       });

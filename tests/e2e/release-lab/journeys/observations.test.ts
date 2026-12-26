@@ -164,3 +164,14 @@ it("LAB-0404 withholds live credit for a passing substituted model", () => {
     liveOnly({ ...sample, modelSha256: "" });
   }).toThrow(/model-path/u);
 });
+
+it("drives the older model list for every release before the new one", async () => {
+  const { usesLegacyModelList } =
+    (await import("../../../../scripts/testing/release-lab/chat/session.mjs")) as unknown as {
+      usesLegacyModelList: (version: string | undefined) => boolean;
+    };
+  for (const version of ["1.5.15", "1.5.18", "1.5.19"])
+    expect(usesLegacyModelList(version), version).toBe(true);
+  for (const version of ["1.6.0-rc.1", "1.6.0", "1.10.0", undefined])
+    expect(usesLegacyModelList(version), String(version)).toBe(false);
+});

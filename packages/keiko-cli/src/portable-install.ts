@@ -1667,14 +1667,21 @@ function preparePortableSetup(
 // the file with a new setup-failed record, erasing the locator and hashes the operator
 // needs to recover the pre-existing managed installation. Extracted so setupPortable stays
 // under the max-lines-per-function ceiling.
-function refuseCorruptRegistration(stateDir: string): void {
-  if (!isPortableInstallRegistrationCorrupt(stateDir)) return;
+function refuseCorruptRegistration(options: SetupPortableOptions): void {
+  if (!isPortableInstallRegistrationCorrupt(options.stateDir, options.securityLogSink)) return;
   throw new PortableSetupFailureRecordedError(
     new Error(
       "portable install registration is corrupt; repair or remove " +
         ".keiko/portable-install-state.json before retrying setup.",
     ),
   );
+}
+
+// With the run's log port, so that a refused path leaves its line before setup overwrites it.
+function readSetupRegistration(
+  options: SetupPortableOptions,
+): PortableInstallRegistration | undefined {
+  return readPortableInstallRegistration(options.stateDir, options.securityLogSink);
 }
 
 export function setupPortable(
@@ -1686,8 +1693,8 @@ export function setupPortable(
   let createdManagedInstall = false;
   let registrationBeforeSetup: PortableInstallRegistration | undefined;
   try {
-    refuseCorruptRegistration(options.stateDir);
-    registrationBeforeSetup = readPortableInstallRegistration(options.stateDir);
+    refuseCorruptRegistration(options);
+    registrationBeforeSetup = readSetupRegistration(options);
     assertSamePathSetupAttested(options);
     const source = validatePortableInputRoot(options, options.portableRoot);
     assertPortableInputManagedRoot(options);
@@ -1801,7 +1808,7 @@ export function attestedPortableInstallRecord(
       readonly manifest: SetupManifest | undefined;
     }
   | undefined {
-  const registration = readPortableInstallRegistration(stateDir);
+  const registration = readPortableInstallRegistration(stateDir, options.securityLogSink);
   if (registration === undefined) return undefined;
   if (registration.status !== "managed") {
     return {
@@ -1935,7 +1942,7 @@ export function resumedPortableInstallRecord(
   journal: UninstallJournal,
   options: PortableRegistrationOptions = {},
 ): ResumedPortableInstallRecord | undefined {
-  const registration = readPortableInstallRegistration(stateDir);
+  const registration = readPortableInstallRegistration(stateDir, options.securityLogSink);
   if (registration?.status !== "managed" || !journalMatchesRegistration(journal, registration)) {
     return undefined;
   }

@@ -79,6 +79,12 @@ function runProjection(
     markUnavailable: (runId): void => {
       lookup(runId)?.markUnavailable(runId);
     },
+    pauseExpiry: (runId): void => {
+      lookup(runId)?.pauseExpiry(runId);
+    },
+    resumeExpiry: (runId): void => {
+      lookup(runId)?.resumeExpiry(runId);
+    },
     interrupt: (runId, reason): void => {
       lookup(runId)?.interrupt(runId, reason);
     },

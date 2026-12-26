@@ -47,6 +47,7 @@ import {
   writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
 import { resolveConfigPathFromArgs } from "./gateway-config.js";
+import { safeForTerminal } from "./terminal-text.js";
 import {
   hashContent,
   loadState,
@@ -77,6 +78,7 @@ import {
   type RuntimeStateCategory,
   type RuntimeStateNode,
   type StateRootInspection,
+  isInsidePath,
 } from "./state-paths.js";
 import {
   SecretVaultStoreError,
@@ -394,7 +396,7 @@ function summarizeLooseCategory(
 ): CheckResult {
   const matches = findings.filter((f) => f.category === category);
   const example = matches[0];
-  const detail = `${String(matches.length)} ${RUNTIME_STATE_LABEL[category]} artifact(s) group/world-readable (e.g. ${example?.relPath ?? "?"} ${example?.observed ?? "?"})`;
+  const detail = `${String(matches.length)} ${RUNTIME_STATE_LABEL[category]} artifact(s) group/world-readable (e.g. ${safeForTerminal(example?.relPath ?? "?")} ${example?.observed ?? "?"})`;
   const name = "Runtime state artifacts";
   return dryRun ? fixable(name, detail) : fixed(name, detail);
 }
@@ -411,7 +413,7 @@ function collectRuntimeStateFindings(
     results.push(
       action(
         "Runtime state artifacts",
-        `${RUNTIME_STATE_LABEL[entry.category]} artifact could not be inspected (unreadable): ${entry.relPath}`,
+        `${RUNTIME_STATE_LABEL[entry.category]} artifact could not be inspected (unreadable): ${safeForTerminal(entry.relPath)}`,
       ),
     );
   }
@@ -420,7 +422,7 @@ function collectRuntimeStateFindings(
     results.push(
       action(
         "Runtime state artifacts",
-        `${kind} occupies a Keiko-owned path and was left untouched: ${entry.relPath}`,
+        `${kind} occupies a Keiko-owned path and was left untouched: ${safeForTerminal(entry.relPath)}`,
       ),
     );
   }
@@ -512,9 +514,11 @@ function checkLauncherRecords(
   homedir: string,
   io: CliIo,
   dryRun: boolean,
+  securityLogSink: SecurityLogSink | undefined,
 ): CheckResult {
   const state = loadState(stateDir, {
     homedir,
+    securityLogSink,
     onWarn: (msg: string): void => {
       io.err(msg);
     },
@@ -669,13 +673,7 @@ function checkCredentialStorage(
   });
 }
 
-function checkPortableManagedInstall(
-  stateDir: string,
-  env: EnvSource,
-  homedir: string,
-  securityLogSink?: SecurityLogSink,
-): CheckResult {
-  const recordResult = readPortableRecordForRepair(stateDir, env, homedir, securityLogSink);
+function checkPortableManagedInstall(recordResult: PortableRecordResult): CheckResult {
   if (recordResult.kind === "error") {
     return action("Portable managed install", recordResult.message);
   }
@@ -707,14 +705,13 @@ function checkPortableManagedInstall(
 }
 
 function checkPortableRegistration(
-  stateDir: string,
+  recordResult: PortableRecordResult,
   env: EnvSource,
   homedir: string,
   dryRun: boolean,
   io: CliIo,
   securityLogSink?: SecurityLogSink,
 ): CheckResult {
-  const recordResult = readPortableRecordForRepair(stateDir, env, homedir, securityLogSink);
   if (recordResult.kind === "error") {
     return action("Portable registration", recordResult.message);
   }
@@ -778,14 +775,17 @@ function portableRegistrationStatus(
   return "repair";
 }
 
+type PortableRecordResult =
+  | { readonly kind: "ok"; readonly record: ReturnType<typeof attestedPortableInstallRecord> }
+  | { readonly kind: "error"; readonly message: string };
+
+// Read once for both portable checks, so that a refused path leaves one line.
 function readPortableRecordForRepair(
   stateDir: string,
   env: EnvSource,
   homedir: string,
   securityLogSink?: SecurityLogSink,
-):
-  | { readonly kind: "ok"; readonly record: ReturnType<typeof attestedPortableInstallRecord> }
-  | { readonly kind: "error"; readonly message: string } {
+): PortableRecordResult {
   try {
     return {
       kind: "ok",
@@ -980,6 +980,31 @@ function exitCodeFor(results: readonly CheckResult[], dryRun: boolean): number {
   return hasAction ? 1 : 0;
 }
 
+// The checks that read the state folder, for a folder that repair has accepted.
+function checkStateDir(
+  stateDir: string,
+  io: CliIo,
+  env: EnvSource,
+  parsed: RepairOptions,
+  resolved: ResolvedRepairDeps,
+): readonly CheckResult[] {
+  writeInstallLayoutOverrideEvidenceWithFactory(resolved.securityLogSinkFactory, stateDir, env);
+  const securityLogSink = createCliSecurityLogSink(stateDir, resolved.securityLogSinkFactory);
+  const home = resolved.homedir();
+  const checksBeforePortable = [
+    checkStalePid(stateDir, resolved.isProcessAlive, parsed.dryRun),
+    checkStateDirPerms(stateDir, parsed.dryRun),
+    ...checkRuntimeStateArtifacts(stateDir, parsed.dryRun),
+    checkLauncherRecords(stateDir, home, io, parsed.dryRun, securityLogSink),
+  ];
+  const portable = readPortableRecordForRepair(stateDir, env, home, securityLogSink);
+  return [
+    ...checksBeforePortable,
+    checkPortableManagedInstall(portable),
+    checkPortableRegistration(portable, env, home, parsed.dryRun, io, securityLogSink),
+  ];
+}
+
 // Runs every repair check and gathers their CheckResults. Extracted so `runRepairCli`
 // can wrap the whole pipeline in a single try/catch (#KEIKO-0301) without exceeding
 // the 50-line max-lines-per-function bar.
@@ -999,38 +1024,31 @@ function collectRepairResults(
   );
   const stateRoot = inspectStateRoot(stateDir);
   const stateRootAction = stateRootRefusal(stateRoot);
-  if (stateRootAction === undefined) {
-    writeInstallLayoutOverrideEvidenceWithFactory(resolved.securityLogSinkFactory, stateDir, env);
-  }
-  const securityLogSink =
-    stateRootAction === undefined
-      ? createCliSecurityLogSink(stateDir, resolved.securityLogSinkFactory)
-      : undefined;
-  const stateResults =
-    stateRootAction === undefined
-      ? [
-          checkStalePid(stateDir, resolved.isProcessAlive, parsed.dryRun),
-          checkStateDirPerms(stateDir, parsed.dryRun),
-          ...checkRuntimeStateArtifacts(stateDir, parsed.dryRun),
-          checkLauncherRecords(stateDir, resolved.homedir(), io, parsed.dryRun),
-          checkPortableManagedInstall(stateDir, env, resolved.homedir(), securityLogSink),
-          checkPortableRegistration(
-            stateDir,
-            env,
-            resolved.homedir(),
-            parsed.dryRun,
-            io,
-            securityLogSink,
-          ),
-        ]
-      : [stateRootAction];
+  const refused = stateRootAction !== undefined;
   return [
-    ...stateResults,
+    ...(refused ? [stateRootAction] : checkStateDir(stateDir, io, env, parsed, resolved)),
     checkInstallLayout(resolved.cwd, env),
     checkLaunchPath(resolved.cwd, resolved.argv),
     checkGatewayConfig(args, env),
-    ...checkCredentialStorage(args, env, defaultConfigCandidates, vault),
+    ...credentialResults(args, env, defaultConfigCandidates, vault, refused ? stateDir : undefined),
   ];
+}
+
+// A refused state folder is not searched for a configuration: its link can lead anywhere. A file the
+// person names with --config or KEIKO_CONFIG_FILE is still read.
+function credentialResults(
+  args: readonly string[],
+  env: EnvSource,
+  defaultConfigCandidates: readonly string[],
+  vault: CredentialVault,
+  refusedStateDir: string | undefined,
+): readonly CheckResult[] {
+  if (refusedStateDir === undefined)
+    return checkCredentialStorage(args, env, defaultConfigCandidates, vault);
+  const outside = defaultConfigCandidates.filter((path) => !isInsidePath(refusedStateDir, path));
+  return credentialConfigPaths(args, env, outside).length === 0
+    ? []
+    : checkCredentialStorage(args, env, outside, vault);
 }
 
 export async function runRepairCli(

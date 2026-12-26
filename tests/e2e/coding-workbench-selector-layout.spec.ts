@@ -170,6 +170,91 @@ test("the task menu stays inside a window whose header wraps @smoke", async ({ p
   await expect(page.getByRole("dialog", { name: "Coding Workbench information" })).toBeVisible();
 });
 
+// The run holds the person's request, which then stands in its own line above the transcript.
+async function sendRequestToRun(page: Page, text: string): Promise<void> {
+  const occurredAt = new Date().toISOString();
+  const message = {
+    messageId: "message-1",
+    role: "user",
+    occurredAt,
+    segments: [{ kind: "text", text, truncated: false }],
+    truncated: false,
+  };
+  const feed = {
+    schemaVersion: "1",
+    availability: "available",
+    runId: FIXTURE_RUN_ID,
+    updatedAt: occurredAt,
+    turns: [{ turnId: "turn-1", messages: [message], tools: [], truncated: false }],
+    truncated: false,
+    droppedEventCount: 0,
+  };
+  await page.route("**/api/coding-workbench/app-session/channel", (route) =>
+    route.fulfill({ json: { schemaVersion: "1", content: { kind: "safe-activity", feed } } }),
+  );
+}
+
+// A failed read stands below the header. In a short window it gives way: it used to take the header's
+// height and pushed the input out of view (#4947).
+for (const { locale } of MODES) {
+  const german = locale === "de";
+  test(`a failed skills read leaves the input and Stop in view in a short window ${locale} @smoke`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 490 });
+    await page.addInitScript((language) => {
+      localStorage.setItem("keiko.locale", language);
+    }, locale);
+    const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+    await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/skills`, (route) =>
+      route.fulfill({ status: 500, json: { error: { code: "INTERNAL" } } }),
+    );
+    await sendRequestToRun(page, "Repair the short window.");
+    const draftRead = savedDraftRead(page);
+    await fixture.open();
+    await draftRead();
+    await expect(
+      fixture.workbench.getByRole("log").getByText("Repair the short window."),
+    ).toBeAttached();
+
+    const notice = fixture.workbench.getByTestId("coding-skills-unread");
+    await expect(notice).toBeAttached();
+    const draft = fixture.workbench.getByRole("textbox", {
+      name: german ? "Aufgabenanweisungen" : "Task instructions",
+    });
+    await stateDraft(draft, "Keep the whole document for the next turn.\n".repeat(30).trimEnd());
+    await expect(draft).toBeInViewport({ ratio: 1 });
+    await expect(
+      fixture.workbench.getByRole("button", {
+        name: german ? "Lauf anhalten" : "Stop run",
+        exact: true,
+      }),
+    ).toBeInViewport({ ratio: 1 });
+    // What gave way is still reachable: its room holds the whole button.
+    const retry = notice.getByRole("button", { name: german ? "Erneut versuchen" : "Try again" });
+    const room = fixture.workbench.getByTestId("coding-head-notices");
+    // The transcript holds the request; its line above does not take the room of the button.
+    const requestLine = fixture.workbench.locator("details", {
+      hasText: "Repair the short window.",
+    });
+    await expect(requestLine).toBeAttached();
+    await expect(requestLine).toBeHidden();
+    for (const height of [490, 440]) {
+      await page.setViewportSize({ width: 390, height });
+      await expect
+        .poll(() => room.evaluate((node) => node.scrollHeight > node.clientHeight))
+        .toBe(true);
+      await expect(async () => {
+        // The room still shrinks while the composer's own hints arrive; the person scrolls again.
+        await retry.scrollIntoViewIfNeeded();
+        await framePainted(page);
+        await expect(retry).toBeInViewport({ ratio: 1, timeout: 500 });
+      }).toPass({ timeout: 15_000 });
+      await retry.click({ trial: true });
+    }
+  });
+}
+
 for (const { locale } of MODES) {
   const german = locale === "de";
   test(`the short Workbench keeps the draft and Stop above the workspace edge ${locale} @smoke`, async ({

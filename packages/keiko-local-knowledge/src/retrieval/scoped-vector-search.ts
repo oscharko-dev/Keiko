@@ -2806,14 +2806,17 @@ function admitCentralEmbeddingPods(
   state.admittedPodCount = capsules.length;
   if (central === undefined) return capsules;
   const admitted: KnowledgeCapsule[] = [];
+  const refused: KnowledgeCapsule[] = [];
   for (const capsule of capsules) {
     if (embeddingIdentityMatchesCentralModel(capsule.embeddingModelIdentity, central)) {
       admitted.push(capsule);
-      continue;
+    } else {
+      refused.push(capsule);
     }
-    // A refused pod is never searched. It names re-indexing only when the source and chunk filters
-    // leave it something to search: re-indexing a pod the search cannot reach would not answer it.
-    if (scopeExcludesCapsule(store, scope, capsule)) continue;
+  }
+  // A refused pod is never searched. It names re-indexing only when the source and chunk filters
+  // leave it something to search: re-indexing a pod the search cannot reach would not answer it.
+  for (const capsule of reachableRefusedPods(store, refused, scope)) {
     state.refusedCentralEmbeddingCapsuleIds.push(capsule.id);
     state.anyIdentityIncompatible = true;
     markLaneStatus(laneStateFor(state, capsule), "identity-incompatible");
@@ -2827,35 +2830,53 @@ interface ReachableScope {
   readonly chunkFilter: readonly string[] | undefined;
 }
 
-function scopeExcludesCapsule(
+function reachableRefusedPods(
   store: KnowledgeStore,
+  refused: readonly KnowledgeCapsule[],
   scope: ReachableScope,
-  capsule: KnowledgeCapsule,
-): boolean {
-  if (scope.chunkFilter?.length === 0) return true;
-  const sourceFilter = sourceFilterForCapsule(scope.sourceFilter, capsule);
-  if (sourceFilter?.length === 0) return true;
-  if (scope.chunkFilter === undefined) return false;
-  // A chunk filter names chunks, not pods: it reaches this pod only if one of its chunks is here.
-  return !capsuleHoldsFilteredChunk(store, capsule.id, sourceFilter, scope.chunkFilter);
+): readonly KnowledgeCapsule[] {
+  if (scope.chunkFilter?.length === 0) return [];
+  const inSourceScope = refused.filter(
+    (capsule) => sourceFilterForCapsule(scope.sourceFilter, capsule)?.length !== 0,
+  );
+  if (scope.chunkFilter === undefined || inSourceScope.length === 0) return inSourceScope;
+
+  const sourcesByPod = filteredChunkSourcesByPod(store, inSourceScope, scope);
+  return inSourceScope.filter((capsule) => {
+    const sources = sourcesByPod.get(String(capsule.id));
+    return (
+      sources !== undefined &&
+      (scope.sourceFilter === undefined ||
+        capsule.sourceIds.some((sourceId) => sources.has(String(sourceId))))
+    );
+  });
 }
 
-function capsuleHoldsFilteredChunk(
+function filteredChunkSourcesByPod(
   store: KnowledgeStore,
-  capsuleId: KnowledgeCapsuleId,
-  sourceFilter: readonly KnowledgeSourceId[] | undefined,
-  chunkFilter: readonly string[],
-): boolean {
-  const row = store._internal.db
+  capsules: readonly KnowledgeCapsule[],
+  scope: ReachableScope,
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const rows = store._internal.db
     .prepare(
       [
-        "SELECT 1 AS hit FROM chunks",
-        `WHERE capsule_id = :c${sourceFilterClause(sourceFilter, "")}`,
-        "AND id IN (SELECT CAST(value AS TEXT) FROM json_each(:chunk_filter_json)) LIMIT 1",
+        "SELECT DISTINCT capsule_id, source_id FROM chunks",
+        `WHERE capsule_id IN (SELECT CAST(value AS TEXT) FROM json_each(:capsule_ids))${sourceFilterClause(scope.sourceFilter, "")}`,
+        "AND id IN (SELECT CAST(value AS TEXT) FROM json_each(:chunk_filter_json))",
       ].join(" "),
     )
-    .get({ c: String(capsuleId), ...sourceParams(sourceFilter), ...chunkParams(chunkFilter) });
-  return row !== undefined;
+    .all({
+      capsule_ids: JSON.stringify(capsules.map((capsule) => capsule.id)),
+      ...sourceParams(scope.sourceFilter),
+      ...chunkParams(scope.chunkFilter),
+    }) as { readonly capsule_id: string; readonly source_id: string }[];
+  const sourcesByPod = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const sources = sourcesByPod.get(row.capsule_id) ?? new Set<string>();
+    sources.add(row.source_id);
+    sourcesByPod.set(row.capsule_id, sources);
+  }
+  return sourcesByPod;
 }
 
 function sourceFilterForCapsule(

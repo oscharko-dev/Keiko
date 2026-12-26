@@ -11,6 +11,8 @@ const KEY = "browserApproval.windowWaiting";
 /** Whether this failure, or its already formatted text, is only the wait for a connected browser. */
 export function isBrowserSessionWait(error: unknown): boolean {
   if (error instanceof ApiError) return error.code === BROWSER_SESSION_LOST_CODE;
+  // A read that wraps its failure for its own timeline keeps it as the cause.
+  if (error instanceof Error && error.cause !== undefined) return isBrowserSessionWait(error.cause);
   // In either language: the person may switch while the sentence is on screen.
   return error === translate("en", KEY) || error === translate("de", KEY);
 }

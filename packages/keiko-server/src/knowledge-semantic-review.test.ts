@@ -15,6 +15,7 @@ import {
   semanticReviewInstruction,
   parseSemanticReview,
   parseSemanticReviewDetailed,
+  reviewAnchors,
 } from "./knowledge-semantic-review.js";
 
 const FINDING = { kind: "obligation", anchors: [0], proposal: "PRIVATE_PROPOSAL", question: "" };
@@ -239,4 +240,18 @@ describe("source-bound semantic review response format", () => {
       expect(() => semanticReviewFormat(count)).toThrow(RangeError);
     },
   );
+});
+
+describe("review anchors", () => {
+  const ends = (text: string): readonly number[] =>
+    reviewAnchors({ text } as Parameters<typeof reviewAnchors>[0], 0, (value) => value).map(
+      (anchor) => anchor.characterEnd,
+    );
+
+  it("ends after the last line break of an anchor, unless that would make it very short", () => {
+    const text = `${"a".repeat(400)}\n${"b".repeat(600)}`;
+    expect(ends(text)).toEqual([401, text.length]);
+    expect(ends(`${"a".repeat(100)}\n${"b".repeat(900)}`)).toEqual([750, 1001]);
+    expect(ends("c".repeat(1600))).toEqual([750, 1500, 1600]);
+  });
 });

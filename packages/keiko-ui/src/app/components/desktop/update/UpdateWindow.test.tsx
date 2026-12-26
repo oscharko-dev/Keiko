@@ -657,6 +657,48 @@ describe("UpdateWindow", () => {
     },
   );
 
+  it("tells the owner of a retired Linux archive to move to npm", async () => {
+    const report = preflight({
+      updateAvailable: false,
+      status: "degraded",
+      availabilityState: "degraded",
+      manualUpdateRequired: true,
+      oneClickEligible: false,
+      portableAsset: {
+        source: "github-release-asset",
+        target: "linux-x64",
+        requiredAssetName: "keiko-linux-x64.tar.gz",
+        status: "install-mode-ineligible",
+      },
+      blockers: [
+        {
+          code: "portable-update-unavailable",
+          severity: "normal",
+          message: "In-app updates unavailable.",
+          userActionRequired: true,
+        },
+      ],
+    });
+    Reflect.deleteProperty(report, "candidate");
+    render(<UpdateWindow api={apiFor({ report })} />);
+
+    expect(
+      await screen.findByText(
+        "Keiko is no longer published as a Linux archive, so this installation receives no more updates.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("npm install -g @oscharko-dev/keiko")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy npm command" })).toBeInTheDocument();
+    expect(screen.queryByText(/Windows/u)).toBeNull();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Check again" })[0] as HTMLElement);
+    expect(
+      await screen.findByText(
+        "Checked just now. Linux archives are no longer published; install Keiko from npm to receive updates.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("uses setup-required copy for unmanaged portable bootstrap installs", async () => {
     const api = apiFor({
       report: preflight({

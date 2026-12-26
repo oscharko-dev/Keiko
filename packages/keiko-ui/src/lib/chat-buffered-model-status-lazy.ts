@@ -96,6 +96,34 @@ export function watchBufferedModelStatusLazily(
   };
 }
 
+/**
+ * Follows what each source delivers into a grounded request, so its connection can move. Advisory:
+ * it never delays sending. A request that ends before the chunk arrived is still read once.
+ */
+export function watchChatSourceDeliveriesLazily(
+  signal: AbortSignal,
+  chatId: string,
+  correlationId?: string,
+): () => void {
+  let stopped = false;
+  let stop: (() => void) | undefined;
+  void loadChatModule(
+    "chat-buffered-model-status",
+    "Chat source delivery observation failed.",
+    import("./chat-source-delivery-watch"),
+    correlationId,
+    signal,
+    ({ watchChatSourceDeliveries }) => {
+      stop = watchChatSourceDeliveries(signal, chatId);
+      if (stopped) stop();
+    },
+  );
+  return (): void => {
+    stopped = true;
+    stop?.();
+  };
+}
+
 /** Install consent observation before a buffered POST. A missing observer leaves the turn local. */
 export async function watchBufferedRequest<T>(
   signal: AbortSignal,

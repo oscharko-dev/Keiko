@@ -14,16 +14,21 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { windowsScriptRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
 import { sameGitHeadState } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { answersRed } from "./checkOrder.js";
 import type { VerifiedCommitFacts } from "./verifiedCommitTypes.js";
 
 /** What a caller knows about the check of one report beyond the report itself. */
 export interface VerificationCheckScope {
+  /** The package folder the check ran in, as `VerificationCheckRecord.packageDir` names it. */
+  readonly packageDir?: string | undefined;
   /** Which check a result of this report is; absent, its kind names it. */
   readonly targetOf?: ((kind: VerificationKind) => string) | undefined;
   /** The run's code-edit revision when the check started. */
   readonly editRevision?: number | undefined;
-  /** When the call was admitted, if the report's own start is later than that. */
+  /** When the check started, on the order of `checkOrderNowMs`; absent, the report's own start. */
   readonly admittedAtMs?: number | undefined;
+  /** When the report arrived, stamped once by a caller that also shows it. */
+  readonly arrivedAtMs?: (() => number) | undefined;
 }
 
 export interface CheckState {
@@ -35,6 +40,8 @@ export interface CheckState {
 interface OpenFailure extends CheckState {
   readonly target: string;
   readonly kind: VerificationKind;
+  /** The package folder the red check ran in, when known. */
+  readonly packageDir: string | undefined;
   /** When the red result arrived; only a run that started later can answer it. */
   readonly arrivedAtMs: number;
   /** Other candidates of the same revision the check has passed on since: not held there. */
@@ -59,7 +66,7 @@ export function sameCommitCandidate(a: VerifiedCommitFacts, b: VerifiedCommitFac
 
 // A check that started and ended red. A denied or cancelled step did not run, and a step whose
 // script file Windows refused did not either: none of them is a failure to hold against a commit.
-function ranRed(result: VerificationResult): boolean {
+export function ranRed(result: VerificationResult): boolean {
   return (
     (result.status === "failed" ||
       result.status === "timed-out" ||
@@ -147,6 +154,7 @@ export class OpenFailedChecks {
         ...state,
         target,
         kind: result.kind,
+        packageDir: scope.packageDir,
         arrivedAtMs,
         answered: [],
       };
@@ -156,11 +164,15 @@ export class OpenFailedChecks {
   }
 
   private hold(added: OpenFailure, state: CheckState): void {
-    const kept = this.failures.filter(
-      (failure) =>
-        !outdated(state, failure) && (failure.target !== added.target || !replaces(state, failure)),
+    const live = this.failures.filter((failure) => !outdated(state, failure));
+    const replaced = (failure: OpenFailure): boolean =>
+      failure.target === added.target && replaces(state, failure);
+    // Two reports may be recorded in the other order than they arrived: the newest instant counts.
+    const arrivedAtMs = Math.max(
+      added.arrivedAtMs,
+      ...live.filter(replaced).map((failure) => failure.arrivedAtMs),
     );
-    const next = [...kept, added];
+    const next = [...live.filter((failure) => !replaced(failure)), { ...added, arrivedAtMs }];
     const excess = Math.max(0, next.length - this.limit);
     for (const { kind } of next.slice(0, excess)) this.dropped.add(kind);
     this.failures = next.slice(excess);
@@ -172,10 +184,8 @@ export class OpenFailedChecks {
       const target = scope.targetOf?.(result.kind) ?? result.kind;
       this.failures = this.failures.flatMap((failure) => {
         if (failure.target !== target) return [failure];
-        // A run that started before the red result arrived may have read other files, and the same
-        // millisecond proves no order.
         const startedAtMs = scope.admittedAtMs ?? report.startedAtMs;
-        if (startedAtMs <= failure.arrivedAtMs) return [failure];
+        if (!answersRed(startedAtMs, failure.arrivedAtMs)) return [failure];
         return afterPass(failure, state) ?? [];
       });
     }
@@ -184,6 +194,20 @@ export class OpenFailedChecks {
   /** The kinds of the checks still red for this state, one entry per check. */
   open(state: CheckState): readonly VerificationKind[] {
     return [...this.openByTarget(state).values(), ...this.dropped];
+  }
+
+  /**
+   * The package folders of the checks still red for this state, each kind and folder once; "" for
+   * one whose folder is not known.
+   */
+  openPackages(state: CheckState): readonly { kind: VerificationKind; packageDir: string }[] {
+    const named = this.failures
+      .filter((failure) => sameState(failure, state))
+      .map(({ kind, packageDir = "" }) => {
+        return [`${kind} ${packageDir}`, { kind, packageDir }] as const;
+      });
+    const forgotten = [...this.dropped].map((kind) => ({ kind, packageDir: "" }));
+    return [...new Map(named).values(), ...forgotten];
   }
 
   /** Which checks are still red for this state: the identities behind `open`. */

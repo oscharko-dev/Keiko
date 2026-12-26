@@ -513,6 +513,20 @@ export function declaredCodingToolAction(
   return isCodingToolAction(value.action) ? value.action : undefined;
 }
 
+/**
+ * The call a request names even when it fails `parseCodingToolRequest`, so a refused call's row is
+ * still settled. Held to the same bound as a parsed id.
+ */
+export function declaredCodingToolActionId(
+  body: string | Buffer,
+  maxBodyBytes: number,
+): string | undefined {
+  const decoded = decodeBody(body, maxBodyBytes);
+  if (decoded === undefined) return undefined;
+  const value = parseJson(decoded);
+  return isRecord(value) && nonEmpty(value.actionId) ? value.actionId : undefined;
+}
+
 function isCodingToolAction(value: string): value is CodingToolAction {
   return CODING_TOOL_ACTIONS.has(value);
 }

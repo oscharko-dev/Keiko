@@ -92,14 +92,18 @@ function ownedArgs(args: CatalogJsonObject): CatalogJsonObject {
   if (!isObject(value)) return refuse();
   return deepFreeze(value);
 }
+// The expiry moves when the run resumes after a pause, so it is no part of who the authority is.
+function identityOf(authority: CodingJiraInputAuthority): string {
+  return canonicalise({ ...authority, expiresAt: 0 });
+}
 function authorityCurrent(input: PrepareInput, selected: CodingJiraInputAuthority): boolean {
   const current = input.currentAuthority();
   return (
     !input.context.signal.aborted &&
     input.context.beforeEffect() &&
     current !== undefined &&
-    canonicalise(current) === canonicalise(selected) &&
-    selected.expiresAt > Date.now()
+    identityOf(current) === identityOf(selected) &&
+    current.expiresAt > Date.now()
   );
 }
 function boundHistory(

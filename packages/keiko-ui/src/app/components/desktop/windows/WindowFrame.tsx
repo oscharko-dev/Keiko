@@ -1538,6 +1538,7 @@ function WindowFrameImpl({
       data-selected={booleanDataAttribute(selected)}
       data-dragging={booleanDataAttribute(draggingWindow)}
       data-window-id={win.id}
+      data-window-type={win.type}
       hidden={win.minimized === true}
       style={sectionStyle}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- window regions are keyboard-reachable so Space can toggle multi-selection without a drag gesture
@@ -1586,7 +1587,9 @@ function WindowFrameImpl({
               >
                 <Icon size={14} />
               </span>
-              <span className="win-title">{windowTitle}</span>
+              <span className="win-title" title={windowTitle}>
+                {windowTitle}
+              </span>
               {/* Audit C159 — the badge ellipsizes at 150px; title= keeps the full
               path/URL reachable for mouse users. */}
               {sub !== null ? (

@@ -22,7 +22,7 @@ engineering environments, not for standing or unbounded authority or hosted mult
 
 Keiko checks governed tools against the active mode and authority. The operating system's
 additional controls depend on the execution path. On Windows, the Workbench prefers a container
-or a verified supervisor for project checks. If neither is available, approved checks can run on
+or a verified supervisor for project checks. If neither is available, Keiko asks the person first. After a yes, approved checks can run on
 a private project copy with the signed-in account's file permissions and network access. The copy
 protects the original project from ordinary test output. It does not isolate the process from
 other files the account can access. Keiko checks live authority and package-script trust before
@@ -31,13 +31,32 @@ running those checks. On Windows, Build supports edits and project checks. Plan 
 | Platform               | Boundary                                                                                                                                                                                                                                                                                                                 | Network from the run                                                                                                                                                  | Evidence                                                                                                                                                                                  |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | macOS                  | Seatbelt limits ordinary file writes to the opened folder and the run's private area. `.env` files (except `.env.example`), the account's SSH and cloud credential folders, Git's stored credentials, Keychain and clipboard services are restricted. The Endpoint Security extension is not active in current releases. | Below Full access, Seatbelt restricts direct internet, local network and name resolution. Loopback services remain reachable. Full access allows direct internet use. | [macOS coding boundary](coding-runtime/macos-native-boundary.md), each statement with its test                                                                                            |
-| Windows                | The supervisor creates a per-run AppContainer and Job Object. If it is missing or blocked at startup, Keiko can run a standard child under the user's account and track observed processes for cleanup.                                                                                                                  | The AppContainer uses Keiko's named-pipe routes. For a standard child the host network policy applies.                                                                | [ADR-0043 D21](adr/ADR-0043-enforced-execution-isolation.md#d21--the-runtime-supervisor-relays-the-confined-trees-loopback-traffic-through-named-pipes)                                   |
+| Windows                | The supervisor creates a per-run AppContainer and Job Object. If it is missing or blocked at startup, Keiko asks first and after a yes runs a standard child under the user's account and tracks observed processes for cleanup.                                                                                         | The AppContainer uses Keiko's named-pipe routes. For a standard child the host network policy applies.                                                                | [ADR-0043 D21](adr/ADR-0043-enforced-execution-isolation.md#d21--the-runtime-supervisor-relays-the-confined-trees-loopback-traffic-through-named-pipes)                                   |
 | Linux (community tier) | Linux namespaces through bubblewrap or `unshare`. Without namespace support the runtime does not start.                                                                                                                                                                                                                  | A private network namespace whose only route leads to Keiko's model gateway.                                                                                          | [ADR-0043 D12](adr/ADR-0043-enforced-execution-isolation.md#d12--macos-and-linux-are-product-wired-windows-remains-fail-closed), [ADR-0183](adr/ADR-0183-linux-desktop-community-tier.md) |
 
 When Keiko cannot track every process of a macOS run, the Coding Workbench says so once: “The macOS
 sandbox confines this run”. The Seatbelt limits in the table above still apply. Keiko asks the
 processes it knows to end with the run, but cannot confirm that every one has ended. Nothing is
 required.
+
+With the Windows sandbox, the folder a run works in must be on the drive Windows runs from, usually
+`C:`. A run in a folder on another drive or on a network share is refused. This also applies to the
+worktrees Keiko creates: if Keiko's state folder is on another drive, set `KEIKO_STATE_DIR` to a
+folder inside your home folder on the Windows drive, for example
+`C:\Users\<you>\.keiko-c`, and restart Keiko. Keiko does not move your existing data there. If your
+home folder is on another drive, `KEIKO_STATE_DIR` cannot point to the Windows drive: start
+`keiko start` from a folder on that drive without the variable, so the state folder is `.keiko` in it.
+The folder packages and the portable app cannot run a task with the sandbox then. The repository
+itself may stay on another drive when the run works in a new worktree.
+
+A project check or governed command ends together with the processes it started, so a dev server
+that a script leaves running is stopped when that step ends. On Windows without the sandbox this is
+not so: a process that a check leaves running can keep running, and you end it yourself.
+
+A program that a shell command of the run leaves running can go on after that command. Keiko ends
+the programs it can find when the run's runtime ends, at the latest when the time for Undo is over. One
+it cannot find can keep running, and you end it yourself: on Windows without the sandbox, on macOS when
+Keiko cannot track every process of the run, and after Keiko itself ended abruptly.
 
 Chat and Knowledge Pods give the model no shell. An MCP server that a person adds runs as its own
 program, outside this confinement, under that person's configuration.
@@ -62,8 +81,15 @@ under the same account.
 
 ### Without the Windows sandbox
 
-When a Windows run starts without the supervisor, the Coding Workbench says so once: “This run
-works without the Windows sandbox”. Closing the notice closes it in every window, task and browser
+When Windows does not start the supervisor, the Coding Workbench asks before the first run: “Run
+without the Windows sandbox?”. Nothing starts without the sandbox until a person has answered. A yes
+holds for every window and task until Keiko is started again. After a no the prompt stays in the
+composer, and the next start asks again. If a run has its sandbox and only its project checks would
+have none, the run waits while the Coding Workbench asks about the checks. A no there stops the
+checks of that run; the run itself goes on. Only a paired browser window can answer; no run, model
+or tool can.
+
+A run that then works without the supervisor says so once: “This run works without the Windows sandbox”. Closing the notice closes it in every window, task and browser
 tab until Keiko is started again. The details of the run keep the full explanation.
 
 - **What is missing.** The run has no AppContainer and no Job Object. OpenCode runs with the file

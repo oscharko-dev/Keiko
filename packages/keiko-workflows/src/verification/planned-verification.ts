@@ -79,6 +79,7 @@ export type VerificationStepScopeDeps = Pick<
   | "stepWorkspace"
   | "prepareStepWorkspace"
   | "stepsShareHostTree"
+  | "enforcedNetworkAvailable"
 >;
 
 export type VerificationStepScope = <T>(
@@ -105,14 +106,52 @@ export async function runPlannedVerification(
   fs: WorkspaceFs,
   planned: PlannedVerification,
 ): Promise<VerificationAuditSummary> {
-  const { deps } = host;
-  const scope = deps.verificationStepScope;
+  const scope = host.deps.verificationStepScope;
   const report =
     scope === undefined
       ? await runPlanned(host, workspace, fs, planned, undefined)
-      : await scope(workspace, (stepScope) => runPlanned(host, workspace, fs, planned, stepScope));
+      : await runInScope(scope, host, workspace, fs, planned);
   return summarizeForAudit(report);
 }
+
+// A run cancelled before its scope started the plan, for example while it waits for the workspace, ran
+// nothing: the plan then reports its steps as cancelled, and what the workflow already wrote stays
+// reported. A scope that failed for a reason of its own stays a failure, also in a cancelled run.
+async function runInScope(
+  scope: VerificationStepScope,
+  host: VerificationRunHost,
+  workspace: WorkspaceInfo,
+  fs: WorkspaceFs,
+  planned: PlannedVerification,
+): ReturnType<typeof runVerification> {
+  const plan = { started: false };
+  try {
+    return await scope(workspace, (stepScope) => {
+      plan.started = true;
+      return runPlanned(host, workspace, fs, planned, stepScope);
+    });
+  } catch (error) {
+    if (plan.started || !endedByCancellation(error, host.signal)) throw error;
+    return runPlanned(host, workspace, fs, planned, NO_BACKENDS);
+  }
+}
+
+// The scope ends with the signal's own reason, or with the abort of a call the signal was handed to.
+function endedByCancellation(error: unknown, signal: AbortSignal): boolean {
+  if (!signal.aborted) return false;
+  return error === signal.reason || (error instanceof Error && error.name === "AbortError");
+}
+
+// Stated, so a cancelled plan asks no container engine first.
+const NO_BACKENDS: VerificationStepScopeDeps = {
+  sandboxAvailability: {
+    bubblewrap: false,
+    unshare: false,
+    seatbelt: false,
+    docker: false,
+    podman: false,
+  },
+};
 
 function runPlanned(
   host: VerificationRunHost,
@@ -123,7 +162,6 @@ function runPlanned(
 ): ReturnType<typeof runVerification> {
   const { deps } = host;
   return runVerification(planned.plan, {
-    ...stepScope,
     workspace,
     signal: host.signal,
     spawn: deps.spawn ?? nodeSpawnFn,
@@ -145,6 +183,8 @@ function runPlanned(
     ...(deps.verificationEnforcedNetworkAvailable === undefined
       ? {}
       : { enforcedNetworkAvailable: deps.verificationEnforcedNetworkAvailable }),
+    // Last: what the scope states about the backends it chose wins over the host's own answer.
+    ...stepScope,
   });
 }
 

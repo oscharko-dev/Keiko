@@ -55,3 +55,23 @@ describe("tool definitions visual encoding", () => {
     },
   );
 });
+
+// Forced colours replace every background: the bar and its legend keys would all disappear.
+describe("context meter in forced colours", () => {
+  it.each([".cmpBar", ".cmpSwatch"])("keeps the colours that name a segment: %s", (selector) => {
+    const css = parse(
+      readFileSync(join(import.meta.dirname, "ChatContextMeter.module.css"), "utf8"),
+    );
+    let adjust: string | undefined;
+    css.walkAtRules("media", (media) => {
+      if (media.params !== "(forced-colors: active)") return;
+      media.walkRules((rule) => {
+        if (!rule.selectors.includes(selector)) return;
+        rule.walkDecls("forced-color-adjust", (declaration) => {
+          adjust = declaration.value;
+        });
+      });
+    });
+    expect(adjust).toBe("none");
+  });
+});

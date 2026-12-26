@@ -43,7 +43,7 @@ async function expectReadyWithoutPrompt(
 ): Promise<void> {
   expect(proposal).toHaveProperty("approvalDisposition", "ready");
   expect(await port.snapshot(page)).not.toHaveProperty("pendingPermission");
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
 }
 
 export async function commitDeliveryCandidate(page: Page, port: DeliveryStepPort): Promise<void> {

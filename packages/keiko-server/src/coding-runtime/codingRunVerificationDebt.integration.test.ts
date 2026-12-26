@@ -51,6 +51,7 @@ function fixtureManager(): CodingRuntimeManager {
     takeover: unexpectedManagerOperation,
     reconcile: unexpectedManagerOperation,
     health: () => ({ status: "stopped" }),
+    releaseApprovalReview: () => undefined,
     pendingApprovalReview: () => undefined,
     result: (runId): CodingRuntimeRunResult | undefined => {
       const status = results.get(runId);
@@ -289,7 +290,7 @@ async function runThroughWorkbench(
     configPath: undefined,
     env: { PATH: process.env.PATH ?? "", KEIKO_PARALLEL_SESSION_LIMIT: "2" },
     evidenceDir: join(directory, "evidence"),
-    uiDbPath: join(directory, "keiko-ui.db"),
+    uiDbPath: join(directory, "data", "keiko-ui.db"),
     codingRuntimeServerPrincipal: () => "verification-fixture-operator",
     codingRuntimeDescriptionDispatcher,
   });

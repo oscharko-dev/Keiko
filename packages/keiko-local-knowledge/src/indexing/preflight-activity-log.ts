@@ -204,7 +204,9 @@ export type PreflightActivity =
     }
   | {
       readonly op:
-        "embedding.preflight.identity-adopted" | "embedding.preflight.identity-refreshed";
+        | "embedding.preflight.identity-adopted"
+        | "embedding.preflight.identity-refreshed"
+        | "embedding.preflight.identity-settled";
       readonly observedDimensions: number;
       readonly providerDigest: string;
     };
@@ -352,6 +354,22 @@ function emitPreflightFailure(
   return false;
 }
 
+const PREFLIGHT_IDENTITY_SETTLED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "embedding.preflight.identity-settled",
+  category: "embedding",
+  owner: "keiko-local-knowledge",
+  emitter: "indexing/preflight-activity-log.emitPreflightActivity",
+  fields: PREFLIGHT_IDENTITY_STATE_FIELD_CONTRACTS,
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "capability",
+  failureClasses: ["embedding-identity-refresh"],
+  proofIds: ["embedding.preflight.identity-settled.dimensions"],
+  releaseImpact: "patch",
+});
+
 function emitIdentityState(
   sink: KnowledgeLogSink | undefined,
   context: IndexingLogContext,
@@ -359,7 +377,8 @@ function emitIdentityState(
 ): void {
   if (
     event.op !== "embedding.preflight.identity-adopted" &&
-    event.op !== "embedding.preflight.identity-refreshed"
+    event.op !== "embedding.preflight.identity-refreshed" &&
+    event.op !== "embedding.preflight.identity-settled"
   ) {
     return;
   }
@@ -379,13 +398,20 @@ function emitIdentityState(
     );
     return;
   }
+  if (event.op === "embedding.preflight.identity-refreshed") {
+    emitKnowledgeLogEvent(
+      sink,
+      activityLogEvent(
+        PREFLIGHT_IDENTITY_REFRESHED_OPERATION,
+        eventEnvelope(context, "info"),
+        fields,
+      ),
+    );
+    return;
+  }
   emitKnowledgeLogEvent(
     sink,
-    activityLogEvent(
-      PREFLIGHT_IDENTITY_REFRESHED_OPERATION,
-      eventEnvelope(context, "info"),
-      fields,
-    ),
+    activityLogEvent(PREFLIGHT_IDENTITY_SETTLED_OPERATION, eventEnvelope(context, "info"), fields),
   );
 }
 

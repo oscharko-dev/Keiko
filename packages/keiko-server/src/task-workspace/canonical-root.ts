@@ -71,12 +71,16 @@ function directoryIdentity(path: string, onFailure: IdentityFailure): BigIntStat
  * (#4404). Identity, not spelling, is the boundary; `isCanonicalLocalRoot` still decides whether
  * the resolved directory may be bound at all.
  */
-export function isRegisteredLocalRoot(store: Pick<UiStore, "listProjects">, root: string): boolean {
+export function isRegisteredLocalRoot(
+  store: Pick<UiStore, "listProjects">,
+  root: string,
+  correlationId: string | undefined,
+): boolean {
   // Keiko's own folders (its program, an installation payload, its data folders and any folder that
   // holds them) are never a workspace, even when an older Keiko registered one as a project: the
   // same predicate the read surface applies, so a binding, a reselection and a restore cannot
   // admit what Files and Git refuse (#4847).
-  if (keikoOwnRootRefused(root)) return false;
+  if (keikoOwnRootRefused(root, correlationId)) return false;
   const projectPaths = store.listProjects().map((project) => project.path);
   if (projectPaths.includes(root)) return true;
   // Only the native real path the route resolved may be matched by identity; any other spelling

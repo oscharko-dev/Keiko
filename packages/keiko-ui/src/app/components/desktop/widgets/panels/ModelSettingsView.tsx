@@ -794,6 +794,7 @@ function chatMenuItems(
     items.push({
       key: "deactivate",
       label: t("settings.models.deactivate"),
+      description: t("settings.models.deactivateHint"),
       testId: `model-deactivate-${model.id}`,
       onSelect: () => handlers.onDeactivate(model.id),
     });
@@ -990,8 +991,25 @@ function groupModels(models: readonly ModelCapability[]): ModelGroups {
   };
 }
 
-function GroupHeading({ label }: { readonly label: string }): ReactNode {
-  return <li className={styles.cmpModelGroup}>{label}</li>;
+// A group is named by a heading over its own list, so its name is never counted as a model row.
+function ModelGroup({
+  label,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+}): ReactNode {
+  const headingId = useId();
+  return (
+    <div className={styles.cmpModelGroup}>
+      <h4 className={styles.cmpModelGroupTitle} id={headingId}>
+        {label}
+      </h4>
+      <ul className={styles.cmpModelRows} aria-labelledby={headingId}>
+        {children}
+      </ul>
+    </div>
+  );
 }
 
 interface ModelListProps extends Omit<ModelRowProps, "model" | "readiness"> {
@@ -1004,27 +1022,34 @@ function ModelList(props: ModelListProps): ReactNode {
   const t = useTranslate();
   const groups = groupModels(props.models);
   return (
-    <ul className={styles.cmpModelList}>
-      {groups.chat.length > 0 ? <GroupHeading label={t("settings.models.groupChat")} /> : null}
-      {groups.chat.map((model) => (
-        <ChatModelRow
-          key={model.id}
-          {...props}
-          model={model}
-          readiness={props.readiness[model.id]}
-        />
-      ))}
-      {groups.embedding.length > 0 ? (
-        <GroupHeading label={t("settings.models.groupEmbedding")} />
+    <div className={styles.cmpModelList}>
+      {groups.chat.length > 0 ? (
+        <ModelGroup label={t("settings.models.groupChat")}>
+          {groups.chat.map((model) => (
+            <ChatModelRow
+              key={model.id}
+              {...props}
+              model={model}
+              readiness={props.readiness[model.id]}
+            />
+          ))}
+        </ModelGroup>
       ) : null}
-      {groups.embedding.map((model) => (
-        <OtherModelRow key={model.id} model={model} embeddingModelId={props.embeddingModelId} />
-      ))}
-      {groups.other.length > 0 ? <GroupHeading label={t("settings.models.groupOther")} /> : null}
-      {groups.other.map((model) => (
-        <OtherModelRow key={model.id} model={model} embeddingModelId={props.embeddingModelId} />
-      ))}
-    </ul>
+      {groups.embedding.length > 0 ? (
+        <ModelGroup label={t("settings.models.groupEmbedding")}>
+          {groups.embedding.map((model) => (
+            <OtherModelRow key={model.id} model={model} embeddingModelId={props.embeddingModelId} />
+          ))}
+        </ModelGroup>
+      ) : null}
+      {groups.other.length > 0 ? (
+        <ModelGroup label={t("settings.models.groupOther")}>
+          {groups.other.map((model) => (
+            <OtherModelRow key={model.id} model={model} embeddingModelId={props.embeddingModelId} />
+          ))}
+        </ModelGroup>
+      ) : null}
+    </div>
   );
 }
 
@@ -1154,6 +1179,28 @@ function RoleRow({
 
 type RoleSettings = ReturnType<typeof useRoleSettings>;
 
+function ChatRoleRow({
+  newChatModelId,
+  known,
+}: {
+  readonly newChatModelId: string | undefined;
+  readonly known: boolean;
+}): ReactNode {
+  const t = useTranslate();
+  const value = known
+    ? (newChatModelId ?? t("settings.models.roleChatValue"))
+    : t("settings.models.roleUnknown");
+  return (
+    <RoleRow
+      glyph={Icons.llm}
+      name={t("settings.models.roleChat")}
+      meta={t("settings.models.roleChatHint")}
+      value={value}
+      testId="model-role-chat"
+    />
+  );
+}
+
 function SearchRoleRow({
   settings,
   publish,
@@ -1276,12 +1323,13 @@ function RolesLoadFailed({
 
 function RolesSection({
   embeddingModelId,
+  newChatModelId,
   modelError,
   config,
   configGeneration,
 }: Pick<
   ModelsTabContentProps,
-  "embeddingModelId" | "modelError" | "config" | "configGeneration"
+  "embeddingModelId" | "newChatModelId" | "modelError" | "config" | "configGeneration"
 >): ReactNode {
   const t = useTranslate();
   const headingId = useId();
@@ -1302,13 +1350,7 @@ function RolesSection({
         description={t("settings.models.sectionRolesHint")}
       />
       <ul className={styles.cmpModelList}>
-        <RoleRow
-          glyph={Icons.llm}
-          name={t("settings.models.roleChat")}
-          meta={t("settings.models.roleChatHint")}
-          value={t("settings.models.roleChatValue")}
-          testId="model-role-chat"
-        />
+        <ChatRoleRow known={known} newChatModelId={newChatModelId} />
         <SearchRoleRow
           known={known}
           embeddingModelId={embeddingModelId}
@@ -1330,6 +1372,7 @@ export interface ModelsTabContentProps {
   readonly gatewayConfigured: boolean;
   readonly models: readonly ModelCapability[];
   readonly embeddingModelId: string | undefined;
+  readonly newChatModelId: string | undefined;
   readonly modelError: string | undefined;
   readonly loadingModels: boolean;
   readonly readiness: Record<string, ReadinessRunState>;
@@ -1408,9 +1451,10 @@ export function ModelsTabContent(props: ModelsTabContentProps): ReactNode {
     );
   }
   if (!props.gatewayConfigured) {
+    // A failed load says nothing about the stored connection: no invitation to set up a new one.
+    if (error !== null) return <div className={styles.cmpModelSettings}>{error}</div>;
     return (
       <div className={styles.cmpModelSettings}>
-        {error}
         <SetupHint
           mark="model"
           flush

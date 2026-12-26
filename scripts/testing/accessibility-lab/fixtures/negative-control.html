@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Accessibility lab negative control</title>
+    <!-- The planted defects of the accessibility lab (#4958), at least one per measurement. The
+         control evaluation names each one by its class, its anchor or its surface. The clean twin is
+         clean.html. -->
+    <style>
+      body {
+        font: 16px/1.5 sans-serif;
+        margin: 0;
+        padding: 72px 16px 16px;
+        color: #111;
+        background: #fff;
+      }
+      button,
+      input {
+        font: inherit;
+        min-width: 44px;
+        min-height: 32px;
+        margin: 4px;
+      }
+      .bar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 60px;
+        background: #234;
+        z-index: 10;
+      }
+      .planted-obscured {
+        position: fixed;
+        top: 8px;
+        left: 16px;
+        z-index: 1;
+      }
+      .planted-contrast {
+        color: #8a8a8a;
+        background: #999;
+        padding: 4px;
+      }
+      .planted-pointer-region,
+      .planted-minus-one {
+        cursor: pointer;
+        display: inline-block;
+        padding: 8px;
+        border: 1px solid #444;
+      }
+      .planted-card {
+        cursor: pointer;
+        max-width: 280px;
+        border: 1px solid #444;
+      }
+      .planted-drop {
+        cursor: pointer;
+        max-width: 280px;
+        border: 1px dashed #444;
+      }
+      .planted-scroller,
+      .planted-wrapped-scroller {
+        overflow: auto;
+      }
+      .no-box {
+        display: contents;
+      }
+      .long-row {
+        width: 900px;
+      }
+      .planted-pointer {
+        cursor: pointer;
+        display: inline-block;
+        padding: 8px;
+        border: 1px solid #444;
+      }
+      .planted-ring:focus,
+      .planted-ring:focus-visible {
+        outline: none;
+        box-shadow: none;
+      }
+      .planted-wide {
+        width: 1200px;
+        height: 8px;
+        background: #ddd;
+      }
+      .clip {
+        position: relative;
+        overflow: clip;
+        height: 48px;
+      }
+      .planted-clipped {
+        position: absolute;
+        left: 900px;
+        top: 4px;
+      }
+      /* A box that hides what sticks out: a script and focus can scroll it, a person cannot. */
+      .cut-box {
+        position: relative;
+        width: calc(100vw - 80px);
+        height: 48px;
+        overflow: hidden;
+      }
+      .planted-cut {
+        position: absolute;
+        left: 900px;
+      }
+      /* Look-alike row actions: at 100 % the first one is out of reach and the last two are hidden. */
+      .rows {
+        position: relative;
+        width: calc(100vw - 80px);
+        height: 48px;
+        overflow: clip;
+      }
+      .planted-row-action {
+        position: absolute;
+        left: 700px;
+      }
+      .planted-row-action:nth-child(1) {
+        left: 1400px;
+      }
+      .planted-row-action:nth-child(2) {
+        left: 900px;
+      }
+      .planted-row-action:nth-child(n + 4) {
+        visibility: hidden;
+      }
+      .tiny {
+        width: 16px;
+        height: 16px;
+        min-width: 0;
+        min-height: 0;
+        padding: 0;
+        margin: 0 2px 0 0;
+      }
+      .planted-motion {
+        animation: slide 900ms ease-out 1;
+        width: 40px;
+        height: 8px;
+        background: #234;
+      }
+      @keyframes slide {
+        from {
+          transform: translateX(-120px);
+        }
+        to {
+          transform: translateX(0);
+        }
+      }
+      .panel {
+        position: fixed;
+        left: 16px;
+        bottom: 16px;
+        padding: 12px;
+        background: #fff;
+        border: 2px solid #111;
+        z-index: 15;
+      }
+      .planted-panel-ring:focus,
+      .planted-panel-ring:focus-visible,
+      .planted-late-ring:focus,
+      .planted-late-ring:focus-visible {
+        outline: none;
+        box-shadow: none;
+      }
+      .modal {
+        position: fixed;
+        inset: 120px auto auto 120px;
+        padding: 16px;
+        background: #fff;
+        border: 2px solid #111;
+        z-index: 20;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="bar"></div>
+    <button type="button" class="planted-obscured">Hidden under the bar</button>
+    <main>
+      <h1>Negative control</h1>
+      <p class="planted-contrast">Low contrast text</p>
+      <input type="text" class="planted-label" />
+      <button type="button" class="planted-order" tabindex="2">Positive tabindex</button>
+      <span class="planted-pointer" onclick="this.textContent = 'clicked'">Pointer only</span>
+      <!-- A focusable region does not make a pointer-only element inside it keyboard-operable. -->
+      <div tabindex="0" aria-label="Region">
+        <span class="planted-pointer-region" onclick="this.textContent = 'clicked'"
+          >In a region</span
+        >
+      </div>
+      <!-- tabindex -1 takes a control out of the Tab order. -->
+      <div
+        role="button"
+        tabindex="-1"
+        class="planted-minus-one"
+        onclick="this.textContent = 'clicked'"
+      >
+        Out of the tab order
+      </div>
+      <!-- A control inside a clickable card may or may not do what the card does. -->
+      <div class="planted-card" onclick="this.dataset.clicked = 'yes'">
+        Clickable card <button type="button">Card action</button>
+      </div>
+      <!-- A control that is not rendered takes no focus, so it does not serve the keyboard. -->
+      <div class="planted-drop" onclick="this.querySelector('input').click()">
+        Drop a file <input type="file" hidden aria-label="File" />
+      </div>
+      <button type="button" class="planted-ring">No focus indicator</button>
+      <button type="button" class="planted-opener">Open broken dialog</button>
+      <p><button type="button" class="planted-panel-opener">Open panel</button></p>
+      <p><button type="button" class="planted-late-opener">Open late panel</button></p>
+      <p><button type="button" class="planted-cut-opener">Open cut panel</button></p>
+      <p><button type="button" class="planted-rows-opener">Open rows panel</button></p>
+      <p><button type="button" class="planted-guarded-opener">Open guarded panel</button></p>
+      <p><button type="button" class="planted-trapped-opener">Open trapped panel</button></p>
+      <div>
+        <button type="button" class="tiny planted-target-a" aria-label="Tiny one"></button
+        ><button type="button" class="tiny planted-target-b" aria-label="Tiny two"></button>
+      </div>
+      <div class="planted-motion"></div>
+      <div class="planted-wide"></div>
+      <div class="planted-scroller"><div class="long-row">A long row in an inner box</div></div>
+      <!-- A wrapper without a box of its own still holds drawn content. -->
+      <div class="planted-wrapped-scroller">
+        <div class="no-box"><div class="long-row">A long row in a wrapper</div></div>
+      </div>
+      <div class="clip">
+        <button type="button" class="planted-clipped">Clipped when zoomed</button>
+      </div>
+      <div class="planted-trap" role="group" aria-label="Trap">
+        <button type="button">Trap one</button>
+        <button type="button">Trap two</button>
+      </div>
+    </main>
+    <script>
+      const trap = document.querySelector(".planted-trap");
+      trap.addEventListener("keydown", (event) => {
+        if (event.key !== "Tab" && event.key !== "Escape") return;
+        event.preventDefault();
+        const buttons = [...trap.querySelectorAll("button")];
+        const next = buttons[(buttons.indexOf(document.activeElement) + 1) % buttons.length];
+        next.focus();
+      });
+      function openPanel(label, content) {
+        const panel = document.createElement("div");
+        panel.className = "panel";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", label);
+        panel.innerHTML = content;
+        document.body.append(panel);
+        return panel;
+      }
+      // Its control sticks out of an overflow: hidden box once the page is zoomed.
+      document.querySelector(".planted-cut-opener").addEventListener("click", () => {
+        openPanel(
+          "Cut panel",
+          '<div class="cut-box"><button type="button" class="planted-cut">Cut off when zoomed</button></div>',
+        );
+      });
+      // Of five look-alike actions 100 % reaches two; zoom takes these two as well.
+      document.querySelector(".planted-rows-opener").addEventListener("click", () => {
+        openPanel(
+          "Rows panel",
+          `<div class="rows">${'<button type="button" class="planted-row-action">Row action</button>'.repeat(5)}</div>`,
+        );
+      });
+      // A panel whose default button holds the focus: Enter meant for its opener would press that.
+      function openGuarded(label, tabindex) {
+        const panel = openPanel(
+          label,
+          `<span role="button" class="planted-detail" ${tabindex}>Open detail</span> <button type="button">Default action</button>`,
+        );
+        const button = panel.querySelector("button");
+        button.addEventListener("click", () => {
+          openPanel("Default pressed", "<p>Default action pressed</p>").className = "wrong";
+        });
+        const opener = panel.querySelector(".planted-detail");
+        opener.addEventListener("focus", () => setTimeout(() => button.focus()));
+        opener.addEventListener("click", () => {
+          openPanel("Detail", '<p>Detail</p><button type="button">Close</button>').className =
+            "modal";
+        });
+        button.focus();
+      }
+      // One opener cannot take the focus, the other one loses it to the default button at once.
+      document.querySelector(".planted-guarded-opener").addEventListener("click", () => {
+        openGuarded("Guarded panel", "");
+      });
+      document.querySelector(".planted-trapped-opener").addEventListener("click", () => {
+        openGuarded("Trapped panel", 'tabindex="0"');
+      });
+      // A non-modal panel that does not take focus: the first Tab leaves it, so only a walk that
+      // starts at its first control sees that this control shows no focus.
+      document.querySelector(".planted-panel-opener").addEventListener("click", () => {
+        const panel = document.createElement("div");
+        panel.className = "panel";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", "Panel");
+        panel.innerHTML =
+          '<p>Panel</p><button type="button" class="planted-panel-ring">Panel action</button>';
+        document.body.append(panel);
+      });
+      // A non-modal panel that focuses its last control: only a walk that starts at the panel's
+      // start sees that its first control shows no focus.
+      document.querySelector(".planted-late-opener").addEventListener("click", () => {
+        const panel = document.createElement("div");
+        panel.className = "panel";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", "Late panel");
+        panel.innerHTML =
+          '<p>Late panel</p><button type="button" class="planted-late-ring">First action</button> <button type="button">Last action</button>';
+        document.body.append(panel);
+        panel.querySelectorAll("button")[1].focus();
+      });
+      document.querySelector(".planted-opener").addEventListener("click", () => {
+        const modal = document.createElement("div");
+        modal.className = "modal";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        modal.setAttribute("aria-label", "Broken dialog");
+        modal.innerHTML = '<p>Broken dialog</p><button type="button">Close</button>';
+        modal.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") modal.remove();
+          if (event.key === "Tab") {
+            event.preventDefault();
+            modal.querySelector("button").focus();
+          }
+        });
+        modal.querySelector("button").addEventListener("click", () => modal.remove());
+        document.body.append(modal);
+        modal.querySelector("button").focus();
+      });
+    </script>
+  </body>
+</html>

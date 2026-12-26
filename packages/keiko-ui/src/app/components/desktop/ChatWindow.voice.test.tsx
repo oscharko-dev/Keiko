@@ -16,6 +16,7 @@ import type { ChatSessionApi, SendMessageOutcome } from "./hooks/useChatSession"
 import * as api from "@/lib/api";
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type { Chat, ModelCapability, VoiceCapabilityResolution } from "@/lib/types";
+import { chatCutAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 
 // Every text synthesized so far. Negative pins compare texts, independent of the request's other
 // arguments (signal, turn correlation), so a new argument never turns them vacuous.
@@ -1420,6 +1421,77 @@ describe("ChatWindow voice dialogue-session controller (Issue #1560)", () => {
     );
 
     const note = `${OPTIONAL_WIDGET_EN_MESSAGES["chat.claimNotice.label"]}: ${OPTIONAL_WIDGET_EN_MESSAGES["chat.claimNotice.noJiraCreate"]}`;
+    await waitFor(() =>
+      expect(api.synthesizeAssistantSpeech).toHaveBeenCalledWith(
+        { persona: "male", text: `I created the Epic REQ-1.\n\n${note}` },
+        expect.any(AbortSignal),
+        expect.any(String),
+      ),
+    );
+  });
+
+  // #4885: read aloud, a cut answer says that it is not complete.
+  it("reads the note after an answer cut at the length limit", async () => {
+    vi.mocked(api.fetchVoiceCapability).mockResolvedValue({
+      voice: FULL_REALTIME_WITH_PERSONAS,
+    });
+    stubRealtimeBrowser(async () => ({}) as MediaStream);
+    const sendMessage = vi.fn().mockResolvedValue({
+      status: "completed",
+      assistantMessageId: "msg-2",
+    });
+    const { rerender } = render(
+      <ChatSessionProvider value={makeSessionWithAssistantMessage({ sendMessage })}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    await enterDialogue();
+    const options = vi.mocked(useRealtimeVoice).mock.calls.at(-1)?.[0];
+    await act(async () => {
+      await options?.onCanonicalUserTurn?.({ turnId: "voice-user-3", text: "Create the epic" });
+    });
+    const stored = {
+      chatId: "chat-1",
+      timestamp: Date.now(),
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    };
+    rerender(
+      <ChatSessionProvider
+        value={makeSession({
+          sendMessage,
+          messages: [
+            ...makeSessionWithAssistantMessage().messages,
+            {
+              ...stored,
+              id: "u-claim",
+              role: "user",
+              content: "Create the epic",
+              toolTranscript: {
+                schemaVersion: 1,
+                exchanges: [],
+                cutAnswers: [
+                  {
+                    reason: "length",
+                    answer: chatCutAnswerFingerprint("I created the Epic REQ-1."),
+                  },
+                ],
+              },
+            },
+            { ...stored, id: "msg-2", role: "assistant", content: "I created the Epic REQ-1." },
+          ],
+          sending: false,
+          sendStatus: "completed",
+        })}
+      >
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+
+    const note = `${OPTIONAL_WIDGET_EN_MESSAGES["chat.claimNotice.label"]}: ${OPTIONAL_WIDGET_EN_MESSAGES["chat.answerCut.length.title"]}. ${OPTIONAL_WIDGET_EN_MESSAGES["chat.answerCut.length.body"]}`;
     await waitFor(() =>
       expect(api.synthesizeAssistantSpeech).toHaveBeenCalledWith(
         { persona: "male", text: `I created the Epic REQ-1.\n\n${note}` },

@@ -476,6 +476,50 @@
   min-height: 0;
 }
 
+/* The failed reads that stand below the header. In a short window they give way and scroll here, so
+   the input, Stop and a waiting decision stay in view (design-system/coding-workbench-frame.html). */
+.cmpHeadNotices {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cmpHeadNotices:empty {
+  display: none;
+}
+
+/* The notice gives way before the conversation loses its readable rest. */
+.cmpHeadNotices:not(:empty) ~ .sessionStream {
+  min-height: var(--workbench-stream-floor, 3rem);
+}
+
+/* While no decision waits, its action stays within reach all the same: where both do not fit, the
+   conversation yields a button with its focus ring. */
+.session:has(.cmpDockNotices[data-decision="false"]) .cmpHeadNotices:not(:empty) {
+  min-height: min(100%, calc(var(--control-height) + var(--space-1)));
+}
+
+.session:has(.cmpDockNotices[data-decision="false"]) .cmpHeadNotices:not(:empty) ~ .sessionStream {
+  min-height: min(
+    var(--workbench-stream-floor, 3rem),
+    calc(100% - var(--control-height) - var(--space-1))
+  );
+}
+
+/* In a short window the line with the current request is not shown beside a notice, as the
+   transcript holds the request too; it stays while the person is in it. The transcript's own
+   padding would otherwise keep the transcript from yielding enough. */
+@container (max-height: 30rem) {
+  .cmpHeadNotices:not(:empty) ~ details:not(:focus-within) {
+    display: none;
+  }
+
+  .cmpHeadNotices:not(:empty) ~ .sessionStream {
+    padding-block: var(--space-1);
+  }
+}
+
 .sessionStream {
   display: flex;
   width: 100%;
@@ -630,6 +674,14 @@ output.helpText {
 .alert > svg,
 .cmpStreamNotice > svg {
   flex: none;
+}
+
+/* The report control keeps its words: a long sentence beside it must not break its label apart. */
+.cmpStreamNotice > span,
+.alert > span {
+  flex: 0 1 auto;
+  min-inline-size: min(11rem, 45%);
+  max-inline-size: 18rem;
 }
 
 .alert > svg {
@@ -1380,10 +1432,75 @@ output.helpText {
   font-size: var(--text-caption);
 }
 
+/* The change is the content of the card itself, so it gets no second frame inside it. */
+.cmp-approval-edit {
+  min-width: 0;
+  margin: var(--space-3) 0 0;
+  border: 0;
+  padding: 0;
+}
+
+/* A long path takes a second line, so the kind of change and the counts stay in sight. */
+.cmp-approval-edit-files [data-diff-part="file"] {
+  flex-wrap: wrap;
+}
+
+.cmp-approval-edit-files [data-diff-part="path"] {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The words line up with the file names and code of the shared diff rows (12px). */
+.cmp-approval-edit-files [data-diff-part="empty"] {
+  padding-inline: 12px;
+}
+
+.cmp-approval-edit-masked {
+  margin: 0;
+  padding: var(--space-3) 12px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+/* In a narrow card the way to the large view stays on top, above the note. */
+.cmp-approval-edit-head {
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-3);
+  margin-block-end: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+.cmp-approval-edit-head p {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
+/* A long change scrolls in its own block, so the answers never leave the card. */
+.cmp-approval-edit-diff {
+  max-block-size: 24rem;
+  overflow: auto;
+  border-radius: var(--radius-control);
+}
+
+.cmp-approval-edit-diff:focus-visible,
 .cmp-approval-commit-message:focus-visible,
 .cmp-approval-commit-summary:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+.cmp-approval-commit-checks {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
 }
 
 .cmp-approval-commit-summary {
@@ -1916,7 +2033,7 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 
 /* #4586: a shell call reads as its command line, verbatim, with the exit status, duration and line
    count beside it, and opens to its output as one inset console panel. The card carries the state:
-   a failed command's border and exit code are marked, never colour alone. */
+   a call that timed out or whose tool failed keeps the red border. */
 .cmpCmdCard {
   width: 100%;
   min-width: 0;
@@ -1926,9 +2043,9 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   background: var(--ai-tool-surface, var(--surface-secondary));
 }
 
-.cmpCmdCard[data-tool-state="exited"],
+/* A command that ran and ended with an error code is no failure of the run: its card stays neutral
+   and the code says it (design-system/coding-workbench-frame.html). */
 .cmpCmdCard[data-tool-state="failed"],
-.cmpCmdCard[data-failure-origin="command-failed"],
 .cmpCmdCard[data-failure-origin="timed-out"],
 .cmpCmdCard[data-failure-origin="tool-error"] {
   border-color: var(--feedback-danger);
@@ -2045,7 +2162,7 @@ details[open] > .cmpCmdSummary {
 }
 
 .cmpCmdExit[data-exit="non-zero"] {
-  color: var(--feedback-danger);
+  color: var(--text-primary);
   font-weight: var(--weight-medium);
 }
 
@@ -2328,6 +2445,11 @@ details[open] > .cmpCmdSummary {
 .cmpActivityRetry:focus-visible {
   outline: var(--focus-w) solid var(--focus-ring);
   outline-offset: var(--space-1);
+}
+
+.cmp-approval-edit-open {
+  composes: cmpActivityRetry;
+  min-block-size: 1.5rem;
 }
 
 .questionInline {

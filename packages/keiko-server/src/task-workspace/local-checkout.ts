@@ -355,11 +355,12 @@ function localView(
   store: UiStore,
   instances: WorkspaceInstanceStore,
   workspaceId: string,
+  correlationId: string | undefined,
 ): InPlaceViewResult {
   const persisted = instances.getById(workspaceId);
   if (persisted?.executionLocation !== "local") return { cause: "instance-record-missing" };
   const root = persisted.repositoryRoot;
-  if (!isRegisteredLocalRoot(store, root)) return { cause: "root-unregistered" };
+  if (!isRegisteredLocalRoot(store, root, correlationId)) return { cause: "root-unregistered" };
   if (!isCanonicalLocalRoot(root)) return { cause: "root-not-canonical" };
   const state = readProductionWorkspaceGitState(root, root);
   if (state === undefined) return { cause: "git-state-unreadable" };
@@ -405,7 +406,7 @@ function validatedLocalIdentity(store: UiStore, root: string, correlationId?: st
       "UNSAFE_PATH",
       "Keiko keeps its own program or data in this folder. Choose another folder.",
     );
-  if (!isRegisteredLocalRoot(store, root))
+  if (!isRegisteredLocalRoot(store, root, correlationId))
     throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
   let identity: string | undefined;
   try {
@@ -905,10 +906,11 @@ function inPlaceView(
   store: UiStore,
   instances: WorkspaceInstanceStore,
   workspaceId: string,
+  correlationId: string | undefined,
 ): InPlaceViewResult {
   return workspaceId.startsWith(FOLDER_PREFIX)
-    ? folderView(store, instances, workspaceId)
-    : localView(store, instances, workspaceId);
+    ? folderView(store, instances, workspaceId, correlationId)
+    : localView(store, instances, workspaceId, correlationId);
 }
 
 /**
@@ -933,7 +935,7 @@ function activeViewReader(
     const startedAt = Date.now();
     let result: InPlaceViewResult;
     try {
-      result = inPlaceView(store, instances, pointer.workspaceId);
+      result = inPlaceView(store, instances, pointer.workspaceId, correlationId);
     } catch (cause) {
       invalidationLogger.record(pointer, correlationId, startedAt, "inspection-failed", cause);
       return undefined;
@@ -960,7 +962,7 @@ function boundViewReader(
     const startedAt = activityLog.now();
     let result: InPlaceViewResult;
     try {
-      result = inPlaceView(store, instances, workspaceId);
+      result = inPlaceView(store, instances, workspaceId, correlationId);
     } catch (cause) {
       logInvalidatedLocalWorkspace(
         activityLog,

@@ -421,6 +421,7 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "cursor-collision",
   "workspace-scroll-ready",
   "workspace-viewport-fitted",
+  "workspace-hidden-windows-kept",
   "workspace-window-sizing-retired",
   "workspace-layout-locked",
   "workspace-layout-unlocked",
@@ -2728,6 +2729,7 @@ export type ClientCodingWorkbenchBridgeRefusal =
 
 /** The Coding Workbench surface that switched a diff to the windowed view. */
 export const CLIENT_CODING_WORKBENCH_DIFF_SURFACES = [
+  "approval-diff",
   "changeset-review",
   "run-changes",
   "answer-diff",
@@ -2741,6 +2743,7 @@ export const CLIENT_CODING_WORKBENCH_HELD_NOTICES = [
   "task-session",
   "skills",
   "mcp",
+  "schedules",
   "activity",
   "questions",
   "editor-bridge",
@@ -3152,9 +3155,18 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
 const CODING_WORKBENCH_DELIVERY_STATE_SET: ReadonlySet<string> = new Set(
   CLIENT_CODING_WORKBENCH_DELIVERY_STATES,
 );
-const CODING_WORKBENCH_DELIVERY_STEP_STATE_SETS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
-  Object.entries(DELIVERY_STEP_STATES).map(([step, states]) => [step, new Set<string>(states)]),
-);
+// `#__PURE__` lets a bundler drop the map where nothing reads it: without it the browser's first load,
+// which reaches this module for other exports, kept every state of every step.
+const CODING_WORKBENCH_DELIVERY_STEP_STATE_SETS: ReadonlyMap<
+  string,
+  ReadonlySet<string>
+> = /*#__PURE__*/ deliveryStepStateSets();
+
+function deliveryStepStateSets(): ReadonlyMap<string, ReadonlySet<string>> {
+  return new Map(
+    Object.entries(DELIVERY_STEP_STATES).map(([step, states]) => [step, new Set<string>(states)]),
+  );
+}
 
 // A delivery step admits only its own states: a journey state never rides a review.
 function coherentDeliveryStep(value: Readonly<Record<string, unknown>>): boolean {

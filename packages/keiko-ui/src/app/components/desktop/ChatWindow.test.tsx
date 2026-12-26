@@ -7668,6 +7668,290 @@ describe("Keiko's note travels with an answer handed to a coding task", () => {
   });
 });
 
+// #4885: an answer the model cut at its length limit stays, says so, and can be continued.
+describe("The note under an answer cut at the length limit", () => {
+  const PART = "one, two, three";
+  const catalog = OPTIONAL_WIDGET_EN_MESSAGES as Readonly<Record<string, string>>;
+  const title = catalog["chat.answerCut.length.title"] ?? "";
+  const continueName = catalog["chat.answerCut.continue"] ?? "";
+  const note = `${catalog["chat.claimNotice.label"] ?? ""}: ${title}. ${catalog["chat.answerCut.length.body"] ?? ""}`;
+  function turn(answer: Partial<ChatMessage> = {}): ChatMessage[] {
+    return [
+      makeMessage({
+        id: "u-cut",
+        content: "Count to a thousand",
+        toolTranscript: {
+          schemaVersion: 1,
+          exchanges: [],
+          cutAnswers: [{ reason: "length", answer: chatTurnEndAnswerFingerprint(PART) }],
+        },
+      }),
+      makeMessage({ id: "a-cut", role: "assistant", content: PART, timestamp: 2, ...answer }),
+    ];
+  }
+  function renderChat(
+    messages: ChatMessage[],
+    start = vi.fn(),
+    session: Partial<ChatSessionApi> = {},
+  ): ReturnType<typeof vi.fn> {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    const sendMessage = vi.fn().mockResolvedValue(undefined);
+    render(
+      <I18nProvider>
+        <CodingTaskHandoffProvider value={start}>
+          <ChatSessionProvider
+            value={makeSession({ activeChat: makeChat(), messages, sendMessage, ...session })}
+          >
+            <ChatWindow />
+          </ChatSessionProvider>
+        </CodingTaskHandoffProvider>
+      </I18nProvider>,
+    );
+    return sendMessage;
+  }
+  async function renderCut(
+    messages: ChatMessage[],
+    start = vi.fn(),
+    session: Partial<ChatSessionApi> = {},
+  ): Promise<ReturnType<typeof vi.fn>> {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    const sendMessage = renderChat(messages, start, session);
+    await screen.findByText(/one, two/u);
+    return sendMessage;
+  }
+  afterEach(() => {
+    window.localStorage.removeItem(I18N_STORAGE_KEY);
+  });
+
+  it("continues the answer without sending the composer's attachments", async () => {
+    const sendMessage = await renderCut(turn());
+    fireEvent.click(await screen.findByRole("button", { name: continueName }));
+    expect(sendMessage).toHaveBeenCalledWith({
+      text: catalog["chat.answerCut.continuePrompt"],
+      withoutAttachments: true,
+    });
+    // The pressed button leaves with the send; the keyboard goes on in the composer.
+    expect(screen.getByRole("textbox")).toHaveFocus();
+  });
+
+  it("offers no continuation while a Git comparison is being connected", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    render(
+      <I18nProvider>
+        <ChatSessionProvider value={makeSession({ activeChat: makeChat(), messages: turn() })}>
+          <ChatWindow
+            linkedGitChangeComparisons={[
+              { connectionId: "g-1", baseRef: "main", headRef: "topic", pending: true },
+            ]}
+          />
+        </ChatSessionProvider>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+  });
+
+  // Two turns can overlap: both questions, each with its record, precede both answers.
+  it("marks both of two identical cut answers when one was regenerated", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    const [question, answer] = turn({
+      responseVersion: 2,
+      responseVersions: [{ version: 2, content: PART, timestamp: 2 }],
+    });
+    const other = { ...(question as ChatMessage), id: "u-other" };
+    renderChat([
+      question as ChatMessage,
+      other,
+      answer as ChatMessage,
+      makeMessage({ id: "a-other", role: "assistant", content: PART, timestamp: 3 }),
+    ]);
+    expect(await screen.findAllByText(title)).toHaveLength(2);
+  });
+
+  it("keeps a later finished answer with the same text unmarked", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat([
+      ...turn(),
+      makeMessage({ id: "u-next", content: "Again", timestamp: 3 }),
+      makeMessage({ id: "a-next", role: "assistant", content: PART, timestamp: 4 }),
+    ]);
+    expect(await screen.findAllByText(title)).toHaveLength(1);
+  });
+
+  it("offers no continuation where sources are connected", async () => {
+    await renderCut(turn(), vi.fn(), {
+      activeChat: makeChat({
+        connectedScope: { kind: "files", relativePaths: ["src/a.ts"], connectedAtMs: 1 },
+      }),
+    });
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+  });
+
+  it("offers no continuation once the conversation went on", async () => {
+    await renderCut([
+      ...turn(),
+      makeMessage({ id: "u-next", content: "Thanks", timestamp: 3 }),
+      makeMessage({ id: "a-next", role: "assistant", content: "Gladly.", timestamp: 4 }),
+    ]);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+  });
+
+  it("offers no continuation while a send is running", async () => {
+    await renderCut(turn(), vi.fn(), { sending: true });
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+  });
+
+  it("stays under the answer when a run summary follows it", async () => {
+    const summary = makeMessage({
+      id: "s-cut",
+      role: "system",
+      content: "Run",
+      timestamp: 3,
+      runId: "r-1",
+    });
+    await renderCut([...turn(), summary]);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: continueName })).toBeInTheDocument();
+  });
+
+  it("offers no continuation on an earlier version, and again on the current one", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat(
+      turn({
+        content: PART,
+        responseVersion: 2,
+        responseVersions: [
+          { version: 1, content: PART, timestamp: 2 },
+          { version: 2, content: PART, timestamp: 3, supersedesVersion: 1 },
+        ],
+      }),
+    );
+    const select = await screen.findByRole("combobox", {
+      name: catalog["chat.regenerate.versionSelector"] ?? "",
+    });
+    fireEvent.change(select, { target: { value: "1" } });
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+    fireEvent.change(select, { target: { value: "2" } });
+    expect(screen.getByRole("button", { name: continueName })).toBeInTheDocument();
+  });
+
+  it("marks only the version that was cut, also when it is not the current one", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat(
+      turn({
+        content: "four, five",
+        responseVersion: 2,
+        responseVersions: [
+          { version: 1, content: PART, timestamp: 2 },
+          { version: 2, content: "four, five", timestamp: 3, supersedesVersion: 1 },
+        ],
+      }),
+    );
+    const select = await screen.findByRole("combobox", {
+      name: catalog["chat.regenerate.versionSelector"] ?? "",
+    });
+    expect(screen.queryByText(title)).toBeNull();
+    fireEvent.change(select, { target: { value: "1" } });
+    expect(screen.getByText(title)).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "2" } });
+    expect(screen.queryByText(title)).toBeNull();
+  });
+
+  // Two turns of one chat can overlap: both questions are stored before the cut answer.
+  it("marks a cut answer that follows a later question, and hands its question over", async () => {
+    const [question, answer] = turn({ canonicalTurnRef: "turn-1" });
+    const own = { ...(question as ChatMessage), canonicalTurnRef: "turn-1" };
+    const later = makeMessage({ id: "u-later", content: "And then?", timestamp: 1 });
+    const start = vi.fn();
+    await renderCut([own, later, answer as ChatMessage], start);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: catalog["chat.answer.startCodingTask"] ?? "" }),
+    );
+    expect(start.mock.calls[0]?.[1]).toMatchObject({ turnUserMessageId: "u-cut" });
+  });
+
+  it("names no other turn's question on a handoff", async () => {
+    const [question] = turn();
+    const own = makeMessage({ id: "u-own", content: "First", canonicalTurnRef: "turn-1" });
+    const answer = makeMessage({
+      id: "a-own",
+      role: "assistant",
+      content: "Finished.",
+      timestamp: 3,
+      canonicalTurnRef: "turn-1",
+    });
+    const start = vi.fn();
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat([own, { ...(question as ChatMessage), canonicalTurnRef: "turn-2" }, answer], start);
+    fireEvent.click(
+      await screen.findByRole("button", { name: catalog["chat.answer.startCodingTask"] ?? "" }),
+    );
+    expect(start.mock.calls[0]?.[1]).not.toHaveProperty("turnUserMessageId");
+  });
+
+  it("keeps the note on versions recorded on two different questions", async () => {
+    const [question, answer] = turn({
+      responseVersion: 2,
+      responseVersions: [
+        { version: 1, content: PART, timestamp: 2 },
+        { version: 2, content: "four, five", timestamp: 3, supersedesVersion: 1 },
+      ],
+      content: "four, five",
+    });
+    const later = makeMessage({
+      id: "u-later",
+      content: "And then?",
+      timestamp: 1,
+      toolTranscript: {
+        schemaVersion: 1,
+        exchanges: [],
+        cutAnswers: [{ reason: "length", answer: chatTurnEndAnswerFingerprint("four, five") }],
+      },
+    });
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat([question as ChatMessage, later, answer as ChatMessage]);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    fireEvent.change(
+      screen.getByRole("combobox", { name: catalog["chat.regenerate.versionSelector"] ?? "" }),
+      { target: { value: "1" } },
+    );
+    expect(screen.getByText(title)).toBeInTheDocument();
+  });
+
+  it("keeps the turn's id on the handoff of a regenerated answer", async () => {
+    const start = vi.fn();
+    await renderCut(
+      turn({
+        responseVersion: 2,
+        responseVersions: [
+          { version: 1, content: "First.", timestamp: 2 },
+          { version: 2, content: PART, timestamp: 3, supersedesVersion: 1 },
+        ],
+      }),
+      start,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: catalog["chat.answer.startCodingTask"] ?? "" }),
+    );
+    expect(start.mock.calls[0]?.[1]).toMatchObject({ version: 2, turnUserMessageId: "u-cut" });
+  });
+
+  it("carries the note into a task handed to coding", async () => {
+    const start = vi.fn();
+    await renderCut(turn(), start);
+    fireEvent.click(
+      screen.getByRole("button", { name: catalog["chat.answer.startCodingTask"] ?? "" }),
+    );
+    expect(start.mock.calls[0]?.[0]).toBe(`${PART}\n\n${note}`);
+  });
+});
+
 // #4355: a turn that ended early states WHY and WHAT as closed facts with the stored turn; the Chat
 // words the ending from its catalog in the person's language. The stored English answer stays the
 // fallback for exports, history and a turn stored without the facts.

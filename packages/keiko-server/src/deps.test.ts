@@ -1,3 +1,4 @@
+import { installationDenialCause } from "./launch-directory.js";
 import {
   chatAuthorityFixture,
   CHAT_AUTHORITY_TEST_NOW,
@@ -11,6 +12,8 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  unlinkSync,
+  symlinkSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -43,6 +46,7 @@ import { DEFAULT_CONTEXT_PROFILE } from "@oscharko-dev/keiko-contracts/runtime/c
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { composeCodingContextConnectors } from "./coding-context/codingContextRoutes.js";
 import { gitHubCodeContextPortFor } from "./coding-context/githubIssueReaderAuthorization.js";
+import * as gatewayCache from "./gateway-instance-cache.js";
 import * as draftDeliveryComposition from "./coding-runtime/productionDraftDeliveryDependencies.js";
 import * as codingIssueIntake from "./coding-context/codingRuntimeIssueIntake.js";
 import {
@@ -2555,6 +2559,94 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       }
     });
   }
+
+  // #4847: the UI data folder of an explicit `--ui-db` holds more than the database (the gateway
+  // configuration and managed checkouts), so the folder and everything in it is Keiko's own.
+  it("names the folder of an explicit UI database as a data folder", async () => {
+    const data = realpathSync(tmp("db-folder-"));
+    mkdirSync(join(data, "nested"));
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-folder-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-folder-") },
+      uiDbPath: join(data, "keiko-ui.db"),
+    });
+
+    try {
+      expect(installationDenialCause(data)).toBe("keiko-data-folder");
+      expect(installationDenialCause(join(data, "nested"))).toBe("keiko-data-folder");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("keeps the learned reasoning demands beside the UI database", async () => {
+    const configured = vi
+      .spyOn(gatewayCache, "configureReasoningDemands")
+      .mockImplementation(() => undefined);
+    const state = tmp("db-demands-");
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-demands-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-demands-") },
+      uiDbPath: join(state, "keiko-ui.db"),
+    });
+    try {
+      const deployment = "a".repeat(64);
+      configured.mock.calls[0]?.[0].add(deployment);
+      const file = join(state, "reasoning-demands.json");
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([deployment]);
+      expect(configured).toHaveBeenCalledOnce();
+    } finally {
+      configured.mockRestore();
+      await deps.dispose?.();
+    }
+  });
+
+  it("keeps refusing what a linked data folder pointed to at startup", async () => {
+    const root = realpathSync(tmp("db-linked-"));
+    const first = join(root, "first");
+    const second = join(root, "second");
+    const link = join(root, "memory-link");
+    for (const folder of [first, second]) mkdirSync(folder);
+    symlinkSync(first, link, "junction");
+    vi.stubEnv("KEIKO_MEMORY_DIR", link);
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-linked-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-linked-") },
+      uiDbPath: join(tmp("db-db-linked-"), "keiko-ui.db"),
+    });
+
+    try {
+      // Re-pointed before the first root check: only the composition has seen the first target.
+      unlinkSync(link);
+      symlinkSync(second, link, "junction");
+      expect(installationDenialCause(first)).toBe("keiko-data-folder");
+      expect(installationDenialCause(second)).toBe("keiko-data-folder");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("does not turn the home folder into a data folder when the UI database lies in it", async () => {
+    const home = realpathSync(tmp("db-home-"));
+    mkdirSync(join(home, "work"));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-home-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-home-") },
+      uiDbPath: join(home, "keiko-ui.db"),
+    });
+
+    try {
+      expect(installationDenialCause(join(home, "work"))).toBeUndefined();
+    } finally {
+      await deps.dispose?.();
+    }
+  });
 
   // ADR-0121 D9: a Keiko that runs inside its own program folder (folder packages, managed portable
   // launch) holds program files and, in a team package, the gateway token; it starts with no

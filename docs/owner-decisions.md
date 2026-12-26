@@ -554,7 +554,8 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
 
 No surface (Coding Workbench, Chat, Files, Git, tools, defaults, restore) uses Keiko's own program
 folder, an installation payload, its runtime state directory (`KEIKO_STATE_DIR`, else `<launch
-folder>/.keiko`), its UI data folder (`KEIKO_UI_DATA_DIR`, else `~/.keiko`) or a configured
+folder>/.keiko`), its UI data folder (`KEIKO_UI_DATA_DIR`, else `~/.keiko`), the folder of the UI
+database (`--ui-db`; not when it is the home folder or holds it) or a configured
 `KEIKO_MEMORY_DIR` as a workspace root or write target, nor any folder that lies inside one or holds
 one. The one exception is a folder that holds Keiko's data only inside a `.keiko` folder (the
 default of `keiko start` in a project or in a package of a larger repository): the folder stays
@@ -570,3 +571,12 @@ path (#4847, ADR-0121 D9).
   folder); only a clone parent inside a data folder is refused.
 - A first start without a model or repository shows calm setup hints with direct actions; red stays
   for real failures (#4848).
+
+## Keiko uses only a state folder it can vouch for (2026-12-25)
+
+A `.keiko` folder can arrive with a cloned repository or an unpacked archive. A command takes the start folder's `.keiko` as its state folder only
+when this computer's profile lists it, when Keiko made it itself before the command ran, when it lies in the
+home or desktop-shortcut folder, or when the person says so (a question on a terminal, or
+`--trust-folder`). Without a terminal the command stops and the folder is neither read nor changed.
+A linked `.keiko` is refused. A folder named with `--state-dir` or `KEIKO_STATE_DIR` is the person's
+choice (ADR-0024, 2026-12-25).

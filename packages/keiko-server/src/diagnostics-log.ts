@@ -833,6 +833,12 @@ const WORKBENCH_DIAGNOSTIC_SUMMARIES = [
   // distinguishes a known absence from an OS refusal without recording a path or process text.
   "secure-read-contained",
   "windows-program-probe",
+  // A file an edit ask names could not be read, so nobody can tell whether it is still the one the
+  // edit was computed from; the edit is refused. The closed error class says why it was unreadable.
+  "native-edit-base-unreadable",
+  // The waiting changes filled their room: the new ask kept its facts without its change, and its
+  // card can only be denied.
+  "approval-change-over-budget",
 ] as const;
 
 // Compatibility summaries are accepted only by exact match. Existing producers may still supply

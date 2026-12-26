@@ -17,6 +17,7 @@ import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
 // this proves the component and API module agree with each other, not the server's registration.
 vi.mock("@/lib/coding-app-session-client", () => ({
   codingAppSessionPairingSettled: vi.fn(() => Promise.resolve(true)),
+  useCodingAppSessionRedemptions: (): number => 0,
 }));
 vi.mock("@/lib/http", () => ({ bffFetchJson: vi.fn() }));
 vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));

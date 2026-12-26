@@ -1,9 +1,12 @@
 // Changing the central embedding model (#4821): the target model is embedded into a shadow table
 // while the old vectors keep answering, and one transaction moves every ready pod at once.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { persistChunkIndexedText } from "./indexing/chunk-indexed-text-persist.js";
+import { createEncryptedContentCipher } from "./store-content-cipher.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
+  ChunkId,
   EmbeddingModelIdentity,
   KnowledgeCapsuleId,
   KnowledgeSourceId,
@@ -346,15 +349,15 @@ describe("central embedding-model migration (#4821)", () => {
     const store = await twoPodStoreWithMigration();
     dropOneShadowRowOf(store);
 
-    expect(reopenChangedPods(store, { finalRound: false })).toBe(1);
+    expect(reopenChangedPods(store, { finalRound: false })).toHaveLength(1);
     expect(listEmbeddingMigrationPods(store)[0]).toMatchObject({ state: "pending" });
     await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
-    expect(reopenChangedPods(store, { finalRound: false })).toBe(0);
+    expect(reopenChangedPods(store, { finalRound: false })).toHaveLength(0);
     expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, movedPodCount: 1 });
 
     const again = await twoPodStoreWithMigration();
     dropOneShadowRowOf(again);
-    expect(reopenChangedPods(again, { finalRound: true })).toBe(1);
+    expect(reopenChangedPods(again, { finalRound: true })).toHaveLength(1);
     expect(listEmbeddingMigrationPods(again)[0]).toMatchObject({
       state: "failed",
       errorCode: "changed-during-migration",
@@ -445,7 +448,10 @@ describe("central embedding-model migration (#4821)", () => {
     expect(listEmbeddingMigrationPods(store)).toEqual([]);
   });
 
-  it("re-embeds every chosen pod again on a retry, so no stale shadow can reach the cutover", async () => {
+  // A restart or a failed pod must not cost the finished work again: a retry to the very same target
+  // sends only the passages that have no vector yet. A changed text drops its vector by trigger, and
+  // another target drops all of them, so no stale vector reaches the cutover.
+  it("keeps the finished vectors on a retry to the same target and sends only the rest", async () => {
     const store = await twoPodStore();
     adoptActiveCentralEmbedding(store, DEFAULT_EMBEDDING);
     const both = [
@@ -454,15 +460,145 @@ describe("central embedding-model migration (#4821)", () => {
     ];
     startEmbeddingMigration(store, TARGET, both);
     await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
-    const refusing = adapterFor(TARGET, () => ({ ok: false, kind: "unsupported-model" }));
-    await reembedPodIntoShadow(store, POD_B, options(refusing));
+    const finished = count(store, SHADOW, POD_A);
+    store._internal.db
+      .prepare(
+        "UPDATE chunks SET context_prefix = 'rewritten' WHERE rowid = (SELECT MIN(rowid) FROM chunks WHERE capsule_id = :c)",
+      )
+      .run({ c: String(POD_A) });
 
     startEmbeddingMigration(store, TARGET, both);
+    const sent: string[] = [];
+    const recording = adapterFor(TARGET, (inputs) => {
+      sent.push(...inputs);
+      return undefined;
+    });
+    const settled = await reembedPodIntoShadow(store, POD_A, options(recording));
 
-    for (const pod of listEmbeddingMigrationPods(store)) {
-      expect(pod).toMatchObject({ state: "pending", embeddedCount: 0 });
-    }
+    expect(sent).toHaveLength(1);
+    expect(settled).toMatchObject({ state: "ready", embeddedCount: finished });
+  });
+
+  it("drops the finished vectors of a pod the retry leaves as it is", async () => {
+    const store = await twoPodStoreWithMigration();
+    expect(count(store, SHADOW, POD_A)).toBeGreaterThan(0);
+
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "leave" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+
     expect(count(store, SHADOW, POD_A)).toBe(0);
+  });
+
+  // Two processes can share one store: another one records its own change while a request of this
+  // run is open, and the late vectors must not land in the table that now belongs to that change.
+  it("writes no vector once another target is recorded", async () => {
+    const store = await twoPodStore();
+    const choices = [
+      { capsuleId: POD_A, choice: "reindex" as const },
+      { capsuleId: POD_B, choice: "leave" as const },
+    ];
+    startEmbeddingMigration(store, TARGET, choices);
+    const overtaken = adapterFor(TARGET, () => {
+      startEmbeddingMigration(store, { ...TARGET, modelRevision: "other" }, choices);
+      return undefined;
+    });
+
+    await reembedPodIntoShadow(store, POD_A, options(overtaken));
+
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+  });
+
+  it("writes no vector once the change was discarded while its request was open", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [{ capsuleId: POD_A, choice: "reindex" }]);
+    let discarded = 0;
+    const adapter = adapterFor(TARGET, () => {
+      discarded += 1;
+      cancelEmbeddingMigration(store);
+      return undefined;
+    });
+
+    await reembedPodIntoShadow(store, POD_A, options(adapter));
+
+    expect(discarded).toBeGreaterThan(0);
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+  });
+
+  it("embeds nothing for a change another run recorded", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(
+      store,
+      TARGET,
+      [
+        { capsuleId: POD_A, choice: "reindex" },
+        { capsuleId: POD_B, choice: "leave" },
+      ],
+      "run-new",
+    );
+
+    const settled = await reembedPodIntoShadow(
+      store,
+      POD_A,
+      options(adapterFor(TARGET), { runId: "run-old" }),
+    );
+
+    expect(settled).toBeUndefined();
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+  });
+
+  it("drops shadow rows that no migration record explains", async () => {
+    const store = await twoPodStoreWithMigration();
+    store._internal.db.prepare("DELETE FROM schema_meta WHERE key LIKE '%target%'").run();
+    expect(readEmbeddingMigrationTarget(store)).toBeUndefined();
+
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+  });
+
+  // Ended between the last pod and the cutover: without a reason nothing would say why the change is
+  // still open.
+  it("gives ready pods the reason when nothing else explains why the change is open", async () => {
+    const store = await twoPodStoreWithMigration();
+
+    expect(settleInterruptedEmbeddingMigration(store, "target-changed")).toEqual([
+      expect.objectContaining({ capsuleId: POD_A, errorCode: "target-changed" }),
+    ]);
+    expect(count(store, SHADOW, POD_A)).toBeGreaterThan(0);
+  });
+
+  it("finishes a pod another process called interrupted, also in the last round", async () => {
+    const store = await twoPodStoreWithMigration();
+    settleInterruptedEmbeddingMigration(store);
+
+    expect(reopenChangedPods(store, { finalRound: true })).toHaveLength(0);
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true });
+  });
+
+  it("embeds further what was still missing when another process called it interrupted", async () => {
+    const store = await twoPodStoreWithMigration();
+    dropOneShadowRowOf(store);
+    settleInterruptedEmbeddingMigration(store);
+
+    expect(reopenChangedPods(store, { finalRound: false })).toHaveLength(1);
+    const settled = await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(settled).toMatchObject({ state: "ready" });
+  });
+
+  it("names the pod as changed when passages are still missing in the last round", async () => {
+    const store = await twoPodStoreWithMigration();
+    dropOneShadowRowOf(store);
+    settleInterruptedEmbeddingMigration(store);
+
+    expect(reopenChangedPods(store, { finalRound: true })).toHaveLength(1);
+    expect(listEmbeddingMigrationPods(store)).toContainEqual(
+      expect.objectContaining({ state: "failed", errorCode: "changed-during-migration" }),
+    );
   });
 
   it("re-indexes a pod left behind by an earlier change onto the active model", async () => {
@@ -530,13 +666,13 @@ describe("central embedding-model migration (#4821)", () => {
       { capsuleId: POD_B, choice: "leave" },
     ]);
 
-    expect(settleInterruptedEmbeddingMigration(store)).toBe(1);
+    expect(settleInterruptedEmbeddingMigration(store)).toHaveLength(1);
     expect(listEmbeddingMigrationPods(store)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ capsuleId: POD_A, state: "failed", errorCode: "interrupted" }),
       ]),
     );
-    expect(settleInterruptedEmbeddingMigration(store)).toBe(0);
+    expect(settleInterruptedEmbeddingMigration(store)).toHaveLength(0);
   });
 
   // CodeRabbit on #4888: the text-change trigger scanned every outstanding shadow vector.
@@ -652,14 +788,184 @@ describe("central embedding-model migration (#4821)", () => {
 
   it("reopens a pod whose indexed text changed in place after its shadow re-embed", async () => {
     const store = await twoPodStoreWithMigration();
-    expect(reopenChangedPods(store, { finalRound: false })).toBe(0);
+    expect(reopenChangedPods(store, { finalRound: false })).toHaveLength(0);
     store._internal.db
       .prepare(
         "UPDATE chunks SET context_prefix = 'rewritten' WHERE rowid = (SELECT MIN(rowid) FROM chunks WHERE capsule_id = :c)",
       )
       .run({ c: String(POD_A) });
 
-    expect(reopenChangedPods(store, { finalRound: false })).toBe(1);
+    expect(reopenChangedPods(store, { finalRound: false })).toHaveLength(1);
     expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
+  });
+
+  // Without the write lock from the start, the other connection's write lands between this one's
+  // read and its first write, which then ends with a raw database error.
+  it("takes the write lock before it reads, so no other connection overtakes it", async () => {
+    const store = await twoPodStoreWithMigration();
+    const other = secondConnection(store);
+    cleanups.unshift(() => {
+      other.close();
+    });
+    other._internal.db.exec("PRAGMA busy_timeout = 0");
+    const db = store._internal.db;
+    const exec = db.exec.bind(db);
+    const otherWrites: string[] = [];
+    const spy = vi.spyOn(db, "exec").mockImplementation((sql) => {
+      if (sql === "DELETE FROM vectors_shadow") {
+        try {
+          writeMeta(other._internal.db, "test:other-writer", {});
+          otherWrites.push("written");
+        } catch {
+          otherWrites.push("refused");
+        }
+      }
+      exec(sql);
+    });
+    cleanups.unshift(() => {
+      spy.mockRestore();
+    });
+
+    expect(() => cancelEmbeddingMigration(store)).not.toThrow();
+    expect(otherWrites).toEqual(["refused"]);
+  });
+
+  it("leaves a failed pod pending on a retry, with the passages it had finished", async () => {
+    const store = await twoPodStore();
+    const choices = [{ capsuleId: POD_A, choice: "reindex" as const }];
+    startEmbeddingMigration(store, TARGET, choices);
+    let requests = 0;
+    const failingSecond = adapterFor(TARGET, () =>
+      (requests += 1) > 1 ? { ok: false, kind: "unsupported-model" } : undefined,
+    );
+    const failed = await reembedPodIntoShadow(
+      store,
+      POD_A,
+      options(failingSecond, { batchSize: 1 }),
+    );
+    expect(failed).toMatchObject({ state: "failed", embeddedCount: 1 });
+
+    startEmbeddingMigration(store, TARGET, choices);
+
+    const [pod] = listEmbeddingMigrationPods(store);
+    expect(pod).toMatchObject({ state: "pending", chunkCount: 2, embeddedCount: 1 });
+    expect(pod?.errorCode).toBeUndefined();
+  });
+
+  it("writes no pod record when an overtaken run's embedding throws", async () => {
+    const store = await twoPodStore();
+    const choices = [{ capsuleId: POD_A, choice: "reindex" as const }];
+    startEmbeddingMigration(store, TARGET, choices, "run-old");
+    const overtaken = adapterFor(TARGET, () => {
+      startEmbeddingMigration(store, TARGET, choices, "run-new");
+      throw new TypeError("embedding transport exploded");
+    });
+
+    await expect(
+      reembedPodIntoShadow(store, POD_A, options(overtaken, { runId: "run-old" })),
+    ).rejects.toThrow("embedding transport exploded");
+
+    const [pod] = listEmbeddingMigrationPods(store);
+    expect(pod).toMatchObject({ state: "pending" });
+    expect(pod?.errorCode).toBeUndefined();
+  });
+
+  it("fails the pod when the embedding of the run that owns the change throws", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [{ capsuleId: POD_A, choice: "reindex" }], "run-own");
+    const broken = adapterFor(TARGET, () => {
+      throw new TypeError("embedding transport exploded");
+    });
+
+    await expect(
+      reembedPodIntoShadow(store, POD_A, options(broken, { runId: "run-own" })),
+    ).rejects.toThrow("embedding transport exploded");
+
+    expect(listEmbeddingMigrationPods(store)[0]).toMatchObject({
+      state: "failed",
+      errorCode: "unexpected",
+    });
+  });
+
+  // Encryption seals the same text differently every time, so only the writer can tell an unchanged
+  // rewrite from a changed one.
+  it("keeps the shadow vector when the same indexed text is persisted again, although sealing changes its bytes", async () => {
+    const store = await twoPodStore();
+    const { db } = store._internal;
+    const cipher = createEncryptedContentCipher(new Uint8Array(32).fill(7));
+    const chunk = db
+      .prepare("SELECT id FROM chunks WHERE capsule_id = :c ORDER BY document_id, order_index")
+      .get({ c: String(POD_A) }) as { readonly id: ChunkId };
+    const row = {
+      capsuleId: POD_A,
+      chunkId: chunk.id,
+      contextualRetrievalKey: "key-1",
+      contextPrefix: "where the passage stands",
+      augmentedText: "where the passage stands: the passage",
+      contextStatus: "generated",
+      updatedAt: 1,
+    } as const;
+    // The fixture wrote this chunk in the clear; an encrypted store holds sealed columns only.
+    db.prepare("UPDATE chunks SET augmented_text = NULL, context_prefix = NULL WHERE id = :id").run(
+      {
+        id: chunk.id,
+      },
+    );
+    persistChunkIndexedText(db, cipher, row);
+    startEmbeddingMigration(store, TARGET, [{ capsuleId: POD_A, choice: "reindex" }]);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    const embedded = count(store, SHADOW, POD_A);
+
+    persistChunkIndexedText(db, cipher, { ...row, contextualRetrievalKey: "key-2", updatedAt: 2 });
+
+    expect(count(store, SHADOW, POD_A)).toBe(embedded);
+    expect(
+      db
+        .prepare(
+          "SELECT contextual_retrieval_key AS k, context_updated_at AS at FROM chunks WHERE id = :id",
+        )
+        .get({ id: chunk.id }),
+    ).toEqual({ k: "key-2", at: 2 });
+
+    // Each changed column alone makes the shadow vector stale.
+    persistChunkIndexedText(db, cipher, { ...row, contextPrefix: "moved to another heading" });
+    expect(count(store, SHADOW, POD_A)).toBe(embedded - 1);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    reopenChangedPods(store, { finalRound: false });
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(count(store, SHADOW, POD_A)).toBe(embedded);
+    persistChunkIndexedText(db, cipher, {
+      ...row,
+      contextPrefix: "moved to another heading",
+      augmentedText: "a changed passage",
+    });
+    expect(count(store, SHADOW, POD_A)).toBe(embedded - 1);
+  });
+
+  it("overwrites a stored column that can no longer be opened while no shadow vector exists", async () => {
+    const store = await twoPodStore();
+    const { db } = store._internal;
+    const cipher = createEncryptedContentCipher(new Uint8Array(32).fill(7));
+    const chunk = db
+      .prepare("SELECT id FROM chunks WHERE capsule_id = :c ORDER BY document_id, order_index")
+      .get({ c: String(POD_A) }) as { readonly id: ChunkId };
+    db.prepare("UPDATE chunks SET augmented_text = 'not sealed' WHERE id = :id").run({
+      id: chunk.id,
+    });
+
+    persistChunkIndexedText(db, cipher, {
+      capsuleId: POD_A,
+      chunkId: chunk.id,
+      contextualRetrievalKey: "key-1",
+      contextPrefix: null,
+      augmentedText: "the passage",
+      contextStatus: "generated",
+      updatedAt: 1,
+    });
+
+    const stored = db.prepare("SELECT augmented_text AS t FROM chunks WHERE id = :id").get({
+      id: chunk.id,
+    }) as { readonly t: string };
+    expect(cipher.openText(stored.t)).toBe("the passage");
   });
 });

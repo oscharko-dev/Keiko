@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode, RefObject } from "react";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import type { ChatConnectorSelection } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -754,6 +754,10 @@ async function renderMounted(): Promise<void> {
   await waitFor(() => expect(mocks.state.workspaceOptions).toBeDefined());
 }
 
+// The shell's standing live region repeats a waiting notice for screen readers. A text query here
+// means the visible notice.
+configure({ defaultIgnore: 'script, style, [data-testid="app-announcer-polite"]' });
+
 describe("AppShell grounding connections", () => {
   beforeAll((): void => {
     originalDialogShowModal = installDialogMethod("showModal", mocks.dialogShowModal);
@@ -912,6 +916,13 @@ describe("AppShell grounding connections", () => {
           }),
         );
       expect(mocks.connectGitChangeToChat).toHaveBeenCalledOnce();
+      // The warning this step raised itself stays, also when the step is accepted.
+      await waitFor(() => {
+        expect(document.querySelector("[data-connection-notice]")).toHaveAttribute(
+          "data-tone",
+          "warn",
+        );
+      });
     },
   );
 
@@ -1549,8 +1560,8 @@ describe("AppShell grounding connections", () => {
       mocks.updateChatConnectedScopes.mock.calls[0]?.[3],
     );
     // The app-level announcer mounts a permanent (empty) role="alert" region, so scope the
-    // "no notice" assertion to the inline source-limit alert specifically.
-    expect(document.querySelector(".source-limit-alert")).toBeNull();
+    // "no notice" assertion to the connection notice specifically.
+    expect(document.querySelector("[data-connection-notice]")).toBeNull();
   });
 
   it("reports a redacted client diagnostic when grounding persistence fails", async (): Promise<void> => {
@@ -2569,7 +2580,9 @@ describe("AppShell grounding connections", () => {
     const stack = sourceNotice.closest(`.${appShellStyles.cmpNoticeRow}`);
     expect(stack).not.toBeNull();
     expect(globalNotice.closest(`.${appShellStyles.cmpNoticeRow}`)).toBe(stack);
-    expect(stack?.querySelectorAll("[role='alert']")).toHaveLength(2);
+    // Only the failure announces as an alert; the limit waits on the person.
+    expect(stack?.querySelectorAll("[role='alert']")).toHaveLength(1);
+    expect(sourceNotice.closest("[data-connection-notice]")).toHaveAttribute("data-tone", "warn");
     await userEvent.click(screen.getByRole("button", { name: "Dismiss workspace notice" }));
     expect(sourceNotice).not.toBeInTheDocument();
     expect(globalNotice).toBeVisible();
@@ -2605,9 +2618,10 @@ describe("AppShell grounding connections", () => {
 
     expect(accepted).toBe(false);
     expect(mocks.updateChatLocalKnowledgeScopes).not.toHaveBeenCalled();
-    // Scope to the inline source-limit alert (the always-mounted announcer also carries role="alert").
+    // A limit the person can act on waits on them: it is not a failure (messages.html#mapping).
     const notice = await screen.findByText(/already has 16 of 16 connected sources/u);
-    expect(notice.closest(".source-limit-alert")).toHaveAttribute("role", "alert");
+    expect(notice.closest("[data-connection-notice]")).toHaveAttribute("data-tone", "warn");
+    expect(notice.closest('[role="alert"]')).toBeNull();
   });
 
   it("lets the user dismiss the inline source-limit notice", async () => {
@@ -2631,12 +2645,17 @@ describe("AppShell grounding connections", () => {
     });
 
     const notice = await screen.findByText(/already has 16 of 16 connected sources/u);
-    expect(notice.closest(".source-limit-alert")).toHaveAttribute("role", "alert");
+    expect(notice.closest("[data-connection-notice]")).toHaveAttribute("data-tone", "warn");
+    expect(notice.closest('[role="alert"]')).toBeNull();
+    // Spoken by the standing live region: a region that mounts filled is often not announced.
+    expect(screen.getByTestId("app-announcer-polite")).toHaveTextContent(
+      "Source limit reached This chat already has 16 of 16 connected sources.",
+    );
 
     await user.click(screen.getByRole("button", { name: "Dismiss workspace notice" }));
 
     await waitFor(() => {
-      expect(document.querySelector(".source-limit-alert")).toBeNull();
+      expect(document.querySelector("[data-connection-notice]")).toBeNull();
     });
   });
 
@@ -2650,7 +2669,98 @@ describe("AppShell grounding connections", () => {
     const notice = await screen.findByText(
       `The workspace already has ${String(MAX_WORKSPACE_WINDOWS)} open windows. Close a window and try again.`,
     );
-    expect(notice.closest(".source-limit-alert")).toHaveAttribute("role", "alert");
+    expect(notice.closest("[data-connection-notice]")).toHaveAttribute("data-tone", "warn");
+    expect(notice.closest('[role="alert"]')).toBeNull();
+  });
+
+  it("keeps a full-workspace notice until a window is free, however long that takes", async () => {
+    const open = (count: number): void => {
+      mocks.state.workspaceResult = {
+        ...(mocks.state.workspaceResult as UseWorkspaceResult),
+        wins: Array.from({ length: count }, (_, index) => win("chat", {}, `chat-${String(index)}`)),
+      };
+    };
+    open(2);
+    const view = render(<AppShell />);
+    await screen.findByTestId("workspace");
+    await waitFor(() => expect(mocks.state.workspaceOptions).toBeDefined());
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        mocks.state.workspaceOptions?.onWindowLimitReached?.(2);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+      });
+      expect(document.querySelector("[data-connection-notice]")).not.toBeNull();
+
+      open(1);
+      view.rerender(<AppShell />);
+
+      expect(document.querySelector("[data-connection-notice]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["source", "comparison"] as const)(
+    "drops a notice once a step succeeds: %s",
+    async (step) => {
+      const connected = chat({
+        connectedScopes: [fileScope("/repo")],
+        localKnowledgeScopes: [capsuleScope("connected-source")],
+      });
+      mocks.state.session = {
+        ...mocks.state.session!,
+        activeChat: connected,
+        chats: [connected],
+      };
+      mocks.connectGitChangeToChat.mockResolvedValue({
+        status: "connected",
+        scope: gitScope(),
+        chat: chat({ gitChangeScopes: [gitScope()], updatedAt: 4 }),
+      });
+      await renderMounted();
+      const run = async (): Promise<unknown> =>
+        step === "source"
+          ? mocks.state.workspaceOptions?.onScopeBind?.("chat-window", fileScope("/repo"))
+          : mocks.state.workspaceOptions?.onGitChangeBind?.("chat-window", {
+              baseRef: "dev",
+              headRef: "feature",
+            });
+      act(() => {
+        mocks.state.workspaceOptions?.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+      });
+      await waitFor(() => {
+        expect(document.querySelector("[data-connection-notice]")).not.toBeNull();
+      });
+
+      await act(async () => {
+        await run();
+      });
+
+      expect(document.querySelector("[data-connection-notice]")).toBeNull();
+    },
+  );
+
+  it("drops a notice once a connector step finds its source already connected", async () => {
+    const source = capsuleScope("connected-source");
+    const initial = chat({ localKnowledgeScopes: [source] });
+    mocks.state.session = { ...mocks.state.session!, activeChat: initial, chats: [initial] };
+    await renderMounted();
+    act(() => {
+      mocks.state.workspaceOptions?.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+    });
+    await waitFor(() => {
+      expect(document.querySelector("[data-connection-notice]")).not.toBeNull();
+    });
+
+    await act(async () => {
+      await mocks.state.workspaceOptions?.onConnectorBind?.("chat-window", source);
+    });
+
+    expect(document.querySelector("[data-connection-notice]")).toBeNull();
+    expect(mocks.updateChatLocalKnowledgeScopes).not.toHaveBeenCalled();
   });
 
   it("lets the user dismiss the missing-ready-chat source connection notice", async () => {
@@ -2674,12 +2784,13 @@ describe("AppShell grounding connections", () => {
 
     expect(accepted).toBe(false);
     const notice = await screen.findByText("Open a ready chat window before connecting a source.");
-    expect(notice.closest(".source-limit-alert")).toHaveAttribute("role", "alert");
+    expect(notice.closest("[data-connection-notice]")).toHaveAttribute("data-tone", "hint");
+    expect(notice.closest('[role="alert"]')).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Dismiss workspace notice" }));
 
     await waitFor(() => {
-      expect(document.querySelector(".source-limit-alert")).toBeNull();
+      expect(document.querySelector("[data-connection-notice]")).toBeNull();
     });
   });
 
@@ -3903,7 +4014,7 @@ describe("AppShell grounding connections", () => {
       keyboardProps?.dispatch?.("workspace.commands");
     });
 
-    expect(screen.getByTestId("command-palette")).toBeInTheDocument();
+    expect(await screen.findByTestId("command-palette")).toBeInTheDocument();
   });
 
   it("keeps shell shortcuts inert while a governed modal owns interaction", async () => {

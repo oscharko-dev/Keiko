@@ -11,6 +11,7 @@ import {
   validateCodingWorkbenchRuntimeSnapshot,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
+import { openUnguardedCheckReason } from "./unguardedRunChoice.js";
 import type { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
 import {
   retryHasNothingToInherit,
@@ -33,6 +34,7 @@ export interface AuxiliaryEventFacts {
   readonly startingMcpServerCount?: CodingWorkbenchRuntimeEvent["startingMcpServerCount"];
   readonly refusedAgentModelCount?: CodingWorkbenchRuntimeEvent["refusedAgentModelCount"];
   readonly refusedProjectAgents?: CodingWorkbenchRuntimeEvent["refusedProjectAgents"];
+  readonly replacedAgentModels?: CodingWorkbenchRuntimeEvent["replacedAgentModels"];
 }
 
 /** Keep the admission facts server-side. Only forwardedAuxiliaryEventFacts goes on the wire. */
@@ -58,6 +60,7 @@ const FORWARDED_AUXILIARY_FACTS: readonly (keyof AuxiliaryEventFacts)[] = [
   "startingMcpServerCount",
   "refusedAgentModelCount",
   "refusedProjectAgents",
+  "replacedAgentModels",
   "auxiliaryOutcome",
   "contentTrust",
   "verificationSummary",
@@ -131,6 +134,7 @@ export class CodingRuntimeOrchestratorState {
       ...endReasons(snapshot),
       ...admissionFacts(snapshot),
       ...contextUsageProjection(this.deps.contextUsage?.(snapshot.runId)),
+      ...this.deps.eventHub.agentFactsOf(snapshot.runId),
       ...this.stateBoundDetail(snapshot),
       ...snapshotDetail(snapshot),
     };
@@ -277,6 +281,7 @@ function endReasons(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
       ? { verificationGapDetail: snapshot.verificationGapDetail }
       : {}),
     ...(snapshot.stopCause ? { stopCause: snapshot.stopCause } : {}),
+    ...(snapshot.noToolsUsed ? { noToolsUsed: true as const } : {}),
   };
 }
 
@@ -291,7 +296,9 @@ function endNote(
 }
 
 function guardMarkers(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
+  const unprotectedCheck = openUnguardedCheckReason(snapshot.runId);
   return {
+    ...(unprotectedCheck === undefined ? {} : { unprotectedCheck }),
     ...(snapshot.processGuardUnavailable === true ? { processGuardUnavailable: true } : {}),
     ...(snapshot.windowsProcessTracking === true ? { windowsProcessTracking: true } : {}),
     ...(snapshot.processGuardUnanswered === true ? { processGuardUnanswered: true } : {}),
