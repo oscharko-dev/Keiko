@@ -88,9 +88,10 @@ describe("patch note groups", () => {
     fireEvent.click(await screen.findByText("Patch notes"));
     fireEvent.click(screen.getByRole("button", { name: /Other changes/u }));
     expect(screen.getByText("A preface entry")).toBeVisible();
+    expect(screen.getByText("A preface entry").closest("ul")).toHaveAttribute("lang", "en");
   });
 
-  it("offers no version link for a tag that is no product version", async () => {
+  it("offers no version link for a target version that is no product version", async () => {
     showReleaseNotes({
       ...REPORT,
       releaseMetadataStatus: "live",

@@ -10,6 +10,12 @@ function withCode(code: unknown): Error {
 }
 
 describe("installReadFailureKindOf", () => {
+  it("reads the system code of a wrapped error", () => {
+    const cause = Object.assign(new Error("denied"), { code: "EACCES" });
+
+    expect(installReadFailureKindOf(new Error("unsafe", { cause }))).toBe("permission-denied");
+  });
+
   it.each([
     ["a JSON syntax error", new SyntaxError("Unexpected token"), "validation-failed"],
     ["EACCES", withCode("EACCES"), "permission-denied"],

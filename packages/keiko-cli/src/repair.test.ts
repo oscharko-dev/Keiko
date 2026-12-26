@@ -1,3 +1,4 @@
+import { writeFailedRegistration } from "./portable-registration.js";
 import {
   chmodSync,
   cpSync,
@@ -2018,5 +2019,28 @@ describe("runRepairCli — runtime state artifacts", () => {
     } finally {
       chmodSync(join(stateDir, "memory"), 0o700);
     }
+  });
+});
+
+describe("runRepairCli — a recorded setup failure", () => {
+  it("prints its reason without control characters", async () => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    writeFailedRegistration(
+      "linux-x64",
+      join(root, ".keiko"),
+      new Date("2026-01-01T00:00:00.000Z"),
+      "download",
+    );
+    // A writer stores a reason code; the reader accepts any text a person or program put there.
+    const file = join(root, ".keiko", "portable-install-state.json");
+    const record = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...record, failureReason: "broken\u001b[2Jreason" }));
+
+    const c = makeIo();
+    await runRepairCli(["--dry-run"], c.io, {}, healthyDeps(root));
+
+    expect(c.out()).toContain("previous portable setup failed (broken");
+    expect(c.out()).not.toContain("\u001b");
   });
 });

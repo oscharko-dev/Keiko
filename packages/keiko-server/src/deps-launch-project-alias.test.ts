@@ -136,7 +136,10 @@ describe("launch project recency through directory aliases", () => {
           .filter(({ op }) => op === "project.launch-directory.seeded")
           .at(-1);
         expect(typeof seeded?.correlationId).toBe("string");
-        expect(seeded?.extra).toMatchObject({ outcome: expected.outcome });
+        expect(seeded?.extra).toMatchObject({
+          outcome: expected.outcome,
+          unreadableFolderCount: 0,
+        });
       } finally {
         await second.dispose?.();
       }

@@ -4079,13 +4079,19 @@ function seedLaunchProject(
   explicit: boolean,
   correlationId: string,
 ): ReturnType<UiStore["createProject"]> {
-  const known = explicit ? undefined : findAmbientLaunchProject(store, path);
+  let unreadable = 0;
+  const known = explicit
+    ? undefined
+    : findAmbientLaunchProject(store, path, () => {
+        unreadable += 1;
+      });
   const registers = known === undefined;
   const project = registers ? store.createProject(path, undefined, correlationId) : known;
   logLaunchDirectorySeeded(
     processServerLogSink(),
     correlationId,
     registers ? "registered" : "kept",
+    unreadable,
   );
   return project;
 }

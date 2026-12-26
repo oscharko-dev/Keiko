@@ -884,7 +884,10 @@ function checkPortableManagedInstall(recordResult: PortableRecordResult): CheckR
     return ok("Portable managed install", "no portable-managed install recorded");
   if (record.registration.status === "setup-failed") {
     const reason = record.registration.failureReason ?? "setup-failed";
-    return action("Portable managed install", `previous portable setup failed (${reason})`);
+    return action(
+      "Portable managed install",
+      `previous portable setup failed (${safeForTerminal(reason)})`,
+    );
   }
   if (
     record.managedRoot === undefined ||

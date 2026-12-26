@@ -7,6 +7,7 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  mkdirSync,
 } from "node:fs";
 import { tmpdir, platform as osPlatform } from "node:os";
 import { join } from "node:path";
@@ -269,5 +270,43 @@ describe("upsertEntry / removeEntry / findEntry", () => {
   });
   it("findEntry returns undefined for unknown path", () => {
     expect(findEntry(initial, "/nope")).toBeUndefined();
+  });
+});
+
+describe("an entry whose folder cannot be checked", () => {
+  it.skipIf(osPlatform() === "win32")("is left out without being called tampered", () => {
+    const issues: unknown[] = [];
+    const warnings: string[] = [];
+    const events: unknown[] = [];
+    const home = mkdtempSync(join(tmpdir(), "keiko-launcher-unresolved-"));
+    const unresolved = vi.fn();
+    // A link to itself where the shortcut folder belongs: it can neither be walked nor ruled out.
+    const approved = join(home, ".local", "share", "applications");
+    mkdirSync(join(home, ".local", "share"), { recursive: true });
+    symlinkSync(approved, approved);
+    const entry = {
+      path: join(approved, "Keiko.desktop"),
+      platform: "linux",
+      contentSha256: "0".repeat(64),
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    try {
+      const state = parseState(
+        { version: 1, entries: [entry] },
+        {
+          homedir: home,
+          onUnresolvedEntry: unresolved,
+          onReadIssue: (issue) => issues.push(issue),
+          onWarn: (message) => warnings.push(message),
+          securityLogSink: { write: (event): void => void events.push(event) },
+        },
+      );
+
+      expect(state.entries).toEqual([]);
+      expect(unresolved).toHaveBeenCalledOnce();
+      expect([issues, warnings, events]).toEqual([[], [], []]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

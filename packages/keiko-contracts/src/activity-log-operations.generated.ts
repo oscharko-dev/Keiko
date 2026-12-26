@@ -53340,6 +53340,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["registered", "kept"],
       },
+      unreadableFolderCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
     },
     causal: "correlation",
     lifecycle: "state",

@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { isDenied } from "@oscharko-dev/keiko-workspace";
@@ -107,4 +115,15 @@ it("keeps the same exclusion across complete selected-state removal", async () =
     value: 3,
   });
   expect(existsSync(state)).toBe(false);
+});
+
+it("fails on a state folder it may not look at instead of calling it absent", async () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-ui-guard-"));
+  roots.push(root);
+  const loop = join(root, "loop");
+  symlinkSync(loop, loop);
+
+  await expect(
+    withUiLifecycleGuard(loop, false, (): Promise<number> => Promise.resolve(1), root),
+  ).rejects.toThrow("ELOOP");
 });

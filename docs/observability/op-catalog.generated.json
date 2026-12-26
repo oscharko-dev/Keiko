@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5d3ac8bf400973cc390ae993b9e2c211d28d13174b5a81d88c9871a694d5ee90",
+    "catalogDigest": "efbd13f36b7e3bb49ec83470d94c5fdac464413cc86b7f1e58eab3fc4161ff44",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -2524,7 +2524,7 @@
         "proofIds": ["chat.content-policy.resolved.setting"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/deps-activity.ts:33",
-        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:357"]
+        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:359"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55338,6 +55338,11 @@
             "dataClass": "closed-enum",
             "required": true,
             "values": ["registered", "kept"]
+          },
+          "unreadableFolderCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
           }
         },
         "causal": "correlation",
@@ -55347,7 +55352,7 @@
         "proofIds": ["project.launch-directory.seeded.outcome"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/deps-activity.ts:308",
-        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:340"]
+        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:342"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -62231,7 +62236,7 @@
         "proofIds": ["server.runtime.shutdown.lifecycle"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/deps-activity.ts:142",
-        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:451"]
+        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:453"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -65239,7 +65244,7 @@
         "failureClasses": ["task-workspace-manifest-reconnect"],
         "proofIds": ["task-workspace.manifest.reconnected.trust-revoked"],
         "registrationSite": "packages/keiko-server/src/deps-activity.ts:127",
-        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:434"]
+        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:436"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -65273,7 +65278,7 @@
         "failureClasses": ["task-workspace-root-identity-released"],
         "proofIds": ["task-workspace.repository.identity-released.moved-folder"],
         "registrationSite": "packages/keiko-server/src/deps-activity.ts:116",
-        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:420"]
+        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:422"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -65312,7 +65317,7 @@
         "failureClasses": ["task-workspace-repository-registration"],
         "proofIds": ["task-workspace.repository.registered.restricted"],
         "registrationSite": "packages/keiko-server/src/deps-activity.ts:102",
-        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:396"]
+        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:398"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -65352,7 +65357,7 @@
         "failureClasses": ["task-workspace-repository-registration"],
         "proofIds": ["task-workspace.repository.registration-refused.reason"],
         "registrationSite": "packages/keiko-server/src/deps-activity.ts:83",
-        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:382"]
+        "emitterSites": ["packages/keiko-server/src/deps-activity.ts:384"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -81665,7 +81670,7 @@
         "requiredProofOperations": ["project.launch-directory.seeded"],
         "requiredReplayProofIds": ["project.launch-directory.seeded.outcome"],
         "requiredResourceOperations": ["project.launch-directory.seeded"],
-        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -137406,9 +137411,15 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "unreadableFolderCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
                 }
               ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -154008,7 +154019,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8393",
+      "site": "packages/keiko-server/src/deps.ts:8399",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -154311,7 +154322,7 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7090",
+      "site": "packages/keiko-server/src/deps.ts:7096",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -155837,7 +155848,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:9037",
+      "site": "packages/keiko-server/src/deps.ts:9043",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -157993,7 +158004,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5597",
+      "site": "packages/keiko-server/src/deps.ts:5603",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

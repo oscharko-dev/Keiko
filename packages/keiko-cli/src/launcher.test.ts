@@ -892,3 +892,32 @@ describe("runLauncherCli status", () => {
     expect(c.out()).toContain("missing");
   });
 });
+
+describe("runLauncherCli status log lines", () => {
+  it("writes the refused record and the unreadable shortcut under one correlation", (ctx) => {
+    if (osPlatform() === "win32") ctx.skip();
+    const h = makeHarness();
+    expect(runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
+    rmSync(h.targetPath);
+    mkdirSync(h.targetPath);
+    const state = loadState(h.stateDir);
+    saveState(h.stateDir, {
+      ...state,
+      entries: [...state.entries, ...state.entries.map((e) => ({ ...e, path: "/etc/outside" }))],
+    });
+    const events: SecurityLogEvent[] = [];
+
+    runLauncherCli(
+      ["status"],
+      makeIo().io,
+      {},
+      {
+        ...h.deps,
+        securityLogSinkFactory: () => ({ write: (event): void => void events.push(event) }),
+      },
+    );
+
+    expect(events.length).toBeGreaterThan(1);
+    expect(new Set(events.map((event) => event.correlationId)).size).toBe(1);
+  });
+});

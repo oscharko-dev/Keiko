@@ -1,9 +1,11 @@
+import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  holdsPortableRegistration,
   isPortableInstallRegistrationCorrupt,
   readPortableInstallRegistration,
   registrationMatches,
@@ -461,4 +463,15 @@ describe("macOS registration compatibility", () => {
         registrationMatches(registration, fixture.layout, fixture.manifest),
     ).toBe(true);
   });
+});
+
+describe("holdsPortableRegistration", () => {
+  it.skipIf(process.platform === "win32")(
+    "throws a look that failed instead of calling it absent",
+    () => {
+      expect(() => holdsPortableRegistration(join(tmpdir(), "a".repeat(300)))).toThrow(
+        "ENAMETOOLONG",
+      );
+    },
+  );
 });

@@ -1092,3 +1092,19 @@ describe("the start-folder placement follows the UI process's containment (#4491
     expect(stateDirInsideStartFolder("/", "/.KEIKO/x", "darwin")).toBe(true);
   });
 });
+
+describe("scanRuntimeState memory key", () => {
+  it("keeps the key of a memory database that stays behind", () => {
+    const stateDir = seedRuntimeState(makeRoot());
+    const database = join(stateDir, "memory", "keiko-memory.db");
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    rmSync(database, { force: true });
+    symlinkSync(join(stateDir, "outside.db"), database);
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.files.map(({ relPath }) => relPath)).not.toContain("memory/vault.key");
+    expect(scan.retained.map(({ relPath }) => relPath)).toContain("memory/vault.key");
+  });
+});

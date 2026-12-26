@@ -1,8 +1,44 @@
-import { describe, expect, it } from "vitest";
+import type * as NodeFs from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
+  findAmbientLaunchProject,
   workspaceRootObjectIdentityDigestFor,
   workspaceRootObjectIdentityFor,
 } from "./workspace-root-identity.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof NodeFs>();
+  const native = (path: string): string => {
+    if (path.endsWith("unreadable")) {
+      throw Object.assign(new Error("unknown error"), { code: "UNKNOWN" });
+    }
+    return fs.realpathSync.native(path);
+  };
+  return { ...fs, realpathSync: Object.assign(fs.realpathSync.bind(fs), { native }) };
+});
+
+describe("findAmbientLaunchProject", () => {
+  it("passes over a stored folder it cannot read and counts it", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
+    try {
+      const project = { path: join(root, "unreadable"), lastOpenedAt: 1 };
+      const index = {
+        listProjects: () => [project],
+        findWorkspaceManifestRecordByRoot: () => undefined,
+        findWorkspaceManifestRecordByProject: () => undefined,
+      } as unknown as Parameters<typeof findAmbientLaunchProject>[0];
+      const onUnreadable = vi.fn();
+
+      expect(findAmbientLaunchProject(index, root, onUnreadable)).toBeUndefined();
+      expect(onUnreadable).toHaveBeenCalledOnce();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("workspace root object identity", () => {
   it("is stable across path aliases for the same filesystem object", () => {

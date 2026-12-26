@@ -13020,7 +13020,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProofOperations: ["project.launch-directory.seeded"],
     requiredReplayProofIds: ["project.launch-directory.seeded.outcome"],
     requiredResourceOperations: ["project.launch-directory.seeded"],
-    requiredEvidenceClasses: ["closed-enum", "completeness-state", "loss-state"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
     requiredFrameOperations: [],
     requiredCauseOperations: [],
   },

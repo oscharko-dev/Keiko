@@ -29,6 +29,15 @@ describe("cliDirectoryIsWithin", () => {
   });
 });
 
+it.skipIf(process.platform === "win32")("compares the parents of a name that is too long", () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-control-long-"));
+  try {
+    expect(cliDirectoryIsWithin(join(root, "a".repeat(300)), root)).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe("resolveCliControlStateDir", () => {
   it("uses fixed per-user platform locations without environment input", () => {
     expect(resolveCliControlStateDir("linux", "/home/alice")).toBe(

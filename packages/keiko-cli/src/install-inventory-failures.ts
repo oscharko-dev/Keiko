@@ -52,7 +52,8 @@ function errorCodeOf(error: unknown): string | undefined {
 // A closed kind from the error's code or class; never its message.
 export function installReadFailureKindOf(error: unknown): InstallReadFailureKind {
   if (error instanceof SyntaxError) return "validation-failed";
-  const code = errorCodeOf(error);
+  // A wrapped error keeps the system's code on its cause.
+  const code = errorCodeOf(error) ?? errorCodeOf(error instanceof Error ? error.cause : undefined);
   if (code === undefined) return "read-failed";
   if (PERMISSION_CODES.has(code)) return "permission-denied";
   if (UNAVAILABLE_CODES.has(code)) return "unavailable";

@@ -146,13 +146,17 @@ function legacyProjectHasRoot(
   index: ProjectIdentityIndex,
   project: Project,
   rootRef: WorkspaceRootRef,
+  onUnreadable: () => void,
 ): boolean {
   if (index.findWorkspaceManifestRecordByProject(project.path) !== undefined) return false;
   try {
     const path = validateProjectPath(project.path, { mustExist: false });
     return currentProjectRootReference(path) === rootRef;
   } catch (error) {
-    if (!(error instanceof UiStoreError)) throw error;
+    // A stored folder that cannot be read is no match; it must not stop the start of another one.
+    if (error instanceof UiStoreError) return false;
+    if (!(error instanceof Error && "code" in error)) throw error;
+    onUnreadable();
     return false;
   }
 }
@@ -161,6 +165,7 @@ function legacyProjectHasRoot(
 export function findAmbientLaunchProject(
   index: ProjectIdentityIndex,
   path: string,
+  onUnreadable: () => void = () => undefined,
 ): Project | undefined {
   const projects = index.listProjects();
   const exact = projects.find((project) => project.path === path);
@@ -173,20 +178,21 @@ export function findAmbientLaunchProject(
     if (stored === undefined || currentProjectRootReference(stored) !== rootRef) return undefined;
     return projects.find((project) => project.path === stored);
   }
-  return latestLegacyProjectForRoot(index, projects, rootRef);
+  return latestLegacyProjectForRoot(index, projects, rootRef, onUnreadable);
 }
 
 function latestLegacyProjectForRoot(
   index: ProjectIdentityIndex,
   projects: readonly Project[],
   rootRef: WorkspaceRootRef,
+  onUnreadable: () => void,
 ): Project | undefined {
   // V15 backfilled only the latest project. An older row still keeps its lexical identity and
   // recency when the same filesystem directory is named again at launch.
   let latest: Project | undefined;
   for (const project of projects) {
     if (latest !== undefined && latest.lastOpenedAt >= project.lastOpenedAt) continue;
-    if (legacyProjectHasRoot(index, project, rootRef)) latest = project;
+    if (legacyProjectHasRoot(index, project, rootRef, onUnreadable)) latest = project;
   }
   return latest;
 }

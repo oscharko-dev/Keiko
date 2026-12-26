@@ -1870,10 +1870,14 @@ function corroborateRuntimeArtifacts(acc: ScanAccumulator): RuntimeStateScanPart
       ({ relPath, absPath }) => relPath === "ui.pid" && readPidRecord(absPath) !== undefined,
     );
   const memory = runtime || paths.has(`${MEMORY_SUBDIR}/${MEMORY_DB_FILENAME}`);
+  // A database that stays behind (a link, a second name) keeps the key that decrypts it.
+  const databaseRetained = acc.retained.some(({ relPath }) =>
+    relPath.startsWith(`${MEMORY_SUBDIR}/${MEMORY_DB_FILENAME}`),
+  );
   const files = retainUnconfirmedNodes(acc.files, acc.retained, ({ relPath }) =>
     isLaunchOrderArtifact(relPath)
       ? !runtime
-      : relPath === `${MEMORY_SUBDIR}/${MEMORY_KEY_FILE}` && !memory,
+      : relPath === `${MEMORY_SUBDIR}/${MEMORY_KEY_FILE}` && (!memory || databaseRetained),
   );
   const codingRuntime = `${DEFAULT_UI_STATE_SUBDIR}/${CODING_RUNTIME_SUBDIR}`;
   const emptyUiPaths = new Set([
