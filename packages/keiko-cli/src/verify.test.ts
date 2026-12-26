@@ -378,11 +378,11 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     const releaseStartChecks = vi.fn(() => Promise.resolve());
     const code = await runVerifyCli(["--dir", dir], c.io, {
       ...windowsHost([]),
-      stepScope: () => Promise.reject(new Error("the server did not load")),
+      stepScope: () => Promise.reject(new Error("no step scope")),
       releaseStartChecks,
     });
     expect(code).toBe(3);
-    expect(c.err()).toContain("Not checked: the server did not load");
+    expect(c.err()).toContain("Not checked: no step scope");
     expect(releaseStartChecks).not.toHaveBeenCalled();
   });
 
