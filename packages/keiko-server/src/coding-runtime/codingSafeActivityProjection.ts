@@ -454,6 +454,8 @@ export type CodingSafeActivitySignal =
       readonly tool?: string | undefined;
       readonly state: CodingSafeActivityToolState;
       readonly presentation?: CodingSafeActivityToolPresentation;
+      /** Keiko's own verdict on the call, also where it goes in with a runtime read of it. */
+      readonly keikoVerdict?: true;
       /**
        * A finished native `shell` call's exit status for run evidence; the composition removes it
        * here and the timeline receives the number alone as `presentation.exitCode`.
@@ -1860,13 +1862,20 @@ interface NativeToolDenial {
   readonly callIdSha256: string;
 }
 
+// Keiko's own signals name no message, or carry its verdict where they were put on one.
+function keikoSignal(
+  signal: Extract<CodingSafeActivitySignal, { readonly kind: "tool" }>,
+): boolean {
+  return signal.messageId === undefined || signal.keikoVerdict === true;
+}
+
 function isOpenCodeDenial(
   signal: CodingSafeActivitySignal,
 ): signal is Extract<CodingSafeActivitySignal, { readonly kind: "tool" }> {
-  return signal.kind === "tool" && signal.state === "denied" && signal.messageId !== undefined;
+  return signal.kind === "tool" && signal.state === "denied" && !keikoSignal(signal);
 }
 
-// An update from OpenCode itself (it names a message; Keiko's facade settlements do not) that
+// An update from OpenCode itself (it names a message and carries no verdict of Keiko's) that
 // settles a call as denied reports a permission rejection, whatever its origin.
 function newNativeToolDenial(
   entry: ProjectionEntry,
@@ -2258,7 +2267,7 @@ function refusedTransition(
     callIdSha256: callIdDigest(signal.callId),
     refusedFromState: existing ?? "absent",
     refusedToState: signal.state,
-    refusedSignalSource: signal.messageId === undefined ? "keiko" : "opencode",
+    refusedSignalSource: keikoSignal(signal) ? "keiko" : "opencode",
   };
 }
 
@@ -2829,7 +2838,7 @@ const SIGNAL_KIND_KEYS: Readonly<Record<CodingSafeActivitySignal["kind"], readon
   reasoning: ["messageId", "text"],
   "text-cut": ["messageId", "part"],
   plan: ["anchorMessageId", "steps"],
-  tool: ["messageId", "callId", "tool", "state", "presentation", "placedAt"],
+  tool: ["messageId", "callId", "tool", "state", "presentation", "placedAt", "keikoVerdict"],
 };
 
 function exactSignalKeys(signal: CodingSafeActivitySignal): boolean {

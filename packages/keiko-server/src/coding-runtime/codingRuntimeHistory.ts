@@ -553,6 +553,11 @@ export class CodingRuntimeHistory {
       : this.store.codingHistory?.get(id, operator)?.latestRunId;
   }
 
+  /** The run of the same task that began before this one. */
+  public runBefore(runId: string): string | undefined {
+    return this.store.codingHistory?.runBefore(runId);
+  }
+
   public forRun(runId: string): CodingHistoryTask | undefined {
     return this.store.codingHistory?.forRun(runId);
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-changes";
 import { isMemoryInterfaceOffered } from "../windows/interfaceOffer";
 import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
@@ -50,6 +51,7 @@ import {
 } from "@/lib/chat-session-error";
 import type { ConversationAttachmentDescriptorWire, MemoryId } from "@oscharko-dev/keiko-contracts";
 import {
+  type DesktopChatCreateRequestWire,
   type DesktopChatStreamModelProgressEvent,
   type GatewayModelsResponseWire,
   MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS,
@@ -1097,15 +1099,15 @@ export function availableProjectPath(
 // the server can elect from stored readiness when the preferred model is unavailable, while a
 // user-selected or persisted model stays an explicit request the server validates as such.
 function createChatInput(
-  modelId: string,
-  automatic: boolean,
+  choice: ChatCreationModelChoice,
   title: string | undefined,
   projectPath?: string,
   creationRequestId?: string,
-): { modelId?: string; title: string; projectPath?: string; creationRequestId?: string } {
+): DesktopChatCreateRequestWire {
   const trimmed = title?.trim();
   return {
-    ...(automatic ? {} : { modelId }),
+    ...(choice.kind === "automatic" ? {} : { modelId: choice.modelId }),
+    ...(choice.kind === "explicit" && choice.carried ? { modelCarriedOver: true } : {}),
     title: trimmed === undefined || trimmed.length === 0 ? DEFAULT_CHAT_TITLE : trimmed,
     ...(creationRequestId === undefined ? {} : { creationRequestId }),
     ...(projectPath !== undefined ? { projectPath } : {}),
@@ -1129,14 +1131,20 @@ function currentChatCreationModelChoice(
   elected: boolean,
   selectedModel: string | undefined,
   models: readonly ModelCapability[],
+  pickedModelId: string | undefined,
 ): ChatCreationModelChoice {
+  const explicit = (id: string): ChatCreationModelChoice => ({
+    kind: "explicit",
+    modelId: id,
+    ...(id === pickedModelId ? {} : { carried: true }),
+  });
   if (modelId === undefined) {
     return !elected && selectedModel !== undefined
-      ? { kind: "explicit", modelId: selectedModel }
+      ? explicit(selectedModel)
       : { kind: "automatic" };
   }
   return !elected && isPreservedSelection(selectedModel, models)
-    ? { kind: "explicit", modelId }
+    ? explicit(modelId)
     : { kind: "automatic" };
 }
 
@@ -2943,12 +2951,14 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
       messages: [],
     };
   }
-  const created = await completeCreatedHistory(
-    await createDesktopChat(
-      createChatInput(defaultModel, true, DEFAULT_CHAT_TITLE, availableProjectPath(project)),
-    ),
-    sortedChats,
-  );
+  const creation = createDesktopChat(
+    createChatInput({ kind: "automatic" }, DEFAULT_CHAT_TITLE, availableProjectPath(project)),
+  ).catch((error: unknown) => {
+    // A refused change is never sent again on its own (ADR-0141 D5).
+    if (error instanceof Error) refusedCreations.add(error);
+    throw error;
+  });
+  const created = await completeCreatedHistory(await creation, sortedChats);
   if (created.removed === true)
     return {
       ...catalog,
@@ -3138,6 +3148,9 @@ function refreshSessionModels(
     ...selectSessionModel(remembered.id, remembered.elected, catalog.models),
   };
 }
+
+/** Failed chat creations: a first load that stopped at one is not repeated by itself. */
+const refusedCreations = new WeakSet<object>();
 
 function hydrateBootstrapChats(
   previous: SessionState,
@@ -4774,6 +4787,15 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [],
   );
 
+  // The window's first read is repeated once a refused session is back.
+  const [bootAttempt, setBootAttempt] = useState(0);
+  const noteBootRefusal = useAskAgainOnSessionReturn(() => {
+    // A chat or project the person opened since is never overridden; an attempt that failed is not
+    // a choice, and leaves the window without its models and projects.
+    if (activeChatIdRef.current === undefined && activeProjectPathRef.current === undefined)
+      setBootAttempt((attempt) => attempt + 1);
+  });
+
   useEffect(() => {
     let cancelled = false;
     const current = beginChatNavigation(navigationOwnerRef, mountedRef);
@@ -4802,6 +4824,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }
       } catch (error_) {
         if (!cancelled) {
+          if (!(error_ instanceof Error && refusedCreations.has(error_))) noteBootRefusal(error_);
           if (current()) setReportedError(errorMessage(error_));
           else reportSupersededChatNavigation();
         }
@@ -4813,7 +4836,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     return (): void => {
       cancelled = true;
     };
-  }, [autoCreate, canonicalVoiceProjectionRef]);
+  }, [autoCreate, bootAttempt, canonicalVoiceProjectionRef, noteBootRefusal]);
 
   useEffect(() => {
     let catalogError: ChatError;
@@ -4958,9 +4981,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     }
   }, [state.activeChat, state.activeProject, state.messages, syncRunSummaryMessage]);
 
-  const setSelectedModel = useCallback((id: string) => {
+  // A pick no Chat was open for: the next created Chat reports it. Any other is saved with its Chat.
+  const [picked, setPicked] = useState<{ readonly modelId: string }>();
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
+  const selectModelIn = useCallback((session: SessionState, id: string): void => {
     setReportedError(undefined);
-    const session = sessionStateRef.current;
     const chat = session.activeChat;
     setState((previous) => {
       return {
@@ -4991,7 +5017,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       return kept;
     });
-    if (chat === undefined) return;
+    if (chat === undefined) return setPicked({ modelId: id });
     const pending = pendingChoicesRef.current;
     // A held choice is remembered as well: a failed save must bring it back, not elect another.
     const before = rememberedSessionSelection(session);
@@ -5016,6 +5042,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         setState((previous) => restoreSavedModel(previous, choice.saved));
       });
   }, []);
+  const setSelectedModel = useCallback(
+    (id: string): void => selectModelIn(sessionStateRef.current, id),
+    [selectModelIn],
+  );
 
   const selectedSessionModelId = currentSessionModelId(state);
   const heldReason = heldSelectionReason(state);
@@ -5035,10 +5065,30 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         rememberedModelElected,
         creationModelId,
         state.models,
+        picked?.modelId,
       ),
-    [selectedSessionModelId, rememberedModelElected, creationModelId, state.models],
+    [selectedSessionModelId, rememberedModelElected, creationModelId, state.models, picked],
   );
   const creationModelMissing = newChatModelMissing(state);
+  const openCreatedChat = useCallback(
+    (
+      created: Awaited<ReturnType<typeof createDesktopChat>>,
+      preservedSelection: boolean,
+      pickedBefore: typeof picked,
+    ): void => {
+      activeChatIdRef.current = created.chat.id;
+      activeProjectPathRef.current = created.project.path;
+      const adopt = (previous: SessionState): SessionState =>
+        sessionAfterChatCreate(previous, created, preservedSelection);
+      setState(adopt);
+      // The person picked while the chat was being created: that pick is saved with it, as any
+      // pick with an open chat is.
+      const latePick = pickedRef.current === pickedBefore ? undefined : pickedRef.current;
+      setPicked(undefined);
+      if (latePick !== undefined) selectModelIn(adopt(sessionStateRef.current), latePick.modelId);
+    },
+    [selectModelIn],
+  );
   const openNewChat = useCallback(
     async (
       projectOverride?: ProjectWithAvailability,
@@ -5053,8 +5103,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         return undefined;
       }
       const choice = originalModelChoice ?? creationModelChoice;
+      const pickedBefore = pickedRef.current;
       const preservedSelection = choice.kind === "explicit";
-      const modelId = choice.kind === "explicit" ? choice.modelId : "";
       setReportedError(undefined);
       setSessionNotice(undefined);
       setStreamingAssistantMessage(undefined);
@@ -5068,8 +5118,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         // available folder instead, exactly as the automatic first chat does.
         const targetPath = projectOverride?.path ?? availableProjectPath(state.activeProject);
         const created = await createDesktopChat(
-          createChatInput(modelId, !preservedSelection, title, targetPath, creationRequestId),
+          createChatInput(choice, title, targetPath, creationRequestId),
         );
+        if (pickedRef.current === pickedBefore) setPicked(undefined);
         const complete = await completeCreatedHistory(created, sessionStateRef.current.chats);
         if (complete.removed === true) {
           if (current())
@@ -5085,9 +5136,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           reportSupersededChatNavigation();
           return complete.chat;
         }
-        activeChatIdRef.current = complete.chat.id;
-        activeProjectPathRef.current = complete.project.path;
-        setState((previous) => sessionAfterChatCreate(previous, complete, preservedSelection));
+        openCreatedChat(complete, preservedSelection, pickedBefore);
         return complete.chat;
       } catch (error_) {
         if (current()) setReportedError(errorMessage(error_));
@@ -5101,6 +5150,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       refuseHeldSelection,
       creationModelChoice,
       creationModelMissing,
+      openCreatedChat,
       state.activeProject,
     ],
   );

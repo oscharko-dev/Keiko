@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import type { McpSettingsSnapshot } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { expect, test, type Page } from "@playwright/test";
 import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
+import { allControlsTabKey } from "./support/keyboard-navigation.js";
 
 // Deliberately retained until the owned MCP process is closed by the app. No productive data.
 const directory = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-browser-")));
@@ -96,6 +97,7 @@ test("central MCP settings preserve tool policy and lifecycle through real stdio
 test("German MCP setup checks a JSONC batch and confirms with the keyboard @smoke", async ({
   page,
 }, testInfo) => {
+  const tabKey = await allControlsTabKey(page);
   await page.addInitScript(() => {
     localStorage.setItem("keiko.locale", "de");
   });
@@ -143,7 +145,7 @@ test("German MCP setup checks a JSONC batch and confirms with the keyboard @smok
   await expect(json).toHaveCount(0);
   await expect(preview.getByRole("listitem")).toHaveCount(2);
   await panel.screenshot({ path: testInfo.outputPath("mcp-json-preview.png") });
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(tabKey);
   await expect(panel.getByRole("button", { name: "Server hinzufügen", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(panel.getByText("Server hinzugefügt: 2.", { exact: false })).toBeVisible();

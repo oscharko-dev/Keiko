@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { CODING_APP_SESSION_LAUNCHER_SECRET_ENV } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import type { SecurityLogEvent } from "@oscharko-dev/keiko-security";
 import {
@@ -28,6 +28,12 @@ vi.mock("node:fs", async (importOriginal) => {
     rmSync: vi.fn(actual.rmSync),
   };
 });
+
+// The handoff loads the server package on its first request. Under vitest that first load transforms
+// the whole package and can outlast the waits below, which are there for the handoff itself.
+beforeAll(async () => {
+  await import("@oscharko-dev/keiko-server");
+}, 120_000);
 
 const directories: string[] = [];
 afterEach(() => {

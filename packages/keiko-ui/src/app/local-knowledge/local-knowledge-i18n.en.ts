@@ -610,7 +610,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.help.indexStatus":
     "Index status shows whether Keiko has processed the connected sources and whether this Knowledge Pod is ready for search.",
   "localKnowledge.detail.help.indexedDocuments":
-    "Shows how many documents Keiko could read and add to the index. Failed documents need attention.",
+    "Shows how many documents Keiko could read and add to the index. Failed documents need attention. A document that was not processed is not at fault: process the pod again once the search model works.",
   "localKnowledge.detail.help.vectors":
     "Vectors are search fingerprints for text passages. They help Keiko find relevant content by meaning, not only exact words.",
   "localKnowledge.detail.help.latestJob":
@@ -736,6 +736,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.index.latestRun": "Latest run",
   "localKnowledge.detail.index.indexedDocuments": "Processed documents",
   "localKnowledge.detail.index.failedSkipped": "{failed} failed, {skipped} skipped",
+  "localKnowledge.detail.index.notProcessedSkipped": "{count} not processed, {skipped} skipped",
   "localKnowledge.detail.index.noIndexedChunks": "No processed chunks yet",
   "localKnowledge.detail.index.chunksMissingVectors": "{count} chunks missing vectors",
   "localKnowledge.detail.index.allChunksEmbedded": "All chunks embedded",
@@ -823,6 +824,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.sources.selectedFiles.one": "{root} (1 selected file)",
   "localKnowledge.detail.sources.selectedFiles.many": "{root} ({count} selected files)",
   "localKnowledge.detail.counts.failed": "{count} failed",
+  "localKnowledge.detail.counts.notProcessed": "{count} not processed",
   "localKnowledge.detail.counts.skipped": "{count} skipped",
   "localKnowledge.detail.counts.processed": "{count} processed",
   "localKnowledge.detail.privacy.title": "Privacy and deletion",
@@ -852,6 +854,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.jobs.status.running": "Running",
   "localKnowledge.detail.jobs.status.succeeded": "Succeeded",
   "localKnowledge.detail.jobs.status.completedWithErrors": "Completed with file errors",
+  "localKnowledge.detail.jobs.status.completedNotProcessed":
+    "Completed, some documents not processed",
   "localKnowledge.detail.jobs.status.modelChanged": "Stopped: search model changed",
   "localKnowledge.detail.jobs.status.modelChanging": "Stopped: search model was being changed",
   "localKnowledge.detail.jobs.status.failed": "Failed",
@@ -917,7 +921,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.stop": "Stop processing",
   "localKnowledge.migration.stopping": "Stopping…",
   "localKnowledge.migration.stopNote":
-    "Stopping keeps {from} for every pod. Pods you chose to delete are already deleted.",
+    "Stopping keeps {from} for every pod and drops what this change already processed with {to}. Stopping does not bring deleted pods back.",
   "localKnowledge.migration.stopFailed": "Processing could not be stopped. Try again.",
   "localKnowledge.migration.confirm.title": "Change the search model?",
   "localKnowledge.migration.confirm.body":
@@ -934,7 +938,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "{name} · {documentCount} documents · already on {to}",
   "localKnowledge.migration.choose.podCurrent.one": "{name} · 1 document · already on {to}",
   "localKnowledge.migration.noTarget":
-    "No search model is configured. Choose one in Settings › Models to process these pods.",
+    "No search model is configured. Choose one in Settings › Models to process pods.",
   "localKnowledge.migration.unknown.title": "Keiko could not check the search model",
   "localKnowledge.migration.unknown.body":
     "Check again to see whether one of them needs processing.",
@@ -946,7 +950,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.choice.delete": "Delete",
   "localKnowledge.migration.choice.leave": "Leave as is",
   "localKnowledge.migration.choose.deleteWarning":
-    "Pods to delete: {names}. They are deleted as soon as you start, and stopping does not bring them back.",
+    "Pods to delete: {names} ({documentCount} documents). They are deleted as soon as you start, and stopping does not bring them back.",
   "localKnowledge.migration.choose.deleteAck":
     "Permanently delete these pods and the data Keiko prepared for searching",
   "localKnowledge.migration.choose.start": "Start processing",
@@ -956,8 +960,52 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.repairFailed":
     "Processing with {to} failed for {failed} of these Knowledge Pods. They can answer again once they are processed successfully.",
   "localKnowledge.migration.stopNoteUnconfigured":
-    "If you stop, each pod needs to be processed again before it can answer. Pods you chose to delete are already deleted.",
+    "If you stop, what this change already processed with {to} is dropped, and each pod needs to be processed again before it can answer. Stopping does not bring deleted pods back.",
   "localKnowledge.migration.choose.needsAck": "Confirm the deletion to continue.",
+  "localKnowledge.migration.starting": "Checking {to} before processing starts.",
+  "localKnowledge.migration.unfinished":
+    "A change to {to} did not finish. Your Knowledge Pods answer as before.",
+  "localKnowledge.migration.discard": "Discard this change",
+  "localKnowledge.migration.discarding": "Discarding…",
+  "localKnowledge.migration.discardFailed": "The change could not be discarded. Try again.",
+  "localKnowledge.migration.discardNote":
+    "Discarding drops what this change already processed with {to}.",
+  "localKnowledge.migration.reason.settingsChanged":
+    "the search model settings changed during processing. Choose again to continue",
+  "localKnowledge.migration.choose.localOnly":
+    "Its settings keep its content on this computer, so it cannot be processed with this search model.",
+  "localKnowledge.migration.choose.listChanged":
+    "The list of Knowledge Pods changed. Check your choices.",
+  "localKnowledge.migration.choose.deleteWarning.one":
+    "Pods to delete: {names} (1 document). They are deleted as soon as you start, and stopping does not bring them back.",
+  "localKnowledge.migration.refused.running": "A search model change is already running.",
+  "localKnowledge.migration.refused.noModel":
+    "No search model is configured. Choose one in Settings › Models.",
+  "localKnowledge.migration.refused.notNeeded":
+    "The configured search model is already in use. Nothing needs to change.",
+  "localKnowledge.migration.refused.choices":
+    "The choices no longer fit the pods. Check them and start again.",
+  "localKnowledge.migration.refused.cancelled": "The change was stopped before it started.",
+  "localKnowledge.migration.refused.targetChanged":
+    "The search model changed since you chose. Check the change again.",
+  "localKnowledge.migration.interrupted":
+    "Processing with {to} did not finish. Try again: Keiko checks the model first and keeps what was already processed if it still fits.",
+  "localKnowledge.migration.state.unfinished": "Not finished: {reason}",
+  "localKnowledge.migration.interruptedStartOver":
+    "Processing with {to} did not finish. The search model settings have changed since, so processing starts over.",
+  "localKnowledge.migration.unfinishedUnconfigured": "A change to {to} did not finish.",
+  "localKnowledge.migration.repairLocalOnly":
+    "The settings of these Knowledge Pods keep their content on this computer, so a search model cannot process them: {names}.",
+  "localKnowledge.migration.reason.unexpected":
+    "processing ended with an error in Keiko. Try again",
+  "localKnowledge.migration.refused.preflight":
+    "The search model could not be checked, so nothing was changed. Check the model connection and start again.",
+  "localKnowledge.migration.notDeleted":
+    "These pods could not be deleted and stay as they are: {names}.",
+  "localKnowledge.migration.discarded": "The change was discarded.",
+  "localKnowledge.migration.noticeClose": "Close notice",
+  "localKnowledge.migration.alreadyEnded": "This change had already ended.",
+  "localKnowledge.migration.choose.apply": "Apply choices",
   "localKnowledge.migration.progress": "Progress",
   "localKnowledge.migration.summary.running": "Processing: {done} of {total} pods ready.",
   "localKnowledge.migration.summary.failed": "Knowledge Pods that still need processing: {failed}.",
@@ -966,6 +1014,9 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.state.ready": "Ready",
   "localKnowledge.migration.state.stopped": "Stopped",
   "localKnowledge.migration.state.failed": "Failed: {reason}",
+  "localKnowledge.migration.state.notProcessed": "Not processed: {reason}",
+  "localKnowledge.migration.notProcessedSummary":
+    "Knowledge Pods not processed with {to}: {count}. Each one says why. The change completes once every pod is ready, deleted or left as it is.",
   "localKnowledge.migration.state.left": "Left as is: needs processing before it can answer",
   "localKnowledge.migration.state.leftAnswering":
     "Left as is: answers until the change is complete, then needs processing",
@@ -977,7 +1028,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.reason.changed":
     "the pod changed during processing. Try again to include it",
   "localKnowledge.migration.reason.interrupted":
-    "the change was interrupted, for example by a restart. Try again to continue",
+    "the change was interrupted, for example by a restart",
   "localKnowledge.migration.reason.policyDenied":
     "this pod's settings do not allow its content to be sent to a search model",
   "localKnowledge.migration.reason.sourceRefused":

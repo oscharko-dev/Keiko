@@ -297,3 +297,43 @@ function validateNonNegativeSafeInteger(value: unknown, path: string, errors: st
     errors.push(`${path} must be a non-negative safe integer`);
   }
 }
+
+/**
+ * The envelope every session-scoped channel payload shares: exact keys, a known session facet, and
+ * no content field at all for an unpaired caller.
+ */
+export function channelEnvelopeErrors(
+  value: Readonly<Record<string, unknown>>,
+  label: string,
+  sessionStates: readonly string[],
+  contentKeys: readonly string[],
+): string[] {
+  const errors = exactKeys(value, ["session", ...contentKeys], label);
+  if (!isOneOf(value.session, sessionStates)) errors.push(`${label}.session is invalid`);
+  if (value.session !== "unpaired") return errors;
+  for (const key of contentKeys.filter((key) => value[key] !== undefined)) {
+    errors.push(`${label}.${key} must be absent when the session is unpaired`);
+  }
+  return errors;
+}
+
+/** A bounded, duplicate-free channel listing; each entry is judged against the ids seen so far. */
+export function boundedListErrors(
+  list: unknown,
+  path: string,
+  max: number,
+  entryErrors: (entry: unknown, index: number, seen: Set<string>) => string[],
+): string[] {
+  if (!Array.isArray(list)) return [`${path} must be an array`];
+  const errors: string[] = [];
+  if (list.length > max) {
+    errors.push(
+      `${path.slice(path.lastIndexOf(".") + 1)} must hold at most ${String(max)} entries`,
+    );
+  }
+  const seen = new Set<string>();
+  list.forEach((entry: unknown, index) => {
+    errors.push(...entryErrors(entry, index, seen));
+  });
+  return errors;
+}

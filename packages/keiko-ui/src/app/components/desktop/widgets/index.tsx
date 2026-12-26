@@ -14,6 +14,7 @@ import { useWorkspaceManifest } from "../hooks/useWorkspaceManifest";
 import { workspaceRootTargets } from "../workspaceRootTargets";
 import type { BoundRootSurfaceType } from "./BoundRootTarget";
 import { ManagedTaskWorkspaceGate } from "./ManagedTaskWorkspaceGate";
+import type { SettingsInitialTab } from "./panels/SettingsPanel";
 import { createWindowChunkFallback } from "./WindowChunkFallback";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
@@ -387,12 +388,17 @@ function SearchPanelSessionHost({
 registerWindowRender("search", (cfg, ctx) => <SearchPanelSessionHost cfg={cfg} ctx={ctx} />);
 registerWindowRender("inspector", () => <InspectorPanel />);
 registerWindowRender("activity", () => <TimelinePanel />);
+
+function settingsInitialTab(value: unknown): SettingsInitialTab | undefined {
+  return value === "mcp" || value === "models" || value === "editor" ? value : undefined;
+}
+
 function SettingsPanelSessionHost({
   ctx,
   initialTab,
 }: {
   readonly ctx: WindowRenderContext;
-  readonly initialTab?: "mcp" | "models" | undefined;
+  readonly initialTab?: SettingsInitialTab | undefined;
 }): ReactNode {
   const { activeProject } = useChatSessionContext();
   return (
@@ -409,12 +415,7 @@ function SettingsPanelSessionHost({
 }
 
 registerWindowRender("settings", (cfg, ctx) => (
-  <SettingsPanelSessionHost
-    ctx={ctx}
-    initialTab={
-      cfg.initialTab === "mcp" || cfg.initialTab === "models" ? cfg.initialTab : undefined
-    }
-  />
+  <SettingsPanelSessionHost ctx={ctx} initialTab={settingsInitialTab(cfg.initialTab)} />
 ));
 registerWindowRender("workspaceTrust", () => <WorkspaceTrustPanel />);
 registerWindowRender("updates", () => <UpdateWindow />);

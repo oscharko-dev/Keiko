@@ -1,4 +1,8 @@
-import { unavailableWindowsSupervisor } from "./windowsHelperAvailability.js";
+import {
+  unavailableHelperPreparation,
+  unavailableWindowsSupervisor,
+  type HelperUnavailable,
+} from "./windowsHelperAvailability.js";
 import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import {
@@ -42,7 +46,7 @@ import type { NativeWebSearch } from "./nativeWebSearch.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { keikoDataFolders } from "../keiko-data-folders.js";
+import { keikoDataFolderNames } from "../launch-directory.js";
 import { nativeBuildCacheAdmitted } from "./nativeBuildSettings.js";
 import { homedir, totalmem } from "node:os";
 import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
@@ -94,8 +98,24 @@ import {
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
 import { correlationIdOrUnknown } from "../correlation.js";
-import { probeWindowsHelperLaunch } from "./windowsUnguardedRuntime.js";
-import { reopenWindowsProgramProbes } from "./windowsProgramProbe.js";
+import { raceAbort } from "../abort-race.js";
+import {
+  probeWindowsHelperLaunch,
+  type HelperLaunchProbeOutcome,
+} from "./windowsUnguardedRuntime.js";
+import {
+  requireUnguardedRunChoice,
+  settleUnguardedRunQuestion,
+  unguardedAllowed,
+  unguardedRunQuestion,
+  unguardedRunRefusals,
+} from "./unguardedRunChoice.js";
+import {
+  refusedWindowsLaunches,
+  recordWindowsStartCheckReuse,
+  reopenWindowsProgramProbes,
+  type WindowsProbeTrigger,
+} from "./windowsProgramProbe.js";
 import type { PortableSidecarRuntimeVerification } from "../update-portable-sidecar-verification.js";
 import type { CodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { openCodeNativeEgress } from "./opencodeNativeEgress.js";
@@ -150,6 +170,9 @@ import {
 import {
   createNativeRuntimeProcessBackend,
   discardVerifiedHelperCopy,
+  onFirstCall,
+  type NativeRuntimeProcessBackendOptions,
+  type WindowsGrantClaim,
   prepareVerifiedHelperExecutionCopy,
   WINDOWS_SUPERVISOR_LAUNCH_MS,
 } from "./nativeRuntimeProcessBackend.js";
@@ -400,7 +423,7 @@ export function createProductionOpenCodeBackend(
     windowsMappedShell,
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
-    warmWindowsSupervisor: windowsSupervisorWarmup(input),
+    ...windowsSupervisorChecks(input),
     safeActivityProjection,
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
@@ -424,34 +447,81 @@ export function createProductionOpenCodeBackend(
   });
 }
 
+type HelperCheckOutcome = HelperLaunchProbeOutcome | HelperUnavailable | undefined;
+
+/** One check of the helper, with the launches that ended without its proof counted when it began (refused,
+ * stopped or timed out): a later one outdates it. */
+interface HelperCheck {
+  readonly launchesBefore: number;
+  readonly refusalsBefore: number;
+  readonly outcome: Promise<HelperCheckOutcome>;
+}
+
+/** What the check at the opening of the Workbench and the one before a start know together. */
+interface HelperChecks {
+  /** Still going on. */
+  opening?: HelperCheck | undefined;
+  /** The last check started the helper; how many launches had ended without its proof then. */
+  startedAt?: number | undefined;
+}
+
+/** What ends a check: its time, and for the one before a start the person who gives the start up. */
+interface HelperCheckEnd {
+  readonly limitMs: number;
+  readonly caller?: AbortSignal | undefined;
+}
+
+function beginHelperCheck(
+  input: ProductionOpenCodeBackendInput,
+  trigger: WindowsProbeTrigger,
+  correlationId: string | undefined,
+  end: HelperCheckEnd,
+): HelperCheck {
+  return {
+    launchesBefore: refusedWindowsLaunches(),
+    refusalsBefore: unguardedRunRefusals(),
+    outcome: windowsSupervisorOutcome(input, trigger, correlationId, end),
+  };
+}
+
+function outdatedByLaunch(check: HelperCheck): boolean {
+  return (
+    check.launchesBefore !== refusedWindowsLaunches() ||
+    check.refusalsBefore !== unguardedRunRefusals()
+  );
+}
+
+/** The check at the opening and the one before a start, which share what they know. */
+function windowsSupervisorChecks(
+  input: ProductionOpenCodeBackendInput,
+): Pick<ProductionRuntimeBackendResolver, "warmWindowsSupervisor" | "confirmRunProtection"> {
+  const checks: HelperChecks = {};
+  return {
+    warmWindowsSupervisor: windowsSupervisorWarmup(input, checks),
+    confirmRunProtection: windowsRunProtection(input, checks),
+  };
+}
+
 function windowsSupervisorWarmup(
   input: ProductionOpenCodeBackendInput,
+  checks: HelperChecks,
 ): ProductionRuntimeBackendResolver["warmWindowsSupervisor"] {
-  const { nativeHelperPath } = input.portable;
-  const pin = windowsGatewayHelperPin(input.portable);
-  if (
-    process.platform !== "win32" ||
-    input.portable.target !== "windows-x64" ||
-    input.createSupervisor
-  )
-    return undefined;
-  let opening = false;
+  if (!runsWindowsSupervisor(input)) return undefined;
   return (correlationId): void => {
-    if (opening) return;
+    if (checks.opening !== undefined) return;
     reopenWindowsProgramProbes();
     // The reader is checked beside the supervisor, so a task finds both answers ready.
     void input.secureWorkspaceTextRead?.warmStartCheck?.(correlationId).catch((error: unknown) => {
       recordStartCheckFailure(input, correlationId, error, "reader");
     });
-    if (!nativeHelperPath || !pin) return;
-    opening = true;
-    void warmPinnedWindowsSupervisor(nativeHelperPath, pin, correlationId)
-      .catch((error: unknown) => {
-        recordStartCheckFailure(input, correlationId, error, "supervisor");
-      })
-      .finally(() => {
-        opening = false;
-      });
+    const check = beginHelperCheck(input, "workbench-open", correlationId, {
+      limitMs: WINDOWS_SUPERVISOR_LAUNCH_MS,
+    });
+    checks.opening = check;
+    void check.outcome.then((outcome) => {
+      checks.opening = undefined;
+      checks.startedAt = outcome === "started" ? check.launchesBefore : undefined;
+    });
   };
 }
 
@@ -460,34 +530,134 @@ function recordStartCheckFailure(
   correlationId: string | undefined,
   error: unknown,
   program: "supervisor" | "reader",
+  trigger: WindowsProbeTrigger = "workbench-open",
 ): void {
   emitServerDiagnostic(
     input.diagnostics,
     serverDiagnosticFromError({
       correlationId: correlationIdOrUnknown(correlationId),
       operation: "coding-runtime.windows-program-probe",
-      source: "workbench-open",
+      // Written out: the support reader's inventory admits only the literals it finds here.
+      ...(trigger === "use" ? { source: "use" } : { source: "workbench-open" }),
       error,
       redact: () => `The Windows ${program} start check could not run.`,
     }),
   );
 }
 
-async function warmPinnedWindowsSupervisor(
+async function checkPinnedWindowsSupervisor(
   executable: string,
   pin: string,
+  trigger: WindowsProbeTrigger,
   correlationId: string | undefined,
-): Promise<void> {
-  const signal = AbortSignal.timeout(WINDOWS_SUPERVISOR_LAUNCH_MS);
+  { limitMs, caller }: HelperCheckEnd,
+): Promise<HelperLaunchProbeOutcome> {
+  const limit = AbortSignal.timeout(limitMs);
+  const signal = caller === undefined ? limit : AbortSignal.any([limit, caller]);
   const copy = await prepareVerifiedHelperExecutionCopy(executable, pin, { signal, correlationId });
   try {
-    await probeWindowsHelperLaunch(copy.path, signal, copy.source, "workbench-open", correlationId);
+    return await probeWindowsHelperLaunch(copy.path, signal, copy.source, trigger, correlationId);
   } finally {
     await discardVerifiedHelperCopy(copy, {
       operation: "coding.runtime.native-helper.cleanup",
-      source: "workbench-open",
+      source: trigger,
       correlationId,
     });
+  }
+}
+
+function runsWindowsSupervisor(input: ProductionOpenCodeBackendInput): boolean {
+  return (
+    process.platform === "win32" &&
+    input.portable.target === "windows-x64" &&
+    input.createSupervisor === undefined
+  );
+}
+
+/**
+ * The question of ADR-0043 D21 belongs before the run, not into a failed one. Each check prepares a
+ * private copy, which takes seconds, so a start uses the answer of the last one, normally the one
+ * from the opening of the Workbench. It does not stand in for the launch: that one starts its own
+ * copy, asks when Windows refuses it, and fails when the copy starts without proving itself. Either
+ * way the kept answer is void and the next start checks. A verdict that could not be reached here lets
+ * the start go on to the launch as well. Waiting for the opening's check and an own one after it share
+ * one limit.
+ */
+function windowsRunProtection(
+  input: ProductionOpenCodeBackendInput,
+  checks: HelperChecks,
+): ProductionRuntimeBackendResolver["confirmRunProtection"] {
+  if (!runsWindowsSupervisor(input)) return undefined;
+  return async (signal, correlationId): Promise<void> => {
+    if (unguardedAllowed("run")) return;
+    if (checks.startedAt === refusedWindowsLaunches() && unguardedRunQuestion() === undefined) {
+      recordWindowsStartCheckReuse(correlationId, "START_KNOWN");
+      return;
+    }
+    const beganAt = performance.now();
+    const opening = await openingAnswer(checks.opening, signal, correlationId);
+    if (signal?.aborted === true) return;
+    const waitedMs = Math.ceil(performance.now() - beganAt);
+    const check =
+      opening ??
+      beginHelperCheck(input, "use", correlationId, {
+        limitMs: Math.max(0, WINDOWS_SUPERVISOR_LAUNCH_MS - waitedMs),
+        caller: signal,
+      });
+    const outcome = await check.outcome;
+    if (outcome === "started") {
+      checks.startedAt = check.launchesBefore;
+      settleUnguardedRunQuestion(check.refusalsBefore, input.activityLog);
+    } else if (outcome !== undefined)
+      requireUnguardedRunChoice(outcome, correlationId, input.activityLog);
+  };
+}
+
+/**
+ * Waits for a check the opening of the Workbench still has going on instead of making a second copy
+ * beside it. A person who gives the start up ends only the wait. Without a verdict, or with a launch
+ * that ended without the helper's proof since it began, also during the wait, that check counts for
+ * nothing. The refusal it ends in itself is good enough to ask with.
+ */
+async function openingAnswer(
+  opening: HelperCheck | undefined,
+  signal: AbortSignal | undefined,
+  correlationId: string | undefined,
+): Promise<HelperCheck | undefined> {
+  if (opening === undefined || outdatedByLaunch(opening)) return undefined;
+  recordWindowsStartCheckReuse(correlationId, "OPENING_AWAITED");
+  try {
+    const outcome = await (signal === undefined
+      ? opening.outcome
+      : raceAbort(opening.outcome, signal));
+    if (outcome === "started" && outdatedByLaunch(opening)) return undefined;
+    return outcome === undefined ? undefined : opening;
+  } catch (error) {
+    if (signal?.aborted === true) return undefined;
+    throw error;
+  }
+}
+
+async function windowsSupervisorOutcome(
+  input: ProductionOpenCodeBackendInput,
+  trigger: WindowsProbeTrigger,
+  correlationId: string | undefined,
+  end: HelperCheckEnd,
+): Promise<HelperCheckOutcome> {
+  const { nativeHelperPath } = input.portable;
+  const unavailable = unavailableWindowsSupervisor(input.portable);
+  if (unavailable !== undefined) return unavailable;
+  const pin = windowsGatewayHelperPin(input.portable);
+  if (!nativeHelperPath || !pin) return undefined;
+  try {
+    return await checkPinnedWindowsSupervisor(nativeHelperPath, pin, trigger, correlationId, end);
+  } catch (error) {
+    if (end.caller?.aborted === true) return undefined;
+    const refused = unavailableHelperPreparation(error);
+    // A start asks about a refused copy; at the opening nobody is asked, so the log has to say it.
+    if (refused === undefined || trigger === "workbench-open")
+      recordStartCheckFailure(input, correlationId, error, "supervisor", trigger);
+    return refused;
   }
 }
 
@@ -1691,7 +1861,7 @@ function ingestActivitySignal(
   signal: CodingSafeActivitySignal,
 ): boolean {
   if (!tools.armed) return true;
-  const accepted = tools.projection.ingest(tools.runId, signal);
+  const accepted = tools.projection.ingest(tools.runId, underHeldVerdict(tools, signal));
   if (accepted) retryObserver.observe(signal);
   if (accepted && signal.kind === "tool") {
     rememberObservedCall(tools, signal);
@@ -1699,6 +1869,25 @@ function ingestActivitySignal(
     scheduleParentChildren(tools, signal.callId);
   }
   return accepted;
+}
+
+/**
+ * The runtime reads a call Keiko refused as completed. A row created from that read could no
+ * longer take the refusal, so the verdict already held for the call goes in with it, marked as
+ * Keiko's so it never reads as the runtime's own permission refusal (ADR-0137).
+ */
+function underHeldVerdict(
+  tools: ActivityToolCorrelations,
+  signal: CodingSafeActivitySignal,
+): CodingSafeActivitySignal {
+  if (signal.kind !== "tool" || signal.state !== "succeeded") return signal;
+  const held = tools.terminal.values.get(signal.callId);
+  const state = held?.state;
+  if (state !== "failed" && state !== "denied" && state !== "cancelled") return signal;
+  // The read's own texts stay; what Keiko knows of the refusal comes on top.
+  const presentation = held?.presentation;
+  const merged = presentation && { ...signal.presentation, ...presentation };
+  return { ...signal, state, keikoVerdict: true, ...(merged && { presentation: merged }) };
 }
 
 function bindActivityTools(
@@ -2082,6 +2271,7 @@ function settledToolSignal({
     callId,
     state,
     occurredAt,
+    keikoVerdict: true,
     ...(presentation === undefined ? {} : { presentation: Object.freeze({ ...presentation }) }),
   };
 }
@@ -2105,7 +2295,8 @@ function joinedChildSignal(
       parent.messageId !== undefined &&
       parent.invalid !== true
     ) {
-      return { ...signal, messageId: parent.messageId, tool: child.tool };
+      // Every remembered signal is Keiko's own, and stays so where it takes the parent's message.
+      return { ...signal, messageId: parent.messageId, tool: child.tool, keikoVerdict: true };
     }
   }
   return undefined;
@@ -2357,7 +2548,7 @@ function composedSupervisor(
               workspaceRoot,
               input.processEnv ?? process.env,
             ),
-            windowsFilesystemGrants: windowsFilesystemGrants(input.portable, input, run),
+            ...windowsGrantOptions(input, run),
           }
         : {}),
       runtimeRoots: [join(input.portable.installRoot, input.portable.sidecar.payloadRootPath)],
@@ -2474,7 +2665,7 @@ function macosSandboxBackendOptions(
  * re-allow (#4847); a folder that does not exist yet has nothing to read.
  */
 function nativeDeniedReadRoots(runtimeStateRoot: string): readonly string[] {
-  const data = keikoDataFolders()
+  const data = keikoDataFolderNames()
     .filter((folder) => existsSync(folder))
     .map((folder) => realpathSync(folder));
   return [
@@ -2569,10 +2760,57 @@ function nativeFilesystemFields(
   };
 }
 
+/** The directories a launch is rewriting now or has rewritten. */
+const rewrittenGrants = new WeakMap<ResolvedPortableOpenCodeRuntime, Set<string>>();
+
 /**
- * What a confined Windows tree may reach on disk (#4068, ADR-0043 D18). Its runtime and its private
- * state are granted to the tree alone. The workspace, a Keiko-managed worktree or the operator's own
- * admitted folder, is readable through that workspace's capability. The mapped profile's tools act
+ * A kept entry is only looked for on the directory itself, so a first edit that was cut short would
+ * leave files without it for good. The first launch of this Keiko process therefore also writes a
+ * tree entry on the runtime and on the ripgrep directory, which Windows carries to every file again.
+ *
+ * Each such edit, and its revoke, moves the change time of every file below while other starts attest
+ * them, and an attestation reads again only twice. So one launch at a time does it and the others go
+ * without; only one that ended before its grants were applied hands it on. After the proven run's
+ * revoke no run edits it.
+ */
+function claimFirstRewrite(
+  portable: ResolvedPortableOpenCodeRuntime,
+  input: Pick<LaunchInput, "ripgrep">,
+): WindowsGrantClaim {
+  const taken = rewrittenGrants.get(portable) ?? new Set<string>();
+  rewrittenGrants.set(portable, taken);
+  const ripgrep = grantedRipgrepDirectory(portable, input);
+  const paths = [windowsRuntimeRoot(portable), ...(ripgrep === undefined ? [] : [ripgrep])].filter(
+    (path) => !taken.has(path),
+  );
+  for (const path of paths) taken.add(path);
+  return {
+    grants: paths.map((path) => ({ path, access: "read", principal: "tree" })),
+    ended: onFirstCall((applied: boolean): void => {
+      if (!applied) for (const path of paths) taken.delete(path);
+    }),
+  };
+}
+
+function windowsRuntimeRoot(portable: ResolvedPortableOpenCodeRuntime): string {
+  return join(portable.installRoot, portable.sidecar.payloadRootPath);
+}
+
+function windowsGrantOptions(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+): Pick<NativeRuntimeProcessBackendOptions, "windowsFilesystemGrants" | "claimWindowsGrants"> {
+  const { portable } = input;
+  return {
+    windowsFilesystemGrants: windowsFilesystemGrants(portable, input, run),
+    claimWindowsGrants: () => claimFirstRewrite(portable, input),
+  };
+}
+
+/**
+ * What a confined Windows tree may reach on disk (#4068, ADR-0043 D18). Its private state is
+ * granted to the tree alone. The runtime, the verified ripgrep and the workspace, a Keiko-managed
+ * worktree or the operator's own admitted folder, are readable through a capability per directory. The mapped profile's tools act
  * through Keiko's facade, so the private state is the only writable grant.
  */
 export function windowsFilesystemGrants(
@@ -2580,33 +2818,53 @@ export function windowsFilesystemGrants(
   input: Pick<LaunchInput, "runtimeStateRoot" | "ripgrep" | "processEnv">,
   run: ProductionRuntimeBackendInput,
 ): readonly WindowsFilesystemGrant[] {
-  const runtimeRoot = join(portable.installRoot, portable.sidecar.payloadRootPath);
   const grants: WindowsFilesystemGrant[] = [
-    { path: runtimeRoot, access: "read", principal: "tree" },
+    keptReadGrant(windowsRuntimeRoot(portable)),
     { path: nativePrivateStateRoot(input, run), access: "modify", principal: "tree" },
   ];
-  // Only the verified ripgrep directory can get a PATH-derived grant. A checkout keeps it
-  // in its own `.ripgrep`, outside the runtime root, where the tree could not run it (#4068).
-  // The developer override may name any directory whose `rg` verifies; granting the AppContainer a
-  // read of that whole directory (say a user's bin folder) would expose it, so only the Keiko-owned
-  // layouts are granted. The override still verifies and leads the PATH, and the existing
-  // `coding-runtime.ripgrep.resolved` line records `layout=override` (#4068).
-  if (
-    input.ripgrep.outcome === "verified" &&
-    input.ripgrep.layout !== "override" &&
-    !pathIsContained(runtimeRoot, input.ripgrep.directory)
-  )
-    grants.push({ path: input.ripgrep.directory, access: "read", principal: "tree" });
+  const ripgrep = grantedRipgrepDirectory(portable, input);
+  if (ripgrep !== undefined) grants.push(keptReadGrant(ripgrep));
   // The native launch adds a read grant once it owns the relayed tree's exact supervisor copy.
-  if (grantableWindowsWorkspace(input, run)) {
-    grants.push({
-      path: run.context.workspaceRoot,
-      access: "read",
-      principal: "capability",
-      capability: windowsWorkspaceCapability(run.context.workspaceRoot),
-    });
-  }
+  // One capability names one directory: a workspace that is the runtime itself is listed once.
+  if (
+    grantableWindowsWorkspace(input, run) &&
+    !grants.some((grant) => grant.path === run.context.workspaceRoot)
+  )
+    grants.push(keptReadGrant(run.context.workspaceRoot));
   return grants;
+}
+
+/**
+ * Only the verified ripgrep directory can get a PATH-derived grant. A checkout keeps it in its own
+ * `.ripgrep`, outside the runtime root, where the tree could not run it (#4068). The developer
+ * override may name any directory whose `rg` verifies; granting the AppContainer a read of that
+ * whole directory (say a user's bin folder) would expose it, so only the Keiko-owned layouts are
+ * granted. The override still verifies and leads the PATH, and the existing
+ * `coding-runtime.ripgrep.resolved` line records `layout=override` (#4068).
+ */
+function grantedRipgrepDirectory(
+  portable: ResolvedPortableOpenCodeRuntime,
+  { ripgrep }: Pick<LaunchInput, "ripgrep">,
+): string | undefined {
+  return ripgrep.outcome === "verified" &&
+    ripgrep.layout !== "override" &&
+    !pathIsContained(windowsRuntimeRoot(portable), ripgrep.directory)
+    ? ripgrep.directory
+    : undefined;
+}
+
+/**
+ * A directory many runs share is read through its own capability, set once and kept. A per-run
+ * entry would be set and revoked while other starts attest the same files, and every such edit
+ * moves the change time of the whole tree (ADR-0043 D18).
+ */
+function keptReadGrant(path: string): WindowsFilesystemGrant {
+  return {
+    path,
+    access: "read",
+    principal: "capability",
+    capability: windowsWorkspaceCapability(path),
+  };
 }
 
 /** A managed worktree, or the operator's own folder outside the protected locations (ADR-0043 D21). */
@@ -2621,7 +2879,7 @@ function grantableWindowsWorkspace(
   );
 }
 
-/** One capability per managed worktree, so only that worktree's runs can read it. */
+/** One capability per directory, so only runs that are granted that directory can read it. */
 export function windowsWorkspaceCapability(workspaceRoot: string): string {
   const identity = createHash("sha256").update(workspaceRoot.toLowerCase()).digest("hex");
   return `keiko.workspace.${identity.slice(0, 32)}`;

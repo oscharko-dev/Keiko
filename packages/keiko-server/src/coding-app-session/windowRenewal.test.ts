@@ -126,6 +126,28 @@ describe("open window renewal (ADR-0141 D5)", () => {
     expect(renew()).toBeDefined();
   });
 
+  it("does not count the time the computer slept as quiet time", () => {
+    const { browserApproval, registry, renew, events } = fixture();
+    vi.advanceTimersByTime(HOUR);
+    vi.setSystemTime(Date.now() + 30 * HOUR);
+    vi.advanceTimersByTime(MINUTE);
+
+    expect(renew()).toBeDefined();
+    // What Settings shows is the time still to go, not a moment that passed during the sleep.
+    const owner = registry.mint("owner").cookieToken;
+    const listed = browserApproval.snapshot(owner)?.approvals[0];
+    expect(listed?.expiresAtMs).toBeGreaterThan(Date.now() + 10 * HOUR);
+    const skipped = events.filter((event) => event.extra?.state === "sleep-not-counted");
+    expect(skipped).toHaveLength(1);
+    // One observation spans the sleep and the minute that follows it; two minutes of it count.
+    expect(skipped[0]?.extra?.uncountedMs).toBe(30 * HOUR - MINUTE);
+    // The waking hours still add up: one hour and two minutes are counted so far.
+    vi.advanceTimersByTime(11 * HOUR - 3 * MINUTE);
+    expect(renew()).toBeDefined();
+    vi.advanceTimersByTime(2 * MINUTE);
+    expect(renew()).toBeUndefined();
+  });
+
   it("refuses another key and another origin", () => {
     const { renew } = fixture();
     vi.advanceTimersByTime(45 * MINUTE);
@@ -177,10 +199,13 @@ describe("open window renewal (ADR-0141 D5)", () => {
     expect(JSON.stringify(lines)).not.toContain(subjectId);
   });
 
-  it("ends at once on sign-out", () => {
-    const { channel, cookie, renew } = fixture();
+  it("ends at once on sign-out, and then has no sleep left to report", () => {
+    const { channel, cookie, renew, events } = fixture();
     expect(channel.signOut(cookie)).toBe(true);
     expect(renew()).toBeUndefined();
+    vi.setSystemTime(Date.now() + HOUR);
+    expect(renew()).toBeUndefined();
+    expect(events.map((event) => event.extra?.state)).not.toContain("sleep-not-counted");
   });
 
   it("ends at once on revocation, together with its session", () => {

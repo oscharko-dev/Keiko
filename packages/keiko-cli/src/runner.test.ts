@@ -86,6 +86,8 @@ describe("runCli", () => {
     expect(code).toBe(0);
     expect(c.out().toLowerCase()).toContain("usage");
     expect(c.out()).toContain("Exit codes");
+    expect(c.out()).toContain(".keiko folder that Keiko does not recognise yet");
+    expect(c.out()).toContain("--trust-folder");
     expect(c.out()).toContain("0");
     expect(c.out()).toContain("1");
     expect(c.out()).toContain("2");

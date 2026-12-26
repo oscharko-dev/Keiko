@@ -377,6 +377,19 @@ export const CODING_WORKBENCH_OPERATOR_DECISIONS: readonly CodingWorkbenchOperat
     "workspace-script-trust",
   ] as const satisfies readonly CodingWorkbenchOperatorDecision[]);
 
+/**
+ * What an `operator-decision` event may ask. `run-without-sandbox` never pauses the run and never
+ * becomes its `pauseReason`: the snapshot's `unprotectedCheck` carries the open question, and the
+ * answer lives in the server process only, until Keiko is started again (ADR-0043 D21).
+ */
+export type CodingWorkbenchEventDecision = CodingWorkbenchOperatorDecision | "run-without-sandbox";
+
+export const CODING_WORKBENCH_EVENT_DECISIONS: readonly CodingWorkbenchEventDecision[] =
+  Object.freeze([
+    ...CODING_WORKBENCH_OPERATOR_DECISIONS,
+    "run-without-sandbox",
+  ] as const satisfies readonly CodingWorkbenchEventDecision[]);
+
 // #2637: the trust classification of tool-result content handed to a Code task's model. Web page
 // text fetched by governed research egress is `untrusted` — third-party data that carries no
 // authority. The union is deliberately single-valued: there is no "trusted" web page, so there is
@@ -900,7 +913,7 @@ export interface CodingWorkbenchRuntimeEvent extends CodingWorkbenchProjectAgent
   // `operator-decision` events only. Absent `auxiliaryOutcome` means the decision is OPEN and the
   // tool is waiting in place; a present one means it settled (`accepted` = the human decided in
   // favour, and the waiting tool proceeds).
-  readonly operatorDecision?: CodingWorkbenchOperatorDecision | undefined;
+  readonly operatorDecision?: CodingWorkbenchEventDecision | undefined;
   readonly failureCode?: string | undefined;
   readonly failureSummary?: string | undefined;
   readonly retryable?: boolean | undefined;

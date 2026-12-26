@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   applyReleaseCandidatePlan,
@@ -625,6 +625,78 @@ it("fences an unacknowledged tag write when a later request holds the same tag",
   expect(publication.refs.get(tagRef)).toBe(nextCandidate);
   expect(publication.refs.size).toBe(1);
 });
+
+it.each([
+  { updatesLatest: false, failedRef: "holder" },
+  { updatesLatest: false, failedRef: "tag" },
+  { updatesLatest: true, failedRef: "holder" },
+  { updatesLatest: true, failedRef: "tag" },
+])(
+  "identifies the attempted reservation if $failedRef readback fails (latest=$updatesLatest)",
+  ({ updatesLatest, failedRef }) => {
+    const publication = fakePublicationRefs();
+    const scope = failedRef === "holder" ? "owners/" : "tags/";
+    const runGh = (args, options) => {
+      const result = publication.runGh(args, options);
+      if (args[1] === "graphql") {
+        expect(result.status).toBe(0);
+        return SERVER_ERROR;
+      }
+      return args[1].startsWith(
+        `repos/${REPO}/git/ref/heads/keiko-release/npm-publication/${scope}`,
+      )
+        ? SERVER_ERROR
+        : result;
+    };
+    const reserve = vi.fn(() =>
+      reserveStableNpmPublication({
+        runGh,
+        repository: REPO,
+        tag: TAG,
+        commit: CANDIDATE,
+        updatesLatest,
+      }),
+    );
+    expect(reserve).toThrow(/attempted holder/u);
+    const holder = [...publication.refs.keys()].find((ref) =>
+      ref.startsWith(`${PUBLICATION_PREFIX}owners/`),
+    );
+    expect(holder).toBeDefined();
+    expect(publication.refs.get(holder)).toBe(CANDIDATE);
+    const error = reserve.mock.results[0]?.value;
+    expect(error.message).toContain(holder);
+    expect(error.message).toContain(TAG);
+    expect(error.message).toContain(`latest gate requested: ${updatesLatest ? "yes" : "no"}`);
+    expect(publication.transactions).toHaveLength(1);
+    expect(publication.refs.size).toBe(updatesLatest ? 3 : 2);
+    expect(publication.refs.get(`${PUBLICATION_PREFIX}tags/${TAG}`)).toBe(CANDIDATE);
+  },
+);
+
+it.each([false, true])(
+  "confirms and releases a reservation after a lost acknowledgement (latest=%s)",
+  (updatesLatest) => {
+    const publication = fakePublicationRefs();
+    const runGh = (args, options) => {
+      const result = publication.runGh(args, options);
+      if (args[1] === "graphql" && publication.transactions.length === 1) {
+        expect(result.status).toBe(0);
+        return SERVER_ERROR;
+      }
+      return result;
+    };
+    const reservation = reserveStableNpmPublication({
+      runGh,
+      repository: REPO,
+      tag: TAG,
+      commit: CANDIDATE,
+      updatesLatest,
+    });
+    expect(publication.refs.get(reservation.holder)).toBe(CANDIDATE);
+    reservation.release();
+    expect(publication.refs.size).toBe(0);
+  },
+);
 
 it("does not clear a later reservation at the same commit when its old owner releases again", () => {
   const { refs, runGh } = fakePublicationRefs();

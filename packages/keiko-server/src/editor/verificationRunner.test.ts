@@ -1,3 +1,4 @@
+import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
 import { observedFailureQuery } from "../../../../tests/support/observed-failure-query.js";
 // Issue #2211 — VerificationRunnerManager unit tests. The execution port is injected (a canned
 // report/probe), so the manager exercises the real discovery + trust gate + plan composition +
@@ -76,6 +77,11 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+
+// The person allowed checks without the Windows sandbox, unless a test asks first.
+beforeEach(() => {
+  allowUnguardedForTest("check");
+});
 
 const PACKAGE_JSON = JSON.stringify({
   name: "fixture",
@@ -981,15 +987,20 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
       },
       execute: (args) => {
         order.push("execute");
+        args.onPlanStart?.();
         expect(args.sharedHostPlatform).toEqual(sharedHostPlatform);
         expect(args.isolation).toBe(isolation);
         return Promise.resolve({ report: report(["typecheck"]), probe: isolation.probe });
       },
     });
-    await manager.runToReport(input({ sharedHostPlatform }), new AbortController().signal);
+    await manager.runToReport(
+      input({ sharedHostPlatform, onPlanStart: () => void order.push("plan") }),
+      new AbortController().signal,
+    );
     expect(order.at(0)).toBe("probe");
     expect(order).toContain("trust");
-    expect(order.at(-1)).toBe("execute");
+    // The coding run learns when its plan starts, from the execution itself.
+    expect(order.slice(-2)).toEqual(["execute", "plan"]);
   });
 
   it("requires script trust for a Windows Workbench run even when no backend can isolate a step", async () => {
@@ -1537,6 +1548,83 @@ describe("targeted Workbench tests on the Windows host", () => {
     };
   }
 
+  // ADR-0043 D21: the report of the steps that ran is kept before the person is asked.
+  it.each([
+    ["failed", "did not finish"],
+    ["denied", "did not run"],
+  ] as const)(
+    "settles the report before it asks about a step that lost its sandbox (%s)",
+    async (status, text) => {
+      const stream: EditorVerificationEvent[] = [];
+      const seen: (string | undefined)[] = [];
+      const log: ServerLogEvent[] = [];
+      const settled = report(["targeted-test"]);
+      // A skipped step beside it never counts as one that ran.
+      const results = settled.results.flatMap((step) => [
+        { ...step, status },
+        { ...step, status: "skipped" as const },
+      ]);
+      const manager = makeManager({
+        activityLog: { write: (event): void => void log.push(event) },
+        isWorkspaceTrustedForPackageScripts: () => true,
+        execute: (args) => {
+          seen.push(args.codingRunId);
+          return Promise.resolve({
+            report: { ...settled, results },
+            probe: DEFAULT_EXECUTION.probe,
+            heldUnguarded: "spawn-refused",
+          });
+        },
+      });
+      const unsubscribe = manager.subscribe((event) => void stream.push(event));
+      const onWithheldReport = vi.fn();
+      const checked = manager.runToReport(
+        target({ onWithheldReport }),
+        new AbortController().signal,
+      );
+      await expect(checked).rejects.toMatchObject({
+        code: "VERIFICATION_RUNNER_UNAVAILABLE",
+        outcome: "spawn-refused",
+        unprotectedReason: "blocked",
+        message: expect.stringContaining(text) as string,
+      });
+      unsubscribe();
+      expect(onWithheldReport).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ report: { ...settled, results }, packageDir: "." }),
+      );
+      expect(seen).toEqual(["run-targeted"]);
+      const terminal = stream.at(-1);
+      if (terminal?.kind !== "run-completed") throw new Error("expected a settled report");
+      expect(evidenceStore.get(terminal.runId)).toContain(`"${status}"`);
+      // The log keeps what ran before the sandbox was lost, and that the check was refused.
+      const executed = log.filter((event) => event.op === "editor.verification.execute");
+      expect(executed.map((event) => event.extra?.state)).toEqual([
+        "selected",
+        "completed",
+        "refused",
+      ]);
+      expect(executed[1]?.extra).toMatchObject({ stepCount: results.length });
+    },
+  );
+
+  it("asks nothing for a check that was cancelled while its sandbox was lost", async () => {
+    const controller = new AbortController();
+    const settled = report(["targeted-test"]);
+    const manager = makeManager({
+      isWorkspaceTrustedForPackageScripts: () => true,
+      execute: () => {
+        controller.abort();
+        return Promise.resolve({
+          report: settled,
+          probe: DEFAULT_EXECUTION.probe,
+          heldUnguarded: "spawn-refused",
+        });
+      },
+    });
+    const checked = await manager.runToReport(target(), controller.signal).catch((e: unknown) => e);
+    expect(checked).not.toMatchObject({ outcome: "spawn-refused" });
+  });
+
   it("rechecks the human grant and authority at spawn without retrying a revoked admission", async () => {
     const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
     let trusted = true;
@@ -2035,12 +2123,17 @@ describe("VerificationRunnerManager — runToReport shares the human run's lifec
     };
     const manager = makeManager({ execute: port.port, evidenceStore: failingStore });
     const controller = new AbortController();
+    const onWithheldReport = vi.fn();
     await expect(
       manager.runToReport(
-        input({ kinds: ["targeted-test"], targetPath: "src/a.test.ts" }),
+        input({ kinds: ["targeted-test"], targetPath: "src/a.test.ts", onWithheldReport }),
         controller.signal,
       ),
     ).rejects.toThrow(VerificationRunnerError);
+    // Nothing is returned, but what ran is handed over: a red result stays owed.
+    expect(onWithheldReport).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ report: report(["targeted-test"]) }),
+    );
   });
 });
 
@@ -3283,6 +3376,17 @@ describe("VerificationRunnerManager — targeted project evidence", () => {
     expect(line.targetedProjectRootSha256).toMatch(/^[a-f\d]{64}$/u);
     expect(JSON.stringify(events)).not.toContain("packages/ui");
     expect(JSON.stringify(events)).not.toContain(workspaceRoot);
+  });
+
+  // FU-1221-37.1: the check list names where the check ran, not the folder somebody asked for.
+  it("says which package a check ran in when none was asked for", async () => {
+    nestedProject();
+    const port = fakePort(report(["targeted-test"]));
+    const outcome = await makeManager({ execute: port.port }).runToReport(
+      input({ kinds: ["targeted-test"], targetPath: "packages/ui/src/a.test.ts" }),
+      new AbortController().signal,
+    );
+    expect(outcome.packageDir).toBe("packages/ui");
   });
 
   it("distinguishes ordinary root tests from nested projects without inventing a root", async () => {

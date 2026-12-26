@@ -41,6 +41,11 @@ import {
   resolveNewCapsuleEmbeddingIdentity,
   selectEmbeddingModelId,
 } from "./local-knowledge-handlers.js";
+import {
+  peekSavedChatModelChoice,
+  rememberChatModelChoice,
+  savedChatModelChoice,
+} from "./model-choice-handlers.js";
 import { handleModels } from "./read-handlers.js";
 import type { RouteContext } from "./routes.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -435,7 +440,13 @@ it("lists what Keiko learned about a deployment's reasoning, only when it learne
   await started(deps, gateway);
   const read = (): readonly { readonly id: string; readonly reasoningOnToolTurns?: string }[] =>
     (
-      handleModels({ url: new URL("http://127.0.0.1/api/models") } as RouteContext, deps).body as {
+      handleModels(
+        {
+          url: new URL("http://127.0.0.1/api/models"),
+          correlationId: "corr-models-read",
+        } as RouteContext,
+        deps,
+      ).body as {
         models: readonly { readonly id: string; readonly reasoningOnToolTurns?: string }[];
       }
     ).models;
@@ -447,6 +458,7 @@ it("lists what Keiko learned about a deployment's reasoning, only when it learne
     const listed = read();
     expect(listed.find((model) => model.id === CHAT_A)?.reasoningOnToolTurns).toBe("detected");
     expect(listed.find((model) => model.id === CHAT_B)?.reasoningOnToolTurns).toBeUndefined();
+    expect(learned).toHaveBeenCalledWith(CHAT_A, "corr-models-read");
   } finally {
     learned.mockRestore();
   }
@@ -1268,4 +1280,60 @@ it("proves at startup exactly the embedding alias every consumer binds first", a
   await settle(100);
   const other = first === EMBEDDING_A ? EMBEDDING_B : EMBEDDING_A;
   expect(gateway.requestsFor(other)).toBe(0);
+});
+
+// Settings → Models names what a new Chat would start with (#4842): the listing and chat creation
+// must answer the same model, before and after the person worked with another one.
+it("names on the model list the model a new chat starts with", async () => {
+  gatewayDouble();
+  const deps = composition();
+  deps.gatewayConfig?.set(selectedChatConfig([CHAT_A, CHAT_B]), true, "new-chat-model");
+  const listed = (): string | undefined =>
+    (
+      handleModels({ url: new URL("http://127.0.0.1/api/models") } as RouteContext, deps).body as {
+        readonly newChatModelId?: string;
+      }
+    ).newChatModelId;
+  await activate(deps, CHAT_A);
+  expect(listed()).toBe((await conversationElections(deps)).server);
+  await activate(deps, CHAT_B);
+  rememberChatModelChoice(deps, CHAT_B, "new-chat-model");
+  expect(listed()).toBe(CHAT_B);
+  expect((await conversationElections(deps)).server).toBe(CHAT_B);
+});
+
+it("names no new-chat model while no chat model is activated", () => {
+  gatewayDouble();
+  const deps = composition();
+  deps.gatewayConfig?.set(selectedChatConfig([CHAT_A, CHAT_B]), true, "none-activated");
+  const body = handleModels({ url: new URL("http://127.0.0.1/api/models") } as RouteContext, deps)
+    .body as { readonly newChatModelId?: string };
+  expect(body.newChatModelId).toBeUndefined();
+});
+
+it("reads the saved choice at most once however often the model list is read", async () => {
+  const sink = loggedSink();
+  gatewayDouble();
+  const deps = composition();
+  deps.gatewayConfig?.set(selectedChatConfig(), true, "polled-list");
+  await activate(deps, CHAT_A);
+  for (let read = 0; read < 3; read += 1) {
+    handleModels({ url: new URL("http://127.0.0.1/api/models") } as RouteContext, deps);
+  }
+  expect(linesOf(sink, "gateway.model-choice.persistence")).toHaveLength(1);
+});
+
+it("reads the saved choice again when the configured models change after it was not found", async () => {
+  gatewayDouble();
+  const deps = composition();
+  deps.gatewayConfig?.set(selectedChatConfig([CHAT_A, CHAT_B]), true, "saved-b");
+  await activate(deps, CHAT_B);
+  rememberChatModelChoice(deps, CHAT_B, "saved-b");
+  const peek = (): string | undefined => peekSavedChatModelChoice(deps, "peek");
+  deps.gatewayConfig?.set(selectedChatConfig([CHAT_A]), true, "b-left");
+  // A turn-less read while the saved model is gone restores nothing.
+  expect(savedChatModelChoice(deps, "read-without-b")).toBeUndefined();
+  expect(peek()).toBeUndefined();
+  deps.gatewayConfig?.set(selectedChatConfig([CHAT_A, CHAT_B]), true, "b-back");
+  expect(peek()).toBe(CHAT_B);
 });

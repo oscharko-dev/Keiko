@@ -173,10 +173,11 @@ export function validResponsePayloadLength(bytes: Buffer): number | undefined {
 
 /**
  * What the per-tree AppContainer of a confined Windows run may reach on disk (#4068). The tree's own
- * SID gets the runtime and its private state, and both are revoked when the tree ends. A
- * Keiko-managed worktree is granted once to a capability derived from its identity, so a run does
- * not walk the whole repository; only runs of that worktree carry the capability. A governed
- * verification step (#4496) is encoded the same way; it lives here so keiko-tools can frame it.
+ * SID gets what a run alone may write or read, and that is revoked when the tree ends. A directory
+ * many runs share (the runtime, a worktree) is granted once to a capability derived from its
+ * identity; only runs granted that directory carry the capability. So no run rewrites its ACL, except
+ * those of the runtime and of ripgrep, which the first run of a Keiko process also grants to the tree;
+ * a launch that ended before its grants were applied hands that to a later one. A governed verification step (#4496) is encoded the same way; it lives here so keiko-tools can frame it.
  */
 export type WindowsFilesystemGrant =
   | {

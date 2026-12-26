@@ -14,6 +14,7 @@ import {
   isPortableBootstrapSetupRequired,
   isPortableExternallyManaged,
   isPortableReleaseMetadataUnavailable,
+  isPortableArchiveRetired,
   isPortableUpdateUnavailable,
 } from "./update-copy";
 
@@ -31,6 +32,7 @@ function noticeBody(
   if (isPortableExternallyManaged(report)) {
     return t("updates.notice.portableExternallyManagedBody");
   }
+  if (isPortableArchiveRetired(report)) return t("updates.portableArchiveRetired.body");
   if (isPortableUpdateUnavailable(report)) {
     return t("updates.portableUpdateUnavailable.body");
   }

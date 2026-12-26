@@ -27,6 +27,7 @@ import {
   createModelActivationMemory,
   type ModelActivationMemory,
 } from "./model-activation-memory.js";
+import { MODEL_CHOICE_FILES } from "./model-choice.js";
 import { OwnerPrivateFileRefused, readOwnerPrivateFile } from "./ownerPrivateStateFile.js";
 
 type Inspect = (paths: readonly string[]) => WindowsOwnerPrivateInspection;
@@ -204,6 +205,22 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
     }
   }
 
+  // A start waits longer for the file than a later request does, which a person waits for.
+  it("restores the model when another program holds the record for the first four tries", () => {
+    activate(memory(), provider());
+    const held = (): never => {
+      throw Object.assign(new Error("held"), { code: "EBUSY" });
+    };
+    host.opens = Array.from({ length: 4 }, () => held);
+    expect(restored(memory(), provider())).toEqual(["chat-a"]);
+    host.opens = Array.from({ length: 6 }, () => held);
+    const running = memory();
+    expect(restored(running, provider())).toEqual([]);
+    host.opens = Array.from({ length: 4 }, () => held);
+    expect(restored(running, provider())).toEqual([]);
+    expect(host.opens).toHaveLength(1);
+  });
+
   const lines = (): unknown[] =>
     events
       .filter((event) => event.op === "gateway.activation.persistence")
@@ -300,24 +317,36 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
       expect(restored(memory(), ...both)).toEqual(["chat-a"]);
     });
 
-    it.each([{ kind: "replaced" }, { kind: "untrusted-folder", facts: OBJECT_FACTS }] as const)(
-      "discards the record when the check answers $kind",
-      (facts) => {
-        activate(memory(), provider());
-        const answer: Inspect = (paths) => ({
-          principal: PRINCIPAL,
-          files: paths.map(() => facts),
-        });
-        expect(onWindows(answer, () => restored(memory(), provider()))).toEqual([]);
-      },
-    );
-
-    it("does not use a file that was swapped while it was opened without the check", () => {
+    it("discards the record when a folder above it is open to others", () => {
       activate(memory(), provider());
+      const answer: Inspect = (paths) => ({
+        principal: PRINCIPAL,
+        files: paths.map(() => ({ kind: "untrusted-folder", facts: OBJECT_FACTS })),
+      });
+      expect(onWindows(answer, () => restored(memory(), provider()))).toEqual([]);
+      expect(restored(memory(), provider())).toEqual([]);
+    });
+
+    it("keeps, and does not use, a record that was replaced at every check", () => {
+      activate(memory(), provider());
+      const before = readFileSync(file);
+      const answer: Inspect = (paths) => ({
+        principal: PRINCIPAL,
+        files: paths.map(() => ({ kind: "replaced" })),
+      });
+      expect(onWindows(answer, () => restored(memory(), provider()))).toEqual([]);
+      expect(host.inspections).toBe(2);
+      expect(readFileSync(file).equals(before)).toBe(true);
+    });
+
+    it("uses no file that was swapped in while it was opened without the check", () => {
+      const foreign = provider({ modelId: "chat-b" });
+      activate(memory(), foreign);
       const copy = join(dir, "copy.json");
       const original = join(dir, "original.json");
-      writeFileSync(copy, readFileSync(file), { mode: 0o600 });
-      // The second open is the one without the check: it opens the copy, then the name is put back.
+      renameSync(file, copy);
+      activate(memory(), provider());
+      // Every open meets the other file, and the name is put back before the file is checked.
       const swapped = (open: () => number): number => {
         renameSync(file, original);
         renameSync(copy, file);
@@ -326,8 +355,12 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
         renameSync(original, file);
         return descriptor;
       };
-      host.opens = [(open): number => open(), swapped];
-      expect(onWindows(checkCannotRun, () => restored(memory(), provider()))).toEqual([]);
+      host.opens = Array.from({ length: 6 }, () => swapped);
+      expect(onWindows(checkCannotRun, () => restored(memory(), provider(), foreign))).toEqual([]);
+      host.opens = [swapped];
+      expect(onWindows(checkCannotRun, () => restored(memory(), provider(), foreign))).toEqual([
+        "chat-a",
+      ]);
     });
 
     it("follows no link without the check either", () => {
@@ -339,7 +372,7 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
       expect(onWindows(checkCannotRun, () => restored(memory(), provider()))).toEqual([]);
     });
 
-    it("uses a stored record without the check only for this one file", () => {
+    it("refuses the same file to every other reader when the check cannot run", () => {
       activate(memory(), provider());
       const other = (): unknown => readOwnerPrivateFile(file, 262_144);
       expect(() => onWindows(checkCannotRun, other)).toThrow(OwnerPrivateFileRefused);
@@ -347,13 +380,25 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
     });
   });
 
-  it("gives no other reader the exception", () => {
+  it("gives no further file the exception: ADR-0171 names the complete list", () => {
+    const files = [MODEL_ACTIVATION_FILE, ...Object.values(MODEL_CHOICE_FILES)];
+    expect(files).toHaveLength(3);
+    const decision = readFileSync(
+      new URL(
+        "../../../docs/adr/ADR-0171-gateway-readiness-capability-reconciliation.md",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    for (const name of files) expect(decision).toContain(name);
     const source = fileURLToPath(new URL(".", import.meta.url));
     const users = readdirSync(source, { recursive: true, encoding: "utf8" })
       .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
-      .filter((name) =>
-        readFileSync(join(source, name), "utf8").includes("readActivationRecordFile"),
-      );
-    expect(users.sort()).toEqual(["model-activation-memory.ts", "ownerPrivateStateFile.ts"]);
+      .filter((name) => readFileSync(join(source, name), "utf8").includes("readModelMemoryFile"));
+    expect(users.sort()).toEqual([
+      "model-activation-memory.ts",
+      "model-choice.ts",
+      "ownerPrivateStateFile.ts",
+    ]);
   });
 });

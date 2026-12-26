@@ -59,6 +59,8 @@ import {
 import { TranscriptFind, TranscriptSearch } from "./CodingWorkbenchTranscriptFind";
 import { useWorkbenchStopShortcut } from "./useWorkbenchStopShortcut";
 import { useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
+import type { ActionsMenuCount } from "../shared/ActionsMenu";
+import { WorkbenchHeadNoticePlace, WorkbenchHeadNotices } from "./codingWorkbenchHeadNotices";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
 import { CodingWorkbenchToolCheck, useReadinessFocus } from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
@@ -120,6 +122,7 @@ import {
   electConversationDefault,
   isCodingWorkbenchModel,
   isCodingWorkbenchProofRenewing,
+  isCodingWorkbenchReadinessCandidate,
   isCodingWorkbenchToolCheckCandidate,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { useTranslate } from "@/lib/i18n";
@@ -174,6 +177,7 @@ import {
   type CodingWorkbenchRuntimeState,
   type CodingWorkbenchWorkspaceProjection,
 } from "@/lib/coding-workbench-live-state";
+import { openUnprotectedQuestion, type UnprotectedQuestion } from "@/lib/unprotected-choice";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { useCodingWorkbenchQuestions } from "@/lib/useCodingWorkbenchQuestions";
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
@@ -262,6 +266,7 @@ import {
 import { movedTaskBranch, type TaskBranchMove } from "./codingWorkbenchTaskBranch";
 import { CodingWorkbenchRevertBar } from "./CodingWorkbenchRevert";
 import { CodingWorkbenchTurnSummary } from "./CodingWorkbenchTurnSummary";
+import { turnGitLineShown } from "./CodingWorkbenchTurnGit";
 import {
   turnFileList,
   useKeptUndo,
@@ -284,7 +289,10 @@ import {
   type CodingWorkbenchRunWorkspace,
   type CodingWorkbenchRunWorkspaceBinding,
 } from "./useCodingWorkbenchRunWorkspace";
-import { ApprovedSkillsDisclosure } from "./CodingWorkbenchApprovedSkills";
+import {
+  ApprovedSkillsDisclosure,
+  ApprovedSkillsReadNotice,
+} from "./CodingWorkbenchApprovedSkills";
 import { CodingWorkbenchPairingHold, useHeldNotice } from "./codingWorkbenchPairingHold";
 import { CodingWorkbenchMcpServers } from "./CodingWorkbenchMcpServers";
 import {
@@ -336,7 +344,6 @@ import {
 } from "./codingWorkbenchRunFacts";
 import { eventsWithRestoredSettlement, useRestoredRunTimeline } from "./codingWorkbenchRestoredRun";
 import {
-  offeredSavedCodingModel,
   rememberCodingModel,
   type SavedCodingModelState,
   useSavedCodingModel,
@@ -347,7 +354,13 @@ import {
   type WorkbenchModelReadiness,
 } from "./codingWorkbenchModelReadiness";
 import { useWorkbenchModelNotice } from "./useWorkbenchModelNotice";
-import { CodingWorkbenchSetupHint, openRepositoryPicker } from "./CodingWorkbenchSetupHint";
+import {
+  nameOf,
+  useChosenCodingModel,
+  type ChosenCodingModel,
+  type ChosenCodingModelInput,
+} from "./chosenCodingModel";
+import { CodingWorkbenchSetupHint, openWorkbenchPicker } from "./CodingWorkbenchSetupHint";
 import { WorkbenchModelSetupStepContext } from "./workbenchSetupStep";
 import { modelSetupStep, type SetupCondition } from "@/lib/setup-condition";
 import type { ModelActivation } from "@/lib/useModelActivation";
@@ -1228,6 +1241,22 @@ export function useDismissRefusalOnTaskSwitch(
   }, [dismissRefusal, root, taskId]);
 }
 
+/**
+ * New task and another task leave the previous task's refused or failed action behind (U-42). That
+ * holds for an unsaved new task too, which has no id to compare; the task on screen is not left.
+ */
+function useTaskPick(
+  shown: { readonly current: CodingTaskSession["detail"] },
+  dismissRefusal: () => void,
+): (taskId: string | undefined) => void {
+  return useCallback(
+    (taskId: string | undefined): void => {
+      if (taskId === undefined || shown.current?.task.id !== taskId) dismissRefusal();
+    },
+    [dismissRefusal, shown],
+  );
+}
+
 function historyRuntimeState(
   state: CodingWorkbenchRuntimeState,
   history: CodingTaskSession,
@@ -1716,15 +1745,8 @@ export function CodingWorkbenchWindow({
     // Text typed before the emptied draft is saved must not inherit the left task as its owner.
     onDraftHoldChange?.(undefined);
   }, [onDraftHoldChange, setTaskIntentEmpty]);
-  // New task leaves the previous task's refused or failed action behind with the task (U-42).
-  const { dismissRefusal } = actions;
-  const leaveRun = useCallback(
-    (runId: string | undefined): void => {
-      dismissRefusal();
-      onLeftRun?.(runId);
-    },
-    [dismissRefusal, onLeftRun],
-  );
+  const shownDetail = useRef<CodingTaskSession["detail"]>(null);
+  const pickTask = useTaskPick(shownDetail, actions.dismissRefusal);
   const composerFiles = useComposerFiles();
   const composerHasFiles = composerFiles.present;
   const draftEmpty = nothingDrafted(draftIntent, composerHasFiles, draftPersistence);
@@ -1754,8 +1776,10 @@ export function CodingWorkbenchWindow({
     onOwnFolderRefused,
     onDraftReset,
     leftRun,
-    onLeftRun: leaveRun,
+    onLeftRun,
+    onTaskPicked: pickTask,
   });
+  shownDetail.current = selectedHistory.detail;
   usePersistedDraftTask(
     heldDraftTaskId,
     selectedHistory,
@@ -1790,12 +1814,8 @@ export function CodingWorkbenchWindow({
   );
 
   // Eligibility can change while the gateway keeps the same catalog object.
-  const saved = useSavedCodingModel();
-  const { models: codingModels, heldId } = useCodingModelOffers(
-    chatCatalog,
-    state.selectedModelId,
-    saved.modelId,
-  );
+  const saved = useSavedCodingModel(chatCatalog);
+  const codingModels = useCodingModelOffers(chatCatalog, state.selectedModelId, saved.modelId);
   // Subscribed before the refresh below is requested, so that refresh's own outcome is observed.
   const catalogSettled = useGatewayModelCatalogSettled();
   useEffect(() => requestGatewayModelCatalogRefresh({ check: true }), []);
@@ -1806,8 +1826,9 @@ export function CodingWorkbenchWindow({
     catalogInconclusive(chatCatalog, catalogSettled),
     pendingCodingModelIds(chatCatalog),
     saved,
+    chatCatalog,
   );
-  useWorkbenchCatalogEvidence(state, chatCatalog, modelSelection.human, heldId);
+  useWorkbenchCatalogEvidence(state, chatCatalog, modelSelection);
   const { research, skills } = useRunChannels(state.run.value);
   // Run attribution is answered from the run's OWN workspace for its whole life, never from the
   // live pointer (#3381 review) — see `useCodingWorkbenchRunWorkspace`.
@@ -1902,6 +1923,7 @@ export function CodingWorkbenchWindow({
       t,
       setupVisible: repositoryRoot === null && !runIsActive,
       authorityError: authority.errorMessage,
+      chosenModelRemoved: modelSelection.asksForModel,
     });
   const taskBranchMove = movedTaskBranch(history.detail, {
     repositoryRoot,
@@ -1965,6 +1987,7 @@ export function CodingWorkbenchWindow({
             research={research}
             skills={skills}
             codingModels={codingModels}
+            heldModel={heldCodingModel(chatCatalog, codingModels, state.selectedModelId)}
             onSelectedModelChange={modelSelection.onChange}
             authority={authority}
             onOpenGit={onOpenGit}
@@ -2172,7 +2195,7 @@ function pendingSelectedSource(
   source: CodingWorkbenchRuntimeState["source"],
   selected: ModelCapability | undefined,
 ): CodingWorkbenchRuntimeState["source"] {
-  if (source.value?.available !== true) return source;
+  if (source.value === null || !selectionDecidesReason(source.value, selected)) return source;
   return {
     ...source,
     value: {
@@ -2183,16 +2206,30 @@ function pendingSelectedSource(
   };
 }
 
+// The server reads a model whose check found no tool calling as "not coding-capable" while another
+// model has it; the person chose this one, and its own check says more.
+function selectionDecidesReason(
+  source: NonNullable<CodingWorkbenchRuntimeState["source"]["value"]>,
+  selected: ModelCapability | undefined,
+): boolean {
+  return (
+    source.available ||
+    (source.unavailableReason === "non-coding-capable" &&
+      selected?.toolCallingVerification?.status === "unsupported")
+  );
+}
+
 // Why the held selection cannot start although the source still says available. A window left open
 // outlives the 24 h of a tool-calling proof, and nothing re-reads its source (#4630): the proof is
-// then lapsed and waits for the person's explicit check, and a model the check refuted says so. Every
-// other model stays "still checking": the server renews its proof, or the catalog and the source
-// disagree about it until the next read.
+// then lapsed and waits for the person's explicit check, and a model the check refuted says so, as
+// does one that is no chat model any more. Every other model stays "still checking": the server
+// renews its proof, or the catalog and the source disagree about it until the next read.
 function heldSelectionReason(selected: ModelCapability | undefined): string {
   if (selected === undefined) return "model-verification-pending";
   if (selected.conversationReady !== true) return "conversation-not-ready";
   const status = selected.toolCallingVerification?.status;
   if (status === "unsupported") return "no-tool-calling";
+  if (!isCodingWorkbenchReadinessCandidate(selected)) return "non-coding-capable";
   return status === "verified" && isCodingWorkbenchToolCheckCandidate(selected)
     ? "tool-calling-unverified"
     : "model-verification-pending";
@@ -2218,6 +2255,16 @@ function pendingCodingModelIds(catalog: ChatSessionCatalog | null): readonly str
 // tier a ready model before one whose answer is unknown, so wire order never decides it (#3905).
 function electedCodingDefault(models: readonly ModelCapability[]): ModelCapability | undefined {
   return electConversationDefault(models, (model) => model.conversationReady);
+}
+
+/** The chosen model that is listed but cannot be used now, so the picker does not offer it. */
+function heldCodingModel(
+  catalog: ChatSessionCatalog | null,
+  offered: readonly ModelCapability[],
+  selectedId: string | null,
+): ModelCapability | undefined {
+  const isSelected = (model: ModelCapability): boolean => model.id === selectedId;
+  return offered.some(isSelected) ? undefined : configuredCatalogModels(catalog).find(isSelected);
 }
 
 function canHoldCodingChoice(choice: ModelCapability, known: boolean): boolean {
@@ -2249,17 +2296,48 @@ function useCodingModelOffers(
   catalog: ChatSessionCatalog | null,
   selected: string | null,
   saved: string | null,
-): { readonly models: readonly ModelCapability[]; readonly heldId?: string } {
+): readonly ModelCapability[] {
   const [windowChoice, setWindowChoice] = useState<string | null>(null);
   const { models, eligible, options } = codingPickerOptions(catalog);
   const choice = models.find((model) => model.id === (selected ?? saved));
-  if (choice === undefined) return { models: options };
+  if (choice === undefined) return options;
   const known = choice.id === saved || choice.id === windowChoice;
   const ready = eligible.includes(choice);
-  if (!ready && !canHoldCodingChoice(choice, known)) return { models: options };
+  if (!ready && !canHoldCodingChoice(choice, known)) return options;
   if (selected !== null && windowChoice !== selected) setWindowChoice(selected);
-  if (ready) return { models: options };
-  return { models: options.includes(choice) ? options : [...options, choice], heldId: choice.id };
+  return ready || options.includes(choice) ? options : [...options, choice];
+}
+
+interface CodingModelSelection {
+  readonly human: boolean;
+  /** The person's choice that was gone, for the evidence (`ChosenCodingModel.lost`). */
+  readonly lostChoice: ChosenCodingModel["lost"];
+  readonly asksForModel: boolean;
+  readonly elected: boolean;
+  readonly onChange: (modelId: string | null) => void;
+}
+
+function chosenModelInput(
+  state: CodingWorkbenchRuntimeState,
+  offered: readonly ModelCapability[],
+  saved: SavedCodingModelState,
+  catalog: ChatSessionCatalog | null,
+  settled: boolean,
+): ChosenCodingModelInput {
+  // The list reads empty while it is read again, which says nothing about a chosen model.
+  const loading = catalog?.modelCatalogStatus === "loading";
+  return {
+    selectedId: state.selectedModelId,
+    savedId: saved.modelId,
+    savedKnown: saved.known,
+    savedRemoved: saved.removed,
+    savedReturned: saved.returned,
+    running: runIsActiveFrom(state),
+    configured: configuredCatalogModels(catalog),
+    offered,
+    loading,
+    settled: settled && !loading,
+  };
 }
 
 function useCodingModelSelection(
@@ -2269,76 +2347,76 @@ function useCodingModelSelection(
   catalogEmpty: boolean,
   pendingModelIds: readonly string[] | undefined,
   saved: SavedCodingModelState,
-): { readonly human: boolean; readonly onChange: (modelId: string | null) => void } {
+  catalog: ChatSessionCatalog | null,
+): CodingModelSelection {
   const [humanSelectedId, setHumanSelectedId] = useState<string | null>(null);
   const selectionPending =
     state.selectedModelId !== null &&
     pendingModelIds?.includes(state.selectedModelId) === true &&
     !models.some((model) => model.id === state.selectedModelId);
   const catalogUnavailable = catalogEmpty || selectionPending;
+  // #4849: nothing is elected before the server said which model the person chose last.
+  const settled = !catalogUnavailable && saved.loaded;
   const selected = models.find((model) => model.id === state.selectedModelId);
+  const choice = useChosenCodingModel(chosenModelInput(state, models, saved, catalog, settled));
+  const { listed, adopted } = choice;
+  const next = codingModelToHold(state, selected?.id, models, choice);
   useEffect(() => {
-    if (state.runtimePreference !== "managed-gateway" || catalogUnavailable) return;
-    // #4849: nothing is elected before the server said which model the person chose last.
-    if (!saved.loaded) return;
-    const next = codingModelToHold(selected?.id, models, saved.modelId);
-    if (next !== state.selectedModelId) {
-      setHumanSelectedId(null);
-      // The window's own choice, not a person's pick: it is read with `check=use` (#4351).
-      actions.adoptModel(next);
-    }
-  }, [
-    actions,
-    catalogUnavailable,
-    models,
-    saved.loaded,
-    saved.modelId,
-    selected?.id,
-    state.runtimePreference,
-    state.selectedModelId,
-  ]);
-  useCodingReasoningEffortSelection(state, actions, selected, catalogUnavailable);
+    if (state.runtimePreference !== "managed-gateway" || !settled) return;
+    if (next === state.selectedModelId) return;
+    setHumanSelectedId(null);
+    adopted(next, next !== listed);
+    // The window's own choice, not a person's pick: it is read with `check=use` (#4351).
+    actions.adoptModel(next);
+  }, [actions, adopted, listed, next, settled, state.runtimePreference, state.selectedModelId]);
+  useCodingReasoningEffortSelection(state, actions, selected, next, catalogUnavailable);
   return {
     human: state.selectedModelId !== null && humanSelectedId === state.selectedModelId,
+    lostChoice: choice.lost,
+    asksForModel: choice.asks,
+    elected: choice.elected,
     onChange: (modelId): void => {
       setHumanSelectedId(modelId);
+      choice.picked();
       actions.setSelectedModel(modelId);
       rememberCodingModel(modelId);
     },
   };
 }
 
-// #3873: the held model, else the operator's saved choice while the gateway still offers it, else
-// the default.
+// #3873: the person's choice while the gateway lists it, else the held model, else the default.
+// A choice that is gone is never replaced: the person picks another model. While a run works with it,
+// it stays selected.
 function codingModelToHold(
+  state: CodingWorkbenchRuntimeState,
   selectedId: string | undefined,
   models: readonly ModelCapability[],
-  saved: string | null,
+  choice: ChosenCodingModel,
 ): string | null {
-  return (
-    selectedId ??
-    offeredSavedCodingModel(models, saved)?.id ??
-    electedCodingDefault(models)?.id ??
-    null
-  );
+  if (choice.listed !== undefined) return choice.listed;
+  if (choice.lost !== undefined) return runIsActiveFrom(state) ? state.selectedModelId : null;
+  return selectedId ?? electedCodingDefault(models)?.id ?? null;
 }
 
 function useCodingReasoningEffortSelection(
   state: CodingWorkbenchRuntimeState,
   actions: CodingWorkbenchRuntimeActions,
   selected: ModelCapability | undefined,
+  next: string | null,
   catalogUnavailable: boolean,
 ): void {
+  // A chosen model that cannot be used now keeps the effort chosen for it.
+  const held = selected === undefined && next !== null;
   useEffect(() => {
-    if (catalogUnavailable) return;
+    if (catalogUnavailable || held) return;
     const efforts = selected?.reasoningEfforts ?? [];
     const currentAllowed =
       state.reasoningEffort !== null && efforts.includes(state.reasoningEffort);
-    const next = currentAllowed
+    const effort = currentAllowed
       ? state.reasoningEffort
-      : (efforts.find((effort) => effort === "medium") ?? efforts[0] ?? null);
-    if (next !== state.reasoningEffort) actions.setReasoningEffort(next);
-  }, [actions, catalogUnavailable, selected, state.reasoningEffort]);
+      : (efforts.find((offered) => offered === "medium") ?? efforts[0] ?? null);
+    if (effort !== state.reasoningEffort) actions.setReasoningEffort(effort);
+  }, [actions, catalogUnavailable, held, selected, state.reasoningEffort]);
 }
 
 interface WorkbenchCatalogEvidenceState {
@@ -2348,6 +2426,11 @@ interface WorkbenchCatalogEvidenceState {
   readonly key: string;
 }
 
+// A person's choice the server cannot name any more has no digest, and is refused all the same.
+function isChosen(next: WorkbenchCatalogEvidenceState, human: boolean): boolean {
+  return next.selectionDigest !== undefined || human;
+}
+
 function workbenchSelectionOutcome(
   previous: WorkbenchCatalogEvidenceState | undefined,
   next: WorkbenchCatalogEvidenceState,
@@ -2355,7 +2438,7 @@ function workbenchSelectionOutcome(
   human: boolean,
 ): "held" | "restored" | "fallback" | "refused" | undefined {
   if (next.held) return "held";
-  if (next.selectionDigest !== undefined && !fresh) return "refused";
+  if (!fresh && isChosen(next, human)) return "refused";
   if (previous?.held === true && previous.selectionDigest === next.selectionDigest)
     return "restored";
   if (previous !== undefined && previous.selectionDigest !== next.selectionDigest && !human)
@@ -2377,13 +2460,14 @@ function workbenchCatalogEvidenceSnapshot(
   selectedId: string | null,
   read: NonNullable<ChatSessionCatalog["modelCatalogRead"]>,
   human: boolean,
-  heldId: string | undefined,
+  elected: boolean,
 ): WorkbenchCatalogEvidenceSnapshot {
   const selected = read.capabilities.find((model) => model.id === selectedId);
   const fresh = isUsableSelectedCodingModel(selected);
   const selectionDigest = selectedId === null ? undefined : sha256Hex(selectedId);
-  const held =
-    selected !== undefined && !fresh && (selected.id === heldId || isOfferedOrRenewing(selected));
+  // A listed choice that cannot be used now is kept, never replaced; one listed no longer is refused.
+  // A default is kept only while its proof is renewed.
+  const held = selected !== undefined && !fresh && (!elected || isOfferedOrRenewing(selected));
   const usableModelCount = read.capabilities.filter(isUsableSelectedCodingModel).length;
   const catalogDigest = sha256Hex(JSON.stringify([read.capabilities, usableModelCount]));
   return {
@@ -2436,26 +2520,23 @@ function reportWorkbenchCatalogDecision(
 function useWorkbenchCatalogEvidence(
   state: CodingWorkbenchRuntimeState,
   catalog: ChatSessionCatalog | null,
-  human: boolean,
-  heldId: string | undefined,
+  selection: Pick<CodingModelSelection, "human" | "lostChoice" | "elected">,
 ): void {
+  // A lost choice stays the person's selection in the evidence, also while it comes back: refused,
+  // never a fallback.
+  const human = selection.human || selection.lostChoice !== undefined;
+  const selectedId = state.selectedModelId ?? nameOf(selection.lostChoice) ?? null;
+  const { elected } = selection;
   const previous = useRef<WorkbenchCatalogEvidenceState | undefined>(undefined);
   const deadline = nextToolProofDeadline(configuredCatalogModels(catalog));
   useEvidenceClock(deadline);
   useEffect(() => {
     const read = catalog?.modelCatalogRead;
     if (state.runtimePreference !== "managed-gateway" || read === undefined) return;
-    const snapshot = workbenchCatalogEvidenceSnapshot(state.selectedModelId, read, human, heldId);
+    const snapshot = workbenchCatalogEvidenceSnapshot(selectedId, read, human, elected);
     reportWorkbenchCatalogDecision(previous.current, snapshot, read.correlationId);
     previous.current = snapshot.next;
-  }, [
-    catalog?.modelCatalogRead,
-    deadline,
-    human,
-    heldId,
-    state.runtimePreference,
-    state.selectedModelId,
-  ]);
+  }, [catalog?.modelCatalogRead, deadline, elected, human, selectedId, state.runtimePreference]);
 }
 
 // Owner decision 2026-12-12: a further Workbench opens beside this one and never waits on this one's
@@ -2518,6 +2599,7 @@ interface WorkbenchContentProps {
   readonly research: UseCodingWorkbenchResearchResult;
   readonly skills: UseCodingWorkbenchSkillsResult;
   readonly codingModels: readonly ModelCapability[];
+  readonly heldModel: ModelCapability | undefined;
   readonly onSelectedModelChange: (modelId: string | null) => void;
   readonly authority: WorkbenchAuthoritySelection;
   readonly onOpenGit: (target: CodingWorkbenchGitTarget) => void;
@@ -3013,7 +3095,6 @@ type WorkbenchColumnsInput = Omit<WorkbenchContentProps, "alert" | "workbenchLab
 
 function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchContentProps): ReactNode {
   const { shell, state, repositoryRoot, selectedBranch, history } = columns;
-  const t = useCodingWorkbenchTranslate();
   const bound = repositoryRoot !== null;
   const scope = JSON.stringify([repositoryRoot, selectedBranch, history.detail?.task.id]);
   const frame = useWorkbenchFrameActions(scope, bound);
@@ -3033,26 +3114,28 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
       >
         <h2 className="sr-only">{workbenchLabel}</h2>
         <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
-          <WorkbenchHeader
-            columns={columns}
-            onChanges={bound ? reviewChanges : undefined}
-            openPanel={frame.open}
-            schedules={{ open: frame.panel === "schedules", onClose: frame.close }}
-          />
-          {frame.panel === "shortcuts" ? <WorkbenchShortcuts onClose={frame.close} /> : null}
-          <WorkbenchFrameBody
-            frame={frame}
-            columns={columns}
-            alert={alert}
-            notices={
-              <WorkbenchNotices
-                columns={columns}
-                setupStep={setupStep}
-                onChooseRepository={() => openRepositoryPicker(shell, t)}
-              />
-            }
-            onReviewChanges={reviewChanges}
-          />
+          <WorkbenchHeadNotices>
+            <WorkbenchHeader
+              columns={columns}
+              onChanges={bound ? reviewChanges : undefined}
+              openPanel={frame.open}
+              schedules={{ open: frame.panel === "schedules", onClose: frame.close }}
+            />
+            {frame.panel === "shortcuts" ? <WorkbenchShortcuts onClose={frame.close} /> : null}
+            <WorkbenchFrameBody
+              frame={frame}
+              columns={columns}
+              alert={alert}
+              notices={
+                <WorkbenchNotices
+                  columns={columns}
+                  setupStep={setupStep}
+                  openPicker={(name) => openWorkbenchPicker(shell, name)}
+                />
+              }
+              onReviewChanges={reviewChanges}
+            />
+          </WorkbenchHeadNotices>
         </CodingWorkbenchPairingHold>
       </section>
     </WorkbenchModelSetupStepContext.Provider>
@@ -3119,14 +3202,18 @@ function WorkbenchFrameBody({
 function WorkbenchNotices({
   columns,
   setupStep,
-  onChooseRepository,
+  openPicker,
 }: {
   readonly columns: Omit<WorkbenchContentProps, "alert" | "workbenchLabel">;
   readonly setupStep: ReturnType<typeof modelSetupStep>;
-  readonly onChooseRepository: () => void;
+  readonly openPicker: (name: string) => void;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const { state } = columns;
+  // A window that holds another task's draft has its pickers locked, also after a restart without
+  // the repository of that task.
+  const pick = (label: Parameters<typeof t>[0]): (() => void) | undefined =>
+    columns.history.draftHeld === true ? undefined : (): void => openPicker(t(label));
   return (
     <>
       <CodingWorkbenchSetupHint
@@ -3134,7 +3221,8 @@ function WorkbenchNotices({
         readiness={columns.modelReadiness}
         activation={columns.modelActivation}
         onOpenSettings={columns.onOpenSettings}
-        onChooseRepository={onChooseRepository}
+        onChooseRepository={pick("codingWorkbench.repository.choose")}
+        onChooseModel={pick("codingWorkbench.composer.model.label")}
         modelContextTooSmall={
           state.source.value?.unavailableReason === "model-context-window-insufficient"
         }
@@ -3173,10 +3261,11 @@ function WorkbenchHeader({
   const { columns } = menu;
   const { runIsActive, runWorkspace, state, activeWorkspace } = columns;
   const taskId = columns.history.detail?.task.id;
+  const [planned, setPlanned] = useState(0);
   return (
     <header className={styles["cmp-workbench-header"]}>
       <div className={styles.cmpHeaderRow}>
-        <WorkbenchHeaderMenu {...menu} />
+        <WorkbenchHeaderMenu {...menu} planned={planned} />
         <NewWorkbenchButton onOpen={columns.onOpenWorkbench} />
       </div>
       <CodingWorkbenchTrustAffordance
@@ -3191,7 +3280,9 @@ function WorkbenchHeader({
         runActive={runIsActive}
         onWakeMayHaveRun={columns.actions.readRunQuietly}
         panel={schedules}
+        onPlanned={setPlanned}
       />
+      <ApprovedSkillsReadNotice status={columns.skills.status} retry={columns.skills.retry} />
     </header>
   );
 }
@@ -3218,14 +3309,22 @@ function menuAvailability({
   };
 }
 
+// The continuations waiting behind the task menu, counted on it and named for assistive technology.
+function plannedCount(planned: number, t: CodingWorkbenchTranslate): ActionsMenuCount {
+  const key =
+    planned === 1 ? "codingWorkbench.schedules.planned.one" : "codingWorkbench.schedules.planned";
+  return { value: planned, description: t(key, { count: planned }) };
+}
+
 function WorkbenchHeaderMenu({
   columns,
   onChanges,
   openPanel,
-}: WorkbenchHeaderMenuProps): ReactNode {
+  planned,
+}: WorkbenchHeaderMenuProps & { readonly planned: number }): ReactNode {
   const { repositoryRoot, runIsActive, runWorkspace, state, history, skills } = columns;
   const t = useCodingWorkbenchTranslate();
-  const menu = useWorkbenchMenuActions(openPanel, menuAvailability(columns));
+  const menu = useWorkbenchMenuActions(openPanel, { ...menuAvailability(columns), planned });
   return (
     <SessionContextBar
       state={state}
@@ -3252,6 +3351,7 @@ function WorkbenchHeaderMenu({
           active={runIsActive}
           onHistory={columns.onOpenHistory}
           onChanges={onChanges}
+          menuCount={plannedCount(planned, t)}
           menuActions={[
             {
               key: "information",
@@ -3539,6 +3639,7 @@ function hasTurnSummary(
   facts: TurnFacts,
   missed: readonly MissedStep[],
   list: TurnFileList,
+  git: ReturnType<typeof useCodingWorkbenchRevert>["git"],
 ): boolean {
   return (
     !active &&
@@ -3546,7 +3647,8 @@ function hasTurnSummary(
       facts.failure !== undefined ||
       facts.checks.length > 0 ||
       missed.length > 0 ||
-      list.kind !== "none")
+      list.kind !== "none" ||
+      turnGitLineShown(git))
   );
 }
 
@@ -3731,11 +3833,11 @@ function dockWaitsFor(
   pendingDecision: boolean,
   asksWhereToWork: boolean,
   decisionKey: string,
+  unprotected: UnprotectedQuestion | undefined,
 ): Pick<WorkbenchDecisionDock, "dockDecision"> & { readonly waitingKey: string | undefined } {
   if (pendingDecision) return { dockDecision: "true", waitingKey: decisionKey };
-  return asksWhereToWork
-    ? { dockDecision: "notice", waitingKey: "start-place" }
-    : { dockDecision: "false", waitingKey: undefined };
+  if (asksWhereToWork) return { dockDecision: "notice", waitingKey: "start-place" };
+  return { dockDecision: "false", waitingKey: unprotected && JSON.stringify(unprotected) };
 }
 
 function useWorkbenchDecisionDock({
@@ -3758,8 +3860,10 @@ function useWorkbenchDecisionDock({
   const questionCount = canWaitForDecision ? questions.questions.length : 0;
   const pendingDecision =
     runPendingPermission(state) !== undefined || questionCount > 0 || pendingReview !== null;
+  // A start that waits for its answer has no run yet, so this one counts whatever the run does.
+  const unprotected = openUnprotectedQuestion(state);
   useReportWorkbenchAttention(
-    canWaitForDecision && pendingDecision,
+    unprotected !== undefined || (canWaitForDecision && pendingDecision),
     t("codingWorkbench.attention"),
   );
   const decisionKey = JSON.stringify([
@@ -3768,7 +3872,12 @@ function useWorkbenchDecisionDock({
     pendingReview?.actionId,
   ]);
   const dock = useDockScroll(dockResetIdentity(decisionKey, actionNotice));
-  const { dockDecision, waitingKey } = dockWaitsFor(pendingDecision, asksWhereToWork, decisionKey);
+  const { dockDecision, waitingKey } = dockWaitsFor(
+    pendingDecision,
+    asksWhereToWork,
+    decisionKey,
+    unprotected,
+  );
   const dockEnd = useDockEnd(waitingKey);
   return { pendingReview, questionCount, dockDecision, decisionKey, dock, dockEnd };
 }
@@ -3861,6 +3970,10 @@ function freshWorktreeAction({
     : undefined;
 }
 
+function runHasSettled(state: WorkbenchColumnsProps["state"]): boolean {
+  return state.run.value !== null && !runIsActiveFrom(state);
+}
+
 function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const {
     history,
@@ -3880,6 +3993,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const {
     research,
     codingModels,
+    heldModel,
     onSelectedModelChange,
     authority,
     onOpenGit,
@@ -3995,6 +4109,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const revert = useCodingWorkbenchRevert({
     runId: state.run.value?.runId,
     live: revertAdmitsRunState(state.run.value?.state),
+    settled: runHasSettled(state),
     revision: state.run.value?.revision,
     changeSignal: changesSignal,
   });
@@ -4005,7 +4120,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const journeyChanges = useCodingWorkbenchChanges({
     root: liveWorkspaceRoot,
     runId: state.run.value?.runId,
-    changeSignal: changesSignalWithUndo(changesSignal, revert.revert?.staged),
+    changeSignal: changesSignalWithUndo(changesSignal, revert.revert?.staged, revert.returns),
     bindingPending: workspaceBindingPending,
     runRoot: runBoundRoot,
   });
@@ -4019,7 +4134,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     { closed: undoClosed, kept: undoKept },
     journeyChanges,
   );
-  const showsTurnSummary = hasTurnSummary(runIsActive, facts, missed, turnFiles);
+  const showsTurnSummary = hasTurnSummary(runIsActive, facts, missed, turnFiles, revert.git);
   const outcomeInCard =
     showsTurnSummary && factsStateRunOutcome(state.run.value, facts, missed.length);
   const onProposeReady = useMarkReadyPropose(journey.outcome, repositoryRoot);
@@ -4081,6 +4196,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       draftHeld={history.draftHeld}
       stopPending={pendingMutation === "stop"}
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
+      startAwaitsAnswer={state.mutation.unprotectedReason !== undefined}
       startCancellable={pendingMutation === "start"}
       startBlockedReason={startBlocker}
       onStartBlocked={(): void =>
@@ -4099,6 +4215,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       onRequestedModeChange={authority.onChange}
       onRuntimePreferenceChange={actions.setRuntimePreference}
       models={codingModels}
+      heldModel={heldModel}
       selectedModelId={state.selectedModelId}
       reasoningEffort={state.reasoningEffort}
       onSelectedModelChange={onSelectedModelChange}
@@ -4205,8 +4322,9 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       expiredApproval,
     ].includes(true),
     research: research.grant !== null,
-    // An undo the server still offers for a settled run is never hidden behind the welcome.
-    revert: revert.revert !== null,
+    // An undo the server still offers, or what Git holds after a settled run, is never hidden
+    // behind the welcome.
+    revert: revert.revert !== null || turnGitLineShown(revert.git),
   });
   const undo = (
     <WorkbenchTurnUndo state={state} actions={actions} revert={revert} inCard={showsTurnSummary} />
@@ -4245,6 +4363,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
           handoff={reviewHandoff}
         />
         <div className={styles.cmpSessionContent}>
+          <WorkbenchHeadNoticePlace />
           {runIsActive ? <WorkbenchCurrentRequest feed={activity.feed} /> : null}
           <div
             ref={streamRegionRef}
@@ -4357,6 +4476,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                       stopped={state.run.value?.state === "cancelled"}
                       list={turnFiles}
                       revert={revert.revert}
+                      git={revert.git}
                       changes={journeyChanges}
                       onReview={(path) => {
                         if (path !== undefined) journeyChanges.selectPath(path);

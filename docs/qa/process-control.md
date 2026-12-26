@@ -43,7 +43,8 @@ although nothing was judged, and
 [ADR-0161](../adr/ADR-0161-bounded-re-run-for-infrastructure-signature-failures.md) starts it again. The
 control applies that same rule to every attempt: such a red is neither an escaped defect nor an unstable
 test, and a scheduled run that got no runner counts as missing. A run that was started again is still
-one run, so a restart never adds a second red. The newest attempt that judged the commit gives the
+one run, so a restart never adds a second red. An earlier attempt that only lost its machine does not
+make a recovered run unstable either. The newest attempt that judged the commit gives the
 verdict: a real red stays one while its new attempt is running, when that attempt is cancelled, and when
 it gets no runner. Whatever the rule does not recognise stays red. One gap remains: a pull-request run
 without a runner that was never started again counts as red, because asking about every red run would
@@ -178,16 +179,18 @@ A control that stops working must not look like a calm process:
   to 2026-12-22 was 32.4 hours, so the usual delay raises no alarm. A run that was cancelled, got
   no runner, lost its machine or ended without a verdict counts as missing, and re-running an old
   night does not make it fresh. A lost machine leaves a red job in which no step failed: GitHub shows
-  a failure, but nothing was measured. A job that joins the results of others ends with the step
-  `Stop without a verdict` when one of them is missing. A job that failed by its own step, such as a
-  broken build or a part whose tests could not start, still makes the run red. A run by hand counts
+  a failure, but nothing was measured. A job that joins the results of others does not count by
+  itself: the aggregate `ci`, unless a job of the run was stopped; the coverage job's step
+  `Require every coverage suite to have executed`, when a coverage suite job is red or stopped; and the
+  mutation run's step `Stop without a verdict`, which marks a missing result. A job that failed
+  by its own step, such as a broken build or a part whose tests could not start, still makes the run red. A run by hand counts
   only if it did the watched work: `e2e-extended.yml` can also be started for another proof alone. For
   `codeql.yml` a run after a merge is as good as the weekly one. A night on which
   `macos-native-boundary.yml` skips its job, because this commit of `dev` already passed its last run,
   counts as that green run.
 - **A watched workflow is red twice in a row**, by schedule, by hand or after a merge. The alarm
   `failing-<workflow>` names the jobs that
-  stayed red and those that are red only in the newest run. A nightly nobody repairs hides the next
+  stayed red and those that are red only in the newest run, stopped jobs included. A nightly nobody repairs hides the next
   defect behind its red: from 18 to 22 December 2026 `e2e-extended.yml` was never green, and a push that
   could not work stood behind outdated test steps. It never stops proof reuse and ends with the next
   green run, not while runs are missing. The full control has its own alarm, after one red run.

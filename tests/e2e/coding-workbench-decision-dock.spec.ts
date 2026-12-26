@@ -164,8 +164,13 @@ for (const decision of DECISIONS) {
       const fixture = await installLiveCodingWorkbenchRuntime(page, {
         initialState: decision.state,
       });
+      // A failed read above the conversation gives way to the decision (#4947).
+      await page.route(`**/runs/${FIXTURE_RUN_ID}/skills`, (route) =>
+        route.fulfill({ status: 500, json: { error: { code: "INTERNAL" } } }),
+      );
       await decision.offer?.(page);
       await fixture.open();
+      await expect(fixture.workbench.getByTestId("coding-skills-unread")).toBeAttached();
 
       const dock = fixture.workbench.locator('[data-decision="true"]');
       const title = dock.getByRole("heading", { name: decision.title, exact: true });

@@ -8,6 +8,13 @@ import type { GitProcessResult } from "./types.js";
 export type GitFailureReason =
   "git-missing" | "timeout" | "unsafe-repository" | "not-a-repository" | "git-error";
 
+// The second phrase is a newer Git's own word (seen with 2.56) for a `.git` file whose Git data is
+// gone; an older one (2.43) says "not a git repository" there too.
+const NO_REPOSITORY_PHRASES = [
+  "not a git repository",
+  "gitfile does not point to a valid repository",
+] as const;
+
 export function classifyGitFailure(result: GitProcessResult): GitFailureReason {
   if (result.exitCode === 127) return "git-missing";
   if (result.timedOut) return "timeout";
@@ -15,7 +22,7 @@ export function classifyGitFailure(result: GitProcessResult): GitFailureReason {
   if (text.includes("dubious ownership") || text.includes("safe.directory")) {
     return "unsafe-repository";
   }
-  if (text.includes("not a git repository")) {
+  if (NO_REPOSITORY_PHRASES.some((phrase) => text.includes(phrase))) {
     return "not-a-repository";
   }
   return "git-error";
@@ -161,7 +168,7 @@ const REMOTE_FAILURE_PHRASES: readonly (readonly [GitRemoteFailureReason, readon
       "could not read from remote",
     ],
   ],
-  ["not-a-repository", ["not a git repository"]],
+  ["not-a-repository", NO_REPOSITORY_PHRASES],
 ] as const;
 
 function remoteFailurePhraseMatch(text: string): GitRemoteFailureReason | undefined {

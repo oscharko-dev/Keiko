@@ -3623,7 +3623,7 @@ describe("createMultiSourceAnswerer correlation threading", () => {
     const built = buildUiHandlerDeps({
       configPath: undefined,
       evidenceDir: join(root, "evidence"),
-      uiDbPath: join(root, "ui.db"),
+      uiDbPath: join(root, "data", "ui.db"),
       env: {},
     });
     const holder = built.gatewayConfig;

@@ -3,8 +3,12 @@
 import { formatClockTime } from "@/lib/format";
 import type { CSSProperties, ReactElement } from "react";
 
-import { useTranslate, type I18nTranslate, useLocale } from "@/lib/i18n";
-import type { MessageKey } from "@/lib/i18n-messages.en";
+import { useLocale } from "@/lib/i18n";
+import {
+  useOptionalWidgetTranslate,
+  type OptionalWidgetTranslate,
+  type WidgetMessageKey,
+} from "@/lib/optional-widget-i18n";
 
 import { useActivitySubscription, type ActivityEvent } from "../shared/activityBus";
 import styles from "./TimelinePanel.module.css";
@@ -20,7 +24,7 @@ const KIND_COLOR: Record<ActivityEvent["type"], string> = {
   delivery: "var(--state-success, #55c68b)",
 };
 
-const KIND_LABEL_KEYS: Record<ActivityEvent["type"], MessageKey> = {
+const KIND_LABEL_KEYS: Record<ActivityEvent["type"], WidgetMessageKey> = {
   step: "activity.kind.step",
   approval: "activity.kind.approval",
   approved: "activity.kind.approved",
@@ -31,7 +35,7 @@ const KIND_LABEL_KEYS: Record<ActivityEvent["type"], MessageKey> = {
   delivery: "activity.kind.delivery",
 };
 
-function eventText(event: ActivityEvent, translate: I18nTranslate): string {
+function eventText(event: ActivityEvent, translate: OptionalWidgetTranslate): string {
   if (event.labelKey !== undefined) return translate(event.labelKey);
   return event.text ?? translate("activity.event.unknown");
 }
@@ -45,7 +49,7 @@ function TimelineEvent({
   translate,
 }: {
   readonly event: ActivityEvent;
-  readonly translate: I18nTranslate;
+  readonly translate: OptionalWidgetTranslate;
 }): ReactElement {
   const locale = useLocale();
   const style = { "--activity-color": KIND_COLOR[event.type] } as CSSProperties;
@@ -69,7 +73,7 @@ function TimelineEvent({
 
 export function TimelinePanel(): ReactElement {
   const events = useActivitySubscription();
-  const translate = useTranslate();
+  const translate = useOptionalWidgetTranslate();
 
   return (
     <section

@@ -3268,6 +3268,19 @@ export function closeFileServerLogSinks(): void {
   for (const active of activeLogs.values()) closeActiveLog(active);
 }
 
+// The one place that creates `<stateDir>/logs`. A `logs` folder that is a link can name a network
+// share, and creating or resolving it already reaches that host, so it is refused by its own entry
+// before anything follows it. Only the `logs` entry is judged: the state directory itself may stand
+// on a link that the person chose.
+function createLogDirectory(stateDir: string): string {
+  const directory = join(stateDir, "logs");
+  if (lstatSync(directory, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+    throw new SafeArtifactFileError("activity-log", "unsafe-ancestor");
+  }
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  return directory;
+}
+
 export function createFileServerLogSink(
   stateDir: string,
   options: FileServerLogSinkOptions = {},
@@ -3276,10 +3289,11 @@ export function createFileServerLogSink(
   // The Symbol.for slot spans source and built copies loaded into the same Node process. Ownership
   // is deliberately never released: closing a sink ends a segment, not this process lifetime.
   claimActivityLogWriterOwnership(stateDir);
-  const directory = join(stateDir, "logs");
+  let directory: string;
   try {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-  } catch {
+    directory = createLogDirectory(stateDir);
+  } catch (error) {
+    if (error instanceof SafeArtifactFileError) throw error;
     // A configured production Activity Log is mandatory reconstruction evidence. Returning the
     // null sink here made startup appear healthy while every later operation was silently
     // unevidenced. Fail with the existing closed filesystem classification instead; callers that
@@ -3499,8 +3513,7 @@ function createPin(
 }
 
 function storeForStateDir(stateDir: string, env: ServerLogEnv): ActiveLog {
-  const directory = join(stateDir, "logs");
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const directory = createLogDirectory(stateDir);
   return resolveGovernedActiveLog(directory, env);
 }
 
@@ -4124,8 +4137,7 @@ function prepareDurableDirectory(
   const stateGuard = openLogDirectoryGuard(stateDir);
   if (stateGuard === undefined) return undefined;
   guards.push(stateGuard);
-  const directory = join(stateDir, "logs");
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const directory = createLogDirectory(stateDir);
   if (!durableLogDirectory(directory)) return undefined;
   const logGuard = openLogDirectoryGuard(directory);
   if (logGuard === undefined) return undefined;

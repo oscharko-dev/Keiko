@@ -126,6 +126,7 @@ import {
 import { createRequestCancellation } from "./request-cancellation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { rememberChatModelChoice } from "./model-choice-handlers.js";
 // Issue #184 — workspace-relative path gate. isValidScopePath is the canonical validator from
 // @oscharko-dev/keiko-contracts/connected-context (issue #178). Reusing it here keeps the BFF
 // boundary aligned with the rest of the connected-repo surface and avoids regex drift.
@@ -1979,11 +1980,22 @@ function applyChatUpdate(
   revokeChangedJiraChatAuthority(deps, existing, chat, correlationId);
   recordChangedGitHubChatBinding(deps, existing, chat, correlationId);
   recordAppliedChatUpdate(existing, chat, patch, correlationId);
+  rememberPickedModel(deps, patch.selectedModel, correlationId);
   if (patchTouchesGroundingScope(safePatch) || safePatch.status !== undefined) {
     clearGroundedContextIndexesForConversation(id);
     clearGroundedTurnsForConversation(id);
   }
   return { status: 200, body: { chat: chatWithToolModePolicy(chat, deps) } };
+}
+
+// Only a person's pick in the Chat's model menu patches the model.
+function rememberPickedModel(
+  deps: UiHandlerDeps,
+  modelId: string | undefined,
+  correlationId: string | undefined,
+): void {
+  if (modelId === undefined) return;
+  rememberChatModelChoice(deps, modelId, correlationId ?? UNKNOWN_CORRELATION_ID, "pick");
 }
 
 function recordAppliedChatUpdate(

@@ -11,6 +11,7 @@ import {
   validateCodingWorkbenchRuntimeSnapshot,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
+import { openUnguardedCheckReason } from "./unguardedRunChoice.js";
 import type { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
 import {
   retryHasNothingToInherit,
@@ -291,7 +292,9 @@ function endNote(
 }
 
 function guardMarkers(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
+  const unprotectedCheck = openUnguardedCheckReason(snapshot.runId);
   return {
+    ...(unprotectedCheck === undefined ? {} : { unprotectedCheck }),
     ...(snapshot.processGuardUnavailable === true ? { processGuardUnavailable: true } : {}),
     ...(snapshot.windowsProcessTracking === true ? { windowsProcessTracking: true } : {}),
     ...(snapshot.processGuardUnanswered === true ? { processGuardUnanswered: true } : {}),

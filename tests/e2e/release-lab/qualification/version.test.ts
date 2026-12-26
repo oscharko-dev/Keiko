@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -63,5 +63,24 @@ it("detects installed dependency changes even when the product and lockfile stay
     }).toThrow("installation changed during qualification");
   } finally {
     rmSync(root, { force: true, recursive: true });
+  }
+});
+
+it("refuses a linked directory in the built code instead of leaving it out", () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-receipt-link-"));
+  try {
+    execFileSync("git", ["init", "--quiet", root]);
+    put(root, ".gitignore", "dist/\nelsewhere/\n");
+    put(root, "tests/e2e/journeys/catalogue.json", '{"labVersion":"1"}\n');
+    put(root, "packages/keiko-contracts/dist/check.js", "export const pin = 1;\n");
+    put(root, "elsewhere/linked.js", "export const pin = 1;\n");
+    symlinkSync(
+      join(root, "elsewhere"),
+      join(root, "packages/keiko-contracts/dist/sub"),
+      "junction",
+    );
+    expect(() => evidenceVersion(root)).toThrow("non-file release lab source");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

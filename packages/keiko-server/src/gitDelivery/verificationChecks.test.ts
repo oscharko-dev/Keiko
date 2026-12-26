@@ -191,3 +191,37 @@ describe("reading a history back from evidence (F57)", () => {
     expect(parseVerificationCheckHistory(null)).toBeUndefined();
   });
 });
+
+describe("the package folder of a check record", () => {
+  it("reads the folder back from the evidence and refuses a record with a tampered one", () => {
+    const stored = (packageDir: string): string => {
+      const record = { ...verificationCheckRecord(report(), TREE), packageDir };
+      return JSON.stringify({ checks: { records: [record], omitted: 0 } });
+    };
+    const read = verificationCheckHistoryFromEvidence(stored("packages/web"));
+    expect(read?.records[0]).toHaveProperty("packageDir", "packages/web");
+    for (const tampered of ["a|b", "../b", "x".repeat(121)])
+      expect(verificationCheckHistoryFromEvidence(stored(tampered))).toBeUndefined();
+  });
+
+  it("keeps a folder with spaces or non-ASCII letters and refuses one that breaks the table", () => {
+    const sample = report();
+    for (const name of ["apps/My App", "pakete/zähler", "apps/web..next", "x".repeat(120)])
+      expect(verificationCheckRecord(sample, undefined, name).packageDir).toBe(name);
+    for (const name of [
+      "a|b",
+      "a`b",
+      "<!--x",
+      "fixes #1",
+      "a\nb",
+      "a\u2028b",
+      "a\u2029b",
+      "a>b",
+      "../b",
+      "x".repeat(121),
+      "keiko:checks",
+      "packages/Keiko : pr-description",
+    ])
+      expect(verificationCheckRecord(sample, undefined, name)).not.toHaveProperty("packageDir");
+  });
+});

@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-ui",
-  "version": "1.9.1",
+  "version": "1.10.1",
   "description": "Keiko Wave 1 local UI (static export). Build-time-only; served by the Node BFF in keiko-server.",
   "license": "Apache-2.0",
   "type": "module",
@@ -58,8 +58,8 @@
   "dependencies": {
     "@monaco-editor/react": "4.7.0",
     "@noble/hashes": "2.5.0",
-    "@oscharko-dev/keiko-contracts": "1.9.1",
-    "@oscharko-dev/keiko-editor": "1.9.1",
+    "@oscharko-dev/keiko-contracts": "1.10.1",
+    "@oscharko-dev/keiko-editor": "1.10.1",
     "katex": "0.19.1",
     "mermaid": "12.4.1",
     "monaco-editor": "0.58.0",

@@ -95,7 +95,7 @@ import {
   clearOpenPrograms,
   readOpenPrograms,
   removePidFileIfMatches,
-  assertStateDirOutsideStartFolder,
+  assertStartFolders,
   placementRefusalReason,
   resolveContainedStateDir,
   writeExclusivePidFile,
@@ -1722,7 +1722,7 @@ function stateDirPlacementRefused(
   deps: Pick<LifecycleRuntimeDeps, "recordFailure">,
 ): boolean {
   try {
-    assertStateDirOutsideStartFolder(cwd, options.stateDir, env);
+    assertStartFolders(cwd, options.stateDir, env);
     return false;
   } catch (e) {
     if (!(e instanceof LauncherError)) throw e;
@@ -1781,7 +1781,13 @@ async function startOrReuseUi(
   try {
     native =
       deps.nativeUiRuntime ??
-      (await resolveManagedNativeUiRuntime(options.stateDir, env, deps.home, deps.platform));
+      (await resolveManagedNativeUiRuntime(
+        options.stateDir,
+        env,
+        deps.home,
+        deps.platform,
+        deps.securityLogSink,
+      ));
   } catch {
     emitNativeUiOwnership(deps.securityLogSink, "admission", "refused");
     io.err("keiko start: installed native runtime could not be verified.\n");
@@ -2284,7 +2290,7 @@ function parseWithStateDirGuard(
     // #4491: only a start would hand the UI process a state directory it refuses. A restart checks
     // before it stops Keiko; a start checks once it knows it launches a new UI process.
     if (parsed.kind === "options" && command === "restart") {
-      assertStateDirOutsideStartFolder(cwd, parsed.value.stateDir, env);
+      assertStartFolders(cwd, parsed.value.stateDir, env);
     }
     return parsed;
   } catch (e) {

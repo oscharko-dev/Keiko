@@ -99,7 +99,10 @@ export function changesRefreshSignal(
 export function changesSignalWithUndo(
   signal: string | null,
   undoStaged: boolean | undefined,
+  returns = 0,
 ): string | null {
-  if (undoStaged === undefined) return signal;
-  return `${signal ?? "-"}|u${undoStaged ? "1" : "0"}`;
+  // After the run the person's own commit or discard changes the list too.
+  const returned = returns === 0 ? signal : `${signal ?? "-"}|r${String(returns)}`;
+  if (undoStaged === undefined) return returned;
+  return `${returned ?? "-"}|u${undoStaged ? "1" : "0"}`;
 }

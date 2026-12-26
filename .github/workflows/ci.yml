@@ -2344,7 +2344,7 @@ jobs:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install:memory
       - name: Smoke - offline evaluate exits 0
-        run: KEIKO_EVIDENCE_DIR="$(mktemp -d)" node dist/cli/index.js evaluate --suite all
+        run: KEIKO_STATE_DIR="$HOME/keiko-smoke" KEIKO_EVIDENCE_DIR="$(mktemp -d)" node dist/cli/index.js evaluate --suite all
       - name: Security audit (high and above)
         # Scoped to the SHIPPED dependency graph, matching the CycloneDX SBOM step below (which has
         # always used `--omit dev`): this job audits what Keiko distributes. Build-time-only
@@ -2379,7 +2379,7 @@ jobs:
       - name: Smoke - keiko ui serves /api/health
         run: |
           set -euo pipefail
-          node dist/cli/index.js ui --port 4399 &
+          KEIKO_STATE_DIR="$HOME/keiko-smoke" node dist/cli/index.js ui --port 4399 &
           ui_pid=$!
           trap 'kill "$ui_pid" 2>/dev/null || true' EXIT
           body=$(curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4399/api/health)

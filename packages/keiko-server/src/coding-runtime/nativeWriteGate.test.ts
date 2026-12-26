@@ -7,9 +7,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 
 import {
+  beginTurnAtWork,
+  dropTurnAtWork,
   HUMAN_WRITE_WAIT_MS,
   HumanWriteGateTimeoutError,
   isNativeWorkspaceWriteRunning,
+  joinTurnAtWork,
   nativeWriteGateWaiters,
   NATIVE_WRITE_WAIT_MS,
   NativeWriteGateTimeoutError,
@@ -18,6 +21,10 @@ import {
   reserveNativeToolWrite,
   runHumanWorkspaceWrite,
   runNativeWorkspaceWrite,
+  runUnnamedWrite,
+  settleTurnAtWork,
+  type TurnAtWork,
+  turnsAtWorkIn,
 } from "./nativeWriteGate.js";
 import { recordWriteGateTimeout } from "./opencodeRevert.js";
 
@@ -382,5 +389,84 @@ describe("the native-write gate", () => {
     human.release();
     await typing;
     expect(openNativeWriteGateEntries()).toBe(0);
+  });
+});
+
+describe("the writes of a Keiko check", () => {
+  const turns: TurnAtWork[] = [];
+
+  function turnIn(root: string): TurnAtWork {
+    const turn = beginTurnAtWork(root);
+    turns.push(turn);
+    return turn;
+  }
+
+  afterEach(() => {
+    for (const turn of turns.splice(0)) dropTurnAtWork(turn);
+  });
+
+  it("stay the asking turn's own when a step continues it while they run", async () => {
+    const root = directory();
+    const turn = turnIn(root);
+    const check = latch();
+    const running = runUnnamedWrite(root, turnsAtWorkIn(root), (writes) => {
+      writes();
+      return check.hold();
+    });
+    await check.entered;
+    settleTurnAtWork(turn);
+    joinTurnAtWork(turn);
+    check.release();
+    await running;
+    expect(turn).toMatchObject({ unnamed: true, shared: false });
+  });
+
+  it("count as somebody else's for a settled turn that a step continues later", async () => {
+    const root = directory();
+    const settled = turnIn(root);
+    settleTurnAtWork(settled);
+    await runUnnamedWrite(root, [], (writes) => {
+      writes();
+      return Promise.resolve();
+    });
+    expect(settled.shared).toBe(false);
+    joinTurnAtWork(settled);
+    expect(settled).toMatchObject({ unnamed: false, shared: true });
+  });
+
+  it("leave no trace for the next turn once a check failed", async () => {
+    const root = directory();
+    const turn = turnIn(root);
+    const check = runUnnamedWrite(root, [turn], (writes) => {
+      writes();
+      return Promise.reject(new Error("runner-lost"));
+    });
+    await expect(check).rejects.toThrow("runner-lost");
+    settleTurnAtWork(turn);
+    // What it wrote until then is still the turn's own, and nothing is left over for the next one.
+    expect(turn.unnamed).toBe(true);
+    expect(turnIn(root)).toMatchObject({ unnamed: false, shared: false });
+  });
+
+  it("leave no trace while a check waits, nor when it ends without starting a step", async () => {
+    const root = directory();
+    const asked = turnIn(root);
+    const check = latch();
+    const running = runUnnamedWrite(root, [asked], check.hold);
+    await check.entered;
+    const beside = turnIn(root);
+    check.release();
+    await running;
+    expect(asked.unnamed).toBe(false);
+    // The two turns themselves worked side by side; the check adds nothing to either.
+    settleTurnAtWork(asked);
+    settleTurnAtWork(beside);
+    dropTurnAtWork(asked);
+    dropTurnAtWork(beside);
+    const alone = turnIn(root);
+    await runUnnamedWrite(root, [], () => Promise.reject(new Error("trust"))).catch(
+      () => undefined,
+    );
+    expect(alone).toMatchObject({ unnamed: false, shared: false, interrupted: false });
   });
 });

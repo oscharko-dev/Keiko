@@ -27,6 +27,14 @@ const TOKENS: readonly (readonly [string, string])[] = [
   ],
   ["npm", ["npm", "Ab1".repeat(12)].join("_")],
   ["GitLab", ["glpat", "Ab1-_".repeat(4)].join("-")],
+  [
+    "GitHub App",
+    ["ghs", "1234567", `eyJ${"Ab1".repeat(20)}.eyJ${"Cd2".repeat(40)}.${"Ef3".repeat(28)}`].join(
+      "_",
+    ),
+  ],
+  ["AWS temporary", ["AS", "IA", "A2B3C4D5E6F7G2H3"].join("")],
+  ["Hugging Face", ["hf", "aBcDEfgHiJkLmNOpqRsTuVwXyZabcdefgh"].join("_")],
 ];
 // Several guards below refuse any text with `github_pat_` in it, which stays as it was: the name is
 // checked for the redaction only.

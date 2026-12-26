@@ -122,6 +122,7 @@ import {
   CODING_TOOL_MAX_BODY_BYTES,
   CODING_TOOL_MAX_REQUEST_BODY_BYTES,
   CODING_TOOL_MAX_IN_FLIGHT,
+  declaredCodingToolActionId,
   parseCodingToolRequest,
   type CodingToolActionRequest,
   type CodingToolResult,
@@ -7033,7 +7034,9 @@ async function executeToolRequest(
     request: parseCodingToolRequest(body, CODING_TOOL_MAX_REQUEST_BODY_BYTES),
     startedAtMs: Date.now(),
   };
-  const actionId = service.request?.actionId;
+  const actionId =
+    service.request?.actionId ??
+    declaredCodingToolActionId(body, CODING_TOOL_MAX_REQUEST_BODY_BYTES);
   const work = startFacadeExecution(
     facade,
     capability,
@@ -7047,13 +7050,15 @@ async function executeToolRequest(
   try {
     const result = await raceAbort(work, admission.controller.signal);
     const reason = abortReason(admission.controller.signal);
-    if (reason !== undefined) return abortedToolResponse(deps, service, admission, reason);
-    return responseForToolResult(result, deps, service);
+    if (reason !== undefined)
+      return abortedToolResponse(deps, service, admission, reason, actionId);
+    return responseForToolResult(result, deps, service, actionId);
   } catch (error) {
     const reason = abortReason(admission.controller.signal);
     // A cancellation is an expected outcome, not a facade fault, so only a genuine failure is
     // surfaced to the operator.
-    if (reason !== undefined) return abortedToolResponse(deps, service, admission, reason);
+    if (reason !== undefined)
+      return abortedToolResponse(deps, service, admission, reason, actionId);
     emitFacadeFailureDiagnostic(diagnostics, actionId, error);
     settleSafeTool(
       settleTool,
@@ -7075,8 +7080,8 @@ function abortedToolResponse(
   service: ToolService,
   admission: AdmittedToolRequest,
   reason: string,
+  actionId: string | undefined,
 ): { readonly status: number; readonly body: string } {
-  const actionId = service.request?.actionId;
   settleSafeTool(
     deps.settleTool,
     actionId,
@@ -7110,8 +7115,8 @@ function responseForToolResult(
   result: CodingToolResult,
   deps: ToolBridgeExecutionDeps,
   service: ToolService,
+  actionId: string | undefined,
 ): { readonly status: number; readonly body: string } {
-  const actionId = service.request?.actionId;
   const presentation = bridgeServicePresentation(service, result);
   // A busy answer is an admission refusal the plugin retries with the same action id, not a tool
   // outcome: settling the row here would close it before the retry settles it again (#4698).
@@ -7310,9 +7315,12 @@ function bridgeServicePresentation(
   result?: CodingToolResult,
 ): CodingSafeActivityToolPresentation {
   service.answered = true;
+  // A call that names no readable request was refused for its arguments: nothing ran.
+  const unread =
+    result?.status === "invalid" ? { failureOrigin: "invalid-arguments" as const } : {};
   const facts =
     result === undefined || service.request === undefined
-      ? {}
+      ? unread
       : {
           ...governedToolPresentation(service.request, result),
           ...codingToolReadCleanupPresentation(result),

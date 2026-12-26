@@ -70,6 +70,13 @@ export function memoryViewPreload(
   scope: string,
   simulated?: boolean,
 ): { preload: string; witness: string; journal: string };
+export function prepareSimulatedPressure(options: {
+  allocator: { change(action: "grow" | "trim" | "recover"): Promise<{ accepted: boolean }> };
+  sampler(): Promise<Pick<WorkbenchMemoryReading, "availableBytes" | "freeBytes" | "pressure">>;
+  phase: Phase;
+  signal: AbortSignal;
+  reference?: WorkbenchHostWindow;
+}): Promise<void>;
 export function assertExclusivePressureOwner(parent: number, owner: string, kinds: string): void;
 interface WorkbenchBffReading {
   sample: number;

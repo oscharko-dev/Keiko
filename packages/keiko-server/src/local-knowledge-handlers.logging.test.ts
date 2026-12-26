@@ -26,6 +26,7 @@ import { activityLogEventRegistration } from "@oscharko-dev/keiko-contracts/runt
 import {
   addSourceToCapsule,
   getCapsule,
+  holdPodForIndexing,
   listCapsuleSources,
   openKnowledgeStore,
   resolveKnowledgeStorePath,
@@ -37,6 +38,7 @@ import type {
   ModelProviderConfig,
   OpenAIEmbeddingOutcome,
 } from "@oscharko-dev/keiko-model-gateway";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
@@ -71,6 +73,7 @@ afterEach(() => {
   localKnowledgeIndexingRegistry.reset();
   resetServerLogger();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop() ?? "", { recursive: true, force: true });
   }
@@ -908,5 +911,74 @@ describe("a broad folder is added only after the person confirmed its file count
     const moved = await rebind(true);
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
     expect(JSON.stringify(moved.body)).toContain("everything");
+  });
+});
+
+describe("a repository pod refresh that waits for its turn", () => {
+  async function repositoryPod(deps: UiHandlerDeps, tmp: string): Promise<KnowledgeCapsuleId> {
+    const repositoryRoot = join(tmp, "repo");
+    mkdirSync(repositoryRoot, { recursive: true });
+    writeFileSync(join(repositoryRoot, "app.ts"), "export const retries = 3;\n", "utf8");
+    const capsuleId = await createCapsule(deps);
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    addSourceToCapsule(store, capsuleId, {
+      id: "src-repository" as KnowledgeSourceId,
+      displayName: "Repository",
+      tags: [],
+      scope: { kind: "repository", repositoryRoot },
+    });
+    store.close();
+    return capsuleId;
+  }
+
+  async function queuedLine(sink: BufferedServerLogSink): Promise<ServerLogEvent> {
+    await vi.waitFor(() => {
+      expect(sink.events.some((event) => event.op === "indexing.source.refresh-turn")).toBe(true);
+    });
+    return lineFor(sink, "indexing.source.refresh-turn");
+  }
+
+  it("writes the wait under the refresh request's id", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await repositoryPod(deps, tmp);
+    const sink = capture();
+    // The first run holds the turn until the pod is free.
+    const release = holdPodForIndexing(capsuleId);
+    await startIndexing(deps, capsuleId);
+    const waiting = refreshIndex(deps, capsuleId);
+
+    expect(await queuedLine(sink)).toMatchObject({
+      correlationId: "corr-refresh",
+      extra: { phase: "queued" },
+    });
+    release();
+    await waiting;
+    await awaitDetachedCapsuleIndexing(capsuleId);
+  });
+
+  it("writes the wait of a detached start under its launch id", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await repositoryPod(deps, tmp);
+    const sink = capture();
+    const release = holdPodForIndexing(capsuleId);
+    // The first refresh holds the turn once its repository scan has started.
+    const scan = vi.spyOn(nodeWorkspaceFs, "readDir");
+    const first = refreshIndex(deps, capsuleId);
+    await vi.waitFor(() => {
+      expect(scan).toHaveBeenCalled();
+    });
+    const accepted = await startIndexing(deps, capsuleId, "corr-start");
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(202);
+
+    // A repository pod mints no job id up front: the launch line names the run's id.
+    const launched = lineFor(sink, RUN_LAUNCHED).correlationId;
+    expect(await queuedLine(sink)).toMatchObject({ correlationId: launched });
+    release();
+    await first;
+    await awaitDetachedCapsuleIndexing(capsuleId);
   });
 });

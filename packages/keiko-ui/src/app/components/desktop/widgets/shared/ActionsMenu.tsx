@@ -208,6 +208,33 @@ function useActionsMenuState(): {
   return { id, open, setOpen, root, trigger, menu, close, onKeyDown };
 }
 
+export interface ActionsMenuCount {
+  readonly value: number;
+  readonly description: string;
+}
+
+// Beside the trigger, not inside it: text inside would join its accessible name (WCAG 2.5.3).
+function menuBadge(
+  menuId: string,
+  count: ActionsMenuCount | undefined,
+): { readonly describedBy: string | undefined; readonly mark: ReactNode } {
+  if (count === undefined || count.value <= 0) return { describedBy: undefined, mark: null };
+  const id = `${menuId}-count`;
+  return {
+    describedBy: id,
+    mark: (
+      <>
+        <span className={styles.cmpActionsMenuCount} aria-hidden="true">
+          {count.value}
+        </span>
+        <span id={id} className="sr-only">
+          {count.description}
+        </span>
+      </>
+    ),
+  };
+}
+
 /** The row menu. It has one size, the small control, so it never makes its row taller. */
 export function ActionsMenu({
   label,
@@ -217,6 +244,7 @@ export function ActionsMenu({
   trigger: triggerContent,
   triggerClassName,
   triggerVariant,
+  count,
 }: {
   readonly label: string;
   readonly items: readonly ActionsMenuItem[];
@@ -227,18 +255,13 @@ export function ActionsMenu({
   readonly triggerClassName?: string | undefined;
   /** Opts a visible trigger into the shared Button styles. */
   readonly triggerVariant?: ButtonProps["variant"];
+  /** How much waits behind the menu, shown on the "⋯" trigger; the description says what. */
+  readonly count?: ActionsMenuCount | undefined;
 }): ReactNode {
   const { id, open, setOpen, root, trigger, menu, close, onKeyDown } = useActionsMenuState();
+  const badge = menuBadge(id, count);
   const list = open ? (
-    <MenuList
-      id={id}
-      label={label}
-      items={items}
-      menu={menu}
-      onKeyDown={onKeyDown}
-      close={close}
-      trigger={trigger}
-    />
+    <MenuList {...{ id, label, items, menu, onKeyDown, close, trigger }} />
   ) : null;
   return (
     <div ref={root} className={styles.cmpActionsMenu}>
@@ -253,7 +276,9 @@ export function ActionsMenu({
         disabled={disabled}
         testId={testId}
         onToggle={() => setOpen((value) => !value)}
+        describedBy={badge.describedBy}
       />
+      {badge.mark}
       {list}
     </div>
   );
@@ -267,6 +292,7 @@ interface TriggerProps {
   readonly disabled: boolean;
   readonly testId: string | undefined;
   readonly onToggle: () => void;
+  readonly describedBy?: string | undefined;
 }
 
 // Visible content can participate in the Button system while existing custom triggers keep their
@@ -310,6 +336,7 @@ function DotsTrigger({
   disabled,
   testId,
   onToggle,
+  describedBy,
 }: TriggerProps): ReactNode {
   return (
     <Button
@@ -318,6 +345,7 @@ function DotsTrigger({
       size="sm"
       iconOnly
       aria-label={label}
+      aria-describedby={describedBy}
       aria-haspopup="menu"
       aria-expanded={open}
       aria-controls={controls}

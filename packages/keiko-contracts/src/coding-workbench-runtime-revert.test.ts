@@ -122,3 +122,58 @@ describe("turn revert contract (B3, S04)", () => {
     expect(validateCodingWorkbenchRuntimeRevertChannelPayload(payload).ok).toBe(false);
   });
 });
+
+describe("turn Git outcome on the revert channel", () => {
+  const READ = { state: "read", changed: true, uncommittedCount: 3, uncommittedBeforeCount: 1 };
+
+  it.each([
+    ["a turn without a commit", READ],
+    ["a commit on a branch", { ...READ, commit: { sha: "0123456789ab", branch: "feat/x" } }],
+    ["a commit on a detached head", { ...READ, commit: { sha: "0123456789ab" } }],
+    ["a Git that did not answer", { state: "unreadable" }],
+    ["too many files to count", { state: "uncounted" }],
+    ["a commit beside them", { state: "uncounted", commit: { sha: "0123456789ab" } }],
+    ["a seven-digit commit id", { ...READ, commit: { sha: "a".repeat(7) } }],
+    ["a 64-digit commit id", { ...READ, commit: { sha: "a".repeat(64) } }],
+    [
+      "a 255-character branch",
+      { ...READ, commit: { sha: "a".repeat(7), branch: "b".repeat(255) } },
+    ],
+  ])("accepts %s", (_name, git) => {
+    expect(validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "active", git }).ok).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    ["a foreign state", { state: "clean" }],
+    ["a commit beside unreadable", { state: "unreadable", commit: { sha: "0123456789ab" } }],
+    ["counts beside uncounted", { state: "uncounted", uncommittedCount: 0 }],
+    ["a malformed commit beside uncounted", { state: "uncounted", commit: { sha: "HEAD" } }],
+    ["counts beside unreadable", { state: "unreadable", uncommittedCount: 0 }],
+    ["a missing count", { state: "read", changed: true, uncommittedCount: 1 }],
+    ["a missing change flag", { state: "read", uncommittedCount: 1, uncommittedBeforeCount: 0 }],
+    ["a negative count", { ...READ, uncommittedCount: -1 }],
+    ["a fractional count", { ...READ, uncommittedBeforeCount: 0.5 }],
+    ["a commit id that is not hex", { ...READ, commit: { sha: "HEAD~1~~" } }],
+    ["an empty branch", { ...READ, commit: { sha: "0123456789ab", branch: "" } }],
+    ["a six-digit commit id", { ...READ, commit: { sha: "a".repeat(6) } }],
+    ["a 65-digit commit id", { ...READ, commit: { sha: "a".repeat(65) } }],
+    [
+      "a 256-character branch",
+      { ...READ, commit: { sha: "a".repeat(7), branch: "b".repeat(256) } },
+    ],
+    ["an extra commit field", { ...READ, commit: { sha: "0123456789ab", message: "x" } }],
+    ["an extra field", { ...READ, files: ["a.ts"] }],
+  ])("rejects %s", (_name, git) => {
+    expect(validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "active", git }).ok).toBe(
+      false,
+    );
+  });
+
+  it("never states Git to an unpaired caller", () => {
+    expect(
+      validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "unpaired", git: READ }).ok,
+    ).toBe(false);
+  });
+});

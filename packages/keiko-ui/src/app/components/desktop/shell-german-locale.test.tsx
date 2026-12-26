@@ -18,7 +18,7 @@ import { OPTIONAL_WIDGET_DE_MESSAGES } from "@/lib/i18n-messages.optional.de";
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type { I18nTranslate } from "@/lib/i18n";
 import type { WorkspaceUndoStackApi } from "@oscharko-dev/keiko-contracts";
-import { buildAppShellCommands } from "./AppShell";
+import { buildAppShellCommands } from "./AppShellCommandPalette";
 import { LeftRail } from "./LeftRail";
 import { NewWindowDialog } from "./modals/NewWindowDialog";
 import { Workspace } from "./Workspace";
@@ -289,11 +289,14 @@ describe("Workspace clipboard status pill under the German locale", () => {
     fireEvent.keyDown(surface, { key: "c", ctrlKey: true });
     // Reviewer finding on PR #3305 — asserted as two independent fragments rather than one
     // `${base} · ${remainder}` literal: that join belongs to describeClipboardCapture in
-    // Workspace.tsx (the " · " separator), and restating it here would let the test keep passing
+    // WorkspaceWords.tsx (the " · " separator), and restating it here would let the test keep passing
     // even if the separator changed, since both sides would be reproducing the same (now-wrong)
     // formula instead of checking the actual rendered output.
-    expect(status()).toHaveTextContent(
-      deTranslate("workspace.clipboard.copied.many", { count: 2 }),
+    // The pill's wording loads beside the shell: an outcome that comes before it is kept and then said.
+    await waitFor(() =>
+      expect(status()).toHaveTextContent(
+        deTranslate("workspace.clipboard.copied.many", { count: 2 }),
+      ),
     );
     expect(status()).toHaveTextContent(deTranslate("workspace.clipboard.skipped.one"));
     expect(status()).not.toHaveTextContent("2 windows copied");
@@ -324,8 +327,10 @@ describe("Workspace clipboard status pill under the German locale", () => {
 
     fireEvent.keyDown(surface, { key: "c", ctrlKey: true });
 
-    expect(screen.getByTestId("workspace-clipboard-status")).toHaveTextContent(
-      deTranslate("workspace.clipboard.noneEligible"),
+    await waitFor(() =>
+      expect(screen.getByTestId("workspace-clipboard-status")).toHaveTextContent(
+        deTranslate("workspace.clipboard.noneEligible"),
+      ),
     );
     expect(screen.queryByText(/can't be duplicated/)).not.toBeInTheDocument();
   });

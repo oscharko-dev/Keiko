@@ -160,8 +160,11 @@ if (process.send)
   process.once("message", (input) => {
     try {
       process.send(publish(input));
-    } catch {
+    } catch (error) {
       process.exitCode = 1;
+      // Only the lab's own fixed reasons cross over, never npm output.
+      const reason = error.constructor.name === "MissingProof" ? error.message : "publisher error";
+      process.send({ failure: reason });
     } finally {
       process.disconnect();
     }

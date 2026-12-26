@@ -49,7 +49,6 @@ import {
   resolveCodingSafeSidecarGatewayProfile,
   toolCallingConfigurationFingerprint,
   ProviderResponseInvalidError,
-  ReasoningHistoryUnavailableError,
   ResponseRedactionError,
   toolCallCorrector,
   type Gateway,
@@ -3504,9 +3503,7 @@ function providerRejectionMessage(error: unknown): string {
   if (typeof error === "object" && error !== null && unavailableCappedErrors.has(error)) {
     return PROVIDER_UNAVAILABLE_MESSAGE;
   }
-  return error instanceof ReasoningHistoryUnavailableError
-    ? "Model continuation is unavailable. Start a new coding task."
-    : PROVIDER_REJECTION_MESSAGE;
+  return PROVIDER_REJECTION_MESSAGE;
 }
 
 function providerRejectionError(error?: unknown): RouteResult {

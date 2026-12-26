@@ -42,6 +42,19 @@ describe("a red check of another run on the same candidate", () => {
   });
 });
 
+describe("two red results recorded in the other order than they arrived", () => {
+  it("are answered only by a run admitted after the newest one", () => {
+    const checks = new OpenFailedChecks();
+    checks.recordRed(report("test", "failed"), {}, at(1), 200);
+    checks.recordRed(report("test", "failed"), {}, at(1), 100);
+
+    checks.recordPassed(report("test", "passed"), { admittedAtMs: 150 }, at(1));
+    expect(checks.open(at(1))).toEqual(["test"]);
+    checks.recordPassed(report("test", "passed"), { admittedAtMs: 250 }, at(1));
+    expect(checks.open(at(1))).toEqual([]);
+  });
+});
+
 describe("the bound of the open red checks", () => {
   const MAX = 16;
 
@@ -136,5 +149,20 @@ describe("a pass of a call admitted before the red result arrived", () => {
 
     checks.recordPassed(report("test", "passed"), { admittedAtMs: 10 }, at(1));
     expect(checks.open(at(1))).toEqual([]);
+  });
+});
+
+describe("the folders of red checks past the limit", () => {
+  // A forgotten check still holds, so its kind can no longer list its folders as if they were all.
+  it("answers an unknown folder for a kind whose check was dropped", () => {
+    const checks = new OpenFailedChecks(1);
+    const first = { packageDir: "packages/a", targetOf: (): string => "tests-package-a" };
+    const second = { packageDir: "packages/b", targetOf: (): string => "tests-package-b" };
+    checks.recordRed(report("test", "failed"), first, at(1), 1);
+    checks.recordRed(report("test", "failed"), second, at(1), 2);
+    expect(checks.openPackages(at(1))).toEqual([
+      { kind: "test", packageDir: "packages/b" },
+      { kind: "test", packageDir: "" },
+    ]);
   });
 });

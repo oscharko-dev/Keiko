@@ -504,6 +504,9 @@ test("restores an open private skill dialog after same-document launcher pairing
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
   const unpaired = dialog.getByText(/choose Connect browser, then open Skills again/u);
   await expect(unpaired).toBeVisible();
+  // The open dialog hides the header's notice from the accessibility tree, not from the page.
+  const connect = page.getByRole("button", { name: "Connect browser", includeHidden: true });
+  await expect(connect).toHaveCount(1);
   // Real pairing against the fixture BFF; the existing dialog must recover without navigation,
   // focus changes, a reload or a second mount. A content-free acknowledgement alone is no proof.
   await dialog.evaluate((element) => {
@@ -511,10 +514,26 @@ test("restores an open private skill dialog after same-document launcher pairing
   });
   await restoreSession();
   await page.unroute(inventory);
+  // One session is told once: a second reading disables "Import" again under the person's click.
+  let libraryReads = 0;
+  page.on("request", (sent) => {
+    if (new URL(sent.url()).pathname === "/api/skills" && sent.method() === "GET")
+      libraryReads += 1;
+  });
   await page.evaluate((fragment) => {
     window.location.hash = fragment;
   }, editorM11PairingFragment("chat-skills-recovery"));
   await expect(unpaired).toBeHidden();
+  await expect(dialog.getByLabel("Import", { exact: true })).toBeEnabled();
+  // Two frames after the notice has its own answer, a second announcement would have been read.
+  await expect(connect).toHaveCount(0);
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      }),
+  );
+  expect(libraryReads).toBe(1);
   await expect(dialog).toHaveAttribute("data-pairing-witness", "same-dialog");
   await expect(page).toHaveURL(/\/$/u);
   await uploadAndSelectBoundarySkill(page);

@@ -19,6 +19,30 @@ const DOCUMENT_DIGEST_FIELDS = {
   documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
 } as const;
 
+const SOURCE_REFRESH_TURN_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "indexing.source.refresh-turn",
+  category: "indexing",
+  owner: "keiko-local-knowledge",
+  emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
+  fields: {
+    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    phase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["queued", "started"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["indexing-job-stall"],
+  proofIds: ["indexing.source.refresh-turn.phase"],
+  releaseImpact: "patch",
+});
+
 const CHUNKING_FAILED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -674,6 +698,12 @@ export type IndexingActivity =
       readonly endpointDigest?: string;
     }
   | {
+      readonly op: "indexing.source.refresh-turn";
+      readonly context: IndexingLogContext;
+      readonly phase: "queued" | "started";
+      readonly durationMs: number;
+    }
+  | {
       readonly op: "indexing.job.received";
       readonly context: IndexingLogContext;
       readonly sourceIdFilterCount: number;
@@ -1025,6 +1055,17 @@ function emitPodModelReplaced(
 }
 
 function emitJobActivity(sink: KnowledgeLogSink | undefined, event: IndexingActivity): boolean {
+  if (event.op === "indexing.source.refresh-turn") {
+    emitKnowledgeLogEvent(
+      sink,
+      activityLogEvent(
+        SOURCE_REFRESH_TURN_OPERATION,
+        envelope(event.context, "info", undefined, event.durationMs),
+        { ...contextFields(event.context), phase: event.phase },
+      ),
+    );
+    return true;
+  }
   if (event.op === "indexing.job.received") {
     emitKnowledgeLogEvent(
       sink,

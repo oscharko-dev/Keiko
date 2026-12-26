@@ -251,8 +251,10 @@ GitHub could not assign for three 1.5.17 publish attempts. The `authorize` job a
 single successful GitHub Actions check of that name. That check's job must belong to a `pull_request`
 run of the committed workflow file in this repository, on that head. If so, the release job is
 skipped. The publisher re-derives the same proof with its own reads before it accepts a skipped
-job. Every unreadable, ambiguous or unbound fact proves nothing, and the job runs as before. A failed
-lookup never stops the release. A pull-request run checks out the merge candidate
+job. Every unreadable, ambiguous or unbound fact proves nothing, and the job runs as before. At the
+authorize step a failed lookup never stops the release: the job runs. At publish time, a skipped job
+that the publisher cannot prove again stops the publish. The publish can be run again once GitHub answers; a new release run runs the job
+only if its own lookup fails too. A pull-request run checks out the merge candidate
 `refs/pull/N/merge`, and the pull-request job adds only read-only steps (the merge-candidate check and
 a host inspection) around the same command. The proof therefore rests on D1's tree equality: the tag's
 tree must equal the head's tree, which any later change of the base breaks. A skipped job that calls

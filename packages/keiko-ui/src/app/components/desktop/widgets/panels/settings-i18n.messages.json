@@ -44,8 +44,8 @@
     "de": "Prüfung fehlgeschlagen"
   },
   "settings.models.detailNotVerified": {
-    "en": "Models are configured but not activated. Activate a model below: activation runs its readiness check, after which the model can be used in Chat and the Coding Workbench.",
-    "de": "Modelle sind konfiguriert, aber nicht aktiviert. Aktiviere unten ein Modell: Die Aktivierung führt seine Bereitschaftsprüfung aus, danach ist es im Chat und in der Coding Workbench nutzbar."
+    "en": "Models are configured but not activated. Activate one below to use it in Chat and the Coding Workbench.",
+    "de": "Modelle sind konfiguriert, aber nicht aktiviert. Aktiviere unten eines, um es im Chat und in der Coding Workbench zu nutzen."
   },
   "settings.models.detailProbeFailed": {
     "en": "At least one model failed its check. Models marked Active keep working; check the failed one again or edit the connection.",
@@ -54,6 +54,10 @@
   "settings.models.loadError": {
     "en": "Could not load gateway settings - the local Keiko backend did not respond.",
     "de": "Gateway-Einstellungen konnten nicht geladen werden - das lokale Keiko-Backend hat nicht geantwortet."
+  },
+  "settings.models.loadErrorAnswered": {
+    "en": "Could not load gateway settings - the local Keiko backend answered with an error.",
+    "de": "Gateway-Einstellungen konnten nicht geladen werden - das lokale Keiko-Backend hat mit einem Fehler geantwortet."
   },
   "settings.models.retry": {
     "en": "Retry",
@@ -206,6 +210,10 @@
   "settings.models.deactivate": {
     "en": "Deactivate",
     "de": "Deaktivieren"
+  },
+  "settings.models.deactivateHint": {
+    "en": "Chat and coding runs stop using it until you activate it again.",
+    "de": "Chat und Coding-Läufe nutzen es nicht, bis du es wieder aktivierst."
   },
   "settings.models.activationHint": {
     "en": "Activate a chat model once. Keiko checks it, remembers it and asks again only after an update or a changed connection.",

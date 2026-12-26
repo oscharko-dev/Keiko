@@ -485,6 +485,7 @@ import { handleCreateSupportReport } from "./support-report-routes.js";
 import { handleClientDiagnosticIngest } from "./client-diagnostics-routes.js";
 import { handleGetCodingModelChoice, handlePutCodingModelChoice } from "./model-choice-handlers.js";
 import { createProtectionNoticeHandlers } from "./protection-notice.js";
+import { handlePutUnprotectedChoice } from "./unprotected-choice.js";
 
 // A route handler returns the HTTP status and the JSON body to serialize, or STREAMING when it has
 // written directly to the ServerResponse (SSE) and the server must not write a JSON body.
@@ -1969,6 +1970,12 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     method: "PUT",
     pattern: "/api/coding-workbench/protection-notice",
     handler: protectionNotice.close,
+  },
+  // The person allows or declines working without the Windows sandbox. A yes to runs holds until Keiko exits.
+  {
+    method: "PUT",
+    pattern: "/api/coding-workbench/unprotected-choice",
+    handler: handlePutUnprotectedChoice,
   },
   // #4443: an explicit saved text citation can resolve an ordinary Editor target.
   {

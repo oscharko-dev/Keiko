@@ -1,4 +1,8 @@
 import {
+  createRunTurnGitLedger,
+  type TurnGitOutcomeLedger,
+} from "./coding-runtime/codingRuntimeTurnGitOutcome.js";
+import {
   installKnowledgeChatCatalogRuntime,
   type KnowledgeChatCatalogRuntime,
 } from "./knowledge-chat-catalog.js";
@@ -220,7 +224,12 @@ import {
   acquireGatewaySpendBudgetForEnv,
   gatewaySpendBudgetForEnv,
 } from "./gateway-spend-budget.js";
-import { gatewayForConfig, gatewayForRuntimeConfig } from "./gateway-instance-cache.js";
+import {
+  configureReasoningDemands,
+  gatewayForConfig,
+  gatewayForRuntimeConfig,
+} from "./gateway-instance-cache.js";
+import { createReasoningDemandStore } from "./reasoning-demand-store.js";
 import { createExpiringConversationAttachmentStore } from "./conversation-attachment-expiry.js";
 import type { ConversationAttachmentStore } from "./conversation-attachment-store.js";
 import { createRunRegistry } from "./runs.js";
@@ -290,7 +299,12 @@ import {
   recordWorkspaceRootDenied,
 } from "./workspace-root-denial-log.js";
 import { pathDenialCause, pathDenialReason } from "./files-deny.js";
-import { holdsKeikoDataFolder, insideProgramFolder } from "./launch-directory.js";
+import {
+  holdsKeikoDataFolder,
+  insideProgramFolder,
+  keikoDataFolderNames,
+  uiDatabaseFolder,
+} from "./launch-directory.js";
 import { containsPath } from "@oscharko-dev/keiko-git";
 import { announceKeikoDataFolders } from "./keiko-data-folders.js";
 import type { CodexSubscriptionProfileCoordinator } from "./coding-codex-subscription.js";
@@ -867,10 +881,12 @@ export interface RuntimeGatewayConfig {
   readonly settleObservations?: (<T>(change: () => T) => T) | undefined;
   /**
    * Retries a durable activation record that could not be written and says whether it is now in
-   * line. True when nothing is remembered or nothing is outstanding.
+   * line. True when nothing is remembered or nothing is outstanding. `modelId` names the model the
+   * person deactivated, which counts even when a record not read yet still holds it.
    */
   readonly settleActivationRecord?:
-    ((reason: ActivationRemovalReason, correlationId: string) => boolean) | undefined;
+    | ((reason: ActivationRemovalReason, correlationId: string, modelId?: string) => boolean)
+    | undefined;
 }
 
 /** What a recorded observation carries beyond its fields: why chat failed, and the causing check. */
@@ -1028,6 +1044,8 @@ interface CodingWorkbenchRunDependencies {
   readonly codingRunHost?: CodingRunHost | undefined;
   /** Exact owner and durable scope of a coding run. */
   readonly resolveCodingRun?: RunResolver | undefined;
+  /** What Git held around each run's newest turn; it outlives the run's actor. */
+  readonly codingTurnGit?: TurnGitOutcomeLedger | undefined;
   readonly codingHistory?: ReturnType<CodingWorkbenchRuntimeControl["getHistory"]>;
   readonly codingHistoryCompletionBlocked?: ((taskId: string) => boolean) | undefined;
   readonly hasLiveCodingRun?: (() => boolean) | undefined;
@@ -2097,6 +2115,9 @@ function syncActivation(
     deferActivationSync(state, state.settling, reason, correlationId);
     return;
   }
+  // A record another program held at the start is read again before the change could replace it.
+  if (state.activation?.unread() === true)
+    restoreActivations(state, state.activation, correlationId);
   state.activation?.sync(liveActivations(state), reason, correlationId, removalReasons, additions);
 }
 
@@ -2162,17 +2183,37 @@ function rememberRuntimeActivations(
   correlationId: string,
 ): void {
   state.activation = memory;
+  restoreActivations(state, memory, correlationId);
+}
+
+function observationOfGeneration(
+  state: RuntimeGatewayState,
+  modelId: string,
+): VerifiedModelCapabilityObservation | undefined {
+  const known = state.observations.get(modelId);
+  return known?.generation === state.generation ? known : undefined;
+}
+
+function restoreActivations(
+  state: RuntimeGatewayState,
+  memory: ModelActivationMemory,
+  correlationId: string,
+): void {
   const restored = memory.restore(state.config?.providers ?? [], correlationId);
   const now = Date.now();
   for (const { modelId, activatedAt } of restored) {
     // A stored time in the future would present as unavailable; the restore moment is the bound.
     const stamp = Date.parse(activatedAt) > now ? new Date(now).toISOString() : activatedAt;
+    // On a later read this process may know the model already; what it found itself stands.
+    const proven = observationOfGeneration(state, modelId);
+    if (proven?.fields.conversationReady !== undefined) continue;
     state.observations.set(modelId, {
+      checkedAt: stamp,
+      ...proven,
       modelId,
       generation: state.generation,
-      checkedAt: stamp,
       conversationCheckedAt: stamp,
-      fields: { conversationReady: true },
+      fields: { ...proven?.fields, conversationReady: true },
     });
   }
 }
@@ -2247,9 +2288,38 @@ function setRuntimeGateway(
   state.observations.clear();
   state.generation++;
   for (const observation of kept) state.observations.set(observation.modelId, observation);
+  forgetChangedConnections(state, previous);
   syncActivation(state, "configuration-changed", correlationId);
   logRetrievalModelChanges(previous, state.config, correlationId);
   state.listeners.notify(correlationId);
+}
+
+/**
+ * A record not read yet may hold a model this process observed nothing about. Only a stated cause
+ * says that the model is not activated; a clear without one is bookkeeping before a new observation.
+ */
+function forgetUnreadActivation(
+  state: RuntimeGatewayState,
+  modelId: string,
+  cause: ActivationRemovalReason | undefined,
+): boolean {
+  if (cause === undefined || state.activation?.unread() !== true) return false;
+  state.activation.forget(modelId, cause);
+  return true;
+}
+
+/** A model that left or changed its connection ends its activation, also in a record not read yet. */
+function forgetChangedConnections(
+  state: RuntimeGatewayState,
+  previous: GatewayConfig | undefined,
+): void {
+  if (state.activation?.unread() !== true) return;
+  const next = new Map(state.config?.providers.map((provider) => [provider.modelId, provider]));
+  for (const provider of previous?.providers ?? []) {
+    const now = next.get(provider.modelId);
+    if (now === undefined || !sameActivationBinding(provider, now))
+      state.activation.forget(provider.modelId, "configuration-changed");
+  }
 }
 
 // Capabilities live beside the providers, so identical providers mean identical connections.
@@ -2304,6 +2374,7 @@ function replaceRuntimeCatalog(
       state.observations.set(id, { ...observation, generation: state.generation });
     } else state.observations.delete(id);
   }
+  forgetChangedConnections(state, previous);
   syncActivation(state, "configuration-changed", correlationId);
   logRetrievalModelChanges(previous, state.config, correlationId);
   state.listeners.notify(correlationId);
@@ -2398,21 +2469,25 @@ function runtimeObservationFacets(
       state.observations,
       () => state.generation,
       (id) => state.config?.providers.some((provider) => provider.modelId === id) === true,
-      (correlationId) => {
+      (modelId, fields, correlationId) => {
+        if (fields.conversationReady === false) state.activation?.forget(modelId, "invalidated");
         syncActivation(state, "invalidated", correlationId);
       },
     ),
     clearVerifiedCapability(id, generation, evidence): boolean {
       if (generation !== undefined && generation !== state.generation) return false;
       const cleared = state.observations.delete(id);
-      if (cleared) syncActivation(state, evidence?.cause ?? "invalidated", evidence?.correlationId);
+      const forgotten = forgetUnreadActivation(state, id, evidence?.cause);
+      if (cleared || forgotten)
+        syncActivation(state, evidence?.cause ?? "invalidated", evidence?.correlationId);
       return cleared;
     },
     rememberActivations(memory, correlationId): void {
       rememberRuntimeActivations(state, memory, correlationId);
     },
     settleObservations: <T>(change: () => T): T => settleObservationChange(state, change),
-    settleActivationRecord(reason, correlationId): boolean {
+    settleActivationRecord(reason, correlationId, modelId): boolean {
+      if (modelId !== undefined) state.activation?.forget(modelId, reason);
       // From the live activations, never from what the memory last heard: a restored set that no
       // sync has touched yet is still part of it.
       syncActivation(state, reason, correlationId);
@@ -2434,7 +2509,7 @@ function gatewayCapabilityRecorder(
   observations: Map<string, VerifiedModelCapabilityObservation>,
   generation: () => number,
   admitted: (modelId: string) => boolean,
-  changed: (correlationId?: string) => void,
+  changed: (modelId: string, fields: VerifiedModelCapabilityFields, correlationId?: string) => void,
 ): RuntimeGatewayConfig["recordVerifiedCapability"] {
   return (
     modelId,
@@ -2463,7 +2538,7 @@ function gatewayCapabilityRecorder(
         currentGeneration,
       ),
     });
-    changed(evidence?.correlationId);
+    changed(modelId, fields, evidence?.correlationId);
   };
 }
 
@@ -3905,7 +3980,8 @@ function buildWorkspaceLifecycle(
   return createWorkspaceLifecycleService({
     ...binding,
     provisioning: args.provisioning,
-    repositoryRegistered: (root) => isRegisteredLocalRoot(args.uiStore, root),
+    repositoryRegistered: (root, correlationId) =>
+      isRegisteredLocalRoot(args.uiStore, root, correlationId),
   });
 }
 
@@ -5264,9 +5340,13 @@ function runtimePathFields(options: BuildHandlerDepsOptions): {
     options.activityLog ?? processServerLogSink(),
   );
   // Keiko's own data folders are never a workspace (#4847): the composition names the runtime state
-  // directory it actually uses, so a configured one is refused like the default. The UI database's
-  // folder is judged by `uiDbProjectOverlap` wherever a project is registered or seeded.
-  announceKeikoDataFolders([resolveRuntimeStateDir(options.env)]);
+  // directory it actually uses and the folder of its UI database, so a configured one is refused
+  // like the default.
+  announceKeikoDataFolders([
+    resolveRuntimeStateDir(options.env),
+    uiDatabaseFolder(resolvedUiDbPath),
+  ]);
+  keikoDataFolderNames();
   return { resolvedUiDbPath, runtimeConfigPath: localGatewayConfigPath(resolvedUiDbPath) };
 }
 
@@ -5648,6 +5728,7 @@ interface UiHandlerRuntimeServices {
     ReturnType<typeof createCodingRuntimeControlPlane> | undefined;
   readonly codingAppSessionChannel: ReturnType<typeof createCodingAppSessionChannel>;
   readonly resolveCodingRun: RunResolver | undefined;
+  readonly codingTurnGit: TurnGitOutcomeLedger;
   readonly runControls: WorkbenchSlotSharedServices["runControls"];
   readonly admission: CodingRunAdmission;
   readonly workspaceLifecycle: WorkspaceLifecycleService | undefined;
@@ -5747,7 +5828,14 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
   };
 }
 
+// The learned demands live beside the UI database; an in-memory database keeps them in memory.
+function keepReasoningDemands(resolvedUiDbPath: string): void {
+  if (resolvedUiDbPath !== ":memory:")
+    configureReasoningDemands(createReasoningDemandStore(dirname(resolvedUiDbPath)));
+}
+
 function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
+  keepReasoningDemands(args.resolvedUiDbPath);
   const { mcpSettings, mcpAuthorization, ...codingConnectors } = buildMcpServices(args);
   const { mcpConnections } = codingConnectors;
   const dapRuntime = createDapRuntimeReference(args.options);
@@ -6390,6 +6478,10 @@ function sharedCodingRuntimeServices(
   return {
     ...services,
     projectMemory,
+    turnGit: createRunTurnGitLedger({
+      workspaceRoot: (runId) => readRunWorkspace(args.bundle, runId)?.binding.activeRoot,
+      snapshots: args.bundle.codingRuntimeSnapshotStore,
+    }),
     runtimeHost: localHost,
     admission: args.bundle.codingRunAdmission,
     verificationDebt,
@@ -6406,22 +6498,25 @@ function sharedCodingRuntimeServices(
   };
 }
 
-function codingRunWindowFields(
-  args: UiHandlerRuntimeAssemblyArgs,
-  shared: WorkbenchSlotSharedServices,
-  runProjection: CodingSafeActivityProjection | undefined,
-): Pick<
+type CodingRunWindowFields = Pick<
   UiHandlerRuntimeServices,
   | "codingRuntimeControlPlane"
   | "codingAppSessionChannel"
   | "admission"
   | "resolveCodingRun"
+  | "codingTurnGit"
   | "runControls"
   | "workspaceLifecycle"
   | "workbenchSlots"
   | "primaryRunWindow"
   | "setActorSupport"
-> {
+>;
+
+function codingRunWindowFields(
+  args: UiHandlerRuntimeAssemblyArgs,
+  shared: WorkbenchSlotSharedServices,
+  runProjection: CodingSafeActivityProjection | undefined,
+): CodingRunWindowFields {
   const bootstrap = buildWorkbenchBootstrap(args, shared);
   const primary = buildWorkbenchWindow(args, bootstrap, shared, 0);
   const workbenchSlots = buildAdditionalWorkbenchViews(args, shared, bootstrap);
@@ -6446,6 +6541,7 @@ function codingRunWindowFields(
     codingAppSessionChannel: primary.codingAppSessionChannel,
     admission: shared.admission,
     resolveCodingRun,
+    codingTurnGit: shared.turnGit,
     runControls: shared.runControls,
     workspaceLifecycle: primary.workspaceLifecycle,
     workbenchSlots,
@@ -6509,6 +6605,7 @@ interface WorkbenchSlotSharedServices {
    * recall writes into the same port, so a run's list is complete whichever Workbench shows it.
    */
   readonly projectMemory: CodingRuntimeProjectMemoryPort | undefined;
+  readonly turnGit: TurnGitOutcomeLedger;
   readonly codingRuntimeEvidenceAggregator: ReturnType<
     typeof createCodingRuntimeEvidenceAggregator
   >;
@@ -6657,6 +6754,7 @@ function buildWorkbenchControlPlane(
     shared.runtimeComposition.runtimeVersion,
     {
       workbenchSlot: slot,
+      turnGit: shared.turnGit,
       eventHub: shared.eventHub,
       verificationDebt: shared.verificationDebt,
       settledFacts: shared.settledFacts,
@@ -6901,6 +6999,7 @@ function resolveAssemblyCodingRuntimeHost(
 }
 
 interface ControlPlaneSlot {
+  readonly turnGit: TurnGitOutcomeLedger;
   readonly workbenchSlot: number;
   readonly eventHub: CodingRuntimeEventHub;
   readonly verificationDebt: CodingRuntimeVerificationDebt;
@@ -6939,6 +7038,7 @@ function buildUiCodingRuntimeControlPlane(
     deploymentCeiling: resolveCodingRuntimeDeploymentCeiling(args.options),
     ...(runtimeVersion === undefined ? {} : { runtimeVersion }),
     snapshots: args.bundle.codingRuntimeSnapshotStore,
+    turnGit: slot.turnGit,
     evidence: codingRuntimeEvidenceAggregator,
     workspaceLifecycle: args.bundle.workspaceLifecycle,
     serverPrincipal: args.github.serverPrincipal,
@@ -7393,6 +7493,7 @@ type RuntimeUiHandlerDeps = ReturnType<typeof codingSidecarGatewayModelSourceFie
     UiHandlerDeps,
     | "codingAppSessionChannel"
     | "resolveCodingRun"
+    | "codingTurnGit"
     | "codingHistory"
     | "hasLiveCodingRun"
     | "memoryHeldByLiveCodingRun"
@@ -7421,6 +7522,7 @@ function buildRuntimeUiHandlerDeps(
   return {
     codingAppSessionChannel: services.codingAppSessionChannel,
     resolveCodingRun: services.resolveCodingRun,
+    codingTurnGit: services.codingTurnGit,
     codingHistory: services.codingRuntimeControlPlane?.orchestrator.getHistory(),
     hasLiveCodingRun: () => hasLiveCodingRun(services, args.bundle.codingRuntimeRunStore),
     memoryHeldByLiveCodingRun: (memoryIds) =>

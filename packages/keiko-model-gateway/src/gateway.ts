@@ -52,7 +52,7 @@ import { GatewayPromptAdmission, ProviderPromptCounter } from "./gateway-prompt-
 import { knownPromptTokenCount, PromptCalibrationLedger } from "./prompt-calibration.js";
 import { findConfiguredCapability } from "./model-selection.js";
 import { carriedReasoning, SYNTHESIZED_TOOL_CALL_ID_PREFIX } from "./normalize.js";
-import { GatewayReasoningHistory } from "./reasoning-history.js";
+import { GatewayReasoningHistory, type ReasoningDemandStore } from "./reasoning-history.js";
 import {
   activityLogErrorKind,
   logEndpointHost,
@@ -157,6 +157,8 @@ export interface GatewayDeps {
   readonly spendBudget?: GatewaySpendBudget | undefined;
   readonly adapter?: ProviderAdapter | undefined;
   readonly clock?: Clock | undefined;
+  // Deployments learned to demand earlier turns' reasoning, kept beyond a restart by the host.
+  readonly reasoningDemands?: ReasoningDemandStore | undefined;
   // Randomness source for the retry backoff's equal jitter. Injectable so tests
   // that pin exact sleep/budget arithmetic stay deterministic (same philosophy
   // as the injectable Clock). Defaults to Math.random.
@@ -898,7 +900,7 @@ function callRetryConfig(
   };
 }
 
-// The error a failed call surfaces: after a reasoning retry (restore or withhold), a second HTTP 400
+// The error a failed call surfaces: after a reasoning retry (restore, fold or withhold), a second HTTP 400
 // surfaces the ORIGINAL rejection, not the retried attempt's (#4351). Any other failure surfaces as
 // itself.
 function surfacedFailure(state: OutputRepairState, error: unknown): unknown {
@@ -1043,7 +1045,7 @@ function withDiscardedUsage(
 }
 
 // A catalog rejection is retried only WITH a correction of the arguments or of the tool's name
-// (`requestAfterToolSchemaRejection`): without one the identical request would be replayed.
+// (`correctedRequest`): without one the identical request would be replayed.
 function unrepairableCatalogRejection(error: Error): boolean {
   return error instanceof GatewayToolCatalogError && !error.hasCorrection();
 }
@@ -1223,14 +1225,35 @@ function announcementInput(announcement: AttemptAnnouncement): {
 
 // The steered repair of a call, set the moment the repaired attempt starts and absent until then.
 // Shared by the buffered attempt state and the prepared stream, and read once the call settles.
-type ReasoningRepairKind = "restore" | "withhold";
+type ReasoningRepairKind = "restore" | "withhold" | "fold";
+
+const REASONING_REPAIR_REASONS = {
+  restore: "reasoning-restore-repair",
+  withhold: "reasoning-withhold-repair",
+  fold: "reasoning-fold-repair",
+} as const;
 
 interface OutputRepairState {
   steered?: SteeredRepair | undefined;
   // The rejection a reasoning retry answers (#4351) and which way it went: the retried attempt's own
   // failure never replaces it, so a second rejection surfaces this original error, and a success
-  // teaches (restore) or unteaches (withhold) the deployment.
-  reasoningRepair?: { readonly kind: ReasoningRepairKind; readonly failure: Error } | undefined;
+  // teaches (restore, fold) or unteaches (withhold) the deployment. `request` is the form the retry
+  // sent: a later correction of the same call builds on it, never on the form that was rejected.
+  reasoningRepair?:
+    | {
+        readonly kind: ReasoningRepairKind;
+        readonly failure: Error;
+        readonly request: GatewayCallRequest;
+      }
+    | undefined;
+}
+
+// What a correction of this call is added to.
+function correctionBase(
+  state: OutputRepairState,
+  original: GatewayCallRequest,
+): GatewayCallRequest {
+  return state.reasoningRepair?.request ?? original;
 }
 
 interface BufferedChatAttempt {
@@ -1472,17 +1495,17 @@ function loggedToolCallId(toolCallId: string): string {
     : `tool-call-${sha256Hex(toolCallId)}`;
 }
 
-function repairedRequest(
-  original: GatewayCallRequest,
-  error: unknown,
-): GatewayCallRequest | undefined {
-  if (!(error instanceof GatewayToolCatalogError)) return undefined;
+// The request with the catalog's correction, or `current` where the rejection carries none. Its base
+// is prepared already: preparing it again would take the reasoning just restored or fold a record a
+// second time.
+function correctedRequest(
+  base: GatewayCallRequest,
+  current: GatewayCallRequest,
+  error: GatewayToolCatalogError,
+): GatewayCallRequest {
   const correction = error.correction();
-  if (correction === undefined) return undefined;
-  return {
-    ...original,
-    messages: [...original.messages, { role: "system", content: correction }],
-  };
+  if (correction === undefined) return current;
+  return { ...base, messages: [...base.messages, { role: "system", content: correction }] };
 }
 
 // Bare hostname only — never `scheme://host:port` (that's `logEndpointHost`, used on the per-call
@@ -1646,7 +1669,7 @@ export class Gateway {
     );
     this.reasoningHistory =
       deps.reasoningHistorySource?.reasoningHistory ??
-      new GatewayReasoningHistory(this.log, this.wallNow);
+      new GatewayReasoningHistory(this.log, this.wallNow, deps.reasoningDemands);
     this.configurationCorrelationId = deps.configurationCorrelationId;
     this.onContextWindowReported = deps.onContextWindowReported;
     this.providers = new Map(config.providers.map((p) => [p.modelId, p]));
@@ -1661,21 +1684,24 @@ export class Gateway {
   ): (error: Error) => RetryRepairReason | undefined {
     return (error): RetryRepairReason | undefined => {
       if (!isUnattributedRejection(error)) return undefined;
-      const kind = this.reasoningRepairKind(request, provider);
+      const kind = this.reasoningRepairKind(request, provider, error);
       if (kind === undefined) return undefined;
       this.reasoningGrants.set(error, kind);
-      return kind === "restore" ? "reasoning-restore-repair" : "reasoning-withhold-repair";
+      return REASONING_REPAIR_REASONS[kind];
     };
   }
 
-  // One retry per call, in one of two directions: a deployment nothing is known about gets the current
-  // turn's reasoning restored; a deployment Keiko learned wants it, and which just rejected a request
-  // that carried it, gets the same request without it.
+  // One retry per call, in one of three ways: a deployment nothing is known about gets the current
+  // turn's reasoning restored; where that is not possible, its earlier steps are told as text; a
+  // deployment Keiko learned wants the reasoning, and which just rejected a request that carried it,
+  // gets the same request without it.
   private reasoningRepairKind(
     request: GatewayCallRequest,
     provider: ModelProviderConfig,
+    rejection: Error,
   ): ReasoningRepairKind | undefined {
     if (this.reasoningHistory.canRestoreCurrentTurn(request, provider)) return "restore";
+    if (this.reasoningHistory.canFold(request, provider, rejection)) return "fold";
     return this.reasoningHistory.canWithholdCurrentTurn(request, provider) ? "withhold" : undefined;
   }
 
@@ -1684,9 +1710,9 @@ export class Gateway {
     request: GatewayCallRequest,
     provider: ModelProviderConfig,
   ): GatewayCallRequest {
-    return kind === "restore"
-      ? this.reasoningHistory.restoreCurrentTurn(request, provider)
-      : this.reasoningHistory.withholdReasoning(request);
+    if (kind === "restore") return this.reasoningHistory.restoreCurrentTurn(request, provider);
+    if (kind === "fold") return this.reasoningHistory.fold(request);
+    return this.reasoningHistory.withholdReasoning(request);
   }
 
   // Only a retry that succeeded teaches anything: the deployment rejected the continuation in one
@@ -1697,6 +1723,8 @@ export class Gateway {
     provider: ModelProviderConfig,
   ): void {
     if (state.reasoningRepair?.kind === "restore") this.reasoningHistory.learn(request, provider);
+    else if (state.reasoningRepair?.kind === "fold")
+      this.reasoningHistory.learnDemand(request, provider, state.reasoningRepair.failure);
     else if (state.reasoningRepair?.kind === "withhold")
       this.reasoningHistory.unlearn(request, provider);
   }
@@ -1735,9 +1763,9 @@ export class Gateway {
   }
 
   /** Whether Keiko learned that this deployment returns its reasoning on tool turns (#4351). */
-  learnedReasoningOnToolTurns(modelId: string): boolean {
+  learnedReasoningOnToolTurns(modelId: string, correlationId?: string): boolean {
     const provider = this.providers.get(modelId);
-    return provider !== undefined && this.reasoningHistory.isLearned(provider);
+    return provider !== undefined && this.reasoningHistory.isLearned(provider, correlationId);
   }
 
   private prepareRequest(
@@ -1985,18 +2013,22 @@ export class Gateway {
     const reasoningKind =
       previousError === undefined ? undefined : this.reasoningGrants.get(previousError);
     if (previousError !== undefined && reasoningKind !== undefined) {
-      attempt.state.request = this.reasoningRetryRequest(
+      const request = this.reasoningRetryRequest(
         reasoningKind,
         attempt.originalRequest,
         attempt.route.provider,
       );
-      attempt.state.reasoningRepair = { kind: reasoningKind, failure: previousError };
+      attempt.state.request = request;
+      attempt.state.reasoningRepair = { kind: reasoningKind, failure: previousError, request };
       attempt.state.correctionPending = true;
       return;
     }
     const granted = grantedRepair(attempt.originalRequest, previousError);
     if (granted !== undefined) {
-      attempt.state.request = steeredRepairRequest(attempt.originalRequest, granted.reason);
+      attempt.state.request = steeredRepairRequest(
+        correctionBase(attempt.state, attempt.originalRequest),
+        granted.reason,
+      );
       attempt.state.steered = granted;
       attempt.state.correctionPending = true;
       return;
@@ -2004,10 +2036,9 @@ export class Gateway {
     if (previousError instanceof GatewayToolCatalogError && previousError.hasCorrection()) {
       attempt.state.repair = previousError.repair;
       attempt.state.correctionPending = true;
-      attempt.state.request = this.requestAfterToolSchemaRejection(
-        attempt.originalRequest,
+      attempt.state.request = correctedRequest(
+        correctionBase(attempt.state, attempt.originalRequest),
         attempt.state.request,
-        attempt.route.capability,
         previousError,
       );
     }
@@ -2028,24 +2059,27 @@ export class Gateway {
     const reasoningKind =
       previousError === undefined ? undefined : this.reasoningGrants.get(previousError);
     if (previousError !== undefined && reasoningKind !== undefined) {
-      state.outputRepair.reasoningRepair = { kind: reasoningKind, failure: previousError };
-      attempts.request = this.reasoningRetryRequest(
+      const request = this.reasoningRetryRequest(
         reasoningKind,
         state.prepared,
         state.route.provider,
       );
+      state.outputRepair.reasoningRepair = { kind: reasoningKind, failure: previousError, request };
+      attempts.request = request;
       attempts.correctionPending = true;
     } else if (granted !== undefined) {
       state.outputRepair.steered = granted;
-      attempts.request = steeredRepairRequest(state.prepared, granted.reason);
+      attempts.request = steeredRepairRequest(
+        correctionBase(state.outputRepair, state.prepared),
+        granted.reason,
+      );
       attempts.correctionPending = true;
     } else if (previousError instanceof GatewayToolCatalogError && previousError.hasCorrection()) {
       attempts.schemaRepair = previousError.repair;
       attempts.correctionPending = true;
-      attempts.request = this.requestAfterToolSchemaRejection(
-        state.prepared,
+      attempts.request = correctedRequest(
+        correctionBase(state.outputRepair, state.prepared),
         attempts.request,
-        state.route.capability,
         previousError,
       );
     }
@@ -2057,17 +2091,6 @@ export class Gateway {
     // passage and the turn's reasoning stays within the sidecar's bound of two passages.
     const forwardsPassage = !attempts.reasoningDelivered || granted !== undefined;
     return forwardsPassage ? attempts.request : withoutReasoningDelivery(attempts.request);
-  }
-
-  private requestAfterToolSchemaRejection(
-    original: GatewayCallRequest,
-    current: GatewayCallRequest,
-    capability: ModelCapability,
-    error: unknown,
-  ): GatewayCallRequest {
-    const candidate = repairedRequest(original, error);
-    if (candidate === undefined) return current;
-    return this.prepareRequest(candidate, capability);
   }
 
   private logAttemptRepair(attempt: BufferedChatAttempt, state: RepairLogState): void {

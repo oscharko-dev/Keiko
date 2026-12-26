@@ -305,6 +305,7 @@ const OPTIONAL_RUNTIME_CAPABILITY_KEYS = [
   "taskHasShellTool",
   "toolBudgetExhausted",
   "sweepOrphanedRunState",
+  "confirmRunProtection",
 ] as const;
 
 type OptionalRuntimeCapabilities = Pick<

@@ -126,6 +126,22 @@ describe("browser approval response boundaries", () => {
     ).toBe(false);
   });
 
+  it("lists a window signed in longer than a remembered approval may last", () => {
+    const now = 100 * 24 * 60 * 60 * 1_000;
+    const window = {
+      ...approvalDescriptor(),
+      remembered: false,
+      approvedAtMs: now - 31 * 24 * 60 * 60 * 1_000,
+      lastUsedAtMs: now - 1,
+      expiresAtMs: now + 12 * 60 * 60 * 1_000,
+    };
+    const listed = (entry: object): boolean =>
+      validateBrowserApprovalManagementResult({ state: "active", requests: [], approvals: [entry] })
+        .ok;
+    expect(listed(window)).toBe(true);
+    expect(listed({ ...window, remembered: true })).toBe(false);
+  });
+
   it("retains the exact valid last-use bounds independently of a browser clock", () => {
     const approval = approvalDescriptor();
     for (const lastUsedAtMs of [approval.approvedAtMs, approval.expiresAtMs - 1]) {

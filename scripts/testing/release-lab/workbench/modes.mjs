@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { homedir, totalmem } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as wait } from "node:timers/promises";
 import { pathToFileURL, URL } from "node:url";
@@ -23,7 +23,8 @@ import { activate } from "../chat/session.mjs";
 import { logRows } from "../chat/draft-evidence.mjs";
 import { startInstalledDesktop } from "../desktop/installed-desktop.mjs";
 import { assertTheme } from "../desktop/chat.mjs";
-import { check, mustReject, withCaseCleanup } from "../desktop/proof.mjs";
+import { check, failureCode, mustReject, withCaseCleanup } from "../desktop/proof.mjs";
+import { packagePayloadDigest } from "../qualification/installed.mjs";
 import { fixtureRunPath, fixtureRunState, openWorkbench } from "./chaos.mjs";
 import { registerCodingRepository } from "./repository.mjs";
 
@@ -150,6 +151,13 @@ const customerAvailableRange = [0.28, 0.29];
 const referenceVersion = "1.7.0";
 const referenceNpmIntegrity =
   "sha512-LDZkT6agAK+tbj5VeJpYq6WgWmxzlrqSH/JCxXNzsMchEWYQgn8Ec9tn/KxKmmckTWHSSAG/Kpqubg6ZpKnZnA==";
+// packagePayloadDigest of the published packages. The lock's integrity names the release only;
+// these bind dist, vendor, the bundled workspace packages and package.json. The package's other files
+// and the dependencies installed beside it are not covered.
+const referenceNpmPayloadSha256 =
+  "51aca8b347d615f0c0660f97d62cd51a5757f4f15f2e9be1cf9fa36e8b71f304";
+const correctedNpmPayloadSha256 =
+  "34ac0f5d895ae36312172a27053baad49fb93bef27437afb6d6f9f4869201acb";
 const correctedVersion = "1.7.1";
 const correctedNpmIntegrity =
   "sha512-lq4CkY1yUsXItzpRmDYkaWX5NIJZob+3/VUSXy2CEQdwxb2vzAikfBJBDVxpxcmBwrd+4WwUkmCzNkOExFP9lw==";
@@ -545,21 +553,41 @@ function pressureAllocator(minimumBytes, maximumBytes) {
     alive,
     workloadBytes: minimumBytes,
     async change(action) {
-      check(alive() && !requestPending, "workbench-memory-workload-offline");
+      check(!requestPending, "workbench-memory-workload-offline");
       requestPending = true;
       try {
+        check(alive(), "workbench-memory-workload-offline");
         const request = { id: ++lastRequest, action };
         const result = await pressureAllocationRequest(child, unavailable, request, maximumCount);
         check(alive(), "workbench-memory-workload-offline");
         return result;
       } catch (error) {
-        return await withMemoryCleanup(() => Promise.reject(error), stop);
+        return await stopFailedPressureWorker(error, stop);
       } finally {
         requestPending = false;
       }
     },
     stop,
   };
+}
+
+const WORKER_VERDICTS = new Set([
+  "workbench-memory-critical-pressure",
+  "workbench-memory-workload-pressure-unavailable",
+]);
+
+// A worker that exited on critical or unreadable pressure is why the request failed, so its verdict
+// leads. Anything else stop() reports can be the result of our own kill, so the request error leads.
+async function stopFailedPressureWorker(failure, stop) {
+  try {
+    await stop();
+  } catch (stopped) {
+    const [first, second] = WORKER_VERDICTS.has(failureCode(stopped))
+      ? [stopped, failure]
+      : [failure, stopped];
+    return withCaseCleanup(Promise.reject(first), () => Promise.reject(second));
+  }
+  throw failure;
 }
 
 function observePressureWorker(child) {
@@ -661,7 +689,7 @@ function chosenMemoryTarget(reference) {
   return Math.max(customerMemoryBytes * minimum, reference.available.min - allocationChunk);
 }
 
-async function prepareSimulatedPressure({ allocator, sampler, phase, signal, reference }) {
+export async function prepareSimulatedPressure({ allocator, sampler, phase, signal, reference }) {
   if (phase === "baseline" || phase === "recovered") {
     check((await allocator.change("recover")).accepted, "workbench-memory-workload-recovery");
     await waitForMemoryEnvelope(sampler, signal);
@@ -672,10 +700,20 @@ async function prepareSimulatedPressure({ allocator, sampler, phase, signal, ref
     const sample = await sampler();
     const action = nextPressureAllocation(sample, phase, target);
     if (action === "ready") return;
-    check((await allocator.change(action)).accepted, "workbench-memory-pressure-safety-bound");
+    if (!(await allocator.change(action)).accepted)
+      return checkWarningReached(sampler, phase, target);
     await wait(100, undefined, { signal });
   }
   signal.throwIfAborted();
+}
+
+// The worker refuses to grow once its own reading leaves normal. That can be the warning the
+// pressurized phase aims for, so only a new sample tells it from a safety bound.
+async function checkWarningReached(sampler, phase, target) {
+  check(
+    phase === "pressurized" && nextPressureAllocation(await sampler(), phase, target) === "ready",
+    "workbench-memory-pressure-safety-bound",
+  );
 }
 
 function nextPressureAllocation(sample, phase, target) {
@@ -1746,6 +1784,11 @@ export function correctWorkbenchMemoryLanes(observations) {
   );
 }
 
+// `bin` is <package>/dist/cli/index.js.
+function installsPublishedFiles({ bin }, payloadSha256) {
+  return packagePayloadDigest(resolve(bin, "../../..")) === payloadSha256;
+}
+
 function requireMemoryLabInputs(options) {
   const { artifact, previousArtifact, remoteProfile, awaitHostPhase, theme } = options;
   check(theme === "light" || theme === "dark", "workbench-memory-theme-unconfirmed");
@@ -1756,11 +1799,13 @@ function requireMemoryLabInputs(options) {
   );
   check(
     isOfficialWorkbenchMemoryReference(previousArtifact, options.previousArtifactIntegrity) &&
-      previousArtifact.bin !== artifact?.bin,
+      previousArtifact.bin !== artifact?.bin &&
+      installsPublishedFiles(previousArtifact, referenceNpmPayloadSha256),
     "workbench-memory-skip-1-7-0-artifact-required",
   );
   check(
-    isOfficialWorkbenchMemoryCandidate(artifact, options.artifactIntegrity),
+    isOfficialWorkbenchMemoryCandidate(artifact, options.artifactIntegrity) &&
+      installsPublishedFiles(artifact, correctedNpmPayloadSha256),
     "workbench-memory-skip-1-7-1-artifact-required",
   );
 }
@@ -1819,7 +1864,9 @@ export async function installedWorkbenchMemoryAdmission(options) {
   return withMemoryCleanup(
     async () => {
       await establishDesktopWorkload(workload);
-      allocator = pressureAllocator(0, 64 * GiB);
+      // The worker's memory floor is the safety bound; the count only has to fit the host.
+      const hostChunks = Math.floor(totalmem() / allocationChunk);
+      allocator = pressureAllocator(0, hostChunks * allocationChunk);
       const simulated = { ...memoryHost, owner: workload };
       const sampler = await macCustomerSampler(simulated);
       return compareInstalledMemoryAdmission(

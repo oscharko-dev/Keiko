@@ -175,6 +175,29 @@ describe("verified commit outcome in the Code task", () => {
     expect(await axe(document.body)).toHaveNoViolations();
   });
 
+  it("names the package of each red check that was run in one", () => {
+    const base = blocked();
+    Reflect.deleteProperty(base, "blockReason");
+    render(
+      <CodingWorkbenchCommitResult
+        result={{
+          ...base,
+          status: "verification-failed",
+          reason: "earlier-check-failed",
+          failedChecks: ["test", "lint"],
+          failedCheckPackages: [
+            { kind: "test", packageDir: "." },
+            { kind: "test", packageDir: "packages/web" },
+          ],
+        }}
+        runId="run-1"
+      />,
+    );
+    expect(screen.getByTestId("cwb-commit-red-check")).toHaveTextContent(
+      "Failed and not passed since: Tests (project root), Tests (packages/web), Lint",
+    );
+  });
+
   it("removes an old receipt on a run switch and does not repeat its diagnostic on a reread", () => {
     const { rerender } = render(<CodingWorkbenchCommitResult result={receipt()} runId="run-1" />);
     rerender(<CodingWorkbenchCommitResult result={receipt()} runId="run-1" />);

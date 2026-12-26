@@ -23,8 +23,13 @@ export interface WorkspaceMutexRegistry {
   // Runs `fn()` with exclusive access to every key in `keys`, queuing behind any in-flight holder of an
   // overlapping key. Keys are acquired in a single canonical order so that, even when a flow takes more
   // than one key, no hold-and-wait cycle can form (deadlock is structurally impossible). The value or
-  // throw of `fn` propagates to the caller unchanged.
-  readonly runExclusive: <T>(keys: readonly string[], fn: () => Promise<T> | T) => Promise<T>;
+  // throw of `fn` propagates to the caller unchanged. `signal` ends only the wait: an aborted caller
+  // rejects with the signal's reason and `fn` never runs; a running `fn` is not interrupted here.
+  readonly runExclusive: <T>(
+    keys: readonly string[],
+    fn: () => Promise<T> | T,
+    signal?: AbortSignal,
+  ) => Promise<T>;
 }
 
 // ─── key scheme ────────────────────────────────────────────────────────────────────────────────────
@@ -111,13 +116,34 @@ function compareKeys(a: string, b: string): number {
   return compareStrings(a, b);
 }
 
+// The predecessors' tails never reject, so only the signal can end the wait with an error.
+async function abortableTurn(turn: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = (): void => {
+      reject(signal.reason as Error);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    await Promise.race([turn, aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 export function createWorkspaceMutexRegistry(): WorkspaceMutexRegistry {
   // One tail promise per held key. The tail resolves when the current holder of that key releases. The
   // map only holds keys with an active or queued holder; a key's entry is deleted once its chain drains,
   // so the map can never grow unbounded.
   const tails = new Map<string, Promise<void>>();
 
-  const runExclusive = <T>(keys: readonly string[], fn: () => Promise<T> | T): Promise<T> => {
+  const runExclusive = <T>(
+    keys: readonly string[],
+    fn: () => Promise<T> | T,
+    signal?: AbortSignal,
+  ): Promise<T> => {
     const ordered = [...new Set(keys)].sort(compareKeys);
     // Synchronous critical region: capture the predecessor tails of every requested key and install our
     // release gate as their new tail in ONE uninterrupted step (no `await` here), so two concurrent
@@ -133,15 +159,31 @@ export function createWorkspaceMutexRegistry(): WorkspaceMutexRegistry {
       if (prev !== undefined) predecessors.push(prev);
       tails.set(key, gate);
     }
+    const release = (): void => {
+      releaseGate();
+      for (const key of ordered) {
+        if (tails.get(key) === gate) tails.delete(key);
+      }
+    };
+    const turn = Promise.all(predecessors);
     return (async (): Promise<T> => {
       try {
-        await Promise.all(predecessors);
+        // Without a signal the wait stays a plain await, so `fn` starts no tick later than before.
+        if (signal === undefined) await turn;
+        else {
+          await abortableTurn(turn, signal);
+          // A free key settles first even when the caller aborted at once.
+          signal.throwIfAborted();
+        }
+      } catch (error) {
+        // Left the queue early: the gate opens only once everyone ahead is done.
+        void turn.then(release);
+        throw error;
+      }
+      try {
         return await fn();
       } finally {
-        releaseGate();
-        for (const key of ordered) {
-          if (tails.get(key) === gate) tails.delete(key);
-        }
+        release();
       }
     })();
   };

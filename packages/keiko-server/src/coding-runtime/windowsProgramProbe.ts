@@ -125,6 +125,7 @@ const programProbes = new Map<string, ProbeAttempt>();
 // so nobody waits a minute twice. A genuine answer replaces it.
 const silentPrograms = new Set<string>();
 const standingRefusals = new Map<string, WindowsLaunchProbeOutcome>();
+let refusedLaunches = 0;
 const runningCopies = new Map<string, Promise<void>>();
 let closing = new AbortController();
 
@@ -160,6 +161,19 @@ export function rememberWindowsProgramRefusal(
 ): void {
   const refused = { initial: Promise.resolve(reason), current: reason, running: false };
   programProbes.set(programProbeKey(source), refused);
+  refusedLaunches += 1;
+}
+
+/** A launch got no proof of the program after a good check: the next check asks it anew. */
+export function forgetWindowsProgramStart(source: WindowsProbeSource): void {
+  const key = programProbeKey(source);
+  if (programProbes.get(key)?.current === "started") programProbes.delete(key);
+  refusedLaunches += 1;
+}
+
+/** How often a launch got no proof after a good check: an earlier check then proves nothing. */
+export function refusedWindowsLaunches(): number {
+  return refusedLaunches;
 }
 
 // A caller may discard its copy as soon as it has a foreground outcome. The probe still
@@ -364,6 +378,19 @@ function recordProgramFact(
 /** Another file took the program's place while its start was checked: that check proves nothing. */
 export function discardWindowsProgramProbe(source: WindowsProbeSource): void {
   programProbes.delete(programProbeKey(source));
+}
+
+/**
+ * How a start was spared a check of its own: `START_KNOWN` when it used a finished one,
+ * `OPENING_AWAITED` when it began to wait for the one from the opening. When that one ends without a
+ * verdict, or started the program but is outdated by then, the start checks after all, and its own
+ * check follows in the log. A refusal it ends in is used to ask, without a second check.
+ */
+export function recordWindowsStartCheckReuse(
+  correlationId: string | undefined,
+  code: "START_KNOWN" | "OPENING_AWAITED",
+): void {
+  recordProgramFact(correlationId, code, "routine");
 }
 
 export function recordWindowsProgramExchanged(correlationId: string | undefined): void {

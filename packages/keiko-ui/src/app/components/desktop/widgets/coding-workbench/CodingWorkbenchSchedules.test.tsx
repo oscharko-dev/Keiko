@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { JSX } from "react";
 import type { CodingWorkbenchSchedule } from "@oscharko-dev/keiko-contracts";
 import { ApiError } from "@/lib/api";
 import { formatDate } from "@/lib/format";
@@ -12,6 +13,7 @@ import {
 } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { controlCodingSchedule, fetchCodingSchedules } from "@/lib/coding-schedules-api";
+import { CodingWorkbenchPairingHold } from "./codingWorkbenchPairingHold";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
 
 vi.mock("@/lib/coding-schedules-api", () => ({
@@ -19,6 +21,10 @@ vi.mock("@/lib/coding-schedules-api", () => ({
   fetchCodingSchedules: vi.fn(),
 }));
 vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
+const pairing = vi.hoisted(() => ({ redemptions: 0 }));
+vi.mock("@/lib/coding-app-session-client", () => ({
+  useCodingAppSessionRedemptions: (): number => pairing.redemptions,
+}));
 
 // Ahead of any clock the suite runs on: a time already passed reads "due now".
 const DUE = "2099-11-07T09:30:00.000Z";
@@ -33,6 +39,7 @@ function listed(schedules: readonly CodingWorkbenchSchedule[]): void {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  pairing.redemptions = 0;
   vi.mocked(controlCodingSchedule).mockResolvedValue({ status: "paused" });
 });
 
@@ -239,9 +246,9 @@ describe("CodingWorkbenchSchedules", () => {
     vi.mocked(controlCodingSchedule).mockRejectedValue(new Error("down"));
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Delete: /u }));
-    const alert = await screen.findByRole("alert");
+    await screen.findByRole("alert");
     const reads = vi.mocked(fetchCodingSchedules).mock.calls.length;
-    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     await waitFor(() => expect(fetchCodingSchedules).toHaveBeenCalledTimes(reads + 1));
   });
@@ -263,5 +270,219 @@ describe("CodingWorkbenchSchedules", () => {
     const { container } = render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
     await screen.findByRole("region", { name: "Scheduled continuations" });
     expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
+// Planned continuations sit behind the task menu: the Workbench has to say that there are some, and
+// that they could not be read, while their panel is closed (#4947).
+describe("CodingWorkbenchSchedules while its panel is closed", () => {
+  const closed = { open: false, onClose: (): void => undefined };
+
+  it("reports how many continuations are planned", async () => {
+    const onPlanned = vi.fn();
+    listed([
+      schedule(),
+      schedule({ id: "aut_two" }),
+      schedule({ id: "aut_off", status: "paused" }),
+    ]);
+    const { container, unmount } = render(
+      <CodingWorkbenchSchedules
+        taskId="task-7"
+        runActive={false}
+        panel={closed}
+        onPlanned={onPlanned}
+      />,
+    );
+    await waitFor(() => {
+      expect(onPlanned).toHaveBeenLastCalledWith(2);
+    });
+    expect(container).toBeEmptyDOMElement();
+    unmount();
+    expect(onPlanned).toHaveBeenLastCalledWith(0);
+  });
+
+  it("holds the failed read while the window is unpaired", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
+    render(
+      <CodingWorkbenchPairingHold unpaired>
+        <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />
+      </CodingWorkbenchPairingHold>,
+    );
+    await waitFor(() => {
+      expect(fetchCodingSchedules).toHaveBeenCalled();
+    });
+    await Promise.resolve();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(reportClientDiagnostic).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          codingWorkbenchInteraction: { interaction: "notice-held", notice: "schedules" },
+        }),
+      );
+    });
+  });
+
+  it("does not call a browser that has to connect again a failure", async () => {
+    const lost = new ApiError("BROWSER_SESSION_REQUIRED", "connect again", 401);
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(lost);
+    const view = (open: boolean): JSX.Element => (
+      <CodingWorkbenchSchedules
+        taskId="task-7"
+        runActive={false}
+        panel={{ open, onClose: (): void => undefined }}
+      />
+    );
+    const { container, rerender } = render(view(true));
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No continuations are scheduled for this task.")).toBeNull();
+    rerender(view(false));
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("says a change was not made that the lost browser session refused", async () => {
+    const lost = new ApiError("BROWSER_SESSION_REQUIRED", "connect again", 401);
+    listed([schedule({ name: "Nightly" })]);
+    const view = (): JSX.Element => <CodingWorkbenchSchedules taskId="task-7" runActive={false} />;
+    const { rerender } = render(view());
+    const pause = await screen.findByRole("button", { name: "Pause: Nightly" });
+
+    // The session is gone for the change and for the read after it: one calm wait.
+    vi.mocked(controlCodingSchedule).mockRejectedValue(lost);
+    let refuseList = (_error: unknown): void => undefined;
+    vi.mocked(fetchCodingSchedules).mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        refuseList = reject;
+      }),
+    );
+    fireEvent.click(pause);
+    // The wait stands before the list has answered; no failure is announced on the way to it.
+    await waitFor(() => {
+      expect(fetchCodingSchedules).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await act(async () => {
+      refuseList(lost);
+      await Promise.resolve();
+    });
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // Back again, the list still shows the schedule active, and the change is not sent by itself.
+    pairing.redemptions = 1;
+    rerender(view());
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not be read or changed");
+    expect(controlCodingSchedule).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands the focus of a Retry that worked to the composer", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValueOnce(new Error("offline"));
+    listed([]);
+    render(
+      <>
+        <textarea id="coding-workbench-task-intent" aria-label="composer" />
+        <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />
+      </>,
+    );
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: "composer" })).toHaveFocus();
+    });
+  });
+
+  it("leaves the focus alone once the person went elsewhere after the Retry", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValueOnce(new Error("offline"));
+    listed([]);
+    render(
+      <>
+        <textarea id="coding-workbench-task-intent" aria-label="composer" />
+        <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />
+      </>,
+    );
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+    expect(document.body).toHaveFocus();
+  });
+
+  it("reads again after a pairing and does not show the failure from before it", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
+    const panel = (): JSX.Element => (
+      <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />
+    );
+    const { rerender } = render(panel());
+    await screen.findByRole("alert");
+
+    vi.mocked(fetchCodingSchedules).mockReturnValue(new Promise(() => undefined));
+    pairing.redemptions = 1;
+    rerender(panel());
+
+    expect(fetchCodingSchedules).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the failure in the open panel until the read after a pairing has answered", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
+    const panel = (): JSX.Element => (
+      <CodingWorkbenchSchedules
+        taskId="task-7"
+        runActive={false}
+        panel={{ open: true, onClose: (): void => undefined }}
+      />
+    );
+    const { rerender } = render(panel());
+    await screen.findByRole("alert");
+
+    vi.mocked(fetchCodingSchedules).mockReturnValue(new Promise(() => undefined));
+    pairing.redemptions = 1;
+    rerender(panel());
+
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("No continuations are scheduled for this task.")).toBeNull();
+  });
+
+  it("keeps the focus in the Workbench when a pairing withdraws the focused Retry", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
+    const view = (): JSX.Element => (
+      <>
+        <textarea id="coding-workbench-task-intent" aria-label="composer" />
+        <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />
+      </>
+    );
+    const { rerender } = render(view());
+    act(() => {
+      screen.getByRole("textbox", { name: "composer" }).focus();
+    });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    act(() => {
+      retry.focus();
+    });
+
+    vi.mocked(fetchCodingSchedules).mockReturnValue(new Promise(() => undefined));
+    pairing.redemptions = 1;
+    rerender(view());
+
+    expect(screen.getByRole("textbox", { name: "composer" })).toHaveFocus();
+  });
+
+  it("shows a failed read with its retry", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
+    render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The schedules could not be read");
+    listed([]);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
   });
 });

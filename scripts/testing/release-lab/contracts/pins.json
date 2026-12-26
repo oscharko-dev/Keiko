@@ -598,7 +598,7 @@
     ],
     [
       "scripts/testing/release-lab/chat/grounded-evidence.mjs",
-      "235dcce6799aaad131629389b475b547e8a287632f0503a07b9b8e45cfc17c1f"
+      "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf"
     ],
     [
       "packages/keiko-server/src/chat-scope-update-log.ts",
@@ -678,11 +678,11 @@
     ],
     [
       "scripts/installable-package-smoke.mjs",
-      "2fbe81b149b8d941c1983ccd353bc4cf47da1d2de43385e01d7f4734df0af1aa"
+      "fbf6015eb72198a2009fed2a8089c8abd7c6dfe776d8bc3bcc6eba069896a5d1"
     ],
     [
       "scripts/testing/release-lab/folders/archives.mjs",
-      "48763bdef55e03750fb35bfc085f0ab1e922de1fa5b0e97fa1372a7a3f677e77"
+      "577f0f4535a9480b01ca788f1a64c4d5b76089b583ae09a56bd5dc8b23491c2c"
     ],
     [
       "scripts/testing/release-lab/folders/index.mjs",
@@ -710,7 +710,7 @@
     ],
     [
       "scripts/testing/release-lab/chat/session.mjs",
-      "346f7926b9bb05ff4f7acde22007b670e2a1ccd82fee0f00c3582118d961d486"
+      "056d17cff4f249a4460d5ec2743199cb9c314135b69a9dd6a233d2c32d0b8fe4"
     ],
     [
       "scripts/testing/release-lab/chat/cancel-evidence.mjs",

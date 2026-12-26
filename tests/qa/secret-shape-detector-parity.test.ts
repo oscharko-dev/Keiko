@@ -112,6 +112,8 @@ const SECRET_SHAPE_CLASSES: readonly SecretShapeClass[] = [
       },
       { id: "npm-access-token", value: "npm_" + "Ab1".repeat(12) },
       { id: "gitlab-access-token", value: "glpat-" + "Ab1-_".repeat(4) },
+      { id: "google-api-key", value: "AIza" + "SyD" + "aB3".repeat(10) + "xy" },
+      { id: "stripe-key", value: "sk_live_" + "a".repeat(24) },
       { id: "slack-token", value: "xoxb-" + "1234567890-abcdefghijklmnop" }, // gitleaks:allow
       { id: "pem-header", value: "-----BEGIN RSA PRIVATE KEY-----" }, // gitleaks:allow
       {
@@ -192,18 +194,12 @@ const SECRET_SHAPE_CLASSES: readonly SecretShapeClass[] = [
   {
     className: "provider-specific-pattern-gap",
     rationale:
-      "REAL, CURRENTLY-EXISTING GAP: keiko-security has explicit GOOGLE_API_KEY_PATTERN / " +
-      "STRIPE_KEY_PATTERN entries in its detector and redactor; looksLikeSecretShape has neither " +
-      "(its 'sk-' pattern requires a hyphen, not Stripe's 'sk_live_' underscore), so " +
-      "workspace-persistence.ts -- which composes looksLikeSecretShape plus its own markers, none " +
-      "of which cover these prefixes either -- also misses them. This is the exact class of drift " +
-      "KEIKO-0628's impact statement warns about: a shape known server-side and invisible " +
-      "client-side.",
+      "REAL, CURRENTLY-EXISTING GAP, narrowed: a whole Google key and a Stripe key are on the shared " +
+      "issuer-token-shapes.ts list and sit in the first class. keiko-security's own " +
+      "GOOGLE_API_KEY_PATTERN also takes a key that was cut short; the shared list, and with it " +
+      "looksLikeSecretShape and workspace-persistence.ts, needs the full length.",
     verdicts: { contracts: false, secDetect: true, secRedact: true, workspace: false },
-    fixtures: [
-      { id: "google-api-key", value: "AIzaSyD" + "a".repeat(28) },
-      { id: "stripe-key", value: "sk_live_" + "a".repeat(24) },
-    ],
+    fixtures: [{ id: "google-api-key-cut", value: "AIza" + "SyD" + "a".repeat(28) }],
   },
   {
     className: "redact-only-no-detector",

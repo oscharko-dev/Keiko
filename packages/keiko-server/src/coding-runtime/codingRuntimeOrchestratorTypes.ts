@@ -1,3 +1,4 @@
+import type { ConfirmRunProtection } from "./unguardedRunChoice.js";
 import type { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
@@ -222,6 +223,8 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly verificationDebt?: CodingRuntimeVerificationDebt | undefined;
   readonly settledFacts?: Map<string, CodingRuntimeSettledFacts> | undefined;
   readonly retireRunControl?: ((runId: string) => void) | undefined;
+  /** Told at every run's one terminal transition, before anyone reads the ended run. */
+  readonly runSettled?: ((runId: string) => void) | undefined;
   /**
    * Native session continuity (S02/S03, #3904): how the orchestrator asks a run to resume a task's
    * saved session or fork it, and learns whether the run's runtime holds the task's history itself.
@@ -265,6 +268,8 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly taskHasShellTool?: boolean | undefined;
   /** Whether the run's tool-call or patch budget is used up (#4491); absent reads as not. */
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
+  /** Refuses a start that would work without the Windows sandbox before the person allowed it. */
+  readonly confirmRunProtection?: ConfirmRunProtection | undefined;
   readonly safeActivityProjection?: CodingSafeActivityProjection | undefined;
   readonly contextUsage?: ((runId: string) => CodingWorkbenchContextUsage | undefined) | undefined;
   /**

@@ -53,6 +53,32 @@
   border-left-color: var(--feedback-danger);
 }
 
+.cmpMigrationPodBar {
+  appearance: none;
+  display: block;
+  flex-basis: 100%;
+  inline-size: 100%;
+  block-size: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--border-subtle);
+}
+
+.cmpMigrationPodBar::-webkit-progress-bar {
+  border-radius: var(--radius-sm);
+  background: var(--border-subtle);
+}
+
+.cmpMigrationPodBar::-webkit-progress-value {
+  border-radius: var(--radius-sm);
+  background: var(--feedback-info);
+}
+
+.cmpMigrationPodBar::-moz-progress-bar {
+  border-radius: var(--radius-sm);
+  background: var(--feedback-info);
+}
+
 .cmpMigrationPodName {
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -70,6 +96,13 @@
 }
 
 .cmpMigrationNote {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.cmpMigrationChoiceNote {
+  flex-basis: 100%;
   margin: 0;
   font-size: var(--text-caption);
   color: var(--text-secondary);
@@ -137,5 +170,23 @@
   .cmpMigrationChoice,
   .cmpMigrationPod {
     border-color: CanvasText;
+  }
+
+  .cmpMigrationPodBar {
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+    background: Canvas;
+  }
+
+  .cmpMigrationPodBar::-webkit-progress-bar {
+    background: Canvas;
+  }
+
+  .cmpMigrationPodBar::-webkit-progress-value {
+    background: Highlight;
+  }
+
+  .cmpMigrationPodBar::-moz-progress-bar {
+    background: Highlight;
   }
 }

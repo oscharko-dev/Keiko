@@ -476,6 +476,50 @@
   min-height: 0;
 }
 
+/* The failed reads that stand below the header. In a short window they give way and scroll here, so
+   the input, Stop and a waiting decision stay in view (design-system/coding-workbench-frame.html). */
+.cmpHeadNotices {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cmpHeadNotices:empty {
+  display: none;
+}
+
+/* The notice gives way before the conversation loses its readable rest. */
+.cmpHeadNotices:not(:empty) ~ .sessionStream {
+  min-height: var(--workbench-stream-floor, 3rem);
+}
+
+/* While no decision waits, its action stays within reach all the same: where both do not fit, the
+   conversation yields a button with its focus ring. */
+.session:has(.cmpDockNotices[data-decision="false"]) .cmpHeadNotices:not(:empty) {
+  min-height: min(100%, calc(var(--control-height) + var(--space-1)));
+}
+
+.session:has(.cmpDockNotices[data-decision="false"]) .cmpHeadNotices:not(:empty) ~ .sessionStream {
+  min-height: min(
+    var(--workbench-stream-floor, 3rem),
+    calc(100% - var(--control-height) - var(--space-1))
+  );
+}
+
+/* In a short window the line with the current request is not shown beside a notice, as the
+   transcript holds the request too; it stays while the person is in it. The transcript's own
+   padding would otherwise keep the transcript from yielding enough. */
+@container (max-height: 30rem) {
+  .cmpHeadNotices:not(:empty) ~ details:not(:focus-within) {
+    display: none;
+  }
+
+  .cmpHeadNotices:not(:empty) ~ .sessionStream {
+    padding-block: var(--space-1);
+  }
+}
+
 .sessionStream {
   display: flex;
   width: 100%;
@@ -1916,7 +1960,7 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 
 /* #4586: a shell call reads as its command line, verbatim, with the exit status, duration and line
    count beside it, and opens to its output as one inset console panel. The card carries the state:
-   a failed command's border and exit code are marked, never colour alone. */
+   a call that timed out or whose tool failed keeps the red border. */
 .cmpCmdCard {
   width: 100%;
   min-width: 0;
@@ -1926,9 +1970,9 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   background: var(--ai-tool-surface, var(--surface-secondary));
 }
 
-.cmpCmdCard[data-tool-state="exited"],
+/* A command that ran and ended with an error code is no failure of the run: its card stays neutral
+   and the code says it (design-system/coding-workbench-frame.html). */
 .cmpCmdCard[data-tool-state="failed"],
-.cmpCmdCard[data-failure-origin="command-failed"],
 .cmpCmdCard[data-failure-origin="timed-out"],
 .cmpCmdCard[data-failure-origin="tool-error"] {
   border-color: var(--feedback-danger);
@@ -2045,7 +2089,7 @@ details[open] > .cmpCmdSummary {
 }
 
 .cmpCmdExit[data-exit="non-zero"] {
-  color: var(--feedback-danger);
+  color: var(--text-primary);
   font-weight: var(--weight-medium);
 }
 

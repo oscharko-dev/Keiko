@@ -88,6 +88,9 @@ export interface EmbeddingMigrationPodStatus {
   readonly onTargetModel?: boolean;
   // True while the change waits for documents of this pod that are being processed right now.
   readonly waitingForProcessing?: boolean;
+  // True when the pod's settings keep its content from any search model in the cloud: processing it
+  // again would fail, so the dialog does not offer it.
+  readonly externalEmbeddingsDenied?: boolean;
 }
 
 export interface EmbeddingMigrationStatusResponse {
@@ -103,6 +106,16 @@ export interface EmbeddingMigrationStatusResponse {
   // The configured target differs from the active model: the person must choose for every pod.
   readonly needed: boolean;
   readonly running: boolean;
+  // True while a start still checks the new model: nothing is processed yet, and the pods carry no
+  // result of an earlier run.
+  readonly starting?: boolean;
+  // Present while an earlier change is open: false when a new start starts over, true while the model
+  // and its connection are still the same. The start's own check can still find another revision or
+  // vector space, and then it starts over too.
+  readonly keepsWork?: boolean;
+  // Only on the answer to a start: the names of the pods chosen for deletion that could not be
+  // deleted. They stay as they are.
+  readonly notDeleted?: readonly string[];
   readonly pods: readonly EmbeddingMigrationPodStatus[];
 }
 

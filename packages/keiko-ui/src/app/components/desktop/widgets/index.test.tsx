@@ -235,13 +235,20 @@ vi.mock("./panels/InspectorPanel", () => ({ InspectorPanel: () => <div>Inspector
 vi.mock("./panels/TimelinePanel", () => ({ TimelinePanel: () => <div>TimelinePanel</div> }));
 vi.mock("./panels/SettingsPanel", () => ({
   SettingsPanel: ({
+    initialTab,
     openUpdatesWindow,
     root,
   }: {
+    readonly initialTab?: string;
     readonly openUpdatesWindow?: () => void;
     readonly root?: string;
   }) => (
-    <button type="button" data-testid="settings-panel" onClick={openUpdatesWindow}>
+    <button
+      type="button"
+      data-testid="settings-panel"
+      data-tab={initialTab}
+      onClick={openUpdatesWindow}
+    >
       SettingsPanel:{root ?? "unbound"}
     </button>
   ),
@@ -996,6 +1003,11 @@ describe("workspace widget renderer registry", () => {
 
     view.rerender(<>{WIN_TYPES.settings.render({}, ctx)}</>);
     expect(await screen.findByTestId("settings-panel")).toHaveTextContent("SettingsPanel:/repo");
+    // The tab waits in the window's own state, so a panel that loads late still opens on it.
+    view.rerender(<>{WIN_TYPES.settings.render({ initialTab: "editor" }, ctx)}</>);
+    expect(screen.getByTestId("settings-panel")).toHaveAttribute("data-tab", "editor");
+    view.rerender(<>{WIN_TYPES.settings.render({ initialTab: "unknown" }, ctx)}</>);
+    expect(screen.getByTestId("settings-panel")).not.toHaveAttribute("data-tab");
     fireEvent.click(await screen.findByTestId("settings-panel"));
     expect(ctx.openWindow).toHaveBeenCalledWith("updates", { entrypoint: "settings" });
 

@@ -1009,8 +1009,6 @@ function sanitizeWindow(win: unknown): AppWindow | null {
   if (!isRecord(win) || !hasWindowType(win["type"])) return null;
   const type = win["type"];
   if (WIN_META[type].persistence === "transient") return null;
-  // A restored or synced layout never brings back a window the interface does not offer (#4846).
-  if (!isWindowTypeOffered(type)) return null;
   if (
     !isPersistableWindowId(win["id"]) ||
     !isFiniteNumber(win["x"]) ||
@@ -1172,8 +1170,9 @@ function collectPersistedWindows(
   return { wins: retained, aliases };
 }
 
+// Only windows the interface offers (#4846): the restore and clipboard paths.
 export function sanitizePersistedWindows(wins: readonly unknown[]): AppWindow[] {
-  return collectPersistedWindows(wins).wins;
+  return collectPersistedWindows(wins).wins.filter((win) => isWindowTypeOffered(win.type));
 }
 
 export function parsePersistedWindows(raw: string | null): AppWindow[] | null {
@@ -1382,6 +1381,59 @@ export function sanitizePersistedWorkspace(
       options.onConnectionScanLimitReached,
     ),
   };
+}
+
+export interface WorkspaceLayout {
+  readonly wins: AppWindow[];
+  readonly conns: Connection[];
+}
+
+export const NO_HIDDEN_WINDOWS: WorkspaceLayout = { wins: [], conns: [] };
+
+/**
+ * Splits a layout into what the interface shows and what it only keeps: a window of a type it does
+ * not offer (#4846), and every link to one, stay stored until the type is offered again (#4887).
+ */
+export function splitHiddenWindows(layout: WorkspaceLayout): {
+  readonly shown: WorkspaceLayout;
+  readonly hidden: WorkspaceLayout;
+} {
+  const hiddenWins = layout.wins.filter((win) => !isWindowTypeOffered(win.type));
+  if (hiddenWins.length === 0) return { shown: layout, hidden: NO_HIDDEN_WINDOWS };
+  const ids = new Set(hiddenWins.map((win) => win.id));
+  const linked = (conn: Connection): boolean => ids.has(conn.a) || ids.has(conn.b);
+  return {
+    shown: {
+      wins: layout.wins.filter((win) => !ids.has(win.id)),
+      conns: layout.conns.filter((conn) => !linked(conn)),
+    },
+    hidden: { wins: hiddenWins, conns: layout.conns.filter(linked) },
+  };
+}
+
+/**
+ * What is kept after a layout is applied. Nothing in the interface can close a window it does not
+ * show, so one that a newer layout leaves out (a browser or server that never had it) is kept.
+ */
+export function keepHiddenWindows(
+  held: WorkspaceLayout,
+  incoming: WorkspaceLayout,
+): WorkspaceLayout {
+  const winIds = new Set(incoming.wins.map((win) => win.id));
+  const connIds = new Set(incoming.conns.map((conn) => conn.id));
+  return {
+    wins: [...incoming.wins, ...held.wins.filter((win) => !winIds.has(win.id))],
+    conns: [...incoming.conns, ...held.conns.filter((conn) => !connIds.has(conn.id))],
+  };
+}
+
+/** The layout a save writes: the shown one, then what is only kept. */
+export function withHiddenWindows(
+  shown: WorkspaceLayout,
+  hidden: WorkspaceLayout,
+): WorkspaceLayout {
+  if (hidden.wins.length === 0) return shown;
+  return { wins: [...shown.wins, ...hidden.wins], conns: [...shown.conns, ...hidden.conns] };
 }
 
 export function parsePersistedConnections(

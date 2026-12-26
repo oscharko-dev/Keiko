@@ -46,7 +46,8 @@ nothing about the real inventory and cannot qualify a release.
 4. A test reference gives the repository-relative `path`, literal `title` and `proofSha256`. This
    fingerprint covers the named test, the suites around it with their tables, parameters, hooks and
    setup, every declaration and import in the file that these reach by name, and the module mocks of
-   the whole file. Comments, line endings and unrelated tests in the same file do not count. It
+   the whole file. Comments, line endings and unrelated tests in the same file do not count; a `@vitest-environment`
+   comment does. It
    cannot see state that another test in the file leaves behind, nor code in imported files. Review
    a changed shared test helper together with the rows that depend on it, and run the case after a
    product change. Direct Vitest proofs must match the repository's root, package, script or UI
@@ -102,7 +103,10 @@ reviewed defect still fail.
   so the repository's package graph allowlist must reject the edge itself. Source imports
   remain subject to the architecture gates. Reviewers assess whether an implementation
   change updated the applicable owner documents and replay evidence together.
-- The checker requires both installed functions to reach a check independently. Contract tests
+- The checker requires both installed functions to reach a check independently, on every path that
+  leaves them without a failure. A check behind a condition, a possible return, a switch clause or a
+  loop over observed rows does not count by itself: make the check on every side, or check first that
+  the rows are not empty. Contract tests
   need active registrations, nonempty literal tables and reachable assertions on an observation.
   The checker catches copied bodies with common local renames, indexed or destructured skip calls,
   inactive branches and swallowed failures. Controls change a shared assertion and the document

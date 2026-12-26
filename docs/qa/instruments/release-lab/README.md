@@ -3,9 +3,8 @@
 The [new instrument entries](entries.json) extend the [existing register](../register.json).
 The qualification tests apply the repository register validator to the union and catch duplicate IDs and missing entry points. The existing standalone register command reads its original file only. [Task ownership](ownership.md) records scope assigned outside this work.
 
-These commands use `qualify.mjs`. LAB-0383 remains open for the older npm command that invokes
-`scripts/testing/release-lab/run.mjs`. It can still exit successfully after a mix of passes and skips.
-Its exit status is unchanged by this package. Do not combine capture
+These commands use `qualify.mjs`. The older npm command that invokes
+`scripts/testing/release-lab/run.mjs` is described in [the release lab](../../release-lab.md). Do not combine capture
 replay and installed checks in one receipt. Supply only the inputs consumed by the selected suite.
 
 ## Prepare candidates

@@ -3,8 +3,7 @@ import { openChatComposer } from "./support/chat-composer.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { cleanupEditorWorkspaces, createGitEditorWorkspace } from "./support/editorWorkspace.js";
 
-const MODEL_CHECK_NOTICE =
-  /^The automatic tool-calling check did not confirm a compatible coding model\./u;
+const MODEL_CHECK_NOTICE = /^The tool-calling check found no tool calling, which coding needs\./u;
 
 test.afterEach(cleanupEditorWorkspaces);
 

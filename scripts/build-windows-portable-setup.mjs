@@ -36,7 +36,11 @@ import {
   SETUP_OVERLAY_HEADER_BYTES,
   setupOverlayPayloadRegion,
 } from "./lib/portable-setup-overlay.mjs";
-import { resolveWindowsMsvcEnv, windowsToolFromPath } from "./lib/windows-msvc.mjs";
+import {
+  assertWindowsRuntimeResourceCompiler,
+  resolveWindowsRuntimeMsvcEnv,
+  windowsToolFromPath,
+} from "./lib/windows-msvc.mjs";
 
 import {
   PORTABLE_TARGETS,
@@ -510,6 +514,20 @@ function requireSetupBootstrapNativeSources() {
   assertRegularFile(setupBootstrapResourcePath(), "setup bootstrap native resource script");
 }
 
+// A missing or wrong toolchain must say so: the message names no path, only what to install.
+function admittedSetupToolchain() {
+  try {
+    const env = resolveWindowsRuntimeMsvcEnv();
+    const resourceCompiler = windowsToolFromPath(env.PATH, "rc.exe");
+    assertWindowsRuntimeResourceCompiler(env, resourceCompiler);
+    return { env, resourceCompiler };
+  } catch (error) {
+    throw new WindowsPortableSetupError(
+      `build-windows-portable-setup: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 /**
  * Compiles the Keiko-owned native setup bootstrap stub (native/setup-bootstrap): a console
  * executable with the expected payload identity baked in via preprocessor defines (frozen SPEC v1
@@ -522,7 +540,7 @@ function requireSetupBootstrapNativeSources() {
 export function compileSetupBootstrap({ payloadSha256Hex, payloadSizeBytes, outputPath }) {
   assertBakedPayloadIdentity(payloadSha256Hex, payloadSizeBytes);
   requireSetupBootstrapNativeSources();
-  const env = resolveWindowsMsvcEnv();
+  const { env, resourceCompiler } = admittedSetupToolchain();
   const tempRoot = mkdtempSync(join(tmpdir(), "keiko-setup-bootstrap-resource-"));
   try {
     const resourcePath = join(tempRoot, "keiko-setup-bootstrap.res");
@@ -531,7 +549,7 @@ export function compileSetupBootstrap({ payloadSha256Hex, payloadSizeBytes, outp
     // the signing runner — leaving an untracked artifact a signing job then inventories.
     const objectPath = join(tempRoot, "keiko-setup-bootstrap.obj");
     run(
-      windowsToolFromPath(env.PATH, "rc.exe"),
+      resourceCompiler,
       ["/nologo", `/fo${resourcePath}`, setupBootstrapResourcePath()],
       "setup bootstrap resource compile",
       { env },

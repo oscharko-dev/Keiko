@@ -965,7 +965,7 @@ async function deactivateVoiceModel({ settings, session }) {
     page.waitForResponse((reply) =>
       postedTo(reply, session.baseURL, "/api/gateway/readiness/deactivation"),
     ),
-    page.getByRole("menuitem", { name: "Deactivate", exact: true }).click(),
+    page.getByRole("menuitem", { name: /^Deactivate/u }).click(),
   ]);
   const body = await response.json();
   check(

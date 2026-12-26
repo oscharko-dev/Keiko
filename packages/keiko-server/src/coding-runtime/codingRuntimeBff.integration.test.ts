@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
 
 import {
@@ -31,6 +31,7 @@ import type {
   ResolvedCodingRun,
 } from "./codingRunHost.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
+import { createRunTurnGitLedger } from "./codingRuntimeTurnGitOutcome.js";
 import {
   createProductionCodingRuntimeHost,
   type CodingRuntimeTaskOutcome,
@@ -222,6 +223,9 @@ describe("production coding runtime BFF", () => {
       delete: (id) => void evidenceBodies.delete(id),
     });
     const order: string[] = [];
+    const turnGit = createRunTurnGitLedger({ workspaceRoot: () => undefined, snapshots });
+    const gitSettled = vi.spyOn(turnGit, "settled");
+    const gitNoted = vi.spyOn(turnGit, "capture");
     const usedRequests = new Set<string>();
     let activeRoot = "/managed/workspace";
     const completions = new Map<string, (outcome: CodingRuntimeTaskOutcome) => void>();
@@ -297,6 +301,7 @@ describe("production coding runtime BFF", () => {
       } as never,
       serverPrincipal: () => "local-operator",
       runtimeHost: host,
+      turnGit,
     });
     const { channel, cookie } = pairedChannel();
     const runHost: CodingRunHost = {
@@ -411,6 +416,8 @@ describe("production coding runtime BFF", () => {
       state: "cancelled",
     });
     expect(order.at(-1)).toBe(`reaped:${secondBody.runId}`);
+    expect(gitSettled.mock.calls).toEqual([[startedBody.runId], [secondBody.runId]]);
+    expect(gitNoted.mock.calls).toEqual([[startedBody.runId], [secondBody.runId]]);
 
     expect(
       (

@@ -91,7 +91,13 @@ function CommitReason({ result }: { readonly result: VerifiedCommitResult }): Re
       <p className={styles.helpText}>{t(`codingWorkbench.commitResult.reason.${result.reason}`)}</p>
     );
   const checks = (result.failedChecks ?? [])
-    .map((kind) => t(`codingWorkbench.verification.verifier.${kind}`))
+    .flatMap((kind) => {
+      const check = t(`codingWorkbench.verification.verifier.${kind}`);
+      const ran = (result.failedCheckPackages ?? []).filter((entry) => entry.kind === kind);
+      if (ran.length === 0) return [check];
+      const root = t("codingWorkbench.commitResult.redCheck.projectRoot");
+      return ran.map(({ packageDir }) => `${check} (${packageDir === "." ? root : packageDir})`);
+    })
     .join(", ");
   return (
     <InlineMessage

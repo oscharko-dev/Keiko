@@ -361,6 +361,9 @@ describe("Coding History on the existing conversation store", () => {
     history.append(task.id, "run-first", "msg_native_user", "user", "Fix the failing test");
     history.append(task.id, "run-first", "msg_native_answer", "assistant", "Fixed.");
     history.bindRun(task.id, "run-second");
+    expect(history.runBefore("run-second")).toBe("run-first");
+    expect(history.runBefore("run-first")).toBeUndefined();
+    expect(history.runBefore("run-unknown")).toBeUndefined();
     history.append(task.id, "run-second", "intent", "user", "Now add a test");
     history.append(task.id, "run-second", "msg_second_user", "user", "Now add a test");
     // The words of ANOTHER run's intent, sent in this run, are the operator's own message.

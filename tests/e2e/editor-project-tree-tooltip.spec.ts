@@ -162,3 +162,48 @@ test("editor project-tree filenames use delayed Keiko tooltip only when truncate
   await expect(tooltip).toHaveCount(0);
   assertNoPageErrors();
 });
+
+test("the browser's own resize notification raises no error notice, a real error does @smoke", async ({
+  page,
+}) => {
+  const reports: string[] = [];
+  page.on("request", (sent) => {
+    if (new URL(sent.url()).pathname !== "/api/diagnostics/client") return;
+    reports.push(...(sent.postData()?.match(/uncaught window error: \w+/gu) ?? []));
+  });
+  await page.goto("/");
+  // Absent from the served page: once it stands, the page runs and listens for errors.
+  await expect(page.getByRole("main", { name: "Workspace surface" })).toBeVisible();
+  const notice = page.getByText("Keiko encountered an error.");
+  // A real notification of this engine, not a made-up event: each engine words its fields itself.
+  const message = await page.evaluate(
+    () =>
+      new Promise<string>((resolve) => {
+        window.addEventListener(
+          "error",
+          (event) => {
+            resolve(event.message);
+          },
+          { once: true },
+        );
+        const box = document.createElement("div");
+        box.style.cssText = "position:fixed;width:10px;height:10px";
+        document.body.append(box);
+        let rounds = 0;
+        new ResizeObserver(() => {
+          rounds += 1;
+          if (rounds < 5) box.style.width = `${String(10 + rounds)}px`;
+        }).observe(box);
+      }),
+  );
+  expect(message).toContain("ResizeObserver loop");
+  await page.evaluate(() => {
+    setTimeout(() => {
+      throw new TypeError("synthetic");
+    }, 0);
+  });
+  await expect(notice).toBeVisible();
+  // Reports keep their order, so once the real one is there the notification has left none.
+  await expect.poll(() => reports).toContain("uncaught window error: TypeError");
+  expect(reports).toEqual(["uncaught window error: TypeError"]);
+});

@@ -9,6 +9,7 @@ import type {
   CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
+import { openUnprotectedQuestion, type UnprotectedQuestion } from "@/lib/unprotected-choice";
 import { reportCodingWorkbenchSummaryActivated } from "@/lib/coding-workbench-interaction";
 import {
   useCodingWorkbenchTranslate,
@@ -38,6 +39,12 @@ import {
   RunProtectionFact,
   type RunProtection,
 } from "./CodingWorkbenchProtectionNotice";
+import {
+  CodingWorkbenchLateNoNotice,
+  CodingWorkbenchLostNoNotice,
+  type OnUnprotectedAnswered,
+  CodingWorkbenchUnprotectedChoice,
+} from "./CodingWorkbenchUnprotectedChoice";
 import { useProtectionNotice } from "./protectionNoticeState";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
@@ -344,7 +351,8 @@ function runStatusPresentation(
   readonly "data-unverified": boolean;
 } {
   const name = starting ? "starting" : (state.run.value?.state ?? "idle");
-  const attention = statusAwaitsDecision(name, phase, awaits);
+  const attention =
+    openUnprotectedQuestion(state) !== undefined || statusAwaitsDecision(name, phase, awaits);
   const working = name === "starting" || name === "running" || name === "stopping";
   return {
     "data-run-state": name,
@@ -385,6 +393,69 @@ export function runProtection(
   return run.processGuardUnanswered === true ? "windows-unanswered" : "windows";
 }
 
+/** A no to the checks of a run that did not stop them all: it came late, or it got lost. */
+interface UnheededNo {
+  readonly asked: Extract<UnprotectedQuestion, { readonly subject: "check" }>;
+  readonly reply: "late" | "lost";
+}
+
+// Another run's no is not told here. Once the run has ended, no further check starts that a lost no
+// could stop, so its notice goes with the run.
+function noticeForRun(
+  unheeded: UnheededNo | undefined,
+  run: CodingWorkbenchRuntimeState["run"]["value"],
+): UnheededNo | undefined {
+  if (unheeded === undefined || unheeded.asked.runId !== run?.runId) return undefined;
+  return unheeded.reply === "late" || activeRunState(run.state) ? unheeded : undefined;
+}
+
+// The question to the person, and what a no that came late or got lost left to say once
+// the question is gone.
+function UnprotectedAnswer({
+  question,
+  run,
+  statusRef,
+}: {
+  readonly question: ReturnType<typeof openUnprotectedQuestion>;
+  readonly run: CodingWorkbenchRuntimeState["run"]["value"];
+  readonly statusRef: RefObject<HTMLElement | null>;
+}): ReactNode {
+  // The question leaves before Keiko's reply is here, so what the reply says is kept beside it.
+  const [unheeded, setUnheeded] = useState<UnheededNo>();
+  const close = (): void => setUnheeded(undefined);
+  const answered =
+    (asked: UnprotectedQuestion): OnUnprotectedAnswered =>
+    (decision, reply) => {
+      const missed = decision === "decline" && (reply === "late" || reply === "lost");
+      setUnheeded(missed && asked.subject === "check" ? { asked, reply } : undefined);
+    };
+  const notice = noticeForRun(unheeded, run);
+  return (
+    <>
+      {question === undefined ? null : (
+        <CodingWorkbenchUnprotectedChoice
+          key={question.subject === "run" ? question.requestId : question.runId}
+          question={question}
+          focusAfter={statusRef}
+          onAnswered={answered(question)}
+        />
+      )}
+      {notice?.reply === "late" ? (
+        <CodingWorkbenchLateNoNotice focusAfter={statusRef} onClose={close} />
+      ) : null}
+      {/* While the question is open it says itself that the answer got lost. */}
+      {notice?.reply === "lost" && question === undefined ? (
+        <CodingWorkbenchLostNoNotice
+          question={notice.asked}
+          focusAfter={statusRef}
+          onAnswered={answered(notice.asked)}
+          onClose={close}
+        />
+      ) : null}
+    </>
+  );
+}
+
 // The notice and the details that keep its words after it is closed. Where the information panel
 // holds the details, the focus goes to the status line of the run the notice was about.
 function ProtectionAndReadiness({
@@ -404,9 +475,11 @@ function ProtectionAndReadiness({
 }): ReactNode {
   const details = useRef<HTMLElement>(null);
   const notice = useProtectionNotice(protection === undefined ? undefined : state.run.value?.runId);
+  const question = openUnprotectedQuestion(state);
   return (
     <>
-      {protection !== undefined && notice.open ? (
+      <UnprotectedAnswer question={question} run={state.run.value} statusRef={statusRef} />
+      {protection !== undefined && notice.open && question === undefined ? (
         <CodingWorkbenchProtectionNotice
           protection={protection}
           focusAfter={showReadiness ? details : statusRef}

@@ -47,12 +47,19 @@
 }
 
 .cmpModelItem + .cmpModelItem,
-.cmpModelGroup + .cmpModelItem,
-.cmpModelItem + .cmpModelGroup {
+.cmpModelRows,
+.cmpModelGroup + .cmpModelGroup {
   border-top: 1px solid var(--border-subtle);
 }
 
-.cmpModelGroup {
+.cmpModelRows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmpModelGroupTitle {
+  margin: 0;
   padding: var(--space-2) var(--space-4) var(--space-1);
   color: var(--text-secondary);
   font-size: var(--text-caption);

@@ -1,14 +1,16 @@
 import { useEffect, useSyncExternalStore } from "react";
-import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
+import type { CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { fetchCodingModelChoice, saveCodingModelChoice } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import type { ChatSessionCatalog } from "../../context/ChatSessionContext";
+import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 
 // #3873 live review: after a run with "gemma-4-31b-it" the composer fell back to the first offered
 // model ("gpt-5.4") on the next visit. Only an explicit human choice is saved, never the default the
-// Workbench elects by itself, and a saved choice is honoured only while the gateway still offers
-// it; otherwise the current default stands.
+// Workbench elects by itself, and a saved choice is never replaced by that default
+// (`chosenCodingModel.ts`).
 //
 // #4849 (owner decision 2026-12-18): the choice lives on the server
 // (`/api/coding-workbench/model-choice`), so another browser, another port or a cleared profile
@@ -21,10 +23,18 @@ type PreferenceOperation = "read" | "write" | "migrate";
 export interface SavedCodingModelState {
   /** False until the server answered (or could not): no default is elected before that. */
   readonly loaded: boolean;
+  /** The server answered, or the person picked here. A failed read is no proof of "no choice". */
+  readonly known: boolean;
   readonly modelId: string | null;
+  /** The server keeps a choice whose model is not configured now; it cannot name that model. */
+  readonly removed?: true;
+  /** Which choice that is, so that a newer pick made elsewhere is not taken for its return. */
+  readonly choiceId?: string | undefined;
+  /** `modelId` is that removed model, configured again: no newer pick. */
+  readonly returned?: true;
 }
 
-const UNLOADED: SavedCodingModelState = { loaded: false, modelId: null };
+const UNLOADED: SavedCodingModelState = { loaded: false, known: false, modelId: null };
 let current: SavedCodingModelState = UNLOADED;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
@@ -38,8 +48,26 @@ const CHOICE_CHANGED = "changed";
 let crossTab: BroadcastChannel | undefined;
 /** Counts this page's own picks, so a read that started before one never undoes it. */
 let picks = 0;
+/** Counts the re-reads, so an older answer that arrives late never replaces a newer one. */
+let rereads = 0;
 let writesInFlight = 0;
+/** The write still on its way, which the next one waits for; it never rejects. */
+let lastWrite: Promise<unknown> | null = null;
 let refreshDue = false;
+
+// Two requests can reach the server in either order. One goes out only once the one before it has its
+// answer, so the last choice made here, a pick after the hand-over included, is the one that stays.
+function saveInOrder(modelId: string): Promise<void> {
+  const saved =
+    lastWrite === null
+      ? saveCodingModelChoice(modelId)
+      : lastWrite.then(() => saveCodingModelChoice(modelId));
+  const settled = Promise.allSettled([saved]).then(() => {
+    if (lastWrite === settled) lastWrite = null;
+  });
+  lastWrite = settled;
+  return saved;
+}
 
 function publish(next: SavedCodingModelState): void {
   current = next;
@@ -90,22 +118,47 @@ function forgetLegacyChoice(): void {
   }
 }
 
+interface AnsweredChoice {
+  readonly state: SavedCodingModelState;
+  /** Nothing is left to ask the server; else the next trigger reads again. */
+  readonly final: boolean;
+}
+
+function serverAnswer(
+  answer: CodingModelChoiceWire,
+  before: SavedCodingModelState,
+): AnsweredChoice {
+  const modelId = plainModelId(answer.modelId);
+  const state = { loaded: true, known: true, modelId };
+  // The removed model may be configured again: the next model list asks for its name.
+  const { choiceId } = answer;
+  if (answer.removed === true)
+    return { state: { ...state, removed: true, choiceId }, final: false };
+  const returned =
+    before.removed === true &&
+    modelId !== null &&
+    choiceId !== undefined &&
+    before.choiceId === choiceId;
+  return { state: returned ? { ...state, returned } : state, final: true };
+}
+
 // A browser choice reaches the server only when the server has none; it then leaves the browser.
-async function migrateLegacyChoice(serverChoice: string | null): Promise<string | null> {
+async function migrateLegacyChoice(answered: AnsweredChoice): Promise<AnsweredChoice> {
   const legacy = legacyChoice();
-  if (legacy === null) return serverChoice;
-  if (serverChoice !== null) {
+  if (legacy === null) return answered;
+  if (answered.state.modelId !== null || answered.state.removed === true) {
     forgetLegacyChoice();
-    return serverChoice;
+    return answered;
   }
+  const state = { ...answered.state, modelId: legacy };
   try {
-    await saveCodingModelChoice(legacy);
+    await saveInOrder(legacy);
     forgetLegacyChoice();
-    return legacy;
+    return { state, final: true };
   } catch (error) {
-    // A model the server does not know stays in the browser until a later start can hand it over.
+    // The choice is the person's all the same; it stays in the browser until it is handed over.
     reportPreferenceFailure("migrate", error);
-    return null;
+    return { state, final: false };
   }
 }
 
@@ -128,9 +181,11 @@ async function refreshChoice(): Promise<void> {
     return;
   }
   const picksBefore = picks;
+  const reread = (rereads += 1);
   try {
-    const modelId = plainModelId(await fetchCodingModelChoice());
-    if (picks === picksBefore && modelId !== null) publish({ loaded: true, modelId });
+    const answer = await fetchCodingModelChoice();
+    const { state } = serverAnswer(answer, current);
+    if (picks === picksBefore && reread === rereads && state.modelId !== null) publish(state);
   } catch (error) {
     reportPreferenceFailure("read", error);
   }
@@ -139,7 +194,7 @@ async function refreshChoice(): Promise<void> {
 async function saveChoice(modelId: string): Promise<void> {
   writesInFlight += 1;
   try {
-    await saveCodingModelChoice(modelId);
+    await saveInOrder(modelId);
     crossTabChannel()?.postMessage(CHOICE_CHANGED);
   } catch (error) {
     reportPreferenceFailure("write", error);
@@ -152,27 +207,32 @@ async function saveChoice(modelId: string): Promise<void> {
 }
 
 async function load(): Promise<void> {
-  let serverChoice: string | null;
+  const before = current;
+  let answered: AnsweredChoice;
   try {
-    serverChoice = plainModelId(await fetchCodingModelChoice());
+    answered = serverAnswer(await fetchCodingModelChoice(), before);
   } catch (error) {
     // An unreachable server is no proof that it has no choice: nothing is handed over now.
     reportPreferenceFailure("read", error);
-    if (!current.loaded) publish({ loaded: true, modelId: null });
+    if (!current.loaded) publish({ loaded: true, known: false, modelId: null });
+    loading = null;
     return;
   }
   // A pick made while the read was in flight is newer than both the server and the browser copy.
-  if (current.loaded) {
+  if (picks > 0 || current !== before) {
     forgetLegacyChoice();
     return;
   }
-  const modelId = await migrateLegacyChoice(serverChoice);
-  publish({ loaded: true, modelId: current.loaded ? current.modelId : modelId });
+  answered = await migrateLegacyChoice(answered);
+  if (picks > 0 || current !== before) return;
+  publish(answered.state);
+  if (!answered.final) loading = null;
 }
 
 /**
- * Reads the saved choice from the server once per page; later calls share that read. From then on
- * the page also follows a pick made in another tab.
+ * Reads the saved choice from the server once per page; later calls share that read. It is sent again
+ * only after a failure, while the chosen model is not configured, and until an older browser's choice
+ * is handed over. From then on the page also follows a pick made in another tab.
  */
 export function loadSavedCodingModel(): Promise<void> {
   crossTabChannel();
@@ -189,11 +249,26 @@ function snapshot(): SavedCodingModelState {
   return current;
 }
 
-/** The saved choice as React state; the first use starts the one server read of this page. */
-export function useSavedCodingModel(): SavedCodingModelState {
+/**
+ * The saved choice as React state; the first use starts the one server read of this page. A read that
+ * is not final is sent again when the session or the person returns and with the next model list, which is
+ * also when a server that held the choice back for its model has activated that model.
+ */
+export function useSavedCodingModel(
+  catalog?: Pick<ChatSessionCatalog, "modelCatalogRead"> | null,
+): SavedCodingModelState {
   const state = useSyncExternalStore(subscribe, snapshot, () => UNLOADED);
+  const modelListId = catalog?.modelCatalogRead?.correlationId;
+  const session = useCodingAppSessionRedemptions();
   useEffect(() => {
     void loadSavedCodingModel();
+  }, [modelListId, session]);
+  useEffect(() => {
+    const read = (): void => void loadSavedCodingModel();
+    window.addEventListener("focus", read);
+    return (): void => {
+      window.removeEventListener("focus", read);
+    };
   }, []);
   return state;
 }
@@ -208,16 +283,8 @@ export function rememberCodingModel(modelId: string | null): void {
   const accepted = plainModelId(modelId);
   if (accepted === null) return;
   picks += 1;
-  publish({ loaded: true, modelId: accepted });
+  publish({ loaded: true, known: true, modelId: accepted });
   void saveChoice(accepted);
-}
-
-/** The saved model while the gateway still offers it; otherwise nothing, and the default stands. */
-export function offeredSavedCodingModel(
-  models: readonly ModelCapability[],
-  saved: string | null = savedCodingModel(),
-): ModelCapability | undefined {
-  return saved === null ? undefined : models.find((model) => model.id === saved);
 }
 
 /** Test seam: forgets what this page loaded, so each test starts like a fresh page. */
@@ -227,7 +294,9 @@ export function resetSavedCodingModelForTests(): void {
   crossTab?.close();
   crossTab = undefined;
   picks = 0;
+  rereads = 0;
   writesInFlight = 0;
+  lastWrite = null;
   refreshDue = false;
   listeners.clear();
 }

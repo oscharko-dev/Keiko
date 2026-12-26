@@ -399,7 +399,7 @@ function repositoryOptions(env: NodeJS.ProcessEnv): {
 // through Keiko's own egress configuration (proxy and CA) with loopback targets refused; its
 // credential is kept in Keiko's vault, which opens on first use, never at activation. Remote skill
 // sources are pulled through the same egress for a Full access run (#3903 AC3).
-function mcpOAuthPorts(input: ProductionOpenCodeActivationInput): {
+function remoteServicePorts(input: ProductionOpenCodeActivationInput): {
   readonly mcpOAuthIssuer: McpOAuthIssuerPort;
   readonly mcpCredentials: McpOAuthCredentialStore;
   readonly remoteSkills: RemoteSkillsPort;
@@ -481,7 +481,7 @@ function activatedPorts(
       ...repositoryOptions(input.env),
       // #3903 AC2: the operator's digest-pinned plugins, read at each native run's prepare.
       operatorPluginRegistry: () => loadOperatorPluginRegistry(input.runtimeStateDir),
-      ...mcpOAuthPorts(input),
+      ...remoteServicePorts(input),
       // #3903 (C04): the operator's MCP server registry. The backend reads it once per run at start
       // admission into the run's request, so every launch step sees that one snapshot (#4698).
       mcpServers: (correlationId: string): readonly McpServerDefinition[] =>

@@ -1586,7 +1586,9 @@ function WindowFrameImpl({
               >
                 <Icon size={14} />
               </span>
-              <span className="win-title">{windowTitle}</span>
+              <span className="win-title" title={windowTitle}>
+                {windowTitle}
+              </span>
               {/* Audit C159 — the badge ellipsizes at 150px; title= keeps the full
               path/URL reachable for mouse users. */}
               {sub !== null ? (

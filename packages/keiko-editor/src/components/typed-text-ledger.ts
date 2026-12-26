@@ -23,8 +23,11 @@ export function createTypedTextLedger(): TypedTextLedger {
     newest: (): string | undefined => pending.at(-1),
     isBehind: (bufferText): boolean => {
       if (pending.length === 0) return false;
-      const index = pending.lastIndexOf(bufferText);
-      if (index < 0) return bufferText === shown;
+      if (bufferText === shown) return true;
+      // The first report of this text: the same text typed again later may still be followed by
+      // renders of what came between.
+      const index = pending.indexOf(bufferText);
+      if (index < 0) return false;
       // Older reports can no longer arrive; the one just shown stays the reference.
       pending = pending.slice(index + 1);
       shown = bufferText;

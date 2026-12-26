@@ -62,6 +62,11 @@ function Dial(): ReactNode {
   );
 }
 
+interface GaugeFoot {
+  readonly bounds: string;
+  readonly footId: string;
+}
+
 interface GaugeCopy {
   readonly label: string;
   readonly details: ReactNode;
@@ -80,7 +85,7 @@ function boundsLine(
 
 function liveCopy(
   reading: ModelSpeedReading,
-  bounds: string,
+  { bounds, footId }: GaugeFoot,
   locale: string,
   t: OptionalWidgetTranslate,
 ): GaugeCopy {
@@ -108,7 +113,9 @@ function liveCopy(
             {t("modelSpeed.gauge.firstText", { time: first })}
           </span>
         )}
-        <span className={styles.cmpSpeedTipFoot}>{bounds}</span>
+        <span id={footId} className={styles.cmpSpeedTipFoot}>
+          {bounds}
+        </span>
       </>
     ),
   };
@@ -116,7 +123,7 @@ function liveCopy(
 
 function restCopy(
   { last, outputSeen }: ModelSpeedGaugeSnapshot,
-  bounds: string,
+  { bounds, footId }: GaugeFoot,
   locale: string,
   t: OptionalWidgetTranslate,
 ): GaugeCopy {
@@ -133,7 +140,7 @@ function restCopy(
         <span className={styles.cmpSpeedTipLine}>
           {rate === undefined ? t(unavailable) : t("modelSpeed.gauge.last", { rate })}
         </span>
-        <span className={styles.cmpSpeedTipFoot}>
+        <span id={footId} className={styles.cmpSpeedTipFoot}>
           {t("modelSpeed.gauge.live")} {bounds}
         </span>
       </>
@@ -326,8 +333,11 @@ export function ModelSpeedGauge(): ReactNode {
   const { live } = snapshot;
   const tipId = useId();
   const bounds = boundsLine(thresholds, locale, t);
+  // The name already says the reading, so the description adds only what it leaves out.
+  const footId = `${tipId}-foot`;
+  const foot = { bounds, footId };
   const copy =
-    live === undefined ? restCopy(snapshot, bounds, locale, t) : liveCopy(live, bounds, locale, t);
+    live === undefined ? restCopy(snapshot, foot, locale, t) : liveCopy(live, foot, locale, t);
   const level: ModelSpeedLevel | undefined = live?.level;
   const disclosure = useSpeedDisclosure();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -346,7 +356,7 @@ export function ModelSpeedGauge(): ReactNode {
         ref={trigger}
         className={styles.cmpSpeedFace}
         aria-label={copy.label}
-        aria-describedby={tipId}
+        aria-describedby={footId}
         {...disclosure.handlers}
       >
         <Dial />

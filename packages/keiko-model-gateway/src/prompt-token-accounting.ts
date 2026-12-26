@@ -74,9 +74,8 @@ function providerContent(
 function reasoningFields(
   message: ChatMessage,
   reasoningField: "reasoning_content" | "reasoning",
-  includeReasoning: boolean,
 ): Pick<OpenAiCompatiblePromptMessage, "reasoning_content" | "reasoning"> {
-  return includeReasoning && message.role === "assistant" && message.reasoningContent !== undefined
+  return message.role === "assistant" && message.reasoningContent !== undefined
     ? { [reasoningField]: message.reasoningContent }
     : {};
 }
@@ -84,7 +83,6 @@ function reasoningFields(
 export function openAiCompatiblePromptMessage(
   message: ChatMessage,
   reasoningField: "reasoning_content" | "reasoning" = "reasoning_content",
-  includeReasoning = true,
 ): OpenAiCompatiblePromptMessage {
   const toolCalls = message.toolCalls?.map((call) => ({
     id: call.id,
@@ -99,7 +97,7 @@ export function openAiCompatiblePromptMessage(
       ? { tool_call_id: message.toolCallId }
       : {}),
     ...(hasToolCalls ? { tool_calls: toolCalls } : {}),
-    ...reasoningFields(message, reasoningField, includeReasoning),
+    ...reasoningFields(message, reasoningField),
   };
 }
 

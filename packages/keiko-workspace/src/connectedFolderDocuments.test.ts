@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { EvidenceAtom } from "@oscharko-dev/keiko-contracts/connected-context";
 import {
   CONNECTED_FOLDER_TOOL_LIMITS,
@@ -244,6 +244,29 @@ describe("connectedDocumentLines", () => {
     const lines = connectedDocumentLines("😀".repeat(1500));
     expect(lines.join("")).toBe("😀".repeat(1500));
     expect(lines.every((line) => line.length % 2 === 0 && /^\p{Emoji}+$/u.test(line))).toBe(true);
+  });
+});
+
+describe("connectedDocumentLines on a page without spaces", () => {
+  it("looks for a space only inside the line it cuts, however long the page is", () => {
+    const search = vi.spyOn(String.prototype, "lastIndexOf");
+    try {
+      expect(connectedDocumentLines("x".repeat(20_000))).toHaveLength(20);
+      const searched = search.mock.contexts.map((text) => String(text).length);
+      expect(Math.max(0, ...searched)).toBeLessThanOrEqual(1023);
+    } finally {
+      search.mockRestore();
+    }
+  });
+
+  it.each([
+    ["the last space of its second half", 1022, 1023],
+    ["the first place of its second half", 512, 513],
+    ["the bound when the space is in its first half", 511, 1023],
+    ["the bound when the space is behind it", 1023, 1023],
+  ])("cuts after %s", (_label, space, length) => {
+    const page = `${"x".repeat(space)} ${"y".repeat(2000)}`;
+    expect(connectedDocumentLines(page)[0]).toHaveLength(length);
   });
 });
 

@@ -3,6 +3,7 @@ import {
   approvalRequestSignal,
   carryApprovalRequest,
 } from "./approvalRequest.js";
+import { recordLaunchPhase } from "./codingRuntimeActivityOperations.js";
 import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import type { CodingRunPauseKeep } from "./codingRunPauseHold.js";
 import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
@@ -167,6 +168,7 @@ export type CodingRuntimeFailureCode =
   // #4068: a confined Windows run outside a Keiko-managed worktree, or one on another volume.
   | "workspace-location-unsupported"
   | "workspace-volume-unsupported"
+  | "unprotected-choice-required"
   // #4068: the Windows runtime supervisor refused the launch and named the step (see
   // supervisorRefusal.ts); the start settles with that cause instead of the internal error.
   | SupervisorRefusalFailureCode
@@ -1444,11 +1446,18 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     parentLifetime?: "stdin-eof",
   ): Promise<CodingRuntimeStartResult> {
     const { deadline } = request;
+    const attestationStartedAt = Date.now();
     const availability = await portableAvailabilityFailureAsync(
       portable,
       request,
       this.deps,
       deadline,
+    );
+    recordLaunchPhase(
+      this.deps.activityLog,
+      request.runId,
+      "payload-attestation",
+      attestationStartedAt,
     );
     if (availability !== undefined)
       return await this.recordUnspawnedFailure(request, availability, lifecycleAdapter);
@@ -1497,9 +1506,11 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       ...(parentLifetime === undefined ? {} : { parentLifetime }),
     };
     if (this.deps.supervisor.spawnOwnedTreeAsync !== undefined) {
-      return this.launchPreparedTree(request, launch, deadline).then((launched) =>
-        this.finishAttestedSpawn(request, launch, launched, deadline, lifecycleAdapter),
-      );
+      const spawnStartedAt = Date.now();
+      return this.launchPreparedTree(request, launch, deadline).then((launched) => {
+        recordLaunchPhase(this.deps.activityLog, request.runId, "tree-spawn", spawnStartedAt);
+        return this.finishAttestedSpawn(request, launch, launched, deadline, lifecycleAdapter);
+      });
     }
     return this.finishAttestedSpawn(
       request,

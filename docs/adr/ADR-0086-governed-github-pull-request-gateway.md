@@ -200,7 +200,10 @@ when one ran, and whether it ran on the working tree, an earlier staged change o
 change — and frozen into the commit proof's evidence record, which the receipt of the delivered
 commit binds (resolved through the run's successful HEAD lineage, never merely its latest
 result). The section is read back from that record only: it holds no command, argument, output,
-path, repository or model text, and names the commit and the evidence it came from. When the record cannot be
+repository or model text, and names the commit and the evidence it came from. The one path is the
+package folder a check ran in, relative to the project, with no character that can leave its
+code span or table cell, open a comment or name an issue, and at most 120 characters, so two
+packages checked by the same kind of check do not read as one. When the record cannot be
 read the section says so instead of listing anything. Like the closing line it lies outside the
 managed region, so a later managed-region replacement preserves it (ADR-0174 D4).
 

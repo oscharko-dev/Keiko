@@ -12,6 +12,7 @@ function mutations(): RuntimeMutationActions {
   return {
     start: vi.fn(() => Promise.resolve()),
     cancelStart: vi.fn(),
+    leaveStart: vi.fn(),
     decideApproval: vi.fn(() => Promise.resolve()),
     stop: vi.fn(() => Promise.resolve()),
     takeover: vi.fn(() => Promise.resolve()),
@@ -25,7 +26,10 @@ function mutations(): RuntimeMutationActions {
   };
 }
 
-function renderActions(dispatch: Dispatch<CodingWorkbenchRuntimeStateAction>): {
+function renderActions(
+  dispatch: Dispatch<CodingWorkbenchRuntimeStateAction>,
+  mutationActions = mutations(),
+): {
   readonly actions: ReturnType<typeof useCodingWorkbenchRuntimeActions>;
   readonly resources: RuntimeResources;
 } {
@@ -48,7 +52,7 @@ function renderActions(dispatch: Dispatch<CodingWorkbenchRuntimeStateAction>): {
       stateRef,
       dispatch,
       resources,
-      mutations: mutations(),
+      mutations: mutationActions,
       intent: { current: { pickedModelId: null, startWait: null } },
     });
   });
@@ -62,6 +66,14 @@ describe("useCodingWorkbenchRuntimeActions", () => {
     const { actions } = renderActions(dispatch);
     actions.setRequestedMode("supervised-coding");
     expect(dispatch).toHaveBeenCalledWith({ kind: "select-mode", mode: "supervised-coding" });
+  });
+
+  // A later yes must not send the left task's prompt from another task.
+  it("tells the start under way that the person left its task", () => {
+    const actions = mutations();
+    renderActions(vi.fn(), actions).actions.dismissRefusal();
+    expect(actions.leaveStart).toHaveBeenCalledOnce();
+    expect(actions.cancelStart).not.toHaveBeenCalled();
   });
 
   it("dispatches a primary agent selection intent", () => {

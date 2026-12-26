@@ -18,7 +18,8 @@ import { nodeSpawnFn, runCommand, type RunCommandDeps } from "./exec.js";
 import { DEFAULT_SANDBOX_POLICY, type CommandRule } from "./types.js";
 
 /** How an installed container engine answered (#4519); closed values only. */
-export type ContainerEngineAnswer = "answered" | "refused" | "unanswered" | "rejected";
+export type ContainerEngineAnswer =
+  "answered" | "refused" | "unanswered" | "rejected" | "foreign-platform";
 
 const LOCAL_DOCKER_PING_TIMEOUT_MS = 2_000;
 // Podman on Windows and macOS answers through its machine's connection, which takes longer than a
@@ -34,29 +35,47 @@ const PODMAN_INFO_RULES: readonly CommandRule[] = Object.freeze([
  * only running engine. `refused` is a connection that failed, such as a socket file a crashed or
  * stopped engine left behind: the file still stats as a socket, so only a request tells the two
  * apart. `unanswered` is no response within the timeout, and `rejected` any other response, such
- * as a socket whose engine is still starting. A Windows named pipe is already proven served when it
- * resolves (a pipe nobody serves does not exist), so it is not asked again.
+ * as a socket whose engine is still starting. `foreign-platform` is an engine that names another
+ * container platform than the Linux one the steps run in (Docker on Windows switched to Windows
+ * containers): every step would fail inside it as if the project's check had failed. A Windows
+ * named pipe is already proven served when it resolves (a pipe nobody serves does not exist), so
+ * there only that platform answer changes anything.
  */
 export function localDockerEngineAnswer(
   host: string,
   timeoutMs: number = LOCAL_DOCKER_PING_TIMEOUT_MS,
 ): Promise<ContainerEngineAnswer> {
-  if (host.startsWith("npipe://")) return Promise.resolve("answered");
+  if (host.startsWith("npipe://")) {
+    return pingAnswer(host.slice("npipe://".length), timeoutMs).then((answer) =>
+      answer === "foreign-platform" ? answer : "answered",
+    );
+  }
   if (!host.startsWith("unix://")) return Promise.resolve("refused");
+  return pingAnswer(host.slice("unix://".length), timeoutMs);
+}
+
+// The engine states its own platform on every response; a header an older engine omits is taken as
+// the Linux one.
+function pingStatusAnswer(status: number | undefined, ostype: unknown): ContainerEngineAnswer {
+  if (status !== 200) return "rejected";
+  return ostype === "windows" ? "foreign-platform" : "answered";
+}
+
+function pingAnswer(socketPath: string, timeoutMs: number): Promise<ContainerEngineAnswer> {
   return new Promise((resolve) => {
     const ping = request({
-      socketPath: host.slice("unix://".length),
+      socketPath,
       path: "/_ping",
       agent: false,
       timeout: timeoutMs,
     });
     ping.on("response", (response) => {
-      // The answer is taken from the status alone; a body cut short afterwards changes nothing.
+      // The answer is taken from the status and the headers; a body cut short afterwards changes nothing.
       response.on("error", () => {
         resolve("rejected");
       });
       response.resume();
-      resolve(response.statusCode === 200 ? "answered" : "rejected");
+      resolve(pingStatusAnswer(response.statusCode, response.headers.ostype));
     });
     ping.on("timeout", () => {
       resolve("unanswered");

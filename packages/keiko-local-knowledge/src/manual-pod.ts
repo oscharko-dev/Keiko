@@ -35,11 +35,14 @@ import {
 } from "./crawl/index.js";
 import { KnowledgeStoreError } from "./errors.js";
 import { runIndexingJob, type IndexingEvent, type IndexingResult } from "./indexing/index.js";
+import { drainIndexingRun, type DrainedIndexing } from "./indexing/drain-indexing.js";
+import { inPodRefreshTurn } from "./indexing/pod-refresh-turn.js";
 import { givenRunPorts } from "./indexing/run-ports.js";
 import { buildKnowledgePodSummary } from "./knowledge-pods.js";
 import {
   computeManualPageFingerprint,
   replaceManualPageFingerprints,
+  type ManualPageFingerprint,
 } from "./manual-page-fingerprints.js";
 import { persistHtmlManualSourceMetadata } from "./manual-source-metadata.js";
 import {
@@ -147,45 +150,40 @@ function attachManualSource(
   return rootPath;
 }
 
-// Establish the per-page fingerprint baseline (Epic #1856) so a later explicit refresh can diff
-// added / changed / removed pages against exactly what was first indexed. Redaction-safe: only an
-// opaque content hash per page is stored, never a raw body.
-function persistInitialManualPageFingerprints(
-  deps: CreateHtmlManualPodDeps,
-  crawl: ManualCrawlResult,
-): void {
-  const pages = crawl.pages.map((page) => ({
+export function pagesToFingerprints(crawl: ManualCrawlResult): readonly ManualPageFingerprint[] {
+  return crawl.pages.map((page) => ({
     relativePath: page.relativePath,
     contentFingerprint: computeManualPageFingerprint(page.bytes),
     byteLength: page.bytes.byteLength,
   }));
-  const crawlRunId = deps.idSource?.() ?? randomUUID();
-  replaceManualPageFingerprints(deps.store, deps.capsuleId, deps.sourceId, pages, crawlRunId);
 }
 
-async function drainIndexing(
-  events: AsyncIterable<IndexingEvent>,
-  onEvent?: (event: IndexingEvent) => void,
-): Promise<IndexingResult | undefined> {
-  let result: IndexingResult | undefined;
-  for await (const event of events) {
-    onEvent?.(event);
-    if (
-      event.kind === "job-completed" ||
-      event.kind === "job-failed" ||
-      event.kind === "job-cancelled"
-    ) {
-      result = event.result;
-    }
-  }
-  return result;
+// The per-page fingerprint baseline (Epic #1856) is what a later explicit refresh diffs against, so
+// it names only indexed pages. A failed or cancelled index keeps the prior baseline. A run in which
+// only a minority of documents failed is still "succeeded" (orchestrator.ts `resolveJobStatus`), so
+// there a page whose own document failed gets no entry either: a later refresh would otherwise
+// report its unindexed content as "unchanged". Only an opaque content hash is stored.
+export function publishIndexedManualPages(
+  deps: Pick<CreateHtmlManualPodDeps, "store" | "capsuleId" | "sourceId">,
+  pages: readonly ManualPageFingerprint[],
+  indexed: DrainedIndexing,
+  crawlRunId: string,
+): void {
+  if (indexed.result?.status !== "succeeded") return;
+  replaceManualPageFingerprints(
+    deps.store,
+    deps.capsuleId,
+    deps.sourceId,
+    pages.filter((page) => !indexed.failedRelativePaths.has(page.relativePath)),
+    crawlRunId,
+  );
 }
 
 function runManualIndexing(
   deps: CreateHtmlManualPodDeps,
   rootPath: string,
   crawl: ManualCrawlResult,
-): Promise<IndexingResult | undefined> {
+): Promise<DrainedIndexing> {
   const workspaceFs = createManualPageWorkspaceFs(rootPath, crawl.pages);
   const events = runIndexingJob({
     capsuleId: deps.capsuleId,
@@ -195,7 +193,19 @@ function runManualIndexing(
     store: deps.store,
     ...givenRunPorts(deps),
   });
-  return drainIndexing(events, deps.onIndexEvent);
+  return drainIndexingRun(events, deps.onIndexEvent);
+}
+
+async function indexAttachedPages(
+  deps: CreateHtmlManualPodDeps,
+  rootPath: string | null,
+  crawl: ManualCrawlResult,
+): Promise<IndexingResult | undefined> {
+  if (rootPath === null) return undefined;
+  const indexed = await runManualIndexing(deps, rootPath, crawl);
+  const crawlRunId = deps.idSource?.() ?? randomUUID();
+  publishIndexedManualPages(deps, pagesToFingerprints(crawl), indexed, crawlRunId);
+  return indexed.result;
 }
 
 // Create a local Knowledge Pod from an approved HTML manual: crawl → index reachable pages → build a
@@ -206,6 +216,16 @@ function runManualIndexing(
 // except "ready" and "deleting"). Failures surface through lifecycle state rather than an
 // exception (#2906 KEIKO-0644).
 export async function createHtmlManualPod(
+  deps: CreateHtmlManualPodDeps,
+  source: HtmlManualSource,
+): Promise<CreateHtmlManualPodResult> {
+  // The pod can be refreshed as soon as it exists; a refresh waits for this first pass.
+  return inPodRefreshTurn({ ...deps, runId: undefined }, () =>
+    createHtmlManualPodInTurn(deps, source),
+  );
+}
+
+async function createHtmlManualPodInTurn(
   deps: CreateHtmlManualPodDeps,
   source: HtmlManualSource,
 ): Promise<CreateHtmlManualPodResult> {
@@ -220,8 +240,7 @@ export async function createHtmlManualPod(
   );
   createManualCapsule(deps, source);
   const rootPath = attachManualSource(deps, source, crawl);
-  const indexing = rootPath === null ? undefined : await runManualIndexing(deps, rootPath, crawl);
-  if (rootPath !== null) persistInitialManualPageFingerprints(deps, crawl);
+  const indexing = await indexAttachedPages(deps, rootPath, crawl);
   const capsule = getCapsule(deps.store, deps.capsuleId);
   if (capsule === undefined) {
     throw new KnowledgeStoreError("manual capsule vanished during indexing");

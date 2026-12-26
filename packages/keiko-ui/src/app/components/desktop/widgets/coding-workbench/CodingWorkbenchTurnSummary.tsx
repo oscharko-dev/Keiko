@@ -1,7 +1,10 @@
 "use client";
 
 import { useId, type ReactNode } from "react";
-import type { CodingWorkbenchRuntimeRevertState } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type {
+  CodingWorkbenchRuntimeGitOutcome,
+  CodingWorkbenchRuntimeRevertState,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { Button } from "../shared/Button";
 import { formatRunDuration } from "./codingWorkbenchRunFacts";
 import {
@@ -22,6 +25,7 @@ import {
   linesOfferDraft,
   type TurnDrafts,
 } from "./CodingWorkbenchTurnLines";
+import { CodingWorkbenchTurnGit } from "./CodingWorkbenchTurnGit";
 import styles from "./CodingWorkbenchTurnSummary.module.css";
 
 export interface TurnSummaryProps {
@@ -31,6 +35,8 @@ export interface TurnSummaryProps {
   readonly stopped: boolean;
   readonly list: TurnFileList;
   readonly revert: CodingWorkbenchRuntimeRevertState | null;
+  /** What Git holds after the turn; `null` where there is no Git or nothing to state. */
+  readonly git?: CodingWorkbenchRuntimeGitOutcome | null;
   readonly changes: TurnChanges;
   /** Opens the review, on one file when its row was chosen. */
   readonly onReview: (path?: string) => void;
@@ -199,6 +205,11 @@ export function CodingWorkbenchTurnSummary(props: TurnSummaryProps): ReactNode {
     <section className={styles.cmpTurnSummary} aria-label={t("codingWorkbench.turnSummary.title")}>
       <TurnHeader list={list} revert={revert} durationMs={facts.durationMs} stopped={stopped} />
       <CodingWorkbenchTurnFiles list={list} changes={changes} onOpen={onReview} />
+      <CodingWorkbenchTurnGit
+        git={props.git}
+        commitMissed={missed.some(({ step }) => step === "commit")}
+        countsOpen={list.kind === "open"}
+      />
       <CodingWorkbenchTurnLines
         failure={facts.failure}
         missed={missed}

@@ -848,6 +848,48 @@ it("quietly re-reads an ended run a few times until its programs are proven to b
   }
 });
 
+// ADR-0043 D21: a start the person has not answered for has no run to find.
+it("reads no run while a start waits for the person's answer, and reads again after it", async () => {
+  vi.useFakeTimers();
+  try {
+    const refreshRun = vi.fn<(quiet?: boolean) => Promise<void>>().mockResolvedValue(undefined);
+    const refresh = vi.fn(() => Promise.resolve());
+    const initial = createInitialCodingWorkbenchRuntimeState();
+    const pending = codingWorkbenchRuntimeReducer(initial, {
+      kind: "mutation-start",
+      mutation: "start",
+      requestId: "request-1",
+    });
+    const held = codingWorkbenchRuntimeReducer(pending, {
+      kind: "mutation-unprotected",
+      requestId: "request-1",
+      reason: "blocked",
+    });
+    const { rerender, unmount } = renderHook(
+      (state: CodingWorkbenchRuntimeState) =>
+        useCodingWorkbenchRuntimeRefreshEffects({
+          state,
+          intent: { current: { pickedModelId: null } },
+          refreshRun,
+          refreshSource: refresh,
+          refreshRuntime: refresh,
+        }),
+      { initialProps: held },
+    );
+    refreshRun.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(refreshRun).not.toHaveBeenCalled();
+    rerender(
+      codingWorkbenchRuntimeReducer(held, { kind: "mutation-unprotected", requestId: "request-1" }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(refreshRun).toHaveBeenCalledExactlyOnceWith(true);
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 // #3390: the description job is dispatched AT the terminal transition and generates a few seconds
 // later -- after the run's event stream (live states only) has delivered its last re-snapshot. The
 // card an operator was watching kept the pre-generation state for good while a freshly opened
