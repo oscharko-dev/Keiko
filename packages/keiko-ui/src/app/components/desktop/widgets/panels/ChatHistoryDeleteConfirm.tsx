@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { Chat } from "@/lib/types";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import { NATIVE_DIALOG_STYLE } from "../../native-element-styles";
+import { Button } from "../shared/Button";
 
 const FOCUSABLE = "button:not([disabled])";
 
@@ -96,12 +97,12 @@ export function ChatHistoryDeleteConfirm({
           {body}
         </p>
         <div className="mc-dialog-actions">
-          <button ref={cancelRef} type="button" className="lk-btn lk-btn-ghost" onClick={onCancel}>
+          <Button ref={cancelRef} onClick={onCancel}>
             {t("common.cancel")}
-          </button>
-          <button type="button" className="lk-btn lk-btn-danger" onClick={onConfirm}>
+          </Button>
+          <Button variant="danger" onClick={onConfirm}>
             {t("chat.history.confirm.confirm")}
-          </button>
+          </Button>
         </div>
       </dialog>
     </div>

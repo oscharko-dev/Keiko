@@ -5426,6 +5426,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.history.confirm.bodyMany":
     "This permanently deletes {count} chats and their stored messages. This cannot be undone.",
   "chat.history.confirm.confirm": "Delete permanently",
+  "chat.history.sources.one": "{count} source",
+  "chat.history.sources.other": "{count} sources",
   "chat.history.tab.active": "Active",
   "chat.history.tab.deleted": "Deleted",
   "chat.role.user": "You",
@@ -7257,7 +7259,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Git could not sign this commit. Check this repository's signing key (user.signingKey) and format (gpg.format). Make sure Keiko can run the signing tool (gpg for OpenPGP or ssh-keygen for SSH). Then click Commit again.",
   "figmaJson.ui.qiSource": "QI source",
   "figmaJson.ui.retry": "Retry",
-  "chatHistoryPanel.ui.conversations": "Conversations",
   "chatHistoryPanel.ui.new": "New",
   "chatHistoryPanel.ui.search": "Search",
   "inspectorPanel.ui.authority": "Authority",

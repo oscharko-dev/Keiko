@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Chat } from "@/lib/types";
+import type { Chat, ChatLocalKnowledgeScope } from "@/lib/types";
 import { ApiError, deleteChat, fetchChatHistory, updateChat } from "@/lib/api";
 import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import { I18nProvider } from "@/lib/i18n";
@@ -357,6 +357,43 @@ describe("ChatHistoryPanel", () => {
       await renderPanel(makeSession({ chats: [] }));
       expect(screen.getByText("No conversations")).toBeInTheDocument();
     });
+  });
+
+  it("keeps deleting quiet until the person acts, with New as the only primary button", async () => {
+    await renderPanel(
+      makeSession({
+        chats: [makeChat(), makeChat({ id: "chat-2", title: "Old plan", status: "closed" })],
+      }),
+    );
+    const variant = (name: string | RegExp): string | null =>
+      screen.getByRole("button", { name }).getAttribute("data-variant");
+    expect(variant("New")).toBe("primary");
+    expect(screen.getByRole("button", { name: "Delete selected (0)" })).toBeDisabled();
+    expect(variant("Delete selected (0)")).toBe("quiet-destructive");
+    expect(variant("Delete Sprint triage")).toBe("quiet-destructive");
+    expect(variant("Rename Sprint triage")).toBe("default");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Rename Sprint triage" }));
+    expect(variant("Save Sprint triage")).toBe("accent");
+    expect(variant("Cancel Sprint triage")).toBe("default");
+
+    await user.click(screen.getByRole("tab", { name: /^Deleted/ }));
+    expect(variant("Restore Old plan")).toBe("accent");
+    expect(variant(/^Delete Old plan/)).toBe("quiet-destructive");
+    expect(document.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-variant="danger"]')).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: /^Delete Old plan/ }));
+    const question = within(screen.getByRole("dialog"));
+    expect(question.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(question.getByRole("button", { name: "Cancel" })).toHaveAttribute(
+      "data-variant",
+      "default",
+    );
+    expect(question.getByRole("button", { name: "Delete permanently" })).toHaveAttribute(
+      "data-variant",
+      "danger",
+    );
   });
 
   it("does not open a chat after the active project changes during creation", async (): Promise<void> => {
@@ -1106,6 +1143,29 @@ describe("ChatHistoryPanel localized failure messages (KEIKO-0820)", () => {
       "Die Chats konnten nicht geladen werden.",
     );
     expect(screen.getByRole("button", { name: "Erneut versuchen" })).toBeEnabled();
+  });
+
+  it("counts the sources of a chat in German", async () => {
+    const pod = (capsuleId: string): ChatLocalKnowledgeScope => ({
+      kind: "capsule",
+      capsuleId: capsuleId as Extract<ChatLocalKnowledgeScope, { kind: "capsule" }>["capsuleId"],
+      connectedAtMs: 1,
+    });
+    renderGermanPanel(
+      makeSession({
+        chats: [
+          makeChat({ title: "Ohne" }),
+          makeChat({ id: "chat-2", title: "Eine", localKnowledgeScopes: [pod("a")] }),
+          makeChat({ id: "chat-3", title: "Zwei", localKnowledgeScopes: [pod("a"), pod("b")] }),
+        ],
+      }),
+    );
+    await screen.findByRole("tab", { name: /^Aktiv 3/ });
+    const line = (name: string): string =>
+      within(screen.getByRole("article", { name })).getByTitle("/repo").textContent;
+    expect(line("Ohne")).toMatch(/ \/ gpt-oss-120b$/);
+    expect(line("Eine")).toMatch(/ \/ gpt-oss-120b \/ 1 Quelle$/);
+    expect(line("Zwei")).toMatch(/ \/ gpt-oss-120b \/ 2 Quellen$/);
   });
 
   it("shows the German rename-failed error, not the English literal", async () => {

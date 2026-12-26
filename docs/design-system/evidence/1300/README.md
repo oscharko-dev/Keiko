@@ -103,6 +103,15 @@ sheets and pages changed for the packages joined after 1.8.0. Component and edit
 with zero gated differences, all running-app and editor reference captures completed, and the
 accessibility modes reported zero serious or critical and zero unresolved incomplete findings.
 
+The four producers ran again on 2026-12-26 (Linux x64, Node 26.15.1, the preinstalled Chromium of a
+cloud container) after `globals.css` lost the Chat History rules that no element uses any more (#4931).
+Component and editor fidelity passed with zero gated differences, all 108 running-app and 14 editor
+reference captures completed, and the seven accessibility modes reported zero serious or critical and
+zero unresolved incomplete findings. The four records bind the new style sheet.
+None of the captures shows the Chat History. The 12 of the Relationships window on tablet and phone were
+committed as produced: since release 1.10.0 that window puts its detail below the list there. The other
+captures that came out with other bytes were not kept; the committed captures stay.
+
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |

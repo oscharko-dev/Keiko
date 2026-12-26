@@ -5701,6 +5701,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.history.confirm.bodyMany":
     "{count} Chats und ihre gespeicherten Nachrichten werden endgültig gelöscht. Das lässt sich nicht rückgängig machen.",
   "chat.history.confirm.confirm": "Endgültig löschen",
+  "chat.history.sources.one": "{count} Quelle",
+  "chat.history.sources.other": "{count} Quellen",
   "chat.history.tab.active": "Aktiv",
   "chat.history.tab.deleted": "Gelöscht",
   "chat.role.user": "Du",
@@ -7608,7 +7610,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Git konnte diesen Commit nicht signieren. Prüfe den Signaturschlüssel (user.signingKey) und das Signaturformat (gpg.format) des Repositorys. Stelle sicher, dass Keiko das Signaturprogramm ausführen kann (gpg für OpenPGP oder ssh-keygen für SSH). Klicke danach erneut auf Commit.",
   "figmaJson.ui.qiSource": "QI-Quelle",
   "figmaJson.ui.retry": "Erneut versuchen",
-  "chatHistoryPanel.ui.conversations": "Konversationen",
   "chatHistoryPanel.ui.new": "Neu",
   "chatHistoryPanel.ui.search": "Suchen",
   "inspectorPanel.ui.authority": "Berechtigung",

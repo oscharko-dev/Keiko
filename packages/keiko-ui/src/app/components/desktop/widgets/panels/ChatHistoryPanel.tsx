@@ -51,6 +51,10 @@ function sourceCount(chat: Chat): number {
   return effectiveScopes(chat).length + effectiveLocalKnowledgeScopes(chat).length;
 }
 
+function sourceText(count: number, t: ReturnType<typeof useTranslate>): string {
+  return t(count === 1 ? "chat.history.sources.one" : "chat.history.sources.other", { count });
+}
+
 // #2723 (S3358): the roving-tablist "from" index used a nested ternary
 // (current < 0 ? (view === "active" ? 0 : 1) : current); extracted to a plain if/else chain.
 // Exported (pure visibility change, no behavior change) for a focused unit test.
@@ -367,18 +371,17 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
   // stays terse.
   const renderEditingRowActions = (chat: Chat, busy: boolean): ReactNode => (
     <>
-      <button
-        type="button"
-        className="lk-btn lk-btn-primary"
+      <Button
+        size="sm"
+        variant="accent"
         disabled={busy}
         aria-label={t("chat.history.action.save", { title: nameOf(chat) })}
         onClick={() => void commitRename(chat)}
       >
         {t("common.save")}
-      </button>
-      <button
-        type="button"
-        className="lk-btn lk-btn-ghost"
+      </Button>
+      <Button
+        size="sm"
         disabled={busy}
         aria-label={t("chat.history.action.cancel", { title: nameOf(chat) })}
         onClick={() => {
@@ -387,65 +390,63 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         }}
       >
         {t("common.cancel")}
-      </button>
+      </Button>
     </>
   );
 
   const renderDeletedRowActions = (chat: Chat, busy: boolean): ReactNode => (
     <>
-      <button
-        type="button"
-        className="lk-btn lk-btn-primary"
+      <Button
+        size="sm"
+        variant="accent"
         disabled={busy}
         aria-label={t("chat.history.action.restore", { title: nameOf(chat) })}
         onClick={() => void restoreChat(chat)}
       >
         <RestoreIcon size={14} />
         {t("chat.history.action.restoreLabel")}
-      </button>
-      <button
-        type="button"
-        className="lk-btn lk-btn-ghost"
+      </Button>
+      <Button
+        size="sm"
         disabled={busy}
         aria-label={t("chat.history.action.rename", { title: nameOf(chat) })}
         onClick={() => startRename(chat)}
       >
         {t("chat.history.action.renameLabel")}
-      </button>
-      <button
-        type="button"
-        className="lk-btn lk-btn-danger"
+      </Button>
+      <Button
+        size="sm"
+        variant="quiet-destructive"
         disabled={busy}
         aria-label={t("chat.history.action.deletePermanent", { title: nameOf(chat) })}
         title={t("chat.history.selection.permanent")}
         onClick={() => setConfirmTargets([chat])}
       >
         {optionalT("chat.history.purge")}
-      </button>
+      </Button>
     </>
   );
 
   const renderDefaultRowActions = (chat: Chat, rowBusy: boolean): ReactNode => (
     <>
-      <button
-        type="button"
-        className="lk-btn lk-btn-ghost"
+      <Button
+        size="sm"
         disabled={rowBusy}
         aria-label={t("chat.history.action.rename", { title: nameOf(chat) })}
         onClick={() => startRename(chat)}
       >
         {t("chat.history.action.renameLabel")}
-      </button>
-      <button
-        type="button"
-        className="lk-btn lk-btn-ghost"
+      </Button>
+      <Button
+        size="sm"
+        variant="quiet-destructive"
         disabled={rowBusy}
         aria-label={t("chat.history.action.delete", { title: nameOf(chat) })}
         title={t("chat.history.selection.recoverable")}
         onClick={() => void moveToDeleted([chat])}
       >
         {t("common.delete")}
-      </button>
+      </Button>
     </>
   );
 
@@ -468,21 +469,18 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
   return (
     <div className="chat-history">
       <div className="chat-history-head">
-        <div>
-          <p className="chat-history-kicker">{tUi("chatHistoryPanel.ui.conversations")}</p>
-          <h2>{tUi("chatHistoryPanel.ui.chatHistory")}</h2>
-        </div>
+        <h2>{tUi("chatHistoryPanel.ui.chatHistory")}</h2>
         {/* A new chat needs the session bootstrap (models, active project). A click before it
             settles created nothing and reported a false "no model configured" error. */}
-        <button
-          type="button"
-          className="lk-btn lk-btn-primary"
+        <Button
+          size="sm"
+          variant="primary"
           disabled={session.loading || busy}
           onClick={() => void createNew()}
         >
           <NewChatIcon size={15} />
           {tUi("chatHistoryPanel.ui.new")}
-        </button>
+        </Button>
       </div>
       <label className="chat-history-search">
         <SearchIcon size={15} />
@@ -500,7 +498,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
       </label>
       <div
         ref={tablistRef}
-        className="chat-history-tabs"
+        className={styles.cmpTabs}
         role="tablist"
         aria-label={tUi("chatHistoryPanel.ui.conversationState")}
         // Programmatic focus target only (mirrors ProjectPanel's role=tree pattern); the tabs carry
@@ -517,7 +515,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
           aria-controls={panelId}
           // Roving tabindex: only the selected tab is a Tab stop; arrows move the rest.
           tabIndex={view === "active" ? 0 : -1}
-          className="chat-history-tab"
+          className={styles.cmpTab}
           onClick={() => {
             setView("active");
             selection.clear();
@@ -533,7 +531,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
           aria-selected={view === "deleted"}
           aria-controls={panelId}
           tabIndex={view === "deleted" ? 0 : -1}
-          className="chat-history-tab"
+          className={styles.cmpTab}
           onClick={() => {
             setView("deleted");
             selection.clear();
@@ -564,7 +562,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
       <ChatHistoryLoadFailure history={history} />
       <div
         id={panelId}
-        className="chat-history-list"
+        className={`chat-history-list ${styles.cmpList}`}
         role="tabpanel"
         aria-labelledby={view === "active" ? tabActiveId : tabDeletedId}
       >
@@ -578,7 +576,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
             return (
               <article
                 key={chat.id}
-                className={`chat-history-row ${styles.cmpRow} ${selectedIds.has(chat.id) ? styles.cmpSelected : ""}`}
+                className={`${styles.cmpRow} ${selectedIds.has(chat.id) ? styles.cmpSelected : ""}`}
                 data-chat-id={chat.id}
                 data-state={deleted ? "deleted" : "active"}
                 aria-label={nameOf(chat)}
@@ -624,7 +622,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
                   ) : (
                     <button
                       type="button"
-                      className="chat-history-open"
+                      className={`chat-history-open ${styles.cmpOpen}`}
                       disabled={deleted}
                       onClick={() => openChatWindow(chat)}
                     >
@@ -632,7 +630,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
                       <span className="chat-history-meta" title={chat.projectPath}>
                         {formatShortDateTime(chat.updatedAt, locale)} /{" "}
                         {folders.get(chat.projectPath)} / {chat.selectedModel}
-                        {sources > 0 ? ` / ${String(sources)} sources` : ""}
+                        {sources > 0 ? ` / ${sourceText(sources, t)}` : ""}
                       </span>
                     </button>
                   )}
